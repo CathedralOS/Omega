@@ -2,16 +2,19 @@
 //! storage actually lent to it. The two program representations each supply
 //! their checked record initializers to the same write calculation.
 use super::*;
-use crate::descriptor_lifetimes::{descriptor_location, descriptor_path};
+use crate::descriptor_lifetimes::StructuralTypeIndex;
 use crate::descriptor_results::DescriptorContentsQuery;
-use crate::{SharedMutation, shared_mutation};
+use crate::{SharedMutation, shared_mutation_indexed};
 use semantic_vocabulary::CanonicalStructuralPathSegment as FieldPath;
 use terminal_psi::{StructuralPathSegment as Step, StructuralTypeShape};
 
 /// A data-only lender can vary in value or layout without containing
 /// another address. A reference, a native address, a view, or unknown
 /// storage would need its own account.
-pub(super) fn numeric_storage(types: &[StructuralTypeDeclaration], id: StructuralTypeId) -> bool {
+pub(super) fn numeric_storage_indexed(
+    types: &StructuralTypeIndex<'_>,
+    id: StructuralTypeId,
+) -> bool {
     fn plain(scalar: ScalarType) -> bool {
         match scalar {
             ScalarType::Boolean | ScalarType::IeeeFloat(_) => true,
@@ -19,13 +22,18 @@ pub(super) fn numeric_storage(types: &[StructuralTypeDeclaration], id: Structura
             ScalarType::Callable(_) => false,
         }
     }
-    match terminal_psi::find_structural_type(types, id).map(|ty| &ty.shape) {
+    match types.find(id).map(|ty| &ty.shape) {
         Some(StructuralTypeShape::PrimitiveScalar(scalar)) => plain(*scalar),
         Some(StructuralTypeShape::Record { fields, .. }) => fields.iter().all(|field| {
             field.relevance.is_erased() || field.field_type.scalar_type().is_some_and(plain)
         }),
         _ => false,
     }
+}
+
+#[cfg(test)]
+pub(super) fn numeric_storage(types: &[StructuralTypeDeclaration], id: StructuralTypeId) -> bool {
+    numeric_storage_indexed(&StructuralTypeIndex::new(types), id)
 }
 
 pub(super) fn closed_callback(envelope: &terminal_psi::TerminalCallableEnvelope) -> bool {
@@ -35,18 +43,27 @@ pub(super) fn closed_callback(envelope: &terminal_psi::TerminalCallableEnvelope)
         && !envelope.blocks
 }
 
+pub(super) fn parameter_place_set(flow: &DescriptorMachine) -> arena::IdSet<PlaceId> {
+    let mut set = arena::IdSet::new();
+    for row in &flow.places {
+        if matches!(row.definition, DescriptorDefinition::Parameter { .. }) {
+            set.insert(row.place);
+        }
+    }
+    set
+}
+
 pub(super) struct BorrowedCallFrame<'a> {
-    pub types: &'a [StructuralTypeDeclaration],
+    pub types: &'a StructuralTypeIndex<'a>,
     pub catalog: &'a TerminalCallableCatalog,
     pub flow: &'a DescriptorMachine,
+    pub parameter_places: &'a arena::IdSet<PlaceId>,
     pub at: DescriptorPosition,
 }
 
 impl BorrowedCallFrame<'_> {
     fn is_parameter(&self, place: PlaceId) -> bool {
-        self.flow.places.iter().any(|row| {
-            row.place == place && matches!(row.definition, DescriptorDefinition::Parameter { .. })
-        })
+        self.parameter_places.contains(place)
     }
     /// Cover every possible backing of the live output view. A fixed array of
     /// data-only elements cannot lead the callee to another writable location.
@@ -67,16 +84,19 @@ impl BorrowedCallFrame<'_> {
                 return None;
             }
             let root = *self.flow.place_types.get(&source)?;
-            let array = crate::runtime_structural_path_tip(types.iter(), root, &path)?;
+            let array = crate::runtime_structural_path_tip(types, root, &path)?;
             let StructuralTypeShape::FixedArray { element, .. } = array.shape else {
                 return None;
             };
-            if !numeric_storage(types, element)
-                || crate::collection_backing(types.iter(), view_type, element).is_none()
+            if !numeric_storage_indexed(types, element)
+                || crate::storage::collection_backing::collection_backing_indexed(
+                    types, view_type, element,
+                )
+                .is_none()
             {
                 return None;
             }
-            regions.push(descriptor_location(types, source, root, &path, None)?);
+            regions.push(types.descriptor_location(source, root, &path, None)?);
         }
         Some(regions)
     }
@@ -117,22 +137,24 @@ impl BorrowedCallFrame<'_> {
                 StructuralAccess::WriteOnlyBorrow => return None,
             };
             let root = *self.flow.place_types.get(&actual.place)?;
-            let record = crate::runtime_structural_path_tip(types.iter(), root, &actual.path)?;
-            let local = descriptor_location(types, actual.place, root, &actual.path, None)?;
+            let record = crate::runtime_structural_path_tip(types, root, &actual.path)?;
+            let is_view = record.shape.is_view_descriptor();
+            if is_view {
+                if !writes_self || !actual.path.is_empty() || self.is_parameter(actual.place) {
+                    return None;
+                }
+            } else if !is_package(record.id) {
+                return None;
+            }
+            let local = types.descriptor_location(actual.place, root, &actual.path, None)?;
             let homes = references.storage_origins(self.flow.id, self.at, &local)?;
             if homes.as_slice() != std::slice::from_ref(&local) {
                 return None;
             }
-            if record.shape.is_view_descriptor() {
-                if !writes_self || !actual.path.is_empty() || self.is_parameter(actual.place) {
-                    return None;
-                }
+            if is_view {
                 regions.extend(self.local_view_backings(references, &local, record.id)?);
                 regions.push(local);
                 continue;
-            }
-            if !is_package(record.id) {
-                return None;
             }
             borrows_package = true;
             if writes_self {
@@ -155,18 +177,18 @@ impl BorrowedCallFrame<'_> {
                     }
                     continue;
                 }
-                if shared_mutation(types.iter(), record.id, &[FieldPath::Field(field.id)])
+                if shared_mutation_indexed(types, record.id, &[FieldPath::Field(field.id)])
                     != SharedMutation::Unbounded
                 {
                     // An unexamined structural field can contain a raw address.
-                    if !numeric_storage(types, field.field_type.as_structural()?) {
+                    if !numeric_storage_indexed(types, field.field_type.as_structural()?) {
                         return None;
                     }
                     continue;
                 }
                 let mut path = actual.path.clone();
                 path.push(Step::Field(field.identity));
-                if let Some(public) = crate::inline_descriptor_type(types.iter(), root, &path)
+                if let Some(public) = crate::inline_descriptor_type(types, root, &path)
                     && matches!(
                         public.shape,
                         StructuralTypeShape::Reference {
@@ -175,7 +197,7 @@ impl BorrowedCallFrame<'_> {
                         }
                     )
                 {
-                    let slot = descriptor_location(types, actual.place, root, &path, None)?;
+                    let slot = types.descriptor_location(actual.place, root, &path, None)?;
                     for (source, home_path) in
                         references.local_reference_homes(self.flow.id, self.at, &slot)?
                     {
@@ -183,13 +205,10 @@ impl BorrowedCallFrame<'_> {
                             return None;
                         }
                         let home_root = *self.flow.place_types.get(&source)?;
-                        let concrete = crate::runtime_structural_path_tip(
-                            types.iter(),
-                            home_root,
-                            &home_path,
-                        )?;
-                        if !numeric_storage(types, concrete.id)
-                            || shared_mutation(types.iter(), concrete.id, &[])
+                        let concrete =
+                            crate::runtime_structural_path_tip(types, home_root, &home_path)?;
+                        if !numeric_storage_indexed(types, concrete.id)
+                            || shared_mutation_indexed(types, concrete.id, &[])
                                 != SharedMutation::None
                         {
                             return None;
@@ -205,11 +224,11 @@ impl BorrowedCallFrame<'_> {
                         return None;
                     }
                     let root = *self.flow.place_types.get(&source)?;
-                    let concrete = crate::runtime_structural_path_tip(types.iter(), root, &path)?;
-                    if !numeric_storage(types, concrete.id) {
+                    let concrete = crate::runtime_structural_path_tip(types, root, &path)?;
+                    if !numeric_storage_indexed(types, concrete.id) {
                         return None;
                     }
-                    regions.push(descriptor_location(types, source, root, &path, None)?);
+                    regions.push(types.descriptor_location(source, root, &path, None)?);
                 }
             }
         }
@@ -246,7 +265,7 @@ impl BorrowedCallFrame<'_> {
     ) -> Option<Vec<(PlaceId, Vec<Step>)>> {
         let (place, path) = storage;
         let root = *self.flow.place_types.get(&place)?;
-        let public = crate::inline_descriptor_type(self.types.iter(), root, path)?;
+        let public = crate::inline_descriptor_type(self.types, root, path)?;
         if !matches!(
             public.shape,
             StructuralTypeShape::Reference {
@@ -256,15 +275,20 @@ impl BorrowedCallFrame<'_> {
         ) {
             return None;
         }
-        let slot = descriptor_location(self.types, place, root, path, None)?;
+        if !initializers
+            .iter()
+            .any(|init| (init.record, init.field) == member)
+        {
+            return None;
+        }
+        let slot = self.types.descriptor_location(place, root, path, None)?;
         let homes = references.local_reference_homes(self.flow.id, self.at, &slot)?;
         let mut pending: std::collections::BTreeSet<_> = homes.iter().collect();
         for init in initializers
             .iter()
             .filter(|init| (init.record, init.field) == member)
         {
-            let input = descriptor_location(
-                self.types,
+            let input = self.types.descriptor_location(
                 init.input.place,
                 *self.flow.place_types.get(&init.input.place)?,
                 &init.input.path,
@@ -291,18 +315,28 @@ impl CallableValueProgram<'_> {
         &mut self,
         initializers: &[(MachineId, Vec<PackageReferenceInitializer<'_>>)],
     ) {
+        if initializers.is_empty() {
+            return;
+        }
         let types = self.structural_types;
+        let type_index = StructuralTypeIndex::new(types);
         let mut changes = Vec::new();
-        let mut references = DescriptorAnalysis::with_reference_slots(types, &self.graph);
+        let mut references =
+            DescriptorAnalysis::with_reference_slots_indexed(types, &type_index, &self.graph);
         for (ordinal, flow) in self.graph.iter().enumerate() {
             let Ok(i) = initializers.binary_search_by_key(&flow.id, |row| row.0) else {
                 continue;
             };
             let fields = &initializers[i].1;
+            if fields.is_empty() {
+                continue;
+            }
             let Ok(body) = self.bodies.binary_search_by_key(&flow.id, |row| row.0) else {
                 continue;
             };
             let body = &self.bodies[body].1;
+            let mut package_records: Option<arena::IdSet<StructuralTypeId>> = None;
+            let mut parameter_places: Option<arena::IdSet<PlaceId>> = None;
             for (&at, writes) in &flow.payload_invalidations {
                 if !writes.iter().any(Option::is_none)
                     || flow.unresolved_contents_writes.contains(&at)
@@ -327,27 +361,34 @@ impl CallableValueProgram<'_> {
                     .map(|(loc, (_, access))| {
                         Some(terminal_psi::StructuralArgument {
                             place: loc.root,
-                            path: descriptor_path(
-                                types,
-                                *flow.place_types.get(&loc.root)?,
-                                &loc.path,
-                            )?,
+                            path: type_index
+                                .descriptor_path(*flow.place_types.get(&loc.root)?, &loc.path)?,
                             access: *access,
                         })
                     })
                     .collect();
                 let Some(args) = args else { continue };
+                let package_records = package_records.get_or_insert_with(|| {
+                    let mut set = arena::IdSet::new();
+                    for init in fields {
+                        set.insert(init.record);
+                    }
+                    set
+                });
+                let parameter_places =
+                    parameter_places.get_or_insert_with(|| parameter_place_set(flow));
                 let frame = BorrowedCallFrame {
-                    types,
+                    types: &type_index,
                     catalog: self.catalog,
                     flow,
+                    parameter_places,
                     at,
                 };
                 if let Some(writes) = frame.argument_writes(
                     callee,
                     &args,
                     &mut references,
-                    |ty| fields.iter().any(|init| init.record == ty),
+                    |ty| package_records.contains(ty),
                     |refs, place, path, record, field| {
                         frame.checked_field_homes(refs, fields, (place, path), (record, field))
                     },

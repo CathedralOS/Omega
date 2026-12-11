@@ -186,19 +186,20 @@ impl FlowAdapter<'_> {
         {
             self.graph.payload_edge_predicates.insert(
                 position,
-                [true, false]
-                    .into_iter()
-                    .map(|polarity| {
-                        Some(semantic_vocabulary::Proposition::Equal(
-                            ScalarTerm::Boolean(polarity),
-                            term.clone(),
-                        ))
-                    })
-                    .collect(),
+                vec![
+                    Some(semantic_vocabulary::Proposition::Equal(
+                        ScalarTerm::Boolean(true),
+                        term.clone(),
+                    )),
+                    Some(semantic_vocabulary::Proposition::Equal(
+                        ScalarTerm::Boolean(false),
+                        term,
+                    )),
+                ],
             );
         }
 
-        if self.graph.normal_exits.contains(&position) {
+        if self.graph.normal_exits.last() == Some(&position) {
             self.record_normal_exit_handbacks(&mut step)?;
         }
 
@@ -296,7 +297,7 @@ impl FlowAdapter<'_> {
                 .iter()
                 .map(|parameter| DescriptorLocation::whole(parameter.place))
                 .collect::<Vec<_>>();
-            let mut bindings = Vec::new();
+            let mut bindings = Vec::with_capacity(arguments.len());
             let mut definitions = Vec::new();
             for (argument, parameter) in arguments.iter().zip(&block.structural_parameters) {
                 if argument.access != parameter.access {
@@ -555,6 +556,7 @@ impl FlowAdapter<'_> {
                 self.graph.calls.insert(position, None);
             }
         }
+        step.inputs.reserve(structural_arguments.len());
         for argument in structural_arguments {
             if let Some(source) = self.location(argument.place, &argument.path, None) {
                 step.inputs.push((Some(source), None));
@@ -683,8 +685,12 @@ impl FlowAdapter<'_> {
                 edge.definitions
                     .push(self.location(action.place(), action.path(), None)?);
             }
-            edge.definitions.sort();
-            edge.definitions.dedup();
+            if edge.definitions.len() > 1 {
+                if !edge.definitions.is_sorted() {
+                    edge.definitions.sort();
+                }
+                edge.definitions.dedup();
+            }
             *self.failure_successor = None;
         }
         Some(())

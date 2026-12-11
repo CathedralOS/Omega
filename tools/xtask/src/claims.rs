@@ -434,26 +434,28 @@ fn fetch_error(error: String) -> u8 {
 }
 
 fn remote_head(repo: &Path) -> Result<String, u8> {
-    let ls = Command::new("git")
+    let remote_listing = Command::new("git")
         .args(["ls-remote", "origin", CLAIMS_REF])
         .current_dir(repo)
         .stdin(Stdio::null())
         .output()
-        .map_err(|e| {
-            eprintln!("claims: git ls-remote failed: {e}");
+        .map_err(|error| {
+            eprintln!("claims: git ls-remote failed: {error}");
             1u8
         })?;
-    if !ls.status.success() {
+    if !remote_listing.status.success() {
         eprintln!("claims: cannot read the remote registry reference");
         return Err(1);
     }
-    for line in String::from_utf8_lossy(&ls.stdout).lines() {
-        let mut fields = line.split_whitespace();
-        let (Some(version), Some(name)) = (fields.next(), fields.next()) else {
+    for line in String::from_utf8_lossy(&remote_listing.stdout).lines() {
+        let mut reference_fields = line.split_whitespace();
+        let (Some(version), Some(reference_name)) =
+            (reference_fields.next(), reference_fields.next())
+        else {
             continue;
         };
-        // ls-remote matches patterns by suffix; keep only the exact name.
-        if name == CLAIMS_REF {
+        // ls-remote matches patterns by suffix; keep only the exact reference name.
+        if reference_name == CLAIMS_REF {
             return Ok(version.to_owned());
         }
     }
@@ -780,14 +782,14 @@ fn option_value<'a>(
 /// Help and malformed requests never need a workspace or registry connection.
 /// A value such as `--text --help` remains text, not a help option.
 fn parse(args: &[String]) -> Result<Option<Request>, String> {
-    let mut args = args.iter().map(String::as_str);
-    let Some(command) = args.next() else {
+    let mut remaining_arguments = args.iter().map(String::as_str);
+    let Some(command) = remaining_arguments.next() else {
         return Ok(None);
     };
     match command {
         "-h" | "--help" => Ok(None),
         "status" => {
-            if let Some(option) = args.next() {
+            if let Some(option) = remaining_arguments.next() {
                 return match option {
                     "-h" | "--help" => Ok(None),
                     _ => Err(format!("unknown option `{option}` for `status`")),
@@ -801,20 +803,20 @@ fn parse(args: &[String]) -> Result<Option<Request>, String> {
             let mut owner = String::from("agent");
             let mut paths = Vec::new();
             let mut note = None;
-            while let Some(option) = args.next() {
+            while let Some(option) = remaining_arguments.next() {
                 match option {
                     "-h" | "--help" => return Ok(None),
-                    "--board" => board = Some(option_value(&mut args, option)?),
-                    "--item" => item = option_value(&mut args, option)?,
-                    "--owner" => owner = option_value(&mut args, option)?,
+                    "--board" => board = Some(option_value(&mut remaining_arguments, option)?),
+                    "--item" => item = option_value(&mut remaining_arguments, option)?,
+                    "--owner" => owner = option_value(&mut remaining_arguments, option)?,
                     "--path" => paths.extend(
-                        option_value(&mut args, option)?
+                        option_value(&mut remaining_arguments, option)?
                             .split(',')
                             .flat_map(str::split_whitespace)
                             .filter(|path| !path.is_empty())
                             .map(str::to_owned),
                     ),
-                    "--note" => note = Some(option_value(&mut args, option)?),
+                    "--note" => note = Some(option_value(&mut remaining_arguments, option)?),
                     _ => return Err(format!("unknown option `{option}` for `claim`")),
                 }
             }
@@ -831,10 +833,10 @@ fn parse(args: &[String]) -> Result<Option<Request>, String> {
         }
         "release" => {
             let mut ticket = String::new();
-            while let Some(option) = args.next() {
+            while let Some(option) = remaining_arguments.next() {
                 match option {
                     "-h" | "--help" => return Ok(None),
-                    "--ticket" => ticket = option_value(&mut args, option)?,
+                    "--ticket" => ticket = option_value(&mut remaining_arguments, option)?,
                     _ => return Err(format!("unknown option `{option}` for `release`")),
                 }
             }
@@ -845,10 +847,10 @@ fn parse(args: &[String]) -> Result<Option<Request>, String> {
         }
         "renew" => {
             let mut tickets = Vec::new();
-            while let Some(option) = args.next() {
+            while let Some(option) = remaining_arguments.next() {
                 match option {
                     "-h" | "--help" => return Ok(None),
-                    "--ticket" => tickets.push(option_value(&mut args, option)?),
+                    "--ticket" => tickets.push(option_value(&mut remaining_arguments, option)?),
                     _ => return Err(format!("unknown option `{option}` for `renew`")),
                 }
             }
@@ -857,11 +859,11 @@ fn parse(args: &[String]) -> Result<Option<Request>, String> {
         "note" => {
             let mut ticket = String::new();
             let mut text = String::new();
-            while let Some(option) = args.next() {
+            while let Some(option) = remaining_arguments.next() {
                 match option {
                     "-h" | "--help" => return Ok(None),
-                    "--ticket" => ticket = option_value(&mut args, option)?,
-                    "--text" => text = option_value(&mut args, option)?,
+                    "--ticket" => ticket = option_value(&mut remaining_arguments, option)?,
+                    "--text" => text = option_value(&mut remaining_arguments, option)?,
                     _ => return Err(format!("unknown option `{option}` for `note`")),
                 }
             }

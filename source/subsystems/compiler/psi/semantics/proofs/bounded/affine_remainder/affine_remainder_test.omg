@@ -1,0 +1,81 @@
+use affine_remainder.omg as ar;
+
+public trait BoundedAffineRemainderTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_quotient_relation_and_dividend_bound()
+    satisfies BoundedAffineRemainderTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|ar|::map_quotient_relation_kind(true, 0i64, true, 0i64) == |ar|::QUOT_REL_LE);
+    assert_true(|ar|::map_quotient_relation_kind(true, 5i64, true, 0i64) == |ar|::QUOT_REL_LE);
+    assert_true(|ar|::map_quotient_relation_kind(true, -1i64, true, 0i64) == |ar|::QUOT_REL_ERR);
+    assert_true(|ar|::map_quotient_relation_kind(false, 0i64, true, 1i64) == |ar|::QUOT_REL_LT);
+    assert_true(|ar|::map_quotient_relation_kind(false, 0i64, true, 0i64) == |ar|::QUOT_REL_ERR);
+
+    // Upper bound clamps negative U up to 0; lower bound clamps positive L down to 0.
+    let ub_neg: |ar|::DividendBoundResult = |ar|::map_dividend_bound_endpoint(true, false, true, true, -7i64);
+    assert_true(ub_neg.kind == |ar|::DIV_BOUND_UPPER && ub_neg.endpoint == 0i64);
+
+    let ub_pos: |ar|::DividendBoundResult = |ar|::map_dividend_bound_endpoint(false, true, true, true, 12i64);
+    assert_true(ub_pos.kind == |ar|::DIV_BOUND_UPPER && ub_pos.endpoint == 12i64);
+
+    let lb_pos: |ar|::DividendBoundResult = |ar|::map_dividend_bound_endpoint(true, false, true, false, 4i64);
+    assert_true(lb_pos.kind == |ar|::DIV_BOUND_LOWER && lb_pos.endpoint == 0i64);
+
+    let lb_neg: |ar|::DividendBoundResult = |ar|::map_dividend_bound_endpoint(true, false, true, false, -9i64);
+    assert_true(lb_neg.kind == |ar|::DIV_BOUND_LOWER && lb_neg.endpoint == -9i64);
+
+    // Unproved divisor (neither > 0 nor < -1) rejects.
+    let bad_div: |ar|::DividendBoundResult = |ar|::map_dividend_bound_endpoint(false, false, true, true, 5i64);
+    assert_true(bad_div.kind == |ar|::DIV_BOUND_ERR);
+}
+
+public machine test_polynomial_normalization()
+    satisfies BoundedAffineRemainderTests::run
+    crashes? Trap
+    terminates?
+{
+    // Keys [1, 1, 2, 2, 3] with coeffs [5, -5, 3, 4, 0]: key 1 cancels, key 2 combines to 7, key 3 skipped.
+    let keys: [u64; 8] = [1u64, 1u64, 2u64, 2u64, 3u64, 0u64, 0u64, 0u64];
+    let coeffs: [i64; 8] = [5i64, -5i64, 3i64, 4i64, 0i64, 0i64, 0i64, 0i64];
+    let res: |ar|::MonomialSummary = |ar|::summarize_normalized_polynomial(keys, coeffs, 5u64);
+    assert_true(res.valid && res.kept_count == 1u64 && res.cancelled_count == 1u64);
+
+    // All distinct non-zero terms keep all 3.
+    let d_keys: [u64; 8] = [1u64, 2u64, 3u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let d_coeffs: [i64; 8] = [2i64, -3i64, 7i64, 0i64, 0i64, 0i64, 0i64, 0i64];
+    let res2: |ar|::MonomialSummary = |ar|::summarize_normalized_polynomial(d_keys, d_coeffs, 3u64);
+    assert_true(res2.valid && res2.kept_count == 3u64 && res2.cancelled_count == 0u64);
+}
+
+public machine test_multiple_zero_bound_matching()
+    satisfies BoundedAffineRemainderTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|ar|::matches_multiple_zero_bound(true, true, true, true, false, false));
+    assert_true(|ar|::matches_multiple_zero_bound(true, true, false, false, true, true));
+    assert_true(!|ar|::matches_multiple_zero_bound(false, true, true, true, false, false));
+    assert_true(!|ar|::matches_multiple_zero_bound(true, false, true, true, false, false));
+    assert_true(!|ar|::matches_multiple_zero_bound(true, true, true, false, false, false));
+}

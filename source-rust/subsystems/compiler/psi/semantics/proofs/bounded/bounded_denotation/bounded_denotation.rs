@@ -13,7 +13,6 @@ use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::collections::HashMap;
 
-use arena::HandleKeyMap;
 use bignum::BigInt;
 use mathematical_kernel::{
     Budget, Context, CoreError, DEFAULT_CONVERSION_STEPS, Declaration, Level,

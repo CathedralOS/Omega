@@ -1,0 +1,57 @@
+use {system}/arguments.omg as args;
+use {omega}/language/core/authority/process_authority.omg as auth;
+machine ok(
+    item: |args|::ArgumentRead,
+    want: u64
+) -> bool {
+    transition item {
+        |args|::ArgumentRead::Ok { length } -> (length == want),
+        _ -> false
+    }
+}
+machine short(
+    item: |args|::ArgumentRead,
+    want: u64
+) -> bool {
+    transition item {
+        |args|::ArgumentRead::InsufficientStorage { required } -> (required == want),
+        _ -> false
+    }
+}
+machine ended(
+    item: |args|::ArgumentRead
+) -> bool {
+    transition item {
+        |args|::ArgumentRead::End -> true,
+        _ -> false
+    }
+}
+machine entry()
+    reaches |auth|::ProcessArguments
+    crashes? Trap
+{
+    mutable fixed: [u8; 4096];
+    mutable wide: [u8; 5010];
+    mutable item: [u8; 5000];
+    let a: u64 = |args|::CommandLine::read_command_line(@mutable fixed);
+    let b: u64 = |args|::CommandLine::read_command_line_slice(@mutable wide[..]);
+    let joined: bool = a == 4096 && fixed[0] == 112 && fixed[1] == 32 && fixed[2] == 32 && fixed[4095] == 97 && b == 5005 && wide[0] == 112 && wide[1] == 32
+        && wide[2] == 32 && wide[3] == 97 && wide[4098] == 97 && wide[5001] == 97 && wide[5002] == 88 && wide[5003] == 32 && wide[5004] == 122;
+    wide[3] = 123u8;
+    let n: u64 = |args|::CommandLine::read_command_line_slice(@mutable wide[0..3]);
+    let zero: u64 = |args|::CommandLine::read_command_line_slice(@mutable wide[0..0]);
+    let empty: |args|::ArgumentRead = |args|::ProcessArgumentReader::read_argument(1, @mutable item[0..0]);
+    let too_short: |args|::ArgumentRead = |args|::ProcessArgumentReader::read_argument(2, @mutable item[0..2]);
+    let long: |args|::ArgumentRead = |args|::ProcessArgumentReader::read_argument(2, @mutable item[..]);
+    let long_ok: bool = ok(long, 5000) && item[4096] == 97 && item[4999] == 88;
+    let last: |args|::ArgumentRead = |args|::ProcessArgumentReader::read_argument(3, @mutable item[0..1]);
+    let past: |args|::ArgumentRead = |args|::ProcessArgumentReader::read_argument(4, @mutable item[0..0]);
+    transition joined && n == 3 && wide[3] == 123 && zero == 0 && ok(empty, 0) && short(too_short, 5000) && long_ok && ok(last, 1) && item[0] == 122
+            && ended(past) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}

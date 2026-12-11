@@ -105,34 +105,37 @@ impl Denotation {
 
     pub(super) fn adopt_numerals(
         &mut self,
-        pos: NumeralPositions,
+        numeral_positions: NumeralPositions,
     ) -> Result<(), BoundedDenotationError> {
-        let ctors = [
-            (NumeralCtor::Double, pos.double),
-            (NumeralCtor::Odd, pos.odd),
-            (NumeralCtor::Negate, pos.negate),
+        let constructors = [
+            (NumeralCtor::Double, numeral_positions.double),
+            (NumeralCtor::Odd, numeral_positions.odd),
+            (NumeralCtor::Negate, numeral_positions.negate),
         ];
-        self.tables.numeral_zero = Some(pos.zero);
-        for (c, p) in ctors {
-            self.tables.numeral_ctors[c.slot()] = Some(p);
+        self.tables.numeral_zero = Some(numeral_positions.zero);
+        for (constructor, position) in constructors {
+            self.tables.numeral_ctors[constructor.slot()] = Some(position);
         }
         let _ = self.math_literal(BigInt::zero())?;
-        let (int, base) = (self.integer_constant()?, pos.zero as usize);
-        let mut vals: Vec<Option<BigInt>> =
-            vec![None; self.declarations.len().saturating_sub(base)];
-        if let Some(first) = vals.first_mut() {
+        let (integer_type, zero_position) =
+            (self.integer_constant()?, numeral_positions.zero as usize);
+        let mut numeral_values: Vec<Option<BigInt>> =
+            vec![None; self.declarations.len().saturating_sub(zero_position)];
+        if let Some(first) = numeral_values.first_mut() {
             *first = Some(BigInt::zero());
         }
         let one = BigInt::from_u64(1);
-        for index in pos.negate as usize + 1..self.declarations.len() {
-            let Ok(decl_pos) = u32::try_from(index) else {
+        for declaration_index in numeral_positions.negate as usize + 1..self.declarations.len() {
+            let Ok(declaration_position) = u32::try_from(declaration_index) else {
                 break;
             };
-            let decl = &self.declarations[index];
-            let Some(body) = decl.body else {
+            let declaration = &self.declarations[declaration_index];
+            let Some(body) = declaration.body else {
                 continue;
             };
-            if decl.level_arity != 0 || !self.arena.structurally_equal(decl.ty, int) {
+            if declaration.level_arity != 0
+                || !self.arena.structurally_equal(declaration.ty, integer_type)
+            {
                 continue;
             }
             let Term::Apply { function, argument } = self.arena.get(body) else {
@@ -140,48 +143,53 @@ impl Denotation {
             };
             let (
                 Term::Constant {
-                    declaration: f,
-                    levels: fl,
+                    declaration: constructor_position,
+                    levels: constructor_levels,
                 },
                 Term::Constant {
-                    declaration: pre,
-                    levels: pl,
+                    declaration: prefix_position,
+                    levels: prefix_levels,
                 },
             ) = (self.arena.get(function), self.arena.get(argument))
             else {
                 continue;
             };
-            if !fl.is_empty() || !pl.is_empty() {
+            if !constructor_levels.is_empty() || !prefix_levels.is_empty() {
                 continue;
             }
-            let Some(&(ctor, _)) = ctors.iter().find(|&&(_, p)| p == f) else {
+            let Some(&(constructor, _)) = constructors
+                .iter()
+                .find(|&&(_, position)| position == constructor_position)
+            else {
                 continue;
             };
-            let Some(pv) = (pre as usize)
-                .checked_sub(base)
-                .and_then(|o| vals.get(o))
+            let Some(prefix_value) = (prefix_position as usize)
+                .checked_sub(zero_position)
+                .and_then(|prefix_index| numeral_values.get(prefix_index))
                 .and_then(Option::as_ref)
             else {
                 continue;
             };
-            let positive = !pv.is_negative() && !pv.is_zero();
-            let val = match ctor {
-                NumeralCtor::Double if positive => Some(pv.add(pv)),
-                NumeralCtor::Odd if !pv.is_negative() => Some(pv.add(pv).add(&one)),
-                NumeralCtor::Negate if positive => Some(pv.negate()),
+            let positive = !prefix_value.is_negative() && !prefix_value.is_zero();
+            let decoded_numeral = match constructor {
+                NumeralCtor::Double if positive => Some(prefix_value.add(prefix_value)),
+                NumeralCtor::Odd if !prefix_value.is_negative() => {
+                    Some(prefix_value.add(prefix_value).add(&one))
+                }
+                NumeralCtor::Negate if positive => Some(prefix_value.negate()),
                 _ => None,
             };
             self.tables
                 .numeral_prefixes
-                .entry((ctor, pre))
-                .or_insert(decl_pos);
-            if let Some(val) = val {
-                vals[index - base] = Some(val.clone());
-                self.record_closed_math_value(decl_pos, val.clone());
+                .entry((constructor, prefix_position))
+                .or_insert(declaration_position);
+            if let Some(numeral_value) = decoded_numeral {
+                numeral_values[declaration_index - zero_position] = Some(numeral_value.clone());
+                self.record_closed_math_value(declaration_position, numeral_value.clone());
                 self.tables
                     .math_terms
-                    .entry(MathTermKey::Closed(val))
-                    .or_insert(decl_pos);
+                    .entry(MathTermKey::Closed(numeral_value))
+                    .or_insert(declaration_position);
             }
         }
         Ok(())

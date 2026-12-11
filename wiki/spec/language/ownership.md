@@ -34,11 +34,11 @@ the package witness association and exact borrowed places (see
 ## Property declarations
 
 Lowercase bracket properties attach to a data declaration or type parameter, as
-in `data Box<T [copy]> [copy]`. They are separate from domain qualifications
+in `data Box<Value [copy]> [copy]`. They are separate from domain qualifications
 and generate no callable behavior. The compiler derives `sized`, and checks
 explicit `copy` and `linear` requests at the declaration, rejecting mismatches
 rather than weakening them. Fields and locals never redeclare a type's
-multiplicity: every use of `T` gets the multiplicity fixed by `T`'s declaration
+multiplicity: every use of `Value` gets the multiplicity fixed by `Value`'s declaration
 and concrete generic arguments, which no conformance, provider, or lowering can
 change.
 
@@ -46,7 +46,7 @@ Opaque boundary properties require accepted provider evidence. Ordinary
 packages cannot attach structural properties to foreign types or grant
 themselves opaque claims. Outside specified derived judgments, omitted
 properties are not inferred, and there is no negative property syntax. Colon
-bounds like `T: copy` and detached attribute prefixes do not declare
+bounds like `Value: copy` and detached attribute prefixes do not declare
 properties. The property list admits `copy` and `linear`. Resource protocols
 follow [the operation and storage rules](../resources/suspension.md), and
 binding-local `[erased]` has its own
@@ -65,7 +65,7 @@ consumed inhabitant and no requirement that linear types exclude zero.
 [Default-domain gating](dependent_values.md#default-domains-and-zero-initialization)
 separately governs when storage can be read as a value.
 
-Use an ordinary sum such as `Empty | Live(Task<T>)` for conditional ownership:
+Use an ordinary sum such as `Empty | Live(Task<Value>)` for conditional ownership:
 the live case owns the task obligation, while empty storage is not a fabricated
 consumed task. Establishing one value creates one obligation; moves, calls,
 returns, receives, and storage operations transfer it rather than copying it.
@@ -118,7 +118,7 @@ independent reconstruction and publication.
 
 Every named local declares its type at the binding, even when initialized from
 another local, a suffixed literal, or a machine with a known return type. Write
-`let name: T = value;` for a frozen runtime local or `mutable name: T = value;`
+`let name: Type = value;` for a frozen runtime local or `mutable name: Type = value;`
 for a writable runtime local (`const` remains strictly compile-time; `let
 mutable` is retired), and the checker verifies the initializer against that
 type. A local declared before initialization also writes its type.
@@ -126,35 +126,35 @@ type. A local declared before initialization also writes its type.
 fields using the subject's declaration.
 
 ```omega
-machine keep(x: i32 in Positive) -> i32 in Positive {
-    let y: i32 in Positive = x;
-    y
+machine keep(input: i32 in Positive) -> i32 in Positive {
+    let preserved: i32 in Positive = input;
+    preserved
 }
 ```
 
-Here `x` already carries `Positive`. With a plain `i32`, the same initializer
-fails even when the checker can prove `x > 0`; establishing membership requires
-an authorized route such as `x as +Positive` with its premises proved.
-`let y = x;` fails for either input. Ordinary
+Here `input` already carries `Positive`. With a plain `i32`, the same initializer
+fails even when the checker can prove `input > 0`; establishing membership requires
+an authorized route such as `input as +Positive` with its premises proved.
+`let preserved = input;` fails for either input. Ordinary
 [generic argument inference](generics.md#structural-type-equations-and-inference)
 still works inside the initializer.
 
 ## Owned local mutability
 
 Mutating an established local's owned storage requires declaring it with
-`mutable name: T` (not `let name: T`). This covers direct assignment, writes to
+`mutable name: Type` (not `let name: Type`). This covers direct assignment, writes to
 owned fields or array elements, and creating `@mutable` or `@write` loans to
 those places. A callee cannot grant writable access that the caller's place
 lacks. Initialization still follows ordinary establishment rules.
 
 Machine parameter declarations are always immutable logical inputs and cannot
-carry a `mutable` binding modifier (`machine f(mutable x: T)` rejects): in a
-signature, `mutable` appears only as exclusive borrow access (`@mutable T`). A
+carry a `mutable` binding modifier (`machine update(mutable input: Type)` rejects): in a
+signature, `mutable` appears only as exclusive borrow access (`@mutable Type`). A
 body that needs a writable local copy of an owned by-value parameter declares a
-`mutable` local with a distinct name (`mutable updated: T = param;`).
+`mutable` local with a distinct name (`mutable updated: Type = input;`).
 
 Binding mutability is not deep immutability. A frozen `let` local holding an
-existing `@mutable T` or `@write T` can use or reborrow that reference's
+existing `@mutable Type` or `@write Type` can use or reborrow that reference's
 authorized referent without being `mutable` itself: replacing the reference
 carrier and writing through it are separate operations. The same applies to a
 reference stored in a record field.
@@ -175,14 +175,14 @@ writes of a legal one.
 ## Borrows and aliases
 
 Reference types and borrow expressions both start with `@`. Each `@` adds one
-layer: `@@T` is a reference to a reference, and `@@x` borrows a borrow.
+layer: `@@Value` is a reference to a reference, and `@@target` borrows a borrow.
 `mutable` or `write` sets the access granted by that layer.
 
 | Source access | Authority |
 | --- | --- |
-| `@T` | Shared observation under its loan contract. |
-| `@mutable T` | Exclusive observation and mutation. |
-| `@write T` | Exclusive mutation without observation of existing content. |
+| `@Value` | Shared observation under its loan contract. |
+| `@mutable Value` | Exclusive observation and mutation. |
+| `@write Value` | Exclusive mutation without observation of existing content. |
 
 These are ordinary loan modes, not exemptions from
 [domain-owned access policy](domains.md#domain-owned-read-and-write-authority).
@@ -202,7 +202,7 @@ carrier, not ownership of its referent. Borrowed arguments always refer to the
 original storage, never a caller-side snapshot taken because the referent is
 small.
 
-`@write T` requires an existing valid `T`, not vacant construction storage.
+`@write Value` requires an existing valid `Value`, not vacant construction storage.
 Attenuating mutable access to write-only cannot be reversed back into readable
 access, and exclusivity prevents reading old content through another alias.
 Metadata, written inputs, and proof facts may assist a write, but loading the
@@ -293,7 +293,7 @@ incomplete owner, and that every path handing the storage back restores it
 first. Unknown access or outcomes force refusal, and the judgment must hold for
 every implementation the requirement permits.
 
-For example, in `conn.session = Tls::advance(conn.session);`, moving the
+For example, in `connection.session = Tls::advance(connection.session);`, moving the
 session leaves a hole until the assignment writes back the returned value. The
 checker admits the call when it can touch only the detached session and its
 outcomes allow restoration, and rejects it if a carried reference, callback, or
@@ -306,8 +306,8 @@ cancellation, recoverable failure, and abandonment keep the rules above.
 
 ## Consumers and cleanup
 
-Each parameter's type determines ownership: `value: T` takes an owned value,
-while `value: @T` and `value: @mutable T` take references. A qualified machine
+Each parameter's type determines ownership: `value: Value` takes an owned value,
+while `value: @Value` and `value: @mutable Value` take references. A qualified machine
 name adds no hidden argument or ownership category, and every call preserves
 the parameter's transfer, loan, cleanup, and disposition obligations. For
 example, `Resource::close(move resource)` transfers ownership to a consuming
@@ -327,7 +327,7 @@ A cleanup hook must return normally — infallible, nonblocking, non-suspending,
 free of abnormal outcomes — and need no runtime authority beyond its explicit
 value parameter. Termination alone is not enough: the hook's transitive
 contract must exclude both process exit and crashes. At the death edge, the
-compiler transfers ownership of the value to the selected machine's `value: T`
+compiler transfers ownership of the value to the selected machine's `value: Value`
 parameter just like a consuming call.
 [Nominal cleanup](../terminal-psi/ownership.md#nominal-cleanup) governs both
 the cleanup edge and ordinary consuming early-disposal calls.
@@ -337,13 +337,13 @@ The data declaration's owning package authorizes nominal cleanup via
 a named domain. Inheritance and conjunction allow zero or one distinct resolved
 machine application: identical selections merge and differing selections
 conflict, with no overrides or sequencing. The cleanup operation is an
-independent static machine taking exactly one owned parameter (`value: T`), not
+independent static machine taking exactly one owned parameter (`value: Value`), not
 a data-owned method. Exact owner, type, and disposition identity — not a
-receiver flag or `T::drop` name lookup — selects the cleanup edge. An ordinary
+receiver flag or `Value::drop` name lookup — selects the cleanup edge. An ordinary
 machine named `drop` has no special meaning.
 
 Because cleanup ends the value, the selected cleanup machine owns it. A value
-with a selected cleanup moves and passes through calls like any owned `T`,
+with a selected cleanup moves and passes through calls like any owned `Value`,
 ending at one explicit place: a complete consuming pattern that dismantles the
 wrapper into its owned components.
 
@@ -388,7 +388,7 @@ resource never permits dismantling that resource.
 
 **What the pattern does.** It consumes the whole value and splits its active
 structure under ordinary ownership rules. The wrapper's nominal cleanup
-obligation ends there, leaving no `T` to clean up. Bound components become
+obligation ends there, leaving no `Value` to clean up. Bound components become
 ordinary owned values, while components ignored with `_` or `..` keep their own
 disposal obligations and run their own cleanup. Independent obligations carried
 on the whole occurrence — such as capacity claims, provider completions, or
@@ -488,7 +488,7 @@ transfers.
 ## Content and ownership
 
 Whole-claim conservation requires neither dependent types nor divisibility.
-Only an exact qualification's owner-unique `Content<Owner, A>` projection adds
+Only an exact qualification's owner-unique `Content<Owner, Atom>` projection adds
 [content conservation](../resources/content_custody.md). Its n-ary theorem
 supplements whole-claim accounting; per-child containment or matching scalar
 totals cannot rule out overlapping children. Retired content leaves checked
@@ -497,8 +497,8 @@ custody without necessarily implying destruction or reclamation.
 Borrowed subranges and access views can share one owned root without splitting
 its content, whereas independently owned children require conservation. Merging
 cannot restore discarded permissions; authority that must return needs its own
-loan or claim. A counted pool of `n` units is not a protocol requiring delivery
-to `n` distinct destinations.
+loan or claim. A counted pool of `count` units is not a protocol requiring delivery
+to `count` distinct destinations.
 
 Copyability alone grants no concurrent sharing permission. Erasure and dropping
 qualifications preserve outstanding loans and claims. Multiplicity may leave

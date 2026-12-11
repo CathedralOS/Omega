@@ -281,14 +281,14 @@ pub(in crate::names) fn assign_machine_symbols(
                     ),
                     crate::source_symbols::SymbolLookup::NotFound
                 );
-                (path, symbol, requirement.source_span(), requirement_family)
+                (path, symbol, requirement, requirement_family)
             });
             let target_is_trait = match exact_requirement {
                 Some((_, _, _, true)) => {
                     conformance.symbol = SymbolHandle::invalid();
                     false
                 }
-                Some((path, symbol, source_span, false)) if symbol.is_valid() => {
+                Some((path, symbol, requirement, false)) if symbol.is_valid() => {
                     if top_level_requirement_symbols.contains(&symbol) {
                         conformance.symbol = symbol;
                     } else {
@@ -297,7 +297,7 @@ pub(in crate::names) fn assign_machine_symbols(
                             Diagnostic::error(format!(
                                 "machine satisfaction target `{path}` is an ordinary machine, not an explicit top-level `boundary requirement`"
                             ))
-                            .with_source_span(source_span)
+                            .with_source_span(requirement.source_span())
                             .with_refusal_kind(
                                 diagnostics::ResolutionRefusalKind::InvalidSatisfactionTarget,
                             ),
@@ -305,7 +305,7 @@ pub(in crate::names) fn assign_machine_symbols(
                     }
                     false
                 }
-                Some((path, _, source_span, false)) => {
+                Some((path, _, requirement, false)) => {
                     conformance.symbol = top_level_symbol_for_source(
                         symbols,
                         SymbolKind::Trait,
@@ -315,7 +315,7 @@ pub(in crate::names) fn assign_machine_symbols(
                         symbols.lookup_signature_free_top_level_from_source_matching(
                             &path,
                             &[SymbolKind::Operator],
-                            source_span,
+                            requirement.source_span(),
                             |_| true,
                         ),
                         crate::source_symbols::SymbolLookup::NotFound
@@ -325,22 +325,27 @@ pub(in crate::names) fn assign_machine_symbols(
                             Diagnostic::error(format!(
                                 "cannot satisfy transparent refinement `{path}` directly; satisfy its base trait instead"
                             ))
-                            .with_source_span(source_span)
+                            .with_source_span(requirement.source_span())
                             .with_refusal_kind(
                                 diagnostics::ResolutionRefusalKind::InvalidSatisfactionTarget,
                             ),
                         );
                         conformance.symbol = SymbolHandle::invalid();
-                    } else if !conformance.symbol.is_valid() && !names_operator {
+                    } else if !names_operator
+                        && symbols.find_child_by_name_and_kind(
+                            conformance.symbol, requirement.as_str(), SymbolKind::State,
+                        ).is_none()
+                    {
                         diagnostics.push(
                             Diagnostic::error(format!(
                                 "machine satisfaction target `{path}` does not resolve to an exact trait requirement or top-level `boundary requirement`"
                             ))
-                            .with_source_span(source_span)
+                            .with_source_span(requirement.source_span())
                             .with_refusal_kind(
                                 diagnostics::ResolutionRefusalKind::InvalidSatisfactionTarget,
                             ),
                         );
+                        conformance.symbol = SymbolHandle::invalid();
                     }
                     conformance.symbol.is_valid()
                 }

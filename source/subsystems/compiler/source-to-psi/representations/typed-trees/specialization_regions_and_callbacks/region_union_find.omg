@@ -1,0 +1,292 @@
+public const UF_OK: u8 = 0u8;
+public const UF_CONFLICT_DISTINCT_DECLARED: u8 = 1u8;
+public const UF_INVALID_INDEX: u8 = 2u8;
+
+public const BIND_OK: u8 = 0u8;
+public const BIND_COUNT_MISMATCH: u8 = 1u8;
+public const BIND_FORMAL_DISAGREEMENT: u8 = 2u8;
+
+public data RegionId [copy] {
+    declaration: u64;
+    ordinal: u64;
+}
+
+public data RegionClassEntry [copy] {
+    parent: u64;
+    has_pin: bool;
+    pinned: RegionId;
+}
+
+public data AssignedRegion [copy] {
+    assigned: bool;
+    region: RegionId;
+}
+
+public data RegionBindingPair [copy] {
+    formal: RegionId;
+    actual: RegionId;
+}
+
+public data RegionBindingResult [copy] {
+    status: u8;
+    bound_count: u64;
+}
+
+public machine region_eq(
+    a: RegionId,
+    b: RegionId
+) -> bool {
+    a.declaration == b.declaration && a.ordinal == b.ordinal
+}
+
+public machine init_uf_loop(
+    entries: @mutable [RegionClassEntry],
+    size: u64,
+    idx: u64
+)
+    requires size <= entries.length
+    requires idx <= size
+    terminates by size - idx
+{
+    match idx == size {
+        true -> {
+        },
+        false -> {
+            entries[idx] = RegionClassEntry {
+                parent: idx,
+                has_pin: false,
+                pinned: RegionId { declaration: 0u64, ordinal: 0u64 }
+            };
+            init_uf_loop(entries, size, idx + 1u64)
+        }
+    }
+}
+
+public machine uf_find_loop(
+    entries: @mutable [RegionClassEntry],
+    size: u64,
+    curr: u64,
+    fuel: u64
+) -> u64
+    requires size <= entries.length
+    requires curr < size
+    terminates by fuel
+{
+    match fuel == 0u64 {
+        true -> curr,
+        false -> {
+            let entry: RegionClassEntry = entries[curr];
+            match entry.parent == curr || entry.parent >= size {
+                true -> curr,
+                false -> {
+                    let next_idx: u64 = entry.parent;
+                    let gp: u64 = entries[next_idx].parent;
+                    match gp < size {
+                        true -> {
+                            entries[curr] = RegionClassEntry { parent: gp, has_pin: entry.has_pin, pinned: entry.pinned };
+                            uf_find_loop(entries, size, next_idx, fuel - 1u64)
+                        },
+                        false -> curr
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine uf_union(
+    entries: @mutable [RegionClassEntry],
+    size: u64,
+    a: u64,
+    b: u64
+) -> u8
+    requires size <= entries.length
+{
+    match a >= size || b >= size {
+        true -> UF_INVALID_INDEX,
+        false -> {
+            let ra: u64 = uf_find_loop(entries, size, a, size);
+            let rb: u64 = uf_find_loop(entries, size, b, size);
+            match ra >= size || rb >= size {
+                true -> UF_INVALID_INDEX,
+                false ->
+                    match ra == rb {
+                        true -> UF_OK,
+                        false -> {
+                            let ea: RegionClassEntry = entries[ra];
+                            let eb: RegionClassEntry = entries[rb];
+                            match ea.has_pin && eb.has_pin && !region_eq(ea.pinned, eb.pinned) {
+                                true -> UF_CONFLICT_DISTINCT_DECLARED,
+                                false -> {
+                                    let merged_has_pin: bool = ea.has_pin || eb.has_pin;
+                                    let merged_pin: RegionId = match ea.has_pin {
+                                        true -> ea.pinned,
+                                        false -> eb.pinned
+                                    };
+                                    entries[ra] = RegionClassEntry {
+                                        parent: ea.parent,
+                                        has_pin: merged_has_pin,
+                                        pinned: merged_pin
+                                    };
+                                    entries[rb] = RegionClassEntry { parent: ra, has_pin: eb.has_pin, pinned: eb.pinned };
+                                    UF_OK
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine uf_pin(
+    entries: @mutable [RegionClassEntry],
+    size: u64,
+    a: u64,
+    formal: RegionId
+) -> u8
+    requires size <= entries.length
+{
+    match a >= size {
+        true -> UF_INVALID_INDEX,
+        false -> {
+            let ra: u64 = uf_find_loop(entries, size, a, size);
+            match ra >= size {
+                true -> UF_INVALID_INDEX,
+                false -> {
+                    let ea: RegionClassEntry = entries[ra];
+                    match ea.has_pin && !region_eq(ea.pinned, formal) {
+                        true -> UF_CONFLICT_DISTINCT_DECLARED,
+                        false -> {
+                            entries[ra] = RegionClassEntry { parent: ea.parent, has_pin: true, pinned: formal };
+                            UF_OK
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine assign_class_formals_loop(
+    entries: @mutable [RegionClassEntry],
+    class_formals: @mutable [AssignedRegion],
+    out_formals: @mutable [RegionId],
+    size: u64,
+    instance_decl: u64,
+    idx: u64,
+    next_fresh_ordinal: u64
+) -> u64
+    requires size <= entries.length
+    requires size <= class_formals.length
+    requires size <= out_formals.length
+    requires idx <= size
+    requires next_fresh_ordinal <= 1048576u64
+    terminates by size - idx
+{
+    match idx == size {
+        true -> next_fresh_ordinal,
+        false -> {
+            let root: u64 = uf_find_loop(entries, size, idx, size);
+            match root >= size {
+                true -> next_fresh_ordinal,
+                false -> {
+                    let existing: AssignedRegion = class_formals[root];
+                    match existing.assigned {
+                        true -> {
+                            out_formals[idx] = existing.region;
+                            assign_class_formals_loop(entries, class_formals, out_formals, size, instance_decl, idx + 1u64, next_fresh_ordinal)
+                        },
+                        false -> {
+                            let root_entry: RegionClassEntry = entries[root];
+                            match root_entry.has_pin {
+                                true -> {
+                                    class_formals[root] = AssignedRegion { assigned: true, region: root_entry.pinned };
+                                    out_formals[idx] = root_entry.pinned;
+                                    assign_class_formals_loop(entries, class_formals, out_formals, size, instance_decl, idx + 1u64, next_fresh_ordinal)
+                                },
+                                false -> {
+                                    let fresh: RegionId = RegionId { declaration: instance_decl, ordinal: next_fresh_ordinal };
+                                    let bumped: u64 = match next_fresh_ordinal < 1048576u64 {
+                                        true -> next_fresh_ordinal + 1u64,
+                                        false -> next_fresh_ordinal
+                                    };
+                                    class_formals[root] = AssignedRegion { assigned: true, region: fresh };
+                                    out_formals[idx] = fresh;
+                                    assign_class_formals_loop(entries, class_formals, out_formals, size, instance_decl, idx + 1u64, bumped)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine find_bound_formal_loop(
+    bound: @[RegionBindingPair],
+    bound_count: u64,
+    formal: RegionId,
+    idx: u64
+) -> u64
+    requires bound_count <= bound.length
+    requires idx <= bound_count
+    terminates by bound_count - idx
+{
+    match idx == bound_count {
+        true -> bound_count,
+        false ->
+            match region_eq(bound[idx].formal, formal) {
+                true -> idx,
+                false -> find_bound_formal_loop(bound, bound_count, formal, idx + 1u64)
+            }
+    }
+}
+
+public machine bind_operand_regions_loop(
+    formals: @[RegionId],
+    actual_present: @[bool],
+    actuals: @[RegionId],
+    count: u64,
+    bound: @mutable [RegionBindingPair],
+    bound_cap: u64,
+    idx: u64,
+    bound_count: u64
+) -> RegionBindingResult
+    requires count <= formals.length
+    requires count <= actual_present.length
+    requires count <= actuals.length
+    requires bound_cap <= bound.length
+    requires idx <= count
+    requires bound_count <= bound_cap
+    terminates by count - idx
+{
+    match idx == count {
+        true -> RegionBindingResult { status: BIND_OK, bound_count: bound_count },
+        false ->
+            match actual_present[idx] {
+                false -> bind_operand_regions_loop(formals, actual_present, actuals, count, bound, bound_cap, idx + 1u64, bound_count),
+                true -> {
+                    let formal: RegionId = formals[idx];
+                    let actual: RegionId = actuals[idx];
+                    let pos: u64 = find_bound_formal_loop(@bound[..], bound_count, formal, 0u64);
+                    match pos < bound_count {
+                        true ->
+                            match region_eq(bound[pos].actual, actual) {
+                                true -> bind_operand_regions_loop(formals, actual_present, actuals, count, bound, bound_cap, idx + 1u64, bound_count),
+                                false -> RegionBindingResult { status: BIND_FORMAL_DISAGREEMENT, bound_count: bound_count }
+                            },
+                        false ->
+                            match bound_count < bound_cap {
+                                true -> {
+                                    bound[bound_count] = RegionBindingPair { formal: formal, actual: actual };
+                                    bind_operand_regions_loop(formals, actual_present, actuals, count, bound, bound_cap, idx + 1u64, bound_count + 1u64)
+                                },
+                                false -> RegionBindingResult { status: BIND_COUNT_MISMATCH, bound_count: bound_count }
+                            }
+                    }
+                }
+            }
+    }
+}

@@ -9,7 +9,7 @@ contracts; unsupported backing and lifetime routes reject.
 
 ## Inert addresses and marshaling
 
-`address` is raw numerical address data. `Ptr<T>` is a sealed, inert ABI carrier
+`address` is raw numerical address data. `Ptr<Value>` is a sealed, inert ABI carrier
 whose type parameter describes representation and pointee shape. Neither grants
 authority: ordinary code cannot dereference, index, or construct a reference
 from them. A binding materializes a pointer only from established storage claims
@@ -27,7 +27,7 @@ equivalent to a record containing them (see
 
 | Disposition | Required contract |
 | --- | --- |
-| Call-scoped | `@T`, `@[T]`, `@write T`, `@write [T]`, `@mutable T`, or `@mutable [T]` grants only its exact access until return. |
+| Call-scoped | `@Value`, `@[Value]`, `@write Value`, `@write [Value]`, `@mutable Value`, or `@mutable [Value]` grants only its exact access until return. |
 | Retained after return | A linear protocol result owns stable backing, a lifetime-parameterized result keeps a checked loan, or a permitted semantic snapshot uses private stable backing. |
 | Process-lifetime | Authority moves into an existing static/process-lifetime root. There is no general permanent-custodian spelling. |
 
@@ -41,11 +41,11 @@ splits an exact separated subextent from the remainder still in flight.
 Published results and ordinary conservation decide whether use outlives return.
 Consuming `Buffer` into `PendingWrite` transfers its content;
 `submit(@buffer) -> PendingWrite` cannot create owned retention. An explicit
-`PendingWrite<'a>` may instead hold a compatible checked loan for `'a`. The
+`PendingWrite<'buffer>` may instead hold a compatible checked loan for `'buffer`. The
 compiler infers unambiguous consumed-input-to-result mappings; ambiguous
 mappings need an ordinary postcondition naming the exact correspondence, and
 unsupported mappings reject. Qualified content uses its owner-unique
-`Content<Owner, A>` projection rather than a foreign-only extent algebra or
+`Content<Owner, Algebra>` projection rather than a foreign-only extent algebra or
 annotation.
 
 Every retained native pointer slot needs exact stable-root, range, access,
@@ -130,12 +130,12 @@ ledgers. See [component publication](component_publication.md).
 Freestanding programs such as `uefi_x86_64::PhysicalEntry` images arrive with
 borrowed firmware tables whose embedded pointer fields (`boot_services`,
 `console_out`, `runtime_services`, `configuration_table`, or ACPI and PCI table
-pointers) are inert `address` or `Ptr<T>` values. Omega does not add a
+pointers) are inert `address` or `Ptr<Value>` values. Omega does not add a
 `PointerFieldBinding` native locator, target-specific compiler builtins for
 table pointer fields, or `Unsafe` in `system` to turn those fields into checked
 views (ratified 2026-12-03).
 
-Instead, projecting an embedded foreign data-pointer field into a checked `@T`
+Instead, projecting an embedded foreign data-pointer field into a checked `@Value`
 view routes through Omega's existing storage-view path:
 
 1. An explicitly admitted, domain-gated establishment route issues an
@@ -147,9 +147,9 @@ view routes through Omega's existing storage-view path:
 2. Checked code passes that qualified extent to `|access|::view_extent` with a
    Build-selected `ResourceProfileSupply<Role>` whose policy checks size,
    alignment, and representation compatibility for that exact range, producing
-   the checked `@T` view while retaining the storage loan and issuer provenance.
+   the checked `@Value` view while retaining the storage loan and issuer provenance.
 
-When that `@T` view supplies the table formal of a
+When that `@Value` view supplies the table formal of a
 [function-table binding](foreign_bindings.md#function-table-bindings), native
 binding verification traces the view through `|access|::view_extent` back to the
 admitted `Extent in Granted` supplier and its phase or entry provenance. An
@@ -160,7 +160,7 @@ bits still rejects.
 
 Ordinary
 [write-only rules](../terminal-psi/structural_access.md#write-only-authority)
-govern `@write T`: an existing valid referent, no reading or access widening,
+govern `@write Value`: an existing valid referent, no reading or access widening,
 discardable displaced content, validity after replacement, and exact write
 frames. Checked providers enforce these across their call closure; opaque
 providers need admitted evidence unless hardware isolation enforces them.
@@ -169,7 +169,7 @@ Byte-producing outcomes name their modified prefix or footprint so facts on the
 untouched complement survive. A returned count cannot prove a value existed at
 entry. Write-only access grants no durable custody; identity-only retention is a
 keepalive claim lending no view. Constructing typed values into storage with no
-live `T` is a separate feature, not another meaning of `@write`.
+live `Value` is a separate feature, not another meaning of `@write`.
 
 No compiler-side runtime ledger substitutes for the selected provider's actual
 retention and completion contract for borrowed, moved, or snapshot dispositions.

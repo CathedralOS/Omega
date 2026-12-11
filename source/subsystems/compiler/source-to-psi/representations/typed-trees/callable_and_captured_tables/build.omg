@@ -1,0 +1,8 @@
+use callable_and_captured_tables_test.omg as callable_tables_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_callable_and_captured_tables" };
+    _ = builder.tests.group::<|callable_tables_tests|::CallableAndCapturedTablesTests::run>();
+}

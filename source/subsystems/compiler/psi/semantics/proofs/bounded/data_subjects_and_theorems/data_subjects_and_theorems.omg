@@ -1,0 +1,206 @@
+// 1:1 port of `bounded_denotation/{data_subjects.rs, theorems.rs}`:
+// Theorem scalar-subject uniqueness, closed-block hypothesis constant shifting,
+// carrier-bound binder accounting, zero-allocation disjunction injection plans,
+// O(N) sum case-exhaustion permutation validation, and sum-input identity checks.
+
+public const CARRIER_BOOLEAN: u64 = 0u64;
+public const CARRIER_IEEE_FLOAT: u64 = 1u64;
+public const CARRIER_FIXED_SIGNED: u64 = 2u64;
+public const CARRIER_FIXED_UNSIGNED: u64 = 3u64;
+public const CARRIER_ADDRESS: u64 = 4u64;
+public const CARRIER_UNBOUNDED_SIGNED: u64 = 5u64;
+
+public const EXHAUST_OK: u64 = 0u64;
+public const EXHAUST_UNKNOWN_CASE: u64 = 1u64;
+public const EXHAUST_DUPLICATE_CASE: u64 = 2u64;
+public const EXHAUST_OMITTED_CASE: u64 = 3u64;
+
+public const DATA_ID_SKIP: u64 = 0u64;
+public const DATA_ID_OK: u64 = 1u64;
+public const DATA_ID_MISMATCH: u64 = 2u64;
+
+public data InjectionPlan [copy] {
+    ones_count: u64;
+    has_trailing_zero: bool;
+}
+
+public data ShiftConstantResult [copy] {
+    closed: bool;
+    shifted: u64;
+}
+
+machine has_dup_inner(
+    ids: [u64; 8],
+    count: u64,
+    i: u64,
+    j: u64,
+    rem: u64
+) -> bool
+    terminates by rem
+{
+    transition rem == 0u64 || j >= count || j >= 8u64 {
+        true -> false,
+        false -> {
+            transition i < 8u64 {
+                true -> {
+                    transition ids[i] == ids[j] {
+                        true -> true,
+                        false -> has_dup_inner(ids, count, i, j + 1u64, rem - 1u64)
+                    }
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+machine has_dup_outer(
+    ids: [u64; 8],
+    count: u64,
+    i: u64,
+    rem: u64
+) -> bool
+    terminates by rem
+{
+    transition rem == 0u64 || i >= count || i >= 8u64 {
+        true -> false,
+        false -> {
+            transition has_dup_inner(ids, count, i, i + 1u64, 8u64) {
+                true -> true,
+                false -> has_dup_outer(ids, count, i + 1u64, rem - 1u64)
+            }
+        }
+    }
+}
+
+// 1:1 with `theorems.rs::subject_context` duplicate-subject check (0/1/2 fast paths).
+public machine subjects_are_unique(
+    ids: [u64; 8],
+    count: u64
+) -> bool {
+    transition count <= 1u64 {
+        true -> true,
+        false -> {
+            transition count == 2u64 {
+                true -> {
+                    ids[0u64] != ids[1u64]
+                },
+                false -> {
+                    !has_dup_outer(ids, count, 0u64, 8u64)
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with `theorems.rs::copy_term` inline closed-block constant shift.
+public machine shift_closed_hypothesis_constant(
+    declaration: u64,
+    offset: u64,
+    sig_len: u64,
+    max_decl: u64
+) -> ShiftConstantResult {
+    transition max_decl > 4294967295u64 || declaration >= sig_len || offset > max_decl || sig_len > max_decl {
+        true -> ShiftConstantResult { closed: false, shifted: 0u64 },
+        false -> {
+            let max_allowed_offset: u64 = max_decl - sig_len;
+            transition offset > max_allowed_offset || declaration > 4294967295u64 || offset > 4294967295u64 {
+                true -> ShiftConstantResult { closed: false, shifted: 0u64 },
+                false -> ShiftConstantResult { closed: true, shifted: offset + declaration }
+            }
+        }
+    }
+}
+
+// 1:1 with `theorems.rs::bind_carrier_bounds` binder count per scalar carrier.
+public machine carrier_bound_binder_count(
+    carrier_kind: u64
+) -> u64 {
+    transition carrier_kind == CARRIER_FIXED_SIGNED || carrier_kind == CARRIER_FIXED_UNSIGNED {
+        true -> 2u64,
+        false -> {
+            transition carrier_kind == CARRIER_ADDRESS {
+                true -> 1u64,
+                false -> 0u64
+            }
+        }
+    }
+}
+
+// 1:1 with zero-allocation `data_subjects.rs::inject` tag plan.
+public machine plan_disjunct_injection(
+    count: u64,
+    index: u64
+) -> InjectionPlan {
+    transition count <= 1u64 {
+        true -> InjectionPlan { ones_count: 0u64, has_trailing_zero: false },
+        false -> {
+            let need_zero: bool = index < count - 1u64;
+            InjectionPlan { ones_count: index, has_trailing_zero: need_zero }
+        }
+    }
+}
+
+machine validate_exhaust_loop(
+    tested_positions: [u64; 8],
+    tested_count: u64,
+    declared_cases: u64,
+    idx: u64,
+    seen_mask: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition rem == 0u64 || idx >= tested_count || idx >= 8u64 {
+        true -> {
+            transition tested_count != declared_cases {
+                true -> EXHAUST_OMITTED_CASE,
+                false -> EXHAUST_OK
+            }
+        },
+        false -> {
+            let pos: u64 = tested_positions[idx];
+            transition pos >= declared_cases || pos >= 8u64 {
+                true -> EXHAUST_UNKNOWN_CASE,
+                false -> {
+                    let bit: u64 = 1u64 << pos;
+                    transition (seen_mask & bit) != 0u64 {
+                        true -> EXHAUST_DUPLICATE_CASE,
+                        false -> validate_exhaust_loop(tested_positions, tested_count, declared_cases, idx + 1u64, seen_mask | bit, rem - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with `data_subjects.rs::data_case_exhaustion` case coverage check.
+public machine validate_case_exhaustion_permutation(
+    tested_positions: [u64; 8],
+    tested_count: u64,
+    declared_cases: u64
+) -> u64 {
+    validate_exhaust_loop(tested_positions, tested_count, declared_cases, 0u64, 0u64, 8u64)
+}
+
+// 1:1 with `data_subjects.rs::{data_identity, identity_inputs}` decision.
+public machine check_data_identity_inputs(
+    has_data_subjects: bool,
+    value_count: u64,
+    both_whole_inputs: bool,
+    both_are_declared_subjects: bool,
+    left_decl_type: u64,
+    right_decl_type: u64,
+    left_clause_type: u64,
+    right_clause_type: u64
+) -> u64 {
+    transition !has_data_subjects || value_count != 2u64 || !both_whole_inputs || !both_are_declared_subjects {
+        true -> DATA_ID_SKIP,
+        false -> {
+            transition left_decl_type == right_decl_type && left_clause_type == left_decl_type && right_clause_type == right_decl_type {
+                true -> DATA_ID_OK,
+                false -> DATA_ID_MISMATCH
+            }
+        }
+    }
+}

@@ -85,7 +85,38 @@ fn validate_machine(machine: &TerminalMachine) -> Checked<()> {
         return Ok(());
     }
 
-    let block_index = |id: BlockId| machine.blocks.iter().position(|b| b.id == id);
+    let dense_blocks = machine
+        .blocks
+        .iter()
+        .enumerate()
+        .all(|(i, b)| b.id.get() == (i as u64) + 1);
+    let sorted_blocks: Vec<(BlockId, usize)> = if dense_blocks || machine.blocks.len() <= 8 {
+        Vec::new()
+    } else {
+        let mut entries: Vec<_> = machine
+            .blocks
+            .iter()
+            .enumerate()
+            .map(|(i, b)| (b.id, i))
+            .collect();
+        // Stable sort preserves first-match semantics of `Iterator::position`.
+        entries.sort_by_key(|&(id, _)| id);
+        entries
+    };
+    let block_index = |id: BlockId| -> Option<usize> {
+        if dense_blocks {
+            let slot = usize::try_from(id.get()).ok()?.checked_sub(1)?;
+            return (slot < machine.blocks.len()).then_some(slot);
+        }
+        if !sorted_blocks.is_empty() {
+            let pos = sorted_blocks.partition_point(|&(bid, _)| bid < id);
+            return sorted_blocks
+                .get(pos)
+                .filter(|&&(bid, _)| bid == id)
+                .map(|&(_, idx)| idx);
+        }
+        machine.blocks.iter().position(|b| b.id == id)
+    };
     let Some(entry_idx) = block_index(machine.entry) else {
         return Ok(());
     };

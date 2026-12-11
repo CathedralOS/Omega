@@ -1235,6 +1235,10 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedSubF32x8Reg => MachineSemanticKind::PackedSubF32x8Reg,
         SelectedInstructionKind::PackedMulF32x8Reg => MachineSemanticKind::PackedMulF32x8Reg,
         SelectedInstructionKind::PackedFmaF32x8Reg => MachineSemanticKind::PackedFmaF32x8Reg,
+        SelectedInstructionKind::PackedSdotAddI8x32ToI32x8Reg => MachineSemanticKind::PackedSdotAddI8x32ToI32x8Reg,
+        SelectedInstructionKind::PackedUsdotAddU8I8x32ToI32x8Reg => MachineSemanticKind::PackedUsdotAddU8I8x32ToI32x8Reg,
+        SelectedInstructionKind::PackedConvertF16x8ToF32x8Reg => MachineSemanticKind::PackedConvertF16x8ToF32x8Reg,
+        SelectedInstructionKind::PackedConvertF32x8ToF16x8Reg => MachineSemanticKind::PackedConvertF32x8ToF16x8Reg,
         SelectedInstructionKind::PackedHsumF32x8ToF32Reg => {
             MachineSemanticKind::PackedHsumF32x8ToF32Reg
         }
@@ -1256,6 +1260,30 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
             MachineSemanticKind::PackedSraI16x16Reg
         }
         SelectedInstructionKind::PackedSraI32x8Reg { .. } => MachineSemanticKind::PackedSraI32x8Reg,
+        SelectedInstructionKind::PackedMinI32x8Reg => MachineSemanticKind::PackedMinI32x8Reg,
+        SelectedInstructionKind::PackedMaxI32x8Reg => MachineSemanticKind::PackedMaxI32x8Reg,
+        SelectedInstructionKind::PackedSrlI32x8Reg { .. } => MachineSemanticKind::PackedSrlI32x8Reg,
+        SelectedInstructionKind::PackedPermuteVarI32x8Reg => {
+            MachineSemanticKind::PackedPermuteVarI32x8Reg
+        }
+        SelectedInstructionKind::PackedMinI16x16Reg => MachineSemanticKind::PackedMinI16x16Reg,
+        SelectedInstructionKind::PackedMaxI16x16Reg => MachineSemanticKind::PackedMaxI16x16Reg,
+        SelectedInstructionKind::PackedCmpGtI16x16Reg => MachineSemanticKind::PackedCmpGtI16x16Reg,
+        SelectedInstructionKind::PackedAndNotU8x32Reg => MachineSemanticKind::PackedAndNotU8x32Reg,
+        SelectedInstructionKind::PackedAbsDiffI16x16Reg => {
+            MachineSemanticKind::PackedAbsDiffI16x16Reg
+        }
+        SelectedInstructionKind::PackedSllI16x16Reg { .. } => {
+            MachineSemanticKind::PackedSllI16x16Reg
+        }
+        SelectedInstructionKind::PackedMinF32x8Reg => MachineSemanticKind::PackedMinF32x8Reg,
+        SelectedInstructionKind::PackedMaxF32x8Reg => MachineSemanticKind::PackedMaxF32x8Reg,
+        SelectedInstructionKind::PackedConvertF32x8ToI32x8SaturatingReg => {
+            MachineSemanticKind::PackedConvertF32x8ToI32x8SaturatingReg
+        }
+        SelectedInstructionKind::PackedConvertI32x8ToF32x8Reg => {
+            MachineSemanticKind::PackedConvertI32x8ToF32x8Reg
+        }
         SelectedInstructionKind::PackedWidenU8x16ToI16x16Reg => {
             MachineSemanticKind::PackedWidenU8x16ToI16x16Reg
         }

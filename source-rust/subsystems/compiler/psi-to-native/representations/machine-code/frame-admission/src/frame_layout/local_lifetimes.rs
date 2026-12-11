@@ -167,14 +167,14 @@ pub fn local_storage_overlays(
     let mut order: Vec<_> = slots
         .iter()
         .enumerate()
-        .filter_map(|(i, slot)| {
+        .filter_map(|(local_slot_index, slot)| {
             (matches!(
                 slot.id,
                 LocalStorageSlotId::Spill { .. }
                     | LocalStorageSlotId::WideScratch { .. }
                     | LocalStorageSlotId::WideScalar { .. }
             ) || (direct_structurals && matches!(slot.id, LocalStorageSlotId::Structural { .. })))
-            .then_some((slot.id, i))
+            .then_some((slot.id, local_slot_index))
         })
         .collect();
     if order.len() < 2 {
@@ -185,19 +185,20 @@ pub fn local_storage_overlays(
     }
     let mut predecessors = vec![Vec::new(); function.blocks.len()];
     let mut offsets = vec![0usize];
-    for (b, (block, physical)) in selected.blocks.iter().zip(&function.blocks).enumerate() {
+    for (block_index, (block, physical)) in selected.blocks.iter().zip(&function.blocks).enumerate()
+    {
         if block.id != physical.block
-            || block.id.0 as usize != b
+            || block.id.0 as usize != block_index
             || physical.instructions.is_empty()
         {
             return Vec::new();
         }
-        offsets.push(offsets[b] + physical.instructions.len());
+        offsets.push(offsets[block_index] + physical.instructions.len());
         for edge in selected_instructions::terminator_successors(&block.terminator) {
-            let Some(preds) = predecessors.get_mut(edge.block.0 as usize) else {
+            let Some(successor_predecessors) = predecessors.get_mut(edge.block.0 as usize) else {
                 return Vec::new();
             };
-            preds.push(b);
+            successor_predecessors.push(block_index);
         }
     }
     let Some(entry) = selected.block_index(selected.entry_block) else {
@@ -235,21 +236,23 @@ pub fn local_storage_overlays(
                         Kind::Store { byte_width } => (slot, access.byte_offset, byte_width, true),
                         Kind::Address => {
                             if direct_structurals
-                                && let Ok(key) = order.binary_search_by_key(&slot, |row| row.0)
+                                && let Ok(order_entry_index) =
+                                    order.binary_search_by_key(&slot, |row| row.0)
                                 && let Some(reads) =
                                     address_uses::confined_reads(function, selected, block, point)
                             {
-                                let i = order[key].1;
-                                let last = reads.last().copied().unwrap_or(point);
-                                spans[i]
-                                    .occupied
-                                    .push((offsets[block] + point, offsets[block] + last));
+                                let local_slot_index = order[order_entry_index].1;
+                                let last_read_point = reads.last().copied().unwrap_or(point);
+                                spans[local_slot_index].occupied.push((
+                                    offsets[block] + point,
+                                    offsets[block] + last_read_point,
+                                ));
                                 for read in reads {
-                                    spans[i].accesses.push(Access {
+                                    spans[local_slot_index].accesses.push(Access {
                                         block,
                                         point: read,
                                         start: 0,
-                                        end: slots[i].byte_size,
+                                        end: slots[local_slot_index].byte_size,
                                         write: false,
                                     });
                                 }
@@ -260,15 +263,15 @@ pub fn local_storage_overlays(
                     }
                 }
             };
-            let Ok(key) = order.binary_search_by_key(&slot, |row| row.0) else {
+            let Ok(order_entry_index) = order.binary_search_by_key(&slot, |row| row.0) else {
                 continue;
             };
-            let i = order[key].1;
+            let local_slot_index = order[order_entry_index].1;
             if let Some(end) = offset.checked_add(u32::from(width))
                 && width != 0
-                && end <= slots[i].byte_size
+                && end <= slots[local_slot_index].byte_size
             {
-                spans[i].accesses.push(Access {
+                spans[local_slot_index].accesses.push(Access {
                     block,
                     point,
                     start: offset,
@@ -276,7 +279,7 @@ pub fn local_storage_overlays(
                     write,
                 });
             } else {
-                spans[i].pinned = true;
+                spans[local_slot_index].pinned = true;
             }
         }
     }

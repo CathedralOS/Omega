@@ -1,0 +1,246 @@
+use signature_scope_masking.omg as ssm;
+
+public const PROP_BINDER_TYPE: u8 = 0u8;
+public const PROP_BINDER_CONST: u8 = 1u8;
+public const PROP_BINDER_MACHINE: u8 = 2u8;
+
+public const PROP_OK: u8 = 0u8;
+public const PROP_UNRESOLVED_FACT: u8 = 1u8;
+public const PROP_UNRESOLVED_STATIC_CONTRACT: u8 = 2u8;
+
+public const REACH_CEILING_FINITE: u8 = 0u8;
+public const REACH_CEILING_INSTALLATION_BOUND: u8 = 1u8;
+public const REACH_CEILING_OPEN: u8 = 2u8;
+public const REACH_CEILING_UNRESOLVED: u8 = 3u8;
+
+public const MACHINE_VAL_OK: u8 = 0u8;
+public const MACHINE_VAL_UNRESOLVED_SYMBOL: u8 = 1u8;
+public const MACHINE_VAL_UNRESOLVED_STATIC: u8 = 2u8;
+
+public data ReachRowNode [copy] {
+    row_id: u64;
+    abstract_bound: u64;
+    service_count: u64;
+}
+
+public data ReachResolution [copy] {
+    ceiling: u8;
+    terminal_row: u64;
+    chain_hops: u64;
+}
+
+public data StaticMachineAppRow [copy] {
+    valid: bool;
+    binding_declaration: u64;
+    registration_operation: u64;
+    binding_count: u64;
+}
+
+public data MachineValueSummary [copy] {
+    status: u8;
+    binding_declaration: u64;
+    registration_operation: u64;
+    binding_count: u64;
+    has_conformance: bool;
+    has_requirement: bool;
+}
+
+public machine validate_proposition_roles_loop(
+    formal_roles: @[u8],
+    actual_roles: @[u8],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= formal_roles.length
+    requires count <= actual_roles.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> true,
+        false ->
+            match formal_roles[idx] == actual_roles[idx] {
+                true -> validate_proposition_roles_loop(formal_roles, actual_roles, count, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+public machine check_proposition_endpoint(
+    proposition_symbol: u64,
+    active_propositions: @[u64],
+    active_count: u64,
+    has_declaration: bool,
+    formal_roles: @[u8],
+    formal_binder_count: u64,
+    actual_roles: @[u8],
+    actual_binder_count: u64,
+    formal_param_count: u64,
+    actual_arg_count: u64
+) -> u8
+    requires active_count <= active_propositions.length
+    requires formal_binder_count <= formal_roles.length
+    requires actual_binder_count <= actual_roles.length
+{
+    match proposition_symbol == 0u64 || |ssm|::contains_symbol_loop(active_propositions, active_count, proposition_symbol, 0u64) {
+        true -> PROP_UNRESOLVED_FACT,
+        false ->
+            match has_declaration {
+                false -> PROP_UNRESOLVED_FACT,
+                true ->
+                    match formal_binder_count == actual_binder_count {
+                        false -> PROP_UNRESOLVED_STATIC_CONTRACT,
+                        true ->
+                            match validate_proposition_roles_loop(formal_roles, actual_roles, formal_binder_count, 0u64) {
+                                false -> PROP_UNRESOLVED_STATIC_CONTRACT,
+                                true ->
+                                    match formal_param_count == actual_arg_count {
+                                        true -> PROP_OK,
+                                        false -> PROP_UNRESOLVED_FACT
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine find_reach_row_bound(
+    rows: @[ReachRowNode],
+    row_count: u64,
+    row_id: u64
+) -> u64
+    requires row_count <= rows.length
+{
+    match row_id == 0u64 || row_id > row_count {
+        true -> 0u64,
+        false -> rows[row_id - 1u64].abstract_bound
+    }
+}
+
+public machine resolve_reach_chain_loop(
+    rows: @[ReachRowNode],
+    row_count: u64,
+    visited: @mutable [u64],
+    visited_cap: u64,
+    current_row: u64,
+    hops: u64,
+    is_open: bool,
+    installation_bound: bool
+) -> ReachResolution
+    requires row_count <= rows.length
+    requires visited_cap <= visited.length
+    requires hops <= visited_cap
+    terminates by visited_cap - hops
+{
+    let next_bound: u64 = find_reach_row_bound(rows, row_count, current_row);
+    match next_bound == 0u64 {
+        true -> {
+            let valid_closed: bool = is_open || (current_row > 0u64 && current_row <= row_count);
+            match valid_closed {
+                false -> ReachResolution {
+                        ceiling: REACH_CEILING_UNRESOLVED,
+                        terminal_row: current_row,
+                        chain_hops: hops
+                    },
+                true -> {
+                    let ceiling: u8 = match is_open {
+                        true -> REACH_CEILING_OPEN,
+                        false ->
+                            match installation_bound || hops > 0u64 {
+                                true -> REACH_CEILING_INSTALLATION_BOUND,
+                                false -> REACH_CEILING_FINITE
+                            }
+                    };
+                    ReachResolution {
+                        ceiling: ceiling,
+                        terminal_row: current_row,
+                        chain_hops: hops
+                    }
+                }
+            }
+        },
+        false -> {
+            let already_seen: bool = |ssm|::contains_symbol_loop(@visited[..], hops, current_row, 0u64);
+            match already_seen || hops == visited_cap {
+                true -> ReachResolution {
+                        ceiling: REACH_CEILING_UNRESOLVED,
+                        terminal_row: current_row,
+                        chain_hops: hops
+                    },
+                false -> {
+                    visited[hops] = current_row;
+                    resolve_reach_chain_loop(rows, row_count, visited, visited_cap, next_bound, hops + 1u64, is_open, installation_bound)
+                }
+            }
+        }
+    }
+}
+
+public machine resolve_machine_value_indexed(
+    selected_symbol: u64,
+    application_handle: u64,
+    app_rows: @[StaticMachineAppRow],
+    app_count: u64,
+    conformance_symbol: u64,
+    requirement_symbol: u64
+) -> MachineValueSummary
+    requires app_count <= app_rows.length
+{
+    let invalid_sym: MachineValueSummary = MachineValueSummary {
+        status: MACHINE_VAL_UNRESOLVED_SYMBOL,
+        binding_declaration: 0u64,
+        registration_operation: 0u64,
+        binding_count: 0u64,
+        has_conformance: false,
+        has_requirement: false
+    };
+    let invalid_static: MachineValueSummary = MachineValueSummary {
+        status: MACHINE_VAL_UNRESOLVED_STATIC,
+        binding_declaration: 0u64,
+        registration_operation: 0u64,
+        binding_count: 0u64,
+        has_conformance: false,
+        has_requirement: false
+    };
+    match selected_symbol == 0u64 {
+        true -> invalid_sym,
+        false -> {
+            let has_conf: bool = conformance_symbol != 0u64;
+            let has_req: bool = requirement_symbol != 0u64;
+            match has_conf && !has_req {
+                true -> invalid_static,
+                false ->
+                    match application_handle == 0u64 {
+                        true ->
+                            MachineValueSummary {
+                                status: MACHINE_VAL_OK,
+                                binding_declaration: 0u64,
+                                registration_operation: 0u64,
+                                binding_count: 0u64,
+                                has_conformance: has_conf,
+                                has_requirement: has_req
+                            },
+                        false ->
+                            match application_handle > app_count {
+                                true -> invalid_static,
+                                false -> {
+                                    let row: StaticMachineAppRow = app_rows[application_handle - 1u64];
+                                    match row.valid {
+                                        false -> invalid_static,
+                                        true ->
+                                            MachineValueSummary {
+                                                status: MACHINE_VAL_OK,
+                                                binding_declaration: row.binding_declaration,
+                                                registration_operation: row.registration_operation,
+                                                binding_count: row.binding_count,
+                                                has_conformance: has_conf,
+                                                has_requirement: has_req
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}

@@ -1,7 +1,7 @@
 # Per-value type packages with some
 
-A `some S` binder in a data declaration lets each value pick its own concrete
-type while keeping the relationships between fields that mention `S`. Unlike an
+A `some State` binder in a data declaration lets each value pick its own concrete
+type while keeping the relationships between fields that mention `State`. Unlike an
 ordinary generic parameter, that choice is not part of the external type, so
 values with different witnesses can live in the same array or growable
 container.
@@ -13,20 +13,20 @@ an inference hole, a universal type, or a runtime type object.
 ## Declaration and construction
 
 ```omega
-data ReadInto<S> = machine(state: @mutable S, output: @mutable [u8]) -> u64
+data ReadInto<State> = machine(state: @mutable State, output: @mutable [u8]) -> u64
     ensures result <= output.length
     reaches none;
 
-data Reader<'a, some S> {
-    state: @'a mutable S;
-    read: ReadInto<S>;
+data Reader<'source, some State> {
+    state: @'source mutable State;
+    read: ReadInto<State>;
 }
 ```
 
-The external type is `Reader<'a>`: callers pass ordinary type, lifetime, and
+The external type is `Reader<'source>`: callers pass ordinary type, lifetime, and
 const arguments, never `some` arguments. `Reader<File>` does not choose this
-declaration's packaged `S`. An ordinary `Reader<S>` without `some` still
-produces distinct types for distinct `S` arguments, and type aliases preserve
+declaration's packaged `State`. An ordinary `Reader<State>` without `some` still
+produces distinct types for distinct `State` arguments, and type aliases preserve
 that distinction without adding another binder. Ordinary lifetime elision
 works as usual; packaging never invents a lifetime bound. Multiple `some`
 binders select separate witnesses, with any relationships stated and checked in
@@ -51,13 +51,13 @@ a witness, and an
 [opened abstract witness](#owned-state-through-uniform-carriers) can construct
 another package within its scope.
 
-Every concrete witness must be sized. Each field mentioning `S` must have a
+Every concrete witness must be sized. Each field mentioning `State` must have a
 uniform representation that does not depend on the witness: references to sized
 referents, callable descriptors over those references,
 [uniform carriers](#owned-state-through-uniform-carriers) whose custody index
 names the witness, or ordinary compositions of those uniform forms. Inline
-owned `S`, witness-sized arrays, witness-dependent field offsets, and unsized
-referents are rejected. A stored callable cannot take an unknown-layout `S` by
+owned `State`, witness-sized arrays, witness-dependent field offsets, and unsized
+referents are rejected. A stored callable cannot take an unknown-layout `State` by
 value. Unrelated concrete owned fields remain ordinary data with their own
 cleanup.
 
@@ -86,7 +86,7 @@ supplies neither those premises nor private facts about the concrete witness.
 Openings are identified by canonical places, storage versions, and captured
 index values. Repeated indexing shares an opening only when the checker proves
 it refers to the same stable element and index value; the checker must never
-equate two `items[i]` expressions across an update to `i`, a collection
+equate two `items[index]` expressions across an update to `index`, a collection
 relocation, or an overlapping write. Borrow one element into a local to make
 the stable subject explicit.
 
@@ -108,27 +108,27 @@ cross-package type comparison or synthesized structural comparison.
 ### Naming an opened witness
 
 A parameter or local annotation can name the witness at the matching `some`
-position of the package declaration. In `reader: @mutable Reader<some S>`, `S`
+position of the package declaration. In `reader: @mutable Reader<some State>`, `State`
 names the abstract type of that reader's state inside the machine; callers
 still pass the same `Reader` as in `read_one` above. A local opening makes the
 same pairing explicit for one element of a heterogeneous array:
 
 ```omega
-machine read_at(readers: @mutable [Reader], i: u64, output: @mutable [u8]) -> u64
-requires i < readers.length
+machine read_at(readers: @mutable [Reader], index: u64, output: @mutable [u8]) -> u64
+requires index < readers.length
 ensures result <= output.length
 {
-    let reader: @mutable Reader<some S> = @mutable readers[i];
-    let read: ReadInto<S> = reader.read;
+    let reader: @mutable Reader<some State> = @mutable readers[index];
+    let read: ReadInto<State> = reader.read;
     (read)(reader.state, output)
 }
 ```
 
-The local introduces `S` for later declarations in its lexical scope while that
-opening stays valid. In both forms, `S` names the existing witness of the bound
+The local introduces `State` for later declarations in its lexical scope while that
+opening stays valid. In both forms, `State` names the existing witness of the bound
 subject: the callable and state agree because they come from the same reader,
-while another element may hold a different witness. `ReadInto<S>` uses the
-name already in scope; writing `ReadInto<some S>` rejects because `ReadInto`
+while another element may hold a different witness. `ReadInto<State>` uses the
+name already in scope; writing `ReadInto<some State>` rejects because `ReadInto`
 has no packaged parameter to open.
 
 Naming a witness changes neither the external type nor its representation.
@@ -145,7 +145,7 @@ synthesizes missing implementations or runtime dictionaries.
 
 No result or stored field whose type mentions an opened witness may escape its
 scope. A helper can return a complete `Reader` package or another validly
-constructed package, but cannot expose `reader.state` as an unbound `@S`. A
+constructed package, but cannot expose `reader.state` as an unbound `@State`. A
 concrete result such as `@[u8]` can escape under its checked input-relative
 lifetime and custody contract. Borrowing, packing, and opening never extend
 that lifetime. Existing access policies and reflection rules still apply;
@@ -168,21 +168,21 @@ reference to a helper's local outlive that local.
 
 A field depending on a `some` witness can own its state
 when its type is uniform: the witness appears only in custody or evidence
-indices — such as `Extent in Granted & Resident<P, S>` — or behind admitted
+indices — such as `Extent in Granted & Resident<Provider, State>` — or behind admitted
 references and callable descriptors, never in a layout-determining position.
 The compiler checks uniformity structurally across every field type and across
-every parameter and result of every stored callable. `Owner<S>` is admitted
-where `Owner<S>` is uniform, while bare `S` by value remains rejected. Equal
+every parameter and result of every stored callable. `Owner<State>` is admitted
+where `Owner<State>` is uniform, while bare `State` by value remains rejected. Equal
 sizes or authored uniformity assertions prove nothing.
 
 The carrier is ordinary library data, not a privileged compiler type. A
-qualified extent already owns one complete live `S` under
+qualified extent already owns one complete live `State` under
 [resident custody](../resources/access.md#establishment-and-retirement) and
 returns to its provider; an allocator family wraps it with its return handle
 when needed, so two owners of the same payload from different providers keep
 distinct return paths. Packing allocates nothing — it moves an established
 owner into the record. Stored operations take the owner by reference or by
-value rather than taking `@mutable S`, so consumers never specialize over the
+value rather than taking `@mutable State`, so consumers never specialize over the
 hidden type. Opening pairs `state` with its operations as usual, and
 `@mutable package.state` remains an ordinary field borrow.
 

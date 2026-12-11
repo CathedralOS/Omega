@@ -1,0 +1,670 @@
+/*
+    1:1 Omega port of `type_parameters.rs` and `machine_parameter_signatures.rs`
+    (plus the single-value open-addressed `FlatKeyMap` used for template,
+    scope-parent, and resolved-signature caches).
+*/
+
+use flat_handle_index.omg as handle_index;
+
+public const TYPE_PARAMETER_KIND_TYPE: u8 = 0u8;
+public const TYPE_PARAMETER_KIND_MACHINE_IDENTITY: u8 = 1u8;
+public const TYPE_PARAMETER_KIND_MACHINE_UNRESOLVED_NOMINAL: u8 = 2u8;
+public const TYPE_PARAMETER_KIND_MACHINE_STRUCTURAL: u8 = 3u8;
+
+public const TEMPLATE_CANDIDATE_ABSENT: u8 = 0u8;
+public const TEMPLATE_CANDIDATE_ONE: u8 = 1u8;
+public const TEMPLATE_CANDIDATE_AMBIGUOUS: u8 = 2u8;
+
+public data TypeParameterRow [copy] {
+    declaration_handle: |handle_index|::ArenaHandle;
+    parameter_symbol: |handle_index|::ArenaHandle;
+    parameter_kind: u8;
+    contract_signature_id: u32;
+}
+
+public data TypeParameterIndexCounts [copy] {
+    inserted: bool;
+    entry_count: u64;
+    overflow_used: u64;
+}
+
+public data TemplateCandidateState [copy] {
+    status: u8;
+    template_symbol: |handle_index|::ArenaHandle;
+}
+
+public data SymbolValueEntry [copy] {
+    key_index: u32;
+    key_generation: u32;
+    value_tag: u8;
+    value_first: u32;
+    value_second: u32;
+}
+
+public data SymbolValueLookup [copy] {
+    found: bool;
+    slot_index: u64;
+    entry_index: u32;
+    value_tag: u8;
+    value_first: u32;
+    value_second: u32;
+}
+
+public data SymbolValueInsertOutcome [copy] {
+    inserted: bool;
+    replaced: bool;
+    entry_count: u64;
+}
+
+public machine empty_symbol_value_entry(
+) -> SymbolValueEntry {
+    SymbolValueEntry {
+        key_index: 0u32,
+        key_generation: 0u32,
+        value_tag: 0u8,
+        value_first: 0u32,
+        value_second: 0u32
+    }
+}
+
+public machine absent_template_candidates(
+) -> TemplateCandidateState {
+    TemplateCandidateState {
+        status: TEMPLATE_CANDIDATE_ABSENT,
+        template_symbol: |handle_index|::invalid_handle()
+    }
+}
+
+public machine include_template_candidate(
+    current: TemplateCandidateState,
+    template_symbol: |handle_index|::ArenaHandle
+) -> TemplateCandidateState {
+    match current.status == TEMPLATE_CANDIDATE_ABSENT {
+        true -> TemplateCandidateState {
+                status: TEMPLATE_CANDIDATE_ONE,
+                template_symbol: template_symbol
+            },
+        false -> TemplateCandidateState {
+                status: TEMPLATE_CANDIDATE_AMBIGUOUS,
+                template_symbol: |handle_index|::invalid_handle()
+            }
+    }
+}
+
+// =========================================================================
+// TypeParameterTable operations (1:1 with `type_parameters.rs`)
+// =========================================================================
+
+public machine record_type_parameter(
+    symbol_entries: @mutable [|handle_index|::HandleIndexEntry],
+    symbol_buckets: @mutable [u32],
+    symbol_overflow: @mutable [|handle_index|::ArenaHandle],
+    entry_count: u64,
+    overflow_used: u64,
+    parameter_symbol: |handle_index|::ArenaHandle,
+    parameter_handle: |handle_index|::ArenaHandle
+) -> TypeParameterIndexCounts
+    requires entry_count <= symbol_entries.length
+    requires overflow_used <= symbol_overflow.length
+    ensures result.entry_count <= symbol_entries.length
+    ensures result.overflow_used <= symbol_overflow.length
+{
+    match |handle_index|::is_valid_handle(parameter_symbol) {
+        false -> TypeParameterIndexCounts {
+                inserted: true,
+                entry_count: entry_count,
+                overflow_used: overflow_used
+            },
+        true -> {
+            let outcome: |handle_index|::IndexInsertOutcome = |handle_index|::insert_ordered_handle_into_index(
+                symbol_entries,
+                symbol_buckets,
+                symbol_overflow,
+                entry_count,
+                overflow_used,
+                parameter_symbol.arena_index,
+                parameter_symbol.generation,
+                parameter_handle
+            );
+            TypeParameterIndexCounts {
+                inserted: outcome.inserted,
+                entry_count: outcome.entry_count,
+                overflow_used: outcome.overflow_used
+            }
+        }
+    }
+}
+
+public machine reindex_type_parameter_symbol(
+    symbol_entries: @mutable [|handle_index|::HandleIndexEntry],
+    symbol_buckets: @mutable [u32],
+    symbol_overflow: @mutable [|handle_index|::ArenaHandle],
+    entry_count: u64,
+    overflow_used: u64,
+    parameter_handle: |handle_index|::ArenaHandle,
+    previous_symbol: |handle_index|::ArenaHandle,
+    updated_symbol: |handle_index|::ArenaHandle
+) -> TypeParameterIndexCounts
+    requires entry_count <= symbol_entries.length
+    requires overflow_used <= symbol_overflow.length
+    ensures result.entry_count <= symbol_entries.length
+    ensures result.overflow_used <= symbol_overflow.length
+{
+    match |handle_index|::handles_equal(previous_symbol, updated_symbol) {
+        true -> TypeParameterIndexCounts {
+                inserted: true,
+                entry_count: entry_count,
+                overflow_used: overflow_used
+            },
+        false ->
+            match |handle_index|::is_valid_handle(previous_symbol) {
+                true -> {
+                    let remove_outcome: |handle_index|::IndexRemoveOutcome = |handle_index|::remove_handle_from_index(
+                        symbol_entries,
+                        symbol_buckets,
+                        symbol_overflow,
+                        entry_count,
+                        previous_symbol.arena_index,
+                        previous_symbol.generation,
+                        parameter_handle
+                    );
+                    record_type_parameter(
+                        symbol_entries,
+                        symbol_buckets,
+                        symbol_overflow,
+                        remove_outcome.entry_count,
+                        overflow_used,
+                        updated_symbol,
+                        parameter_handle
+                    )
+                },
+                false -> record_type_parameter(symbol_entries, symbol_buckets, symbol_overflow, entry_count, overflow_used, updated_symbol, parameter_handle)
+            }
+    }
+}
+
+public machine remove_type_parameter(
+    symbol_entries: @mutable [|handle_index|::HandleIndexEntry],
+    symbol_buckets: @mutable [u32],
+    symbol_overflow: @mutable [|handle_index|::ArenaHandle],
+    entry_count: u64,
+    parameter_symbol: |handle_index|::ArenaHandle,
+    parameter_handle: |handle_index|::ArenaHandle
+) -> |handle_index|::IndexRemoveOutcome
+    requires entry_count <= symbol_entries.length
+    ensures result.entry_count <= symbol_entries.length
+{
+    match |handle_index|::is_valid_handle(parameter_symbol) {
+        false -> |handle_index|::IndexRemoveOutcome { removed: false, entry_count: entry_count },
+        true ->
+            |handle_index|::remove_handle_from_index(
+                symbol_entries,
+                symbol_buckets,
+                symbol_overflow,
+                entry_count,
+                parameter_symbol.arena_index,
+                parameter_symbol.generation,
+                parameter_handle
+            )
+    }
+}
+
+public machine first_type_parameter_handle_for_symbol(
+    symbol_entries: @[|handle_index|::HandleIndexEntry],
+    symbol_buckets: @[u32],
+    symbol_overflow: @[|handle_index|::ArenaHandle],
+    entry_count: u64,
+    parameter_symbol: |handle_index|::ArenaHandle
+) -> |handle_index|::ArenaHandle {
+    match |handle_index|::is_valid_handle(parameter_symbol) {
+        false -> |handle_index|::invalid_handle(),
+        true ->
+            |handle_index|::handle_at_key_position(
+                symbol_entries,
+                symbol_buckets,
+                symbol_overflow,
+                entry_count,
+                parameter_symbol.arena_index,
+                parameter_symbol.generation,
+                0u64
+            )
+    }
+}
+
+public machine last_type_parameter_handle_for_symbol(
+    symbol_entries: @[|handle_index|::HandleIndexEntry],
+    symbol_buckets: @[u32],
+    symbol_overflow: @[|handle_index|::ArenaHandle],
+    entry_count: u64,
+    parameter_symbol: |handle_index|::ArenaHandle
+) -> |handle_index|::ArenaHandle {
+    match |handle_index|::is_valid_handle(parameter_symbol) {
+        false -> |handle_index|::invalid_handle(),
+        true -> {
+            let handle_count: u64 = |handle_index|::count_handles_for_key(
+                symbol_entries,
+                symbol_buckets,
+                entry_count,
+                parameter_symbol.arena_index,
+                parameter_symbol.generation
+            );
+            match handle_count > 0u64 {
+                false -> |handle_index|::invalid_handle(),
+                true ->
+                    |handle_index|::handle_at_key_position(
+                        symbol_entries,
+                        symbol_buckets,
+                        symbol_overflow,
+                        entry_count,
+                        parameter_symbol.arena_index,
+                        parameter_symbol.generation,
+                        handle_count - 1u64
+                    )
+            }
+        }
+    }
+}
+
+machine find_type_parameter_row_loop(
+    rows: @[TypeParameterRow],
+    row_index: u64,
+    target_handle: |handle_index|::ArenaHandle
+) -> u64
+    requires row_index <= rows.length
+    ensures result <= rows.length
+    terminates by rows.length - row_index
+{
+    match row_index == rows.length {
+        true -> rows.length,
+        false ->
+            match |handle_index|::handles_equal(rows[row_index].declaration_handle, target_handle) {
+                true -> row_index,
+                false -> find_type_parameter_row_loop(rows, row_index + 1u64, target_handle)
+            }
+    }
+}
+
+machine scan_retained_machine_contract_loop(
+    rows: @[TypeParameterRow],
+    symbol_entries: @[|handle_index|::HandleIndexEntry],
+    symbol_buckets: @[u32],
+    symbol_overflow: @[|handle_index|::ArenaHandle],
+    entry_count: u64,
+    parameter_symbol: |handle_index|::ArenaHandle,
+    handle_position: u64,
+    handle_count: u64
+) -> |handle_index|::ArenaHandle
+    requires handle_position <= handle_count
+    terminates by handle_count - handle_position
+{
+    match handle_position == handle_count {
+        true -> |handle_index|::invalid_handle(),
+        false -> {
+            let candidate_handle: |handle_index|::ArenaHandle = |handle_index|::handle_at_key_position(
+                symbol_entries,
+                symbol_buckets,
+                symbol_overflow,
+                entry_count,
+                parameter_symbol.arena_index,
+                parameter_symbol.generation,
+                handle_position
+            );
+            let matched_row_index: u64 = find_type_parameter_row_loop(rows, 0u64, candidate_handle);
+            match matched_row_index < rows.length && rows[matched_row_index].parameter_kind == TYPE_PARAMETER_KIND_MACHINE_STRUCTURAL {
+                true -> candidate_handle,
+                false ->
+                    scan_retained_machine_contract_loop(
+                        rows,
+                        symbol_entries,
+                        symbol_buckets,
+                        symbol_overflow,
+                        entry_count,
+                        parameter_symbol,
+                        handle_position + 1u64,
+                        handle_count
+                    )
+            }
+        }
+    }
+}
+
+public machine retained_static_machine_contract_handle_for_symbol(
+    rows: @[TypeParameterRow],
+    symbol_entries: @[|handle_index|::HandleIndexEntry],
+    symbol_buckets: @[u32],
+    symbol_overflow: @[|handle_index|::ArenaHandle],
+    entry_count: u64,
+    parameter_symbol: |handle_index|::ArenaHandle
+) -> |handle_index|::ArenaHandle {
+    match |handle_index|::is_valid_handle(parameter_symbol) {
+        false -> |handle_index|::invalid_handle(),
+        true -> {
+            let handle_count: u64 = |handle_index|::count_handles_for_key(
+                symbol_entries,
+                symbol_buckets,
+                entry_count,
+                parameter_symbol.arena_index,
+                parameter_symbol.generation
+            );
+            scan_retained_machine_contract_loop(rows, symbol_entries, symbol_buckets, symbol_overflow, entry_count, parameter_symbol, 0u64, handle_count)
+        }
+    }
+}
+
+// =========================================================================
+// FlatKeyMap<SymbolHandle, V> (1:1 with `FlatKeyMap` in `flat_handle_index.rs`)
+// =========================================================================
+
+machine lookup_symbol_value_loop(
+    entries: @[SymbolValueEntry],
+    buckets: @[u32],
+    entry_count: u64,
+    key_index: u32,
+    key_generation: u32,
+    bucket_mask: u64,
+    slot_index: u64,
+    probe_step: u64
+) -> SymbolValueLookup
+    requires entry_count <= entries.length
+    requires buckets.length > 0u64
+    requires slot_index < buckets.length
+    requires probe_step <= buckets.length
+    terminates by buckets.length - probe_step
+{
+    match probe_step == buckets.length {
+        true ->
+            SymbolValueLookup {
+                found: false,
+                slot_index: slot_index,
+                entry_index: |handle_index|::EMPTY_BUCKET,
+                value_tag: 0u8,
+                value_first: 0u32,
+                value_second: 0u32
+            },
+        false -> {
+            let candidate_entry: u32 = buckets[slot_index];
+            match candidate_entry == |handle_index|::EMPTY_BUCKET {
+                true ->
+                    SymbolValueLookup {
+                        found: false,
+                        slot_index: slot_index,
+                        entry_index: |handle_index|::EMPTY_BUCKET,
+                        value_tag: 0u8,
+                        value_first: 0u32,
+                        value_second: 0u32
+                    },
+                false -> {
+                    let candidate_index: u64 = candidate_entry as u64;
+                    match candidate_index < entry_count && candidate_index < entries.length {
+                        false ->
+                            SymbolValueLookup {
+                                found: false,
+                                slot_index: slot_index,
+                                entry_index: |handle_index|::EMPTY_BUCKET,
+                                value_tag: 0u8,
+                                value_first: 0u32,
+                                value_second: 0u32
+                            },
+                        true -> {
+                            let entry: SymbolValueEntry = entries[candidate_index];
+                            match entry.key_index == key_index && entry.key_generation == key_generation {
+                                true ->
+                                    SymbolValueLookup {
+                                        found: true,
+                                        slot_index: slot_index,
+                                        entry_index: candidate_entry,
+                                        value_tag: entry.value_tag,
+                                        value_first: entry.value_first,
+                                        value_second: entry.value_second
+                                    },
+                                false -> {
+                                    let next_slot: u64 = (slot_index + 1u64) & bucket_mask;
+                                    match next_slot < buckets.length {
+                                        true ->
+                                            lookup_symbol_value_loop(
+                                                entries,
+                                                buckets,
+                                                entry_count,
+                                                key_index,
+                                                key_generation,
+                                                bucket_mask,
+                                                next_slot,
+                                                probe_step + 1u64
+                                            ),
+                                        false ->
+                                            SymbolValueLookup {
+                                                found: false,
+                                                slot_index: slot_index,
+                                                entry_index: |handle_index|::EMPTY_BUCKET,
+                                                value_tag: 0u8,
+                                                value_first: 0u32,
+                                                value_second: 0u32
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine lookup_symbol_value(
+    entries: @[SymbolValueEntry],
+    buckets: @[u32],
+    entry_count: u64,
+    key_symbol: |handle_index|::ArenaHandle
+) -> SymbolValueLookup {
+    match buckets.length > 0u64 && (buckets.length & (buckets.length - 1u64)) == 0u64 && entry_count <= entries.length {
+        false ->
+            SymbolValueLookup {
+                found: false,
+                slot_index: 0u64,
+                entry_index: |handle_index|::EMPTY_BUCKET,
+                value_tag: 0u8,
+                value_first: 0u32,
+                value_second: 0u32
+            },
+        true -> {
+            let bucket_mask: u64 = buckets.length - 1u64;
+            let start_slot: u64 = |handle_index|::hash_key_to_bucket(key_symbol.arena_index, key_symbol.generation, bucket_mask);
+            match start_slot < buckets.length {
+                true -> lookup_symbol_value_loop(entries, buckets, entry_count, key_symbol.arena_index, key_symbol.generation, bucket_mask, start_slot, 0u64),
+                false ->
+                    SymbolValueLookup {
+                        found: false,
+                        slot_index: 0u64,
+                        entry_index: |handle_index|::EMPTY_BUCKET,
+                        value_tag: 0u8,
+                        value_first: 0u32,
+                        value_second: 0u32
+                    }
+            }
+        }
+    }
+}
+
+machine find_symbol_value_slot_mut_loop(
+    entries: @mutable [SymbolValueEntry],
+    buckets: @mutable [u32],
+    entry_count: u64,
+    key_index: u32,
+    key_generation: u32,
+    bucket_mask: u64,
+    slot_index: u64,
+    probe_step: u64
+) -> |handle_index|::BucketLookupMatch
+    requires entry_count <= entries.length
+    requires buckets.length > 0u64
+    requires slot_index < buckets.length
+    requires probe_step <= buckets.length
+    terminates by buckets.length - probe_step
+{
+    match probe_step == buckets.length {
+        true -> |handle_index|::BucketLookupMatch {
+                found: false,
+                slot_index: slot_index,
+                entry_index: |handle_index|::EMPTY_BUCKET
+            },
+        false -> {
+            let candidate_entry: u32 = buckets[slot_index];
+            match candidate_entry == |handle_index|::EMPTY_BUCKET {
+                true -> |handle_index|::BucketLookupMatch {
+                        found: false,
+                        slot_index: slot_index,
+                        entry_index: |handle_index|::EMPTY_BUCKET
+                    },
+                false -> {
+                    let candidate_index: u64 = candidate_entry as u64;
+                    match candidate_index < entry_count && candidate_index < entries.length {
+                        false -> |handle_index|::BucketLookupMatch {
+                                found: false,
+                                slot_index: slot_index,
+                                entry_index: |handle_index|::EMPTY_BUCKET
+                            },
+                        true ->
+                            match entries[candidate_index].key_index == key_index && entries[candidate_index].key_generation == key_generation {
+                                true -> |handle_index|::BucketLookupMatch {
+                                        found: true,
+                                        slot_index: slot_index,
+                                        entry_index: candidate_entry
+                                    },
+                                false -> {
+                                    let next_slot: u64 = (slot_index + 1u64) & bucket_mask;
+                                    match next_slot < buckets.length {
+                                        true ->
+                                            find_symbol_value_slot_mut_loop(
+                                                entries,
+                                                buckets,
+                                                entry_count,
+                                                key_index,
+                                                key_generation,
+                                                bucket_mask,
+                                                next_slot,
+                                                probe_step + 1u64
+                                            ),
+                                        false ->
+                                            |handle_index|::BucketLookupMatch {
+                                                found: false,
+                                                slot_index: slot_index,
+                                                entry_index: |handle_index|::EMPTY_BUCKET
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine insert_symbol_value(
+    entries: @mutable [SymbolValueEntry],
+    buckets: @mutable [u32],
+    entry_count: u64,
+    key_symbol: |handle_index|::ArenaHandle,
+    value_tag: u8,
+    value_first: u32,
+    value_second: u32
+) -> SymbolValueInsertOutcome
+    requires entry_count <= entries.length
+    ensures result.entry_count <= entries.length
+{
+    match buckets.length > 0u64 && (buckets.length & (buckets.length - 1u64)) == 0u64 {
+        false -> SymbolValueInsertOutcome { inserted: false, replaced: false, entry_count: entry_count },
+        true -> {
+            let bucket_mask: u64 = buckets.length - 1u64;
+            let start_slot: u64 = |handle_index|::hash_key_to_bucket(key_symbol.arena_index, key_symbol.generation, bucket_mask);
+            match start_slot < buckets.length {
+                false -> SymbolValueInsertOutcome { inserted: false, replaced: false, entry_count: entry_count },
+                true -> {
+                    let lookup: |handle_index|::BucketLookupMatch = find_symbol_value_slot_mut_loop(
+                        entries,
+                        buckets,
+                        entry_count,
+                        key_symbol.arena_index,
+                        key_symbol.generation,
+                        bucket_mask,
+                        start_slot,
+                        0u64
+                    );
+                    match lookup.found {
+                        true -> {
+                            let existing_index: u64 = lookup.entry_index as u64;
+                            match existing_index < entry_count && existing_index < entries.length {
+                                false -> SymbolValueInsertOutcome { inserted: false, replaced: false, entry_count: entry_count },
+                                true -> {
+                                    entries[existing_index] = SymbolValueEntry {
+                                        key_index: key_symbol.arena_index,
+                                        key_generation: key_symbol.generation,
+                                        value_tag: value_tag,
+                                        value_first: value_first,
+                                        value_second: value_second
+                                    };
+                                    SymbolValueInsertOutcome { inserted: true, replaced: true, entry_count: entry_count }
+                                }
+                            }
+                        },
+                        false ->
+                            match lookup.slot_index < buckets.length && buckets[lookup.slot_index] == |handle_index|::EMPTY_BUCKET && entry_count < entries.length
+                                    && entry_count < |handle_index|::MAX_INDEX_CAPACITY && entry_count + 1u64 < buckets.length {
+                                false -> SymbolValueInsertOutcome { inserted: false, replaced: false, entry_count: entry_count },
+                                true -> {
+                                    entries[entry_count] = SymbolValueEntry {
+                                        key_index: key_symbol.arena_index,
+                                        key_generation: key_symbol.generation,
+                                        value_tag: value_tag,
+                                        value_first: value_first,
+                                        value_second: value_second
+                                    };
+                                    buckets[lookup.slot_index] = entry_count as u32;
+                                    SymbolValueInsertOutcome {
+                                        inserted: true,
+                                        replaced: false,
+                                        entry_count: entry_count + 1u64
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine record_lifetime_template_application(
+    template_entries: @mutable [SymbolValueEntry],
+    template_buckets: @mutable [u32],
+    entry_count: u64,
+    instance_symbol: |handle_index|::ArenaHandle,
+    template_symbol: |handle_index|::ArenaHandle
+) -> SymbolValueInsertOutcome
+    requires entry_count <= template_entries.length
+    ensures result.entry_count <= template_entries.length
+{
+    let existing: SymbolValueLookup = lookup_symbol_value(@template_entries[..], @template_buckets[..], entry_count, instance_symbol);
+    let current_state: TemplateCandidateState = match existing.found {
+        false -> absent_template_candidates(),
+        true ->
+            TemplateCandidateState {
+                status: existing.value_tag,
+                template_symbol: |handle_index|::ArenaHandle {
+                    arena_index: existing.value_first,
+                    generation: existing.value_second
+                }
+            }
+    };
+    let next_state: TemplateCandidateState = include_template_candidate(current_state, template_symbol);
+    insert_symbol_value(
+        template_entries,
+        template_buckets,
+        entry_count,
+        instance_symbol,
+        next_state.status,
+        next_state.template_symbol.arena_index,
+        next_state.template_symbol.generation
+    )
+}

@@ -5,7 +5,7 @@ mapping into independently owned pieces until a new compiler-owned
 "joint correspondence" algebra existed, because conserving virtual and physical
 ranges separately lets two children swap backing memory. Translations need no
 new algebra. Within one virtual and one physical address space, a contiguous
-mapping from `v` to `v + Delta` is simply a virtual interval in a coordinate
+mapping from `virtual_address` to `virtual_address + Delta` is simply a virtual interval in a coordinate
 space indexed by those spaces and `Delta` — and the existing interval algebra
 already refuses to combine intervals from different spaces:
 
@@ -25,8 +25,8 @@ once the acceptance tests pass.
 
 ## Why it works
 
-An interval `I` in `Translated<V, P, Delta>` maps every `v` in `I` to
-`v + Delta`. When interval conservation proves `I` is the disjoint union of a
+An interval `range` in `Translated<Virtual, Physical, Delta>` maps every `virtual_address` in `range` to
+`virtual_address + Delta`. When interval conservation proves `range` is the disjoint union of a
 left and right interval with the same `Delta`, the two children together denote
 the parent's exact mapping. If a split swaps their backing, each child either
 keeps the parent's `Delta` (failing the predicate linking its physical base to
@@ -87,7 +87,7 @@ use omega::language::core::nat;
 data Shift<Delta: u64> { }
 
 data Mapping<Delta: u64> [linear] dropped by drop_mapping<Delta> { virt: u64; length: u64; }
-domain<T> T::Installed established by install;
+domain<Target> Target::Installed established by install;
 
 machine Installed::content<Delta: u64>(mapping: @Mapping<Delta>) -> IntervalSet<Shift<Delta>>
 satisfies Content<Mapping<Delta>, IntervalSet<Shift<Delta>>>::project {

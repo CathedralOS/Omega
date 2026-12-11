@@ -1,0 +1,213 @@
+use elaboration_term_cache.omg as term_cache;
+
+public data ElaborationCacheWorkspace [copy] {
+    scoped_entries: [|term_cache|::ScopedTermEntry; 16];
+    scoped_buckets: [u32; 32];
+    ambient_entries: [|term_cache|::AmbientTermEntry; 16];
+    ambient_buckets: [u32; 32];
+}
+
+public trait ElaborationTermCacheTests {
+    machine run(
+        workspace: @mutable ElaborationCacheWorkspace
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data ElaborationCacheTestFunction = machine(workspace: @mutable ElaborationCacheWorkspace) crashes? Trap terminates?;
+
+public machine with_elaboration_cache_workspace<const Test: ElaborationCacheTestFunction>()
+    crashes? Trap
+    terminates?
+{
+    mutable workspace: ElaborationCacheWorkspace;
+    Test(@mutable workspace);
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    terminates?
+{
+    match condition {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_scoped_exact_and_ambient_depth_shift_reuse(
+    workspace: @mutable ElaborationCacheWorkspace
+)
+    satisfies ElaborationTermCacheTests::run
+    crashes? Trap
+    terminates?
+{
+    let empty_scoped: u64 = |term_cache|::elaboration_cache_clear_buckets(@mutable workspace.scoped_buckets[..]);
+    let empty_ambient: u64 = |term_cache|::elaboration_cache_clear_buckets(@mutable workspace.ambient_buckets[..]);
+
+    let node_ambient: u64 = 4096u64;
+    let node_local: u64 = 8192u64;
+
+    // Empty cache misses.
+    let initial_miss: |term_cache|::CachedTermLookup = |term_cache|::elaboration_term_cache_lookup(
+        @workspace.scoped_entries[..],
+        empty_scoped,
+        @workspace.scoped_buckets[..],
+        @workspace.ambient_entries[..],
+        empty_ambient,
+        @workspace.ambient_buckets[..],
+        1u64,
+        node_ambient,
+        2u32
+    );
+    require_true(initial_miss.outcome == |term_cache|::CACHE_LOOKUP_MISS);
+
+    // Record ambient node at scope 1, depth 2 -> populates both scoped and ambient tables.
+    let step_one: |term_cache|::CacheRecordOutcome = |term_cache|::elaboration_term_cache_record(
+        @mutable workspace.scoped_entries[..],
+        empty_scoped,
+        @mutable workspace.scoped_buckets[..],
+        @mutable workspace.ambient_entries[..],
+        empty_ambient,
+        @mutable workspace.ambient_buckets[..],
+        1u64,
+        node_ambient,
+        2u32,
+        101u32,
+        false
+    );
+    require_true(step_one.recorded && step_one.scoped_entry_count == 1u64 && step_one.ambient_entry_count == 1u64);
+
+    // Same scope hits exact without shifting.
+    let exact_hit: |term_cache|::CachedTermLookup = |term_cache|::elaboration_term_cache_lookup(
+        @workspace.scoped_entries[..],
+        step_one.scoped_entry_count,
+        @workspace.scoped_buckets[..],
+        @workspace.ambient_entries[..],
+        step_one.ambient_entry_count,
+        @workspace.ambient_buckets[..],
+        1u64,
+        node_ambient,
+        2u32
+    );
+    require_true(exact_hit.outcome == |term_cache|::CACHE_LOOKUP_EXACT && exact_hit.term_handle == 101u32 && !exact_hit.uses_local);
+
+    // Deeper sibling scope (scope 2, depth 5) reuses ambient term with shift_amount = 3.
+    let shifted_hit: |term_cache|::CachedTermLookup = |term_cache|::elaboration_term_cache_lookup(
+        @workspace.scoped_entries[..],
+        step_one.scoped_entry_count,
+        @workspace.scoped_buckets[..],
+        @workspace.ambient_entries[..],
+        step_one.ambient_entry_count,
+        @workspace.ambient_buckets[..],
+        2u64,
+        node_ambient,
+        5u32
+    );
+    require_true(shifted_hit.outcome == |term_cache|::CACHE_LOOKUP_AMBIENT_SHIFT && shifted_hit.term_handle == 101u32 && shifted_hit.shift_amount == 3u32);
+
+    // Shallower scope (scope 3, depth 1 < cached depth 2) cannot reuse ambient term.
+    let shallow_miss: |term_cache|::CachedTermLookup = |term_cache|::elaboration_term_cache_lookup(
+        @workspace.scoped_entries[..],
+        step_one.scoped_entry_count,
+        @workspace.scoped_buckets[..],
+        @workspace.ambient_entries[..],
+        step_one.ambient_entry_count,
+        @workspace.ambient_buckets[..],
+        3u64,
+        node_ambient,
+        1u32
+    );
+    require_true(shallow_miss.outcome == |term_cache|::CACHE_LOOKUP_MISS);
+
+    // Recording same ambient node at shallower depth 1 replaces the ambient cache entry.
+    let step_two: |term_cache|::CacheRecordOutcome = |term_cache|::elaboration_term_cache_record(
+        @mutable workspace.scoped_entries[..],
+        step_one.scoped_entry_count,
+        @mutable workspace.scoped_buckets[..],
+        @mutable workspace.ambient_entries[..],
+        step_one.ambient_entry_count,
+        @mutable workspace.ambient_buckets[..],
+        3u64,
+        node_ambient,
+        1u32,
+        102u32,
+        false
+    );
+    require_true(step_two.recorded && step_two.scoped_entry_count == 2u64 && step_two.ambient_entry_count == 1u64);
+
+    // Recording at deeper depth 4 keeps the shallower depth-1 ambient entry (term 102).
+    let step_three: |term_cache|::CacheRecordOutcome = |term_cache|::elaboration_term_cache_record(
+        @mutable workspace.scoped_entries[..],
+        step_two.scoped_entry_count,
+        @mutable workspace.scoped_buckets[..],
+        @mutable workspace.ambient_entries[..],
+        step_two.ambient_entry_count,
+        @mutable workspace.ambient_buckets[..],
+        4u64,
+        node_ambient,
+        4u32,
+        103u32,
+        false
+    );
+    require_true(step_three.recorded && step_three.ambient_entry_count == 1u64);
+
+    let reused_shallow: |term_cache|::CachedTermLookup = |term_cache|::elaboration_term_cache_lookup(
+        @workspace.scoped_entries[..],
+        step_three.scoped_entry_count,
+        @workspace.scoped_buckets[..],
+        @workspace.ambient_entries[..],
+        step_three.ambient_entry_count,
+        @workspace.ambient_buckets[..],
+        5u64,
+        node_ambient,
+        3u32
+    );
+    require_true(reused_shallow.outcome == |term_cache|::CACHE_LOOKUP_AMBIENT_SHIFT && reused_shallow.term_handle == 102u32 && reused_shallow.shift_amount == 2u32);
+
+    // Local-dependent node (`uses_local == true`) never enters ambient cache.
+    let step_local: |term_cache|::CacheRecordOutcome = |term_cache|::elaboration_term_cache_record(
+        @mutable workspace.scoped_entries[..],
+        step_three.scoped_entry_count,
+        @mutable workspace.scoped_buckets[..],
+        @mutable workspace.ambient_entries[..],
+        step_three.ambient_entry_count,
+        @mutable workspace.ambient_buckets[..],
+        1u64,
+        node_local,
+        1u32,
+        201u32,
+        true
+    );
+    require_true(step_local.recorded && step_local.ambient_entry_count == 1u64);
+
+    let local_exact: |term_cache|::CachedTermLookup = |term_cache|::elaboration_term_cache_lookup(
+        @workspace.scoped_entries[..],
+        step_local.scoped_entry_count,
+        @workspace.scoped_buckets[..],
+        @workspace.ambient_entries[..],
+        step_local.ambient_entry_count,
+        @workspace.ambient_buckets[..],
+        1u64,
+        node_local,
+        1u32
+    );
+    let local_other_scope: |term_cache|::CachedTermLookup = |term_cache|::elaboration_term_cache_lookup(
+        @workspace.scoped_entries[..],
+        step_local.scoped_entry_count,
+        @workspace.scoped_buckets[..],
+        @workspace.ambient_entries[..],
+        step_local.ambient_entry_count,
+        @workspace.ambient_buckets[..],
+        2u64,
+        node_local,
+        5u32
+    );
+    require_true(local_exact.outcome == |term_cache|::CACHE_LOOKUP_EXACT && local_exact.term_handle == 201u32 && local_exact.uses_local);
+    require_true(local_other_scope.outcome == |term_cache|::CACHE_LOOKUP_MISS);
+}

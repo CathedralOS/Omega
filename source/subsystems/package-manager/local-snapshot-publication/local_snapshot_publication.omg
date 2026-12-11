@@ -1,0 +1,324 @@
+// Local snapshot topology, finalization, staging allocation, and atomic
+// publication (`local/snapshot/{snapshot.rs, materialize.rs}` and
+// `snapshot/publication.rs`), ported 1:1 from
+// source-rust/subsystems/package-manager/source-acquisition/.
+
+public const TOPOLOGY_OK: u64 = 0u64;
+public const TOPOLOGY_ERR_OVERLAP: u64 = 1u64;
+
+public const FINALIZE_OK: u64 = 0u64;
+public const FINALIZE_ERR_OUTER_CUSTODY: u64 = 1u64;
+public const FINALIZE_ERR_REQUESTED_ROOT_CHANGED: u64 = 2u64;
+public const FINALIZE_ERR_CACHE_CUSTODY: u64 = 3u64;
+public const FINALIZE_ERR_IDENTITY_MISMATCH: u64 = 4u64;
+
+public const CREATE_DIR_OK: u64 = 0u64;
+public const CREATE_DIR_ALREADY_EXISTS: u64 = 1u64;
+public const CREATE_DIR_IO_ERROR: u64 = 2u64;
+
+public const STAGE_ALLOC_OK: u64 = 0u64;
+public const STAGE_ALLOC_ERR_IO: u64 = 1u64;
+public const STAGE_ALLOC_ERR_CHANGED: u64 = 2u64;
+public const STAGE_ALLOC_ERR_EXHAUSTED: u64 = 3u64;
+
+public const PUB_OK: u64 = 0u64;
+public const PUB_ERR_STAGE_DRIFT: u64 = 1u64;
+public const PUB_ERR_INVALID_CHILD_NAME: u64 = 2u64;
+public const PUB_ERR_RENAME_FAILED: u64 = 3u64;
+public const PUB_ERR_POST_MODES: u64 = 4u64;
+public const PUB_ERR_POST_IDENTITY: u64 = 5u64;
+
+public const EXISTING_ABSENT: u64 = 0u64;
+public const EXISTING_DIR: u64 = 1u64;
+public const EXISTING_NON_CONCRETE_DIR: u64 = 2u64;
+
+public const FLOW_REUSED: u64 = 0u64;
+public const FLOW_MATERIALIZED: u64 = 1u64;
+public const FLOW_ERR_TOPOLOGY: u64 = 2u64;
+public const FLOW_ERR_NOT_CONCRETE_DIR: u64 = 3u64;
+public const FLOW_ERR_VERIFY: u64 = 4u64;
+public const FLOW_ERR_STAGED_MISMATCH: u64 = 5u64;
+public const FLOW_ERR_LIVE_CHANGED: u64 = 6u64;
+public const FLOW_ERR_PUBLISH: u64 = 7u64;
+
+public data SourceIdentitySummary [copy] {
+    file_count: u64;
+    byte_count: u64;
+    content_digest: u64;
+}
+
+public data TopologyOutcome [copy] {
+    status: u64;
+    joined_collection_path: bool;
+}
+
+public data FinalizeOutcome [copy] {
+    status: u64;
+    custody_passes: u64;
+}
+
+public data StageAllocationPlan [copy] {
+    status: u64;
+    attempts: u64;
+    path_joins: u64;
+}
+
+public data PublicationOutcome [copy] {
+    status: u64;
+    published: bool;
+    rebased_to_publication: bool;
+    cleanup_on_drop: bool;
+}
+
+public machine same_source_identity(
+    left: SourceIdentitySummary,
+    right: SourceIdentitySummary
+) -> bool {
+    left.file_count == right.file_count && left.byte_count == right.byte_count && left.content_digest == right.content_digest
+}
+
+public machine validate_snapshot_topology(
+    store_under_live: bool,
+    live_under_store: bool,
+    live_under_snapshots: bool
+) -> TopologyOutcome {
+    transition (store_under_live) {
+        true -> TopologyOutcome { status: TOPOLOGY_ERR_OVERLAP, joined_collection_path: false },
+        false -> {
+            transition (live_under_store) {
+                false -> TopologyOutcome { status: TOPOLOGY_OK, joined_collection_path: false },
+                true -> {
+                    transition (live_under_snapshots) {
+                        true -> TopologyOutcome { status: TOPOLOGY_ERR_OVERLAP, joined_collection_path: true },
+                        false -> TopologyOutcome { status: TOPOLOGY_OK, joined_collection_path: true }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine plan_finalize_local_tree(
+    outer_custody_ok: bool,
+    requested_root_ok: bool,
+    cache_custody_ok: bool,
+    expected_snapshot: SourceIdentitySummary,
+    proposed_source: SourceIdentitySummary
+) -> FinalizeOutcome {
+    transition (outer_custody_ok) {
+        false -> FinalizeOutcome { status: FINALIZE_ERR_OUTER_CUSTODY, custody_passes: 1u64 },
+        true -> {
+            transition (requested_root_ok) {
+                false -> FinalizeOutcome {
+                        status: FINALIZE_ERR_REQUESTED_ROOT_CHANGED,
+                        custody_passes: 1u64
+                    },
+                true -> {
+                    transition (cache_custody_ok) {
+                        false -> FinalizeOutcome { status: FINALIZE_ERR_CACHE_CUSTODY, custody_passes: 1u64 },
+                        true -> {
+                            transition (same_source_identity(expected_snapshot, proposed_source)) {
+                                false -> FinalizeOutcome { status: FINALIZE_ERR_IDENTITY_MISMATCH, custody_passes: 1u64 },
+                                true -> FinalizeOutcome { status: FINALIZE_OK, custody_passes: 1u64 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine stage_alloc_loop(
+    outcomes: @[u64; 8],
+    count: u64,
+    idx: u64,
+    classified_is_dir: bool,
+    identity_matches: bool,
+    rem: u64
+) -> StageAllocationPlan
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= count || idx >= 8u64) {
+        true -> StageAllocationPlan {
+                status: STAGE_ALLOC_ERR_EXHAUSTED,
+                attempts: idx,
+                path_joins: 0u64
+            },
+        false -> {
+            let outcome: u64 = outcomes[idx];
+            transition (outcome == CREATE_DIR_ALREADY_EXISTS) {
+                true -> stage_alloc_loop(outcomes, count, idx + 1u64, classified_is_dir, identity_matches, rem - 1u64),
+                false -> {
+                    transition (outcome == CREATE_DIR_IO_ERROR) {
+                        true -> StageAllocationPlan {
+                                status: STAGE_ALLOC_ERR_IO,
+                                attempts: idx + 1u64,
+                                path_joins: 1u64
+                            },
+                        false -> {
+                            transition (classified_is_dir && identity_matches) {
+                                true -> StageAllocationPlan {
+                                        status: STAGE_ALLOC_OK,
+                                        attempts: idx + 1u64,
+                                        path_joins: 1u64
+                                    },
+                                false -> StageAllocationPlan {
+                                        status: STAGE_ALLOC_ERR_CHANGED,
+                                        attempts: idx + 1u64,
+                                        path_joins: 1u64
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine cap_u64(
+    value: u64,
+    limit: u64
+) -> u64 {
+    transition (value > limit) {
+        true -> limit,
+        false -> value
+    }
+}
+
+public machine plan_pending_stage_allocation(
+    outcomes: @[u64; 8],
+    count: u64,
+    classified_is_dir: bool,
+    identity_matches: bool
+) -> StageAllocationPlan {
+    let capped: u64 = cap_u64(count, 8u64);
+    stage_alloc_loop(outcomes, capped, 0u64, classified_is_dir, identity_matches, 8u64)
+}
+
+public machine plan_snapshot_publication(
+    retained_matches_named: bool,
+    child_name_valid: bool,
+    rename_succeeded: bool,
+    is_windows: bool,
+    post_modes_ok: bool,
+    post_identity_matches: bool
+) -> PublicationOutcome {
+    transition (retained_matches_named) {
+        false -> PublicationOutcome {
+                status: PUB_ERR_STAGE_DRIFT,
+                published: false,
+                rebased_to_publication: false,
+                cleanup_on_drop: true
+            },
+        true -> {
+            transition (child_name_valid) {
+                false -> PublicationOutcome {
+                        status: PUB_ERR_INVALID_CHILD_NAME,
+                        published: false,
+                        rebased_to_publication: false,
+                        cleanup_on_drop: true
+                    },
+                true -> {
+                    transition (rename_succeeded) {
+                        false -> PublicationOutcome {
+                                status: PUB_ERR_RENAME_FAILED,
+                                published: false,
+                                rebased_to_publication: false,
+                                cleanup_on_drop: true
+                            },
+                        true -> {
+                            transition (is_windows) {
+                                true -> PublicationOutcome {
+                                        status: PUB_OK,
+                                        published: true,
+                                        rebased_to_publication: true,
+                                        cleanup_on_drop: false
+                                    },
+                                false -> {
+                                    transition (post_modes_ok) {
+                                        false ->
+                                            PublicationOutcome {
+                                                status: PUB_ERR_POST_MODES,
+                                                published: false,
+                                                rebased_to_publication: true,
+                                                cleanup_on_drop: true
+                                            },
+                                        true -> {
+                                            transition (post_identity_matches) {
+                                                false ->
+                                                    PublicationOutcome {
+                                                        status: PUB_ERR_POST_IDENTITY,
+                                                        published: false,
+                                                        rebased_to_publication: true,
+                                                        cleanup_on_drop: true
+                                                    },
+                                                true ->
+                                                    PublicationOutcome {
+                                                        status: PUB_OK,
+                                                        published: true,
+                                                        rebased_to_publication: true,
+                                                        cleanup_on_drop: false
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine plan_local_snapshot_flow(
+    topology_ok: bool,
+    existing_kind: u64,
+    verify_ok: bool,
+    staged_matches_captured: bool,
+    live_unchanged: bool,
+    publish_ok: bool
+) -> u64 {
+    transition (topology_ok) {
+        false -> FLOW_ERR_TOPOLOGY,
+        true -> {
+            transition (existing_kind == EXISTING_NON_CONCRETE_DIR) {
+                true -> FLOW_ERR_NOT_CONCRETE_DIR,
+                false -> {
+                    transition (existing_kind == EXISTING_DIR) {
+                        true -> {
+                            transition (verify_ok) {
+                                true -> FLOW_REUSED,
+                                false -> FLOW_ERR_VERIFY
+                            }
+                        },
+                        false -> {
+                            transition (staged_matches_captured) {
+                                false -> FLOW_ERR_STAGED_MISMATCH,
+                                true -> {
+                                    transition (live_unchanged) {
+                                        false -> FLOW_ERR_LIVE_CHANGED,
+                                        true -> {
+                                            transition (publish_ok) {
+                                                false -> FLOW_ERR_PUBLISH,
+                                                true -> {
+                                                    transition (verify_ok) {
+                                                        true -> FLOW_MATERIALIZED,
+                                                        false -> FLOW_ERR_VERIFY
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -75,6 +75,9 @@ pub(crate) fn validate_carried_permissions(
             if arguments.len() != target.structural_parameters.len() {
                 return Err("a structural successor has no complete argument roster");
             }
+            if target.structural_parameters.is_empty() {
+                continue;
+            }
             for (argument, parameter) in arguments.iter().zip(&target.structural_parameters) {
                 if carried.binary_search(&parameter.place).is_err() {
                     continue;
@@ -187,13 +190,21 @@ pub(super) fn prepare_disposition(
                 break;
             }
             if let Some(child) = field.field_type.as_structural() {
+                let child_raw = index(child.get())?;
                 let child_decl = types
-                    .get(index(child.get())?)
+                    .get(child_raw)
                     .ok_or(Error::malformed("disposition child is outside the catalog"))?;
                 nontrivial_child |= child_decl.nominal_cleanup.is_some()
                     || !child_decl.no_code_affine_cleanup
                     || !child_decl.descriptor_cleanup;
-                complete &= prepare_disposition(types, module, child, rows, visiting)?;
+                let child_ok = match rows.get(child_raw).copied().flatten() {
+                    Some(answer) => answer,
+                    None => prepare_disposition(types, module, child, rows, visiting)?,
+                };
+                if !child_ok {
+                    complete = false;
+                    break;
+                }
             }
         }
         complete && nontrivial_child

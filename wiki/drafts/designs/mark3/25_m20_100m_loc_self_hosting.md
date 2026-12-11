@@ -5,7 +5,7 @@
 - Largest single file: `lower.omg` (~7.5k lines, ~90k tokens, ~665 machines).
 
 ## 2. Extent-Backed Growable SoA Arenas (100M LOC Architecture)
-- Add `source/subsystems/compiler/foundation/arena_slab.omg` backed by `Extent in Granted & Vacant`, `Allocator`, and `Bump` (`@mutable [T]` slice views).
+- Add `source/subsystems/compiler/foundation/arena_slab.omg` backed by `Extent in Granted & Vacant`, `Allocator`, and `Bump` (`@mutable [Element]` slice views).
 - **Dual-Mode Slice Views:** Keep stack-allocated structs (`TokenStream`, `ProgramArena`, `FlatIR`, `OutputBuffer`, `Pe64Image`) as the zero-syscall fast path for unit tests (~30 ms bar). CLI and workspace builds use extent-backed `TokenStreamView`, `ProgramView`, `FlatIRView`, `OutputView`, `ImageView` with 2× growth and linear extent conservation.
 - Widen `decl_buckets` and `Fixup.target_id` to `u32` (>65,535 decls); compute PE64/ELF64/Mach-O section RVAs and `SizeOfImage` dynamically to lift the 64 KiB `.text` cap.
 

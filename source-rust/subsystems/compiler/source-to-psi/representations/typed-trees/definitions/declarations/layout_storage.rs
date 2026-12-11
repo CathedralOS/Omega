@@ -98,7 +98,8 @@ impl TypedTrees {
             reference = self
                 .type_reference_table
                 .unconstrained_type_reference(reference);
-            if self.layout_storage_arguments(reference).is_some()
+            if !self.plan_laid_layouts.is_empty()
+                && self.layout_storage_arguments(reference).is_some()
                 && self
                     .plan_laid_layout_for_type(reference)
                     .is_some_and(|plan| {
@@ -215,14 +216,21 @@ impl TypedTrees {
         else {
             return None;
         };
-        if !self.core_layout_declaration(
-            *base_symbol,
-            language_core::sealed_intrinsics::SealedIntrinsic::LayoutStorageData,
-        ) || !lifetime_arguments.is_empty()
+        if !lifetime_arguments.is_empty()
+            || self.symbols.sealed_intrinsic(*base_symbol)
+                != Some(language_core::sealed_intrinsics::SealedIntrinsic::LayoutStorageData)
         {
             return None;
         }
+        let [semantic_type, policy_arg] =
+            self.type_reference_table.type_reference_handles(*arguments)
+        else {
+            return None;
+        };
         let constructor = self.data_definition_by_symbol(*base_symbol)?;
+        if constructor.supply_mode != language_core::DataSupplyMode::BoundaryOpaque {
+            return None;
+        }
         let [semantic, policy] = self.data_type_parameters(constructor).as_array()?;
         if semantic.kind != crate::source_state::data::TypeParameterKind::Type {
             return None;
@@ -287,14 +295,10 @@ impl TypedTrees {
         {
             return None;
         }
-        let [semantic_type, policy] = self.type_reference_table.type_reference_handles(*arguments)
-        else {
-            return None;
-        };
         Some(LayoutStorageArguments {
             application,
             semantic_type: *semantic_type,
-            policy: *policy,
+            policy: *policy_arg,
             contract: contract_symbol,
         })
     }
@@ -303,6 +307,9 @@ impl TypedTrees {
         &self,
         reference: TypeReferenceHandle,
     ) -> Option<&crate::source_state::PlanLaidLayout> {
+        if self.plan_laid_layouts.is_empty() {
+            return None;
+        }
         let reference = self.type_reference_table.peeled_type_reference(reference);
         let identity = self.normalized_type_identity(reference);
         self.plan_laid_layouts.iter().find(|plan| {
@@ -318,19 +325,23 @@ impl LayoutStorageArguments {
         program: &TypedTrees,
         argument: TypeReferenceHandle,
     ) -> SymbolHandle {
-        let application = program.normalized_type_identity(self.application);
-        program
-            .data_implementation_applications
-            .iter()
-            .find_map(|(_, demand)| {
-                (program.normalized_type_identity(demand.source_application) == application)
-                    .then_some(demand.lexical_owner)
-            })
-            .unwrap_or_else(|| {
+        if !program.data_implementation_applications.is_empty() {
+            let application = program.normalized_type_identity(self.application);
+            if let Some(owner) =
                 program
-                    .type_reference_table
-                    .operand_lifetime_owner(argument)
-            })
+                    .data_implementation_applications
+                    .iter()
+                    .find_map(|(_, demand)| {
+                        (program.normalized_type_identity(demand.source_application) == application)
+                            .then_some(demand.lexical_owner)
+                    })
+            {
+                return owner;
+            }
+        }
+        program
+            .type_reference_table
+            .operand_lifetime_owner(argument)
     }
 
     /// Resolve FixedLayout<T> through the selected policy's own binder

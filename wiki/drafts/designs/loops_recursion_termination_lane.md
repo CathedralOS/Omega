@@ -44,26 +44,26 @@ self-calling machine, or several machines that call each other. This lane
 handles components where every internal call stands in terminal position (its
 result finishes the caller).
 
-Each machine keeps its own Terminal machine, as today. For any member `M`, its
+Each machine keeps its own Terminal machine, as today. For any member `entry_member`, its
 CFG holds the whole component:
 
-- **Entry.** The entry block takes `M`'s formals as machine parameters and
-  jumps to `M`'s head block with them.
-- **Head blocks.** Each member `N` gets one head block whose block parameters
-  are `N`'s scalar formals. `N`'s body lowers once under that head, with its
+- **Entry.** The entry block takes `entry_member`'s formals as machine parameters and
+  jumps to `entry_member`'s head block with them.
+- **Head blocks.** Each member `target_member` gets one head block whose block parameters
+  are `target_member`'s scalar formals. `target_member`'s body lowers once under that head, with its
   slots bound to those parameters.
-- **Back edges.** A terminal call to member `N` evaluates its arguments
-  left-to-right and jumps to `N`'s head—no call op and no invocation row.
+- **Back edges.** A terminal call to member `target_member` evaluates its arguments
+  left-to-right and jumps to `target_member`'s head—no call op and no invocation row.
 - **Everything else** stays unchanged: calls outside the component stay call
-  ops, and returns return from `M`.
+  ops, and returns return from `entry_member`.
 
-A component of `k` machines thus lowers `k` times, once per externally callable
+A component of `member_count` machines thus lowers `member_count` times, once per externally callable
 member, with nothing shared and no identities crossing between graphs.
 
-**`requires` at a head.** Member `N`'s `requires` clauses (substituting head
+**`requires` at a head.** Member `target_member`'s `requires` clauses (substituting head
 parameters for formals, conjoined if multiple) become that head's single
 `ScalarBlockInvariant` row. Lowering creates one `ArrivalInvariant` obligation
-per incoming edge: the entry jump into `M`'s head and every back edge. A member
+per incoming edge: the entry jump into `entry_member`'s head and every back edge. A member
 with no `requires` gets no row, but its incoming edges still get
 `ArrivalInvariant` obligations with goal `Truth`. This lane never infers loop
 invariants; predicates are strictly written by the author.
@@ -75,7 +75,7 @@ elsewhere: facts name value IDs and hold wherever their point dominates. Since
 each head parameter is a fresh value on every entry, nothing known about a call
 argument carries over—implementing "prefix facts are discarded" directly. Facts
 about values evaluated before the loop stay true inside it because those values
-never change. `M`'s own `requires` hold at entry over the machine parameters
+never change. `entry_member`'s own `requires` hold at entry over the machine parameters
 and reach the head only when proved on the entry jump.
 
 **Termination.** A member writing `terminates by subject` supplies the
@@ -101,7 +101,7 @@ Each slice lands independently and rejects later slices' features as
 | --- | --- | --- |
 | 1. Productive cycles (built, `#2367`) | Self and mutual tail recursion between scalar machines; head blocks, back edges, `requires` as head invariant, `ArrivalInvariant` on every arrival; component outcomes (normal completion, crash routes) as one fixed point | non-tail calls to a member; record formals on a cycle; termination promises on or over a cycle; authored guarded crash routes on a member; `[erased]` bindings or type-parameter values in a member |
 | 2. Witness by identity | A ranking witness reaches typed trees both as text (`RankingWitness::subjects: Vec<String>`) and as typed expressions (`RankingExpressionCustody`, view as `RankingViewId`). The reader reads subjects, view args, and range only from custody and rejects any witness lacking it instead of parsing text. Missing custody is fixed upstream where it was dropped | |
-| 3. Natural descent | `terminates by x` and `-> Nat::Descending` on a scalar formal; `ranked_scc`, `WellFoundedness`, `RankComparison`, and the every-cycle-descends check; published `Termination` and checking a promise against it | other views, rank ranges, measures, lexicographic ranks |
+| 3. Natural descent | `terminates by remaining` and `-> Nat::Descending` on a scalar formal; `ranked_scc`, `WellFoundedness`, `RankComparison`, and the every-cycle-descends check; published `Termination` and checking a promise against it | other views, rank ranges, measures, lexicographic ranks |
 | 4. Guarantees across a cycle | `ensures` on members: every return in the fused graph proves the entered machine's clause, citing a member's clause only where the spec permits recursive contract citation | |
 | 5. Other views | `Nat::IncreasingTo`, `Nat::BoundedDistance` (control flow: "one exact subtraction over parameters and integer constants"), `in lower..=upper`, declared `measure`s, lexicographic products | `Slice::Length` (collections lane) |
 | 6. Storage across a back edge | Record formals on a cycle as structural block parameters; write log across a back edge | references on a cycle (references lane) |

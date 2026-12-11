@@ -73,8 +73,15 @@ pub const fn packed_primitive_features(
     let pmull = Aarch64FeatureSet::from_feature(Arm::Pmull);
 
     match primitive {
-        P::ConvertF16x4ToF32x4 | P::ConvertF32x4ToF16x4 => SimdTargetFeatureRequirement {
+        P::ConvertF16x4ToF32x4
+        | P::ConvertF32x4ToF16x4
+        | P::ConvertF16x8ToF32x8
+        | P::ConvertF32x8ToF16x8 => SimdTargetFeatureRequirement {
             x86_64: X86FeatureSet::from_feature(X86::F16c),
+            aarch64: neon,
+        },
+        P::SdotAddI8x32ToI32x8 | P::UsdotAddU8I8x32ToI32x8 => SimdTargetFeatureRequirement {
+            x86_64: avx2,
             aarch64: neon,
         },
         P::UsdotAddU8I8x16ToI32x4 => SimdTargetFeatureRequirement {
@@ -383,7 +390,27 @@ pub const fn packed_primitive_features(
         | P::UnpackLowBytesInLanesU8x32
         | P::UnpackHighBytesInLanesU8x32
         | P::UnpackLowWordsInLanesU8x32
-        | P::UnpackHighWordsInLanesU8x32 => SimdTargetFeatureRequirement {
+        | P::UnpackHighWordsInLanesU8x32
+        | P::MinI32x8
+        | P::MaxI32x8
+        | P::BitAndI32x8
+        | P::BitOrI32x8
+        | P::ShiftRightLogicalI32x8
+        | P::PermuteVarI32x8
+        | P::BitcastI32x8ToU8x32
+        | P::MinI16x16
+        | P::MaxI16x16
+        | P::BitOrI16x16
+        | P::ShiftLeftI16x16
+        | P::BitcastI16x16ToU8x32
+        | P::MinF32x8
+        | P::MaxF32x8
+        | P::ConvertF32x8ToI32x8Saturating
+        | P::ConvertI32x8ToF32x8
+        | P::CmpGtI16x16
+        | P::BitAndI16x16
+        | P::BitAndNotI16x16
+        | P::AbsDiffI16x16 => SimdTargetFeatureRequirement {
             x86_64: avx2,
             aarch64: neon,
         },

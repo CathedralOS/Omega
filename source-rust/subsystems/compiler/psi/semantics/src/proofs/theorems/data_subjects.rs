@@ -5,6 +5,7 @@
 //! (mathematical_bindings.md, "A sum input in a logical contract denotes a
 //! single mathematical value of that sum's checked inductive declaration").
 
+use crate::descriptor_lifetimes::StructuralTypeIndex;
 use crate::substitution::clauses::{ClauseBindings, substitute_clause};
 use semantic_vocabulary::{
     CanonicalStructuralPathSegment, ContentPlaceVersion, PlaceId, Proposition, ScalarTerm,
@@ -69,34 +70,52 @@ pub fn flatten(
 ) -> Result<TheoremContract, &'static str> {
     let mut parameters = Vec::new();
     let mut data_subjects = Vec::new();
+    let mut scalar_bases = Vec::with_capacity(sources.len());
+    let mut sum_places = Vec::new();
+    fn push_scalar(
+        parameters: &mut Vec<ValueDeclaration>,
+        scalar_type: ScalarType,
+    ) -> Result<(), &'static str> {
+        let id =
+            ValueId::new(parameters.len() as u64 + 1).ok_or("logical subject identity overflow")?;
+        parameters.push(ValueDeclaration {
+            id,
+            scalar_type,
+            qualifications: Default::default(),
+        });
+        Ok(())
+    }
     for source in sources {
-        let carriers: Vec<_> = match source {
-            SourceSubject::Scalar { scalar_type, .. } => vec![*scalar_type],
+        scalar_bases.push(parameters.len() as u64 + 1);
+        match source {
+            SourceSubject::Scalar { scalar_type, .. } => {
+                push_scalar(&mut parameters, *scalar_type)?
+            }
             SourceSubject::Record { leaves, .. } => {
-                leaves.iter().map(|(_, scalar)| *scalar).collect()
+                parameters.reserve(leaves.len());
+                for (_, scalar) in leaves {
+                    push_scalar(&mut parameters, *scalar)?;
+                }
             }
             SourceSubject::Sum {
-                structural_type, ..
+                place,
+                structural_type,
             } => {
+                let renamed = PlaceId::new(data_subjects.len() as u64 + 1)
+                    .ok_or("logical subject identity overflow")?;
                 data_subjects.push(TheoremDataSubject {
-                    place: PlaceId::new(data_subjects.len() as u64 + 1)
-                        .ok_or("logical subject identity overflow")?,
+                    place: renamed,
                     structural_type: *structural_type,
                 });
-                Vec::new()
+                sum_places.push((*place, renamed));
             }
-        };
-        for scalar_type in carriers {
-            let id = ValueId::new(parameters.len() as u64 + 1)
-                .ok_or("logical subject identity overflow")?;
-            parameters.push(ValueDeclaration {
-                id,
-                scalar_type,
-                qualifications: Default::default(),
-            });
         }
     }
-    let mut bindings = Renamed { sources };
+    let mut bindings = Renamed {
+        sources,
+        scalar_bases,
+        sum_places,
+    };
     let mut premises = Vec::new();
     for source in sources {
         let SourceSubject::Record {
@@ -142,23 +161,31 @@ pub fn record_subject(
     module: &TerminalModule,
     record: StructuralTypeId,
 ) -> Result<RecordSubject, &'static str> {
+    let type_index = StructuralTypeIndex::new(&module.types.structural_types);
+    record_subject_indexed(&type_index, record)
+}
+
+fn record_subject_indexed(
+    type_index: &StructuralTypeIndex<'_>,
+    record: StructuralTypeId,
+) -> Result<RecordSubject, &'static str> {
     let mut subject = RecordSubject {
         leaves: Vec::new(),
         invariants: Vec::new(),
     };
     let mut prefix = Vec::new();
-    record_subject_into(module, record, &mut prefix, &mut subject)?;
+    record_subject_into(type_index, record, &mut prefix, &mut subject)?;
     Ok(subject)
 }
 
 fn record_subject_into(
-    module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
     record: StructuralTypeId,
     prefix: &mut Vec<CanonicalStructuralPathSegment>,
     subject: &mut RecordSubject,
 ) -> Result<(), &'static str> {
-    let declaration = module
-        .structural_type(record)
+    let declaration = type_index
+        .find(record)
         .ok_or("logical data subject has no structural declaration")?;
     let StructuralTypeShape::Record { fields, .. } = &declaration.shape else {
         return Err("logical data subject is not a plain record");
@@ -179,7 +206,7 @@ fn record_subject_into(
             // A field that is itself a plain record contributes its own
             // scalar fields and invariants in place, under this field's path.
             StructuralFieldType::Structural(child) => {
-                record_subject_into(module, child, prefix, subject)?;
+                record_subject_into(type_index, child, prefix, subject)?;
             }
             _ => return Err("logical data subject has a field that is not a plain scalar"),
         }
@@ -244,6 +271,8 @@ pub(crate) fn machine_subjects(
     contract: &MachineContract,
 ) -> Result<Vec<SourceSubject>, &'static str> {
     contract.validate_parameter_order()?;
+    let type_index = (!contract.structural_parameters.is_empty())
+        .then(|| StructuralTypeIndex::new(&module.types.structural_types));
     let mut scalars = contract.parameters.iter();
     let mut records = contract.structural_parameters.iter();
     contract
@@ -272,8 +301,11 @@ pub(crate) fn machine_subjects(
                 {
                     return Err("logical data subject carries a qualification");
                 }
-                if module
-                    .structural_type(formal.structural_type)
+                let type_index = type_index
+                    .as_ref()
+                    .ok_or("machine runtime parameter order does not cover its signature")?;
+                if type_index
+                    .find(formal.structural_type)
                     .is_some_and(|declaration| {
                         matches!(declaration.shape, StructuralTypeShape::Sum { .. })
                     })
@@ -286,7 +318,7 @@ pub(crate) fn machine_subjects(
                     });
                 }
                 let RecordSubject { leaves, invariants } =
-                    record_subject(module, formal.structural_type)?;
+                    record_subject_indexed(type_index, formal.structural_type)?;
                 Ok(SourceSubject::Record {
                     place: formal.place,
                     leaves,
@@ -299,20 +331,16 @@ pub(crate) fn machine_subjects(
 
 struct Renamed<'a> {
     sources: &'a [SourceSubject],
+    scalar_bases: Vec<u64>,
+    sum_places: Vec<(PlaceId, PlaceId)>,
 }
 
 impl Renamed<'_> {
     fn subject(&self, found: impl Fn(&SourceSubject) -> Option<usize>) -> Option<ValueId> {
-        let mut next = 1u64;
-        for source in self.sources {
+        for (source, &base) in self.sources.iter().zip(&self.scalar_bases) {
             if let Some(offset) = found(source) {
-                return ValueId::new(next + offset as u64);
+                return ValueId::new(base + offset as u64);
             }
-            next += match source {
-                SourceSubject::Scalar { .. } => 1,
-                SourceSubject::Record { leaves, .. } => leaves.len() as u64,
-                SourceSubject::Sum { .. } => 0,
-            };
         }
         None
     }
@@ -320,14 +348,9 @@ impl Renamed<'_> {
     /// The sum subject a sum formal's place becomes: its position among the
     /// sum formals, from 1.
     fn sum(&self, root: PlaceId) -> Option<PlaceId> {
-        let position = self
-            .sources
+        self.sum_places
             .iter()
-            .filter(|source| matches!(source, SourceSubject::Sum { .. }))
-            .position(
-                |source| matches!(source, SourceSubject::Sum { place, .. } if *place == root),
-            )?;
-        PlaceId::new(position as u64 + 1)
+            .find_map(|&(formal, renamed)| (formal == root).then_some(renamed))
     }
 }
 
@@ -361,8 +384,8 @@ impl ClauseBindings for Invariant<'_> {
             .subject(|source| match source {
                 SourceSubject::Record { place, leaves, .. } if *place == self.place => {
                     leaves.iter().position(|(own, carrier)| {
-                        *carrier == scalar
-                            && own.len() == self.prefix.len() + path.len()
+                        own.len() == self.prefix.len() + path.len()
+                            && *carrier == scalar
                             && own.starts_with(self.prefix)
                             && own.ends_with(path)
                     })

@@ -1,0 +1,453 @@
+/*
+psi/semantics/descriptor-loan-choices/loan_choices.omg:
+1:1 Omega port of joined loan-authority choice verification from
+`source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_lifetimes/loan_choices.rs`:
+- Complete returned-loan family validation (64-bit inline bitmask + overflow duplicate detection),
+- Element loan sorting and deduplication,
+- Single-leaf authorized resolution check,
+- Unique predecessor source transport selection (fail-closed on missing or ambiguous sources),
+- Inductive grounding verification over arrival graphs (rejecting ungrounded cycles).
+*/
+
+public const NODE_KIND_LOAN: u8 = 0u8;
+public const NODE_KIND_INCOMING: u8 = 1u8;
+public const NODE_KIND_ARRIVALS: u8 = 2u8;
+public const NODE_KIND_CALL_RESULT: u8 = 3u8;
+public const NODE_KIND_ELEMENTS: u8 = 4u8;
+
+public const PREDECESSOR_MATCH_NONE: u8 = 0u8;
+public const PREDECESSOR_MATCH_UNIQUE: u8 = 1u8;
+public const PREDECESSOR_MATCH_AMBIGUOUS: u8 = 2u8;
+
+public data ReturnedOriginCandidate [copy] {
+    obligation_id: u64;
+    leaf_id: u64;
+    alternatives: u64;
+    source_index: u64;
+}
+
+public data LoanChoiceNode [copy] {
+    node_kind: u8;
+    arrival_start: u64;
+    arrival_count: u64;
+}
+
+public data PredecessorCandidateMatch [copy] {
+    status: u8;
+    matched_source_id: u64;
+}
+
+machine contains_overflow_source(
+    overflow_sources: @[u64],
+    overflow_count: u64,
+    target_source: u64
+) -> bool
+    reaches none
+    requires overflow_count <= overflow_sources.length
+{
+    walk(overflow_sources, overflow_count, target_source, 0u64)
+
+    machine walk(
+        overflow_sources: @[u64],
+        overflow_count: u64,
+        target_source: u64,
+        slot_index: u64
+    ) -> bool
+        reaches none
+        requires overflow_count <= overflow_sources.length
+        requires slot_index <= overflow_count
+        terminates by overflow_count - slot_index
+    {
+        transition slot_index < overflow_count {
+            false -> false,
+            true ->
+                match overflow_sources[slot_index] == target_source {
+                    true -> true,
+                    _ -> walk(overflow_sources, overflow_count, target_source, slot_index + 1u64)
+                }
+        }
+    }
+}
+
+// Validate that all candidate loans belong to one complete returned-origin family
+// with distinct source indices (1:1 port of `DescriptorLoanChoice::returned`).
+public machine validate_returned_loan_family(
+    candidates: @[ReturnedOriginCandidate],
+    overflow_sources: @mutable [u64]
+) -> bool {
+    match candidates.length == 0u64 {
+        true -> false,
+        _ -> {
+            let first: ReturnedOriginCandidate = candidates[0u64];
+            match candidates.length == first.alternatives {
+                false -> false,
+                _ -> walk(candidates, first.leaf_id, first.alternatives, overflow_sources, 0u64, 0u64, 0u64)
+            }
+        }
+    }
+
+    machine walk(
+        candidates: @[ReturnedOriginCandidate],
+        expected_leaf_id: u64,
+        expected_alternatives: u64,
+        overflow_sources: @mutable [u64],
+        candidate_index: u64,
+        seen_mask: u64,
+        overflow_count: u64
+    ) -> bool
+        requires candidate_index <= candidates.length
+        requires overflow_count <= overflow_sources.length
+        terminates by candidates.length - candidate_index
+    {
+        transition candidate_index < candidates.length {
+            false -> true,
+            true -> {
+                let candidate: ReturnedOriginCandidate = candidates[candidate_index];
+                match candidate.leaf_id != expected_leaf_id || candidate.alternatives != expected_alternatives {
+                    true -> false,
+                    _ ->
+                        match candidate.source_index < 64u64 {
+                            true -> {
+                                let shift_amount: u64 = candidate.source_index;
+                                let source_bit: u64 = 1u64 << shift_amount;
+                                match (seen_mask & source_bit) != 0u64 {
+                                    true -> false,
+                                    _ ->
+                                        walk(
+                                            candidates,
+                                            expected_leaf_id,
+                                            expected_alternatives,
+                                            overflow_sources,
+                                            candidate_index + 1u64,
+                                            seen_mask | source_bit,
+                                            overflow_count
+                                        )
+                                }
+                            },
+                            _ ->
+                                match contains_overflow_source(@overflow_sources[..], overflow_count, candidate.source_index) {
+                                    true -> false,
+                                    _ ->
+                                        match overflow_count < overflow_sources.length {
+                                            false -> false,
+                                            _ -> {
+                                                overflow_sources[overflow_count] = candidate.source_index;
+                                                walk(
+                                                    candidates,
+                                                    expected_leaf_id,
+                                                    expected_alternatives,
+                                                    overflow_sources,
+                                                    candidate_index + 1u64,
+                                                    seen_mask,
+                                                    overflow_count + 1u64
+                                                )
+                                            }
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Sort and deduplicate runtime-selected element loans in place (1:1 port of
+// `DescriptorLoanChoice::elements`).
+public machine normalize_element_loans(
+    loans: @mutable [u64]
+) -> u64
+    ensures result <= loans.length
+{
+    match loans.length <= 1u64 {
+        true -> loans.length,
+        _ -> {
+            sort_insert(loans, 1u64);
+            dedup_sorted(loans, 1u64, 1u64)
+        }
+    }
+
+    machine shift_down(
+        loans: @mutable [u64],
+        cursor_index: u64,
+        candidate_loan: u64
+    )
+        requires cursor_index < loans.length
+        terminates by cursor_index
+    {
+        transition cursor_index > 0u64 {
+            false -> {
+                loans[0u64] = candidate_loan;
+            },
+            true -> {
+                let previous_index: u64 = cursor_index - 1u64;
+                let previous_loan: u64 = loans[previous_index];
+                match previous_loan > candidate_loan {
+                    true -> {
+                        loans[cursor_index] = previous_loan;
+                        shift_down(loans, previous_index, candidate_loan)
+                    },
+                    _ -> {
+                        loans[cursor_index] = candidate_loan;
+                    }
+                }
+            }
+        }
+    }
+
+    machine sort_insert(
+        loans: @mutable [u64],
+        item_index: u64
+    )
+        requires item_index <= loans.length
+        terminates by loans.length - item_index
+    {
+        transition item_index < loans.length {
+            false -> {
+            },
+            true -> {
+                let candidate_loan: u64 = loans[item_index];
+                shift_down(loans, item_index, candidate_loan);
+                sort_insert(loans, item_index + 1u64)
+            }
+        }
+    }
+
+    machine dedup_sorted(
+        loans: @mutable [u64],
+        read_index: u64,
+        write_count: u64
+    ) -> u64
+        requires write_count >= 1u64
+        requires write_count <= read_index
+        requires read_index <= loans.length
+        ensures result <= loans.length
+        terminates by loans.length - read_index
+    {
+        transition read_index < loans.length {
+            false -> write_count,
+            true -> {
+                let current_loan: u64 = loans[read_index];
+                let last_written_loan: u64 = loans[write_count - 1u64];
+                match current_loan == last_written_loan {
+                    true -> dedup_sorted(loans, read_index + 1u64, write_count),
+                    _ -> {
+                        loans[write_count] = current_loan;
+                        dedup_sorted(loans, read_index + 1u64, write_count + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Determine whether a requested `(position, descriptor)` resolves directly as
+// a single live, authorized `Loan` or `Incoming` leaf without stepping backward.
+public machine can_resolve_as_single_authorized_leaf(
+    reaching_source_count: u64,
+    is_live_at_position: bool,
+    is_authorized_at_position: bool
+) -> bool
+    reaches none
+{
+    reaching_source_count == 1u64 && is_live_at_position && is_authorized_at_position
+}
+
+// Select the unique surviving predecessor source that transports to the target
+// descriptor, failing closed if zero or multiple sources match.
+public machine select_unique_predecessor_source(
+    source_ids: @[u64],
+    reaches_target: @[bool]
+) -> PredecessorCandidateMatch
+    reaches none
+    requires source_ids.length == reaches_target.length
+{
+    walk(source_ids, reaches_target, 0u64, false, 0u64)
+
+    machine walk(
+        source_ids: @[u64],
+        reaches_target: @[bool],
+        source_index: u64,
+        has_match: bool,
+        matched_source_id: u64
+    ) -> PredecessorCandidateMatch
+        reaches none
+        requires source_ids.length == reaches_target.length
+        requires source_index <= source_ids.length
+        terminates by source_ids.length - source_index
+    {
+        transition source_index < source_ids.length {
+            false ->
+                match has_match {
+                    true -> PredecessorCandidateMatch {
+                            status: PREDECESSOR_MATCH_UNIQUE,
+                            matched_source_id: matched_source_id
+                        },
+                    _ -> PredecessorCandidateMatch { status: PREDECESSOR_MATCH_NONE, matched_source_id: 0u64 }
+                },
+            true ->
+                match reaches_target[source_index] {
+                    false -> walk(source_ids, reaches_target, source_index + 1u64, has_match, matched_source_id),
+                    _ ->
+                        match has_match {
+                            true -> PredecessorCandidateMatch { status: PREDECESSOR_MATCH_AMBIGUOUS, matched_source_id: 0u64 },
+                            _ -> walk(source_ids, reaches_target, source_index + 1u64, true, source_ids[source_index])
+                        }
+                }
+        }
+    }
+}
+
+machine any_arrival_source_grounded(
+    arrival_sources: @[u64],
+    grounded: @[bool],
+    arrival_start: u64,
+    arrival_count: u64
+) -> bool
+    reaches none
+    requires arrival_start <= arrival_sources.length
+    requires arrival_count <= arrival_sources.length - arrival_start
+{
+    walk(arrival_sources, grounded, arrival_start, arrival_count, 0u64)
+
+    machine walk(
+        arrival_sources: @[u64],
+        grounded: @[bool],
+        arrival_start: u64,
+        arrival_count: u64,
+        offset_index: u64
+    ) -> bool
+        reaches none
+        requires arrival_start <= arrival_sources.length
+        requires arrival_count <= arrival_sources.length - arrival_start
+        requires offset_index <= arrival_count
+        terminates by arrival_count - offset_index
+    {
+        transition offset_index < arrival_count {
+            false -> false,
+            true -> {
+                let source_node_index: u64 = arrival_sources[arrival_start + offset_index];
+                let source_is_grounded: bool = match source_node_index < grounded.length {
+                    true -> grounded[source_node_index],
+                    _ -> false
+                };
+                match source_is_grounded {
+                    true -> true,
+                    _ -> walk(arrival_sources, grounded, arrival_start, arrival_count, offset_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Verify that every node in a loan-choice graph is inductively grounded in a
+// base-case `Loan` or `Incoming` node, rejecting isolated self-supporting cycles
+// (1:1 port of the reverse-BFS grounding check in `joined_loan_authority`).
+public machine verify_inductive_grounding(
+    nodes: @[LoanChoiceNode],
+    arrival_sources: @[u64],
+    grounded: @mutable [bool]
+) -> bool
+    requires nodes.length == grounded.length
+{
+    let initial_grounded_count: u64 = seed_base_nodes(nodes, grounded, 0u64, 0u64);
+    match initial_grounded_count == nodes.length {
+        true -> true,
+        _ -> propagate(nodes, arrival_sources, grounded, initial_grounded_count, nodes.length)
+    }
+
+    machine seed_base_nodes(
+        nodes: @[LoanChoiceNode],
+        grounded: @mutable [bool],
+        node_index: u64,
+        grounded_count: u64
+    ) -> u64
+        requires nodes.length == grounded.length
+        requires node_index <= nodes.length
+        requires grounded_count <= node_index
+        ensures result <= nodes.length
+        terminates by nodes.length - node_index
+    {
+        transition node_index < nodes.length {
+            false -> grounded_count,
+            true -> {
+                let kind: u8 = nodes[node_index].node_kind;
+                let is_base: bool = kind == NODE_KIND_LOAN || kind == NODE_KIND_INCOMING;
+                grounded[node_index] = is_base;
+                let next_count: u64 = match is_base {
+                    true -> grounded_count + 1u64,
+                    _ -> grounded_count
+                };
+                seed_base_nodes(nodes, grounded, node_index + 1u64, next_count)
+            }
+        }
+    }
+
+    machine propagate_pass(
+        nodes: @[LoanChoiceNode],
+        arrival_sources: @[u64],
+        grounded: @mutable [bool],
+        node_index: u64,
+        newly_grounded: u64
+    ) -> u64
+        requires nodes.length == grounded.length
+        requires node_index <= nodes.length
+        requires newly_grounded <= node_index
+        ensures result <= nodes.length
+        terminates by nodes.length - node_index
+    {
+        transition node_index < nodes.length {
+            false -> newly_grounded,
+            true -> {
+                let already_grounded: bool = grounded[node_index];
+                let node: LoanChoiceNode = nodes[node_index];
+                let can_ground: bool = match !already_grounded && node.node_kind == NODE_KIND_ARRIVALS {
+                    false -> false,
+                    _ ->
+                        match node.arrival_start <= arrival_sources.length && node.arrival_count <= arrival_sources.length - node.arrival_start {
+                            true -> any_arrival_source_grounded(@arrival_sources[..], @grounded[..], node.arrival_start, node.arrival_count),
+                            _ -> false
+                        }
+                };
+                match can_ground {
+                    true -> {
+                        grounded[node_index] = true;
+                        propagate_pass(nodes, arrival_sources, grounded, node_index + 1u64, newly_grounded + 1u64)
+                    },
+                    _ -> propagate_pass(nodes, arrival_sources, grounded, node_index + 1u64, newly_grounded)
+                }
+            }
+        }
+    }
+
+    machine propagate(
+        nodes: @[LoanChoiceNode],
+        arrival_sources: @[u64],
+        grounded: @mutable [bool],
+        grounded_count: u64,
+        remaining_passes: u64
+    ) -> bool
+        requires nodes.length == grounded.length
+        requires grounded_count <= nodes.length
+        requires remaining_passes <= nodes.length
+        terminates by remaining_passes
+    {
+        transition remaining_passes > 0u64 && grounded_count < nodes.length {
+            false -> {
+                grounded_count == nodes.length
+            },
+            true -> {
+                let newly_grounded: u64 = propagate_pass(nodes, arrival_sources, grounded, 0u64, 0u64);
+                match newly_grounded == 0u64 {
+                    true -> false,
+                    _ -> {
+                        let next_grounded_count: u64 = match newly_grounded <= nodes.length - grounded_count {
+                            true -> grounded_count + newly_grounded,
+                            _ -> nodes.length
+                        };
+                        propagate(nodes, arrival_sources, grounded, next_grounded_count, remaining_passes - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}

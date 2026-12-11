@@ -177,12 +177,26 @@ machine OmegaScalarCompiler::discover_product_demand(@mutable self, source: @[u8
     machine ceiling_site(index: i32, count: i32) {
         transition index < self.dependency_reach.service_count {
             true -> add_ceiling(index, count)
-            _ -> finish(count)
+            _ -> formations(0, count)
         }
     }
     machine add_ceiling(index: i32, count: i32) {
-        self.enqueue_demanded_unit(self.parser.sources.unit_at(self.dependency_reach.sites[index]), count);
+        transition self.dependency_reach.sites[index] {
+            GroundServiceReference::Checked{coordinate} -> checked(index, count, coordinate)
+            GroundServiceReference::Deferred{formation} -> ceiling_site(index + 1, count)
+            GroundServiceReference::Unexecuted -> ceiling_site(index + 1, count)
+        }
+    }
+    machine checked(index: i32, count: i32, coordinate: i32) {
+        self.enqueue_demanded_unit(self.parser.sources.unit_at(coordinate), count);
         transition true { true -> ceiling_site(index + 1, count) }
+    }
+    machine formations(index: i32, count: i32) {
+        transition index < self.dependency_reach.formation_count { true -> demand_formation(index, count) _ -> finish(count) }
+    }
+    machine demand_formation(index: i32, count: i32) {
+        self.enqueue_demanded_unit(self.dependency_reach.formations[index].unit, count);
+        transition true { true -> formations(index + 1, count) }
     }
     machine finish(count: i32) {
         self.expand_demanded_units(source, count);

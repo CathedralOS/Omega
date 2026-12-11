@@ -127,8 +127,7 @@ ratified subsystem routing and public **Psi** naming; the spellings below follow
 it. Flat `install`/`update`, action-first `audit`, and
 `inspect-terminal` are rejected, not aliases.
 The CLI passes the named path to the source subsystem. Its parse action checks the file with the compiler’s lexer and parser. Imported files may be absent.
-`omega source rewrite` is specified but not implemented, so the parser rejects
-it. Kept file names such as
+`omega source rewrite <ExactRule>... [--target <name>] [--check] <root.omg>` runs checked semantic rewrite rules (`redundant-call-markers`, `redundant-terminates`, `redundant-effect-clauses`, `redundant-invokes`), re-checks the edited source set in staging before touching disk, and commits edits transactionally. Kept file names such as
 `program.oterm` are internal artifact names and do not change.
 
 The CLI package is **`omega`** (binary `omega`); there is no `omega-cli`.
@@ -176,7 +175,7 @@ omega psi inspect --machine <qualified> [--target <name>] <root.omg>
 omega psi inspect --artifact <file> [--max-psi-input-bytes <bytes>] [--emit-observation-profile <new-file> | --verify-observation-profile <file>]
 omega source parse [--] <file>
 omega source format [--check] [--] <path>...
-omega source rewrite <ExactRule>... [--check] <root.omg>
+omega source rewrite <ExactRule>... [--target <name>] [--check] <root.omg>
 omega packages audit --kind <local|git> <locator> [--rev <rev>]
 omega packages audit [--project <dir>] [--target <name>]... [--details] [--offline] [--build-input <path>]... [--optional-build-input <path>]...
 omega packages install <source> [--rev <revision>] [--package <declared-name>] [--as <alias>] [--target <name>]... [--project <dir>] [--offline] [--build-input <path>]... [--optional-build-input <path>]... [--dangerously-accept-all]

@@ -17,14 +17,14 @@ pub fn declared_signature_invocations(
     program: &TypedTrees,
     signature: &StateSignature,
 ) -> Result<Vec<InvocationTarget>, String> {
-    let parameters = program
-        .state_signature_parameters(signature)
-        .iter()
-        .collect::<Vec<_>>();
+    let declarations = program.state_signature_invokes(signature);
+    if declarations.is_empty() {
+        return Ok(Vec::new());
+    }
     declared_targets(
         program,
-        program.state_signature_invokes(signature),
-        &parameters,
+        declarations,
+        program.state_signature_parameters(signature),
     )
 }
 
@@ -32,11 +32,16 @@ pub fn declared_machine_invocations(
     program: &TypedTrees,
     machine: &Machine,
 ) -> Result<Vec<InvocationTarget>, String> {
-    declared_targets(
-        program,
-        program.machine_invokes(machine),
-        &machine_entry_parameters(program, machine),
-    )
+    let declarations = program.machine_invokes(machine);
+    if declarations.is_empty() {
+        return Ok(Vec::new());
+    }
+    let parameters = program
+        .machine_states(machine)
+        .first()
+        .map(|state| program.state_parameters(state))
+        .unwrap_or_else(|| arena::RootRows::from(&[][..]));
+    declared_targets(program, declarations, parameters)
 }
 
 pub fn machine_entry_parameters<'a>(
@@ -50,26 +55,15 @@ pub fn machine_entry_parameters<'a>(
         .unwrap_or_default()
 }
 
-fn insert_target(targets: &mut Vec<InvocationTarget>, target: InvocationTarget) {
-    if !targets.contains(&target) {
-        targets.push(target);
-        targets.sort_by_key(|target| match target {
-            InvocationTarget::Parameter(index) => (0u8, *index),
-            InvocationTarget::Service(symbol) => (1u8, symbol.arena_index()),
-            InvocationTarget::AppliedService(id) => (2u8, id.0),
-        });
-    }
-}
-
 // Entry identities are not service reach: ordinary callback traits and
 // parameter bindings remain meaningful. An unresolved row must refuse the
 // projection instead of publishing a narrower contract than was authored.
 fn declared_targets(
     program: &TypedTrees,
     declarations: arena::RootRows<'_, AuthoredInvocation>,
-    parameters: &[&StateParameter],
+    parameters: arena::RootRows<'_, StateParameter>,
 ) -> Result<Vec<InvocationTarget>, String> {
-    let mut targets = Vec::new();
+    let mut targets = Vec::with_capacity(declarations.len());
     for declaration in declarations {
         let target = match declaration.target {
             AuthoredInvocationTarget::Unresolved | AuthoredInvocationTarget::Undeclared => None,
@@ -86,7 +80,16 @@ fn declared_targets(
                 .map(|_| InvocationTarget::Service(symbol)),
         }
         .ok_or_else(|| format!("invokes `{declaration}` has no exact retained target"))?;
-        insert_target(&mut targets, target);
+        if !targets.contains(&target) {
+            targets.push(target);
+        }
+    }
+    if targets.len() > 1 {
+        targets.sort_unstable_by_key(|target| match target {
+            InvocationTarget::Parameter(index) => (0u8, *index),
+            InvocationTarget::Service(symbol) => (1u8, symbol.arena_index()),
+            InvocationTarget::AppliedService(id) => (2u8, id.0),
+        });
     }
     Ok(targets)
 }

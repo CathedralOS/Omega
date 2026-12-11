@@ -43,13 +43,13 @@ pub fn derive_completion_provider_custody(
         let mut by_claim: Vec<(semantic_vocabulary::ClaimId, usize)> = sources
             .iter()
             .enumerate()
-            .map(|(index, source)| (source.claim(), index))
+            .map(|(source_index, source)| (source.claim(), source_index))
             .collect();
-        by_claim.sort_unstable_by_key(|&(claim, index)| (claim, index));
+        by_claim.sort_unstable_by_key(|&(claim, source_index)| (claim, source_index));
         let mut bindings = Vec::with_capacity(receipts.len());
         for receipt in receipts {
-            let pos = by_claim.partition_point(|&(claim, _)| claim < receipt.claim);
-            let &(claim, source_index) = by_claim.get(pos)?;
+            let claim_lookup_index = by_claim.partition_point(|&(claim, _)| claim < receipt.claim);
+            let &(claim, source_index) = by_claim.get(claim_lookup_index)?;
             if claim != receipt.claim {
                 return None;
             }

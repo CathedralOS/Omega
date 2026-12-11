@@ -1,10 +1,27 @@
 use super::*;
 
 impl<'a> Analysis<'a> {
+    #[cfg(test)]
     pub(super) fn operation(
         &mut self,
         state: &mut State,
         operation: &terminal_psi::Operation,
+        settled: bool,
+    ) -> Result<(), Error> {
+        let stable_accessor = if self.placed_transfers {
+            self.module
+                .and_then(|module| placed::stable_accessor(module, &operation.kind))
+        } else {
+            None
+        };
+        self.operation_with_accessor(state, operation, stable_accessor, settled)
+    }
+
+    pub(super) fn operation_with_accessor(
+        &mut self,
+        state: &mut State,
+        operation: &terminal_psi::Operation,
+        stable_accessor: Option<placed::StableAccessor>,
         settled: bool,
     ) -> Result<(), Error> {
         use terminal_psi::OperationKind as Op;
@@ -118,10 +135,7 @@ impl<'a> Analysis<'a> {
             }
             region.partition(&affine);
         }
-        if self.placed_transfers
-            && let Some(accessor) = self
-                .module
-                .and_then(|module| placed::stable_accessor(module, &operation.kind))
+        if let Some(accessor) = stable_accessor
             && self.placed_operation(state, operation, accessor, settled)?
         {
             if let Some(result) = operation.result.as_structural() {
@@ -1138,7 +1152,6 @@ impl<'a> Analysis<'a> {
         region: &Region,
         max_residuals: usize,
     ) -> Result<Vec<TerminalAffineCleanupAction>, Error> {
-        use std::collections::BTreeSet;
         let info = self
             .root(place)?
             .cloned()
@@ -1218,14 +1231,26 @@ impl<'a> Analysis<'a> {
             if let Some(fields) = protected_fields {
                 // A selected cleanup receives its whole subject, including any
                 // qualified descendants. A sibling's cleanup cannot settle them.
-                let mut delegated = BTreeSet::new();
+                let mut delegated: Vec<Vec<Segment>> = Vec::new();
                 for action in &actions {
                     if let TerminalAffineCleanupAction::InvokeOwned(cleanup) = action {
-                        delegated.insert(self.canonical(place, &cleanup.subject.path)?);
+                        delegated.push(self.canonical(place, &cleanup.subject.path)?);
                     }
                 }
+                if delegated.len() > 1 {
+                    delegated.sort_unstable();
+                    delegated.dedup();
+                }
                 for field in fields.iter() {
-                    if (0..=field.len()).any(|end| delegated.contains(&field[..end])) {
+                    if !delegated.is_empty()
+                        && (0..=field.len()).any(|prefix_length| {
+                            delegated
+                                .binary_search_by(|entry| {
+                                    entry.as_slice().cmp(&field[..prefix_length])
+                                })
+                                .is_ok()
+                        })
+                    {
                         continue;
                     }
                     let survives = region.qualification_survives(field, |prefix| {
@@ -1271,26 +1296,25 @@ impl<'a> Analysis<'a> {
         if paths.iter().any(Vec::is_empty) {
             return Ok(vec![TerminalAffineCleanupAction::RetireHome(place)]);
         }
-        let mut static_paths = Vec::with_capacity(paths.len());
+        let mut moved = Vec::with_capacity(paths.len());
         for path in paths {
-            let Some(path) = to_static_path(&path) else {
+            let Some(static_path) = to_static_path(&path) else {
                 return Err(Error::unsupported(
                     "runtime-indexed partial disposal has no static residual schedule",
                 ));
             };
-            static_paths.push(path);
-        }
-        let moved = static_paths
-            .into_iter()
-            .map(|path| {
-                crate::canonical_structural_storage_path(
-                    self.type_index,
-                    info.structural_type,
-                    &path,
-                )
-            })
-            .collect::<Option<BTreeSet<_>>>()
+            let storage = crate::canonical_structural_storage_path(
+                self.type_index,
+                info.structural_type,
+                &static_path,
+            )
             .ok_or(Error::malformed("moved region has no typed storage path"))?;
+            moved.push(storage);
+        }
+        if moved.len() > 1 {
+            moved.sort_unstable();
+            moved.dedup();
+        }
         let residuals = crate::partial_affine_residuals(
             self.types,
             info.structural_type,
@@ -1327,7 +1351,6 @@ impl<'a> Analysis<'a> {
         joined: &Region,
         max_residuals: usize,
     ) -> Result<Vec<TerminalAffineCleanupAction>, Error> {
-        use std::collections::BTreeSet;
         let info = self
             .root(place)?
             .cloned()
@@ -1361,26 +1384,26 @@ impl<'a> Analysis<'a> {
         let missing = |region: &Region| {
             let mut paths = Vec::new();
             region.vacancies(&mut Vec::new(), &mut paths);
-            let mut static_paths = Vec::with_capacity(paths.len());
+            let mut storage_paths = Vec::with_capacity(paths.len());
             for path in paths {
-                let Some(path) = to_static_path(&path) else {
+                let Some(static_path) = to_static_path(&path) else {
                     return Err(Error::unsupported(
                         "runtime-indexed partial reconvergence has no static residual schedule",
                     ));
                 };
-                static_paths.push(path);
+                let storage = crate::canonical_structural_storage_path(
+                    self.type_index,
+                    info.structural_type,
+                    &static_path,
+                )
+                .ok_or(Error::malformed("moved region has no typed storage path"))?;
+                storage_paths.push(storage);
             }
-            static_paths
-                .into_iter()
-                .map(|path| {
-                    crate::canonical_structural_storage_path(
-                        self.type_index,
-                        info.structural_type,
-                        &path,
-                    )
-                })
-                .collect::<Option<BTreeSet<_>>>()
-                .ok_or(Error::malformed("moved region has no typed storage path"))
+            if storage_paths.len() > 1 {
+                storage_paths.sort_unstable();
+                storage_paths.dedup();
+            }
+            Ok(storage_paths)
         };
         let declaration = &self.types[index(info.structural_type.get())?];
         if held.contains_partition(&[])

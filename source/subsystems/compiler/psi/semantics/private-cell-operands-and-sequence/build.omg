@@ -1,0 +1,8 @@
+use private_cell_operands_sequence_test.omg as pcostest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "private_cell_operands_and_sequence" };
+    _ = builder.tests.group::<|pcostest|::PrivateCellOperandsSequenceTests::run>();
+}

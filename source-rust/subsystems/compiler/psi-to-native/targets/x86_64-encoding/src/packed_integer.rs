@@ -955,6 +955,19 @@ pub enum Instruction {
         left_ymm: u8,
         right_ymm: u8,
     },
+    VpmaddubswYmm {
+        destination_ymm: u8,
+        left_ymm: u8,
+        right_ymm: u8,
+    },
+    Vcvtph2psYmm {
+        destination_ymm: u8,
+        source_xmm: u8,
+    },
+    Vcvtps2phYmm {
+        destination_xmm: u8,
+        source_ymm: u8,
+    },
     VpmaddwdYmm {
         destination_ymm: u8,
         left_ymm: u8,
@@ -999,6 +1012,41 @@ pub enum Instruction {
         destination_ymm: u8,
         source_ymm: u8,
         count: u8,
+    },
+    VpsrldImmYmm {
+        destination_ymm: u8,
+        source_ymm: u8,
+        count: u8,
+    },
+    VpminsdYmm {
+        destination_ymm: u8,
+        left_ymm: u8,
+        right_ymm: u8,
+    },
+    VpmaxsdYmm {
+        destination_ymm: u8,
+        left_ymm: u8,
+        right_ymm: u8,
+    },
+    VpermdYmm {
+        destination_ymm: u8,
+        indices_ymm: u8,
+        values_ymm: u8,
+    },
+    VpminswYmm {
+        destination_ymm: u8,
+        left_ymm: u8,
+        right_ymm: u8,
+    },
+    VpmaxswYmm {
+        destination_ymm: u8,
+        left_ymm: u8,
+        right_ymm: u8,
+    },
+    VpcmpgtwYmm {
+        destination_ymm: u8,
+        left_ymm: u8,
+        right_ymm: u8,
     },
     VpmovzxbwYmm {
         destination_ymm: u8,
@@ -1137,6 +1185,45 @@ pub enum Instruction {
         destination_ymm: u8,
         base: u8,
         disp: i32,
+    },
+    VminpsYmm {
+        destination_ymm: u8,
+        left_ymm: u8,
+        right_ymm: u8,
+    },
+    VmaxpsYmm {
+        destination_ymm: u8,
+        left_ymm: u8,
+        right_ymm: u8,
+    },
+    VcmppsYmm {
+        destination_ymm: u8,
+        left_ymm: u8,
+        right_ymm: u8,
+        predicate: u8,
+    },
+    VpandnYmm {
+        destination_ymm: u8,
+        left_ymm: u8,
+        right_ymm: u8,
+    },
+    VpcmpeqdYmm {
+        destination_ymm: u8,
+        left_ymm: u8,
+        right_ymm: u8,
+    },
+    VpslldImmYmm {
+        destination_ymm: u8,
+        source_ymm: u8,
+        count: u8,
+    },
+    Vcvtdq2psYmm {
+        destination_ymm: u8,
+        source_ymm: u8,
+    },
+    Vcvttps2dqYmm {
+        destination_ymm: u8,
+        source_ymm: u8,
     },
 }
 

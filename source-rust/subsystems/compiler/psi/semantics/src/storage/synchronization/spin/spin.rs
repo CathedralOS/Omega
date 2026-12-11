@@ -718,6 +718,93 @@ pub fn spin_wait(module: &TerminalModule, machine: &TerminalMachine) -> Option<S
     spin_observation(module, machine).map(|(_, wait)| wait)
 }
 
+fn terminator_target_at(terminator: &Terminator, idx: usize) -> Option<BlockId> {
+    match terminator {
+        Terminator::Jump { target, .. } => (idx == 0).then_some(*target),
+        Terminator::Conditional {
+            when_true,
+            when_false,
+            ..
+        } => match idx {
+            0 => Some(when_true.target),
+            1 => Some(when_false.target),
+            _ => None,
+        },
+        Terminator::StructuralCase { cases, .. } => cases.get(idx).map(|case| case.target),
+        _ => None,
+    }
+}
+
+fn for_each_successor_target(terminator: &Terminator, mut f: impl FnMut(BlockId)) {
+    match terminator {
+        Terminator::Jump { target, .. } => f(*target),
+        Terminator::Conditional {
+            when_true,
+            when_false,
+            ..
+        } => {
+            f(when_true.target);
+            f(when_false.target);
+        }
+        Terminator::StructuralCase { cases, .. } => {
+            for case in cases {
+                f(case.target);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Flat CSR index of scalar and structural uses per operation in a machine,
+/// built once per analysis so fixpoint passes avoid cloning `OperationKind`.
+struct OpUseTable {
+    scalar_uses: Vec<ValueId>,
+    structural_uses: Vec<PlaceId>,
+    scalar_ranges: Vec<std::ops::Range<usize>>,
+    structural_ranges: Vec<std::ops::Range<usize>>,
+}
+
+impl OpUseTable {
+    fn build(machine: &TerminalMachine) -> Self {
+        let total_ops: usize = machine.blocks.iter().map(|b| b.operations.len()).sum();
+        let mut scalar_uses = Vec::with_capacity(total_ops * 2);
+        let mut structural_uses = Vec::with_capacity(total_ops);
+        let mut scalar_ranges = Vec::with_capacity(total_ops);
+        let mut structural_ranges = Vec::with_capacity(total_ops);
+        for block in &machine.blocks {
+            for op in &block.operations {
+                let mut kind = op.kind.clone();
+                let s_start = scalar_uses.len();
+                kind.map_scalar_uses(&mut |v| {
+                    scalar_uses.push(v);
+                    v
+                });
+                scalar_ranges.push(s_start..scalar_uses.len());
+                let p_start = structural_uses.len();
+                kind.map_structural_uses(&mut |p| {
+                    structural_uses.push(p);
+                    p
+                });
+                structural_ranges.push(p_start..structural_uses.len());
+            }
+        }
+        Self {
+            scalar_uses,
+            structural_uses,
+            scalar_ranges,
+            structural_ranges,
+        }
+    }
+
+    fn scalar(&self, op_idx: usize) -> &[ValueId] {
+        &self.scalar_uses[self.scalar_ranges[op_idx].clone()]
+    }
+
+    fn structural(&self, op_idx: usize) -> &[PlaceId] {
+        &self.structural_uses[self.structural_ranges[op_idx].clone()]
+    }
+}
+
 /// Returns true iff `machine`'s control-flow graph contains a directed cycle.
 /// Block IDs are not guaranteed to be topologically ordered, so a DAG edge
 /// whose target has a lower ID than its source is not a cycle.
@@ -726,20 +813,26 @@ pub(super) fn has_control_cycle(machine: &TerminalMachine) -> bool {
     if count == 0 {
         return false;
     }
-    let mut by_id = Facts::default();
-    let mut dense = true;
-    for (slot, block) in machine.blocks.iter().enumerate() {
-        if block.id.get() != (slot as u64) + 1 {
-            dense = false;
+    let dense = machine
+        .blocks
+        .iter()
+        .enumerate()
+        .all(|(slot, block)| block.id.get() == (slot as u64) + 1);
+    let by_id = if dense {
+        None
+    } else {
+        let mut map = Facts::default();
+        for (slot, block) in machine.blocks.iter().enumerate() {
+            map.insert(block.id, slot);
         }
-        by_id.insert(block.id, slot);
-    }
+        Some(map)
+    };
     let slot_of = |id: BlockId| -> Option<usize> {
-        if dense {
+        if let Some(map) = &by_id {
+            map.get(&id).copied()
+        } else {
             let idx = usize::try_from(id.get().checked_sub(1)?).ok()?;
             (idx < count).then_some(idx)
-        } else {
-            by_id.get(&id).copied()
         }
     };
     // 0 = unvisited, 1 = active on DFS stack, 2 = finished.
@@ -752,9 +845,9 @@ pub(super) fn has_control_cycle(machine: &TerminalMachine) -> bool {
         color[start] = 1;
         stack.push((start, 0));
         while let Some((node, next_edge)) = stack.last_mut() {
-            let edges = machine.blocks[*node].terminator.successor_edges();
-            if *next_edge < edges.len() {
-                let target = edges[*next_edge].1;
+            if let Some(target) =
+                terminator_target_at(&machine.blocks[*node].terminator, *next_edge)
+            {
                 *next_edge += 1;
                 let Some(target_slot) = slot_of(target) else {
                     continue;
@@ -777,23 +870,23 @@ pub(super) fn has_control_cycle(machine: &TerminalMachine) -> bool {
 }
 
 fn block_reaches(machine: &TerminalMachine, start: BlockId, goal: BlockId) -> bool {
-    let mut visited = Facts::<BlockId, ()>::default();
+    let mut visited = arena::IdSet::<BlockId>::new();
     let mut stack = vec![start];
     while let Some(current) = stack.pop() {
         if current == goal {
             return true;
         }
-        if visited.insert(current, ()).is_some() {
+        if !visited.insert(current) {
             continue;
         }
         let Some(block) = machine.block(&current) else {
             continue;
         };
-        for (_, target) in block.terminator.successor_edges() {
-            if visited.get(&target).is_none() {
+        for_each_successor_target(&block.terminator, |target| {
+            if !visited.contains(target) {
                 stack.push(target);
             }
-        }
+        });
     }
     false
 }
@@ -856,66 +949,13 @@ fn callee_return_uses_scalar_param(
         return false;
     };
     visiting.push((id, param_idx));
-    let mut parent_places = Facts::<PlaceId, Vec<PlaceId>>::default();
-    let mut add_parent = |child: PlaceId, parent: PlaceId| {
-        if child != parent {
-            let entry = parent_places.get_or_insert_with(child, Vec::new);
-            if !entry.contains(&parent) {
-                entry.push(parent);
-            }
-        }
-    };
-    for block in &body.blocks {
-        for op in &block.operations {
-            if let Some(res) = op.result.as_structural() {
-                op.kind.clone().map_structural_uses(&mut |p| {
-                    add_parent(res.place, p);
-                    p
-                });
-            }
-            if let OperationKind::StoreStructuralField {
-                destination, value, ..
-            } = &op.kind
-            {
-                add_parent(*destination, value.place);
-            }
-        }
-        let mut record_edge_aliases =
-            |target: &BlockId, structural_arguments: &[StructuralArgument]| {
-                if let Some(dest) = body.block(target) {
-                    for (formal, arg) in dest.structural_parameters.iter().zip(structural_arguments)
-                    {
-                        add_parent(formal.place, arg.place);
-                    }
-                }
-            };
-        match &block.terminator {
-            Terminator::Jump {
-                target,
-                structural_arguments,
-                ..
-            } => record_edge_aliases(target, structural_arguments),
-            Terminator::Conditional {
-                when_true,
-                when_false,
-                ..
-            } => {
-                record_edge_aliases(&when_true.target, &when_true.structural_arguments);
-                record_edge_aliases(&when_false.target, &when_false.structural_arguments);
-            }
-            Terminator::StructuralCase { cases, .. } => {
-                for case in cases {
-                    record_edge_aliases(&case.target, &case.structural_arguments);
-                }
-            }
-            _ => {}
-        }
-    }
-    let taint_place = |start: PlaceId, tainted: &mut Facts<PlaceId, ()>| -> bool {
+    let op_uses = OpUseTable::build(body);
+    let parent_places = build_place_parents(body, &op_uses);
+    let taint_place = |start: PlaceId, tainted: &mut arena::IdSet<PlaceId>| -> bool {
         let mut added = false;
         let mut stack = vec![start];
         while let Some(p) = stack.pop() {
-            if tainted.insert(p, ()).is_none() {
+            if tainted.insert(p) {
                 added = true;
                 if let Some(parents) = parent_places.get(&p) {
                     stack.extend(parents.iter().copied());
@@ -924,27 +964,29 @@ fn callee_return_uses_scalar_param(
         }
         added
     };
-    let mut tainted_values = Facts::<ValueId, ()>::default();
-    let mut tainted_places = Facts::<PlaceId, ()>::default();
-    tainted_values.insert(param.id, ());
+    let mut tainted_values = arena::IdSet::<ValueId>::new();
+    let mut tainted_places = arena::IdSet::<PlaceId>::new();
+    tainted_values.insert(param.id);
     let mut changed = true;
     let mut result = false;
     'fixpoint: while changed {
         changed = false;
+        let mut op_idx = 0usize;
         for block in &body.blocks {
             for op in &block.operations {
+                let current_op_idx = op_idx;
+                op_idx += 1;
                 if op.kind.callable_invocation().is_some() {
                     result = true;
                     break 'fixpoint;
                 }
-                let mut uses_tainted_scalar = false;
-                if let Some(call) = op.declared_invocation()
+                let uses_tainted_scalar = if let Some(call) = op.declared_invocation()
                     && call.structural_arguments.is_empty()
                 {
                     let passes_tainted = call
                         .arguments
                         .iter()
-                        .any(|arg| tainted_values.get(arg).is_some());
+                        .any(|arg| tainted_values.contains(*arg));
                     if passes_tainted {
                         let callee_may_not_terminate =
                             match super::selected::SelectedCall::resolve(call.callee, boundary) {
@@ -969,8 +1011,8 @@ fn callee_return_uses_scalar_param(
                             break 'fixpoint;
                         }
                     }
-                    uses_tainted_scalar = call.arguments.iter().enumerate().any(|(idx, arg)| {
-                        tainted_values.get(arg).is_some()
+                    call.arguments.iter().enumerate().any(|(idx, arg)| {
+                        tainted_values.contains(*arg)
                             && callee_return_uses_scalar_param(
                                 module,
                                 call.callee,
@@ -978,25 +1020,20 @@ fn callee_return_uses_scalar_param(
                                 boundary,
                                 visiting,
                             )
-                    });
+                    })
                 } else {
-                    op.kind.clone().map_scalar_uses(&mut |v| {
-                        if tainted_values.get(&v).is_some() {
-                            uses_tainted_scalar = true;
-                        }
-                        v
-                    });
-                }
-                let mut uses_tainted_place = false;
-                op.kind.clone().map_structural_uses(&mut |p| {
-                    if tainted_places.get(&p).is_some() {
-                        uses_tainted_place = true;
-                    }
-                    p
-                });
+                    op_uses
+                        .scalar(current_op_idx)
+                        .iter()
+                        .any(|v| tainted_values.contains(*v))
+                };
+                let uses_tainted_place = op_uses
+                    .structural(current_op_idx)
+                    .iter()
+                    .any(|p| tainted_places.contains(*p));
                 if uses_tainted_scalar || uses_tainted_place {
                     if let Some(res) = op.result.scalar()
-                        && tainted_values.insert(res.id, ()).is_none()
+                        && tainted_values.insert(res.id)
                     {
                         changed = true;
                     }
@@ -1042,7 +1079,7 @@ fn callee_return_uses_scalar_param(
                 for action in roster {
                     if let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(invocation) =
                         action
-                        && tainted_places.get(&invocation.subject.place).is_some()
+                        && tainted_places.contains(invocation.subject.place)
                     {
                         result = true;
                         break 'fixpoint;
@@ -1051,24 +1088,20 @@ fn callee_return_uses_scalar_param(
             }
             match &block.terminator {
                 Terminator::Conditional { condition, .. }
-                    if tainted_values.get(condition).is_some() =>
+                    if tainted_values.contains(*condition) =>
                 {
                     result = true;
                     break 'fixpoint;
                 }
-                Terminator::StructuralCase { source, .. }
-                    if tainted_places.get(source).is_some() =>
-                {
+                Terminator::StructuralCase { source, .. } if tainted_places.contains(*source) => {
                     result = true;
                     break 'fixpoint;
                 }
-                Terminator::Return { value, .. } if tainted_values.get(value).is_some() => {
+                Terminator::Return { value, .. } if tainted_values.contains(*value) => {
                     result = true;
                     break 'fixpoint;
                 }
-                Terminator::ReturnStructural { source, .. }
-                    if tainted_places.get(source).is_some() =>
-                {
+                Terminator::ReturnStructural { source, .. } if tainted_places.contains(*source) => {
                     result = true;
                     break 'fixpoint;
                 }
@@ -1079,7 +1112,7 @@ fn callee_return_uses_scalar_param(
                     ..
                 } if !structural_arguments.is_empty()
                     || arguments.iter().enumerate().any(|(idx, arg)| {
-                        tainted_values.get(arg).is_some()
+                        tainted_values.contains(*arg)
                             && callee_return_uses_scalar_param(
                                 module,
                                 TargetMachineCallable::Machine(*next),
@@ -1100,16 +1133,14 @@ fn callee_return_uses_scalar_param(
                  structural_arguments: &[StructuralArgument]| {
                     if let Some(dest) = body.block(target) {
                         for (formal, arg) in dest.parameters.iter().zip(arguments) {
-                            if tainted_values.get(arg).is_some()
-                                && tainted_values.insert(formal.id, ()).is_none()
-                            {
+                            if tainted_values.contains(*arg) && tainted_values.insert(formal.id) {
                                 changed = true;
                             }
                         }
                         for (formal, arg) in
                             dest.structural_parameters.iter().zip(structural_arguments)
                         {
-                            if tainted_places.get(&arg.place).is_some()
+                            if tainted_places.contains(arg.place)
                                 && taint_place(formal.place, &mut tainted_places)
                             {
                                 changed = true;
@@ -1205,7 +1236,10 @@ impl AtomicOrigin {
     }
 }
 
-fn build_place_parents(machine: &TerminalMachine) -> Facts<PlaceId, Vec<PlaceId>> {
+fn build_place_parents(
+    machine: &TerminalMachine,
+    op_uses: &OpUseTable,
+) -> Facts<PlaceId, Vec<PlaceId>> {
     let mut parent_places = Facts::<PlaceId, Vec<PlaceId>>::default();
     let mut add_parent = |child: PlaceId, parent: PlaceId| {
         if child != parent {
@@ -1215,13 +1249,15 @@ fn build_place_parents(machine: &TerminalMachine) -> Facts<PlaceId, Vec<PlaceId>
             }
         }
     };
+    let mut op_idx = 0usize;
     for block in &machine.blocks {
         for op in &block.operations {
+            let current_op_idx = op_idx;
+            op_idx += 1;
             if let Some(res) = op.result.as_structural() {
-                op.kind.clone().map_structural_uses(&mut |p| {
+                for &p in op_uses.structural(current_op_idx) {
                     add_parent(res.place, p);
-                    p
-                });
+                }
             }
             if let OperationKind::StoreStructuralField {
                 destination, value, ..
@@ -1282,6 +1318,7 @@ fn build_place_children(
 fn seed_place_roots(
     machine: &TerminalMachine,
     children: &Facts<PlaceId, Vec<PlaceId>>,
+    op_uses: &OpUseTable,
 ) -> Facts<PlaceId, AtomicOrigin> {
     let mut roots = Facts::<PlaceId, AtomicOrigin>::default();
     let mut queue = Vec::new();
@@ -1302,16 +1339,16 @@ fn seed_place_roots(
         roots.insert(formal.place, origin);
         queue.push(formal.place);
     }
+    let mut op_idx = 0usize;
     for block in &machine.blocks {
         for op in &block.operations {
+            let current_op_idx = op_idx;
+            op_idx += 1;
             if let Some(res) = op.result.as_structural() {
-                let mut has_parent = false;
-                op.kind.clone().map_structural_uses(&mut |p| {
-                    if p != res.place {
-                        has_parent = true;
-                    }
-                    p
-                });
+                let has_parent = op_uses
+                    .structural(current_op_idx)
+                    .iter()
+                    .any(|&p| p != res.place);
                 if !has_parent {
                     roots.insert(
                         res.place,
@@ -1380,7 +1417,7 @@ fn cycle_deferred_to_pending_provider(
                 })
         })
     };
-    let mut visited = Facts::<BlockId, ()>::default();
+    let mut visited = arena::IdSet::<BlockId>::new();
     let mut stack = vec![start];
     let mut reached_goal_without_provider = false;
     while let Some(current) = stack.pop() {
@@ -1388,7 +1425,7 @@ fn cycle_deferred_to_pending_provider(
             reached_goal_without_provider = true;
             break;
         }
-        if visited.insert(current, ()).is_some() {
+        if !visited.insert(current) {
             continue;
         }
         let Some(block) = machine.block(&current) else {
@@ -1397,11 +1434,11 @@ fn cycle_deferred_to_pending_provider(
         if block_defers(block) {
             continue;
         }
-        for (_, target) in block.terminator.successor_edges() {
-            if visited.get(&target).is_none() {
+        for_each_successor_target(&block.terminator, |target| {
+            if !visited.contains(target) {
                 stack.push(target);
             }
-        }
+        });
     }
     !reached_goal_without_provider
 }
@@ -1415,21 +1452,21 @@ pub(in crate::storage::synchronization) fn atomic_dependent_cycle_status(
     if machine.contract.termination == semantic_vocabulary::Termination::Terminates {
         return AtomicCycleStatus::None;
     }
-    // 1. Build reverse alias map for any operation or edge that derives,
-    //    moves, wraps, or borrows a structural place so tainting a derived
-    //    place back-propagates to its source root, plus forward root origins.
-    let parent_places = build_place_parents(machine);
+    // 1. Build flat operation use table and reverse alias map once per machine
+    //    so fixpoint iterations avoid cloning `OperationKind`.
+    let op_uses = OpUseTable::build(machine);
+    let parent_places = build_place_parents(machine, &op_uses);
     let children_places = build_place_children(&parent_places);
-    let place_roots = seed_place_roots(machine, &children_places);
+    let place_roots = seed_place_roots(machine, &children_places, &op_uses);
     let taint_place = |root: PlaceId,
                        origin: &AtomicOrigin,
                        tainted: &mut Facts<PlaceId, AtomicOrigin>|
      -> bool {
         let mut added = false;
         let mut stack = vec![root];
-        let mut seen = Facts::<PlaceId, ()>::default();
+        let mut seen = arena::IdSet::<PlaceId>::new();
         while let Some(place) = stack.pop() {
-            if seen.insert(place, ()).is_some() {
+            if !seen.insert(place) {
                 continue;
             }
             let entry = tainted.get_or_insert_with(place, AtomicOrigin::default);
@@ -1476,8 +1513,11 @@ pub(in crate::storage::synchronization) fn atomic_dependent_cycle_status(
     let mut changed = true;
     while changed {
         changed = false;
+        let mut op_idx = 0usize;
         for block in &machine.blocks {
             for op in &block.operations {
+                let current_op_idx = op_idx;
+                op_idx += 1;
                 let mut origin = AtomicOrigin::default();
                 let mut is_source = false;
                 match &op.kind {
@@ -1535,22 +1575,20 @@ pub(in crate::storage::synchronization) fn atomic_dependent_cycle_status(
                         }
                     }
                 } else {
-                    op.kind.clone().map_scalar_uses(&mut |v| {
-                        if let Some(val_origin) = tainted_values.get(&v) {
+                    for v in op_uses.scalar(current_op_idx) {
+                        if let Some(val_origin) = tainted_values.get(v) {
                             uses_tainted_scalar = true;
                             origin.merge(val_origin);
                         }
-                        v
-                    });
+                    }
                 }
                 let mut uses_tainted_place = false;
-                op.kind.clone().map_structural_uses(&mut |p| {
-                    if let Some(place_origin) = tainted_places.get(&p) {
+                for p in op_uses.structural(current_op_idx) {
+                    if let Some(place_origin) = tainted_places.get(p) {
                         uses_tainted_place = true;
                         origin.merge(place_origin);
                     }
-                    p
-                });
+                }
                 let propagates = is_source || uses_tainted_scalar || uses_tainted_place;
                 if propagates {
                     if let Some(res) = op.result.scalar()
@@ -1727,26 +1765,27 @@ pub(in crate::storage::synchronization) fn atomic_dependent_cycle_status(
         let Some(branch_origin) = tainted_branch else {
             continue;
         };
-        let cyclic_targets: Vec<BlockId> = block
-            .terminator
-            .successor_edges()
-            .into_iter()
-            .filter_map(|(_, target)| block_reaches(machine, target, block.id).then_some(target))
-            .collect();
-        if cyclic_targets.is_empty() {
-            continue;
-        }
-        if cyclic_targets.iter().all(|&target| {
-            cycle_deferred_to_pending_provider(
-                module,
-                machine,
-                target,
-                block.id,
-                branch_origin,
-                &place_roots,
-                boundary,
-            )
-        }) {
+        let mut has_cyclic = false;
+        let mut all_deferred = true;
+        for_each_successor_target(&block.terminator, |target| {
+            if block_reaches(machine, target, block.id) {
+                has_cyclic = true;
+                if all_deferred
+                    && !cycle_deferred_to_pending_provider(
+                        module,
+                        machine,
+                        target,
+                        block.id,
+                        branch_origin,
+                        &place_roots,
+                        boundary,
+                    )
+                {
+                    all_deferred = false;
+                }
+            }
+        });
+        if !has_cyclic || all_deferred {
             continue;
         }
         if branch_origin.private || branch_origin.params.is_empty() {

@@ -1,0 +1,8 @@
+use git_objects_projection_and_rows_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "package_manager_git_objects_projection_and_rows" };
+    _ = builder.tests.group::<|tests|::GitObjectsProjectionAndRowsTests::run>();
+}

@@ -1,0 +1,123 @@
+use lock_order_analyzer_helpers.omg as loah;
+
+public trait LockOrderAnalyzerHelpersTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_zero_scalar_and_write_effects()
+    satisfies LockOrderAnalyzerHelpersTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|loah|::is_zero_scalar(|loah|::SCALAR_KIND_UINT, 0u64, true));
+    assert_true(!|loah|::is_zero_scalar(|loah|::SCALAR_KIND_UINT, 1u64, false));
+    assert_true(|loah|::is_zero_scalar(|loah|::SCALAR_KIND_SINT, 0u64, true));
+    assert_true(|loah|::is_zero_scalar(|loah|::SCALAR_KIND_BOOL, 1u64, false));
+    assert_true(!|loah|::is_zero_scalar(|loah|::SCALAR_KIND_BOOL, 0u64, true));
+    assert_true(!|loah|::is_zero_scalar(|loah|::SCALAR_KIND_FLOAT, 0u64, false));
+
+    let or_a: |loah|::WriteEffectEntry = |loah|::WriteEffectEntry {
+        resource: 1u64,
+        kind: |loah|::WRITE_EFFECT_FETCH_OR,
+        bits: 3u64
+    };
+    let or_b: |loah|::WriteEffectEntry = |loah|::WriteEffectEntry {
+        resource: 1u64,
+        kind: |loah|::WRITE_EFFECT_FETCH_OR,
+        bits: 6u64
+    };
+    let composed: |loah|::WriteEffectEntry = |loah|::compose_write_effect(or_a, or_b);
+    assert_true(composed.kind == |loah|::WRITE_EFFECT_FETCH_OR && composed.bits == 7u64);
+
+    let met: |loah|::WriteEffectEntry = |loah|::meet_write_effect(or_a, or_b);
+    assert_true(met.kind == |loah|::WRITE_EFFECT_FETCH_OR && met.bits == 2u64);
+
+    let or_disjoint: |loah|::WriteEffectEntry = |loah|::WriteEffectEntry {
+        resource: 1u64,
+        kind: |loah|::WRITE_EFFECT_FETCH_OR,
+        bits: 8u64
+    };
+    let met_disjoint: |loah|::WriteEffectEntry = |loah|::meet_write_effect(or_a, or_disjoint);
+    assert_true(met_disjoint.kind == |loah|::WRITE_EFFECT_ANY);
+}
+
+public machine test_resource_and_async_backed_intersection()
+    satisfies LockOrderAnalyzerHelpersTests::run
+    crashes? Trap
+    terminates?
+{
+    let existing: [u64; 8] = [10u64, 20u64, 30u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let same_inc: [u64; 8] = [30u64, 10u64, 20u64, 40u64, 0u64, 0u64, 0u64, 0u64];
+    let smaller_inc: [u64; 8] = [20u64, 99u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    let init_r: |loah|::IntersectResult = |loah|::intersect_resources_step(false, existing, 0u64, smaller_inc, 2u64);
+    assert_true(init_r.changed && init_r.remaining == 2u64);
+
+    let same_r: |loah|::IntersectResult = |loah|::intersect_resources_step(true, existing, 3u64, same_inc, 4u64);
+    assert_true(!same_r.changed && same_r.remaining == 3u64);
+
+    let shrink_r: |loah|::IntersectResult = |loah|::intersect_resources_step(true, existing, 3u64, smaller_inc, 2u64);
+    assert_true(shrink_r.changed && shrink_r.remaining == 1u64);
+
+    // In-place async_backed merge preserves exact fixed-point change detection.
+    let m_drop: |loah|::AsyncBackedMerge = |loah|::merge_async_backed_entry(false, true, 7u64, false, 0u64);
+    assert_true(!m_drop.retained && m_drop.changed);
+
+    let m_keep_same: |loah|::AsyncBackedMerge = |loah|::merge_async_backed_entry(true, true, 5u64, true, 7u64);
+    assert_true(m_keep_same.retained && !m_keep_same.changed && m_keep_same.blocked_mask == 5u64);
+
+    let m_narrow: |loah|::AsyncBackedMerge = |loah|::merge_async_backed_entry(true, true, 7u64, true, 3u64);
+    assert_true(m_narrow.retained && m_narrow.changed && m_narrow.blocked_mask == 3u64);
+
+    let m_none_to_some: |loah|::AsyncBackedMerge = |loah|::merge_async_backed_entry(true, false, 0u64, true, 4u64);
+    assert_true(m_none_to_some.retained && m_none_to_some.changed && m_none_to_some.has_blocked && m_none_to_some.blocked_mask == 4u64);
+
+    let m_some_to_none: |loah|::AsyncBackedMerge = |loah|::merge_async_backed_entry(true, true, 4u64, false, 0u64);
+    assert_true(m_some_to_none.retained && !m_some_to_none.changed && m_some_to_none.has_blocked && m_some_to_none.blocked_mask == 4u64);
+}
+
+public machine test_insert_async_backed_and_cycle_wait_propagation()
+    satisfies LockOrderAnalyzerHelpersTests::run
+    crashes? Trap
+    terminates?
+{
+    let ins_union: |loah|::AsyncBackedMerge = |loah|::insert_async_backed_blocked(true, 1u64, true, 4u64);
+    assert_true(ins_union.has_blocked && ins_union.changed && ins_union.blocked_mask == 5u64);
+
+    let ins_unblocked: |loah|::AsyncBackedMerge = |loah|::insert_async_backed_blocked(true, 1u64, false, 0u64);
+    assert_true(!ins_unblocked.has_blocked && ins_unblocked.changed);
+
+    // Formal unbacked propagates; formal backed does not.
+    let f_unbacked: |loah|::CycleWaitOutcome = |loah|::classify_cycle_wait_resource(true, true, |loah|::RESOURCE_KIND_FORMAL, false);
+    assert_true(f_unbacked.propagated_formal && !f_unbacked.unresolved);
+
+    let f_backed: |loah|::CycleWaitOutcome = |loah|::classify_cycle_wait_resource(true, true, |loah|::RESOURCE_KIND_FORMAL, true);
+    assert_true(!f_backed.propagated_formal && !f_backed.unresolved);
+
+    // Local unbacked or ProviderResult marks unresolved; local backed is clean.
+    let l_unbacked: |loah|::CycleWaitOutcome = |loah|::classify_cycle_wait_resource(true, true, |loah|::RESOURCE_KIND_LOCAL, false);
+    assert_true(!l_unbacked.propagated_formal && l_unbacked.unresolved);
+
+    let l_backed: |loah|::CycleWaitOutcome = |loah|::classify_cycle_wait_resource(true, true, |loah|::RESOURCE_KIND_LOCAL, true);
+    assert_true(!l_backed.propagated_formal && !l_backed.unresolved);
+
+    let prov: |loah|::CycleWaitOutcome = |loah|::classify_cycle_wait_resource(true, true, |loah|::RESOURCE_KIND_PROVIDER, true);
+    assert_true(!prov.propagated_formal && prov.unresolved);
+}

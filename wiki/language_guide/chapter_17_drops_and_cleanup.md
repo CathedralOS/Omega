@@ -32,7 +32,7 @@ use {omega}/language/core/types/drop.omg;
 
 |drop|::drop(guard);                                         // run automatic cleanup now
 let closed: CloseResult = blocks? File::close(move file);    // explicit fallible consumer
-let outcome: TaskOutcome<T> = suspends? blocks? Task::finish(move task);
+let outcome: TaskOutcome<WorkResult> = suspends? blocks? Task::finish(move task);
 ```
 
 After any of these, the variable can no longer be used.

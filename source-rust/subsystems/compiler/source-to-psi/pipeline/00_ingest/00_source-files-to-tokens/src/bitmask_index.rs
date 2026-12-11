@@ -92,18 +92,18 @@ impl<'source> BitmaskTokenIndex<'source> {
 ///
 /// Advances straight through `starts_masks` via `trailing_zeros()` + `blsr` and resolves each
 /// token's [`TokenKind`] on demand from `&source[start..end]`.
-pub struct BitmaskTokenCursor<'idx, 'source> {
+pub struct BitmaskTokenCursor<'mask_storage, 'source> {
     source: &'source str,
-    masks: &'idx [u64],
+    masks: &'mask_storage [u64],
     next_chunk_index: usize,
     current_mask: u64,
     next_token_byte_offset: usize,
     has_next_token: bool,
 }
 
-impl<'idx, 'source> BitmaskTokenCursor<'idx, 'source> {
+impl<'mask_storage, 'source> BitmaskTokenCursor<'mask_storage, 'source> {
     #[inline]
-    fn new(source: &'source str, masks: &'idx [u64]) -> Self {
+    fn new(source: &'source str, masks: &'mask_storage [u64]) -> Self {
         let mut cursor = Self {
             source,
             masks,
@@ -223,12 +223,12 @@ pub fn index_unit_bitmask_reusing<'source>(
     let fast_scan_result = scan_bitmask_into_buf_aarch64(source, &mut starts_masks);
     #[cfg(not(all(target_arch = "aarch64", target_endian = "little")))]
     let fast_scan_result = scan_bitmask_chunks(source, |chunk_index, mask| {
-        simd::write_uninit_u64(&mut starts_masks, chunk_index, mask);
+        simd::write_reserved_mask_slot(&mut starts_masks, chunk_index, mask);
     });
 
     let scan_result = match fast_scan_result {
         Ok(None) => scan_split_radix_chunks(source, |chunk_index, mask| {
-            simd::write_uninit_u64(&mut starts_masks, chunk_index, mask);
+            simd::write_reserved_mask_slot(&mut starts_masks, chunk_index, mask);
         }),
         Ok(Some(count)) => Ok(count),
         Err(error) => Err(error),
@@ -236,7 +236,7 @@ pub fn index_unit_bitmask_reusing<'source>(
 
     match scan_result {
         Ok(token_count) => {
-            simd::set_len_u64(&mut starts_masks, chunk_count);
+            simd::set_initialized_mask_count(&mut starts_masks, chunk_count);
             Ok(BitmaskTokenIndex {
                 source,
                 starts_masks,
@@ -340,8 +340,8 @@ fn scan_bitmask_into_buf_aarch64(
     while state.chunk_idx < full_chunks {
         // Skip any chunks completely covered by a multi-chunk `/*...*/` block comment or string.
         while state.chunk_idx < full_chunks && pending_end >= (state.chunk_idx + 1) * 64 {
-            simd::write_uninit_u64(starts_masks, state.chunk_idx, 0);
-            state.prev_cls = 0;
+            simd::write_reserved_mask_slot(starts_masks, state.chunk_idx, 0);
+            state.previous_byte_class = 0;
             state.prev_byte = 0;
             state.chunk_idx += 1;
         }
@@ -391,13 +391,13 @@ fn scan_bitmask_into_buf_aarch64(
             pending_end = sc.offset;
             state.prev_in_string = 0;
             state.prev_escaped = 0;
-            state.prev_cls = 0;
+            state.previous_byte_class = 0;
             state.prev_byte = 0;
         } else if state.prev_in_line_comment != 0 {
             let rest = &bytes[chunk_start..];
             pending_end = chunk_start + crate::find_byte(b'\n', rest).unwrap_or(rest.len());
             state.prev_in_line_comment = 0;
-            state.prev_cls = 0;
+            state.previous_byte_class = 0;
             state.prev_byte = 0;
         } else if state.prev_slash != 0 {
             let prev_pos = chunk_start - 1;
@@ -405,13 +405,13 @@ fn scan_bitmask_into_buf_aarch64(
             let _ = sc.scan_token(prev_pos, b'/')?;
             pending_end = sc.offset;
             state.prev_slash = 0;
-            state.prev_cls = 0;
+            state.previous_byte_class = 0;
             state.prev_byte = 0;
         }
 
         if pending_end >= chunk_end {
-            simd::write_uninit_u64(starts_masks, chunk_idx, 0);
-            state.prev_cls = 0;
+            simd::write_reserved_mask_slot(starts_masks, chunk_idx, 0);
+            state.previous_byte_class = 0;
             state.prev_byte = 0;
             state.chunk_idx += 1;
             continue;
@@ -421,25 +421,34 @@ fn scan_bitmask_into_buf_aarch64(
             .try_into()
             .expect("aligned 64-byte chunk");
         let m = simd::classify_chunk64_sol(chunk);
-        let prev_ws = (state.prev_cls & simd::CLS_WS) as u64;
-        let prev_ident = ((state.prev_cls & simd::CLS_IDENT) >> 1) as u64;
-        let prev_colon = ((state.prev_cls & simd::CLS_COLON) >> 2) as u64;
-        let prev_mm = ((state.prev_cls & simd::CLS_MM) >> 3) as u64;
+        let previous_whitespace_carry = (state.previous_byte_class & simd::CLS_WS) as u64;
+        let previous_identifier_continuation_carry =
+            ((state.previous_byte_class & simd::CLS_IDENT) >> 1) as u64;
+        let previous_colon_carry = ((state.previous_byte_class & simd::CLS_COLON) >> 2) as u64;
+        let previous_multibyte_punctuation_carry =
+            ((state.previous_byte_class & simd::CLS_MM) >> 3) as u64;
 
-        let boundary_mm = (prev_mm & ((m.maybe_multi | m.ident_cont) & 1)) != 0
-            && (is_maybe_multi_non_colon(bytes[chunk_start])
-                || (bytes[chunk_start - 1] == b'.' && bytes[chunk_start].is_ascii_digit()));
-        let boundary_float = (prev_ident & (m.maybe_multi & 1)) != 0
+        let boundary_mm =
+            (previous_multibyte_punctuation_carry & ((m.maybe_multi | m.ident_cont) & 1)) != 0
+                && (is_maybe_multi_non_colon(bytes[chunk_start])
+                    || (bytes[chunk_start - 1] == b'.' && bytes[chunk_start].is_ascii_digit()));
+        let boundary_float = (previous_identifier_continuation_carry & (m.maybe_multi & 1)) != 0
             && matches!(bytes[chunk_start], b'.' | b'+' | b'-');
 
-        let (starts, n_ws, n_id, n_mm, n_col) = process_masked_chunk(
+        let (
+            starts,
+            next_whitespace_carry,
+            next_identifier_continuation_carry,
+            next_multibyte_punctuation_carry,
+            next_colon_carry,
+        ) = process_masked_chunk(
             source,
             chunk_start,
             chunk,
             m,
-            prev_ws,
-            prev_ident,
-            prev_colon,
+            previous_whitespace_carry,
+            previous_identifier_continuation_carry,
+            previous_colon_carry,
             boundary_mm,
             boundary_float,
             &mut pending_end,
@@ -447,15 +456,20 @@ fn scan_bitmask_into_buf_aarch64(
         if m.has_digit && has_split_radix_in_chunk(source, chunk_start, starts) {
             return Ok(None);
         }
-        simd::write_uninit_u64(starts_masks, chunk_idx, starts);
+        simd::write_reserved_mask_slot(starts_masks, chunk_idx, starts);
         state.token_count += starts.count_ones() as usize;
-        if (n_ws | n_id | n_mm | n_col) != 0 {
+        if (next_whitespace_carry
+            | next_identifier_continuation_carry
+            | next_multibyte_punctuation_carry
+            | next_colon_carry)
+            != 0
+        {
             let last_b = bytes[chunk_end - 1];
             state.prev_byte = last_b;
-            state.prev_cls = simd::ascii_class_byte(last_b);
+            state.previous_byte_class = simd::ascii_class_byte(last_b);
         } else {
             state.prev_byte = 0;
-            state.prev_cls = 0;
+            state.previous_byte_class = 0;
         }
         state.chunk_idx += 1;
     }
@@ -471,38 +485,40 @@ fn scan_bitmask_into_buf_aarch64(
         let mut sc = ByteScanner::at(source, start_scan);
         sc.scan_quoted_validate(state.open_string_start)?;
         pending_end = sc.offset;
-        state.prev_cls = 0;
+        state.previous_byte_class = 0;
         state.prev_byte = 0;
     } else if state.prev_in_line_comment != 0 {
         let rest = &bytes[tail_start..];
         pending_end = tail_start + crate::find_byte(b'\n', rest).unwrap_or(rest.len());
-        state.prev_cls = 0;
+        state.previous_byte_class = 0;
         state.prev_byte = 0;
     } else if state.prev_slash != 0 {
         let prev_pos = tail_start - 1;
         let mut sc = ByteScanner::at(source, tail_start);
         let _ = sc.scan_token(prev_pos, b'/')?;
         pending_end = sc.offset;
-        state.prev_cls = 0;
+        state.previous_byte_class = 0;
         state.prev_byte = 0;
     }
 
     if tail_start < len {
-        let prev_ws = (state.prev_cls & simd::CLS_WS) as u64;
-        let prev_ident = ((state.prev_cls & simd::CLS_IDENT) >> 1) as u64;
-        let prev_mm_or_col = (((state.prev_cls & simd::CLS_MM) >> 3)
-            | ((state.prev_cls & simd::CLS_COLON) >> 2)) as u64;
+        let previous_whitespace_carry = (state.previous_byte_class & simd::CLS_WS) as u64;
+        let previous_identifier_continuation_carry =
+            ((state.previous_byte_class & simd::CLS_IDENT) >> 1) as u64;
+        let previous_punctuation_or_colon_carry =
+            (((state.previous_byte_class & simd::CLS_MM) >> 3)
+                | ((state.previous_byte_class & simd::CLS_COLON) >> 2)) as u64;
         let (starts, _, _, _) = scan_tail_chunk(
             source,
             tail_start,
             len,
-            prev_ws,
-            prev_ident,
-            prev_mm_or_col,
+            previous_whitespace_carry,
+            previous_identifier_continuation_carry,
+            previous_punctuation_or_colon_carry,
             &mut pending_end,
         )?;
         state.token_count += starts.count_ones() as usize;
-        simd::write_uninit_u64(starts_masks, full_chunks, starts);
+        simd::write_reserved_mask_slot(starts_masks, full_chunks, starts);
     }
 
     Ok(Some(state.token_count))
@@ -712,10 +728,10 @@ where
 
     let full_chunks = len / 64;
     let mut token_count = 0usize;
-    let mut prev_ws: u64 = 0;
-    let mut prev_ident: u64 = 0;
-    let mut prev_mm: u64 = 0;
-    let mut prev_colon: u64 = 0;
+    let mut previous_whitespace_carry: u64 = 0;
+    let mut previous_identifier_continuation_carry: u64 = 0;
+    let mut previous_multibyte_punctuation_carry: u64 = 0;
+    let mut previous_colon_carry: u64 = 0;
     let mut pending_end: usize = 0;
 
     let mut chunk_idx = 0usize;
@@ -726,10 +742,10 @@ where
         // Entire 64-byte chunk lies inside an active comment or string literal: zero SIMD work.
         if pending_end >= chunk_end {
             emit_chunk(chunk_idx, 0);
-            prev_ws = 0;
-            prev_ident = 0;
-            prev_mm = 0;
-            prev_colon = 0;
+            previous_whitespace_carry = 0;
+            previous_identifier_continuation_carry = 0;
+            previous_multibyte_punctuation_carry = 0;
+            previous_colon_carry = 0;
             chunk_idx += 1;
             continue;
         }
@@ -739,20 +755,22 @@ where
             .expect("aligned 64-byte chunk");
         let m = simd::classify_chunk64_sol(chunk);
 
-        let boundary_mm = (prev_mm & ((m.maybe_multi | m.ident_cont) & 1)) != 0
-            && (is_maybe_multi_non_colon(bytes[chunk_start])
-                || (bytes[chunk_start - 1] == b'.' && bytes[chunk_start].is_ascii_digit()));
-        let boundary_float = (prev_ident & (m.maybe_multi & 1)) != 0
+        let boundary_mm =
+            (previous_multibyte_punctuation_carry & ((m.maybe_multi | m.ident_cont) & 1)) != 0
+                && (is_maybe_multi_non_colon(bytes[chunk_start])
+                    || (bytes[chunk_start - 1] == b'.' && bytes[chunk_start].is_ascii_digit()));
+        let boundary_float = (previous_identifier_continuation_carry & (m.maybe_multi & 1)) != 0
             && matches!(bytes[chunk_start], b'.' | b'+' | b'-');
 
         if pending_end <= chunk_start && !m.has_complex && !boundary_mm && !boundary_float {
-            let ws_starts = m.ws & !((m.ws << 1) | prev_ws);
-            let id_starts = m.ident_cont & !((m.ident_cont << 1) | prev_ident);
+            let ws_starts = m.ws & !((m.ws << 1) | previous_whitespace_carry);
+            let id_starts =
+                m.ident_cont & !((m.ident_cont << 1) | previous_identifier_continuation_carry);
             let mut starts = ws_starts | id_starts | !(m.ws | m.ident_cont);
 
             // Branchless `::` resolution (including across the 64-byte chunk boundary!).
-            // `prev_colon` is 1 iff byte 63 of the previous chunk was a standalone `:`.
-            let col_merged_0 = prev_colon & (m.colon & 1);
+            // `previous_colon_carry` is 1 iff byte 63 of the previous chunk was a standalone `:`.
+            let col_merged_0 = previous_colon_carry & (m.colon & 1);
             starts &= !col_merged_0;
             let eff_colon = m.colon & !col_merged_0;
             let cc = eff_colon & (eff_colon >> 1);
@@ -784,15 +802,15 @@ where
             }
 
             if pending_end > chunk_end {
-                prev_ws = 0;
-                prev_ident = 0;
-                prev_mm = 0;
-                prev_colon = 0;
+                previous_whitespace_carry = 0;
+                previous_identifier_continuation_carry = 0;
+                previous_multibyte_punctuation_carry = 0;
+                previous_colon_carry = 0;
             } else {
-                prev_ws = m.ws >> 63;
-                prev_ident = m.ident_cont >> 63;
-                prev_mm = (m.maybe_multi & starts) >> 63;
-                prev_colon = (m.colon & starts) >> 63;
+                previous_whitespace_carry = m.ws >> 63;
+                previous_identifier_continuation_carry = m.ident_cont >> 63;
+                previous_multibyte_punctuation_carry = (m.maybe_multi & starts) >> 63;
+                previous_colon_carry = (m.colon & starts) >> 63;
             }
 
             token_count += starts.count_ones() as usize;
@@ -803,22 +821,28 @@ where
 
         // SIMD-masked path for chunks containing comments, strings, `/`, `#`, boundary tokens,
         // or resuming mid-chunk: masks out interior comment/string bytes and reuses `m` directly.
-        let (starts, n_ws, n_id, n_mm, n_col) = process_masked_chunk(
+        let (
+            starts,
+            next_whitespace_carry,
+            next_identifier_continuation_carry,
+            next_multibyte_punctuation_carry,
+            next_colon_carry,
+        ) = process_masked_chunk(
             source,
             chunk_start,
             chunk,
             m,
-            prev_ws,
-            prev_ident,
-            prev_colon,
+            previous_whitespace_carry,
+            previous_identifier_continuation_carry,
+            previous_colon_carry,
             boundary_mm,
             boundary_float,
             &mut pending_end,
         )?;
-        prev_ws = n_ws;
-        prev_ident = n_id;
-        prev_mm = n_mm;
-        prev_colon = n_col;
+        previous_whitespace_carry = next_whitespace_carry;
+        previous_identifier_continuation_carry = next_identifier_continuation_carry;
+        previous_multibyte_punctuation_carry = next_multibyte_punctuation_carry;
+        previous_colon_carry = next_colon_carry;
         if m.has_digit && has_split_radix_in_chunk(source, chunk_start, starts) {
             return Ok(None);
         }
@@ -834,9 +858,9 @@ where
             source,
             tail_start,
             len,
-            prev_ws,
-            prev_ident,
-            prev_mm | prev_colon,
+            previous_whitespace_carry,
+            previous_identifier_continuation_carry,
+            previous_multibyte_punctuation_carry | previous_colon_carry,
             &mut pending_end,
         )?;
         token_count += starts.count_ones() as usize;
@@ -868,9 +892,9 @@ fn process_masked_chunk(
     chunk_start: usize,
     chunk: &[u8; 64],
     m: simd::SolChunkMasks,
-    prev_ws: u64,
-    prev_ident: u64,
-    prev_colon: u64,
+    previous_whitespace_carry: u64,
+    previous_identifier_continuation_carry: u64,
+    previous_colon_carry: u64,
     boundary_mm: bool,
     boundary_float: bool,
     pending_end: &mut usize,
@@ -1031,14 +1055,26 @@ fn process_masked_chunk(
     let mm = m.maybe_multi & active;
     let col = m.colon & active;
 
-    let p_ws = if (active & 1) != 0 { prev_ws } else { 0 };
-    let p_id = if (active & 1) != 0 { prev_ident } else { 0 };
-    let p_col = if (active & 1) != 0 { prev_colon } else { 0 };
-    let ws_starts = ws & !((ws << 1) | p_ws);
-    let id_starts = id & !((id << 1) | p_id);
+    let active_whitespace_carry = if (active & 1) != 0 {
+        previous_whitespace_carry
+    } else {
+        0
+    };
+    let active_identifier_continuation_carry = if (active & 1) != 0 {
+        previous_identifier_continuation_carry
+    } else {
+        0
+    };
+    let active_colon_carry = if (active & 1) != 0 {
+        previous_colon_carry
+    } else {
+        0
+    };
+    let ws_starts = ws & !((ws << 1) | active_whitespace_carry);
+    let id_starts = id & !((id << 1) | active_identifier_continuation_carry);
     let mut starts = ((ws_starts | id_starts | !(ws | id)) & active) | complex_starts;
 
-    let col_merged_0 = p_col & (col & 1);
+    let col_merged_0 = active_colon_carry & (col & 1);
     starts &= !col_merged_0;
     let eff_colon = col & !col_merged_0;
     let cc = eff_colon & (eff_colon >> 1);
@@ -1243,9 +1279,9 @@ fn scan_tail_chunk(
     source: &str,
     chunk_start: usize,
     chunk_end: usize,
-    prev_ws: u64,
-    prev_ident: u64,
-    prev_mm: u64,
+    previous_whitespace_carry: u64,
+    previous_identifier_continuation_carry: u64,
+    previous_multibyte_punctuation_carry: u64,
     pending_end: &mut usize,
 ) -> Result<(u64, u64, u64, u64), LexError> {
     let bytes = source.as_bytes();
@@ -1257,7 +1293,7 @@ fn scan_tail_chunk(
             return Ok((0, 0, 0, 0));
         }
         *pending_end
-    } else if prev_mm == 1 {
+    } else if previous_multibyte_punctuation_carry == 1 {
         let previous_byte_offset = chunk_start - 1;
         let mut scanner = ByteScanner::at(source, previous_byte_offset + 1);
         let _ = scanner.scan_token(previous_byte_offset, bytes[previous_byte_offset])?;
@@ -1266,7 +1302,9 @@ fn scan_tail_chunk(
             return Ok((0, 0, 0, 0));
         }
         scanner.offset.max(chunk_start)
-    } else if prev_ws == 1 && matches!(bytes[chunk_start], b' ' | b'\t' | b'\r' | b'\n') {
+    } else if previous_whitespace_carry == 1
+        && matches!(bytes[chunk_start], b' ' | b'\t' | b'\r' | b'\n')
+    {
         let mut continuation_byte_offset = chunk_start + 1;
         while continuation_byte_offset < chunk_end
             && matches!(
@@ -1280,7 +1318,7 @@ fn scan_tail_chunk(
             return Ok((0, 1, 0, 0));
         }
         continuation_byte_offset
-    } else if prev_ident == 1 {
+    } else if previous_identifier_continuation_carry == 1 {
         // Check cross-chunk raw-string refusal (`r` at chunk_start - 1 followed by `"` or `#..."`).
         if matches!(bytes[chunk_start], b'"' | b'#') {
             let mut token_start_offset = chunk_start - 1;
@@ -1359,27 +1397,32 @@ fn scan_tail_chunk(
     }
 
     // `byte_offset == chunk_end`: compute carry flags from the last token that ended exactly at `chunk_end`.
-    let mut new_ws = 0u64;
-    let mut new_ident = 0u64;
-    let mut new_mm = 0u64;
+    let mut next_whitespace_carry = 0u64;
+    let mut next_identifier_continuation_carry = 0u64;
+    let mut next_multibyte_punctuation_carry = 0u64;
     if last_token_start_offset < chunk_end {
         let last_byte = bytes[chunk_end - 1];
         match last_kind {
-            TokenKind::Whitespace => new_ws = 1,
+            TokenKind::Whitespace => next_whitespace_carry = 1,
             TokenKind::Identifier | TokenKind::Keyword(_) | TokenKind::NumericLiteral(_) => {
                 if is_identifier_continue(last_byte) {
-                    new_ident = 1;
+                    next_identifier_continuation_carry = 1;
                 }
             }
             TokenKind::Punctuation(_) => {
                 if last_token_start_offset + 1 == chunk_end && is_maybe_multi_byte(last_byte) {
-                    new_mm = 1;
+                    next_multibyte_punctuation_carry = 1;
                 }
             }
             TokenKind::StringLiteral | TokenKind::Comment(_) => {}
         }
     }
-    Ok((starts, new_ws, new_ident, new_mm))
+    Ok((
+        starts,
+        next_whitespace_carry,
+        next_identifier_continuation_carry,
+        next_multibyte_punctuation_carry,
+    ))
 }
 
 #[inline(always)]

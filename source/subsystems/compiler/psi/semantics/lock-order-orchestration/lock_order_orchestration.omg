@@ -1,0 +1,958 @@
+// 1:1 Omega port of `storage/synchronization/lock_order/lock_order.rs`:
+// execution-order gating, concurrent worker composition, interrupt preemption
+// cross-context edge collection & blocking-write checks, and concurrent
+// lock-order cycle checking over shared actual bindings.
+
+public const FAILURE_NONE: u8 = 0u8;
+public const FAILURE_DEADLOCK: u8 = 1u8;
+public const FAILURE_LOCK_ORDER_CYCLE: u8 = 2u8;
+public const FAILURE_UNPROVED: u8 = 3u8;
+
+public const SUBJECT_FORMAL: u8 = 0u8;
+public const SUBJECT_LOCAL: u8 = 1u8;
+
+public const EVENT_ACQUIRE_LOCK: u8 = 0u8;
+public const EVENT_WAIT_SIGNAL: u8 = 1u8;
+public const EVENT_WRITE_SIGNAL: u8 = 2u8;
+public const EVENT_MAY_RESET_SIGNAL: u8 = 3u8;
+
+public const COND_EQUAL: u8 = 0u8;
+public const COND_NOT_EQUAL: u8 = 1u8;
+
+public const MAX_PENDING_WORKERS: u64 = 1024u64;
+
+public data Failure [copy] {
+    kind: u8;
+    machine_id: u64;
+    operation_id: u64;
+}
+
+public machine failure_none(
+) -> Failure {
+    Failure { kind: FAILURE_NONE, machine_id: 0u64, operation_id: 0u64 }
+}
+
+public data LockKey [copy] {
+    kind: u8;
+    root_id: u64;
+    field_id: u64;
+}
+
+public machine lock_key_conflicts(
+    left: LockKey,
+    right: LockKey
+) -> bool {
+    left.kind == right.kind && left.root_id == right.root_id && left.field_id == right.field_id
+}
+
+public data OrderEdge [copy] {
+    before: LockKey;
+    after: LockKey;
+    machine_id: u64;
+    operation_id: u64;
+}
+
+public data HeldLockSite [copy] {
+    lock: LockKey;
+    machine_id: u64;
+    operation_id: u64;
+}
+
+public data SpinCond [copy] {
+    kind: u8;
+    target: u64;
+}
+
+public machine spin_cond_matches(
+    cond: SpinCond,
+    value: u64
+) -> bool {
+    match cond.kind == COND_EQUAL {
+        true -> value == cond.target,
+        false -> value != cond.target
+    }
+}
+
+public data ProtoEvent [copy] {
+    kind: u8;
+    subject: LockKey;
+    cond: SpinCond;
+    write_value: u64;
+    machine_id: u64;
+    operation_id: u64;
+}
+
+public data InitialStore [copy] {
+    lock: LockKey;
+    value: u64;
+}
+
+public data ExecutionOrderFlags [copy] {
+    check_entry_self_loops: bool;
+    check_entry_protocols: bool;
+    open_interface: bool;
+    serial: bool;
+    has_prepared_workers: bool;
+    prepares_workers: bool;
+    spawns_async_callbacks: bool;
+}
+
+public data ExecutionOrderSummary [copy] {
+    unresolved_binding: Failure;
+    has_cycle_wait_formals: bool;
+    has_unknown_while_holding: bool;
+    unknown_while_holding_machine: u64;
+    unknown_while_holding_op: u64;
+    has_unknown_call: bool;
+    unknown_call_machine: u64;
+    unknown_call_op: u64;
+    entry_machine: u64;
+    entry_first_op: u64;
+}
+
+public data ExecutionGateDecision [copy] {
+    failure: Failure;
+    check_constraints: bool;
+    check_protocols: bool;
+    filter_formal_events: bool;
+}
+
+// Mirrors `check_execution_order` front-door gating in `lock_order.rs`.
+public machine evaluate_execution_order_gate(
+    flags: ExecutionOrderFlags,
+    summary: ExecutionOrderSummary,
+    has_protocol_events: bool
+) -> ExecutionGateDecision {
+    let strict_gate: bool = flags.check_entry_self_loops || flags.has_prepared_workers || (flags.prepares_workers && !flags.serial) || flags.spawns_async_callbacks;
+
+    let gate_failure: Failure = match strict_gate {
+        true ->
+            match summary.unresolved_binding.kind != FAILURE_NONE {
+                true -> summary.unresolved_binding,
+                false ->
+                    match !flags.open_interface && summary.has_cycle_wait_formals {
+                        true -> Failure {
+                                kind: FAILURE_UNPROVED,
+                                machine_id: summary.entry_machine,
+                                operation_id: summary.entry_first_op
+                            },
+                        false ->
+                            match summary.has_unknown_while_holding {
+                                true ->
+                                    Failure {
+                                        kind: FAILURE_UNPROVED,
+                                        machine_id: summary.unknown_while_holding_machine,
+                                        operation_id: summary.unknown_while_holding_op
+                                    },
+                                false ->
+                                    match (flags.check_entry_self_loops || !flags.serial || flags.spawns_async_callbacks) && summary.has_unknown_call {
+                                        true ->
+                                            Failure {
+                                                kind: FAILURE_UNPROVED,
+                                                machine_id: summary.unknown_call_machine,
+                                                operation_id: summary.unknown_call_op
+                                            },
+                                        false -> failure_none()
+                                    }
+                            }
+                    }
+            },
+        false ->
+            match flags.open_interface && summary.has_unknown_while_holding {
+                true -> Failure {
+                        kind: FAILURE_UNPROVED,
+                        machine_id: summary.unknown_while_holding_machine,
+                        operation_id: summary.unknown_while_holding_op
+                    },
+                false -> failure_none()
+            }
+    };
+
+    ExecutionGateDecision {
+        failure: gate_failure,
+        check_constraints: gate_failure.kind == FAILURE_NONE && (flags.check_entry_self_loops || flags.open_interface || flags.spawns_async_callbacks),
+        check_protocols: gate_failure.kind == FAILURE_NONE && flags.check_entry_protocols && !flags.has_prepared_workers && has_protocol_events,
+        filter_formal_events: flags.open_interface
+    }
+}
+
+public machine count_non_formal_events(
+    events: @[ProtoEvent]
+) -> u64 {
+    count_non_formal_loop(events, 0u64, 0u64)
+}
+
+machine count_non_formal_loop(
+    events: @[ProtoEvent],
+    idx: u64,
+    acc: u64
+) -> u64
+    requires idx <= events.length
+    requires acc <= idx
+    terminates by events.length - idx
+{
+    match idx >= events.length {
+        true -> acc,
+        false -> {
+            let next_acc: u64 = match events[idx].subject.kind != SUBJECT_FORMAL {
+                true -> acc + 1u64,
+                false -> acc
+            };
+            count_non_formal_loop(events, idx + 1u64, next_acc)
+        }
+    }
+}
+
+// Mirrors `check_concurrent_workers_with_analyzer` initial store intersection across top-level workers.
+public machine store_present(
+    stores: @[InitialStore],
+    target: InitialStore
+) -> bool {
+    store_present_loop(stores, target, 0u64)
+}
+
+machine store_present_loop(
+    stores: @[InitialStore],
+    target: InitialStore,
+    idx: u64
+) -> bool
+    requires idx <= stores.length
+    terminates by stores.length - idx
+{
+    match idx >= stores.length {
+        true -> false,
+        false ->
+            match lock_key_conflicts(stores[idx].lock, target.lock) && stores[idx].value == target.value {
+                true -> true,
+                false -> store_present_loop(stores, target, idx + 1u64)
+            }
+    }
+}
+
+public machine intersect_initial_stores(
+    common: @mutable [InitialStore],
+    common_len: u64,
+    other: @[InitialStore]
+) -> u64
+    requires common_len <= common.length
+{
+    intersect_initial_stores_loop(common, common_len, other, 0u64, 0u64)
+}
+
+machine intersect_initial_stores_loop(
+    common: @mutable [InitialStore],
+    common_len: u64,
+    other: @[InitialStore],
+    read_idx: u64,
+    write_idx: u64
+) -> u64
+    requires common_len <= common.length
+    requires read_idx <= common_len
+    requires write_idx <= read_idx
+    terminates by common_len - read_idx
+{
+    match read_idx >= common_len {
+        true -> write_idx,
+        false -> {
+            let item: InitialStore = common[read_idx];
+            match store_present(other, item) {
+                true -> {
+                    common[write_idx] = item;
+                    intersect_initial_stores_loop(common, common_len, other, read_idx + 1u64, write_idx + 1u64)
+                },
+                false -> intersect_initial_stores_loop(common, common_len, other, read_idx + 1u64, write_idx)
+            }
+        }
+    }
+}
+
+public data WorkerCheckState [copy] {
+    summarized: bool;
+    unresolved_binding: Failure;
+    has_cycle_wait_formals: bool;
+    has_self_loop: bool;
+    self_loop_machine: u64;
+    self_loop_op: u64;
+    holds_on_return: bool;
+    first_acquire_machine: u64;
+    first_acquire_op: u64;
+    has_nonformal_wait: bool;
+    nonformal_wait_machine: u64;
+    nonformal_wait_op: u64;
+    has_unknown_call: bool;
+    unknown_call_machine: u64;
+    unknown_call_op: u64;
+    has_unknown_while_holding: bool;
+    unknown_while_holding_machine: u64;
+    unknown_while_holding_op: u64;
+    entry_machine: u64;
+    entry_first_op: u64;
+    prep_machine: u64;
+    prep_op: u64;
+}
+
+// Mirrors per-worker fail-closed checks in `check_concurrent_workers_with_analyzer`.
+public machine check_worker_gates(
+    w: WorkerCheckState
+) -> Failure {
+    match !w.summarized {
+        true -> Failure {
+                kind: FAILURE_UNPROVED,
+                machine_id: w.prep_machine,
+                operation_id: w.prep_op
+            },
+        false ->
+            match w.unresolved_binding.kind != FAILURE_NONE {
+                true -> w.unresolved_binding,
+                false ->
+                    match w.has_cycle_wait_formals {
+                        true -> Failure {
+                                kind: FAILURE_UNPROVED,
+                                machine_id: w.entry_machine,
+                                operation_id: w.entry_first_op
+                            },
+                        false ->
+                            match w.has_self_loop {
+                                true -> Failure {
+                                        kind: FAILURE_DEADLOCK,
+                                        machine_id: w.self_loop_machine,
+                                        operation_id: w.self_loop_op
+                                    },
+                                false ->
+                                    match w.holds_on_return {
+                                        true -> Failure {
+                                                kind: FAILURE_DEADLOCK,
+                                                machine_id: w.first_acquire_machine,
+                                                operation_id: w.first_acquire_op
+                                            },
+                                        false ->
+                                            match w.has_nonformal_wait {
+                                                true ->
+                                                    Failure {
+                                                        kind: FAILURE_UNPROVED,
+                                                        machine_id: w.nonformal_wait_machine,
+                                                        operation_id: w.nonformal_wait_op
+                                                    },
+                                                false ->
+                                                    match w.has_unknown_call {
+                                                        true ->
+                                                            Failure {
+                                                                kind: FAILURE_UNPROVED,
+                                                                machine_id: w.unknown_call_machine,
+                                                                operation_id: w.unknown_call_op
+                                                            },
+                                                        false ->
+                                                            match w.has_unknown_while_holding {
+                                                                true ->
+                                                                    Failure {
+                                                                        kind: FAILURE_UNPROVED,
+                                                                        machine_id: w.unknown_while_holding_machine,
+                                                                        operation_id: w.unknown_while_holding_op
+                                                                    },
+                                                                false -> failure_none()
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine nested_worker_admissible(
+    total_enqueued: u64,
+    has_local_arg: bool
+) -> bool {
+    total_enqueued < MAX_PENDING_WORKERS && !has_local_arg
+}
+
+// Mirrors `has_blocking_write` inside `collect_interrupt_preemption_edges`.
+public machine has_blocking_write(
+    events: @[ProtoEvent],
+    lock: LockKey,
+    while_cond: SpinCond
+) -> bool {
+    has_blocking_write_loop(events, lock, while_cond, 0u64)
+}
+
+machine has_blocking_write_loop(
+    events: @[ProtoEvent],
+    lock: LockKey,
+    while_cond: SpinCond,
+    idx: u64
+) -> bool
+    requires idx <= events.length
+    terminates by events.length - idx
+{
+    match idx >= events.length {
+        true -> false,
+        false -> {
+            let ev: ProtoEvent = events[idx];
+            let blocks: bool = match ev.kind == EVENT_WRITE_SIGNAL {
+                true -> lock_key_conflicts(ev.subject, lock) && spin_cond_matches(while_cond, ev.write_value),
+                false -> ev.kind == EVENT_MAY_RESET_SIGNAL && lock_key_conflicts(ev.subject, lock)
+            };
+            match blocks {
+                true -> true,
+                false -> has_blocking_write_loop(events, lock, while_cond, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine check_cross_context_blocking_writes(
+    waiters: @[ProtoEvent],
+    writers: @[ProtoEvent]
+) -> Failure {
+    match waiters.length == 0u64 || writers.length == 0u64 {
+        true -> failure_none(),
+        false -> check_cross_context_blocking_writes_loop(waiters, writers, 0u64)
+    }
+}
+
+machine check_cross_context_blocking_writes_loop(
+    waiters: @[ProtoEvent],
+    writers: @[ProtoEvent],
+    idx: u64
+) -> Failure
+    requires idx <= waiters.length
+    terminates by waiters.length - idx
+{
+    match idx >= waiters.length {
+        true -> failure_none(),
+        false -> {
+            let ev: ProtoEvent = waiters[idx];
+            let is_wait: bool = ev.kind == EVENT_ACQUIRE_LOCK || ev.kind == EVENT_WAIT_SIGNAL;
+            match is_wait && has_blocking_write(writers, ev.subject, ev.cond) {
+                true -> Failure {
+                        kind: FAILURE_UNPROVED,
+                        machine_id: ev.machine_id,
+                        operation_id: ev.operation_id
+                    },
+                false -> check_cross_context_blocking_writes_loop(waiters, writers, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `insert_edge` (dedup by `(before, after)`).
+public machine edge_exists(
+    edges: @[OrderEdge],
+    len: u64,
+    before: LockKey,
+    after: LockKey
+) -> bool
+    requires len <= edges.length
+{
+    edge_exists_loop(edges, len, before, after, 0u64)
+}
+
+machine edge_exists_loop(
+    edges: @[OrderEdge],
+    len: u64,
+    before: LockKey,
+    after: LockKey,
+    idx: u64
+) -> bool
+    requires len <= edges.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx >= len {
+        true -> false,
+        false ->
+            match lock_key_conflicts(edges[idx].before, before) && lock_key_conflicts(edges[idx].after, after) {
+                true -> true,
+                false -> edge_exists_loop(edges, len, before, after, idx + 1u64)
+            }
+    }
+}
+
+public machine push_edge_dedup(
+    edges: @mutable [OrderEdge],
+    len: u64,
+    edge: OrderEdge
+) -> u64
+    requires len <= edges.length
+    ensures result <= edges.length
+{
+    match edge_exists(edges, len, edge.before, edge.after) {
+        true -> len,
+        false ->
+            match len < edges.length {
+                true -> {
+                    edges[len] = edge;
+                    len + 1u64
+                },
+                false -> len
+            }
+    }
+}
+
+// Mirrors `find_cycle` over lock-order edges: self-loop -> Deadlock, multi-edge cycle -> LockOrderCycle.
+public machine find_order_cycle(
+    edges: @[OrderEdge],
+    len: u64,
+    reached: @mutable [bool]
+) -> Failure
+    requires len <= edges.length
+    requires len <= reached.length
+{
+    let self_fail: Failure = find_self_loop(edges, len, 0u64);
+    match self_fail.kind != FAILURE_NONE {
+        true -> self_fail,
+        false -> find_multi_cycle_loop(edges, len, reached, 0u64)
+    }
+}
+
+machine find_self_loop(
+    edges: @[OrderEdge],
+    len: u64,
+    idx: u64
+) -> Failure
+    requires len <= edges.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx >= len {
+        true -> failure_none(),
+        false ->
+            match lock_key_conflicts(edges[idx].before, edges[idx].after) {
+                true -> Failure {
+                        kind: FAILURE_DEADLOCK,
+                        machine_id: edges[idx].machine_id,
+                        operation_id: edges[idx].operation_id
+                    },
+                false -> find_self_loop(edges, len, idx + 1u64)
+            }
+    }
+}
+
+data RelaxStep [copy] {
+    found: bool;
+    changed: bool;
+}
+
+machine clear_reached_loop(
+    reached: @mutable [bool],
+    len: u64,
+    idx: u64
+)
+    requires len <= reached.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx >= len {
+        true -> {
+        },
+        false -> {
+            reached[idx] = false;
+            clear_reached_loop(reached, len, idx + 1u64)
+        }
+    }
+}
+
+machine mark_outgoing_loop(
+    edges: @[OrderEdge],
+    len: u64,
+    reached: @mutable [bool],
+    source: LockKey,
+    target: LockKey,
+    idx: u64,
+    changed: bool
+) -> RelaxStep
+    requires len <= edges.length
+    requires len <= reached.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx >= len {
+        true -> RelaxStep { found: false, changed: changed },
+        false ->
+            match !reached[idx] && lock_key_conflicts(edges[idx].before, source) {
+                true -> {
+                    reached[idx] = true;
+                    match lock_key_conflicts(edges[idx].after, target) {
+                        true -> RelaxStep { found: true, changed: true },
+                        false -> mark_outgoing_loop(edges, len, reached, source, target, idx + 1u64, true)
+                    }
+                },
+                false -> mark_outgoing_loop(edges, len, reached, source, target, idx + 1u64, changed)
+            }
+    }
+}
+
+machine relax_round_loop(
+    edges: @[OrderEdge],
+    len: u64,
+    reached: @mutable [bool],
+    target: LockKey,
+    idx: u64,
+    changed: bool
+) -> RelaxStep
+    requires len <= edges.length
+    requires len <= reached.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx >= len {
+        true -> RelaxStep { found: false, changed: changed },
+        false ->
+            match reached[idx] {
+                true -> {
+                    let step: RelaxStep = mark_outgoing_loop(edges, len, reached, edges[idx].after, target, 0u64, false);
+                    match step.found {
+                        true -> step,
+                        false -> relax_round_loop(edges, len, reached, target, idx + 1u64, changed || step.changed)
+                    }
+                },
+                false -> relax_round_loop(edges, len, reached, target, idx + 1u64, changed)
+            }
+    }
+}
+
+machine relax_rounds_loop(
+    edges: @[OrderEdge],
+    len: u64,
+    reached: @mutable [bool],
+    target: LockKey,
+    rounds_left: u64
+) -> bool
+    requires len <= edges.length
+    requires len <= reached.length
+    terminates by rounds_left
+{
+    match rounds_left == 0u64 {
+        true -> false,
+        false -> {
+            let step: RelaxStep = relax_round_loop(edges, len, reached, target, 0u64, false);
+            match step.found {
+                true -> true,
+                false ->
+                    match step.changed {
+                        true -> relax_rounds_loop(edges, len, reached, target, rounds_left - 1u64),
+                        false -> false
+                    }
+            }
+        }
+    }
+}
+
+machine can_reach_node(
+    edges: @[OrderEdge],
+    len: u64,
+    reached: @mutable [bool],
+    start: LockKey,
+    target: LockKey
+) -> bool
+    requires len <= edges.length
+    requires len <= reached.length
+{
+    match lock_key_conflicts(start, target) {
+        true -> true,
+        false -> {
+            clear_reached_loop(reached, len, 0u64);
+            let seed: RelaxStep = mark_outgoing_loop(edges, len, reached, start, target, 0u64, false);
+            match seed.found {
+                true -> true,
+                false ->
+                    match seed.changed {
+                        true -> relax_rounds_loop(edges, len, reached, target, len),
+                        false -> false
+                    }
+            }
+        }
+    }
+}
+
+machine find_multi_cycle_loop(
+    edges: @[OrderEdge],
+    len: u64,
+    reached: @mutable [bool],
+    idx: u64
+) -> Failure
+    requires len <= edges.length
+    requires len <= reached.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx >= len {
+        true -> failure_none(),
+        false ->
+            match can_reach_node(edges, len, reached, edges[idx].after, edges[idx].before) {
+                true -> Failure {
+                        kind: FAILURE_LOCK_ORDER_CYCLE,
+                        machine_id: edges[idx].machine_id,
+                        operation_id: edges[idx].operation_id
+                    },
+                false -> find_multi_cycle_loop(edges, len, reached, idx + 1u64)
+            }
+    }
+}
+
+public data PreemptionResult [copy] {
+    failure: Failure;
+    shared_edge_count: u64;
+}
+
+// Mirrors `collect_interrupt_preemption_edges` for one `work` summary against one `handler` summary.
+public machine collect_interrupt_preemption(
+    work_unresolved: Failure,
+    handler_unresolved: Failure,
+    work_constraints: @[OrderEdge],
+    handler_constraints: @[OrderEdge],
+    work_held_unmasked: @[HeldLockSite],
+    handler_acquires: @[LockKey],
+    work_events: @[ProtoEvent],
+    handler_events: @[ProtoEvent],
+    work_has_unknown_while_holding: bool,
+    work_unknown_machine: u64,
+    work_unknown_op: u64,
+    combined: @mutable [OrderEdge],
+    reached: @mutable [bool],
+    shared_edges: @mutable [OrderEdge],
+    shared_len: u64
+) -> PreemptionResult
+    requires shared_len <= shared_edges.length
+    requires combined.length <= reached.length
+{
+    let unresolved: Failure = match work_unresolved.kind != FAILURE_NONE {
+        true -> work_unresolved,
+        false -> handler_unresolved
+    };
+    match unresolved.kind != FAILURE_NONE {
+        true -> PreemptionResult { failure: unresolved, shared_edge_count: shared_len },
+        false -> {
+            let n1: u64 = append_edges_loop(combined, 0u64, work_constraints, 0u64);
+            let n2: u64 = append_edges_loop(combined, n1, handler_constraints, 0u64);
+            let cross: PreemptionResult = collect_held_vs_handler_loop(combined, n2, work_held_unmasked, handler_acquires, 0u64);
+            match cross.failure.kind != FAILURE_NONE {
+                true -> PreemptionResult { failure: cross.failure, shared_edge_count: shared_len },
+                false -> {
+                    let bw1: Failure = check_cross_context_blocking_writes(handler_events, work_events);
+                    match bw1.kind != FAILURE_NONE {
+                        true -> PreemptionResult { failure: bw1, shared_edge_count: shared_len },
+                        false -> {
+                            let bw2: Failure = check_cross_context_blocking_writes(work_events, handler_events);
+                            match bw2.kind != FAILURE_NONE {
+                                true -> PreemptionResult { failure: bw2, shared_edge_count: shared_len },
+                                false ->
+                                    match work_has_unknown_while_holding {
+                                        true ->
+                                            PreemptionResult {
+                                                failure: Failure {
+                                                    kind: FAILURE_UNPROVED,
+                                                    machine_id: work_unknown_machine,
+                                                    operation_id: work_unknown_op
+                                                },
+                                                shared_edge_count: shared_len
+                                            },
+                                        false -> {
+                                            let combined_len: u64 = match cross.shared_edge_count <= combined.length {
+                                                true -> cross.shared_edge_count,
+                                                false -> combined.length
+                                            };
+                                            let cyc: Failure = find_order_cycle(combined, combined_len, reached);
+                                            match cyc.kind != FAILURE_NONE {
+                                                true -> PreemptionResult { failure: cyc, shared_edge_count: shared_len },
+                                                false -> {
+                                                    let out_shared: u64 = export_context_zero_edges_loop(combined, combined_len, shared_edges, shared_len, 0u64);
+                                                    PreemptionResult { failure: failure_none(), shared_edge_count: out_shared }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine append_edges_loop(
+    dest: @mutable [OrderEdge],
+    len: u64,
+    src: @[OrderEdge],
+    idx: u64
+) -> u64
+    requires len <= dest.length
+    requires idx <= src.length
+    ensures result <= dest.length
+    terminates by src.length - idx
+{
+    match idx >= src.length {
+        true -> len,
+        false -> {
+            let next_len: u64 = push_edge_dedup(dest, len, src[idx]);
+            append_edges_loop(dest, next_len, src, idx + 1u64)
+        }
+    }
+}
+
+machine collect_held_vs_handler_loop(
+    combined: @mutable [OrderEdge],
+    len: u64,
+    held_unmasked: @[HeldLockSite],
+    handler_acquires: @[LockKey],
+    idx: u64
+) -> PreemptionResult
+    requires len <= combined.length
+    requires idx <= held_unmasked.length
+    terminates by held_unmasked.length - idx
+{
+    match idx >= held_unmasked.length {
+        true -> PreemptionResult { failure: failure_none(), shared_edge_count: len },
+        false -> {
+            let inner: PreemptionResult = collect_one_held_vs_handler_loop(combined, len, held_unmasked[idx], handler_acquires, 0u64);
+            match inner.failure.kind != FAILURE_NONE {
+                true -> inner,
+                false -> {
+                    let next_len: u64 = match inner.shared_edge_count <= combined.length {
+                        true -> inner.shared_edge_count,
+                        false -> combined.length
+                    };
+                    collect_held_vs_handler_loop(combined, next_len, held_unmasked, handler_acquires, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine collect_one_held_vs_handler_loop(
+    combined: @mutable [OrderEdge],
+    len: u64,
+    held: HeldLockSite,
+    handler_acquires: @[LockKey],
+    idx: u64
+) -> PreemptionResult
+    requires len <= combined.length
+    requires idx <= handler_acquires.length
+    terminates by handler_acquires.length - idx
+{
+    match idx >= handler_acquires.length {
+        true -> PreemptionResult { failure: failure_none(), shared_edge_count: len },
+        false -> {
+            let h_lock: LockKey = handler_acquires[idx];
+            match lock_key_conflicts(h_lock, held.lock) {
+                true ->
+                    PreemptionResult {
+                        failure: Failure {
+                            kind: FAILURE_DEADLOCK,
+                            machine_id: held.machine_id,
+                            operation_id: held.operation_id
+                        },
+                        shared_edge_count: len
+                    },
+                false -> {
+                    let next_len: u64 = push_edge_dedup(
+                        combined,
+                        len,
+                        OrderEdge {
+                            before: held.lock,
+                            after: h_lock,
+                            machine_id: held.machine_id,
+                            operation_id: held.operation_id
+                        }
+                    );
+                    collect_one_held_vs_handler_loop(combined, next_len, held, handler_acquires, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine export_context_zero_edges_loop(
+    combined: @[OrderEdge],
+    combined_len: u64,
+    shared_edges: @mutable [OrderEdge],
+    shared_len: u64,
+    idx: u64
+) -> u64
+    requires combined_len <= combined.length
+    requires shared_len <= shared_edges.length
+    requires idx <= combined_len
+    ensures result <= shared_edges.length
+    terminates by combined_len - idx
+{
+    match idx >= combined_len {
+        true -> shared_len,
+        false -> {
+            let e: OrderEdge = combined[idx];
+            let next_shared: u64 = match e.before.kind == SUBJECT_FORMAL && e.after.kind == SUBJECT_FORMAL && e.before.root_id == 0u64 && e.after.root_id == 0u64 {
+                true -> push_edge_dedup(shared_edges, shared_len, e),
+                false -> shared_len
+            };
+            export_context_zero_edges_loop(combined, combined_len, shared_edges, next_shared, idx + 1u64)
+        }
+    }
+}
+
+public data ActualBinding [copy] {
+    present: bool;
+    key: LockKey;
+}
+
+// Mirrors `check_concurrent_lock_order`: substitute participant formal edges through actual bindings and check acyclicity.
+public machine bind_participant_constraints(
+    combined: @mutable [OrderEdge],
+    combined_len: u64,
+    constraints: @[OrderEdge],
+    actuals: @[ActualBinding]
+) -> PreemptionResult
+    requires combined_len <= combined.length
+{
+    bind_participant_constraints_loop(combined, combined_len, constraints, actuals, 0u64)
+}
+
+machine bind_participant_constraints_loop(
+    combined: @mutable [OrderEdge],
+    combined_len: u64,
+    constraints: @[OrderEdge],
+    actuals: @[ActualBinding],
+    idx: u64
+) -> PreemptionResult
+    requires combined_len <= combined.length
+    requires idx <= constraints.length
+    terminates by constraints.length - idx
+{
+    match idx >= constraints.length {
+        true -> PreemptionResult { failure: failure_none(), shared_edge_count: combined_len },
+        false -> {
+            let e: OrderEdge = constraints[idx];
+            match e.before.root_id < actuals.length && e.after.root_id < actuals.length && actuals[e.before.root_id].present && actuals[e.after.root_id].present {
+                true -> {
+                    let b_base: LockKey = actuals[e.before.root_id].key;
+                    let a_base: LockKey = actuals[e.after.root_id].key;
+                    let bound: OrderEdge = OrderEdge {
+                        before: LockKey {
+                            kind: b_base.kind,
+                            root_id: b_base.root_id,
+                            field_id: b_base.field_id +% e.before.field_id
+                        },
+                        after: LockKey {
+                            kind: a_base.kind,
+                            root_id: a_base.root_id,
+                            field_id: a_base.field_id +% e.after.field_id
+                        },
+                        machine_id: e.machine_id,
+                        operation_id: e.operation_id
+                    };
+                    let next_len: u64 = push_edge_dedup(combined, combined_len, bound);
+                    bind_participant_constraints_loop(combined, next_len, constraints, actuals, idx + 1u64)
+                },
+                false ->
+                    PreemptionResult {
+                        failure: Failure {
+                            kind: FAILURE_UNPROVED,
+                            machine_id: e.machine_id,
+                            operation_id: e.operation_id
+                        },
+                        shared_edge_count: combined_len
+                    }
+            }
+        }
+    }
+}

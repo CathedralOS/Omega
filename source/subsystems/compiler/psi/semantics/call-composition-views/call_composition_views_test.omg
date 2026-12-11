@@ -1,0 +1,254 @@
+use call_composition_views.omg as ccv;
+
+public trait CallCompositionViewsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_fixed_byte_view_windows_and_loans()
+    satisfies CallCompositionViewsTests::run
+    crashes? Trap
+    terminates?
+{
+    let u8_arr_16: |ccv|::TypeShapeSpec = |ccv|::TypeShapeSpec {
+        type_id: 1u32,
+        shape_kind: |ccv|::SHAPE_FIXED_ARRAY,
+        capacity_or_len: 16u64,
+        has_literal_len: true,
+        element_type_id: 100u32,
+        element_is_u8: true
+    };
+    let u8_arr_0: |ccv|::TypeShapeSpec = |ccv|::TypeShapeSpec {
+        type_id: 2u32,
+        shape_kind: |ccv|::SHAPE_FIXED_ARRAY,
+        capacity_or_len: 0u64,
+        has_literal_len: true,
+        element_type_id: 100u32,
+        element_is_u8: true
+    };
+    let bounded_16: |ccv|::TypeShapeSpec = |ccv|::TypeShapeSpec {
+        type_id: 3u32,
+        shape_kind: |ccv|::SHAPE_BOUNDED_VIEW,
+        capacity_or_len: 16u64,
+        has_literal_len: false,
+        element_type_id: 0u32,
+        element_is_u8: false
+    };
+    let borrowed_view: |ccv|::TypeShapeSpec = |ccv|::TypeShapeSpec {
+        type_id: 4u32,
+        shape_kind: |ccv|::SHAPE_BORROWED_VIEW,
+        capacity_or_len: 0u64,
+        has_literal_len: false,
+        element_type_id: 0u32,
+        element_is_u8: false
+    };
+
+    // FixedArray<[u8; 16]> -> BoundedView(16) uses AddressOfBacking { 16 }.
+    let p1: |ccv|::ReferentPresentationResult = |ccv|::borrowed_referent_presentation(u8_arr_16, bounded_16, false);
+    assert_true(p1.kind == |ccv|::PRES_ADDRESS_OF_BACKING && p1.byte_count == 16u64);
+
+    // Identical type or geometry match uses Unchanged.
+    let p2: |ccv|::ReferentPresentationResult = |ccv|::borrowed_referent_presentation(bounded_16, bounded_16, false);
+    assert_true(p2.kind == |ccv|::PRES_UNCHANGED);
+
+    // Erased empty fixed array [u8; 0] cannot back a fixed byte storage window.
+    let w_empty: |ccv|::FixedWindowResult = |ccv|::fixed_byte_storage_window(u8_arr_0, false, 0u64, 0u64);
+    assert_true(!w_empty.ok);
+
+    // Subrange [4..12] on [u8; 16] works for BorrowedView, rejected for BoundedView.
+    let shared_loan: |ccv|::LoanParamsSpec = |ccv|::LoanParamsSpec {
+        actual_place: 5u32,
+        arg_place: 5u32,
+        actual_access: |ccv|::ACCESS_OWNED,
+        arg_access: |ccv|::ACCESS_SHARED_BORROW,
+        expected_access: |ccv|::ACCESS_SHARED_BORROW,
+        actual_multiplicity: |ccv|::MULT_UNRESTRICTED,
+        expected_multiplicity: |ccv|::MULT_UNRESTRICTED
+    };
+    let w_sub_bounded: |ccv|::FixedWindowResult = |ccv|::fixed_byte_array_window(shared_loan, bounded_16, u8_arr_16, true, 4u64, 12u64);
+    assert_true(!w_sub_bounded.ok);
+
+    // Subrange narrows predicates: AsciiOnly|NoNul|Utf8|NonEmpty -> AsciiOnly|NoNul.
+    let all_preds: u64 = |ccv|::PRED_ASCII_ONLY | |ccv|::PRED_NO_NUL | |ccv|::PRED_UTF8 | |ccv|::PRED_NON_EMPTY;
+    let l_sub_ascii: |ccv|::FixedWindowResult = |ccv|::fixed_byte_array_loan(
+        shared_loan,
+        borrowed_view,
+        u8_arr_16,
+        true,
+        false,
+        false,
+        true,
+        4u64,
+        12u64,
+        all_preds,
+        |ccv|::PRED_ASCII_ONLY | |ccv|::PRED_NO_NUL
+    );
+    assert_true(l_sub_ascii.ok && l_sub_ascii.offset == 4u64 && l_sub_ascii.length == 8u64);
+
+    // Requiring UTF-8 on a subrange fails because UTF-8 is not preserved by arbitrary byte slicing.
+    let l_sub_utf8: |ccv|::FixedWindowResult = |ccv|::fixed_byte_array_loan(
+        shared_loan,
+        borrowed_view,
+        u8_arr_16,
+        true,
+        false,
+        false,
+        true,
+        4u64,
+        12u64,
+        all_preds,
+        |ccv|::PRED_UTF8
+    );
+    assert_true(!l_sub_utf8.ok);
+
+    // Mutable borrow of whole array requires bidirectional predicate equivalence.
+    let mut_loan: |ccv|::LoanParamsSpec = |ccv|::LoanParamsSpec {
+        actual_place: 5u32,
+        arg_place: 5u32,
+        actual_access: |ccv|::ACCESS_MUTABLE_BORROW,
+        arg_access: |ccv|::ACCESS_MUTABLE_BORROW,
+        expected_access: |ccv|::ACCESS_MUTABLE_BORROW,
+        actual_multiplicity: |ccv|::MULT_AFFINE,
+        expected_multiplicity: |ccv|::MULT_UNRESTRICTED
+    };
+    let l_mut_weak: |ccv|::FixedWindowResult = |ccv|::fixed_byte_array_loan(
+        mut_loan,
+        bounded_16,
+        u8_arr_16,
+        true,
+        false,
+        false,
+        false,
+        0u64,
+        0u64,
+        |ccv|::PRED_ASCII_ONLY | |ccv|::PRED_NO_NUL,
+        |ccv|::PRED_ASCII_ONLY
+    );
+    assert_true(!l_mut_weak.ok);
+
+    let l_mut_eq: |ccv|::FixedWindowResult = |ccv|::fixed_byte_array_loan(
+        mut_loan,
+        bounded_16,
+        u8_arr_16,
+        true,
+        false,
+        false,
+        false,
+        0u64,
+        0u64,
+        |ccv|::PRED_ASCII_ONLY,
+        |ccv|::PRED_ASCII_ONLY
+    );
+    assert_true(l_mut_eq.ok && l_mut_eq.length == 16u64);
+}
+
+public machine test_element_array_and_bounded_byte_owner()
+    satisfies CallCompositionViewsTests::run
+    crashes? Trap
+    terminates?
+{
+    let elem_view: |ccv|::TypeShapeSpec = |ccv|::TypeShapeSpec {
+        type_id: 10u32,
+        shape_kind: |ccv|::SHAPE_ELEMENT_VIEW,
+        capacity_or_len: 0u64,
+        has_literal_len: false,
+        element_type_id: 42u32,
+        element_is_u8: false
+    };
+    let elem_arr: |ccv|::TypeShapeSpec = |ccv|::TypeShapeSpec {
+        type_id: 11u32,
+        shape_kind: |ccv|::SHAPE_FIXED_ARRAY,
+        capacity_or_len: 8u64,
+        has_literal_len: true,
+        element_type_id: 42u32,
+        element_is_u8: false
+    };
+    let loan: |ccv|::LoanParamsSpec = |ccv|::LoanParamsSpec {
+        actual_place: 1u32,
+        arg_place: 1u32,
+        actual_access: |ccv|::ACCESS_SHARED_BORROW,
+        arg_access: |ccv|::ACCESS_SHARED_BORROW,
+        expected_access: |ccv|::ACCESS_SHARED_BORROW,
+        actual_multiplicity: |ccv|::MULT_UNRESTRICTED,
+        expected_multiplicity: |ccv|::MULT_UNRESTRICTED
+    };
+    let e_ok: |ccv|::ExtentResult = |ccv|::fixed_element_array_extent(loan, false, true, elem_view, elem_arr);
+    assert_true(e_ok.found && e_ok.extent == 8u64);
+    let e_quals: |ccv|::ExtentResult = |ccv|::fixed_element_array_extent(loan, true, true, elem_view, elem_arr);
+    assert_true(!e_quals.found);
+
+    // Bounded byte owner capacity: shared borrow allows stronger actual predicates; mutable requires exact match.
+    let expected_owner: |ccv|::TypeShapeSpec = |ccv|::TypeShapeSpec {
+        type_id: 20u32,
+        shape_kind: |ccv|::SHAPE_BOUNDED_OWNED,
+        capacity_or_len: 32u64,
+        has_literal_len: false,
+        element_type_id: 0u32,
+        element_is_u8: false
+    };
+    let b_shared: |ccv|::ExtentResult = |ccv|::bounded_byte_owner_capacity(
+        loan,
+        true,
+        false,
+        true,
+        expected_owner,
+        true,
+        32u64,
+        |ccv|::PRED_ASCII_ONLY | |ccv|::PRED_NO_NUL,
+        |ccv|::PRED_ASCII_ONLY
+    );
+    assert_true(b_shared.found && b_shared.extent == 32u64);
+
+    // Non-empty path with actual qualifications is rejected.
+    let b_field_quals: |ccv|::ExtentResult = |ccv|::bounded_byte_owner_capacity(
+        loan,
+        false,
+        true,
+        true,
+        expected_owner,
+        true,
+        32u64,
+        |ccv|::PRED_ASCII_ONLY,
+        |ccv|::PRED_ASCII_ONLY
+    );
+    assert_true(!b_field_quals.found);
+
+    // Mutable borrow rejects mismatched predicate set.
+    let mut_loan: |ccv|::LoanParamsSpec = |ccv|::LoanParamsSpec {
+        actual_place: 1u32,
+        arg_place: 1u32,
+        actual_access: |ccv|::ACCESS_MUTABLE_BORROW,
+        arg_access: |ccv|::ACCESS_MUTABLE_BORROW,
+        expected_access: |ccv|::ACCESS_MUTABLE_BORROW,
+        actual_multiplicity: |ccv|::MULT_UNRESTRICTED,
+        expected_multiplicity: |ccv|::MULT_UNRESTRICTED
+    };
+    let b_mut_mismatch: |ccv|::ExtentResult = |ccv|::bounded_byte_owner_capacity(
+        mut_loan,
+        true,
+        false,
+        true,
+        expected_owner,
+        true,
+        32u64,
+        |ccv|::PRED_ASCII_ONLY | |ccv|::PRED_NO_NUL,
+        |ccv|::PRED_ASCII_ONLY
+    );
+    assert_true(!b_mut_mismatch.found);
+}

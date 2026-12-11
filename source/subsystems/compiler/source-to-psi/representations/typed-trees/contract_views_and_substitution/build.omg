@@ -1,0 +1,8 @@
+use contract_views_and_substitution_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_contract_views_and_substitution" };
+    _ = builder.tests.group::<|tests|::ContractViewsAndSubstitutionTests::run>();
+}

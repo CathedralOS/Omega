@@ -1,0 +1,277 @@
+// 1:1 Omega port of `descriptors/replay/analysis/source_origins.rs`:
+// - `classify_try_symbolic_read_stage` (`try_symbolic_read_at`)
+// - `can_recover_unchanged_selected_input_ref` (`unchanged_selected_input_reference`)
+// - `check_unchanged_incoming_origins` (`unchanged_incoming_source_origins`)
+// - `validate_substitute_input_source` (`substitute_input_source`)
+// - `export_source_origin_kind` (`export_source_origin`, zero-alloc template check)
+
+public const SLOT_VIEWS: u8 = 0u8;
+public const SLOT_REFERENCES: u8 = 1u8;
+public const SLOT_BORROWED_STORAGE: u8 = 2u8;
+public const SLOT_ACCESS_ORIGINS: u8 = 3u8;
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED_BORROW: u8 = 1u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
+
+public const READ_STAGE_OK: u32 = 0u32;
+public const READ_STAGE_PREPARE_FAILED: u32 = 1u32;
+public const READ_STAGE_MACHINE_ABSENT: u32 = 2u32;
+public const READ_STAGE_SNAPSHOTS_ABSENT: u32 = 3u32;
+public const READ_STAGE_UNREACHABLE: u32 = 4u32;
+public const READ_STAGE_NO_VALUE: u32 = 5u32;
+public const READ_STAGE_UNREPRESENTABLE: u32 = 6u32;
+
+public const ORIGIN_INVOCATION: u8 = 0u8;
+public const ORIGIN_OWNER_BACKING: u8 = 1u8;
+public const ORIGIN_PROVIDER: u8 = 2u8;
+public const ORIGIN_ACCESS_FORMATION: u8 = 3u8;
+public const ORIGIN_NATIVE_ADDRESS: u8 = 4u8;
+public const ORIGIN_INCOMING_SLOT: u8 = 5u8;
+public const ORIGIN_INCOMING_CONTENTS: u8 = 6u8;
+public const ORIGIN_ARGUMENT: u8 = 7u8;
+public const ORIGIN_EMPTY: u8 = 8u8;
+public const ORIGIN_LITERAL: u8 = 9u8;
+
+public const EXPORT_NONE: u8 = 0u8;
+public const EXPORT_INVOCATION: u8 = 1u8;
+public const EXPORT_REPLAY_EXPORTED: u8 = 2u8;
+public const EXPORT_ACCESS_FORMATION: u8 = 3u8;
+public const EXPORT_NATIVE_ADDRESS: u8 = 4u8;
+public const EXPORT_INCOMING_SLOT: u8 = 5u8;
+public const EXPORT_INCOMING_CONTENTS: u8 = 6u8;
+public const EXPORT_PARAMETER: u8 = 7u8;
+public const EXPORT_EMPTY: u8 = 8u8;
+public const EXPORT_LITERAL: u8 = 9u8;
+
+public data ReadStageInputs [copy] {
+    prepared_ok: bool;
+    machine_present: bool;
+    snapshots_ready: bool;
+    state_reachable: bool;
+    value_present: bool;
+    symbolic_ok: bool;
+}
+
+public data SelectedInputRefCheck [copy] {
+    slot_kind: u8;
+    current_is_ref: bool;
+    current_access: u8;
+    origin_is_argument: bool;
+    unique_param_found: bool;
+    param_access: u8;
+    param_is_element_view: bool;
+    path_starts_runtime_index: bool;
+    projection_accessible: bool;
+    query_is_symbolic: bool;
+    selected_type_matches: bool;
+    target_matches_query: bool;
+    entry_storage_unchanged: bool;
+}
+
+public data IncomingOriginSpec [copy] {
+    origin_kind: u8;
+    param_is_shared_byte_view: bool;
+    entry_storage_unchanged: bool;
+}
+
+public data ExportOriginSpec [copy] {
+    origin_kind: u8;
+    replay_export_ok: bool;
+    param_found: bool;
+    template_known_complete: bool;
+    slot_path_id: u64;
+    tip_present: bool;
+}
+
+public data SubstituteInputsSpec [copy] {
+    actual_arg_count: u64;
+    actual_content_count: u64;
+    callee_param_count: u64;
+    export_ok: bool;
+    prepared_ok: bool;
+    state_reachable: bool;
+}
+
+public machine classify_try_symbolic_read_stage(
+    s: ReadStageInputs
+) -> u32 {
+    match s.prepared_ok {
+        false -> READ_STAGE_PREPARE_FAILED,
+        true ->
+            match s.machine_present {
+                false -> READ_STAGE_MACHINE_ABSENT,
+                true ->
+                    match s.snapshots_ready {
+                        false -> READ_STAGE_SNAPSHOTS_ABSENT,
+                        true ->
+                            match s.state_reachable {
+                                false -> READ_STAGE_UNREACHABLE,
+                                true ->
+                                    match s.value_present {
+                                        false -> READ_STAGE_NO_VALUE,
+                                        true ->
+                                            match s.symbolic_ok {
+                                                true -> READ_STAGE_OK,
+                                                false -> READ_STAGE_UNREPRESENTABLE
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine is_borrow_access(
+    access: u8
+) -> bool {
+    access == ACCESS_SHARED_BORROW || access == ACCESS_MUTABLE_BORROW
+}
+
+machine all_inline_from_loop(
+    steps: @[bool],
+    idx: u64
+) -> bool
+    requires idx <= steps.length
+    terminates by steps.length - idx
+{
+    match idx < steps.length {
+        false -> true,
+        true ->
+            match steps[idx] {
+                true -> all_inline_from_loop(steps, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+public machine inline_steps_match_selected_element(
+    steps: @[bool]
+) -> bool {
+    match steps.length >= 1u64 {
+        false -> false,
+        true ->
+            match steps[0u64] {
+                true -> false,
+                false -> all_inline_from_loop(steps, 1u64)
+            }
+    }
+}
+
+public machine can_recover_unchanged_selected_input_ref(
+    c: SelectedInputRefCheck,
+    inline_steps: @[bool]
+) -> bool {
+    match c.slot_kind == SLOT_BORROWED_STORAGE {
+        false -> false,
+        true ->
+            c.current_is_ref && is_borrow_access(c.current_access) && c.origin_is_argument && c.unique_param_found && is_borrow_access(c.param_access)
+                && c.param_is_element_view && c.path_starts_runtime_index && c.projection_accessible && c.query_is_symbolic && c.selected_type_matches
+                && inline_steps_match_selected_element(inline_steps) && c.target_matches_query && c.entry_storage_unchanged
+    }
+}
+
+machine check_incoming_origin_one(
+    o: IncomingOriginSpec
+) -> bool {
+    let shape_ok: bool = match o.origin_kind {
+        5u8 -> true,
+        6u8 -> true,
+        7u8 -> o.param_is_shared_byte_view,
+        _ -> false
+    };
+    shape_ok && o.entry_storage_unchanged
+}
+
+machine check_incoming_origins_loop(
+    origins: @[IncomingOriginSpec],
+    idx: u64
+) -> bool
+    requires idx <= origins.length
+    terminates by origins.length - idx
+{
+    match idx < origins.length {
+        false -> true,
+        true ->
+            match check_incoming_origin_one(origins[idx]) {
+                true -> check_incoming_origins_loop(origins, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+public machine check_unchanged_incoming_origins(
+    slot_kind: u8,
+    origins: @[IncomingOriginSpec]
+) -> bool {
+    match slot_kind == SLOT_BORROWED_STORAGE && origins.length > 0u64 {
+        false -> false,
+        true -> check_incoming_origins_loop(origins, 0u64)
+    }
+}
+
+machine template_contains_path_loop(
+    template_paths: @[u64],
+    wanted: u64,
+    idx: u64
+) -> bool
+    requires idx <= template_paths.length
+    terminates by template_paths.length - idx
+{
+    match idx < template_paths.length {
+        false -> false,
+        true ->
+            match template_paths[idx] == wanted {
+                true -> true,
+                false -> template_contains_path_loop(template_paths, wanted, idx + 1u64)
+            }
+    }
+}
+
+public machine export_source_origin_kind(
+    spec: ExportOriginSpec,
+    template_paths: @[u64]
+) -> u8 {
+    match spec.origin_kind {
+        0u8 -> EXPORT_INVOCATION,
+        1u8 ->
+            match spec.replay_export_ok {
+                true -> EXPORT_REPLAY_EXPORTED,
+                false -> EXPORT_NONE
+            },
+        2u8 ->
+            match spec.replay_export_ok {
+                true -> EXPORT_REPLAY_EXPORTED,
+                false -> EXPORT_NONE
+            },
+        3u8 -> EXPORT_ACCESS_FORMATION,
+        4u8 -> EXPORT_NATIVE_ADDRESS,
+        5u8 ->
+            match spec.param_found && spec.template_known_complete && template_contains_path_loop(template_paths, spec.slot_path_id, 0u64) {
+                true -> EXPORT_INCOMING_SLOT,
+                false -> EXPORT_NONE
+            },
+        6u8 ->
+            match spec.param_found && spec.tip_present {
+                true -> EXPORT_INCOMING_CONTENTS,
+                false -> EXPORT_NONE
+            },
+        7u8 ->
+            match spec.param_found {
+                true -> EXPORT_PARAMETER,
+                false -> EXPORT_NONE
+            },
+        8u8 -> EXPORT_EMPTY,
+        9u8 -> EXPORT_LITERAL,
+        _ -> EXPORT_NONE
+    }
+}
+
+public machine validate_substitute_input_source(
+    s: SubstituteInputsSpec
+) -> bool {
+    match s.actual_arg_count == s.actual_content_count && s.actual_arg_count == s.callee_param_count {
+        false -> false,
+        true -> s.export_ok && s.prepared_ok && s.state_reachable
+    }
+}

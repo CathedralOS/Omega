@@ -168,6 +168,16 @@ pub fn packed_integer_array_type<'types>(
             | PackI32x8PairInLanesToI16x16Saturating
             | BroadcastPairI16x4ToI16x16,
             PackedArrayRole::Result,
+        )
+        | (
+            MinI16x16
+            | MaxI16x16
+            | BitOrI16x16
+            | CmpGtI16x16
+            | BitAndI16x16
+            | BitAndNotI16x16
+            | AbsDiffI16x16,
+            _,
         ) => (IntegerSign::Signed, 16, 16),
         (BroadcastPairI16x4ToI16x16, PackedArrayRole::Input | PackedArrayRole::RightInput) => {
             (IntegerSign::Signed, 16, 4)
@@ -180,7 +190,12 @@ pub fn packed_integer_array_type<'types>(
             | WrappingSubI32x8
             | WrappingMulI32x8
             | UnpackLowDwordsInLanesI32x8
-            | UnpackHighDwordsInLanesI32x8,
+            | UnpackHighDwordsInLanesI32x8
+            | MinI32x8
+            | MaxI32x8
+            | BitAndI32x8
+            | BitOrI32x8
+            | PermuteVarI32x8,
             _,
         )
         | (MulAddWordsI16x16ToI32x8, PackedArrayRole::Result)
@@ -249,6 +264,13 @@ pub fn packed_integer_ternary_array_type<'types>(
         (UsdotAddU8I8x16ToI32x4, PackedArrayRole::ThirdInput | PackedArrayRole::Result) => {
             (IntegerSign::Signed, 32, 4)
         }
+        (SdotAddI8x32ToI32x8, PackedArrayRole::Input | PackedArrayRole::RightInput)
+        | (UsdotAddU8I8x32ToI32x8, PackedArrayRole::RightInput) => (IntegerSign::Signed, 8, 32),
+        (UsdotAddU8I8x32ToI32x8, PackedArrayRole::Input) => (IntegerSign::Unsigned, 8, 32),
+        (
+            SdotAddI8x32ToI32x8 | UsdotAddU8I8x32ToI32x8,
+            PackedArrayRole::ThirdInput | PackedArrayRole::Result,
+        ) => (IntegerSign::Signed, 32, 8),
     };
     packed_array_lane_type(types, root, sign, bits, lanes)
 }
@@ -383,28 +405,31 @@ pub fn packed_integer_unary_array_type<'types>(
             PackedArrayRole::Input | PackedArrayRole::Result,
         ) => (IntegerSign::Signed, 32, 4),
         (
-            ShiftRightArithmeticI16x16 { count: 0..=15 },
+            ShiftRightArithmeticI16x16 { count: 0..=15 } | ShiftLeftI16x16 { count: 0..=15 },
             PackedArrayRole::Input | PackedArrayRole::Result,
         )
         | (
             WidenU8x16ToI16x16 | WidenLowInLanesU8x32ToI16x16 | WidenHighInLanesU8x32ToI16x16,
             PackedArrayRole::Result,
-        ) => (IntegerSign::Signed, 16, 16),
+        )
+        | (BitcastI16x16ToU8x32, PackedArrayRole::Input) => (IntegerSign::Signed, 16, 16),
         (
             WidenLowInLanesU8x32ToI16x16
             | WidenHighInLanesU8x32ToI16x16
             | LowHalfU8x32
             | HighHalfU8x32,
             PackedArrayRole::Input,
-        ) => (IntegerSign::Unsigned, 8, 32),
+        )
+        | (BitcastI32x8ToU8x32 | BitcastI16x16ToU8x32, PackedArrayRole::Result) => {
+            (IntegerSign::Unsigned, 8, 32)
+        }
         (LowHalfU8x32 | HighHalfU8x32, PackedArrayRole::Result) => (IntegerSign::Unsigned, 8, 16),
         (
-            ShiftRightArithmeticI32x8 { count: 0..=31 },
+            ShiftRightArithmeticI32x8 { count: 0..=31 } | ShiftRightLogicalI32x8 { count: 0..=31 },
             PackedArrayRole::Input | PackedArrayRole::Result,
         )
-        | (WidenI16x8ToI32x8 | WidenU8x8ToI32x8, PackedArrayRole::Result) => {
-            (IntegerSign::Signed, 32, 8)
-        }
+        | (WidenI16x8ToI32x8 | WidenU8x8ToI32x8, PackedArrayRole::Result)
+        | (BitcastI32x8ToU8x32, PackedArrayRole::Input) => (IntegerSign::Signed, 32, 8),
         (WidenU8x16ToI16x16, PackedArrayRole::Input) => (IntegerSign::Unsigned, 8, 16),
         (WidenI16x8ToI32x8, PackedArrayRole::Input) => (IntegerSign::Signed, 16, 8),
         (WidenU8x8ToI32x8, PackedArrayRole::Input) => (IntegerSign::Unsigned, 8, 8),
@@ -425,7 +450,9 @@ pub fn packed_integer_unary_array_type<'types>(
             | RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating { .. }
             | RoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturating { .. }
             | ShiftRightArithmeticI16x16 { .. }
-            | ShiftRightArithmeticI32x8 { .. },
+            | ShiftLeftI16x16 { .. }
+            | ShiftRightArithmeticI32x8 { .. }
+            | ShiftRightLogicalI32x8 { .. },
             _,
         )
         | (_, PackedArrayRole::RightInput | PackedArrayRole::ThirdInput) => return None,
@@ -602,10 +629,32 @@ pub fn packed_float_unary_operand_type<'types>(
         | (ConvertF32x4ToF16x4, PackedFloatRole::FirstInput) => {
             plain_f32_array_type(types, root, 4).map(ScalarType::IeeeFloat)
         }
+        (ConvertF16x8ToF32x8, PackedFloatRole::FirstInput)
+        | (ConvertF32x8ToF16x8, PackedFloatRole::Result) => packed_array_lane_type(
+            types,
+            root,
+            semantic_vocabulary::IntegerSign::Unsigned,
+            16,
+            8,
+        )
+        .map(ScalarType::Integer),
+        (ConvertF16x8ToF32x8, PackedFloatRole::Result)
+        | (ConvertF32x8ToF16x8, PackedFloatRole::FirstInput) => {
+            plain_f32_array_type(types, root, 8).map(ScalarType::IeeeFloat)
+        }
         (ConvertI32x4ToF32x4, PackedFloatRole::FirstInput)
         | (ConvertF32x4ToI32x4Saturating, PackedFloatRole::Result) => {
             packed_array_lane_type(types, root, semantic_vocabulary::IntegerSign::Signed, 32, 4)
                 .map(ScalarType::Integer)
+        }
+        (ConvertI32x8ToF32x8, PackedFloatRole::FirstInput)
+        | (ConvertF32x8ToI32x8Saturating, PackedFloatRole::Result) => {
+            packed_array_lane_type(types, root, semantic_vocabulary::IntegerSign::Signed, 32, 8)
+                .map(ScalarType::Integer)
+        }
+        (ConvertI32x8ToF32x8, PackedFloatRole::Result)
+        | (ConvertF32x8ToI32x8Saturating, PackedFloatRole::FirstInput) => {
+            plain_f32_array_type(types, root, 8).map(ScalarType::IeeeFloat)
         }
         (ConvertI32x4ToF32x4, PackedFloatRole::Result)
         | (ConvertF32x4ToI32x4Saturating, PackedFloatRole::FirstInput) => {
@@ -632,7 +681,7 @@ pub fn packed_float_binary_operand_type<'types>(
             PackedFloatRole::FirstInput | PackedFloatRole::SecondInput | PackedFloatRole::Result,
         ) => plain_f64_array_type(types, root, 2).map(ScalarType::IeeeFloat),
         (
-            AddF32x8 | SubF32x8 | MulF32x8,
+            AddF32x8 | SubF32x8 | MulF32x8 | MinF32x8 | MaxF32x8,
             PackedFloatRole::FirstInput | PackedFloatRole::SecondInput | PackedFloatRole::Result,
         ) => plain_f32_array_type(types, root, 8).map(ScalarType::IeeeFloat),
         (

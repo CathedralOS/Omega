@@ -1,0 +1,455 @@
+// 1:1 Omega port of `proofs/theorems/data_subjects.rs`:
+// - `flatten` (direct 1-based scalar & sum subject numbering with precomputed base offsets)
+// - `Renamed::{value, field, case_predicate, whole_input}` & `Invariant::field`
+// - `record_subject` (iterative plain-record leaf & invariant traversal)
+// - `sum_shape` (inductive sum subject validation)
+
+public const SUBJ_SCALAR: u8 = 0u8;
+public const SUBJ_RECORD: u8 = 1u8;
+public const SUBJ_SUM: u8 = 2u8;
+
+public const VERSION_CURRENT: u8 = 0u8;
+public const VERSION_OTHER: u8 = 1u8;
+
+public const INVARIANT_SELF_PLACE: u64 = 1u64;
+
+public const FIELD_RES_ERR: u8 = 0u8;
+public const FIELD_RES_SCALAR_VALUE: u8 = 1u8;
+public const FIELD_RES_SUM_READ: u8 = 2u8;
+
+public const SUM_FIELD_SCALAR: u8 = 0u8;
+public const SUM_FIELD_SELF_RECURSIVE: u8 = 1u8;
+public const SUM_FIELD_OTHER: u8 = 2u8;
+
+public const REC_FIELD_SCALAR: u8 = 0u8;
+public const REC_FIELD_STRUCTURAL: u8 = 1u8;
+public const REC_FIELD_OTHER: u8 = 2u8;
+
+public data SourceSubjectSpec [copy] {
+    kind: u8;
+    id_or_place: u64;
+    scalar_type: u32;
+    leaf_start: u64;
+    leaf_len: u64;
+    structural_type: u32;
+}
+
+public data RecordLeafSpec [copy] {
+    path_start: u64;
+    path_len: u64;
+    scalar_type: u32;
+}
+
+public data FlattenedHeader [copy] {
+    scalar_param_count: u64;
+    sum_subject_count: u64;
+}
+
+machine sat_add_u64(
+    a: u64,
+    b: u64
+) -> u64
+    ensures result >= a
+{
+    match a <= 18446744073709551615u64 - b {
+        true -> a + b,
+        false -> 18446744073709551615u64
+    }
+}
+
+machine flatten_sources_loop(
+    sources: @[SourceSubjectSpec],
+    idx: u64,
+    next_scalar: u64,
+    next_sum: u64,
+    scalar_bases: @mutable [u64],
+    sum_ids: @mutable [u64]
+) -> FlattenedHeader
+    requires sources.length <= scalar_bases.length
+    requires sources.length <= sum_ids.length
+    requires idx <= sources.length
+    requires next_scalar >= 1u64
+    requires next_sum >= 1u64
+    terminates by sources.length - idx
+{
+    match idx < sources.length {
+        false -> FlattenedHeader {
+                scalar_param_count: next_scalar - 1u64,
+                sum_subject_count: next_sum - 1u64
+            },
+        true -> {
+            let s: SourceSubjectSpec = sources[idx];
+            scalar_bases[idx] = next_scalar;
+            match s.kind {
+                0u8 -> {
+                    sum_ids[idx] = 0u64;
+                    flatten_sources_loop(sources, idx + 1u64, sat_add_u64(next_scalar, 1u64), next_sum, scalar_bases, sum_ids)
+                },
+                1u8 -> {
+                    sum_ids[idx] = 0u64;
+                    flatten_sources_loop(sources, idx + 1u64, sat_add_u64(next_scalar, s.leaf_len), next_sum, scalar_bases, sum_ids)
+                },
+                2u8 -> {
+                    sum_ids[idx] = next_sum;
+                    flatten_sources_loop(sources, idx + 1u64, next_scalar, sat_add_u64(next_sum, 1u64), scalar_bases, sum_ids)
+                },
+                _ -> {
+                    sum_ids[idx] = 0u64;
+                    flatten_sources_loop(sources, idx + 1u64, next_scalar, next_sum, scalar_bases, sum_ids)
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `flatten` subject numbering & base-offset precomputation.
+public machine flatten_source_subjects(
+    sources: @[SourceSubjectSpec],
+    scalar_bases: @mutable [u64],
+    sum_ids: @mutable [u64]
+) -> FlattenedHeader
+    requires sources.length <= scalar_bases.length
+    requires sources.length <= sum_ids.length
+{
+    flatten_sources_loop(sources, 0u64, 1u64, 1u64, scalar_bases, sum_ids)
+}
+
+machine slices_equal_loop(
+    a: @[u32],
+    a_start: u64,
+    b: @[u32],
+    b_start: u64,
+    len: u64,
+    idx: u64
+) -> bool
+    requires a_start <= a.length
+    requires len <= a.length - a_start
+    requires b_start <= b.length
+    requires len <= b.length - b_start
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx < len {
+        false -> true,
+        true -> {
+            match a[a_start + idx] == b[b_start + idx] {
+                false -> false,
+                true -> slices_equal_loop(a, a_start, b, b_start, len, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine find_sum_subject_loop(
+    sources: @[SourceSubjectSpec],
+    sum_ids: @[u64],
+    root_place: u64,
+    idx: u64
+) -> u64
+    requires sources.length <= sum_ids.length
+    requires idx <= sources.length
+    terminates by sources.length - idx
+{
+    match idx < sources.length {
+        false -> 0u64,
+        true -> {
+            let s: SourceSubjectSpec = sources[idx];
+            match s.kind == SUBJ_SUM && s.id_or_place == root_place {
+                true -> sum_ids[idx],
+                false -> find_sum_subject_loop(sources, sum_ids, root_place, idx + 1u64)
+            }
+        }
+    }
+}
+
+// 1:1 port of `Renamed::sum` / `Renamed::whole_input` / `Renamed::case_predicate`.
+// Returns 0 when `root_place` is not a sum subject.
+public machine resolve_sum_subject(
+    sources: @[SourceSubjectSpec],
+    sum_ids: @[u64],
+    root_place: u64
+) -> u64
+    requires sources.length <= sum_ids.length
+{
+    find_sum_subject_loop(sources, sum_ids, root_place, 0u64)
+}
+
+machine find_scalar_subject_loop(
+    sources: @[SourceSubjectSpec],
+    scalar_bases: @[u64],
+    value_id: u64,
+    scalar_type: u32,
+    idx: u64
+) -> u64
+    requires sources.length <= scalar_bases.length
+    requires idx <= sources.length
+    terminates by sources.length - idx
+{
+    match idx < sources.length {
+        false -> 0u64,
+        true -> {
+            let s: SourceSubjectSpec = sources[idx];
+            match s.kind == SUBJ_SCALAR && s.id_or_place == value_id && s.scalar_type == scalar_type {
+                true -> scalar_bases[idx],
+                false -> find_scalar_subject_loop(sources, scalar_bases, value_id, scalar_type, idx + 1u64)
+            }
+        }
+    }
+}
+
+// 1:1 port of `Renamed::value`.
+public machine resolve_scalar_subject(
+    sources: @[SourceSubjectSpec],
+    scalar_bases: @[u64],
+    value_id: u64,
+    scalar_type: u32
+) -> u64
+    requires sources.length <= scalar_bases.length
+{
+    find_scalar_subject_loop(sources, scalar_bases, value_id, scalar_type, 0u64)
+}
+
+machine find_leaf_exact_loop(
+    leaves: @[RecordLeafSpec],
+    leaf_paths: @[u32],
+    leaf_start: u64,
+    leaf_len: u64,
+    query_path: @[u32],
+    scalar_type: u32,
+    offset: u64
+) -> u64
+    requires leaf_start <= leaves.length
+    requires leaf_len <= leaves.length - leaf_start
+    requires offset <= leaf_len
+    ensures result <= leaf_len
+    terminates by leaf_len - offset
+{
+    match offset < leaf_len {
+        false -> leaf_len,
+        true -> {
+            let lf: RecordLeafSpec = leaves[leaf_start + offset];
+            let eq: bool = lf.path_len == query_path.length && lf.scalar_type == scalar_type && lf.path_start <= leaf_paths.length && lf.path_len <= leaf_paths.length - lf.path_start
+                && slices_equal_loop(leaf_paths, lf.path_start, query_path, 0u64, lf.path_len, 0u64);
+            match eq {
+                true -> offset,
+                false -> find_leaf_exact_loop(leaves, leaf_paths, leaf_start, leaf_len, query_path, scalar_type, offset + 1u64)
+            }
+        }
+    }
+}
+
+machine find_record_field_loop(
+    sources: @[SourceSubjectSpec],
+    scalar_bases: @[u64],
+    leaves: @[RecordLeafSpec],
+    leaf_paths: @[u32],
+    root_place: u64,
+    query_path: @[u32],
+    scalar_type: u32,
+    idx: u64
+) -> u64
+    requires sources.length <= scalar_bases.length
+    requires idx <= sources.length
+    terminates by sources.length - idx
+{
+    match idx < sources.length {
+        false -> 0u64,
+        true -> {
+            let s: SourceSubjectSpec = sources[idx];
+            match s.kind == SUBJ_RECORD && s.id_or_place == root_place && s.leaf_start <= leaves.length && s.leaf_len <= leaves.length - s.leaf_start {
+                false -> find_record_field_loop(sources, scalar_bases, leaves, leaf_paths, root_place, query_path, scalar_type, idx + 1u64),
+                true -> {
+                    let off: u64 = find_leaf_exact_loop(leaves, leaf_paths, s.leaf_start, s.leaf_len, query_path, scalar_type, 0u64);
+                    match off < s.leaf_len {
+                        true -> sat_add_u64(scalar_bases[idx], off),
+                        false -> find_record_field_loop(sources, scalar_bases, leaves, leaf_paths, root_place, query_path, scalar_type, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data FieldBindingResult [copy] {
+    kind: u8;
+    id_or_place: u64;
+}
+
+// 1:1 port of `Renamed::field`.
+public machine resolve_clause_field(
+    sources: @[SourceSubjectSpec],
+    scalar_bases: @[u64],
+    sum_ids: @[u64],
+    leaves: @[RecordLeafSpec],
+    leaf_paths: @[u32],
+    version: u8,
+    root_place: u64,
+    query_path: @[u32],
+    scalar_type: u32
+) -> FieldBindingResult
+    requires sources.length <= scalar_bases.length
+    requires sources.length <= sum_ids.length
+{
+    match version == VERSION_CURRENT {
+        false -> FieldBindingResult { kind: FIELD_RES_ERR, id_or_place: 0u64 },
+        true -> {
+            let sum_id: u64 = resolve_sum_subject(sources, sum_ids, root_place);
+            match sum_id > 0u64 {
+                true -> FieldBindingResult { kind: FIELD_RES_SUM_READ, id_or_place: sum_id },
+                false -> {
+                    let val_id: u64 = find_record_field_loop(sources, scalar_bases, leaves, leaf_paths, root_place, query_path, scalar_type, 0u64);
+                    match val_id > 0u64 {
+                        true -> FieldBindingResult { kind: FIELD_RES_SCALAR_VALUE, id_or_place: val_id },
+                        false -> FieldBindingResult { kind: FIELD_RES_ERR, id_or_place: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine match_prefixed_path(
+    leaf_paths: @[u32],
+    path_start: u64,
+    path_len: u64,
+    prefix: @[u32],
+    tail: @[u32]
+) -> bool {
+    match path_start <= leaf_paths.length && prefix.length <= leaf_paths.length - path_start {
+        false -> false,
+        true -> {
+            let mid: u64 = path_start + prefix.length;
+            match tail.length <= leaf_paths.length - mid && path_len >= prefix.length && path_len - prefix.length == tail.length {
+                false -> false,
+                true ->
+                    slices_equal_loop(leaf_paths, path_start, prefix, 0u64, prefix.length, 0u64) && slices_equal_loop(
+                        leaf_paths,
+                        mid,
+                        tail,
+                        0u64,
+                        tail.length,
+                        0u64
+                    )
+            }
+        }
+    }
+}
+
+machine find_leaf_prefixed_loop(
+    leaves: @[RecordLeafSpec],
+    leaf_paths: @[u32],
+    leaf_start: u64,
+    leaf_len: u64,
+    prefix: @[u32],
+    tail: @[u32],
+    scalar_type: u32,
+    offset: u64
+) -> u64
+    requires leaf_start <= leaves.length
+    requires leaf_len <= leaves.length - leaf_start
+    requires offset <= leaf_len
+    ensures result <= leaf_len
+    terminates by leaf_len - offset
+{
+    match offset < leaf_len {
+        false -> leaf_len,
+        true -> {
+            let lf: RecordLeafSpec = leaves[leaf_start + offset];
+            let eq: bool = lf.scalar_type == scalar_type && match_prefixed_path(leaf_paths, lf.path_start, lf.path_len, prefix, tail);
+            match eq {
+                true -> offset,
+                false -> find_leaf_prefixed_loop(leaves, leaf_paths, leaf_start, leaf_len, prefix, tail, scalar_type, offset + 1u64)
+            }
+        }
+    }
+}
+
+machine find_invariant_field_loop(
+    sources: @[SourceSubjectSpec],
+    scalar_bases: @[u64],
+    leaves: @[RecordLeafSpec],
+    leaf_paths: @[u32],
+    owner_place: u64,
+    prefix: @[u32],
+    tail: @[u32],
+    scalar_type: u32,
+    idx: u64
+) -> u64
+    requires sources.length <= scalar_bases.length
+    requires idx <= sources.length
+    terminates by sources.length - idx
+{
+    match idx < sources.length {
+        false -> 0u64,
+        true -> {
+            let s: SourceSubjectSpec = sources[idx];
+            match s.kind == SUBJ_RECORD && s.id_or_place == owner_place && s.leaf_start <= leaves.length && s.leaf_len <= leaves.length - s.leaf_start {
+                false -> find_invariant_field_loop(sources, scalar_bases, leaves, leaf_paths, owner_place, prefix, tail, scalar_type, idx + 1u64),
+                true -> {
+                    let off: u64 = find_leaf_prefixed_loop(leaves, leaf_paths, s.leaf_start, s.leaf_len, prefix, tail, scalar_type, 0u64);
+                    match off < s.leaf_len {
+                        true -> sat_add_u64(scalar_bases[idx], off),
+                        false -> find_invariant_field_loop(sources, scalar_bases, leaves, leaf_paths, owner_place, prefix, tail, scalar_type, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `Invariant::field`.
+public machine resolve_invariant_field(
+    sources: @[SourceSubjectSpec],
+    scalar_bases: @[u64],
+    leaves: @[RecordLeafSpec],
+    leaf_paths: @[u32],
+    owner_place: u64,
+    prefix: @[u32],
+    version: u8,
+    root_place: u64,
+    tail: @[u32],
+    scalar_type: u32
+) -> u64
+    requires sources.length <= scalar_bases.length
+{
+    match version == VERSION_CURRENT && root_place == INVARIANT_SELF_PLACE {
+        false -> 0u64,
+        true -> find_invariant_field_loop(sources, scalar_bases, leaves, leaf_paths, owner_place, prefix, tail, scalar_type, 0u64)
+    }
+}
+
+public data SumFieldSpec [copy] {
+    erased: bool;
+    kind: u8;
+}
+
+machine check_sum_fields_loop(
+    fields: @[SumFieldSpec],
+    idx: u64
+) -> bool
+    requires idx <= fields.length
+    terminates by fields.length - idx
+{
+    match idx < fields.length {
+        false -> true,
+        true -> {
+            let f: SumFieldSpec = fields[idx];
+            match !f.erased && (f.kind == SUM_FIELD_SCALAR || f.kind == SUM_FIELD_SELF_RECURSIVE) {
+                false -> false,
+                true -> check_sum_fields_loop(fields, idx + 1u64)
+            }
+        }
+    }
+}
+
+// 1:1 port of `sum_shape`.
+public machine validate_sum_shape(
+    is_sum: bool,
+    has_quotient_or_restriction_or_requires: bool,
+    fields: @[SumFieldSpec]
+) -> bool {
+    match is_sum && !has_quotient_or_restriction_or_requires {
+        false -> false,
+        true -> check_sum_fields_loop(fields, 0u64)
+    }
+}

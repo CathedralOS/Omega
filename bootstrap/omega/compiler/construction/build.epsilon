@@ -9,7 +9,7 @@ data GroundBuildValue {
     case Source(selection: GroundSource);
     case Description(selection: GroundSource);
     case Registration;
-    case Service(coordinate: i32);
+    case Service(reference: GroundServiceReference);
     case ServiceArray(first: i32, count: i32);
     case SharedServices(first: i32, count: i32);
 }
@@ -21,6 +21,10 @@ data GroundTestGroupRequest {
     site: OmegaRelativeSpan;
     requirement: OmegaRelativeSpan;
     adapter: OmegaRelativeSpan;
+    // Semantic rows in this Build's checked Product parse. Capture-only
+    // observers leave them at -1; they are never package-global identities.
+    requirement_signature: i32;
+    adapter_machine: i32;
 }
 
 // One fully evaluated ground Build. Its Product operands keep their authored
@@ -36,9 +40,16 @@ data ConstructionBuildResult {
     successor_expression: i32;
     checking_scope: i32;
     product_parse_failed: i32;
+    // Indexed by the current Build's checked Product implementation rows.
+    // A valid ProcessExit signature can have a body the Alpha backend cannot supply.
+    deferred_exit_body: [OmegaRelativeSpan; 4096];
+    terminal_failure_code: i32;
     registrations: [GroundSource; 256];
     ceilings: [GroundServiceRange; 256];
-    services: [i32; 16384];
+    services: [GroundServiceReference; 16384];
+    // Only registrations of the preceding preparing Build supply Build-purpose files.
+    has_preparing_scope: i32;
+    stage_inputs: [i32; 64];
     service_count: i32;
     // Indexed by parsed local declaration. Resolution searches only earlier
     // statements in this particular Build machine.
@@ -48,6 +59,13 @@ data ConstructionBuildResult {
     test_group_count: i32;
     first_test_formation: i32;
     pending_test_group: i32;
+    invalid_test_group: i32;
+    join_test_operands: i32;
+    product_subject_package: i32;
+    // A dependency trait selected only by a Build can be absent from the
+    // Product's declaration demand. Keep its unserved conformance obligation
+    // across package replay until ordinary traits have a Product checker.
+    external_test_trait: OmegaRelativeSpan;
     // Indexed by the toolchain Optimization selection tag, independent of
     // source order. Only a reached call writes the current activation's slots.
     optimization_selected: [i32; 64];
@@ -472,6 +490,17 @@ machine OmegaScalarCompiler::run_build_operation(@mutable self, source: @[u8], m
     }
     machine alpha_console() { self.build.console_installed = 1; return 1; }
     machine selected_exit(target: i32, implementation: i32) {
+        transition (target == 0) && (self.build.deferred_exit_body[implementation].end > 0) {
+            true -> unserved(self.build.deferred_exit_body[implementation].start)
+            _ -> available_exit(target, implementation)
+        }
+    }
+    machine unserved(coordinate: i32) {
+        self.build.terminal_failure_code = 2;
+        self.record_incomplete(4, coordinate);
+        return 0;
+    }
+    machine available_exit(target: i32, implementation: i32) {
         self.build.selected_targets[target] = 1;
         transition target { 0 -> alpha(implementation) _ -> return 1 }
     }
@@ -560,7 +589,9 @@ machine OmegaScalarCompiler::prepare_current_build(@mutable self, source: @[u8],
 machine OmegaScalarCompiler::check_ground_application(@mutable self, source: @[u8], config: i32,
     entry_unit: i32, requested: OmegaRelativeSpan, application: i32) -> i32 {
     self.build.checking_scope = 1;
+    self.build.join_test_operands = 1;
     let result: i32 = self.check_ground_application_demanded(source, config, entry_unit, requested, application);
+    self.build.join_test_operands = 0;
     self.build.checking_scope = 0;
     self.parser.sources.demand_active = 0;
     return result;
@@ -573,7 +604,10 @@ machine OmegaScalarCompiler::check_ground_application_demanded(@mutable self, so
     self.build.preparing_stage = 0;
     self.build.successor_expression = -1;
     self.build.product_parse_failed = 0;
+    self.build.terminal_failure_code = 0;
     self.build.test_group_count = 0;
+    self.build.pending_test_group = -1;
+    self.build.invalid_test_group = -1;
     self.build.first_test_formation = -1;
     self.reset_build_optimizations();
     self.build.registration_count = 0;
@@ -593,6 +627,7 @@ machine OmegaScalarCompiler::check_ground_application_demanded(@mutable self, so
         _ -> return 0
     }
     machine products() {
+        self.build.product_subject_package = self.parser.sources.units[entry_unit].package;
         self.discover_build_demand(source, config);
         self.parser.sources.unit_count = config;
         self.parser.parse_build_designators(source);
@@ -692,15 +727,8 @@ machine OmegaScalarCompiler::check_ground_application_demanded(@mutable self, so
         }
     }
     machine role() {
-        // Product typing must rejoin every formed declaration operand, including
-        // those in an uncalled helper. A reached event additionally owns settings.
-        transition self.build.first_test_formation >= 0 { true -> pending_tests() _ -> joined() }
-    }
-    machine pending_tests() {
-        self.build.pending_test_group = self.build.first_test_formation;
-        return 0;
-    }
-    machine joined() {
+        // Every formation was joined in its original helper while validating
+        // the Build. Only activated events occupy the typed registration rows.
         transition application { 1 -> application_root() _ -> return self.build.entry.end == 0 }
     }
     machine application_root() {
@@ -1092,6 +1120,150 @@ machine OmegaScalarCompiler::deferred_helper_unit_non_alpha(@mutable self, sourc
 }
 
 
+// A plain concrete requirement names its owning ordinary trait and a member.
+// An adapter names a free checked-body Product machine. -1 means absent,
+// -2 ambiguous, and -3 needs an additional lookup or application profile.
+machine OmegaScalarCompiler::test_group_declaration(@mutable self, source: @[u8], operand: i32, requirement: i32) -> i32 {
+    let row: OmegaStaticMachineArgumentSyntax = self.parser.static_machine_arguments[operand];
+    let owner: i32 = self.parser.sources.unit_at(row.start);
+    transition row.kind {
+        OmegaStaticMachineArgumentKind::Path{first, count} -> path(owner, first, count)
+        _ -> return -3
+    }
+    machine path(owner: i32, first: i32, count: i32) {
+        transition (owner >= 0) && (count == 1 + requirement) {
+            true -> scope(owner, self.parser.members[first], self.parser.members[first + requirement])
+            _ -> return -3
+        }
+    }
+    machine scope(owner: i32, name: OmegaRelativeSpan, member: OmegaRelativeSpan) {
+        transition source[name.start] == '|' {
+            true -> file(owner, name, member)
+            _ -> package(owner, name, member, 0)
+        }
+    }
+    machine file(owner: i32, name: OmegaRelativeSpan, member: OmegaRelativeSpan) {
+        transition (self.parser.file_selected_name(source[0..name.end], name.start) == 1) && (self.parser.scan.token_end == name.end) {
+            true -> imported(owner, self.parser.selector_member, member, self.file_import_named(source, owner, self.parser.selector_alias))
+            _ -> return -1
+        }
+    }
+    machine imported(owner: i32, name: OmegaRelativeSpan, member: OmegaRelativeSpan, use_id: i32) {
+        transition use_id >= 0 {
+            true -> target(owner, name, member, self.imported_file(source, self.parser.uses[use_id], owner))
+            _ -> return -1
+        }
+    }
+    machine target(owner: i32, name: OmegaRelativeSpan, member: OmegaRelativeSpan, unit: i32) {
+        transition (unit >= 0) && (unit < owner) {
+            true -> lookup(owner, unit, name, member)
+            _ -> return -1
+        }
+    }
+    // Bare names may select a sibling Product source in the same package.
+    // An omitted candidate file cannot establish that a bare name is unique.
+    machine package(owner: i32, name: OmegaRelativeSpan, member: OmegaRelativeSpan, unit: i32) {
+        transition unit < owner {
+            true -> represented(owner, name, member, unit, self.parser.sources.units[unit].package)
+            _ -> lookup(owner, -1, name, member)
+        }
+    }
+    machine represented(owner: i32, name: OmegaRelativeSpan, member: OmegaRelativeSpan, unit: i32, package_id: i32) {
+        transition ((package_id == self.parser.sources.units[owner].package) || (self.parser.sources.packages[package_id].role == 1)) &&
+            (self.parser.sources.unit_included(unit) == 0) {
+            true -> return -3
+            _ -> package(owner, name, member, unit + 1)
+        }
+    }
+    machine lookup(owner: i32, unit: i32, name: OmegaRelativeSpan, member: OmegaRelativeSpan) {
+        transition requirement {
+            1 -> return self.test_trait_requirement(source, owner, unit, name, member)
+            _ -> return self.test_adapter_machine(source, owner, unit, name)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::test_declaration_visible(@mutable self, owner: i32, selected: i32, coordinate: i32, public_item: i32) -> i32 {
+    let file: i32 = self.parser.sources.unit_at(coordinate);
+    transition (file >= 0) && (file < owner) && ((selected < 0) || (file == selected)) {
+        true -> allowed(self.parser.sources.units[file].package)
+        _ -> return 0
+    }
+    machine allowed(package: i32) {
+        return (package == self.parser.sources.units[owner].package) ||
+            ((public_item == 1) && ((selected >= 0) || (self.parser.sources.packages[package].role == 1)));
+    }
+}
+
+machine OmegaScalarCompiler::test_trait_requirement(@mutable self, source: @[u8], owner: i32, unit: i32,
+    name: OmegaRelativeSpan, member: OmegaRelativeSpan) -> i32 {
+    transition true { true -> traits(0, -1) }
+    machine traits(index: i32, result: i32) {
+        transition index < self.parser.ordinary_trait_count {
+            true -> candidate(index, result, self.parser.ordinary_traits[index])
+            _ -> return result
+        }
+    }
+    machine candidate(index: i32, result: i32, item: OmegaTraitSyntax) {
+        transition (self.parser.sources.equal_name(source, name, item.name) == 1) &&
+            (self.test_declaration_visible(owner, unit, item.name.start, item.is_public) == 1) {
+            true -> members(index, result, item.first_requirement, item.first_requirement + item.requirement_count, item.static_parameter_count)
+            _ -> traits(index + 1, result)
+        }
+    }
+    machine members(index: i32, result: i32, row: i32, end: i32, generics: i32) {
+        transition row < end {
+            true -> signature(index, result, row, end, generics, self.parser.callable_signatures[row])
+            _ -> traits(index + 1, result)
+        }
+    }
+    machine signature(index: i32, result: i32, row: i32, end: i32, generics: i32, item: OmegaCallableSignatureSyntax) {
+        transition self.parser.sources.equal_name(source, member, item.name) {
+            1 -> found(index, result, row, end, generics, item.static_parameter_count)
+            _ -> members(index, result, row + 1, end, generics)
+        }
+    }
+    machine found(index: i32, result: i32, row: i32, end: i32, generics: i32, own: i32) {
+        transition (generics == 0) && (own == 0) && (result < 0) {
+            true -> selected(index, row, end, generics, self.parser.ordinary_traits[index].keyword)
+            _ -> return -2
+        }
+    }
+    machine selected(index: i32, row: i32, end: i32, generics: i32, keyword: OmegaRelativeSpan) {
+        let file: i32 = self.parser.sources.unit_at(keyword.start);
+        transition (self.build.external_test_trait.end == 0) && (file >= 0) &&
+            (self.parser.sources.units[file].package != self.build.product_subject_package) {
+            true -> retain(index, row, end, generics, keyword)
+            _ -> members(index, row, row + 1, end, generics)
+        }
+    }
+    machine retain(index: i32, row: i32, end: i32, generics: i32, keyword: OmegaRelativeSpan) {
+        self.build.external_test_trait = keyword;
+        transition true { true -> members(index, row, row + 1, end, generics) }
+    }
+}
+
+machine OmegaScalarCompiler::test_adapter_machine(@mutable self, source: @[u8], owner: i32, unit: i32, name: OmegaRelativeSpan) -> i32 {
+    transition true { true -> machines(0, -1) }
+    machine machines(index: i32, result: i32) {
+        transition index < self.build.first_machine {
+            true -> candidate(index, result, self.parser.machine_items[index])
+            _ -> return result
+        }
+    }
+    machine candidate(index: i32, result: i32, item: OmegaMachineSyntax) {
+        transition (item.path_member_count == 1) && (item.is_boundary == 0) && (item.is_bodyless == 0) && (item.has_target == 0) &&
+            (self.test_declaration_visible(owner, unit, item.start, item.is_public) == 1) &&
+            (self.parser.sources.equal_name(source, name, self.parser.members[item.first_path_member]) == 1) {
+            true -> found(index, result)
+            _ -> machines(index + 1, result)
+        }
+    }
+    machine found(index: i32, result: i32) {
+        transition result < 0 { true -> machines(index + 1, index) _ -> return -2 }
+    }
+}
+
 // Capture the installed BuildTests operation on the active mutable BuildPlan.
 // The discard form has no group-settings handle that may escape the invocation.
 machine OmegaScalarCompiler::build_test_group(@mutable self, source: @[u8], machine_id: i32, handle: OmegaRelativeSpan,
@@ -1131,23 +1303,69 @@ machine OmegaScalarCompiler::build_test_group(@mutable self, source: @[u8], mach
     }
     machine first() { self.build.first_test_formation = call.start; transition true { true -> activate() } }
     machine activate() {
-        transition execute { 1 -> capacity(self.build.test_group_count) _ -> return 1 }
+        transition self.build.join_test_operands {
+            1 -> requirement(self.test_group_declaration(source, call.first_machine_argument, 1))
+            _ -> reached(-1, -1)
+        }
     }
-    machine capacity(index: i32) {
-        transition index < 256 { true -> register(index, self.parser.static_machine_arguments[call.first_machine_argument]) _ -> return 0 }
+    machine requirement(signature: i32) {
+        transition signature >= 0 {
+            true -> optional_adapter(signature)
+            _ -> failed(signature, self.parser.static_machine_arguments[call.first_machine_argument].start)
+        }
     }
-    machine register(index: i32, requirement: OmegaStaticMachineArgumentSyntax) {
+    machine optional_adapter(signature: i32) {
+        transition call.machine_argument_count == 2 {
+            true -> adapter(signature, self.test_group_declaration(source, call.first_machine_argument + 1, 0))
+            _ -> reached(signature, -1)
+        }
+    }
+    machine adapter(signature: i32, index: i32) {
+        transition index >= 0 {
+            true -> reached(signature, index)
+            _ -> failed(index, self.parser.static_machine_arguments[call.first_machine_argument + 1].start)
+        }
+    }
+    machine failed(reason: i32, at: i32) {
+        transition reason == -3 { true -> incomplete(at) _ -> invalid(at) }
+    }
+    machine incomplete(at: i32) { self.build.pending_test_group = at; return 0; }
+    machine invalid(at: i32) { self.build.invalid_test_group = at; return 0; }
+    machine reached(signature: i32, fixture: i32) {
+        transition execute { 1 -> capacity(signature, fixture, self.build.test_group_count) _ -> return 1 }
+    }
+    machine capacity(signature: i32, fixture: i32, index: i32) {
+        transition index < 256 { true -> unique(signature, fixture, index, 0) _ -> incomplete(call.start) }
+    }
+    machine unique(signature: i32, fixture: i32, index: i32, prior: i32) {
+        transition (signature >= 0) && (prior < index) {
+            true -> previous(signature, fixture, index, prior)
+            _ -> register(signature, fixture, index, self.parser.static_machine_arguments[call.first_machine_argument])
+        }
+    }
+    machine previous(signature: i32, fixture: i32, index: i32, prior: i32) {
+        transition self.build.test_groups[prior].requirement_signature == signature {
+            true -> invalid(call.start)
+            _ -> unique(signature, fixture, index, prior + 1)
+        }
+    }
+    machine register(signature: i32, fixture: i32, index: i32, operand: OmegaStaticMachineArgumentSyntax) {
         self.build.test_groups[index].author = self.parser.members[self.parser.machine_items[machine_id].first_path_member];
         self.build.test_groups[index].site.start = call.start;
         self.build.test_groups[index].site.end = call.end;
-        self.build.test_groups[index].requirement.start = requirement.start;
-        self.build.test_groups[index].requirement.end = requirement.end;
+        self.build.test_groups[index].requirement.start = operand.start;
+        self.build.test_groups[index].requirement.end = operand.end;
         self.build.test_groups[index].adapter.start = 0;
         self.build.test_groups[index].adapter.end = 0;
+        self.build.test_groups[index].requirement_signature = signature;
+        self.build.test_groups[index].adapter_machine = fixture;
         self.build.test_group_count = index + 1;
-        transition call.machine_argument_count { 2 -> adapter(index, self.parser.static_machine_arguments[call.first_machine_argument + 1]) _ -> return 1 }
+        transition call.machine_argument_count == 2 {
+            true -> retain_adapter(index, self.parser.static_machine_arguments[call.first_machine_argument + 1])
+            _ -> return 1
+        }
     }
-    machine adapter(index: i32, argument: OmegaStaticMachineArgumentSyntax) {
+    machine retain_adapter(index: i32, argument: OmegaStaticMachineArgumentSyntax) {
         self.build.test_groups[index].adapter.start = argument.start;
         self.build.test_groups[index].adapter.end = argument.end;
         return 1;

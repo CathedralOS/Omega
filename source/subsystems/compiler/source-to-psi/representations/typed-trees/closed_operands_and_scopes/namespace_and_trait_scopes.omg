@@ -1,0 +1,182 @@
+public const UNIQUE_OK: u8 = 0u8;
+public const UNIQUE_NONE: u8 = 1u8;
+public const UNIQUE_AMBIGUOUS: u8 = 2u8;
+
+public data ConformanceRowEntry [copy] {
+    declaring_trait: u64;
+    requirement: u64;
+    target: u64;
+}
+
+public data UniqueMatchResult [copy] {
+    status: u8;
+    target: u64;
+}
+
+public data PreparedTraitRowKey [copy] {
+    requirement: u64;
+    declaration: u64;
+    identity: u64;
+}
+
+public data SignatureRequestItem [copy] {
+    trait_symbol: u64;
+    owner: u64;
+    identity: u64;
+    requirement: u64;
+    has_clauses: bool;
+    has_type_params: bool;
+    is_closed: bool;
+}
+
+public data ApplyRequestsSummary [copy] {
+    inserted_count: u64;
+    skipped_duplicate_count: u64;
+    witness_minted_count: u64;
+}
+
+public machine find_unique_conformance_row_loop(
+    rows: @[ConformanceRowEntry],
+    count: u64,
+    declaring_trait: u64,
+    requirement: u64,
+    idx: u64,
+    found: bool,
+    matched_target: u64
+) -> UniqueMatchResult
+    requires count <= rows.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true ->
+            match found {
+                true -> UniqueMatchResult { status: UNIQUE_OK, target: matched_target },
+                false -> UniqueMatchResult { status: UNIQUE_NONE, target: 0u64 }
+            },
+        false -> {
+            let row: ConformanceRowEntry = rows[idx];
+            match row.declaring_trait == declaring_trait && row.requirement == requirement {
+                false -> find_unique_conformance_row_loop(rows, count, declaring_trait, requirement, idx + 1u64, found, matched_target),
+                true ->
+                    match found {
+                        true -> UniqueMatchResult { status: UNIQUE_AMBIGUOUS, target: 0u64 },
+                        false -> find_unique_conformance_row_loop(rows, count, declaring_trait, requirement, idx + 1u64, true, row.target)
+                    }
+            }
+        }
+    }
+}
+
+public machine key_eq(
+    a: PreparedTraitRowKey,
+    b: PreparedTraitRowKey
+) -> bool {
+    a.requirement == b.requirement && a.declaration == b.declaration && a.identity == b.identity
+}
+
+public machine contains_prepared_key_loop(
+    keys: @[PreparedTraitRowKey],
+    count: u64,
+    needle: PreparedTraitRowKey,
+    idx: u64
+) -> bool
+    requires count <= keys.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> false,
+        false ->
+            match key_eq(keys[idx], needle) {
+                true -> true,
+                false -> contains_prepared_key_loop(keys, count, needle, idx + 1u64)
+            }
+    }
+}
+
+public machine apply_signature_requests_loop(
+    requests: @[SignatureRequestItem],
+    req_count: u64,
+    prepared: @mutable [PreparedTraitRowKey],
+    prepared_cap: u64,
+    idx: u64,
+    prepared_len: u64,
+    inserted: u64,
+    skipped: u64,
+    witnesses: u64
+) -> ApplyRequestsSummary
+    requires req_count <= requests.length
+    requires prepared_cap <= prepared.length
+    requires idx <= req_count
+    requires prepared_len <= prepared_cap
+    requires inserted <= req_count
+    requires skipped <= req_count
+    requires witnesses <= req_count
+    terminates by req_count - idx
+{
+    match idx == req_count {
+        true -> ApplyRequestsSummary {
+                inserted_count: inserted,
+                skipped_duplicate_count: skipped,
+                witness_minted_count: witnesses
+            },
+        false -> {
+            let req: SignatureRequestItem = requests[idx];
+            let key: PreparedTraitRowKey = PreparedTraitRowKey {
+                requirement: req.requirement,
+                declaration: req.owner,
+                identity: req.identity
+            };
+            let already: bool = contains_prepared_key_loop(@prepared[..], prepared_len, key, 0u64);
+            match already {
+                true -> {
+                    let next_skipped: u64 = match skipped < req_count {
+                        true -> skipped + 1u64,
+                        false -> skipped
+                    };
+                    apply_signature_requests_loop(requests, req_count, prepared, prepared_cap, idx + 1u64, prepared_len, inserted, next_skipped, witnesses)
+                },
+                false -> {
+                    let mint_witness: bool = req.has_clauses && req.has_type_params && !req.is_closed;
+                    let next_witnesses: u64 = match mint_witness && witnesses < req_count {
+                        true -> witnesses + 1u64,
+                        false -> witnesses
+                    };
+                    let next_inserted: u64 = match inserted < req_count {
+                        true -> inserted + 1u64,
+                        false -> inserted
+                    };
+                    match prepared_len < prepared_cap {
+                        true -> {
+                            prepared[prepared_len] = key;
+                            apply_signature_requests_loop(
+                                requests,
+                                req_count,
+                                prepared,
+                                prepared_cap,
+                                idx + 1u64,
+                                prepared_len + 1u64,
+                                next_inserted,
+                                skipped,
+                                next_witnesses
+                            )
+                        },
+                        false ->
+                            apply_signature_requests_loop(
+                                requests,
+                                req_count,
+                                prepared,
+                                prepared_cap,
+                                idx + 1u64,
+                                prepared_len,
+                                next_inserted,
+                                skipped,
+                                next_witnesses
+                            )
+                    }
+                }
+            }
+        }
+    }
+}

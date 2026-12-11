@@ -38,13 +38,13 @@ new view, calling contract, or inverse conversion from `address`.
 
 ## Slices and fixed-array references
 
-For a borrowed fixed array `block: @[T; N]`, `block as @[T]` views all `N`
+For a borrowed fixed array `block: @[Element; COUNT]`, `block as @[Element]` views all `COUNT`
 elements of the same backing. To pass it where a slice is expected, write
-`consume(block as @[T])` with the element type in scope; a bare `consume(block)`
+`consume(block as @[Element])` with the element type in scope; a bare `consume(block)`
 fails the parameter check.
 
-Casting `window: @[T]` to `@[T; N]` requires proof that the entire window has
-exactly `N` elements. Select a prefix explicitly when the source can be longer:
+Casting `window: @[Element]` to `@[Element; COUNT]` requires proof that the entire window has
+exactly `COUNT` elements. Select a prefix explicitly when the source can be longer:
 
 ```omega
 let block: @[u8; 16] = @row[0..16] as @[u8; 16];
@@ -74,9 +74,9 @@ and cannot silently turn into a conversion.
 
 ## Shared and mutable views
 
-Given compatible geometry, let `S` and `T` be the source and target sets of
-valid representations. A shared view requires `S` to imply `T`. An immediately
-established mutable view requires both `S` to imply `T` and `T` to imply `S`, so
+Given compatible geometry, let `Source` and `Target` be the source and target sets of
+valid representations. A shared view requires `Source` to imply `Target`. An immediately
+established mutable view requires both `Source` to imply `Target` and `Target` to imply `Source`, so
 every value writable through the target leaves the source valid when the loan
 ends. Equal byte counts alone prove neither direction.
 
@@ -104,7 +104,7 @@ An exclusive storage recast may open an
 establishment window when target validity remains unproved. It uses ordinary
 `as` and the invariant-window proof-debt rules—no unchecked cast, new
 keyword, runtime poison flag, or new domain-minting route. The initial result is
-an exclusively held, target-shaped place awaiting establishment, not a valid `T`
+an exclusively held, target-shaped place awaiting establishment, not a valid `Target`
 value.
 
 Geometry, bounds, alignment, lifetime, access authority, and exclusive custody
@@ -129,22 +129,22 @@ Write-only access cannot read its referent. Authorized domain-establishment
 routes and reader/writer restrictions apply throughout.
 
 Completing target establishment closes the window and allows ordinary typed use.
-Forming the pending view does not immediately demand a valid `T`, and later uses
+Forming the pending view does not immediately demand a valid `Target`, and later uses
 follow the existing [consumption fences](../language/dependent_values.md#invariant-windows).
 While unfinished, the view cannot escape as a valid reference, cross an ordinary
-valid-`T` call, or be published to another process or device. There is no
+valid-`Target` call, or be published to another process or device. There is no
 whole-value mid-window helper-call or terminal-transfer exception.
 
 Ending the loan must satisfy the original source's validity, ownership, and
-cleanup obligations. A narrower target (`T` implies `S`) discharges the
+cleanup obligations. A narrower target (`Target` implies `Source`) discharges the
 representation check once established, but not source custody or resource
 conservation. Otherwise, source restoration needs independent proof; opening a
 window does not license arbitrary reversible reinterpretation. An occupied
 affine or linear value cannot be overwritten or forgotten with cleanup or
 ownership debts unpaid.
 
-Abandoning a failed initial establishment produces no whole `T` and runs no
-whole-`T` destructor. It returns the backing under its existing claim only after
+Abandoning a failed initial establishment produces no whole `Target` and runs no
+whole-`Target` destructor. It returns the backing under its existing claim only after
 accounting for any independently initialized resource-bearing fields and
 restoring the original source obligations. There is no implicit byte rollback or
 resource-leak exemption. This differs from discarding an already-established

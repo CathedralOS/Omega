@@ -8,7 +8,7 @@ implicit runtime registry.
 
 ## Semantic descriptions
 
-`|reflect|::schema::<T>()` builds an owned `|reflect|::TypeSchema` graph for
+`|reflect|::schema::<Target>()` builds an owned `|reflect|::TypeSchema` graph for
 the chosen type application. Graph nodes describe declarations, fields, cases,
 and their relationships; handles index only that owned graph, and field or case
 descriptions borrow from its storage. Recursive references are graph edges with
@@ -34,7 +34,7 @@ description, it reports exhaustion or unsupported production instead of
 returning a truncated schema. Fixed capacities inside an implementation of
 `|layout|::Schema` do not define the semantic reflection contract.
 
-`|reflect|::type_key::<T>()` returns a comparable descriptive key for a fully
+`|reflect|::type_key::<Target>()` returns a comparable descriptive key for a fully
 static type application under canonical type equality. It is not a source type,
 address, cast, or conformance. Runtime-dependent applications instead keep a
 schema recipe with explicit subject and parameter references. Matching
@@ -177,8 +177,8 @@ capabilities under the
 [representation contract](../layouts/plans.md#representation-applications).
 
 Code can query geometry only after validating the selected
-[layout plan](../layouts/plans.md). Core `size_of::<T>()` and
-`align_of::<T>()` read that same plan instead of re-interpreting semantic
+[layout plan](../layouts/plans.md). Core `size_of::<Target>()` and
+`align_of::<Target>()` read that same plan instead of re-interpreting semantic
 schema fields. A layout cannot inspect its own unfinished result; dependency
 cycles reject. Erased fields have no physical field key or access decision.
 Target-independent descriptions do not quietly pick up target geometry
@@ -188,15 +188,15 @@ explicitly.
 ## Access owner and delegation
 
 A reflection query elaborates under its lexical author's dependency and
-visibility authority for an explicitly selected authorized T, without lending
+visibility authority for an explicitly selected authorized `Target`, without lending
 the caller's access context to generic library code. Merely carrying a foreign
-T never authorizes selecting its fields, even if its owner publishes structural
+`Target` never authorizes selecting its fields, even if its owner publishes structural
 data. [Package selection](../packages/boundaries.md) stays separate from
 carrying a type.
 
 An authorized owner can write a visitor or checked projection operation and
 pass it through a callable requirement or explicit conformance. The receiving
-library invokes that operation without gaining permission to enumerate T or
+library invokes that operation without gaining permission to enumerate `Target` or
 inspect field types recursively; recursive descent uses each field type's own
 explicitly selected operation. Metadata keys and editable flags are never
 delegated accessors.
@@ -223,7 +223,7 @@ keep their own access rules.
 
 ## Typed runtime visitation
 
-`|reflect|::visit_runtime_fields<T, Visitor>` specializes the chosen callback
+`|reflect|::visit_runtime_fields<Target, Visitor>` specializes the chosen callback
 for each immediate non-erased field of a record, taking the borrowed value and
 the callback's explicit context. Calls use standard exact requirement and
 generic-family matching, needing no anonymous expression or generated capture
@@ -408,7 +408,7 @@ requiring available operations or evidence to inspect the abstract referent
 
 ## Runtime descriptions and access views
 
-An explicit `|reflect|::metadata::<T>()` call materializes owned, copy-eligible
+An explicit `|reflect|::metadata::<Target>()` call materializes owned, copy-eligible
 descriptive data under ordinary constant rules; it may be a library projection
 from TypeSchema rather than a separate primitive. Direct visitation keeps no
 complete runtime table, though names actually used by generated code still

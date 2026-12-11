@@ -3,9 +3,12 @@ use super::packed_f32x8::{push_typed_scratch, vec_u128_scalar_type, vec_u256_sca
 use crate::instruction_selection::native_geometry::NativeFunction;
 use crate::instruction_selection::selection::reference_input;
 use selected_instructions::MachineSemanticKind;
+use semantic_vocabulary::{
+    PackedFloatUnaryOperation as Float, PackedIntegerTernaryOperation as Tern,
+};
 use semantic_vocabulary::{PackedIntegerBinaryOperation as Bin, PackedIntegerUnaryOperation as Un};
 use terminal_psi::StructuralAccess;
-use terminal_semantics::PackedArrayRole;
+use terminal_semantics::{PackedArrayRole, PackedFloatRole};
 
 pub(super) fn is_int256_op(kind: &LegalizedScalarInstructionKind) -> bool {
     matches!(
@@ -45,11 +48,27 @@ pub(super) fn is_int256_op(kind: &LegalizedScalarInstructionKind) -> bool {
                 | Bin::UnpackLowBytesInLanesU8x32
                 | Bin::UnpackHighBytesInLanesU8x32
                 | Bin::UnpackLowWordsInLanesU8x32
-                | Bin::UnpackHighWordsInLanesU8x32,
+                | Bin::UnpackHighWordsInLanesU8x32
+                | Bin::MinI32x8
+                | Bin::MaxI32x8
+                | Bin::BitAndI32x8
+                | Bin::BitOrI32x8
+                | Bin::PermuteVarI32x8
+                | Bin::MinI16x16
+                | Bin::MaxI16x16
+                | Bin::BitOrI16x16
+                | Bin::CmpGtI16x16
+                | Bin::BitAndI16x16
+                | Bin::BitAndNotI16x16
+                | Bin::AbsDiffI16x16,
             ..
         } | LegalizedScalarInstructionKind::PackedIntegerUnary {
             operation: Un::ShiftRightArithmeticI16x16 { .. }
+                | Un::ShiftLeftI16x16 { .. }
+                | Un::BitcastI16x16ToU8x32
                 | Un::ShiftRightArithmeticI32x8 { .. }
+                | Un::ShiftRightLogicalI32x8 { .. }
+                | Un::BitcastI32x8ToU8x32
                 | Un::WidenU8x16ToI16x16
                 | Un::WidenI16x8ToI32x8
                 | Un::WidenU8x8ToI32x8
@@ -57,6 +76,12 @@ pub(super) fn is_int256_op(kind: &LegalizedScalarInstructionKind) -> bool {
                 | Un::WidenHighInLanesU8x32ToI16x16
                 | Un::LowHalfU8x32
                 | Un::HighHalfU8x32,
+            ..
+        } | LegalizedScalarInstructionKind::PackedIntegerTernary {
+            operation: Tern::SdotAddI8x32ToI32x8 | Tern::UsdotAddU8I8x32ToI32x8,
+            ..
+        } | LegalizedScalarInstructionKind::PackedFloatUnary {
+            operation: Float::ConvertF16x8ToF32x8 | Float::ConvertF32x8ToF16x8,
             ..
         }
     )
@@ -113,7 +138,12 @@ pub(super) fn emit_int256(
             )
             .ok_or_else(invalid)?;
             let in_bytes = match operation {
-                Un::ShiftRightArithmeticI16x16 { .. } | Un::ShiftRightArithmeticI32x8 { .. } => 32,
+                Un::ShiftRightArithmeticI16x16 { .. }
+                | Un::ShiftLeftI16x16 { .. }
+                | Un::BitcastI16x16ToU8x32
+                | Un::ShiftRightArithmeticI32x8 { .. }
+                | Un::ShiftRightLogicalI32x8 { .. }
+                | Un::BitcastI32x8ToU8x32 => 32,
                 Un::WidenU8x16ToI16x16 | Un::WidenI16x8ToI32x8 => 16,
                 Un::WidenU8x8ToI32x8 => 8,
                 Un::WidenLowInLanesU8x32ToI16x16
@@ -123,6 +153,48 @@ pub(super) fn emit_int256(
                 _ => unreachable!("handled by packed_integer"),
             };
             (result, vec![(arg, in_bytes, PackedArrayRole::Input)])
+        }
+        LegalizedScalarInstructionKind::PackedIntegerTernary {
+            result,
+            operation,
+            a,
+            b,
+            c,
+        } => {
+            terminal_semantics::packed_integer_ternary_array_type(
+                geometry.iter(),
+                result.structural_type,
+                *operation,
+                PackedArrayRole::Result,
+            )
+            .ok_or_else(invalid)?;
+            (
+                result,
+                vec![
+                    (a, 32, PackedArrayRole::Input),
+                    (b, 32, PackedArrayRole::RightInput),
+                    (c, 32, PackedArrayRole::ThirdInput),
+                ],
+            )
+        }
+        LegalizedScalarInstructionKind::PackedFloatUnary {
+            result,
+            operation,
+            source,
+        } => {
+            terminal_semantics::packed_float_unary_operand_type(
+                geometry.iter(),
+                result.structural_type,
+                *operation,
+                PackedFloatRole::Result,
+            )
+            .ok_or_else(invalid)?;
+            let bytes = if *operation == Float::ConvertF16x8ToF32x8 {
+                16
+            } else {
+                32
+            };
+            (result, vec![(source, bytes, PackedArrayRole::Input)])
         }
         _ => unreachable!(),
     };
@@ -134,6 +206,9 @@ pub(super) fn emit_int256(
         row.kind,
         LegalizedScalarInstructionKind::PackedIntegerUnary {
             operation: Un::LowHalfU8x32 | Un::HighHalfU8x32,
+            ..
+        } | LegalizedScalarInstructionKind::PackedFloatUnary {
+            operation: Float::ConvertF32x8ToF16x8,
             ..
         }
     );
@@ -164,6 +239,24 @@ pub(super) fn emit_int256(
                     selected.id,
                     *operation,
                     role,
+                )
+                .is_some()
+            }
+            LegalizedScalarInstructionKind::PackedIntegerTernary { operation, .. } => {
+                terminal_semantics::packed_integer_ternary_array_type(
+                    geometry.iter(),
+                    selected.id,
+                    *operation,
+                    role,
+                )
+                .is_some()
+            }
+            LegalizedScalarInstructionKind::PackedFloatUnary { operation, .. } => {
+                terminal_semantics::packed_float_unary_operand_type(
+                    geometry.iter(),
+                    selected.id,
+                    *operation,
+                    PackedFloatRole::FirstInput,
                 )
                 .is_some()
             }
@@ -232,6 +325,89 @@ pub(super) fn emit_int256(
             Ok(v)
         };
         let vout = match &row.kind {
+            LegalizedScalarInstructionKind::PackedIntegerTernary { operation, .. } => {
+                let (kind, semantic) = if *operation == Tern::SdotAddI8x32ToI32x8 {
+                    (
+                        SelectedInstructionKind::PackedSdotAddI8x32ToI32x8Reg,
+                        MachineSemanticKind::PackedSdotAddI8x32ToI32x8Reg,
+                    )
+                } else {
+                    (
+                        SelectedInstructionKind::PackedUsdotAddU8I8x32ToI32x8Reg,
+                        MachineSemanticKind::PackedUsdotAddU8I8x32ToI32x8Reg,
+                    )
+                };
+                let key = keys.for_semantic(semantic).ok_or_else(invalid)?;
+                let a = emit_load256(0)?;
+                let b = emit_load256(1)?;
+                let acc = emit_load256(2)?;
+                let out = push_typed_scratch(builder, key, 3, vec256_ty)?;
+                let low = push_typed_scratch(builder, key, 4, vec256_ty)?;
+                let high = push_typed_scratch(builder, key, 5, vec256_ty)?;
+                builder.emit(kind, key, &[a, b, acc, out, low, high], provenance(row))?;
+                out
+            }
+            LegalizedScalarInstructionKind::PackedFloatUnary { operation, .. } => {
+                if *operation == Float::ConvertF16x8ToF32x8 {
+                    let load128 = keys.packed_load_128.ok_or_else(invalid)?;
+                    let key = keys
+                        .for_semantic(MachineSemanticKind::PackedConvertF16x8ToF32x8Reg)
+                        .ok_or_else(invalid)?;
+                    let (ptr, place, off, bytes) = input_ptrs[0];
+                    let input = push_typed_scratch(builder, load128, 1, vec_ty)?;
+                    memory(
+                        builder,
+                        row,
+                        place,
+                        off,
+                        bytes,
+                        SelectedMemoryAccessRole::ReadPlace,
+                    )?;
+                    builder.emit(
+                        SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
+                        load128,
+                        &[ptr, input],
+                        provenance(row),
+                    )?;
+                    let out = push_typed_scratch(builder, key, 1, vec256_ty)?;
+                    builder.emit(
+                        SelectedInstructionKind::PackedConvertF16x8ToF32x8Reg,
+                        key,
+                        &[input, out],
+                        provenance(row),
+                    )?;
+                    out
+                } else {
+                    let store128 = keys.packed_store_128.ok_or_else(invalid)?;
+                    let key = keys
+                        .for_semantic(MachineSemanticKind::PackedConvertF32x8ToF16x8Reg)
+                        .ok_or_else(invalid)?;
+                    let input = emit_load256(0)?;
+                    let out = push_typed_scratch(builder, key, 1, vec_ty)?;
+                    builder.emit(
+                        SelectedInstructionKind::PackedConvertF32x8ToF16x8Reg,
+                        key,
+                        &[input, out],
+                        provenance(row),
+                    )?;
+                    memory(
+                        builder,
+                        row,
+                        result.place,
+                        0,
+                        16,
+                        SelectedMemoryAccessRole::WritePlace,
+                    )?;
+                    builder.emit(
+                        SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
+                        store128,
+                        &[destination, out],
+                        provenance(row),
+                    )?;
+                    builder.transport.pointers.push((result.place, destination));
+                    return Ok(());
+                }
+            }
             LegalizedScalarInstructionKind::PackedIntegerBinary {
                 operation: op @ (Bin::BroadcastPairI16x4ToI16x16 | Bin::ConcatPairU8x16ToU8x32),
                 ..
@@ -342,6 +518,54 @@ pub(super) fn emit_int256(
                         SelectedInstructionKind::PackedMulI32x8Reg,
                         MachineSemanticKind::PackedMulI32x8Reg,
                     ),
+                    Bin::MinI32x8 => (
+                        SelectedInstructionKind::PackedMinI32x8Reg,
+                        MachineSemanticKind::PackedMinI32x8Reg,
+                    ),
+                    Bin::MaxI32x8 => (
+                        SelectedInstructionKind::PackedMaxI32x8Reg,
+                        MachineSemanticKind::PackedMaxI32x8Reg,
+                    ),
+                    Bin::BitAndI32x8 => (
+                        SelectedInstructionKind::PackedAndU8x32Reg,
+                        MachineSemanticKind::PackedAndU8x32Reg,
+                    ),
+                    Bin::BitOrI32x8 => (
+                        SelectedInstructionKind::PackedOrU8x32Reg,
+                        MachineSemanticKind::PackedOrU8x32Reg,
+                    ),
+                    Bin::PermuteVarI32x8 => (
+                        SelectedInstructionKind::PackedPermuteVarI32x8Reg,
+                        MachineSemanticKind::PackedPermuteVarI32x8Reg,
+                    ),
+                    Bin::MinI16x16 => (
+                        SelectedInstructionKind::PackedMinI16x16Reg,
+                        MachineSemanticKind::PackedMinI16x16Reg,
+                    ),
+                    Bin::MaxI16x16 => (
+                        SelectedInstructionKind::PackedMaxI16x16Reg,
+                        MachineSemanticKind::PackedMaxI16x16Reg,
+                    ),
+                    Bin::BitOrI16x16 => (
+                        SelectedInstructionKind::PackedOrU8x32Reg,
+                        MachineSemanticKind::PackedOrU8x32Reg,
+                    ),
+                    Bin::CmpGtI16x16 => (
+                        SelectedInstructionKind::PackedCmpGtI16x16Reg,
+                        MachineSemanticKind::PackedCmpGtI16x16Reg,
+                    ),
+                    Bin::BitAndI16x16 => (
+                        SelectedInstructionKind::PackedAndU8x32Reg,
+                        MachineSemanticKind::PackedAndU8x32Reg,
+                    ),
+                    Bin::BitAndNotI16x16 => (
+                        SelectedInstructionKind::PackedAndNotU8x32Reg,
+                        MachineSemanticKind::PackedAndNotU8x32Reg,
+                    ),
+                    Bin::AbsDiffI16x16 => (
+                        SelectedInstructionKind::PackedAbsDiffI16x16Reg,
+                        MachineSemanticKind::PackedAbsDiffI16x16Reg,
+                    ),
                     Bin::PackI32x8PairToI16x16Saturating => (
                         SelectedInstructionKind::PackedPackI32x8ToI16x16Reg,
                         MachineSemanticKind::PackedPackI32x8ToI16x16Reg,
@@ -406,16 +630,16 @@ pub(super) fn emit_int256(
                         SelectedInstructionKind::PackedPackInLanesI32x8ToI16x16Reg,
                         MachineSemanticKind::PackedPackInLanesI32x8ToI16x16Reg,
                     ),
-                    Bin::UnpackLowDoublewordsInLanesI16x16
-                    | Bin::UnpackLowDwordsInLanesI32x8 => (
+                    Bin::UnpackLowDoublewordsInLanesI16x16 | Bin::UnpackLowDwordsInLanesI32x8 => (
                         SelectedInstructionKind::PackedUnpackLowDoublewordsI16x16Reg,
                         MachineSemanticKind::PackedUnpackLowDoublewordsI16x16Reg,
                     ),
-                    Bin::UnpackHighDoublewordsInLanesI16x16
-                    | Bin::UnpackHighDwordsInLanesI32x8 => (
-                        SelectedInstructionKind::PackedUnpackHighDoublewordsI16x16Reg,
-                        MachineSemanticKind::PackedUnpackHighDoublewordsI16x16Reg,
-                    ),
+                    Bin::UnpackHighDoublewordsInLanesI16x16 | Bin::UnpackHighDwordsInLanesI32x8 => {
+                        (
+                            SelectedInstructionKind::PackedUnpackHighDoublewordsI16x16Reg,
+                            MachineSemanticKind::PackedUnpackHighDoublewordsI16x16Reg,
+                        )
+                    }
                     Bin::UnpackLowQuadwordsInLanesI16x16 => (
                         SelectedInstructionKind::PackedUnpackLowQuadwordsI16x16Reg,
                         MachineSemanticKind::PackedUnpackLowQuadwordsI16x16Reg,
@@ -453,6 +677,20 @@ pub(super) fn emit_int256(
                     )?;
                     out
                 }
+                Un::ShiftLeftI16x16 { count } => {
+                    let reg_key = keys
+                        .for_semantic(MachineSemanticKind::PackedSllI16x16Reg)
+                        .ok_or_else(invalid)?;
+                    let vsrc = emit_load256(0)?;
+                    let out = push_typed_scratch(builder, reg_key, 1, vec256_ty)?;
+                    builder.emit(
+                        SelectedInstructionKind::PackedSllI16x16Reg { count: *count },
+                        reg_key,
+                        &[vsrc, out],
+                        provenance(row),
+                    )?;
+                    out
+                }
                 Un::ShiftRightArithmeticI32x8 { count } => {
                     let reg_key = keys
                         .for_semantic(MachineSemanticKind::PackedSraI32x8Reg)
@@ -467,6 +705,21 @@ pub(super) fn emit_int256(
                     )?;
                     out
                 }
+                Un::ShiftRightLogicalI32x8 { count } => {
+                    let reg_key = keys
+                        .for_semantic(MachineSemanticKind::PackedSrlI32x8Reg)
+                        .ok_or_else(invalid)?;
+                    let vsrc = emit_load256(0)?;
+                    let out = push_typed_scratch(builder, reg_key, 1, vec256_ty)?;
+                    builder.emit(
+                        SelectedInstructionKind::PackedSrlI32x8Reg { count: *count },
+                        reg_key,
+                        &[vsrc, out],
+                        provenance(row),
+                    )?;
+                    out
+                }
+                Un::BitcastI32x8ToU8x32 | Un::BitcastI16x16ToU8x32 => emit_load256(0)?,
                 Un::WidenLowInLanesU8x32ToI16x16 | Un::WidenHighInLanesU8x32ToI16x16 => {
                     let (reg_kind, sem) = if matches!(operation, Un::WidenLowInLanesU8x32ToI16x16) {
                         (
@@ -617,6 +870,92 @@ pub(super) fn emit_int256(
     };
 
     match &row.kind {
+        LegalizedScalarInstructionKind::PackedIntegerTernary { operation, .. } => {
+            let (kind, sem) = if *operation == Tern::SdotAddI8x32ToI32x8 {
+                (
+                    SelectedInstructionKind::PackedSdotAddI8x16ToI32x4Reg,
+                    MachineSemanticKind::PackedSdotAddI8x16ToI32x4Reg,
+                )
+            } else {
+                (
+                    SelectedInstructionKind::PackedUsdotAddU8I8x16ToI32x4Reg,
+                    MachineSemanticKind::PackedUsdotAddU8I8x16ToI32x4Reg,
+                )
+            };
+            let key = keys.for_semantic(sem).ok_or_else(invalid)?;
+            for off in [0, 16] {
+                let a = emit_load128(builder, input_ptrs[0], off)?;
+                let b = emit_load128(builder, input_ptrs[1], off)?;
+                let acc = emit_load128(builder, input_ptrs[2], off)?;
+                let out = push_typed_scratch(builder, key, 3, vec_ty)?;
+                builder.emit(kind, key, &[a, b, acc, out], provenance(row))?;
+                emit_store128(builder, out, off)?;
+            }
+        }
+        LegalizedScalarInstructionKind::PackedFloatUnary { operation, .. } => {
+            let widen = *operation == Float::ConvertF16x8ToF32x8;
+            let (kind, sem) = if widen {
+                (
+                    SelectedInstructionKind::PackedConvertF16x4ToF32x4Reg,
+                    MachineSemanticKind::PackedConvertF16x4ToF32x4Reg,
+                )
+            } else {
+                (
+                    SelectedInstructionKind::PackedConvertF32x4ToF16x4Reg,
+                    MachineSemanticKind::PackedConvertF32x4ToF16x4Reg,
+                )
+            };
+            let key = keys.for_semantic(sem).ok_or_else(invalid)?;
+            for half in [0u32, 1] {
+                let (ptr, place, off, _) = input_ptrs[0];
+                let input = if widen {
+                    let load64 = keys.packed_load_64_zero_extend.ok_or_else(invalid)?;
+                    let input = push_typed_scratch(builder, load64, 1, vec_ty)?;
+                    memory(
+                        builder,
+                        row,
+                        place,
+                        off + 8 * half,
+                        8,
+                        SelectedMemoryAccessRole::ReadPlace,
+                    )?;
+                    builder.emit(
+                        SelectedInstructionKind::PackedLoad64ZeroExtend {
+                            byte_offset: 8 * half,
+                        },
+                        load64,
+                        &[ptr, input],
+                        provenance(row),
+                    )?;
+                    input
+                } else {
+                    emit_load128(builder, input_ptrs[0], 16 * half)?
+                };
+                let out = push_typed_scratch(builder, key, 1, vec_ty)?;
+                builder.emit(kind, key, &[input, out], provenance(row))?;
+                if widen {
+                    emit_store128(builder, out, 16 * half)?;
+                } else {
+                    let store64 = keys.packed_store_64.ok_or_else(invalid)?;
+                    memory(
+                        builder,
+                        row,
+                        result.place,
+                        8 * half,
+                        8,
+                        SelectedMemoryAccessRole::WritePlace,
+                    )?;
+                    builder.emit(
+                        SelectedInstructionKind::PackedStore64 {
+                            byte_offset: 8 * half,
+                        },
+                        store64,
+                        &[destination, out],
+                        provenance(row),
+                    )?;
+                }
+            }
+        }
         LegalizedScalarInstructionKind::PackedIntegerBinary { operation, .. } => match operation {
             Bin::WrappingAddI16x16
             | Bin::WrappingSubI16x16
@@ -648,7 +987,18 @@ pub(super) fn emit_int256(
             | Bin::UnpackLowBytesInLanesU8x32
             | Bin::UnpackHighBytesInLanesU8x32
             | Bin::UnpackLowWordsInLanesU8x32
-            | Bin::UnpackHighWordsInLanesU8x32 => {
+            | Bin::UnpackHighWordsInLanesU8x32
+            | Bin::MinI32x8
+            | Bin::MaxI32x8
+            | Bin::BitAndI32x8
+            | Bin::BitOrI32x8
+            | Bin::MinI16x16
+            | Bin::MaxI16x16
+            | Bin::BitOrI16x16
+            | Bin::CmpGtI16x16
+            | Bin::BitAndI16x16
+            | Bin::BitAndNotI16x16
+            | Bin::AbsDiffI16x16 => {
                 let (reg_kind, sem) = match operation {
                     Bin::WrappingAddI16x16 => (
                         SelectedInstructionKind::PackedAddI16x8Reg,
@@ -681,6 +1031,50 @@ pub(super) fn emit_int256(
                     Bin::WrappingMulI32x8 => (
                         SelectedInstructionKind::PackedMulI32x4Reg,
                         MachineSemanticKind::PackedMulI32x4Reg,
+                    ),
+                    Bin::MinI32x8 => (
+                        SelectedInstructionKind::PackedMinI32x4Reg,
+                        MachineSemanticKind::PackedMinI32x4Reg,
+                    ),
+                    Bin::MaxI32x8 => (
+                        SelectedInstructionKind::PackedMaxI32x4Reg,
+                        MachineSemanticKind::PackedMaxI32x4Reg,
+                    ),
+                    Bin::BitAndI32x8 => (
+                        SelectedInstructionKind::PackedBitAndU8x16Reg,
+                        MachineSemanticKind::PackedBitAndU8x16Reg,
+                    ),
+                    Bin::BitOrI32x8 => (
+                        SelectedInstructionKind::PackedBitOrU8x16Reg,
+                        MachineSemanticKind::PackedBitOrU8x16Reg,
+                    ),
+                    Bin::MinI16x16 => (
+                        SelectedInstructionKind::PackedMinI16x8Reg,
+                        MachineSemanticKind::PackedMinI16x8Reg,
+                    ),
+                    Bin::MaxI16x16 => (
+                        SelectedInstructionKind::PackedMaxI16x8Reg,
+                        MachineSemanticKind::PackedMaxI16x8Reg,
+                    ),
+                    Bin::BitOrI16x16 => (
+                        SelectedInstructionKind::PackedBitOrU8x16Reg,
+                        MachineSemanticKind::PackedBitOrU8x16Reg,
+                    ),
+                    Bin::CmpGtI16x16 => (
+                        SelectedInstructionKind::PackedCmpGtI16x8Reg,
+                        MachineSemanticKind::PackedCmpGtI16x8Reg,
+                    ),
+                    Bin::BitAndI16x16 => (
+                        SelectedInstructionKind::PackedBitAndU8x16Reg,
+                        MachineSemanticKind::PackedBitAndU8x16Reg,
+                    ),
+                    Bin::BitAndNotI16x16 => (
+                        SelectedInstructionKind::PackedBitAndNotI16x8Reg,
+                        MachineSemanticKind::PackedBitAndNotI16x8Reg,
+                    ),
+                    Bin::AbsDiffI16x16 => (
+                        SelectedInstructionKind::PackedAbsDiffI16x8Reg,
+                        MachineSemanticKind::PackedAbsDiffI16x8Reg,
                     ),
                     Bin::WrappingAddU8x32 => (
                         SelectedInstructionKind::PackedAddU8x16Reg,
@@ -742,20 +1136,20 @@ pub(super) fn emit_int256(
                         SelectedInstructionKind::PackedPackI32x4PairToI16x8SaturatingReg,
                         MachineSemanticKind::PackedPackI32x4PairToI16x8SaturatingReg,
                     ),
-                    Bin::UnpackLowDoublewordsInLanesI16x16
-                    | Bin::UnpackLowDwordsInLanesI32x8 => (
+                    Bin::UnpackLowDoublewordsInLanesI16x16 | Bin::UnpackLowDwordsInLanesI32x8 => (
                         SelectedInstructionKind::PackedShuffleI16x8Reg {
                             lanes: [0, 1, 8, 9, 2, 3, 10, 11],
                         },
                         MachineSemanticKind::PackedShuffleI16x8Reg,
                     ),
-                    Bin::UnpackHighDoublewordsInLanesI16x16
-                    | Bin::UnpackHighDwordsInLanesI32x8 => (
-                        SelectedInstructionKind::PackedShuffleI16x8Reg {
-                            lanes: [4, 5, 12, 13, 6, 7, 14, 15],
-                        },
-                        MachineSemanticKind::PackedShuffleI16x8Reg,
-                    ),
+                    Bin::UnpackHighDoublewordsInLanesI16x16 | Bin::UnpackHighDwordsInLanesI32x8 => {
+                        (
+                            SelectedInstructionKind::PackedShuffleI16x8Reg {
+                                lanes: [4, 5, 12, 13, 6, 7, 14, 15],
+                            },
+                            MachineSemanticKind::PackedShuffleI16x8Reg,
+                        )
+                    }
                     Bin::UnpackLowQuadwordsInLanesI16x16 => (
                         SelectedInstructionKind::PackedShuffleI16x8Reg {
                             lanes: [0, 1, 2, 3, 8, 9, 10, 11],
@@ -824,6 +1218,95 @@ pub(super) fn emit_int256(
                     emit_store128(builder, v, dst_off)?;
                 }
             }
+            Bin::PermuteVarI32x8 => {
+                let load32 = keys.load32.ok_or_else(invalid)?;
+                let store_key = keys.store.ok_or_else(invalid)?;
+                let and_imm = keys
+                    .for_semantic(MachineSemanticKind::BitwiseAndI64Immediate)
+                    .ok_or_else(invalid)?;
+                let shl_imm = keys
+                    .for_semantic(MachineSemanticKind::ShiftLeftI64Immediate)
+                    .ok_or_else(invalid)?;
+                let add_key = keys
+                    .for_semantic(MachineSemanticKind::WrappingAddI64)
+                    .ok_or_else(invalid)?;
+                let u64_ty = ScalarType::Integer(
+                    IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 integer type"),
+                );
+                let (val_ptr, val_place, val_base_off, _) = input_ptrs[0];
+                let (idx_ptr, idx_place, idx_base_off, _) = input_ptrs[1];
+                for lane in 0u32..8 {
+                    let off = lane * 4;
+                    let idx = push_typed_scratch(builder, load32, 1, u64_ty)?;
+                    memory(
+                        builder,
+                        row,
+                        idx_place,
+                        idx_base_off + off,
+                        4,
+                        SelectedMemoryAccessRole::ReadPlace,
+                    )?;
+                    builder.emit(
+                        SelectedInstructionKind::Load32 { byte_offset: off },
+                        load32,
+                        &[idx_ptr, idx],
+                        provenance(row),
+                    )?;
+                    let masked = push_typed_scratch(builder, and_imm, 1, u64_ty)?;
+                    builder.emit(
+                        SelectedInstructionKind::BitwiseAndI64Immediate { mask: 7 },
+                        and_imm,
+                        &[idx, masked],
+                        provenance(row),
+                    )?;
+                    let byte_off = push_typed_scratch(builder, shl_imm, 1, u64_ty)?;
+                    builder.emit(
+                        SelectedInstructionKind::ShiftLeftI64Immediate { shift: 2 },
+                        shl_imm,
+                        &[masked, byte_off],
+                        provenance(row),
+                    )?;
+                    let elem_ptr = push_typed_scratch(builder, add_key, 2, u64_ty)?;
+                    builder.emit(
+                        SelectedInstructionKind::WrappingAddI64,
+                        add_key,
+                        &[val_ptr, byte_off, elem_ptr],
+                        provenance(row),
+                    )?;
+                    let val = push_typed_scratch(builder, load32, 1, u64_ty)?;
+                    memory(
+                        builder,
+                        row,
+                        val_place,
+                        val_base_off,
+                        32,
+                        SelectedMemoryAccessRole::ReadPlace,
+                    )?;
+                    builder.emit(
+                        SelectedInstructionKind::Load32 { byte_offset: 0 },
+                        load32,
+                        &[elem_ptr, val],
+                        provenance(row),
+                    )?;
+                    memory(
+                        builder,
+                        row,
+                        result.place,
+                        off,
+                        4,
+                        SelectedMemoryAccessRole::WritePlace,
+                    )?;
+                    builder.emit(
+                        SelectedInstructionKind::Store {
+                            byte_offset: off,
+                            byte_size: 4,
+                        },
+                        store_key,
+                        &[destination, val],
+                        provenance(row),
+                    )?;
+                }
+            }
             Bin::PackI32x8PairToI16x16Saturating | Bin::NarrowPairI16x16ToU8x32Saturating => {
                 // Linear order: result[0..16] packs left[0..16] with left[16..32];
                 // result[16..32] packs right[0..16] with right[16..32].
@@ -850,7 +1333,10 @@ pub(super) fn emit_int256(
             _ => unreachable!(),
         },
         LegalizedScalarInstructionKind::PackedIntegerUnary { operation, .. } => match operation {
-            Un::ShiftRightArithmeticI16x16 { count } | Un::ShiftRightArithmeticI32x8 { count } => {
+            Un::ShiftRightArithmeticI16x16 { count }
+            | Un::ShiftLeftI16x16 { count }
+            | Un::ShiftRightArithmeticI32x8 { count }
+            | Un::ShiftRightLogicalI32x8 { count } => {
                 let (reg_kind, sem) = match operation {
                     Un::ShiftRightArithmeticI16x16 { .. } => (
                         SelectedInstructionKind::PackedShiftRightArithmeticI16x8Reg {
@@ -858,11 +1344,19 @@ pub(super) fn emit_int256(
                         },
                         MachineSemanticKind::PackedShiftRightArithmeticI16x8Reg,
                     ),
+                    Un::ShiftLeftI16x16 { .. } => (
+                        SelectedInstructionKind::PackedShiftLeftI16x8Reg { count: *count },
+                        MachineSemanticKind::PackedShiftLeftI16x8Reg,
+                    ),
                     Un::ShiftRightArithmeticI32x8 { .. } => (
                         SelectedInstructionKind::PackedShiftRightArithmeticI32x4Reg {
                             count: *count,
                         },
                         MachineSemanticKind::PackedShiftRightArithmeticI32x4Reg,
+                    ),
+                    Un::ShiftRightLogicalI32x8 { .. } => (
+                        SelectedInstructionKind::PackedShiftRightLogicalU32x4Reg { count: *count },
+                        MachineSemanticKind::PackedShiftRightLogicalU32x4Reg,
                     ),
                     _ => unreachable!(),
                 };
@@ -872,6 +1366,12 @@ pub(super) fn emit_int256(
                     let vout = push_typed_scratch(builder, reg_key, 1, vec_ty)?;
                     builder.emit(reg_kind, reg_key, &[vsrc, vout], provenance(row))?;
                     emit_store128(builder, vout, half)?;
+                }
+            }
+            Un::BitcastI32x8ToU8x32 | Un::BitcastI16x16ToU8x32 => {
+                for half in [0u32, 16u32] {
+                    let v = emit_load128(builder, input_ptrs[0], half)?;
+                    emit_store128(builder, v, half)?;
                 }
             }
             Un::WidenU8x16ToI16x16 => {

@@ -18,7 +18,7 @@ use platform_custody::capability::fs::{
 use crate::source_acquisition::SourceResolveError;
 use crate::source_acquisition::custody::lock::verify_retained_cache_parent_path;
 use crate::source_acquisition::custody::platform::{
-    verify_capability_cache_node_owner_and_mode, verify_macos_open_cache_extended_acl_custody,
+    verify_capability_cache_node_owner_and_mode, verify_macos_opened_cache_directory_acl_custody,
 };
 use crate::source_acquisition::custody::publication::{
     ProvisionalCacheDirectory, create_private_cache_directory, retain_private_cache_directory,
@@ -50,6 +50,7 @@ use crate::source_acquisition::error::cache_invalid;
 pub(crate) struct VerifiedGitRepository {
     pub(crate) entry_root: PathBuf,
     pub(crate) repository_path: PathBuf,
+    pub(crate) objects_path: PathBuf,
     pub(crate) entry_name: OsString,
     pub(crate) expected_metadata: Vec<u8>,
     pub(crate) cache_parent: CapabilityDirectory,
@@ -89,6 +90,28 @@ impl VerifiedGitRepository {
         execution_transport: GitExecutionTransport,
         limits: LocalSourceLimits,
     ) -> Result<Self, SourceResolveError> {
+        Self::open_with_config(
+            cache_parent,
+            entry_name,
+            entry_root,
+            url,
+            requested_rev,
+            execution_transport,
+            limits,
+        )
+        .map(|(verified, _)| verified)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn open_with_config(
+        cache_parent: &CapabilityDirectory,
+        entry_name: &OsStr,
+        entry_root: &Path,
+        url: &str,
+        requested_rev: &str,
+        execution_transport: GitExecutionTransport,
+        limits: LocalSourceLimits,
+    ) -> Result<(Self, &'static [u8]), SourceResolveError> {
         let (entry, entry_identity) = open_retained_git_directory(
             cache_parent,
             entry_name,
@@ -112,6 +135,7 @@ impl VerifiedGitRepository {
         let verified = Self {
             entry_root: entry_root.to_path_buf(),
             repository_path,
+            objects_path,
             entry_name: entry_name.to_os_string(),
             expected_metadata: git_cache_metadata(url, requested_rev, execution_transport),
             cache_parent: cache_parent.try_clone().at(entry_root)?,
@@ -122,8 +146,8 @@ impl VerifiedGitRepository {
             repository_identity,
             objects_identity,
         };
-        verified.verify_current(limits)?;
-        Ok(verified)
+        let canonical_config = verified.verify_current_config(limits)?;
+        Ok((verified, canonical_config))
     }
 
     pub(crate) fn path(&self) -> &Path {
@@ -156,7 +180,7 @@ impl VerifiedGitRepository {
             OsStr::new("objects"),
             &self.objects,
             &self.objects_identity,
-            &self.repository_path.join("objects"),
+            &self.objects_path,
             "Git object directory no longer identifies the retained directory",
         )
     }
@@ -165,6 +189,13 @@ impl VerifiedGitRepository {
         &self,
         limits: LocalSourceLimits,
     ) -> Result<(), SourceResolveError> {
+        self.verify_current_config(limits).map(|_| ())
+    }
+
+    pub(crate) fn verify_current_config(
+        &self,
+        limits: LocalSourceLimits,
+    ) -> Result<&'static [u8], SourceResolveError> {
         self.verify_identity()?;
         verify_cache_custody_from_open_root(
             &self.entry_root,
@@ -186,23 +217,19 @@ impl VerifiedGitRepository {
             ));
         }
         verify_git_repository_tree_from_open_root(&self.repository, &self.repository_path)?;
+        reject_retained_git_path(&self.objects, &self.objects_path, &["info", "alternates"])?;
         reject_retained_git_path(
             &self.objects,
-            &self.repository_path.join("objects"),
-            &["info", "alternates"],
-        )?;
-        reject_retained_git_path(
-            &self.objects,
-            &self.repository_path.join("objects"),
+            &self.objects_path,
             &["info", "http-alternates"],
         )?;
         reject_retained_git_path(&self.repository, &self.repository_path, &["commondir"])?;
-        self.read_canonical_config()?;
-        self.verify_identity()
+        let canonical_config = self.read_canonical_config()?;
+        self.verify_identity()?;
+        Ok(canonical_config)
     }
 
-    pub(crate) fn read_canonical_config(&self) -> Result<Vec<u8>, SourceResolveError> {
-        let config_path = self.repository_path.join("config");
+    pub(crate) fn read_canonical_config(&self) -> Result<&'static [u8], SourceResolveError> {
         let config = read_bounded_cache_record_from_open_directory(
             StorageCustodyKind::Git,
             &self.repository,
@@ -210,13 +237,16 @@ impl VerifiedGitRepository {
             Path::new("config"),
             GIT_CONFIG_SHA256.len(),
         )?;
-        if config.as_slice() != GIT_CONFIG_SHA1 && config.as_slice() != GIT_CONFIG_SHA256 {
-            return Err(cache_invalid(
-                &config_path,
+        if config.as_slice() == GIT_CONFIG_SHA1 {
+            Ok(GIT_CONFIG_SHA1)
+        } else if config.as_slice() == GIT_CONFIG_SHA256 {
+            Ok(GIT_CONFIG_SHA256)
+        } else {
+            Err(cache_invalid(
+                &self.repository_path.join("config"),
                 "local Git configuration is not the exact resolver-owned canonical file",
-            ));
+            ))
         }
-        Ok(config)
     }
 
     pub(crate) fn restore_canonical_config(
@@ -265,10 +295,10 @@ impl VerifiedGitRepository {
                     &path,
                     &identity,
                 )?;
-                verify_macos_open_cache_extended_acl_custody(
+                verify_macos_opened_cache_directory_acl_custody(
                     StorageCustodyKind::Git,
                     &path,
-                    &directory.try_clone().at(&path)?.into_std_file(),
+                    &directory,
                 )?;
                 (directory, identity)
             }

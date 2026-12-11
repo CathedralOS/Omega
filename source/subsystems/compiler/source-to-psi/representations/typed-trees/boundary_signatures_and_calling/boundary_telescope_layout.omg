@@ -1,0 +1,254 @@
+public const TELESCOPE_OK: u8 = 0u8;
+public const TELESCOPE_ERR_CAPACITY: u8 = 1u8;
+public const TELESCOPE_ERR_OUT_OF_RANGE: u8 = 2u8;
+public const TELESCOPE_ERR_DUPLICATE_ORDINAL_OR_NAME: u8 = 3u8;
+public const TELESCOPE_ERR_DUPLICATE_BINDER: u8 = 4u8;
+
+public const MAX_NATIVE_PARAMETERS: u64 = 64u64;
+
+public data DirectCallbackSpec [copy] {
+    name_id: u64;
+    binder_id: u64;
+    native_ordinal: u64;
+}
+
+public data TelescopeLayoutResult [copy] {
+    status: u8;
+    runtime_assigned_count: u64;
+    direct_count: u64;
+}
+
+public machine sort_direct_insert_loop(
+    items: @mutable [DirectCallbackSpec],
+    pos: u64
+)
+    requires pos < items.length
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> {
+        },
+        false -> {
+            let prev: DirectCallbackSpec = items[pos - 1u64];
+            let curr: DirectCallbackSpec = items[pos];
+            match prev.native_ordinal > curr.native_ordinal {
+                true -> {
+                    items[pos - 1u64] = curr;
+                    items[pos] = prev;
+                    sort_direct_insert_loop(items, pos - 1u64)
+                },
+                false -> {
+                }
+            }
+        }
+    }
+}
+
+public machine sort_direct_loop(
+    items: @mutable [DirectCallbackSpec],
+    count: u64,
+    idx: u64
+)
+    requires count <= items.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> {
+        },
+        false -> {
+            sort_direct_insert_loop(items, idx);
+            sort_direct_loop(items, count, idx + 1u64)
+        }
+    }
+}
+
+public machine has_name_conflict_loop(
+    names: @[u64],
+    count: u64,
+    needle: u64,
+    idx: u64
+) -> bool
+    requires count <= names.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> false,
+        false ->
+            match names[idx] == needle {
+                true -> true,
+                false -> has_name_conflict_loop(names, count, needle, idx + 1u64)
+            }
+    }
+}
+
+public machine has_prior_direct_conflict_loop(
+    items: @[DirectCallbackSpec],
+    limit: u64,
+    spec: DirectCallbackSpec,
+    idx: u64
+) -> u8
+    requires limit <= items.length
+    requires idx <= limit
+    terminates by limit - idx
+{
+    match idx == limit {
+        true -> TELESCOPE_OK,
+        false -> {
+            let prior: DirectCallbackSpec = items[idx];
+            match prior.native_ordinal == spec.native_ordinal || prior.name_id == spec.name_id {
+                true -> TELESCOPE_ERR_DUPLICATE_ORDINAL_OR_NAME,
+                false ->
+                    match prior.binder_id == spec.binder_id {
+                        true -> TELESCOPE_ERR_DUPLICATE_BINDER,
+                        false -> has_prior_direct_conflict_loop(items, limit, spec, idx + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_direct_callbacks_loop(
+    items: @[DirectCallbackSpec],
+    direct_count: u64,
+    runtime_names: @[u64],
+    runtime_count: u64,
+    total_slots: u64,
+    idx: u64
+) -> u8
+    requires direct_count <= items.length
+    requires runtime_count <= runtime_names.length
+    requires idx <= direct_count
+    terminates by direct_count - idx
+{
+    match idx == direct_count {
+        true -> TELESCOPE_OK,
+        false -> {
+            let spec: DirectCallbackSpec = items[idx];
+            match spec.native_ordinal >= total_slots {
+                true -> TELESCOPE_ERR_OUT_OF_RANGE,
+                false ->
+                    match has_name_conflict_loop(runtime_names, runtime_count, spec.name_id, 0u64) {
+                        true -> TELESCOPE_ERR_DUPLICATE_ORDINAL_OR_NAME,
+                        false -> {
+                            let prior_err: u8 = has_prior_direct_conflict_loop(items, idx, spec, 0u64);
+                            match prior_err == TELESCOPE_OK {
+                                false -> prior_err,
+                                true -> validate_direct_callbacks_loop(items, direct_count, runtime_names, runtime_count, total_slots, idx + 1u64)
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine skip_direct_ordinals_loop(
+    sorted_direct: @[DirectCallbackSpec],
+    direct_count: u64,
+    cursor: u64,
+    ordinal: u64
+) -> u64
+    requires direct_count <= sorted_direct.length
+    requires cursor <= direct_count
+    requires ordinal <= MAX_NATIVE_PARAMETERS
+    terminates by direct_count - cursor
+{
+    match cursor == direct_count {
+        true -> cursor,
+        false ->
+            match sorted_direct[cursor].native_ordinal == ordinal && ordinal < MAX_NATIVE_PARAMETERS {
+                true -> skip_direct_ordinals_loop(sorted_direct, direct_count, cursor + 1u64, ordinal + 1u64),
+                false -> cursor
+            }
+    }
+}
+
+public machine assign_runtime_ordinals_loop(
+    sorted_direct: @[DirectCallbackSpec],
+    direct_count: u64,
+    runtime_count: u64,
+    out_ordinals: @mutable [u64],
+    rt_idx: u64,
+    direct_cursor: u64,
+    next_ordinal: u64
+) -> u64
+    requires direct_count <= sorted_direct.length
+    requires runtime_count <= out_ordinals.length
+    requires rt_idx <= runtime_count
+    requires direct_cursor <= direct_count
+    requires next_ordinal <= MAX_NATIVE_PARAMETERS
+    terminates by runtime_count - rt_idx
+{
+    match rt_idx == runtime_count {
+        true -> rt_idx,
+        false -> {
+            let advanced_cursor: u64 = skip_direct_ordinals_loop(sorted_direct, direct_count, direct_cursor, next_ordinal);
+            let skipped: u64 = match advanced_cursor >= direct_cursor {
+                true -> advanced_cursor - direct_cursor,
+                false -> 0u64
+            };
+            let assigned: u64 = match skipped <= MAX_NATIVE_PARAMETERS - next_ordinal {
+                true -> next_ordinal + skipped,
+                false -> MAX_NATIVE_PARAMETERS
+            };
+            out_ordinals[rt_idx] = assigned;
+            let bump: u64 = match assigned < MAX_NATIVE_PARAMETERS {
+                true -> assigned + 1u64,
+                false -> MAX_NATIVE_PARAMETERS
+            };
+            let next_cur: u64 = match advanced_cursor <= direct_count {
+                true -> advanced_cursor,
+                false -> direct_count
+            };
+            assign_runtime_ordinals_loop(sorted_direct, direct_count, runtime_count, out_ordinals, rt_idx + 1u64, next_cur, bump)
+        }
+    }
+}
+
+public machine plan_boundary_telescope(
+    direct_items: @mutable [DirectCallbackSpec],
+    direct_count: u64,
+    runtime_names: @[u64],
+    runtime_count: u64,
+    out_runtime_ordinals: @mutable [u64]
+) -> TelescopeLayoutResult
+    requires direct_count <= direct_items.length
+    requires runtime_count <= runtime_names.length
+    requires runtime_count <= out_runtime_ordinals.length
+    requires direct_count <= MAX_NATIVE_PARAMETERS
+    requires runtime_count <= MAX_NATIVE_PARAMETERS
+{
+    let total: u64 = runtime_count + direct_count;
+    match total > MAX_NATIVE_PARAMETERS {
+        true -> TelescopeLayoutResult {
+                status: TELESCOPE_ERR_CAPACITY,
+                runtime_assigned_count: 0u64,
+                direct_count: direct_count
+            },
+        false -> {
+            let valid_status: u8 = validate_direct_callbacks_loop(@direct_items[..], direct_count, runtime_names, runtime_count, total, 0u64);
+            match valid_status == TELESCOPE_OK {
+                false -> TelescopeLayoutResult {
+                        status: valid_status,
+                        runtime_assigned_count: 0u64,
+                        direct_count: direct_count
+                    },
+                true -> {
+                    match direct_count > 1u64 {
+                        true -> sort_direct_loop(direct_items, direct_count, 1u64),
+                        false -> {
+                        }
+                    };
+                    let assigned: u64 = assign_runtime_ordinals_loop(@direct_items[..], direct_count, runtime_count, out_runtime_ordinals, 0u64, 0u64, 0u64);
+                    TelescopeLayoutResult {
+                        status: TELESCOPE_OK,
+                        runtime_assigned_count: assigned,
+                        direct_count: direct_count
+                    }
+                }
+            }
+        }
+    }
+}

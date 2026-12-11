@@ -1,0 +1,8 @@
+use content_quotient_opacity_test.omg as cqotest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "content_quotient_opacity" };
+    _ = builder.tests.group::<|cqotest|::ContentQuotientOpacityTests::run>();
+}

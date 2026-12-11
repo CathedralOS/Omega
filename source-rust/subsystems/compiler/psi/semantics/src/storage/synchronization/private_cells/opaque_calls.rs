@@ -23,6 +23,9 @@ fn returns_without_escaping_loans(
         && call.required_contract.is_none()
         && call.arguments.len() == row.scalar_parameters.len()
         && call.structural_arguments.len() == row.structural_parameters.len()
+        && row.reference_outputs.is_empty()
+        && row.program_local_root_introductions.is_empty()
+        && row.published_synchronous_entries.is_empty()
         && match &operation.result {
             OperationResult::Unit | OperationResult::Scalar(_) => true,
             OperationResult::Structural(result) => {
@@ -37,9 +40,6 @@ fn returns_without_escaping_loans(
                     )
             }
         }
-        && row.reference_outputs.is_empty()
-        && row.program_local_root_introductions.is_empty()
-        && row.published_synchronous_entries.is_empty()
 }
 
 pub(super) fn returns_without_new_authority(

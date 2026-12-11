@@ -1,0 +1,577 @@
+use validation.omg;
+use supply_resolution.omg as resolution;
+
+public trait Stage08ProviderSupplyTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_applied_receiver_isolation_and_explicit_roots()
+    satisfies Stage08ProviderSupplyTests::run
+    crashes? Trap
+    terminates?
+{
+    // Mirrors Rust test `a_provider_for_one_receiver_does_not_supply_another_receiver_or_the_template`.
+    let slot_symbol: |validation|::SymbolIdentity = |validation|::SymbolIdentity { arena_index: 1u32, generation: 1u32 };
+    let template_symbol: |validation|::SymbolIdentity = |validation|::SymbolIdentity { arena_index: 2u32, generation: 1u32 };
+    let first_requirement: |validation|::ReachedBoundaryRequirement = |validation|::ReachedBoundaryRequirement {
+        boundary_id: 1u32,
+        requirement_symbol: |validation|::SymbolIdentity { arena_index: 3u32, generation: 1u32 },
+        slot_symbol: slot_symbol,
+        has_application: true,
+        template_symbol: template_symbol,
+        receiving_trait_application_id: 17u32,
+        callable_application_id: 117u32
+    };
+    let second_requirement: |validation|::ReachedBoundaryRequirement = |validation|::ReachedBoundaryRequirement {
+        boundary_id: 2u32,
+        requirement_symbol: |validation|::SymbolIdentity { arena_index: 4u32, generation: 1u32 },
+        slot_symbol: slot_symbol,
+        has_application: true,
+        template_symbol: template_symbol,
+        receiving_trait_application_id: 29u32,
+        callable_application_id: 129u32
+    };
+    let open_requirement: |validation|::ReachedBoundaryRequirement = |validation|::ReachedBoundaryRequirement {
+        boundary_id: 3u32,
+        requirement_symbol: template_symbol,
+        slot_symbol: slot_symbol,
+        has_application: false,
+        template_symbol: |validation|::SymbolIdentity { arena_index: 0u32, generation: 0u32 },
+        receiving_trait_application_id: 0u32,
+        callable_application_id: 0u32
+    };
+    let empty_family: [|validation|::SymbolIdentity; 1] = [|validation|::SymbolIdentity { arena_index: 0u32, generation: 0u32 }];
+    let applied_trait_selection: |validation|::ProviderSelectionRow = |validation|::ProviderSelectionRow {
+        target_id: 1u32,
+        subject_kind: |validation|::SUBJECT_BOUNDARY_TRAIT,
+        subject_symbol: slot_symbol,
+        subject_application_id: 17u32,
+        family_start: 0u32,
+        family_count: 0u32,
+        provider_symbol: |validation|::SymbolIdentity { arena_index: 10u32, generation: 1u32 },
+        provider_application_id: 0u32
+    };
+    let applied_requirement_selection: |validation|::ProviderSelectionRow = |validation|::ProviderSelectionRow {
+        target_id: 1u32,
+        subject_kind: |validation|::SUBJECT_BOUNDARY_REQUIREMENT,
+        subject_symbol: template_symbol,
+        subject_application_id: 117u32,
+        family_start: 0u32,
+        family_count: 0u32,
+        provider_symbol: |validation|::SymbolIdentity { arena_index: 10u32, generation: 1u32 },
+        provider_application_id: 0u32
+    };
+
+    require_true(|validation|::names_requirement(applied_trait_selection, @empty_family[..], first_requirement));
+    require_true(!|validation|::names_requirement(applied_trait_selection, @empty_family[..], second_requirement));
+    require_true(!|validation|::names_requirement(applied_trait_selection, @empty_family[..], open_requirement));
+
+    require_true(|validation|::names_requirement(applied_requirement_selection, @empty_family[..], first_requirement));
+    require_true(!|validation|::names_requirement(applied_requirement_selection, @empty_family[..], second_requirement));
+    require_true(!|validation|::names_requirement(applied_requirement_selection, @empty_family[..], open_requirement));
+
+    // Explicit Build requirements with operator family expansion and target filtering.
+    let operator_member: |validation|::SymbolIdentity = |validation|::SymbolIdentity { arena_index: 9u32, generation: 2u32 };
+    let family_coordinates: [|validation|::SymbolIdentity; 1] = [operator_member];
+    let operator_requirement: |validation|::ReachedBoundaryRequirement = |validation|::ReachedBoundaryRequirement {
+        boundary_id: 5u32,
+        requirement_symbol: operator_member,
+        slot_symbol: |validation|::SymbolIdentity { arena_index: 8u32, generation: 1u32 },
+        has_application: false,
+        template_symbol: |validation|::SymbolIdentity { arena_index: 0u32, generation: 0u32 },
+        receiving_trait_application_id: 0u32,
+        callable_application_id: 0u32
+    };
+    let declared_requirements: [|validation|::ReachedBoundaryRequirement; 4] = [
+        operator_requirement,
+        second_requirement,
+        first_requirement,
+        open_requirement
+    ];
+    let other_target_selection: |validation|::ProviderSelectionRow = |validation|::ProviderSelectionRow {
+        target_id: 2u32,
+        subject_kind: |validation|::SUBJECT_BOUNDARY_TRAIT,
+        subject_symbol: slot_symbol,
+        subject_application_id: 29u32,
+        family_start: 0u32,
+        family_count: 0u32,
+        provider_symbol: |validation|::SymbolIdentity { arena_index: 11u32, generation: 1u32 },
+        provider_application_id: 0u32
+    };
+    let operator_family_selection: |validation|::ProviderSelectionRow = |validation|::ProviderSelectionRow {
+        target_id: |validation|::ANY_TARGET,
+        subject_kind: |validation|::SUBJECT_OPERATOR_FAMILY,
+        subject_symbol: |validation|::SymbolIdentity { arena_index: 0u32, generation: 0u32 },
+        subject_application_id: 0u32,
+        family_start: 0u32,
+        family_count: 1u32,
+        provider_symbol: |validation|::SymbolIdentity { arena_index: 12u32, generation: 1u32 },
+        provider_application_id: 0u32
+    };
+    let build_selections: [|validation|::ProviderSelectionRow; 3] = [
+        applied_trait_selection,
+        other_target_selection,
+        operator_family_selection
+    ];
+    mutable scratch_keys: [|validation|::SelectionDeclarationKey; 8];
+    mutable out_boundaries: [u32; 8];
+    let root_count: u64 = |validation|::explicit_build_requirements(
+        @declared_requirements[..],
+        @build_selections[..],
+        @family_coordinates[..],
+        1u32,
+        @mutable scratch_keys[..],
+        @mutable out_boundaries[..]
+    );
+    require_true(root_count == 2u64);
+    require_true(out_boundaries[0] == 1u32);
+    require_true(out_boundaries[1] == 5u32);
+}
+
+public machine test_unplanned_demands_and_boundary_classification()
+    satisfies Stage08ProviderSupplyTests::run
+    crashes? Trap
+    terminates?
+{
+    // Mirrors Rust test `only_scheduled_activations_need_a_runtime_provider`.
+    let clean_summary: |validation|::ModuleDemandSummary = |validation|::ModuleDemandSummary {
+        provider_instance_requirement_count: 0u32,
+        boundary_application_candidate_count: 0u32,
+        boundary_application_demand_count: 0u32,
+        installed_interrupt_registration_count: 0u32
+    };
+    let admitted_callbacks: [|validation|::CallbackApplicationRow; 1] = [|validation|::CallbackApplicationRow { entry_admitted: true, has_boundary: true, body_machine_id: 2u32 }];
+    let caller_only_origins: [u8; 1] = [|validation|::ACTIVATION_ORIGIN_CALLER];
+    require_true(|validation|::unplanned_demands_mask(clean_summary, @admitted_callbacks[..], @caller_only_origins[..]) == |validation|::UNPLANNED_NONE);
+
+    let scheduled_origins: [u8; 2] = [
+        |validation|::ACTIVATION_ORIGIN_CALLER,
+        |validation|::ACTIVATION_ORIGIN_TASK_RUNTIME
+    ];
+    require_true(|validation|::unplanned_demands_mask(clean_summary, @admitted_callbacks[..], @scheduled_origins[..]) == |validation|::UNPLANNED_TASK_ACTIVATION);
+
+    let unpermitted_callbacks: [|validation|::CallbackApplicationRow; 1] = [|validation|::CallbackApplicationRow { entry_admitted: true, has_boundary: false, body_machine_id: 2u32 }];
+    require_true(|validation|::unplanned_demands_mask(clean_summary, @unpermitted_callbacks[..], @caller_only_origins[..]) == |validation|::UNPLANNED_CALLBACK);
+
+    // Direct compiler primitive and generated accessor bitmap classification.
+    let provider_row: |validation|::BoundaryDeclarationRow = |validation|::BoundaryDeclarationRow {
+        boundary_id: 1u32,
+        identity_id: 10u32,
+        has_numeric_intrinsic: false,
+        declaration_role: |validation|::BOUNDARY_ROLE_CALLABLE,
+        has_callable_declaration: true,
+        execution_mode: |validation|::EXECUTION_PROVIDER
+    };
+    let numeric_row: |validation|::BoundaryDeclarationRow = |validation|::BoundaryDeclarationRow {
+        boundary_id: 2u32,
+        identity_id: 20u32,
+        has_numeric_intrinsic: true,
+        declaration_role: |validation|::BOUNDARY_ROLE_CALLABLE,
+        has_callable_declaration: true,
+        execution_mode: |validation|::EXECUTION_NUMERIC_PRIMITIVE
+    };
+    require_true(!|validation|::is_direct_compiler_primitive(provider_row));
+    require_true(|validation|::is_direct_compiler_primitive(numeric_row));
+    require_true(|validation|::check_unplanned_boundary(true, provider_row) == |validation|::BOUNDARY_PLANNABLE);
+    require_true(|validation|::check_unplanned_boundary(false, provider_row) == |validation|::BOUNDARY_UNDECLARED);
+    require_true(|validation|::check_unplanned_boundary(true, numeric_row) == |validation|::BOUNDARY_NUMERIC_INTRINSIC);
+
+    let accessor_ops: [u32; 2] = [3u32, 6u32];
+    mutable accessor_bitmap: [bool; 8];
+    |validation|::build_generated_accessor_bitmap(@accessor_ops[..], @mutable accessor_bitmap[..]);
+    require_true(!|validation|::is_generated_accessor_from_bitmap(@accessor_bitmap[..], 1u32));
+    require_true(|validation|::is_generated_accessor_from_bitmap(@accessor_bitmap[..], 3u32));
+    require_true(|validation|::is_generated_accessor_from_bitmap(@accessor_bitmap[..], 6u32));
+
+    // Numeric target support verification.
+    let float_machine_symbol: |validation|::SymbolIdentity = |validation|::SymbolIdentity { arena_index: 44u32, generation: 1u32 };
+    let capability_entries: [|validation|::NumericSupportEntry; 2] = [
+        |validation|::NumericSupportEntry {
+            identity_id: 20u32,
+            support_kind: |validation|::NUMERIC_SUPPORT_CHECKED_MACHINE,
+            checked_machine_symbol: float_machine_symbol,
+            checked_machine_identity_id: 200u32
+        },
+        |validation|::NumericSupportEntry {
+            identity_id: 21u32,
+            support_kind: |validation|::NUMERIC_SUPPORT_UNSUPPORTED,
+            checked_machine_symbol: |validation|::SymbolIdentity { arena_index: 0u32, generation: 0u32 },
+            checked_machine_identity_id: 0u32
+        }
+    ];
+    let ok_check: |validation|::NumericCheckResult = |validation|::check_numeric_support(numeric_row, 7u32, true, 7u32, @capability_entries[..]);
+    require_true(ok_check.status == |validation|::NUMERIC_CHECK_CHECKED_MACHINE);
+    require_true(ok_check.checked_machine_symbol.arena_index == 44u32);
+    require_true(ok_check.checked_machine_identity_id == 200u32);
+
+    let wrong_target_check: |validation|::NumericCheckResult = |validation|::check_numeric_support(numeric_row, 8u32, true, 7u32, @capability_entries[..]);
+    require_true(wrong_target_check.status == |validation|::NUMERIC_CHECK_UNRECOGNIZED_TARGET);
+}
+
+public machine test_single_pass_choose_supply_and_fixed_point_reachability()
+    satisfies Stage08ProviderSupplyTests::run
+    crashes? Trap
+    terminates?
+{
+    // Verify single-pass precedence: Build > NativeBinding > TargetDefault.
+    let supplies_build_wins: [|resolution|::ProviderSupplyCandidate; 3] = [
+        |resolution|::ProviderSupplyCandidate {
+            authority: |resolution|::AUTHORITY_TARGET_DEFAULT,
+            selection_kind: |resolution|::SUPPLY_KIND_CHECKED,
+            source_index: 0u32
+        },
+        |resolution|::ProviderSupplyCandidate {
+            authority: |resolution|::AUTHORITY_NATIVE_BINDING,
+            selection_kind: |resolution|::SUPPLY_KIND_NATIVE,
+            source_index: 1u32
+        },
+        |resolution|::ProviderSupplyCandidate {
+            authority: |resolution|::AUTHORITY_BUILD,
+            selection_kind: |resolution|::SUPPLY_KIND_CHECKED,
+            source_index: 2u32
+        }
+    ];
+    let winner: |resolution|::ChooseSupplyResult = |resolution|::choose_supply(@supplies_build_wins[..], 3u64);
+    require_true(winner.status == |resolution|::CHOOSE_UNIQUE);
+    require_true(winner.winner_authority == |resolution|::AUTHORITY_BUILD);
+    require_true(winner.winner_index == 2u32);
+
+    let supplies_competing: [|resolution|::ProviderSupplyCandidate; 2] = [
+        |resolution|::ProviderSupplyCandidate {
+            authority: |resolution|::AUTHORITY_BUILD,
+            selection_kind: |resolution|::SUPPLY_KIND_CHECKED,
+            source_index: 0u32
+        },
+        |resolution|::ProviderSupplyCandidate {
+            authority: |resolution|::AUTHORITY_BUILD,
+            selection_kind: |resolution|::SUPPLY_KIND_CHECKED,
+            source_index: 1u32
+        }
+    ];
+    let conflict: |resolution|::ChooseSupplyResult = |resolution|::choose_supply(@supplies_competing[..], 2u64);
+    require_true(conflict.status == |resolution|::CHOOSE_COMPETING);
+    require_true(conflict.competing_count == 2u32);
+
+    let empty_choice: |resolution|::ChooseSupplyResult = |resolution|::choose_supply(@supplies_competing[..], 0u64);
+    require_true(empty_choice.status == |resolution|::CHOOSE_UNSUPPLIED);
+
+    // Fixed-point reachability test:
+    // Machine 1 (entry) calls boundary 1.
+    // Boundary 1 is supplied by Build -> judged machine 2.
+    // Machine 2 calls boundary 2 (supplied by TargetDefault -> judged machine 3)
+    // and boundary 3 (numeric primitive -> checked float machine 4).
+    let slot_a: |validation|::SymbolIdentity = |validation|::SymbolIdentity { arena_index: 10u32, generation: 1u32 };
+    let req_a: |validation|::SymbolIdentity = |validation|::SymbolIdentity { arena_index: 11u32, generation: 1u32 };
+    let slot_b: |validation|::SymbolIdentity = |validation|::SymbolIdentity { arena_index: 20u32, generation: 1u32 };
+    let req_b: |validation|::SymbolIdentity = |validation|::SymbolIdentity { arena_index: 21u32, generation: 1u32 };
+    let provider_a_sym: |validation|::SymbolIdentity = |validation|::SymbolIdentity { arena_index: 30u32, generation: 1u32 };
+    let provider_b_sym: |validation|::SymbolIdentity = |validation|::SymbolIdentity { arena_index: 31u32, generation: 1u32 };
+    let float_req_sym: |validation|::SymbolIdentity = |validation|::SymbolIdentity { arena_index: 40u32, generation: 1u32 };
+    let float_body_sym: |validation|::SymbolIdentity = |validation|::SymbolIdentity { arena_index: 41u32, generation: 1u32 };
+
+    let boundary_declarations: [|validation|::BoundaryDeclarationRow; 3] = [
+        |validation|::BoundaryDeclarationRow {
+            boundary_id: 1u32,
+            identity_id: 101u32,
+            has_numeric_intrinsic: false,
+            declaration_role: |validation|::BOUNDARY_ROLE_CALLABLE,
+            has_callable_declaration: true,
+            execution_mode: |validation|::EXECUTION_PROVIDER
+        },
+        |validation|::BoundaryDeclarationRow {
+            boundary_id: 2u32,
+            identity_id: 102u32,
+            has_numeric_intrinsic: false,
+            declaration_role: |validation|::BOUNDARY_ROLE_CALLABLE,
+            has_callable_declaration: true,
+            execution_mode: |validation|::EXECUTION_PROVIDER
+        },
+        |validation|::BoundaryDeclarationRow {
+            boundary_id: 3u32,
+            identity_id: 103u32,
+            has_numeric_intrinsic: true,
+            declaration_role: |validation|::BOUNDARY_ROLE_CALLABLE,
+            has_callable_declaration: true,
+            execution_mode: |validation|::EXECUTION_NUMERIC_PRIMITIVE
+        }
+    ];
+    let declared_requirements: [|validation|::ReachedBoundaryRequirement; 2] = [
+        |validation|::ReachedBoundaryRequirement {
+            boundary_id: 2u32,
+            requirement_symbol: req_b,
+            slot_symbol: slot_b,
+            has_application: false,
+            template_symbol: |validation|::SymbolIdentity { arena_index: 0u32, generation: 0u32 },
+            receiving_trait_application_id: 0u32,
+            callable_application_id: 0u32
+        },
+        |validation|::ReachedBoundaryRequirement {
+            boundary_id: 1u32,
+            requirement_symbol: req_a,
+            slot_symbol: slot_a,
+            has_application: false,
+            template_symbol: |validation|::SymbolIdentity { arena_index: 0u32, generation: 0u32 },
+            receiving_trait_application_id: 0u32,
+            callable_application_id: 0u32
+        }
+    ];
+    let boundary_source_symbols: [|validation|::SymbolIdentity; 4] = [
+        |validation|::SymbolIdentity { arena_index: 0u32, generation: 0u32 },
+        req_a,
+        req_b,
+        float_req_sym
+    ];
+    let initial_roots: [u32; 1] = [1u32];
+    let machine_callee_offsets: [u32; 6] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    let machine_callee_ids: [u32; 1] = [0u32];
+    // Machine 1 -> [boundary 1], Machine 2 -> [boundary 2, boundary 3], Machine 3/4 -> [].
+    let machine_boundary_offsets: [u32; 6] = [0u32, 0u32, 1u32, 3u32, 3u32, 3u32];
+    let machine_boundary_ids: [u32; 3] = [1u32, 2u32, 3u32];
+
+    let judged_providers: [|resolution|::JudgedProviderRow; 3] = [
+        |resolution|::JudgedProviderRow {
+            provider_symbol: provider_a_sym,
+            requirement_symbol: req_a,
+            machine_id: 2u32
+        },
+        |resolution|::JudgedProviderRow {
+            provider_symbol: provider_b_sym,
+            requirement_symbol: req_b,
+            machine_id: 3u32
+        },
+        |resolution|::JudgedProviderRow {
+            provider_symbol: float_body_sym,
+            requirement_symbol: float_req_sym,
+            machine_id: 4u32
+        }
+    ];
+    let provider_candidates: [|resolution|::ProviderCandidateRow; 1] = [|resolution|::ProviderCandidateRow { boundary_id: 3u32, candidate_machine_id: 4u32, provider_identity_id: 400u32 }];
+    let build_selections: [|validation|::ProviderSelectionRow; 1] = [|validation|::ProviderSelectionRow { target_id: 5u32, subject_kind: |validation|::SUBJECT_BOUNDARY_TRAIT, subject_symbol: slot_a, subject_application_id: 0u32, family_start: 0u32, family_count: 0u32, provider_symbol: provider_a_sym, provider_application_id: 0u32 }];
+    let default_selections: [|resolution|::TargetDefaultSelectionRow; 1] = [|resolution|::TargetDefaultSelectionRow { group_target_id: 5u32, selection: |validation|::ProviderSelectionRow { target_id: |validation|::ANY_TARGET, subject_kind: |validation|::SUBJECT_BOUNDARY_TRAIT, subject_symbol: slot_b, subject_application_id: 0u32, family_start: 0u32, family_count: 0u32, provider_symbol: provider_b_sym, provider_application_id: 0u32 } }];
+    let native_bindings: [|resolution|::NativeBindingRow; 1] = [|resolution|::NativeBindingRow { target_id: 99u32, slot_symbol: slot_a, requirement_symbol: req_a, application_present: false, is_import_locator: false, has_type_parameters: false, materialized_identity_id: 0u32, materialization_ok: true, matches_any_slot_requirement: false }];
+    let capability_entries: [|validation|::NumericSupportEntry; 1] = [|validation|::NumericSupportEntry { identity_id: 103u32, support_kind: |validation|::NUMERIC_SUPPORT_CHECKED_MACHINE, checked_machine_symbol: float_body_sym, checked_machine_identity_id: 400u32 }];
+    let empty_callbacks: [|validation|::CallbackApplicationRow; 1] = [|validation|::CallbackApplicationRow { entry_admitted: true, has_boundary: true, body_machine_id: |validation|::NO_INDEX }];
+    let empty_origins: [u8; 1] = [|validation|::ACTIVATION_ORIGIN_CALLER];
+    let empty_family: [|validation|::SymbolIdentity; 1] = [|validation|::SymbolIdentity { arena_index: 0u32, generation: 0u32 }];
+    let accessor_bitmap: [bool; 6];
+    let explicit_boundary_ids: [u32; 1] = [0u32];
+
+    mutable declared_index_by_boundary: [u32; 6];
+    mutable declaration_index_by_boundary: [u32; 6];
+    |resolution|::build_declared_boundary_index(@declared_requirements[..], @mutable declared_index_by_boundary[..]);
+    |resolution|::build_declaration_boundary_index(@boundary_declarations[..], @mutable declaration_index_by_boundary[..]);
+
+    mutable scratch_visited_machines: [bool; 8];
+    mutable scratch_machine_queue: [u32; 8];
+    mutable scratch_visited_boundaries: [bool; 8];
+    mutable scratch_resolved_machine_by_boundary: [u32; 8];
+    mutable scratch_supplies: [|resolution|::ProviderSupplyCandidate; 8];
+    mutable out_demanded_requirements: [|resolution|::DemandedRequirementRow; 8];
+    mutable out_demanded_numeric: [|resolution|::DemandedNumericRow; 8];
+
+    let summary: |resolution|::PrepareSupplySummary = |resolution|::prepare_target_supply(
+        |resolution|::PURPOSE_PRODUCT,
+        5u32,
+        |validation|::ModuleDemandSummary {
+            provider_instance_requirement_count: 0u32,
+            boundary_application_candidate_count: 0u32,
+            boundary_application_demand_count: 0u32,
+            installed_interrupt_registration_count: 0u32
+        },
+        @empty_callbacks[..],
+        @empty_origins[..],
+        @boundary_declarations[..],
+        @accessor_bitmap[..],
+        @declared_requirements[..],
+        @boundary_source_symbols[..],
+        @initial_roots[..],
+        @machine_callee_offsets[..],
+        @machine_callee_ids[..],
+        @machine_boundary_offsets[..],
+        @machine_boundary_ids[..],
+        @judged_providers[..],
+        @provider_candidates[..],
+        @build_selections[..],
+        @default_selections[..],
+        @native_bindings[..],
+        @empty_family[..],
+        true,
+        5u32,
+        @capability_entries[..],
+        @declared_index_by_boundary[..],
+        @declaration_index_by_boundary[..],
+        @explicit_boundary_ids[..],
+        0u64,
+        @mutable scratch_visited_machines[..],
+        @mutable scratch_machine_queue[..],
+        @mutable scratch_visited_boundaries[..],
+        @mutable scratch_resolved_machine_by_boundary[..],
+        @mutable scratch_supplies[..],
+        @mutable out_demanded_requirements[..],
+        @mutable out_demanded_numeric[..]
+    );
+
+    require_true(summary.refusal_mask == |resolution|::REFUSAL_NONE);
+    require_true(summary.demanded_requirement_count == 2u64);
+    require_true(out_demanded_requirements[0].boundary_id == 1u32);
+    require_true(out_demanded_requirements[0].chosen_authority == |resolution|::AUTHORITY_BUILD);
+    require_true(out_demanded_requirements[0].realization_machine_id == 2u32);
+    require_true(out_demanded_requirements[1].boundary_id == 2u32);
+    require_true(out_demanded_requirements[1].chosen_authority == |resolution|::AUTHORITY_TARGET_DEFAULT);
+    require_true(out_demanded_requirements[1].realization_machine_id == 3u32);
+    require_true(summary.demanded_numeric_count == 1u64);
+    require_true(out_demanded_numeric[0].boundary_id == 3u32);
+    require_true(out_demanded_numeric[0].realization_machine_id == 4u32);
+
+    // Targetless check must refuse when a boundary requirement is reached.
+    let targetless_summary: |resolution|::PrepareSupplySummary = |resolution|::prepare_target_supply(
+        |resolution|::PURPOSE_PRODUCT,
+        |validation|::ANY_TARGET,
+        |validation|::ModuleDemandSummary {
+            provider_instance_requirement_count: 0u32,
+            boundary_application_candidate_count: 0u32,
+            boundary_application_demand_count: 0u32,
+            installed_interrupt_registration_count: 0u32
+        },
+        @empty_callbacks[..],
+        @empty_origins[..],
+        @boundary_declarations[..],
+        @accessor_bitmap[..],
+        @declared_requirements[..],
+        @boundary_source_symbols[..],
+        @initial_roots[..],
+        @machine_callee_offsets[..],
+        @machine_callee_ids[..],
+        @machine_boundary_offsets[..],
+        @machine_boundary_ids[..],
+        @judged_providers[..],
+        @provider_candidates[..],
+        @build_selections[..],
+        @default_selections[..],
+        @native_bindings[..],
+        @empty_family[..],
+        false,
+        0u32,
+        @capability_entries[..],
+        @declared_index_by_boundary[..],
+        @declaration_index_by_boundary[..],
+        @explicit_boundary_ids[..],
+        0u64,
+        @mutable scratch_visited_machines[..],
+        @mutable scratch_machine_queue[..],
+        @mutable scratch_visited_boundaries[..],
+        @mutable scratch_resolved_machine_by_boundary[..],
+        @mutable scratch_supplies[..],
+        @mutable out_demanded_requirements[..],
+        @mutable out_demanded_numeric[..]
+    );
+    require_true((targetless_summary.refusal_mask & |resolution|::REFUSAL_BOUNDARY_REQUIRES_TARGET) != 0u32);
+}
+
+public machine test_reached_native_bindings_and_package_review_inventory()
+    satisfies Stage08ProviderSupplyTests::run
+    crashes? Trap
+    terminates?
+{
+    let slot_symbol: |validation|::SymbolIdentity = |validation|::SymbolIdentity { arena_index: 5u32, generation: 1u32 };
+    let req_first: |validation|::SymbolIdentity = |validation|::SymbolIdentity { arena_index: 6u32, generation: 1u32 };
+    let req_generic: |validation|::SymbolIdentity = |validation|::SymbolIdentity { arena_index: 7u32, generation: 1u32 };
+
+    let native_bindings: [|resolution|::NativeBindingRow; 2] = [
+        |resolution|::NativeBindingRow {
+            target_id: 3u32,
+            slot_symbol: slot_symbol,
+            requirement_symbol: req_first,
+            application_present: false,
+            is_import_locator: false,
+            has_type_parameters: false,
+            materialized_identity_id: 777u32,
+            materialization_ok: true,
+            matches_any_slot_requirement: false
+        },
+        |resolution|::NativeBindingRow {
+            target_id: 3u32,
+            slot_symbol: slot_symbol,
+            requirement_symbol: req_generic,
+            application_present: false,
+            is_import_locator: true,
+            has_type_parameters: true,
+            materialized_identity_id: 888u32,
+            materialization_ok: true,
+            matches_any_slot_requirement: false
+        }
+    ];
+    let reached_boundaries: [u32; 2] = [1u32, 2u32];
+    let boundary_source_symbols: [|validation|::SymbolIdentity; 3] = [
+        |validation|::SymbolIdentity { arena_index: 0u32, generation: 0u32 },
+        req_first,
+        req_first
+    ];
+    let boundary_callable_identities: [u32; 3] = [0u32, 777u32, 777u32];
+    mutable scratch_seen: [|validation|::SymbolIdentity; 4];
+    mutable reached_rows: [|resolution|::ReachedNativeBindingRow; 4];
+    let reached_count: u64 = |resolution|::collect_reached_native_bindings(
+        3u32,
+        @native_bindings[..],
+        @reached_boundaries[..],
+        @boundary_source_symbols[..],
+        @boundary_callable_identities[..],
+        @mutable scratch_seen[..],
+        @mutable reached_rows[..]
+    );
+    require_true(reached_count == 2u64);
+    require_true(reached_rows[0].status == |resolution|::NATIVE_BINDING_OK);
+    require_true(reached_rows[1].status == |resolution|::NATIVE_BINDING_ERR_DUPLICATE_OCCURRENCE);
+
+    // Package review inventory: first binding matches boundary 1, second is an unused generic import.
+    let declared: [|validation|::ReachedBoundaryRequirement; 2] = [
+        |validation|::ReachedBoundaryRequirement {
+            boundary_id: 1u32,
+            requirement_symbol: req_first,
+            slot_symbol: slot_symbol,
+            has_application: false,
+            template_symbol: |validation|::SymbolIdentity { arena_index: 0u32, generation: 0u32 },
+            receiving_trait_application_id: 0u32,
+            callable_application_id: 0u32
+        },
+        |validation|::ReachedBoundaryRequirement {
+            boundary_id: 2u32,
+            requirement_symbol: req_generic,
+            slot_symbol: slot_symbol,
+            has_application: false,
+            template_symbol: |validation|::SymbolIdentity { arena_index: 0u32, generation: 0u32 },
+            receiving_trait_application_id: 0u32,
+            callable_application_id: 0u32
+        }
+    ];
+    mutable sorted_indices: [u32; 4];
+    mutable review_entries: [|resolution|::PackageReviewBindingEntry; 4];
+    let review_result: |resolution|::PackageReviewBindingsResult = |resolution|::collect_package_review_bindings(
+        3u32,
+        @native_bindings[..],
+        @declared[..],
+        @mutable sorted_indices[..],
+        @mutable review_entries[..]
+    );
+    require_true(review_result.status == |resolution|::REVIEW_BINDINGS_OK);
+    require_true(review_result.entry_count == 2u64);
+    require_true(review_entries[0].boundary_id == 1u32 && !review_entries[0].is_unused_generic_import);
+    require_true(review_entries[1].is_unused_generic_import && review_entries[1].binding_index == 1u32);
+}

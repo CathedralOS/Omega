@@ -366,6 +366,18 @@ impl Field<semantic_vocabulary::PackedIntegerBinaryOperation> for PackedIntegerB
             UnpackHighBytesInLanesU8x32 => writer.u8(128),
             UnpackLowWordsInLanesU8x32 => writer.u8(129),
             UnpackHighWordsInLanesU8x32 => writer.u8(130),
+            MinI32x8 => writer.u8(139),
+            MaxI32x8 => writer.u8(132),
+            BitAndI32x8 => writer.u8(133),
+            BitOrI32x8 => writer.u8(134),
+            PermuteVarI32x8 => writer.u8(135),
+            MinI16x16 => writer.u8(136),
+            MaxI16x16 => writer.u8(137),
+            BitOrI16x16 => writer.u8(138),
+            CmpGtI16x16 => writer.u8(140),
+            BitAndI16x16 => writer.u8(141),
+            BitAndNotI16x16 => writer.u8(142),
+            AbsDiffI16x16 => writer.u8(143),
         }
         Ok(())
     }
@@ -522,6 +534,18 @@ impl Field<semantic_vocabulary::PackedIntegerBinaryOperation> for PackedIntegerB
             128 => UnpackHighBytesInLanesU8x32,
             129 => UnpackLowWordsInLanesU8x32,
             130 => UnpackHighWordsInLanesU8x32,
+            139 => MinI32x8,
+            132 => MaxI32x8,
+            133 => BitAndI32x8,
+            134 => BitOrI32x8,
+            135 => PermuteVarI32x8,
+            136 => MinI16x16,
+            137 => MaxI16x16,
+            138 => BitOrI16x16,
+            140 => CmpGtI16x16,
+            141 => BitAndI16x16,
+            142 => BitAndNotI16x16,
+            143 => AbsDiffI16x16,
             tag => return Err(CodecError::InvalidTag("PackedIntegerBinaryOperation", tag)),
         })
     }
@@ -660,6 +684,16 @@ impl Field<semantic_vocabulary::PackedIntegerUnaryOperation> for PackedIntegerUn
             LowHalfU8x32 => writer.u8(68),
             HighHalfU8x32 => writer.u8(69),
             WidenU8x8ToI32x8 => writer.u8(70),
+            ShiftRightLogicalI32x8 { count } => {
+                writer.u8(71);
+                writer.u8(*count);
+            }
+            BitcastI32x8ToU8x32 => writer.u8(72),
+            ShiftLeftI16x16 { count } => {
+                writer.u8(73);
+                writer.u8(*count);
+            }
+            BitcastI16x16ToU8x32 => writer.u8(74),
         }
         Ok(())
     }
@@ -877,6 +911,26 @@ impl Field<semantic_vocabulary::PackedIntegerUnaryOperation> for PackedIntegerUn
             68 => LowHalfU8x32,
             69 => HighHalfU8x32,
             70 => WidenU8x8ToI32x8,
+            71 => {
+                let count = reader.u8()?;
+                if count >= 32 {
+                    return Err(CodecError::MalformedStructuralFoundation(
+                        "packed shift count exceeds the lane width",
+                    ));
+                }
+                ShiftRightLogicalI32x8 { count }
+            }
+            72 => BitcastI32x8ToU8x32,
+            73 => {
+                let count = reader.u8()?;
+                if count >= 16 {
+                    return Err(CodecError::MalformedStructuralFoundation(
+                        "packed shift count exceeds the lane width",
+                    ));
+                }
+                ShiftLeftI16x16 { count }
+            }
+            74 => BitcastI16x16ToU8x32,
             tag => return Err(CodecError::InvalidTag("PackedIntegerUnaryOperation", tag)),
         })
     }
@@ -915,7 +969,11 @@ impl Field<semantic_vocabulary::PackedFloatUnaryOperation> for PackedFloatUnary 
             LoadLeF64x2 => writer.u8(19),
             StoreLeF64x2 => writer.u8(20),
             ConvertF16x4ToF32x4 => writer.u8(21),
+            ConvertF16x8ToF32x8 => writer.u8(23),
             ConvertF32x4ToF16x4 => writer.u8(22),
+            ConvertF32x8ToF16x8 => writer.u8(24),
+            ConvertF32x8ToI32x8Saturating => writer.u8(25),
+            ConvertI32x8ToF32x8 => writer.u8(26),
         }
         Ok(())
     }
@@ -948,7 +1006,11 @@ impl Field<semantic_vocabulary::PackedFloatUnaryOperation> for PackedFloatUnary 
             19 => LoadLeF64x2,
             20 => StoreLeF64x2,
             21 => ConvertF16x4ToF32x4,
+            23 => ConvertF16x8ToF32x8,
             22 => ConvertF32x4ToF16x4,
+            24 => ConvertF32x8ToF16x8,
+            25 => ConvertF32x8ToI32x8Saturating,
+            26 => ConvertI32x8ToF32x8,
             tag => return Err(CodecError::InvalidTag("PackedFloatUnaryOperation", tag)),
         })
     }
@@ -983,6 +1045,8 @@ impl Field<semantic_vocabulary::PackedFloatBinaryOperation> for PackedFloatBinar
             MaxF32x4 => writer.u8(20),
             MinF64x2 => writer.u8(21),
             MaxF64x2 => writer.u8(22),
+            MinF32x8 => writer.u8(23),
+            MaxF32x8 => writer.u8(24),
         }
         Ok(())
     }
@@ -1012,6 +1076,8 @@ impl Field<semantic_vocabulary::PackedFloatBinaryOperation> for PackedFloatBinar
             20 => MaxF32x4,
             21 => MinF64x2,
             22 => MaxF64x2,
+            23 => MinF32x8,
+            24 => MaxF32x8,
             tag => return Err(CodecError::InvalidTag("PackedFloatBinaryOperation", tag)),
         })
     }
@@ -1031,7 +1097,9 @@ impl Field<semantic_vocabulary::PackedIntegerTernaryOperation> for PackedInteger
             WidenMulAddU8x8ToU16x8 => writer.u8(3),
             UdotAddU8x16ToU32x4 => writer.u8(4),
             SdotAddI8x16ToI32x4 => writer.u8(5),
+            SdotAddI8x32ToI32x8 => writer.u8(7),
             UsdotAddU8I8x16ToI32x4 => writer.u8(6),
+            UsdotAddU8I8x32ToI32x8 => writer.u8(8),
         }
         Ok(())
     }
@@ -1046,7 +1114,9 @@ impl Field<semantic_vocabulary::PackedIntegerTernaryOperation> for PackedInteger
             3 => WidenMulAddU8x8ToU16x8,
             4 => UdotAddU8x16ToU32x4,
             5 => SdotAddI8x16ToI32x4,
+            7 => SdotAddI8x32ToI32x8,
             6 => UsdotAddU8I8x16ToI32x4,
+            8 => UsdotAddU8I8x32ToI32x8,
             tag => {
                 return Err(CodecError::InvalidTag("PackedIntegerTernaryOperation", tag));
             }

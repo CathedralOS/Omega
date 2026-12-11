@@ -77,7 +77,7 @@ Build, pass its registration:
 use {omega}/build/dependency.omg;
 
 machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Application { name: "app" };
+    builder.product = BuildProduct::Application { name: "application" };
     mutable description: DependencyDescription = |dependency|::from_source(Source::Path { location: "producer" });
     |dependency|::with_alias(@mutable description, "producer");
     let registered: DependencyRegistration = Build::dependency(builder, description);

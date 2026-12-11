@@ -1,0 +1,521 @@
+// Tests for Stage 06 proof-search fact indexing tables and rule reachability.
+
+use fact_tables.omg as ft;
+use reach.omg as rch;
+
+public trait SearchTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine mk_val_leaf(
+    id: u64
+) -> |ft|::ScalarLeaf {
+    |ft|::ScalarLeaf {
+        kind: |ft|::LEAF_VALUE,
+        is_integer: true,
+        payload: id,
+        extra: 0u64
+    }
+}
+
+machine mk_lit_leaf(
+    val: u64
+) -> |ft|::ScalarLeaf {
+    |ft|::ScalarLeaf {
+        kind: |ft|::LEAF_INT_LIT,
+        is_integer: true,
+        payload: val,
+        extra: 0u64
+    }
+}
+
+machine mk_complex_leaf(
+    tag: u64
+) -> |ft|::ScalarLeaf {
+    |ft|::ScalarLeaf {
+        kind: |ft|::LEAF_COMPLEX,
+        is_integer: true,
+        payload: tag,
+        extra: 0u64
+    }
+}
+
+machine mk_cmp(
+    kind: u64,
+    left: |ft|::ScalarLeaf,
+    right: |ft|::ScalarLeaf
+) -> |ft|::PropNode {
+    |ft|::PropNode {
+        kind: kind,
+        left: left,
+        right: right,
+        premise_or_start: 0u64,
+        conclusion_or_len: 0u64,
+        complete_visit: true
+    }
+}
+
+// 1. ImplicationConclusions commutative Equal hashing + ExactFacts lookup & fallback bucket.
+public machine test_implication_and_exact_fact_tables()
+    satisfies SearchTests::run
+    crashes? Trap
+    terminates?
+{
+    let zero_leaf: |ft|::ScalarLeaf = mk_lit_leaf(0u64);
+    // Nodes:
+    //   0: Equal(v1, v2)
+    //   1: LessThan(v1, 10)
+    //   2: Implication(1 -> 0)
+    //   3: Equal(complex(7), v2)  (not hash-eligible -> fallback bucket)
+    //   4: Truth
+    let nodes: [|ft|::PropNode; 5] = [
+        mk_cmp(|ft|::PROP_EQUAL, mk_val_leaf(1u64), mk_val_leaf(2u64)),
+        mk_cmp(|ft|::PROP_LESS_THAN, mk_val_leaf(1u64), mk_lit_leaf(10u64)),
+        |ft|::PropNode {
+            kind: |ft|::PROP_IMPLICATION,
+            left: zero_leaf,
+            right: zero_leaf,
+            premise_or_start: 1u64,
+            conclusion_or_len: 0u64,
+            complete_visit: true
+        },
+        mk_cmp(|ft|::PROP_EQUAL, mk_complex_leaf(7u64), mk_val_leaf(2u64)),
+        mk_cmp(|ft|::PROP_TRUTH, zero_leaf, zero_leaf)
+    ];
+    let fact_nodes: [u64; 4] = [1u64, 2u64, 3u64, 4u64];
+
+    mutable imp_table: [|ft|::KeyOrdinal; 4];
+    let imp_len: u64 = |ft|::build_implication_conclusions(@nodes[..], @fact_nodes[..], 4u64, @mutable imp_table[..]);
+    assert_true(imp_len == 1u64);
+
+    // Commutative match: query Equal(v2, v1) matches Implication concluding Equal(v1, v2)!
+    let swapped_eq: |ft|::PropNode = mk_cmp(|ft|::PROP_EQUAL, mk_val_leaf(2u64), mk_val_leaf(1u64));
+    let rng: |ft|::RangeU64 = |ft|::implication_candidates(@imp_table[..], imp_len, swapped_eq);
+    assert_true(rng.start == 0u64);
+    assert_true(rng.end == 1u64);
+    assert_true(imp_table[0u64].ordinal == 1u64);
+
+    // Non-matching conclusion returns empty range.
+    let unrelated: |ft|::PropNode = mk_cmp(|ft|::PROP_LESS_OR_EQUAL, mk_val_leaf(1u64), mk_lit_leaf(5u64));
+    let empty_rng: |ft|::RangeU64 = |ft|::implication_candidates(@imp_table[..], imp_len, unrelated);
+    assert_true(empty_rng.start == empty_rng.end);
+
+    // ExactFacts finds hashed leaf facts, fallback non-leaf facts, and rejects absent goals.
+    mutable exact_table: [|ft|::KeyOrdinal; 4];
+    let exact_len: u64 = |ft|::build_exact_facts(@nodes[..], @fact_nodes[..], 4u64, @mutable exact_table[..]);
+    assert_true(exact_len == 4u64);
+    let f_lt: u64 = |ft|::exact_fact_find(@exact_table[..], exact_len, @nodes[..], @fact_nodes[..], nodes[1u64]);
+    assert_true(f_lt == 0u64);
+    let f_complex: u64 = |ft|::exact_fact_find(@exact_table[..], exact_len, @nodes[..], @fact_nodes[..], nodes[3u64]);
+    assert_true(f_complex == 2u64);
+    let f_truth: u64 = |ft|::exact_fact_find(@exact_table[..], exact_len, @nodes[..], @fact_nodes[..], nodes[4u64]);
+    assert_true(f_truth == 3u64);
+    let f_miss: u64 = |ft|::exact_fact_find(@exact_table[..], exact_len, @nodes[..], @fact_nodes[..], unrelated);
+    assert_true(f_miss == |ft|::INVALID_U64);
+}
+
+// 2. Unanimous disjunction direct bounds + BoundFacts ordinal-preserving CSR merge cursor.
+public machine test_unanimous_disjunction_and_bound_merge()
+    satisfies SearchTests::run
+    crashes? Trap
+    terminates?
+{
+    let z: |ft|::ScalarLeaf = mk_lit_leaf(0u64);
+    // Arm 0 = Conjunction(v1 >= 0, v2 <= 5)  [v1 has lower, v2 has upper]
+    // Arm 1 = Conjunction(v1 == 3, v2 >= 1)  [v1 has lower+upper, v2 has lower only]
+    // Unanimous across both arms: v1 (both arms have lower!), NOT v2 (upper vs lower)!
+    let nodes: [|ft|::PropNode; 6] = [
+        mk_cmp(|ft|::PROP_LESS_OR_EQUAL, mk_lit_leaf(0u64), mk_val_leaf(1u64)),
+        mk_cmp(|ft|::PROP_LESS_OR_EQUAL, mk_val_leaf(2u64), mk_lit_leaf(5u64)),
+        mk_cmp(|ft|::PROP_EQUAL, mk_val_leaf(1u64), mk_lit_leaf(3u64)),
+        mk_cmp(|ft|::PROP_LESS_OR_EQUAL, mk_lit_leaf(1u64), mk_val_leaf(2u64)),
+        |ft|::PropNode {
+            kind: |ft|::PROP_CONJUNCTION,
+            left: z,
+            right: z,
+            premise_or_start: 0u64,
+            conclusion_or_len: 2u64,
+            complete_visit: true
+        },
+        |ft|::PropNode {
+            kind: |ft|::PROP_CONJUNCTION,
+            left: z,
+            right: z,
+            premise_or_start: 2u64,
+            conclusion_or_len: 2u64,
+            complete_visit: true
+        }
+    ];
+    // children[0..2] = arm0 conjuncts (0, 1); children[2..4] = arm1 conjuncts (2, 3); children[4..6] = disjunction arms (4, 5).
+    let children: [u64; 6] = [0u64, 1u64, 2u64, 3u64, 4u64, 5u64];
+    mutable stack: [u64; 16];
+    mutable cands: [u64; 8];
+    mutable out: [u64; 8];
+    let n: u64 = |ft|::unanimous_disjunction_bound_values(@nodes[..], @children[..], 4u64, 6u64, @mutable stack[..], @mutable cands[..], @mutable out[..]);
+    assert_true(n == 1u64);
+    assert_true(out[0u64] == 1u64);
+
+    // BoundFacts ordinal merge: local for v1 = [1, 4, 7], fallback = [2, 4, 9] -> merged [1, 2, 4, 7, 9] (4 deduped!).
+    let offsets: [u64; 3] = [0u64, 0u64, 3u64];
+    let local_facts: [u64; 3] = [1u64, 4u64, 7u64];
+    let fallback: [u64; 3] = [2u64, 4u64, 9u64];
+    let c0: |ft|::BoundFactCursor = |ft|::BoundFactCursor { value_position: 0u64, fallback_position: 0u64 };
+    let r0: |ft|::NextBoundResult = |ft|::bound_facts_next(@offsets[..], @local_facts[..], @fallback[..], 3u64, 1u64, 2u64, c0);
+    assert_true(r0.present && r0.fact_index == 1u64);
+    let r1: |ft|::NextBoundResult = |ft|::bound_facts_next(@offsets[..], @local_facts[..], @fallback[..], 3u64, 1u64, 2u64, r0.cursor);
+    assert_true(r1.present && r1.fact_index == 2u64);
+    let r2: |ft|::NextBoundResult = |ft|::bound_facts_next(@offsets[..], @local_facts[..], @fallback[..], 3u64, 1u64, 2u64, r1.cursor);
+    assert_true(r2.present && r2.fact_index == 4u64);
+    let r3: |ft|::NextBoundResult = |ft|::bound_facts_next(@offsets[..], @local_facts[..], @fallback[..], 3u64, 1u64, 2u64, r2.cursor);
+    assert_true(r3.present && r3.fact_index == 7u64);
+    let r4: |ft|::NextBoundResult = |ft|::bound_facts_next(@offsets[..], @local_facts[..], @fallback[..], 3u64, 1u64, 2u64, r3.cursor);
+    assert_true(r4.present && r4.fact_index == 9u64);
+    let r5: |ft|::NextBoundResult = |ft|::bound_facts_next(@offsets[..], @local_facts[..], @fallback[..], 3u64, 1u64, 2u64, r4.cursor);
+    assert_true(!r5.present);
+}
+
+// 3. ProofSearchActivity continuation budget threshold transitions.
+public machine test_search_activity_budgets()
+    satisfies SearchTests::run
+    crashes? Trap
+    terminates?
+{
+    let a0: |ft|::ProofSearchActivity = |ft|::activity_with_mode(|ft|::MODE_FULL);
+    assert_true(|ft|::activity_index_expansion_terms(a0) == |ft|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS);
+    assert_true(|ft|::activity_has_constant_search_budget(a0));
+
+    let partial: |ft|::ProofSearchActivity = |ft|::ProofSearchActivity {
+        mode: |ft|::MODE_FULL,
+        has_index_limit: true,
+        index_expansion_terms: 128u64,
+        started: 5u64,
+        exhausted_steps: 1000u64,
+        stack_depth: 0u64,
+        on_fresh_stack: false
+    };
+    assert_true(!|ft|::activity_has_constant_search_budget(partial));
+    let cont: |ft|::ProofSearchActivity = |ft|::activity_continuation(partial);
+    assert_true(cont.started == 0u64);
+    assert_true(cont.exhausted_steps == 1000u64);
+    assert_true(|ft|::activity_index_expansion_terms(cont) == 128u64);
+
+    let spent: |ft|::ProofSearchActivity = |ft|::ProofSearchActivity {
+        mode: |ft|::MODE_FULL,
+        has_index_limit: true,
+        index_expansion_terms: 128u64,
+        started: 3u64,
+        exhausted_steps: |ft|::EXHAUSTED_SCOPE_ALLOWANCE,
+        stack_depth: 0u64,
+        on_fresh_stack: false
+    };
+    let fin: |ft|::FinishContinuationResult = |ft|::activity_finish_continuation(partial, spent);
+    assert_true(fin.crossed_threshold);
+    assert_true(|ft|::activity_has_constant_search_budget(fin.activity));
+    let merged: |ft|::ProofSearchActivity = |ft|::activity_merge(partial, spent);
+    assert_true(merged.started == 8u64);
+    let indep: |ft|::ProofSearchActivity = |ft|::activity_independent_scope(fin.activity);
+    assert_true(indep.exhausted_steps == 0u64);
+}
+
+// 4. reach::beyond_rules: exact ops, XOR/wrapping, landed literals, low-bit mask, and unconstrained remainder.
+public machine test_reach_beyond_rules()
+    satisfies SearchTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|rch|::is_contiguous_low_bit_mask(0u64));
+    assert_true(|rch|::is_contiguous_low_bit_mask(63u64));
+    assert_true(|rch|::is_contiguous_low_bit_mask(|rch|::INVALID_VAL));
+    assert_true(!|rch|::is_contiguous_low_bit_mask(10u64));
+
+    // Terms:
+    //   0: Value(0) [scalar input x]
+    //   1: Literal(63)
+    //   2: BitAnd(0, 1)  [x & 63]
+    //   3: BitXor(0, 1)  [x ^ 63]
+    //   4: WrapAdd(0, 1) [wrapping_within_carrier = true]
+    //   5: Literal(8)
+    //   6: ExactRem(0, 5) [x % 8]
+    let terms: [|rch|::TermDef; 7] = [
+        |rch|::TermDef {
+            op: |rch|::OP_VALUE,
+            is_fixed_non_address: true,
+            is_signed: false,
+            lhs_term: |rch|::INVALID_VAL,
+            rhs_term: |rch|::INVALID_VAL,
+            value_or_lit: 0u64,
+            wrapping_within_carrier: false,
+            rhs_is_fixed: false,
+            rhs_lower_sign: |rch|::SIGN_UNKNOWN,
+            rhs_upper_sign: |rch|::SIGN_UNKNOWN
+        },
+        |rch|::TermDef {
+            op: |rch|::OP_LITERAL,
+            is_fixed_non_address: true,
+            is_signed: false,
+            lhs_term: |rch|::INVALID_VAL,
+            rhs_term: |rch|::INVALID_VAL,
+            value_or_lit: 63u64,
+            wrapping_within_carrier: false,
+            rhs_is_fixed: false,
+            rhs_lower_sign: |rch|::SIGN_UNKNOWN,
+            rhs_upper_sign: |rch|::SIGN_UNKNOWN
+        },
+        |rch|::TermDef {
+            op: |rch|::OP_BIT_AND,
+            is_fixed_non_address: true,
+            is_signed: false,
+            lhs_term: 0u64,
+            rhs_term: 1u64,
+            value_or_lit: 0u64,
+            wrapping_within_carrier: false,
+            rhs_is_fixed: false,
+            rhs_lower_sign: |rch|::SIGN_UNKNOWN,
+            rhs_upper_sign: |rch|::SIGN_UNKNOWN
+        },
+        |rch|::TermDef {
+            op: |rch|::OP_BIT_XOR,
+            is_fixed_non_address: true,
+            is_signed: false,
+            lhs_term: 0u64,
+            rhs_term: 1u64,
+            value_or_lit: 0u64,
+            wrapping_within_carrier: false,
+            rhs_is_fixed: false,
+            rhs_lower_sign: |rch|::SIGN_UNKNOWN,
+            rhs_upper_sign: |rch|::SIGN_UNKNOWN
+        },
+        |rch|::TermDef {
+            op: |rch|::OP_WRAP_ADD,
+            is_fixed_non_address: true,
+            is_signed: false,
+            lhs_term: 0u64,
+            rhs_term: 1u64,
+            value_or_lit: 0u64,
+            wrapping_within_carrier: true,
+            rhs_is_fixed: false,
+            rhs_lower_sign: |rch|::SIGN_UNKNOWN,
+            rhs_upper_sign: |rch|::SIGN_UNKNOWN
+        },
+        |rch|::TermDef {
+            op: |rch|::OP_LITERAL,
+            is_fixed_non_address: true,
+            is_signed: false,
+            lhs_term: |rch|::INVALID_VAL,
+            rhs_term: |rch|::INVALID_VAL,
+            value_or_lit: 8u64,
+            wrapping_within_carrier: false,
+            rhs_is_fixed: false,
+            rhs_lower_sign: |rch|::SIGN_UNKNOWN,
+            rhs_upper_sign: |rch|::SIGN_UNKNOWN
+        },
+        |rch|::TermDef {
+            op: |rch|::OP_EXACT_REM,
+            is_fixed_non_address: true,
+            is_signed: false,
+            lhs_term: 0u64,
+            rhs_term: 5u64,
+            value_or_lit: 0u64,
+            wrapping_within_carrier: false,
+            rhs_is_fixed: true,
+            rhs_lower_sign: |rch|::SIGN_GREATER,
+            rhs_upper_sign: |rch|::SIGN_GREATER
+        }
+    ];
+    // Values:
+    //   0: scalar input x (nonnegative, upper-bounded, not exposed)
+    //   1: v1 = x & 63    (admitted by exact_low_bit_mask!)
+    //   2: v2 = x ^ 63    (beyond rules!)
+    //   3: v3 = x ^ 63    (landed literal -> NOT beyond rules!)
+    //   4: v4 = x +% 63   (wrapping_within_carrier = true -> NOT beyond rules!)
+    //   5: v5 = x % 8     (admitted by exact_unconstrained_remainder!)
+    let values: [|rch|::ValueReachInfo; 6] = [
+        |rch|::ValueReachInfo {
+            is_scalar_input: true,
+            is_landed_literal: false,
+            is_unreached: false,
+            is_exposed: false,
+            lower_sign: |rch|::SIGN_EQUAL,
+            has_upper_bound: true
+        },
+        |rch|::ValueReachInfo {
+            is_scalar_input: false,
+            is_landed_literal: false,
+            is_unreached: false,
+            is_exposed: false,
+            lower_sign: |rch|::SIGN_UNKNOWN,
+            has_upper_bound: false
+        },
+        |rch|::ValueReachInfo {
+            is_scalar_input: false,
+            is_landed_literal: false,
+            is_unreached: false,
+            is_exposed: false,
+            lower_sign: |rch|::SIGN_UNKNOWN,
+            has_upper_bound: false
+        },
+        |rch|::ValueReachInfo {
+            is_scalar_input: false,
+            is_landed_literal: true,
+            is_unreached: false,
+            is_exposed: false,
+            lower_sign: |rch|::SIGN_UNKNOWN,
+            has_upper_bound: false
+        },
+        |rch|::ValueReachInfo {
+            is_scalar_input: false,
+            is_landed_literal: false,
+            is_unreached: false,
+            is_exposed: false,
+            lower_sign: |rch|::SIGN_UNKNOWN,
+            has_upper_bound: false
+        },
+        |rch|::ValueReachInfo {
+            is_scalar_input: false,
+            is_landed_literal: false,
+            is_unreached: false,
+            is_exposed: false,
+            lower_sign: |rch|::SIGN_UNKNOWN,
+            has_upper_bound: false
+        }
+    ];
+    let defs: [|rch|::ValueDefinition; 5] = [
+        |rch|::ValueDefinition { subject_value: 1u64, rhs_term: 2u64, from_axiom: true },
+        |rch|::ValueDefinition { subject_value: 2u64, rhs_term: 3u64, from_axiom: true },
+        |rch|::ValueDefinition { subject_value: 3u64, rhs_term: 3u64, from_axiom: true },
+        |rch|::ValueDefinition { subject_value: 4u64, rhs_term: 4u64, from_axiom: true },
+        |rch|::ValueDefinition { subject_value: 5u64, rhs_term: 6u64, from_axiom: true }
+    ];
+    let mask_uses: [|rch|::FactInputUse; 1] = [|rch|::FactInputUse { input_value: 0u64, total_uses: 1u64, is_literal_bound_on_input: false, masked_uses: 1u64, mask_value: 63u64, rem_uses: 0u64, rem_rhs_term: |rch|::INVALID_VAL, }];
+    let rem_uses: [|rch|::FactInputUse; 2] = [
+        |rch|::FactInputUse {
+            input_value: 0u64,
+            total_uses: 1u64,
+            is_literal_bound_on_input: true,
+            masked_uses: 0u64,
+            mask_value: 0u64,
+            rem_uses: 0u64,
+            rem_rhs_term: |rch|::INVALID_VAL
+        },
+        |rch|::FactInputUse {
+            input_value: 0u64,
+            total_uses: 1u64,
+            is_literal_bound_on_input: false,
+            masked_uses: 0u64,
+            mask_value: 0u64,
+            rem_uses: 1u64,
+            rem_rhs_term: 5u64
+        }
+    ];
+    mutable within_ok: [bool; 7];
+    mutable seen: [bool; 6];
+    mutable tstack: [u64; 16];
+    mutable pending: [u64; 16];
+
+    // v1 = x & 63 with unconstrained x -> within rules (NOT beyond).
+    let g1: [u64; 1] = [1u64];
+    assert_true(!|rch|::beyond_rules(
+        @g1[..],
+        1u64,
+        @defs[..],
+        5u64,
+        @terms[..],
+        7u64,
+        @values[..],
+        @mask_uses[..],
+        1u64,
+        @mutable within_ok[..],
+        @mutable seen[..],
+        @mutable tstack[..],
+        @mutable pending[..]
+    ));
+
+    // v2 = x ^ 63 -> beyond rules!
+    let g2: [u64; 1] = [2u64];
+    assert_true(|rch|::beyond_rules(
+        @g2[..],
+        1u64,
+        @defs[..],
+        5u64,
+        @terms[..],
+        7u64,
+        @values[..],
+        @mask_uses[..],
+        1u64,
+        @mutable within_ok[..],
+        @mutable seen[..],
+        @mutable tstack[..],
+        @mutable pending[..]
+    ));
+
+    // v3 = x ^ 63 but landed literal -> NOT beyond rules!
+    let g3: [u64; 1] = [3u64];
+    assert_true(!|rch|::beyond_rules(
+        @g3[..],
+        1u64,
+        @defs[..],
+        5u64,
+        @terms[..],
+        7u64,
+        @values[..],
+        @mask_uses[..],
+        1u64,
+        @mutable within_ok[..],
+        @mutable seen[..],
+        @mutable tstack[..],
+        @mutable pending[..]
+    ));
+
+    // v4 = x +% 63 with wrapping_within_carrier = true -> NOT beyond rules!
+    let g4: [u64; 1] = [4u64];
+    assert_true(!|rch|::beyond_rules(
+        @g4[..],
+        1u64,
+        @defs[..],
+        5u64,
+        @terms[..],
+        7u64,
+        @values[..],
+        @mask_uses[..],
+        1u64,
+        @mutable within_ok[..],
+        @mutable seen[..],
+        @mutable tstack[..],
+        @mutable pending[..]
+    ));
+
+    // v5 = x % 8 with unconstrained nonnegative x -> NOT beyond rules!
+    let g5: [u64; 1] = [5u64];
+    assert_true(!|rch|::beyond_rules(
+        @g5[..],
+        1u64,
+        @defs[..],
+        5u64,
+        @terms[..],
+        7u64,
+        @values[..],
+        @rem_uses[..],
+        2u64,
+        @mutable within_ok[..],
+        @mutable seen[..],
+        @mutable tstack[..],
+        @mutable pending[..]
+    ));
+}

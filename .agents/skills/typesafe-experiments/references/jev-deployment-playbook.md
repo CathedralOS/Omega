@@ -122,7 +122,7 @@ exactly where savings live. The win is debug time, not test time.
 Before asking a model to read files, grep the shapes where code makes a
 judgment it can't prove: string-`contains` chains and keyword-list
 membership, `match` on `&str`, early-return classifier chains,
-edit-distance/fuzzy matching, `..n` take-caps guessing "the best N", and
+edit-distance/fuzzy matching, `..limit` take-caps guessing "the best limit", and
 hardcoded thresholds guarding behavior. These are where a semantic
 judgment can replace or augment a brittle rule — the same places the
 campaign's instruments already live.

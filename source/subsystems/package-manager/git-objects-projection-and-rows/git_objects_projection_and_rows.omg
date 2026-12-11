@@ -1,0 +1,287 @@
+// Selective Git tree projection (`git/objects/projection.rs`), graph inspection
+// (`git/objects/objects.rs`), and entry-row validation (`git/objects/object_rows.rs`),
+// ported 1:1 from source-rust/subsystems/package-manager/source-acquisition/git/objects/.
+
+public const GITMODULES_LEN: u64 = 11u64;
+
+public const KIND_TREE: u64 = 0u64;
+public const KIND_GITLINK: u64 = 1u64;
+public const KIND_FILE: u64 = 2u64;
+public const KIND_SYMLINK: u64 = 3u64;
+
+public const ENTRY_OK: u64 = 0u64;
+public const ENTRY_ERR_GITLINK: u64 = 1u64;
+public const ENTRY_ERR_GITMODULES: u64 = 2u64;
+
+public const PROJ_OK: u64 = 0u64;
+public const PROJ_ERR_ROOT_ABSENT: u64 = 1u64;
+public const PROJ_ERR_ROOT_NOT_TREE: u64 = 2u64;
+public const PROJ_ERR_SUBMODULE: u64 = 3u64;
+public const PROJ_ERR_TOO_DEEP: u64 = 4u64;
+public const PROJ_ERR_TOO_MANY_FILES: u64 = 5u64;
+
+public const SELECT_OK: u64 = 0u64;
+public const SELECT_ERR_TOO_MANY_FILES: u64 = 1u64;
+
+public data GraphRow [copy] {
+    prefix_id: u64;
+    kind: u64;
+    path_len: u64;
+    has_gitmodules: bool;
+    projected_depth: u64;
+}
+
+public data MemberProjectPlan [copy] {
+    status: u64;
+    projected_entries: u64;
+    projected_blobs: u64;
+}
+
+public data PayloadSelectPlan [copy] {
+    status: u64;
+    unique_count: u64;
+}
+
+machine cap_u64(
+    value: u64,
+    limit: u64
+) -> u64 {
+    transition (value > limit) {
+        true -> limit,
+        false -> value
+    }
+}
+
+public machine carries_blob(
+    kind: u64
+) -> bool {
+    kind == KIND_FILE || kind == KIND_SYMLINK
+}
+
+public machine validate_source_entry_policy(
+    kind: u64,
+    path_len: u64,
+    has_gitmodules_component: bool
+) -> u64 {
+    transition (kind == KIND_GITLINK) {
+        true -> ENTRY_ERR_GITLINK,
+        false -> {
+            transition (path_len < GITMODULES_LEN) {
+                true -> ENTRY_OK,
+                false -> {
+                    transition (has_gitmodules_component) {
+                        true -> ENTRY_ERR_GITMODULES,
+                        false -> ENTRY_OK
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine filter_catalog_loop(
+    kinds: @[u64; 8],
+    count: u64,
+    idx: u64,
+    kept: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= count || idx >= 8u64) {
+        true -> kept,
+        false -> {
+            transition (kinds[idx] == KIND_GITLINK) {
+                true -> filter_catalog_loop(kinds, count, idx + 1u64, kept, rem - 1u64),
+                false -> filter_catalog_loop(kinds, count, idx + 1u64, (kept & 255u64) + 1u64, rem - 1u64)
+            }
+        }
+    }
+}
+
+public machine filter_catalog_inventory(
+    kinds: @[u64; 8],
+    raw_count: u64
+) -> u64 {
+    let count: u64 = cap_u64(raw_count, 8u64);
+    filter_catalog_loop(kinds, count, 0u64, 0u64, 8u64)
+}
+
+machine project_member_loop(
+    entries: @[GraphRow; 8],
+    count: u64,
+    idx: u64,
+    member_prefix_id: u64,
+    in_prefix: bool,
+    max_depth: u64,
+    max_entries: u64,
+    projected: u64,
+    blobs: u64,
+    rem: u64
+) -> MemberProjectPlan
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= count || idx >= 8u64) {
+        true -> MemberProjectPlan {
+                status: PROJ_OK,
+                projected_entries: projected,
+                projected_blobs: blobs
+            },
+        false -> {
+            let row: GraphRow = entries[idx];
+            let matches_prefix: bool = member_prefix_id == 0u64 || row.prefix_id == member_prefix_id;
+            transition (!matches_prefix) {
+                true -> {
+                    transition (in_prefix) {
+                        true -> MemberProjectPlan {
+                                status: PROJ_OK,
+                                projected_entries: projected,
+                                projected_blobs: blobs
+                            },
+                        false -> project_member_loop(entries, count, idx + 1u64, member_prefix_id, false, max_depth, max_entries, projected, blobs, rem - 1u64)
+                    }
+                },
+                false -> {
+                    let entry_status: u64 = validate_source_entry_policy(row.kind, row.path_len, row.has_gitmodules);
+                    transition (entry_status != ENTRY_OK) {
+                        true -> MemberProjectPlan {
+                                status: PROJ_ERR_SUBMODULE,
+                                projected_entries: projected,
+                                projected_blobs: blobs
+                            },
+                        false -> {
+                            transition (row.projected_depth > max_depth) {
+                                true -> MemberProjectPlan {
+                                        status: PROJ_ERR_TOO_DEEP,
+                                        projected_entries: projected,
+                                        projected_blobs: blobs
+                                    },
+                                false -> {
+                                    let next_projected: u64 = (projected & 255u64) + 1u64;
+                                    transition (next_projected > max_entries) {
+                                        true -> MemberProjectPlan {
+                                                status: PROJ_ERR_TOO_MANY_FILES,
+                                                projected_entries: projected,
+                                                projected_blobs: blobs
+                                            },
+                                        false -> {
+                                            let next_blobs: u64 = inc_if_blob(blobs, row.kind);
+                                            project_member_loop(
+                                                entries,
+                                                count,
+                                                idx + 1u64,
+                                                member_prefix_id,
+                                                true,
+                                                max_depth,
+                                                max_entries,
+                                                next_projected,
+                                                next_blobs,
+                                                rem - 1u64
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine inc_if_blob(
+    blobs: u64,
+    kind: u64
+) -> u64 {
+    transition (carries_blob(kind)) {
+        true -> {
+            (blobs & 255u64) + 1u64
+        },
+        false -> blobs
+    }
+}
+
+public machine plan_member_projection(
+    entries: @[GraphRow; 8],
+    raw_count: u64,
+    member_prefix_id: u64,
+    member_root_exists: bool,
+    member_root_is_tree: bool,
+    max_depth: u64,
+    max_entries: u64
+) -> MemberProjectPlan {
+    transition (member_prefix_id != 0u64 && !member_root_exists) {
+        true -> MemberProjectPlan {
+                status: PROJ_ERR_ROOT_ABSENT,
+                projected_entries: 0u64,
+                projected_blobs: 0u64
+            },
+        false -> {
+            transition (member_prefix_id != 0u64 && !member_root_is_tree) {
+                true -> MemberProjectPlan {
+                        status: PROJ_ERR_ROOT_NOT_TREE,
+                        projected_entries: 0u64,
+                        projected_blobs: 0u64
+                    },
+                false -> {
+                    let count: u64 = cap_u64(raw_count, 8u64);
+                    project_member_loop(entries, count, 0u64, member_prefix_id, false, max_depth, max_entries, 0u64, 0u64, 8u64)
+                }
+            }
+        }
+    }
+}
+
+machine bitmask_from_ids_loop(
+    ids: @[u64; 8],
+    count: u64,
+    idx: u64,
+    mask: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= count || idx >= 8u64) {
+        true -> mask,
+        false -> {
+            let bit: u64 = 1u64 << (ids[idx] & 31u64);
+            bitmask_from_ids_loop(ids, count, idx + 1u64, mask | bit, rem - 1u64)
+        }
+    }
+}
+
+machine popcount32_loop(
+    mask: u64,
+    idx: u64,
+    acc: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= 32u64) {
+        true -> acc,
+        false -> {
+            let bit: u64 = (mask >>(idx & 31u64)) & 1u64;
+            popcount32_loop(mask, idx + 1u64, (acc & 255u64) + bit, rem - 1u64)
+        }
+    }
+}
+
+public machine merge_selected_payload_paths(
+    decl_ids: @[u64; 8],
+    raw_decl_count: u64,
+    member_blob_ids: @[u64; 8],
+    raw_member_count: u64,
+    max_entries: u64
+) -> PayloadSelectPlan {
+    let dc: u64 = cap_u64(raw_decl_count, 8u64);
+    let mc: u64 = cap_u64(raw_member_count, 8u64);
+    let m1: u64 = bitmask_from_ids_loop(decl_ids, dc, 0u64, 0u64, 8u64);
+    let combined: u64 = bitmask_from_ids_loop(member_blob_ids, mc, 0u64, m1, 8u64);
+    let unique: u64 = popcount32_loop(combined, 0u64, 0u64, 32u64);
+    transition (unique > max_entries) {
+        true -> PayloadSelectPlan { status: SELECT_ERR_TOO_MANY_FILES, unique_count: unique },
+        false -> PayloadSelectPlan { status: SELECT_OK, unique_count: unique }
+    }
+}

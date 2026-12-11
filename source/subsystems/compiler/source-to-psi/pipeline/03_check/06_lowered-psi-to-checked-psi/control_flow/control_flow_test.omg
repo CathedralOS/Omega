@@ -1,0 +1,561 @@
+use graph.omg as g;
+use arrivals.omg as a;
+use rankings.omg as r;
+
+public trait ControlFlowTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine assert_eq_u8(
+    actual: u8,
+    expected: u8
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_graph_topology_and_dominance()
+    satisfies ControlFlowTests::run
+    crashes? Trap
+    terminates?
+{
+    // 6-block graph:
+    // Reachable from entry (block 1 / slot 0):
+    //   1 -> 2 (edge 1), 2 -> 3 (edge 2), 3 -> 2 (edge 3, 2-cycle), 2 -> 0 (return, edge 4)
+    // Disconnected component:
+    //   4 -> 4 (self-loop, edge 5), 4 -> 5 (edge 6), 5 -> 6 (edge 7)
+    // Source SCC of disconnected subgraph is {4} (slot 3), while 5 & 6 are downstream.
+    let edges: [|g|::EdgeRow; 7] = [
+        |g|::EdgeRow { source_block: 1u64, target_block: 2u64 },
+        |g|::EdgeRow { source_block: 2u64, target_block: 3u64 },
+        |g|::EdgeRow { source_block: 3u64, target_block: 2u64 },
+        |g|::EdgeRow { source_block: 2u64, target_block: 0u64 },
+        |g|::EdgeRow { source_block: 4u64, target_block: 4u64 },
+        |g|::EdgeRow { source_block: 4u64, target_block: 5u64 },
+        |g|::EdgeRow { source_block: 5u64, target_block: 6u64 }
+    ];
+    mutable succ_offsets: [u64; 7] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable succ_targets: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable pred_offsets: [u64; 7] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable pred_sources: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable incoming_edges: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable succ_cursor: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable pred_cursor: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    let rc: u8 = |g|::build_csr_topology(
+        6u64,
+        7u64,
+        @edges[..],
+        @mutable succ_offsets[..],
+        @mutable succ_targets[..],
+        @mutable pred_offsets[..],
+        @mutable pred_sources[..],
+        @mutable incoming_edges[..],
+        @mutable succ_cursor[..],
+        @mutable pred_cursor[..]
+    );
+    assert_eq_u8(rc, |g|::TOPO_OK);
+    assert_eq_u64(succ_offsets[6u64], 6u64);
+    assert_eq_u64(pred_offsets[6u64], 6u64);
+    assert_eq_u64(pred_offsets[2u64], 2u64);
+    assert_eq_u64(pred_offsets[1u64], 0u64);
+
+    mutable visited: [u8; 6] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let zf: |g|::DfsFrame = |g|::DfsFrame { slot: 0u64, next_edge: 0u64 };
+    mutable stack: [|g|::DfsFrame; 6] = [zf, zf, zf, zf, zf, zf];
+    mutable ordered: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let order_len: u64 = |g|::ordered_blocks(6u64, 0u64, @succ_offsets[..], @succ_targets[..], @mutable visited[..], @mutable stack[..], @mutable ordered[..]);
+    assert_eq_u64(order_len, 6u64);
+
+    mutable reachable: [u8; 6] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    mutable components: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable source_comp: [u8; 6] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    mutable pending: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable roots: [u8; 6] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let root_count: u64 = |g|::virtual_entries(
+        6u64,
+        0u64,
+        @succ_offsets[..],
+        @succ_targets[..],
+        @pred_offsets[..],
+        @pred_sources[..],
+        @ordered[..],
+        @mutable reachable[..],
+        @mutable components[..],
+        @mutable source_comp[..],
+        @mutable pending[..],
+        @mutable roots[..]
+    );
+    assert_eq_u64(root_count, 2u64);
+    assert_eq_u8(roots[0u64], 1u8);
+    assert_eq_u8(roots[1u64], 0u8);
+    assert_eq_u8(roots[2u64], 0u8);
+    assert_eq_u8(roots[3u64], 1u8);
+    assert_eq_u8(roots[4u64], 0u8);
+    assert_eq_u8(roots[5u64], 0u8);
+
+    mutable assigned: [u8; 6] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    mutable comp_buf: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable cyclic: [u8; 6] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    |g|::cyclic_blocks(
+        6u64,
+        @succ_offsets[..],
+        @succ_targets[..],
+        @pred_offsets[..],
+        @pred_sources[..],
+        @ordered[..],
+        @mutable assigned[..],
+        @mutable comp_buf[..],
+        @mutable pending[..],
+        @mutable cyclic[..]
+    );
+    assert_eq_u8(cyclic[0u64], 0u8);
+    assert_eq_u8(cyclic[1u64], 1u8);
+    assert_eq_u8(cyclic[2u64], 1u8);
+    assert_eq_u8(cyclic[3u64], 1u8);
+    assert_eq_u8(cyclic[4u64], 0u8);
+    assert_eq_u8(cyclic[5u64], 0u8);
+
+    let doms: [|g|::DominanceInterval; 6] = [
+        |g|::DominanceInterval { start: 0u64, end: 2u64, depth: 1u64 },
+        |g|::DominanceInterval { start: 1u64, end: 2u64, depth: 2u64 },
+        |g|::DominanceInterval { start: 2u64, end: 2u64, depth: 3u64 },
+        |g|::DominanceInterval { start: 3u64, end: 5u64, depth: 1u64 },
+        |g|::DominanceInterval { start: 4u64, end: 5u64, depth: 2u64 },
+        |g|::DominanceInterval { start: 5u64, end: 5u64, depth: 3u64 }
+    ];
+    let ops: [|g|::OpLocation; 2] = [
+        |g|::OpLocation { present: true, block_slot: 1u64, pos: 0u64 },
+        |g|::OpLocation { present: true, block_slot: 1u64, pos: 1u64 }
+    ];
+    let cleanup_counts: [u64; 7] = [0u64, 2u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let block_ends: [u64; 6] = [0u64, 2u64, 0u64, 0u64, 0u64, 0u64];
+
+    assert_eq_u64(|g|::edge_dominator(1u64, 6u64, @edges[..], @pred_offsets[..], @doms[..]), 0u64);
+    assert_eq_u64(|g|::edge_dominator(2u64, 6u64, @edges[..], @pred_offsets[..], @doms[..]), 3u64);
+    assert_eq_u64(|g|::edge_dominator(5u64, 6u64, @edges[..], @pred_offsets[..], @doms[..]), 0u64);
+
+    let after_op1: |g|::ProgramPoint = |g|::ProgramPoint { kind: |g|::POINT_AFTER_OP, primary_id: 1u64, ordinal: 0u64 };
+    let after_op2: |g|::ProgramPoint = |g|::ProgramPoint { kind: |g|::POINT_AFTER_OP, primary_id: 2u64, ordinal: 0u64 };
+    let before_cl0: |g|::ProgramPoint = |g|::ProgramPoint {
+        kind: |g|::POINT_BEFORE_CLEANUP,
+        primary_id: 2u64,
+        ordinal: 0u64
+    };
+    let after_cl0: |g|::ProgramPoint = |g|::ProgramPoint {
+        kind: |g|::POINT_AFTER_CLEANUP,
+        primary_id: 2u64,
+        ordinal: 0u64
+    };
+    let edge2_pt: |g|::ProgramPoint = |g|::ProgramPoint { kind: |g|::POINT_EDGE, primary_id: 2u64, ordinal: 0u64 };
+    let block3_entry: |g|::ProgramPoint = |g|::ProgramPoint {
+        kind: |g|::POINT_BLOCK_ENTRY,
+        primary_id: 3u64,
+        ordinal: 0u64
+    };
+
+    assert_eq_u8(
+        |g|::dominates_program_point(after_op1, after_op2, 6u64, @ops[..], @edges[..], @cleanup_counts[..], @block_ends[..], @pred_offsets[..], @doms[..]),
+        |g|::DOM_OK_TRUE
+    );
+    assert_eq_u8(
+        |g|::dominates_program_point(after_op2, after_op1, 6u64, @ops[..], @edges[..], @cleanup_counts[..], @block_ends[..], @pred_offsets[..], @doms[..]),
+        |g|::DOM_OK_FALSE
+    );
+    assert_eq_u8(
+        |g|::dominates_program_point(before_cl0, after_cl0, 6u64, @ops[..], @edges[..], @cleanup_counts[..], @block_ends[..], @pred_offsets[..], @doms[..]),
+        |g|::DOM_OK_TRUE
+    );
+    assert_eq_u8(
+        |g|::dominates_program_point(after_cl0, before_cl0, 6u64, @ops[..], @edges[..], @cleanup_counts[..], @block_ends[..], @pred_offsets[..], @doms[..]),
+        |g|::DOM_OK_FALSE
+    );
+    assert_eq_u8(
+        |g|::dominates_program_point(after_cl0, edge2_pt, 6u64, @ops[..], @edges[..], @cleanup_counts[..], @block_ends[..], @pred_offsets[..], @doms[..]),
+        |g|::DOM_OK_TRUE
+    );
+    assert_eq_u8(
+        |g|::dominates_program_point(edge2_pt, after_cl0, 6u64, @ops[..], @edges[..], @cleanup_counts[..], @block_ends[..], @pred_offsets[..], @doms[..]),
+        |g|::DOM_OK_FALSE
+    );
+    assert_eq_u8(
+        |g|::dominates_program_point(edge2_pt, block3_entry, 6u64, @ops[..], @edges[..], @cleanup_counts[..], @block_ends[..], @pred_offsets[..], @doms[..]),
+        |g|::DOM_OK_TRUE
+    );
+}
+
+public machine test_block_invariant_arrivals()
+    satisfies ControlFlowTests::run
+    crashes? Trap
+    terminates?
+{
+    let origins: [|a|::ValueOriginRow; 4] = [
+        |a|::ValueOriginRow { kind: |a|::ORIGIN_MACHINE_PARAM, owner_block: 0u64 },
+        |a|::ValueOriginRow { kind: |a|::ORIGIN_BLOCK_PARAM, owner_block: 2u64 },
+        |a|::ValueOriginRow { kind: |a|::ORIGIN_BLOCK_PARAM, owner_block: 3u64 },
+        |a|::ValueOriginRow { kind: |a|::ORIGIN_OTHER, owner_block: 0u64 }
+    ];
+    let obligations: [|a|::ObligationRow; 4] = [
+        |a|::ObligationRow { kind: |a|::OBLIGATION_ARRIVAL_INVARIANT, edge_id: 1u64 },
+        |a|::ObligationRow { kind: |a|::OBLIGATION_ARRIVAL_INVARIANT, edge_id: 3u64 },
+        |a|::ObligationRow { kind: |a|::OBLIGATION_OTHER, edge_id: 1u64 },
+        |a|::ObligationRow { kind: |a|::OBLIGATION_ARRIVAL_INVARIANT, edge_id: 2u64 }
+    ];
+    let edge_dests: [u64; 3] = [2u64, 3u64, 2u64];
+    let incoming: [u64; 2] = [1u64, 3u64];
+    let pred_ok: [u64; 2] = [1u64, 2u64];
+    let pred_bad_block: [u64; 2] = [1u64, 3u64];
+    let arrivals_exact: [|a|::ArrivalRow; 2] = [
+        |a|::ArrivalRow { edge_id: 1u64, obligation_id: 1u64 },
+        |a|::ArrivalRow { edge_id: 3u64, obligation_id: 2u64 }
+    ];
+    let arrivals_swapped: [|a|::ArrivalRow; 2] = [
+        |a|::ArrivalRow { edge_id: 3u64, obligation_id: 2u64 },
+        |a|::ArrivalRow { edge_id: 1u64, obligation_id: 1u64 }
+    ];
+    let arrivals_dup: [|a|::ArrivalRow; 3] = [
+        |a|::ArrivalRow { edge_id: 1u64, obligation_id: 1u64 },
+        |a|::ArrivalRow { edge_id: 1u64, obligation_id: 1u64 },
+        |a|::ArrivalRow { edge_id: 3u64, obligation_id: 2u64 }
+    ];
+    let arrivals_bad_obl: [|a|::ArrivalRow; 2] = [
+        |a|::ArrivalRow { edge_id: 1u64, obligation_id: 3u64 },
+        |a|::ArrivalRow { edge_id: 3u64, obligation_id: 2u64 }
+    ];
+    mutable scratch: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+
+    assert_eq_u8(
+        |a|::admit_block_invariant(
+            2u64,
+            1u64,
+            3u64,
+            @pred_ok[..],
+            2u64,
+            @origins[..],
+            @incoming[..],
+            2u64,
+            @arrivals_exact[..],
+            2u64,
+            @obligations[..],
+            @edge_dests[..],
+            @mutable scratch[..]
+        ),
+        |a|::ARRIVAL_OK
+    );
+    assert_eq_u8(
+        |a|::admit_block_invariant(
+            2u64,
+            1u64,
+            3u64,
+            @pred_ok[..],
+            2u64,
+            @origins[..],
+            @incoming[..],
+            2u64,
+            @arrivals_swapped[..],
+            2u64,
+            @obligations[..],
+            @edge_dests[..],
+            @mutable scratch[..]
+        ),
+        |a|::ARRIVAL_OK
+    );
+    assert_eq_u8(
+        |a|::admit_block_invariant(
+            1u64,
+            1u64,
+            3u64,
+            @pred_ok[..],
+            2u64,
+            @origins[..],
+            @incoming[..],
+            2u64,
+            @arrivals_exact[..],
+            2u64,
+            @obligations[..],
+            @edge_dests[..],
+            @mutable scratch[..]
+        ),
+        |a|::ARRIVAL_ERR_BAD_HEADER
+    );
+    assert_eq_u8(
+        |a|::admit_block_invariant(
+            2u64,
+            1u64,
+            3u64,
+            @pred_bad_block[..],
+            2u64,
+            @origins[..],
+            @incoming[..],
+            2u64,
+            @arrivals_exact[..],
+            2u64,
+            @obligations[..],
+            @edge_dests[..],
+            @mutable scratch[..]
+        ),
+        |a|::ARRIVAL_ERR_OUT_OF_SCOPE
+    );
+    assert_eq_u8(
+        |a|::admit_block_invariant(
+            2u64,
+            1u64,
+            3u64,
+            @pred_ok[..],
+            2u64,
+            @origins[..],
+            @incoming[..],
+            2u64,
+            @arrivals_dup[..],
+            3u64,
+            @obligations[..],
+            @edge_dests[..],
+            @mutable scratch[..]
+        ),
+        |a|::ARRIVAL_ERR_EDGE_COVERAGE
+    );
+    assert_eq_u8(
+        |a|::admit_block_invariant(
+            2u64,
+            1u64,
+            3u64,
+            @pred_ok[..],
+            2u64,
+            @origins[..],
+            @incoming[..],
+            2u64,
+            @arrivals_bad_obl[..],
+            2u64,
+            @obligations[..],
+            @edge_dests[..],
+            @mutable scratch[..]
+        ),
+        |a|::ARRIVAL_ERR_MISMATCHED_OBLIGATION
+    );
+}
+
+public machine test_rankings_acyclic_and_settle()
+    satisfies ControlFlowTests::run
+    crashes? Trap
+    terminates?
+{
+    let rows: [|r|::BindingRow; 3] = [
+        |r|::BindingRow {
+            obligation_id: 10u64,
+            component_id: 7u64,
+            cycle_index: 0u64,
+            has_comparison: false,
+            comparison_index: 0u64
+        },
+        |r|::BindingRow {
+            obligation_id: 14u64,
+            component_id: 7u64,
+            cycle_index: 0u64,
+            has_comparison: true,
+            comparison_index: 0u64
+        },
+        |r|::BindingRow {
+            obligation_id: 19u64,
+            component_id: 7u64,
+            cycle_index: 0u64,
+            has_comparison: true,
+            comparison_index: 1u64
+        }
+    ];
+    let hit: |r|::BindingLookup = |r|::lookup_binding(5u64, 5u64, 14u64, 7u64, @rows[..], 3u64);
+    assert_true(hit.found);
+    assert_true(hit.has_comparison);
+    assert_eq_u64(hit.comparison_index, 0u64);
+    let miss_comp: |r|::BindingLookup = |r|::lookup_binding(5u64, 5u64, 14u64, 99u64, @rows[..], 3u64);
+    assert_true(!miss_comp.found);
+    let miss_mach: |r|::BindingLookup = |r|::lookup_binding(5u64, 6u64, 14u64, 7u64, @rows[..], 3u64);
+    assert_true(!miss_mach.found);
+
+    let callees: [|r|::CalleeContractSummary; 2] = [
+        |r|::CalleeContractSummary {
+            machine_id: 2u64,
+            structural_param_count: 0u64,
+            termination: |r|::TERM_TERMINATES,
+            published_may_suspend: false,
+            published_may_block: false,
+            crash_route_count: 0u64,
+            service_ceiling_count: 0u64,
+            sync_entry_count: 0u64
+        },
+        |r|::CalleeContractSummary {
+            machine_id: 3u64,
+            structural_param_count: 0u64,
+            termination: |r|::TERM_TERMINATES,
+            published_may_suspend: true,
+            published_may_block: false,
+            crash_route_count: 0u64,
+            service_ceiling_count: 0u64,
+            sync_entry_count: 0u64
+        }
+    ];
+    assert_eq_u8(|r|::admit_pure_callee(1u64, 2u64, @callees[..], 2u64), |r|::CALLEE_OK);
+    assert_eq_u8(|r|::admit_pure_callee(1u64, 1u64, @callees[..], 2u64), |r|::CALLEE_ERR_SELF);
+    assert_eq_u8(|r|::admit_pure_callee(1u64, 3u64, @callees[..], 2u64), |r|::CALLEE_ERR_IMPURE);
+    assert_eq_u8(|r|::admit_pure_callee(1u64, 9u64, @callees[..], 2u64), |r|::CALLEE_ERR_MISSING);
+
+    let rank_blocks: [u64; 2] = [2u64, 3u64];
+    mutable edges_ok: [|r|::RankEdgeRow; 2] = [
+        |r|::RankEdgeRow {
+            edge_id: 10u64,
+            source_block: 2u64,
+            target_block: 3u64,
+            comparison: |r|::RANK_STRICT
+        },
+        |r|::RankEdgeRow {
+            edge_id: 11u64,
+            source_block: 3u64,
+            target_block: 2u64,
+            comparison: |r|::RANK_STRICT
+        }
+    ];
+    mutable verdicts_ok: [u8; 2] = [|r|::EDGE_VERDICT_PROVED, |r|::EDGE_VERDICT_UNPROVED_MISSING];
+    let can_preserve_ok: [u8; 2] = [0u8, 1u8];
+    let can_equal_none: [u8; 2] = [0u8, 0u8];
+    mutable weak_mask: [u8; 2] = [0u8, 0u8];
+    mutable work_mask: [u8; 2] = [0u8, 0u8];
+    mutable in_deg: [u64; 2] = [0u64, 0u64];
+    mutable out_off: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable out_cur: [u64; 2] = [0u64, 0u64];
+    mutable out_tgt: [u64; 2] = [0u64, 0u64];
+    mutable queue: [u64; 2] = [0u64, 0u64];
+
+    let rc1: u8 = |r|::settle_cycle_comparisons(
+        2u64,
+        @rank_blocks[..],
+        2u64,
+        @mutable edges_ok[..],
+        @mutable verdicts_ok[..],
+        @can_preserve_ok[..],
+        @can_equal_none[..],
+        @mutable weak_mask[..],
+        @mutable work_mask[..],
+        @mutable in_deg[..],
+        @mutable out_off[..],
+        @mutable out_cur[..],
+        @mutable out_tgt[..],
+        @mutable queue[..]
+    );
+    assert_eq_u8(rc1, |r|::SETTLE_DOWNGRADED);
+    assert_eq_u8(edges_ok[1u64].comparison, |r|::RANK_PRESERVING);
+    assert_eq_u8(verdicts_ok[1u64], |r|::EDGE_VERDICT_PROVED);
+
+    mutable edges_eq: [|r|::RankEdgeRow; 2] = [
+        |r|::RankEdgeRow {
+            edge_id: 10u64,
+            source_block: 2u64,
+            target_block: 3u64,
+            comparison: |r|::RANK_PRESERVING
+        },
+        |r|::RankEdgeRow {
+            edge_id: 11u64,
+            source_block: 3u64,
+            target_block: 2u64,
+            comparison: |r|::RANK_STRICT
+        }
+    ];
+    mutable verdicts_eq: [u8; 2] = [|r|::EDGE_VERDICT_PROVED, |r|::EDGE_VERDICT_UNPROVED_MISSING];
+    let can_preserve_eq: [u8; 2] = [1u8, 1u8];
+    let can_equal_both: [u8; 2] = [1u8, 1u8];
+
+    let rc2: u8 = |r|::settle_cycle_comparisons(
+        2u64,
+        @rank_blocks[..],
+        2u64,
+        @mutable edges_eq[..],
+        @mutable verdicts_eq[..],
+        @can_preserve_eq[..],
+        @can_equal_both[..],
+        @mutable weak_mask[..],
+        @mutable work_mask[..],
+        @mutable in_deg[..],
+        @mutable out_off[..],
+        @mutable out_cur[..],
+        @mutable out_tgt[..],
+        @mutable queue[..]
+    );
+    assert_eq_u8(rc2, |r|::SETTLE_EQUAL_CIRCUIT);
+    assert_eq_u8(verdicts_eq[1u64], |r|::EDGE_VERDICT_EQUAL_CIRCUIT);
+}
+
+public machine test_rankings_lexicographic_goal()
+    satisfies ControlFlowTests::run
+    crashes? Trap
+    terminates?
+{
+    let after: [u64; 3] = [101u64, 102u64, 103u64];
+    let before: [u64; 3] = [201u64, 202u64, 203u64];
+    let zn: |r|::GoalNode = |r|::GoalNode { kind: 0u8, left: 0u64, right: 0u64 };
+    mutable nodes: [|r|::GoalNode; 16] = [zn, zn, zn, zn, zn, zn, zn, zn, zn, zn, zn, zn, zn, zn, zn, zn];
+
+    let g1: |r|::GoalBuildResult = |r|::build_lexicographic_goal(1u64, @after[..], @before[..], |r|::RANK_STRICT, |r|::COMP_CLAIMED, @mutable nodes[..]);
+    assert_true(g1.ok);
+    assert_eq_u64(g1.node_count, 1u64);
+    assert_eq_u8(nodes[0u64].kind, |r|::GOAL_LT);
+    assert_eq_u64(nodes[0u64].left, 101u64);
+    assert_eq_u64(nodes[0u64].right, 201u64);
+
+    let g3: |r|::GoalBuildResult = |r|::build_lexicographic_goal(3u64, @after[..], @before[..], |r|::RANK_STRICT, |r|::COMP_PRESERVING, @mutable nodes[..]);
+    assert_true(g3.ok);
+    assert_eq_u64(g3.node_count, 9u64);
+    assert_eq_u64(g3.root_idx, 8u64);
+    assert_eq_u8(nodes[0u64].kind, |r|::GOAL_LE);
+    assert_eq_u8(nodes[8u64].kind, |r|::GOAL_OR);
+    assert_eq_u64(nodes[8u64].left, 5u64);
+    assert_eq_u64(nodes[8u64].right, 7u64);
+    assert_eq_u8(nodes[5u64].kind, |r|::GOAL_LT);
+    assert_eq_u64(nodes[5u64].left, 101u64);
+    assert_eq_u64(nodes[7u64].right, 4u64);
+
+    let geq: |r|::GoalBuildResult = |r|::build_lexicographic_goal(3u64, @after[..], @before[..], |r|::RANK_STRICT, |r|::COMP_EQUAL, @mutable nodes[..]);
+    assert_true(geq.ok);
+    assert_eq_u64(geq.node_count, 5u64);
+    assert_eq_u64(geq.root_idx, 4u64);
+    assert_eq_u8(nodes[4u64].kind, |r|::GOAL_AND);
+    assert_eq_u64(nodes[4u64].left, 2u64);
+    assert_eq_u64(nodes[4u64].right, 3u64);
+    assert_eq_u8(nodes[3u64].kind, |r|::GOAL_EQ);
+    assert_eq_u64(nodes[3u64].left, 103u64);
+}

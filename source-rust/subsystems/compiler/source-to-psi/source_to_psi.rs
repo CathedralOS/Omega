@@ -33,6 +33,11 @@ pub mod test_support;
 pub use artifacts::compile_timings::CompileTimings;
 pub use driver::prepare_typed_source::SourcePreparationFailure;
 pub use driver::resolve_and_type::{SourcePreparation, flush_pending_core_store_writes};
+pub use driver::rewrite_analysis::{
+    RewriteSourceId, RewriteSpan, SourceRewriteAnalysis, SourceRewriteFinding,
+    SourceRewriteFindingKind, SourceRewriteQuery, SourceRewriteSnapshot, StagedSourceOverride,
+    analyze_source_rewrites, recheck_staged_source_rewrites,
+};
 pub use lowered_program_to_checked_program::{AutomaticDischargeMode, warm_integer_proof_prefix};
 pub use source_declarations::source_selections::RootBinding;
 pub use source_declarations::source_selections::WireCompatibilityDemand;

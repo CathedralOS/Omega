@@ -225,27 +225,27 @@ impl CallableValueBody {
         &self,
         position: DescriptorPosition,
     ) -> CallableValueResult<&CallableInvocation> {
-        if let Some(reason) = self
-            .invocations
-            .iter()
-            .filter(|row| {
-                row.position == position
-                    && matches!(row.site, CallableInvocationSite::Invocation(_))
-            })
-            .find_map(|row| row.value.as_ref().err())
-        {
-            return Err(*reason);
+        let mut found: Option<&CallableInvocation> = None;
+        let mut ambiguous = false;
+        for row in &self.invocations {
+            if row.position == position && matches!(row.site, CallableInvocationSite::Invocation(_))
+            {
+                match &row.value {
+                    Err(reason) => return Err(*reason),
+                    Ok(invocation) => {
+                        if found.is_some() {
+                            ambiguous = true;
+                        } else {
+                            found = Some(invocation);
+                        }
+                    }
+                }
+            }
         }
-        let mut rows = self.invocations.iter().filter(|row| {
-            row.position == position && matches!(row.site, CallableInvocationSite::Invocation(_))
-        });
-        let row = rows
-            .next()
-            .ok_or("callable result lost its exact invocation")?;
-        if rows.next().is_some() {
+        if ambiguous {
             return Err("callable result has ambiguous invocation occurrences");
         }
-        row.value.as_ref().map_err(|reason| *reason)
+        found.ok_or("callable result lost its exact invocation")
     }
 
     /// Entry block parameters may name the same formal as the machine entry.

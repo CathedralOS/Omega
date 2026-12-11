@@ -1,0 +1,295 @@
+use git_objects_auth_and_tree.omg as goat;
+
+public trait GitObjectsAuthAndTreeTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+    terminates?
+{
+    transition (actual == expected) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_git_canonical_tree_entry_ordering()
+    satisfies GitObjectsAuthAndTreeTests::run
+    crashes? Trap
+    terminates?
+{
+    // "foo" (dir -> "foo/", '/'=47) vs "foo-bar" (file, '-'=45) -> foo-bar < foo/
+    let foo: [u8; 16] = [
+        102u8,
+        111u8,
+        111u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let foo_dash: [u8; 16] = [
+        102u8,
+        111u8,
+        111u8,
+        45u8,
+        98u8,
+        97u8,
+        114u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let foo_zero: [u8; 16] = [
+        102u8,
+        111u8,
+        111u8,
+        48u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+
+    assert_eq_u64(|goat|::git_tree_entry_order(@foo_dash, 7u64, false, @foo, 3u64, true), |goat|::ORD_LESS);
+    assert_eq_u64(|goat|::git_tree_entry_order(@foo, 3u64, true, @foo_dash, 7u64, false), |goat|::ORD_GREATER);
+    // "foo" (dir -> '/') < "foo0" ('0'=48)
+    assert_eq_u64(|goat|::git_tree_entry_order(@foo, 3u64, true, @foo_zero, 4u64, false), |goat|::ORD_LESS);
+    // "foo" (file -> '\0') < "foo-bar" ('-'=45)
+    assert_eq_u64(|goat|::git_tree_entry_order(@foo, 3u64, false, @foo_dash, 7u64, false), |goat|::ORD_LESS);
+    assert_eq_u64(|goat|::git_tree_entry_order(@foo, 3u64, true, @foo, 3u64, true), |goat|::ORD_EQUAL);
+}
+
+public machine test_portable_component_and_reserved_windows_devices()
+    satisfies GitObjectsAuthAndTreeTests::run
+    crashes? Trap
+    terminates?
+{
+    // "main.omg" -> OK
+    let main_omg: [u8; 16] = [
+        109u8,
+        97u8,
+        105u8,
+        110u8,
+        46u8,
+        111u8,
+        109u8,
+        103u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    assert_eq_u64(|goat|::validate_portable_git_component(@main_omg, 8u64), |goat|::COMP_OK);
+
+    // "cOn.txt" -> reserved device CON
+    let con_txt: [u8; 16] = [
+        99u8,
+        79u8,
+        110u8,
+        46u8,
+        116u8,
+        120u8,
+        116u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    assert_eq_u64(|goat|::validate_portable_git_component(@con_txt, 7u64), |goat|::COMP_ERR_RESERVED_DEVICE);
+
+    // "com9.omg" -> reserved device COM9; "com0.omg" -> OK
+    let com9: [u8; 16] = [
+        99u8,
+        111u8,
+        109u8,
+        57u8,
+        46u8,
+        111u8,
+        109u8,
+        103u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let com0: [u8; 16] = [
+        99u8,
+        111u8,
+        109u8,
+        48u8,
+        46u8,
+        111u8,
+        109u8,
+        103u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    assert_eq_u64(|goat|::validate_portable_git_component(@com9, 8u64), |goat|::COMP_ERR_RESERVED_DEVICE);
+    assert_eq_u64(|goat|::validate_portable_git_component(@com0, 8u64), |goat|::COMP_OK);
+
+    // "CONOUT$" -> reserved device
+    let conout: [u8; 16] = [
+        67u8,
+        79u8,
+        78u8,
+        79u8,
+        85u8,
+        84u8,
+        36u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    assert_eq_u64(|goat|::validate_portable_git_component(@conout, 7u64), |goat|::COMP_ERR_RESERVED_DEVICE);
+
+    // Trailing dot "foo." and forbidden char "a:b"
+    let trail_dot: [u8; 16] = [
+        102u8,
+        111u8,
+        111u8,
+        46u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let colon: [u8; 16] = [
+        97u8,
+        58u8,
+        98u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    assert_eq_u64(|goat|::validate_portable_git_component(@trail_dot, 4u64), |goat|::COMP_ERR_TRAILING_DOT_OR_SPACE);
+    assert_eq_u64(|goat|::validate_portable_git_component(@colon, 3u64), |goat|::COMP_ERR_FORBIDDEN_CHAR);
+}
+
+public machine test_mode_classification_and_symlink_depth_confinement()
+    satisfies GitObjectsAuthAndTreeTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_eq_u64(|goat|::classify_git_tree_mode(|goat|::GIT_MODE_GITLINK, true), |goat|::CLASS_GITLINK_REJECT);
+    assert_eq_u64(|goat|::classify_git_tree_mode(|goat|::GIT_MODE_GITLINK, false), |goat|::CLASS_GITLINK_SELECTED);
+    assert_eq_u64(|goat|::classify_git_tree_mode(|goat|::GIT_MODE_TREE, true), |goat|::CLASS_TREE);
+    assert_eq_u64(|goat|::classify_git_tree_mode(|goat|::GIT_MODE_FILE_RO, true), |goat|::CLASS_FILE_RO);
+    assert_eq_u64(|goat|::classify_git_tree_mode(|goat|::GIT_MODE_FILE_EXEC, true), |goat|::CLASS_FILE_EXEC);
+    assert_eq_u64(|goat|::classify_git_tree_mode(|goat|::GIT_MODE_SYMLINK, true), |goat|::CLASS_SYMLINK);
+    assert_eq_u64(|goat|::classify_git_tree_mode(100664u64, true), |goat|::CLASS_UNSUPPORTED);
+
+    // Link at depth 2 ("a/b/link"): "../c/d" stays inside snapshot
+    let safe_steps: [u64; 8] = [
+        |goat|::STEP_DOTDOT,
+        |goat|::STEP_NORMAL,
+        |goat|::STEP_NORMAL,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    assert_eq_u64(|goat|::validate_git_symlink_depth(2u64, @safe_steps, 3u64), |goat|::SYMLINK_OK);
+
+    // Link at depth 1 ("a/link"): "../../escape" escapes snapshot
+    let escape_steps: [u64; 8] = [
+        |goat|::STEP_DOTDOT,
+        |goat|::STEP_DOTDOT,
+        |goat|::STEP_NORMAL,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    assert_eq_u64(|goat|::validate_git_symlink_depth(1u64, @escape_steps, 3u64), |goat|::SYMLINK_ERR_ESCAPES);
+
+    // Link targeting .git metadata rejected
+    let git_steps: [u64; 8] = [
+        |goat|::STEP_DOTDOT,
+        |goat|::STEP_GIT_META,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    assert_eq_u64(|goat|::validate_git_symlink_depth(1u64, @git_steps, 2u64), |goat|::SYMLINK_ERR_GIT_METADATA);
+}

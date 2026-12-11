@@ -7,9 +7,9 @@ rules check every use of the returned reference.
 
 | Operation (with `unsafe` as the import alias) | Returns | Specific reach |
 | --- | --- | --- |
-| `\|unsafe\|::borrow_at::<T>(address: address)` | `@T` | `RawMemoryRead` |
-| `\|unsafe\|::borrow_mutable_at::<T>(address: address)` | `@mutable T` | `RawMemoryRead + RawMemoryWrite` |
-| `\|unsafe\|::upgrade_mutability::<T>(value: @T)` | `@mutable T` | `BorrowMutabilityUpgrade` |
+| `\|unsafe\|::borrow_at::<Value>(address: address)` | `@Value` | `RawMemoryRead` |
+| `\|unsafe\|::borrow_mutable_at::<Value>(address: address)` | `@mutable Value` | `RawMemoryRead + RawMemoryWrite` |
+| `\|unsafe\|::upgrade_mutability::<Value>(value: @Value)` | `@mutable Value` | `BorrowMutabilityUpgrade` |
 
 Each reach atom has the memberless boundary parent `Unsafe`. A mutable
 reference permits reading as well as writing. Upgrading an existing borrow
@@ -35,10 +35,10 @@ A machine may return the reference directly. Because `address` carries no loan,
 both address operations follow the
 [caller-chosen result lifetime](../language/lifetimes.md#caller-chosen-result-lifetimes)
 rule. The caller vouches that the addressed range has the size and alignment
-required by `T`, holds a valid `T`, and stays live and readable for the
+required by `Value`, holds a valid `Value`, and stays live and readable for the
 *entire* lifetime promised to users of the result. A shared borrow requires
 compatible access throughout; a mutable borrow also requires writable backing
-and exclusive access. Choosing a larger `T` widens the range the caller must
+and exclusive access. Choosing a larger `Value` widens the range the caller must
 justify, because an address carries no source type or lifetime to guarantee it.
 
 [Address exposure](../language/counts_and_addresses.md#address-exposure) and

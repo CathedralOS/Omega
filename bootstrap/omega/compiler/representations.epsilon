@@ -283,6 +283,7 @@ data OmegaDeclarationKind {
     case BoundaryMachine;
     case Implementation;
     case Const;
+    case OrdinaryTrait;
 }
 
 data OmegaRootKind {
@@ -905,6 +906,7 @@ data OmegaLocalBindingRole {
     case Declared;
     case Subject(pattern: OmegaPatternSyntax);
     case Field(subject: i32, pattern_field: i32);
+    case MatchSubject(subject: i32);
 }
 
 data OmegaLocalDataStatementSyntax {
@@ -1186,6 +1188,9 @@ data OmegaMatchExpressionFrame {
     saved_local_type_reference: i32;
     saved_assignment_target: i32;
     saved_statement_start: i32;
+    binder_name_start: i32;
+    binder_name_end: i32;
+    binder_arm: i32;
 }
 
 // Every postfix index suspends its surrounding expression while its selector

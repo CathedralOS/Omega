@@ -1,6 +1,7 @@
 use region_tree_and_meet.omg as reg;
 use access_and_erased.omg as acc;
 use resident_contents.omg as rc;
+use residence_and_decomposition.omg as residence_decomposition;
 
 public trait PlainAffineRegionsAndAccessTests {
     machine run()
@@ -232,4 +233,233 @@ public machine test_resident_contents_sorted_claims_meet_and_expose()
     assert_true(contents.len == 1u64 && !|rc|::rc_get(@contents, slot_b).found);
     assert_true(|rc|::rc_remove(@mutable contents, slot_a));
     assert_true(contents.len == 0u64 && !|rc|::rc_vacant_owner(@contents).found);
+}
+
+public machine test_decomposition_residences_backing_and_stable_accessors()
+    satisfies PlainAffineRegionsAndAccessTests::run
+    crashes? Trap
+    terminates?
+{
+    // Decomposition: plain -> sorted qualified fields -> whole-root escalation.
+    mutable decomposition: |residence_decomposition|::DecompositionState;
+    |residence_decomposition|::decomposition_reset(@mutable decomposition);
+
+    mutable path_field_two: |residence_decomposition|::CanonicalPath;
+    path_field_two.segments[0u64] = 2u64;
+    path_field_two.length = 1u64;
+
+    mutable path_field_one_nested: |residence_decomposition|::CanonicalPath;
+    path_field_one_nested.segments[0u64] = 1u64;
+    path_field_one_nested.segments[1u64] = 4u64;
+    path_field_one_nested.length = 2u64;
+
+    mutable path_field_one_child: |residence_decomposition|::CanonicalPath;
+    path_field_one_child.segments[0u64] = 1u64;
+    path_field_one_child.segments[1u64] = 4u64;
+    path_field_one_child.segments[2u64] = 9u64;
+    path_field_one_child.length = 3u64;
+
+    mutable path_sibling: |residence_decomposition|::CanonicalPath;
+    path_sibling.segments[0u64] = 1u64;
+    path_sibling.segments[1u64] = 7u64;
+    path_sibling.length = 2u64;
+
+    // Plain requires no conservation.
+    assert_true(!|residence_decomposition|::decomposition_requires_conservation_at(@decomposition, path_field_two));
+
+    // Out-of-order inserts remain sorted and deduplicated.
+    |residence_decomposition|::decomposition_protect(@mutable decomposition, true, path_field_two);
+    |residence_decomposition|::decomposition_protect(@mutable decomposition, true, path_field_one_nested);
+    |residence_decomposition|::decomposition_protect(@mutable decomposition, true, path_field_two);
+    assert_true(decomposition.kind == |residence_decomposition|::DECOMPOSITION_QUALIFIED_FIELDS);
+    assert_true(decomposition.field_count == 2u64);
+    assert_true(decomposition.fields[0u64].segments[0u64] == 1u64);
+    assert_true(decomposition.fields[1u64].segments[0u64] == 2u64);
+
+    // Positive/negative twins for prefix conservation matching.
+    assert_true(|residence_decomposition|::decomposition_requires_conservation_at(@decomposition, path_field_one_child));
+    assert_true(!|residence_decomposition|::decomposition_requires_conservation_at(@decomposition, path_sibling));
+
+    // Delegated cleanup covers descendants of a delegated ancestor but not unrelated siblings.
+    mutable delegated_paths: [|residence_decomposition|::CanonicalPath; 2];
+    delegated_paths[0u64] = path_field_one_nested;
+    delegated_paths[1u64] = path_field_two;
+    assert_true(|residence_decomposition|::delegated_cleanup_covers_field(@delegated_paths[..], path_field_one_child));
+    assert_true(!|residence_decomposition|::delegated_cleanup_covers_field(@delegated_paths[..], path_sibling));
+
+    // Missing inline path fails closed to whole-root protection.
+    |residence_decomposition|::decomposition_protect(@mutable decomposition, false, path_sibling);
+    assert_true(decomposition.kind == |residence_decomposition|::DECOMPOSITION_QUALIFIED_ROOT);
+    assert_true(|residence_decomposition|::decomposition_requires_conservation_at(@decomposition, path_sibling));
+
+    // Residences, open_window, and fenced-call classification.
+    let position_early: |residence_decomposition|::DescriptorPosition = |residence_decomposition|::DescriptorPosition {
+        block_id: 1u64,
+        operation_ordinal: 2u32
+    };
+    let position_late: |residence_decomposition|::DescriptorPosition = |residence_decomposition|::DescriptorPosition { block_id: 2u64, operation_ordinal: 0u32 };
+    let position_outside: |residence_decomposition|::DescriptorPosition = |residence_decomposition|::DescriptorPosition {
+        block_id: 1u64,
+        operation_ordinal: 5u32
+    };
+
+    mutable residence_vacant: |residence_decomposition|::ResidenceRecord;
+    |residence_decomposition|::residence_reset(@mutable residence_vacant, 11u64, false);
+    assert_true(|residence_decomposition|::residence_insert_position(@mutable residence_vacant, position_late));
+    assert_true(|residence_decomposition|::residence_insert_position(@mutable residence_vacant, position_early));
+    assert_true(|residence_decomposition|::residence_insert_position(@mutable residence_vacant, position_early));
+    assert_true(residence_vacant.live_count == 2u64);
+    assert_true(|residence_decomposition|::residence_is_live_at(@residence_vacant, position_early));
+    assert_true(!|residence_decomposition|::residence_is_live_at(@residence_vacant, position_outside));
+
+    mutable residences: [|residence_decomposition|::ResidenceRecord; 1];
+    residences[0u64] = residence_vacant;
+
+    mutable regions: [|residence_decomposition|::RegionWindowStatus; 2];
+    regions[0u64] = |residence_decomposition|::RegionWindowStatus {
+        place_id: 21u64,
+        present: true,
+        whole: true,
+        initializing_root: false,
+        is_parameter: true,
+        is_owned: false,
+        is_affine: true
+    };
+    regions[1u64] = |residence_decomposition|::RegionWindowStatus {
+        place_id: 22u64,
+        present: true,
+        whole: false,
+        initializing_root: true,
+        is_parameter: false,
+        is_owned: true,
+        is_affine: true
+    };
+
+    // Vacant resident owner wins first; otherwise live residence wins; outside live positions falls back to region scan.
+    let window_resident: |residence_decomposition|::OpenWindowResult = |residence_decomposition|::find_open_window(
+        true,
+        99u64,
+        true,
+        position_early,
+        @residences[..],
+        @regions[..],
+        false
+    );
+    assert_true(window_resident.found && window_resident.place_id == 99u64);
+
+    let window_live: |residence_decomposition|::OpenWindowResult = |residence_decomposition|::find_open_window(
+        false,
+        0u64,
+        true,
+        position_early,
+        @residences[..],
+        @regions[..],
+        false
+    );
+    assert_true(window_live.found && window_live.place_id == 11u64 && !window_live.initializing_root);
+
+    let window_init: |residence_decomposition|::OpenWindowResult = |residence_decomposition|::find_open_window(
+        false,
+        0u64,
+        true,
+        position_outside,
+        @residences[..],
+        @regions[..],
+        false
+    );
+    assert_true(window_init.found && window_init.place_id == 22u64 && window_init.initializing_root);
+
+    // Fenced call classification: plain returns none, missing module is malformed, initializing reports uninitialized, non-init reports fenced call.
+    let fenced_plain: |residence_decomposition|::FencedCallResult = |residence_decomposition|::classify_fenced_call(
+        |residence_decomposition|::FENCE_REACH_PLAIN,
+        true,
+        true,
+        4u8,
+        window_live
+    );
+    assert_true(fenced_plain.outcome == |residence_decomposition|::FENCED_OUTCOME_NONE);
+
+    let fenced_no_module: |residence_decomposition|::FencedCallResult = |residence_decomposition|::classify_fenced_call(
+        |residence_decomposition|::FENCE_REACH_CALLS,
+        false,
+        true,
+        4u8,
+        window_live
+    );
+    assert_true(fenced_no_module.outcome == |residence_decomposition|::FENCED_OUTCOME_MALFORMED_NO_MODULE);
+
+    let fenced_init: |residence_decomposition|::FencedCallResult = |residence_decomposition|::classify_fenced_call(
+        |residence_decomposition|::FENCE_REACH_FENCED,
+        true,
+        true,
+        4u8,
+        window_init
+    );
+    assert_true(fenced_init.outcome == |residence_decomposition|::FENCED_OUTCOME_UNINITIALIZED && fenced_init.place_id == 22u64);
+
+    let fenced_call: |residence_decomposition|::FencedCallResult = |residence_decomposition|::classify_fenced_call(
+        |residence_decomposition|::FENCE_REACH_BOUNDARY,
+        true,
+        true,
+        7u8,
+        window_live
+    );
+    assert_true(fenced_call.outcome == |residence_decomposition|::FENCED_OUTCOME_FENCED_CALL && fenced_call.place_id == 11u64 && fenced_call.fence_code == 7u8);
+
+    // Flat sorted ReferenceBackingTable lookup and deduplication.
+    mutable backing_table: |residence_decomposition|::ReferenceBackingTable;
+    |residence_decomposition|::backing_table_reset(@mutable backing_table);
+    assert_true(|residence_decomposition|::reference_backing_record(@mutable backing_table, position_late, 30u64));
+    assert_true(|residence_decomposition|::reference_backing_record(@mutable backing_table, position_early, 15u64));
+    assert_true(|residence_decomposition|::reference_backing_record(@mutable backing_table, position_early, 8u64));
+    assert_true(|residence_decomposition|::reference_backing_record(@mutable backing_table, position_early, 15u64));
+    assert_true(backing_table.entry_count == 2u64);
+
+    let hit_early: |residence_decomposition|::BackingLookupResult = |residence_decomposition|::reference_backing_lookup(@backing_table, position_early);
+    assert_true(hit_early.found && hit_early.entry_index == 0u64 && hit_early.place_count == 2u64);
+    assert_true(backing_table.entries[0u64].places[0u64] == 8u64);
+    assert_true(backing_table.entries[0u64].places[1u64] == 15u64);
+    assert_true(!|residence_decomposition|::reference_backing_lookup(@backing_table, position_outside).found);
+
+    // Stable accessor lookup and custody requirement.
+    mutable accessor_rows: [|residence_decomposition|::AccessViewOperationRow; 3];
+    accessor_rows[0u64] = |residence_decomposition|::AccessViewOperationRow {
+        boundary_id: 50u64,
+        accessor_kind: |residence_decomposition|::ACCESSOR_KIND_READ,
+        field_access_kind: |residence_decomposition|::FIELD_ACCESS_OTHER,
+        carrier_type: 1u64,
+        schema_type: 2u64,
+        schema_field: 3u64
+    };
+    accessor_rows[1u64] = |residence_decomposition|::AccessViewOperationRow {
+        boundary_id: 51u64,
+        accessor_kind: |residence_decomposition|::ACCESSOR_KIND_READ,
+        field_access_kind: |residence_decomposition|::FIELD_ACCESS_STABLE,
+        carrier_type: 10u64,
+        schema_type: 20u64,
+        schema_field: 4u64
+    };
+    accessor_rows[2u64] = |residence_decomposition|::AccessViewOperationRow {
+        boundary_id: 52u64,
+        accessor_kind: |residence_decomposition|::ACCESSOR_KIND_TAKE,
+        field_access_kind: |residence_decomposition|::FIELD_ACCESS_REGION_STABLE,
+        carrier_type: 10u64,
+        schema_type: 20u64,
+        schema_field: 5u64
+    };
+
+    // Non-boundary call or non-stable field access does not match.
+    assert_true(!|residence_decomposition|::find_stable_accessor(@accessor_rows[..], false, 51u64).found);
+    assert_true(!|residence_decomposition|::find_stable_accessor(@accessor_rows[..], true, 50u64).found);
+
+    // Scalar stable read needs no custody; structural result or Take requires custody.
+    let read_match: |residence_decomposition|::StableAccessorMatch = |residence_decomposition|::find_stable_accessor(@accessor_rows[..], true, 51u64);
+    assert_true(read_match.found && read_match.schema_field == 4u64);
+    assert_true(!|residence_decomposition|::stable_accessor_needs_custody(read_match, false, 1u64));
+    assert_true(|residence_decomposition|::stable_accessor_needs_custody(read_match, true, 1u64));
+    assert_true(|residence_decomposition|::stable_accessor_needs_custody(read_match, false, 2u64));
+
+    let take_match: |residence_decomposition|::StableAccessorMatch = |residence_decomposition|::find_stable_accessor(@accessor_rows[..], true, 52u64);
+    assert_true(take_match.found && take_match.schema_field == 5u64);
+    assert_true(|residence_decomposition|::stable_accessor_needs_custody(take_match, false, 1u64));
 }

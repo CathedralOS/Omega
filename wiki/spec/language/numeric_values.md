@@ -27,7 +27,7 @@ and checked bodies, never from name-specific proof rules or source-call
 expansions. `core` must spell out signed-minimum `abs`, inverted clamp bounds,
 floating NaNs and signed zeros, and square-root domain and rounding behavior in
 its contracts. Existing implementations never define unspecified behavior —
-`abs(x)` is not universally `max(x, 0 - x)`.
+`abs(value)` is not universally `max(value, 0 - value)`.
 
 Ordinary numeric operators and their admitted target realizations remain
 available for library code. An optimization may lower a checked operation to a
@@ -71,52 +71,52 @@ floating query and representation surface below.
 
 | Core call | Result | Meaning |
 | --- | --- | --- |
-| `\|integer\|::min::<T>()` | `T` | Least representable carrier value; zero for unsigned integers. |
-| `\|integer\|::max::<T>()` | `T` | Greatest representable carrier value. |
-| `\|integer\|::width_bits::<T>()` | `u64` | Semantic fixed integer width, not stored field width or an ABI register size. |
-| `\|integer\|::is_signed::<T>()` | `bool` | Whether the carrier has signed integer meaning. |
+| `\|integer\|::min::<Carrier>()` | `Carrier` | Least representable carrier value; zero for unsigned integers. |
+| `\|integer\|::max::<Carrier>()` | `Carrier` | Greatest representable carrier value. |
+| `\|integer\|::width_bits::<Carrier>()` | `u64` | Semantic fixed integer width, not stored field width or an ABI register size. |
+| `\|integer\|::is_signed::<Carrier>()` | `bool` | Whether the carrier has signed integer meaning. |
 
-For width `w`, unsigned bounds run from `0` through `2^w - 1`, and signed
-bounds run from `-2^(w-1)` through `2^(w-1) - 1`. Arithmetic policy never
+For width `WIDTH`, unsigned bounds run from `0` through `2^WIDTH - 1`, and signed
+bounds run from `-2^(WIDTH - 1)` through `2^(WIDTH - 1) - 1`. Arithmetic policy never
 changes these carrier bounds, and a constrained or routed type does not inherit
 a constructor just because its carrier has those endpoints.
 
 ### Floating values and format queries
 
-`|float|::min::<T>()` and `|float|::max::<T>()` return the least and greatest
-finite values of `T`, never infinities (`min` is the most-negative finite
-value, not the smallest positive value). The value queries below return `T`:
+`|float|::min::<Format>()` and `|float|::max::<Format>()` return the least and greatest
+finite values of `Format`, never infinities (`min` is the most-negative finite
+value, not the smallest positive value). The value queries below return `Format`:
 
 | Core call | `f32` value or exact representation |
 | --- | --- |
-| `\|float\|::min::<T>()` | Finite endpoint with bits `0xFF7F_FFFF`. |
-| `\|float\|::max::<T>()` | Finite endpoint with bits `0x7F7F_FFFF`. |
-| `\|float\|::min_positive_normal::<T>()` | `2^-126`, bits `0x0080_0000`. |
-| `\|float\|::min_positive_subnormal::<T>()` | `2^-149`, bits `0x0000_0001`. |
-| `\|float\|::max_subnormal::<T>()` | `2^-126 - 2^-149`, bits `0x007F_FFFF`. |
-| `\|float\|::epsilon::<T>()` | Gap from `1` to its next greater representable value: `2^-23`, bits `0x3400_0000`. Not a universal comparison tolerance. |
-| `\|float\|::infinity::<T>()` | Positive infinity, bits `0x7F80_0000`. |
-| `\|float\|::negative_infinity::<T>()` | Negative infinity, bits `0xFF80_0000`. |
-| `\|float\|::quiet_nan::<T>()` | One canonical positive quiet NaN: `f32` bits `0x7FC0_0000`, `f64` bits `0x7FF8_0000_0000_0000`. |
+| `\|float\|::min::<Format>()` | Finite endpoint with bits `0xFF7F_FFFF`. |
+| `\|float\|::max::<Format>()` | Finite endpoint with bits `0x7F7F_FFFF`. |
+| `\|float\|::min_positive_normal::<Format>()` | `2^-126`, bits `0x0080_0000`. |
+| `\|float\|::min_positive_subnormal::<Format>()` | `2^-149`, bits `0x0000_0001`. |
+| `\|float\|::max_subnormal::<Format>()` | `2^-126 - 2^-149`, bits `0x007F_FFFF`. |
+| `\|float\|::epsilon::<Format>()` | Gap from `1` to its next greater representable value: `2^-23`, bits `0x3400_0000`. Not a universal comparison tolerance. |
+| `\|float\|::infinity::<Format>()` | Positive infinity, bits `0x7F80_0000`. |
+| `\|float\|::negative_infinity::<Format>()` | Negative infinity, bits `0xFF80_0000`. |
+| `\|float\|::quiet_nan::<Format>()` | One canonical positive quiet NaN: `f32` bits `0x7FC0_0000`, `f64` bits `0x7FF8_0000_0000_0000`. |
 
 Format properties are library queries with the exact values below. Counts and
 magnitudes return `u64`; the three signed exponent queries return `i64`.
 
 | Query in `float` | `f32` | `f64` |
 | --- | --- | --- |
-| `radix::<T>()` | 2 | 2 |
-| `precision_bits::<T>()` | 24 | 53 |
-| `fraction_bits::<T>()` | 23 | 52 |
-| `exponent_bits::<T>()` | 8 | 11 |
-| `min_normal_exponent::<T>()` | -126 | -1022 |
-| `max_normal_exponent::<T>()` | 127 | 1023 |
-| `min_subnormal_exponent::<T>()` | -149 | -1074 |
-| `decimal_digits::<T>()` | 6 | 15 |
-| `roundtrip_decimal_digits::<T>()` | 9 | 17 |
+| `radix::<Format>()` | 2 | 2 |
+| `precision_bits::<Format>()` | 24 | 53 |
+| `fraction_bits::<Format>()` | 23 | 52 |
+| `exponent_bits::<Format>()` | 8 | 11 |
+| `min_normal_exponent::<Format>()` | -126 | -1022 |
+| `max_normal_exponent::<Format>()` | 127 | 1023 |
+| `min_subnormal_exponent::<Format>()` | -149 | -1074 |
+| `decimal_digits::<Format>()` | 6 | 15 |
+| `roundtrip_decimal_digits::<Format>()` | 9 | 17 |
 
 Precision includes the implicit leading bit. `decimal_digits` gives guaranteed
-significant decimal digits for in-range decimal -> T -> decimal round trips;
-`roundtrip_decimal_digits` suffices for finite T -> decimal -> T round trips
+significant decimal digits for in-range decimal -> Format -> decimal round trips;
+`roundtrip_decimal_digits` suffices for finite Format -> decimal -> Format round trips
 under correctly rounded conversion. Neither promises a specific formatting
 algorithm or NaN payload encoding.
 
@@ -131,17 +131,17 @@ canonicalization, or establishing qualifications. They wrap
 [representation views](../layouts/recasts.md) and scalar reads rather than
 acting as an unchecked transmute or a general owned-aggregate cast primitive.
 
-`|float|::classify::<T>(value)` returns an ordinary library sum with `Zero`,
+`|float|::classify::<Format>(value)` returns an ordinary library sum with `Zero`,
 `Subnormal`, `Normal`, `Infinity`, and `NaN` cases. Every case keeps the sign,
 and `NaN` also keeps its `Quiet` or `Signaling` kind and unsigned payload
 (excluding the quiet bit), using `u32` for `f32` and `u64` for `f64`.
-`|float|::is_nan::<T>(value)`, `|float|::is_signaling_nan::<T>(value)`,
-`|float|::is_finite::<T>(value)`, and `|float|::sign::<T>(value)` inspect
+`|float|::is_nan::<Format>(value)`, `|float|::is_signaling_nan::<Format>(value)`,
+`|float|::is_finite::<Format>(value)`, and `|float|::sign::<Format>(value)` inspect
 representation bits directly without arithmetic that could quiet a signaling
 NaN. Sign and kind are ordinary library cases, not keywords or primitive types.
 
-Parameterized constructors `|float|::quiet_nan::<T>(sign, payload)` and
-`|float|::signaling_nan::<T>(sign, payload)` assemble exact bits using the
+Parameterized constructors `|float|::quiet_nan::<Format>(sign, payload)` and
+`|float|::signaling_nan::<Format>(sign, payload)` assemble exact bits using the
 payload carriers above. Only the low 22 bits for `f32` or 51 bits for `f64` may
 be set, and signaling payloads must be nonzero so the result is not infinity.
 Callers prove those preconditions or use a failure-returning adapter;
@@ -149,9 +149,9 @@ constructors never silently truncate. These are library conveniences rather
 than compiler mechanisms or selectable policies; exact bit composition and its
 validity and access obligations are foundational.
 
-`|float|::quiet::<T>(value)` sets a signaling NaN's quiet bit while preserving
+`|float|::quiet::<Format>(value)` sets a signaling NaN's quiet bit while preserving
 sign and payload, leaving all other values unchanged.
-`|float|::canonicalize_nan::<T>(value)` replaces any NaN with the canonical
+`|float|::canonicalize_nan::<Format>(value)` replaces any NaN with the canonical
 encoding above and preserves all non-NaN bits. Both are explicit library calls;
 ordinary transport and bit wrappers never insert them automatically.
 
@@ -166,7 +166,7 @@ replace Omega's result-based `Trapping` policy.
 
 ## Width-indexed integers
 
-`u<N>` and `i<N>` are unsigned and signed computational integer carriers whose
+`u<WIDTH>` and `i<WIDTH>` are unsigned and signed computational integer carriers whose
 width is a positive proof-static `u64`. Decimal spellings such as `u13`, `i257`,
 and the standard fixed-width names are exact abbreviations — `u32` and `u<32>`
 are the exact same type, not convertible wrappers. Bare `u` and `i` keep their
@@ -176,8 +176,8 @@ holds -1 and 0; neither is `bool`. These spellings name types only, so a value
 binding such as a local `i1` may share the name under
 [builtin type names](modules.md#builtin-type-names).
 
-Unsigned values satisfy `0 <= value < 2^N` and signed values satisfy
-`-2^(N-1) <= value < 2^(N-1)`, with N-bit two's-complement semantics for word
+Unsigned values satisfy `0 <= value < 2^WIDTH` and signed values satisfy
+`-2^(WIDTH - 1) <= value < 2^(WIDTH - 1)`, with `WIDTH`-bit two's-complement semantics for word
 operations. Width defines numeric meaning independently of target registers or
 storage layout. Generic formation proves positivity from the declaration's
 static requirements. Signedness and normalized width determine carrier identity
@@ -185,21 +185,21 @@ under ordinary [index rules](generics.md#applications-and-specialization),
 without merging unrelated nominal carriers.
 
 Literal suffixes accept concrete widths including `17u13`. Symbolic widths use
-an expected `u<N>`/`i<N>` type or an explicit exact conversion. Literal
+an expected `u<WIDTH>`/`i<WIDTH>` type or an explicit exact conversion. Literal
 formation, anonymous arithmetic landing, and qualification keep their normal
 rules. Narrow widths get no exceptions: generic code admitting `i1` cannot
 assume positive 1 fits in the carrier.
 
-All fixed-integer operations run at semantic width N rather than a convenient
+All fixed-integer operations run at semantic width `WIDTH` rather than a convenient
 machine register width. Exact stays the default, alongside Wrapping,
 Saturating, and Trapping operators. Every intermediate checks its own contract;
 a wider result type never widens operands retroactively. Wrapping arithmetic
-reduces modulo `2^N`, and wrapping shift counts reduce by Euclidean modulo N
+reduces modulo `2^WIDTH`, and wrapping shift counts reduce by Euclidean modulo `WIDTH`
 even for non-power-of-two widths (hardware register masking is not equivalent).
 Unsigned right shifts zero-fill, signed right shifts sign-extend, and bitwise
-operations act on exactly N semantic bits, never padding. Zero-divisor, signed
+operations act on exactly `WIDTH` semantic bits, never padding. Zero-divisor, signed
 `MIN / -1`, remainder, and shift-count rules apply unchanged, including at
-N = 1.
+`WIDTH = 1`.
 
 Comparisons compare exact mathematical values across integer carriers, while
 arithmetic still demands one common typed carrier. Exact numeric conversion
@@ -213,7 +213,7 @@ the exact source value and range.
 
 Width-indexed integers are ordinary fixed-size values. Home storage takes
 target-selected size and alignment and may span multiple words without implicit
-heap allocation when N exceeds a register. Width N never guarantees tightly
+heap allocation when `WIDTH` exceeds a register. Width `WIDTH` never guarantees tightly
 packed array elements or `size_of` equal to a rounded byte count. Extra
 physical bits are padding with no guaranteed zero- or sign-extension, and they
 never affect numeric equality, arithmetic, or value-based hashing. Byte
@@ -245,10 +245,10 @@ provide these total type queries taking a type argument and returning `bool`:
 
 | Query | Accepted computational carriers |
 | --- | --- |
-| `is_integer::<T>()` | Every `i<N>`, `u<N>`, unbounded `i` and `u`. |
-| `is_signed_integer::<T>()` | Every `i<N>` and unbounded `i`. |
-| `is_unsigned_integer::<T>()` | Every `u<N>` and unbounded `u`. |
-| `is_fixed_width_integer::<T>()` | Every `i<N>` and `u<N>`, not unbounded `i`/`u`. |
+| `is_integer::<Carrier>()` | Every `i<WIDTH>`, `u<WIDTH>`, unbounded `i` and `u`. |
+| `is_signed_integer::<Carrier>()` | Every `i<WIDTH>` and unbounded `i`. |
+| `is_unsigned_integer::<Carrier>()` | Every `u<WIDTH>` and unbounded `u`. |
+| `is_fixed_width_integer::<Carrier>()` | Every `i<WIDTH>` and `u<WIDTH>`, not unbounded `i`/`u`. |
 
 Every other carrier returns false, including `bool`, addresses, floats, and
 proof-only `Int`/`Nat`. Transparent aliases keep their underlying carrier's
@@ -260,7 +260,7 @@ These queries read authoritative semantic type metadata and check through
 ordinary refinement machinery — never function-name recognition, implicit
 implementation search, or per-width trait implementations. A function returning
 true grants no carrier fact unless its checked contract proves it.
-`is_signed::<T>()` stays the fixed-carrier property query rather than becoming
+`is_signed::<Carrier>()` stays the fixed-carrier property query rather than becoming
 a total type classifier.
 
 Carrier-family facts can constrain generic machines and domains, exposing only
@@ -440,7 +440,7 @@ acknowledgment needed for fractional intermediates. This depends on the
 destination type wherever mathematical terms appear, not on `ensures`. Typed
 rationals still require explicit exact narrowing.
 
-Applying `as T` (for a computational integer `T`) to an anonymous expression
+Applying `as Target` (for a computational integer `Target`) to an anonymous expression
 explicitly lands its full operand: the compiler evaluates that operand with
 exact rational math, then checks final integrality, range, and target predicate
 and authority obligations. Fractional intermediates inside that operand are
@@ -599,7 +599,7 @@ let raised: u8 = level +| step;    // clamps to 0..=255
 Each suffixed operator applies its policy's overflow,
 [quotient/remainder](#integer-quotient-and-remainder), and
 [shift-count](#shift-counts) rules at that node alone, unaffected by binding
-qualifications: `a +% b` on two `u32` values means the same as `+` on two
+qualifications: `left +% right` on two `u32` values means the same as `+` on two
 `u32 in Wrapping` operands.
 
 Both operands share the same fixed-integer carrier under Exact operand rules
@@ -648,21 +648,21 @@ declares comparisons for the same shapes, comparing stored values and returning
 whereas comparisons and bitwise operators have no crash routes.
 
 The plain operand can be any expression — literal, local, parameter, field, or
-call result. For addition on fixed carrier `T`, each policy domain `D` provides
-`(T in D, T in D)`, `(T in D, T)`, and `(T, T in D)`, all returning `T in D`,
-while plain-plus-plain stays Exact returning `T`. Mixed comparisons return
+call result. For addition on fixed carrier `Carrier`, each policy domain `Policy` provides
+`(Carrier in Policy, Carrier in Policy)`, `(Carrier in Policy, Carrier)`, and `(Carrier, Carrier in Policy)`, all returning `Carrier in Policy`,
+while plain-plus-plain stays Exact returning `Carrier`. Mixed comparisons return
 `bool` over stored values.
 
-Core also declares fixed-width integer bitwise operators for these shapes (`D`
+Core also declares fixed-width integer bitwise operators for these shapes (`Policy`
 stands for each of the three core policies without introducing generic-policy
 syntax):
 
 | Operators | Operand types | Result |
 | --- | --- | --- |
-| `&`, `\|`, `^` | `(T in D, T in D)` | `T in D` |
-| `&`, `\|`, `^` | `(T in D, T)` | `T in D` |
-| `&`, `\|`, `^` | `(T, T in D)` | `T in D` |
-| `~` | `(T in D)` | `T in D` |
+| `&`, `\|`, `^` | `(Carrier in Policy, Carrier in Policy)` | `Carrier in Policy` |
+| `&`, `\|`, `^` | `(Carrier in Policy, Carrier)` | `Carrier in Policy` |
+| `&`, `\|`, `^` | `(Carrier, Carrier in Policy)` | `Carrier in Policy` |
+| `~` | `(Carrier in Policy)` | `Carrier in Policy` |
 
 Each bitwise overload strips the parameter's policy, runs the ordinary bitwise
 primitive under the [fixed-width bitwise rules](#shift-counts), and re-applies
@@ -671,16 +671,16 @@ the policy to the result. Bitwise operations never overflow or trap, even on
 obligations and may trap.
 
 Unsuffixed `<<` and `>>` declarations are asymmetric. For every admitted
-integer count carrier `U` (regardless of width or signedness), each shifted
-value below has all four count signatures — `U`, `U in Wrapping`,
-`U in Saturating`, and `U in Trapping` — giving all sixteen combinations:
+integer count carrier `Count` (regardless of width or signedness), each shifted
+value below has all four count signatures — `Count`, `Count in Wrapping`,
+`Count in Saturating`, and `Count in Trapping` — giving all sixteen combinations:
 
 | Shifted value | Shift policy | Result |
 | --- | --- | --- |
-| Plain `T` | Exact | `T` |
-| `T in Wrapping` | Wrapping | `T in Wrapping` |
-| `T in Saturating` | Saturating | `T in Saturating` |
-| `T in Trapping` | Trapping | `T in Trapping` |
+| Plain `Carrier` | Exact | `Carrier` |
+| `Carrier in Wrapping` | Wrapping | `Carrier in Wrapping` |
+| `Carrier in Saturating` | Saturating | `Carrier in Saturating` |
+| `Carrier in Trapping` | Trapping | `Carrier in Trapping` |
 
 Each overload strips both parameter policies, applies the shifted value's Exact
 or suffixed shift, and re-applies the result's policy. The count contributes
@@ -730,19 +730,19 @@ whereas mathematical `/` obeys [exact division](#mathematical-division).
 Mathematical integer quotient and remainder live at `|integer|::quotient` and
 `|integer|::remainder`, taking integer operands, requiring a nonzero divisor,
 and following the truncation rule below (as checked mathematical APIs separate
-from runtime realization). For nonzero divisor `b`, quotient `q` and remainder
-`r` satisfy:
+from runtime realization). For nonzero divisor `divisor`, `quotient` and
+`remainder` satisfy:
 
 ```text
-a = q*b + r
-|r| < |b|
-r = 0 or sign(r) = sign(a)
+dividend = quotient * divisor + remainder
+|remainder| < |divisor|
+remainder = 0 or sign(remainder) = sign(dividend)
 ```
 
 So `-7` divided by `2` gives quotient `-3` and remainder `-1`; negating the
 divisor flips the quotient's sign without changing the dividend-sign remainder
 rule. Both operations require a nonzero divisor. Exact rational division is not
-this `q`, and proof algebra preserves operand kinds and operation identities.
+this `quotient`, and proof algebra preserves operand kinds and operation identities.
 Mathematical `%` uses this integer remainder rule: `Nat % Nat` yields `Nat` and
 `Int % Int` yields `Int`. Other typed combinations require declared signatures
 with no general mathematical promotion, and rationals never narrow implicitly
@@ -771,17 +771,17 @@ context, and untyped `%` rejects.
 
 #### Core unary natural division
 
-Core implements `div(a, b)` and `mod(a, b)` for unary mathematical naturals
+Core implements `div(dividend, divisor)` and `mod(dividend, divisor)` for unary mathematical naturals
 with one structurally recursive helper requiring a positive divisor. For
-`b = Succ(k)`, initialize quotient to zero and countdown to `k`. Each step
-consumes one successor of the dividend: if countdown is zero, increment the
-quotient and reset countdown to `k`; otherwise decrement countdown. When the
-dividend reaches zero, the quotient is accumulated directly and the remainder
-is `k - countdown`.
+`divisor = Succ(predecessor)`, initialize `quotient` to zero and `countdown` to `predecessor`. Each step
+consumes one successor of the dividend: if `countdown` is zero, increment the
+`quotient` and reset `countdown` to `predecessor`; otherwise decrement `countdown`. When the
+dividend reaches zero, the `quotient` is accumulated directly and the remainder
+is `predecessor - countdown`.
 
-After `n` successors, the invariant `countdown <= k` and
-`n = quotient * b + (k - countdown)` holds, so projecting the two results gives
-`mod(a, b) < b` and `div(a, b) * b + mod(a, b) = a`.
+After `step_count` successors, the invariant `countdown <= predecessor` and
+`step_count = quotient * divisor + (predecessor - countdown)` holds, so projecting the two results gives
+`mod(dividend, divisor) < divisor` and `div(dividend, divisor) * divisor + mod(dividend, divisor) = dividend`.
 [Core arithmetic](../../../source/library/core/math/nat.omg) ·
 [Rocq algorithm](https://github.com/rocq-prover/rocq/blob/master/theories/Corelib/Init/Nat.v#L268-L295)
 
@@ -846,13 +846,13 @@ emulation, and target validation; host `f64` arithmetic never defines `f32`.
 Primitive spellings resolve through ordinary operand-driven lookup over the
 complete static carrier/domain tuple, picking the exact requirement and the
 target's declared realization. There is no float-only resolver, runtime
-operation tag, `FloatOperations<F>` bundle, dynamic dispatch table, or ambient
+operation tag, `FloatOperations<Format>` bundle, dynamic dispatch table, or ambient
 mode. Arithmetic, comparison, classification, conversion, directed rounding,
 and fused/unfused operations each have distinct requirement identities.
 
 ```text
-multiply_then_add(a, b, c) = round(round(a * b) + c)
-fused_multiply_add(a, b, c) = round(a * b + c)
+multiply_then_add(left, right, addend) = round(round(left * right) + addend)
+fused_multiply_add(left, right, addend) = round(left * right + addend)
 ```
 
 The compiler never contracts the first into the second. Ordinary operations
@@ -879,10 +879,10 @@ define structural proof equality, distinct from IEEE runtime comparison.
 Under IEEE comparison, ordered comparisons on NaN are false, `==` is false,
 `!=` is true, and `-0.0` equals `+0.0`, so integer order complements and
 unconditional self-comparison folding do not hold. Use `is_finite` as the
-portable wellness check; `x != x` is an IEEE-specific NaN test.
+portable wellness check; `value != value` is an IEEE-specific NaN test.
 
-`minimum(a, b)` returns `a` only when `a < b`, and `maximum(a, b)` returns `a`
-only when `a > b`; both return the second operand on unordered or equal inputs
+`minimum(left, right)` returns `left` only when `left < right`, and `maximum(left, right)` returns `left`
+only when `left > right`; both return the second operand on unordered or equal inputs
 (including equal signed zeros). NaN results depend on operand order rather than
 using IEEE-2019 NaN-propagating `minimum` or non-NaN-wins rules.
 

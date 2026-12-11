@@ -7,11 +7,11 @@ transparent aliases are normalized independently. Multiplicity, content, and
 provider evidence keep their own rules.
 
 Qualification never changes storage representation, capacity, live length,
-layout, or collection kind. `[u8; N] in D` has the exact same `N`-byte
-fixed-array carrier as `[u8; N]`: its `.length` is `N`, and dropping `D` with a
+layout, or collection kind. `[u8; COUNT] in Domain` has the exact same `COUNT`-byte
+fixed-array carrier as `[u8; COUNT]`: its `.length` is `COUNT`, and dropping `Domain` with a
 cast changes no bits or geometry. A variable-fill owner must declare a
-variable-length carrier such as `FixedVec<u8, N> in D` or `Vec<u8> in D`;
-ordinary accessors can then lend its live prefix as `@[u8] in D`.
+variable-length carrier such as `FixedVec<u8, COUNT> in Domain` or `Vec<u8> in Domain`;
+ordinary accessors can then lend its live prefix as `@[u8] in Domain`.
 
 ## Declaration and membership
 
@@ -89,10 +89,10 @@ Locals gain facts from initializers, guards, calls, and casts; a callee's
 postconditions apply to its exact result even when stored in a bare carrier
 local.
 
-Domain qualification serves a distinct role. A parameter `value: T in D` accepts
-only an argument whose static type carries the exact named domain `D`, and gives
-the body `value in D`. A caller holding only a membership proof attaches the
-domain with a [domain cast](#domain-casts) (`value as +D`). Use qualification
+Domain qualification serves a distinct role. A parameter `value: Value in Domain` accepts
+only an argument whose static type carries the exact named domain `Domain`, and gives
+the body `value in Domain`. A caller holding only a membership proof attaches the
+domain with a [domain cast](#domain-casts) (`value as +Domain`). Use qualification
 when nominal identity, semantic roles, or establishment routes matter—do not
 invent a domain just to replace an anonymous interval. Equivalent predicates
 never merge distinct domain identities.
@@ -156,7 +156,7 @@ leaving issuance unrestricted never waives read/write rules.
 
 The same rule covers affine and linear carriers. Multiplicity governs value use,
 not authority to add a qualification. A predicate-free, route-free tag can be
-added to a linear value via `as +D`, transferring (not copying) the same value
+added to a linear value via `as +Domain`, transferring (not copying) the same value
 while keeping its ownership, carrier validity, and inherited domain obligations.
 Omitting an establishment restriction leaves issuance open rather than closing
 it to everyone.
@@ -200,8 +200,8 @@ declared `requires` predicates, `Content` conservation, and borrow obligations
 hold. A domain that wants immutable or writer-restricted fields after issuance
 declares `allow_writers` in its `AccessPolicy` (passing `[]` to seal fields or
 naming the issuer/writer machines explicitly). Replacing a qualified place with
-a freshly constructed unqualified value, or stripping `-D` on a mutable
-reference (which acts as an unwritten `+D` at loan end), still requires an
+a freshly constructed unqualified value, or stripping `-Domain` on a mutable
+reference (which acts as an unwritten `+Domain` at loan end), still requires an
 authorized establishment route.
 
 ### Visibility and foreign declarations
@@ -404,8 +404,8 @@ interface identity, making any route-set edit an interface change.
 Dropping a displayed qualification never widens access. Bare or recast views
 must keep the storage's access restrictions; any target or operation needing
 broader authority rejects. This holds across by-value transport, byte views,
-atomic-to-atomic recasts, and structural projections. `-D` never clears an
-access policy just because `D` is non-owning or predicate-free, though dropping
+atomic-to-atomic recasts, and structural projections. `-Domain` never clears an
+access policy just because `Domain` is non-owning or predicate-free, though dropping
 a predicate or unit domain works whenever no access or custody obligation is
 evaded. See
 [recast authority](../layouts/recasts.md#access-authority-and-concurrent-observation).
@@ -430,8 +430,8 @@ write the same clause on its default domain; it is a domain clause, not a
 data-owned machine:
 
 ```omega
-data Guard<T> dropped by release_guard<T> {
-    value: T;
+data Guard<Value> dropped by release_guard<Value> {
+    value: Value;
 }
 ```
 
@@ -516,9 +516,9 @@ discovering a contradiction.
 
 ### Refinement and tests
 
-`A::B::C` is a single-parent refinement of `A::B` and inherits all parent
+`Root::Parent::Child` is a single-parent refinement of `Root::Parent` and inherits all parent
 predicates. Reuse predicates from multiple parents explicitly via
-`requires value in X & Y`; names create no separate classifier declaration.
+`requires value in First & Second`; names create no separate classifier declaration.
 Establishing a child also requires any routed provenance from its parent—nesting
 a name never turns a routed parent into a predicate-only domain. Any type
 carrying a child carries every ancestor, and adding the child in a
@@ -526,7 +526,7 @@ carrying a child carries every ancestor, and adding the child in a
 helper machines may appear as Boolean terms in predicates without replacing
 general mathematical predicates with executable deciders.
 
-`x in A | B` asserts union membership; `x in A & B` asserts both. Value matches
+`value in First | Second` asserts union membership; `value in First & Second` asserts both. Value matches
 are ordered, so overlapping domain patterns are allowed and the first matching
 arm runs. Each arm imports the matched domain facts without changing the
 matched value's declared type, and every transition proves its target's
@@ -566,8 +566,8 @@ machine previous(distance: i32 in Km & Positive) -> i32 in Km {
 Subtraction then runs on plain `i32` while `plain > 0` remains proved, so Exact
 subtraction cannot overflow. The second cast attaches `Km` to the result.
 
-Facts and attached domains are separate. `requires x in Positive`, a guard, or a
-postcondition proves a fact about `x` without changing `x`'s declared type. Only
+Facts and attached domains are separate. `requires value in Positive`, a guard, or a
+postcondition proves a fact about `value` without changing `value`'s declared type. Only
 a cast changes attached domains, and operator/overload selection reads only
 declared types and written casts.
 
@@ -579,14 +579,14 @@ discovered by `as`.
 
 ### Domain-only casts
 
-A cast without a carrier (`value as =A -B +C`) keeps the carrier and accounts
+A cast without a carrier (`value as =Kept -Dropped +Added`) keeps the carrier and accounts
 for every domain:
 
 | Entry | The operand's type | The result's type |
 | --- | --- | --- |
-| `=D` | carries `D` | carries `D` |
-| `-D` | carries `D` | does not carry `D` |
-| `+D` | does not carry `D` | carries `D` |
+| `=Domain` | carries `Domain` | carries `Domain` |
+| `-Domain` | carries `Domain` | does not carry `Domain` |
+| `+Domain` | does not carry `Domain` | carries `Domain` |
 
 Entries apply simultaneously. Adding a child keeps each ancestor already present
 and adds each missing ancestor at its exact application; explicit entries may
@@ -595,8 +595,8 @@ or adding its child. Every other attached domain—including alias constituents
 and compiler-owned domains—must be listed with `=` or `-`. The result carries
 all retained and added domains.
 
-The compiler rejects any unaccounted domain, duplicate explicit entry, `=D` or
-`-D` for an absent domain, or `+D` for an already attached domain, naming the
+The compiler rejects any unaccounted domain, duplicate explicit entry, `=Domain` or
+`-Domain` for an absent domain, or `+Domain` for an already attached domain, naming the
 domain in the diagnostic. Sibling children sharing an ancestor account for it
 once. Every implicitly added ancestor owes its own predicates and issuer
 evidence just as if written explicitly.
@@ -604,7 +604,7 @@ evidence just as if written explicitly.
 ```omega
 let both: i32 in Km & Positive = 5 as +Km +Positive;
 
-let km: i32 in Km = both as =Km -Positive;
+let kilometres: i32 in Km = both as =Km -Positive;
 let plain: i32 = both as -Km -Positive;
 
 // Rejected: `Positive` is attached and not accounted for.
@@ -614,19 +614,19 @@ let lost: i32 in Km = both as =Km;
 let again: i32 in Km & Positive = both as +Km =Positive;
 ```
 
-"Carries" means attached to the static type, not merely provable. A plain `x`
-with proved `x in Positive` does not carry `Positive`: write `x as +Positive`,
-not `x as =Positive`.
+"Carries" means attached to the static type, not merely provable. A plain `value`
+with proved `value in Positive` does not carry `Positive`: write `value as +Positive`,
+not `value as =Positive`.
 
-`+D` checks the establishment rules of `D`:
+`+Domain` checks the establishment rules of `Domain`:
 
-| Domain | Obligation of `+D` |
+| Domain | Obligation of `+Domain` |
 | --- | --- |
 | Has predicates | Prove them for this value. |
 | Has neither predicates nor establishment routes | None beyond carrier validity; ordinary ownership rules still apply. |
 | Has establishment routes | Retain exact existing or authorized evidence; a cast cannot mint it. |
 
-`-D` discards no flow facts: after `both as =Km -Positive`, the value is still
+`-Domain` discards no flow facts: after `both as =Km -Positive`, the value is still
 known to exceed zero. Removal never increases authority: owned claims must be
 consumed or transferred rather than cast away, cleanup selections survive, and
 access policies survive whenever needed to prevent authority amplification (any
@@ -670,7 +670,7 @@ a [mutable view](#mutable-views) can drop and owe back.
 
 ### Carrier casts
 
-`value as T` converts the carrier through a unique compiler-derived exact
+`value as Target` converts the carrier through a unique compiler-derived exact
 transformation—either exact widening or narrowing with proved representability—
 without changing the mathematical value.
 
@@ -680,15 +680,15 @@ forbids `=` and `-` entries. Casts chain left to right, so moving a qualified
 value across carriers writes three explicit steps:
 
 ```omega
-domain<T> T::Metres;
+domain<Carrier> Carrier::Metres;
 
 let near: i32 in Metres = 5 as +Metres;
 let far: i64 in Metres = near as -Metres as i64 +Metres;
 
 // Rejected: each of these changes the carrier of a qualified value.
-let a: i64 = near as i64;
-let b: i64 in Metres = near as i64 =Metres;
-let c: i64 in Metres = near as i64 -Metres +Metres;
+let raw_far: i64 = near as i64;
+let kept_far: i64 in Metres = near as i64 =Metres;
+let swapped_far: i64 in Metres = near as i64 -Metres +Metres;
 ```
 
 Because membership is [carrier-exact](#carrier-exact-membership), the domain on
@@ -703,8 +703,8 @@ result and all target obligations: `((5 / 2) * 2) as u32` equals `5`, while
 `(5 / 2) as u32` rejects. Already-typed carrier conversions and floating landing
 obey their ordinary rules.
 
-Cast targets never spell a whole qualified type such as `value as T in D` or
-`value as T::D`; every domain change must be written as an explicit `=`, `+`,
+Cast targets never spell a whole qualified type such as `value as Target in Domain` or
+`value as Target::Domain`; every domain change must be written as an explicit `=`, `+`,
 or `-` entry.
 
 ### Literals and expected types
@@ -772,36 +772,36 @@ domain to a view follows [temporary qualified views](#temporary-qualified-views)
 On a shared reference, any removal allowed by value is allowed with no
 restoration debt because nothing can write through it.
 
-On a mutable reference, `-D` is valid if and only if the lender could write
-`as +D` on that place when the loan ends. Loan end acts as an unwritten `+D`,
+On a mutable reference, `-Domain` is valid if and only if the lender could write
+`as +Domain` on that place when the loan ends. Loan end acts as an unwritten `+Domain`,
 checked by the same [establishment rules](#domain-only-casts) against whatever
 the place then holds:
 
 ```omega
-machine reset(n: @mutable i32) ensures $n == 1 { $n = 1; }
-machine scribble(n: @mutable i32) { $n = 0; }
+machine reset(target: @mutable i32) ensures $target == 1 { $target = 1; }
+machine scribble(target: @mutable i32) { $target = 0; }
 
 mutable trip: i32 in Km & Positive = 5 as +Km +Positive;
 
 reset(@mutable trip as -Km -Positive);
-// `Km` returns with nothing to prove. `Positive` is proved by `$n == 1`.
+// `Km` returns with nothing to prove. `Positive` is proved by `$target == 1`.
 
 scribble(@mutable trip as -Km -Positive);
 measure(trip);
 // Rejected: `Positive` is not re-established for `trip` after `scribble`.
 ```
 
-Every case follows directly from `+D`:
+Every case follows directly from `+Domain`:
 
-| `D` | Re-establishment when the loan ends |
+| `Domain` | Re-establishment when the loan ends |
 | --- | --- |
 | Has neither predicates nor establishment routes | Nothing to prove. |
 | Has predicates | Prove them for the current contents. |
-| Has establishment routes | Accepted only where `+D` is accepted, which is inside its authorized routes. Elsewhere the removal rejects. |
+| Has establishment routes | Accepted only where `+Domain` is accepted, which is inside its authorized routes. Elsewhere the removal rejects. |
 
 Any removal rejected by value stays rejected on a reference: owned claims,
 cleanup selections, and access policies cannot be cast off through a reference.
-A domain kept with `=D` stays on the callee's parameter type, so the callee
+A domain kept with `=Domain` stays on the callee's parameter type, so the callee
 maintains it on every write and the lender owes nothing.
 
 Each dropped domain creates debt on the lender's place under
@@ -828,7 +828,7 @@ type, letting a shared view drop a unit from its elements:
 ```omega
 domain f32::Km;
 
-machine plain_distances<'a>(samples: @'a [f32 in Km]) -> @'a [f32] {
+machine plain_distances<'view>(samples: @'view [f32 in Km]) -> @'view [f32] {
     samples as [-Km]
 }
 ```
@@ -932,7 +932,7 @@ Their unsuffixed integer operators delegate to the matching
 operator directly ignores qualification and attaches no policy domain.
 
 Operator lookup reads declared types and casts, never flow facts: a proved
-`x in D` or `requires x in D` on plain `x` selects nothing. The chosen operator
+`value in Domain` or `requires value in Domain` on plain `value` selects nothing. The chosen operator
 is fixed in the checked artifact so unrelated imports cannot inject competitors.
 Predicates never synthesize operators. Every operator must publish and prove its
 relational contract—merely promising a degree result in `[0, 360)` would wrongly
@@ -1020,7 +1020,7 @@ interface identity keeps the domain theory.
 ## Indexed families
 
 ```omega
-domain<T, const U: Unit> T::Quantity<U>;
+domain<Carrier, const UNIT: Unit> Carrier::Quantity<UNIT>;
 ```
 
 An indexed family binds its carrier and canonical proof-static index without
@@ -1062,7 +1062,7 @@ no arithmetic law.
 [Literal connections](../proofs/contracts.md#literal-linked-index-identities)
 for user algebras prove compatibility without equating applications in
 signatures or specialization keys, while core neutral-element rules can still
-equate `Indexed<N + 0>` with `Indexed<N>` where licensed.
+equate `Indexed<COUNT + 0>` with `Indexed<COUNT>` where licensed.
 
 [Distributivity](../proofs/contracts.md#proved-index-compatibility) proves
 compatibility without canonical expansion. Its default 64-term budget is set by
@@ -1102,10 +1102,10 @@ Fixed capacities never create separate meanings for one normalized byte-domain
 name: declarations on different carriers may share a name only if their
 normalized facts match, rejecting conflicting facts instead of picking by order.
 Carrier capacity and representation stay independent of qualification. Building
-a variable-fill carrier like `FixedVec<u8, N> in D` proves its live byte length
-fits capacity rather than truncating or deferring failure; raw `[u8; N] in D`
-stays an exact length-`N` fixed array and never gains live-length storage from
-`D`.
+a variable-fill carrier like `FixedVec<u8, COUNT> in Domain` proves its live byte length
+fits capacity rather than truncating or deferring failure; raw `[u8; COUNT] in Domain`
+stays an exact length-`COUNT` fixed array and never gains live-length storage from
+`Domain`.
 
 A validator can return a sum whose cases carry differently qualified views;
 matching the success case imports its proved facts without re-validating. Wire

@@ -113,9 +113,9 @@ target/release/omega run --psi-work-budget 100000000 \
   tools/bench/build.omg -- run --mode build --runs 3 --out /out/suite_build.tsv < /dev/null
 
 # 2. Payoff: runtime/v1 (build the 6 kernels, copy Rust comparator to build/bench-out/bins/rust_lexer)
-for k in omega_lexer numerical aggregate_memory call_heavy simd prism_dsp; do
-  target/release/omega build --build-dir "build/bench-out/build_$k" "tools/bench/runtime/$k/build.omg" < /dev/null
-  cp "build/bench-out/build_$k/omega-program" "build/bench-out/bins/bench_runtime_$k"
+for kernel in omega_lexer numerical aggregate_memory call_heavy simd prism_dsp; do
+  target/release/omega build --build-dir "build/bench-out/build_$kernel" "tools/bench/runtime/$kernel/build.omg" < /dev/null
+  cp "build/bench-out/build_$kernel/omega-program" "build/bench-out/bins/bench_runtime_$kernel"
 done
 target/release/omega run --psi-work-budget 100000000 \
   --run-directories-readonly tools/bench/workloads::/workloads \

@@ -60,27 +60,13 @@ impl GitWorkspaceSession {
             catalog_limits,
             GitRevisionSelection::Exact(&revision),
             |executor, repository, _, _, _| {
-                let entries =
+                let mut entries =
                     self.inspection
                         .open_catalog_inventory(executor, repository, catalog_limits)?;
-                let entries = entries
-                    .into_iter()
-                    .filter(|entry| {
-                        !entry.relative_path.ancestors().any(|ancestor| {
-                            ancestor.file_name().is_some_and(|name| {
-                                excluded_from_capture(
-                                    SourceTreePolicy::LocalPackage,
-                                    ancestor
-                                        .parent()
-                                        .unwrap_or_else(|| std::path::Path::new("")),
-                                    name,
-                                )
-                            })
-                        })
-                    })
-                    .collect::<Vec<_>>();
+                entries.retain(|entry| !catalog_entry_excluded(&entry.relative_path));
                 let mut identity = SourceIdentityHasher::new(entries.len());
                 let mut file_count = 0;
+                let mut has_symlink = false;
                 let mut rows = Vec::with_capacity(entries.len());
                 for entry in entries {
                     match &entry.kind {
@@ -98,6 +84,7 @@ impl GitWorkspaceSession {
                         GitTreeEntryKind::Symlink { target_bytes } => {
                             identity.add_symlink(&entry.relative_bytes, target_bytes.as_slice());
                             file_count += 1;
+                            has_symlink = true;
                         }
                         GitTreeEntryKind::Gitlink => {
                             unreachable!("authenticated source projection rejects gitlinks")
@@ -105,7 +92,9 @@ impl GitWorkspaceSession {
                     }
 
                     let node = match entry.kind {
-                        GitTreeEntryKind::Tree => crate::source_acquisition::capture::CapturedSourceNode::Directory,
+                        GitTreeEntryKind::Tree => {
+                            crate::source_acquisition::capture::CapturedSourceNode::Directory
+                        }
                         GitTreeEntryKind::File { executable, bytes } => {
                             crate::source_acquisition::capture::CapturedSourceNode::File {
                                 bytes: Arc::from(bytes.as_slice()),
@@ -124,12 +113,22 @@ impl GitWorkspaceSession {
                     rows.push((entry.relative_path, node));
                 }
                 let tree = crate::source_acquisition::capture::CapturedSourceTree::new(rows)
-                    .map_err(|error| crate::source_acquisition::tree::filesystem::io_error(&root, error))?;
-                for (path, node) in tree.entries() {
-                    if matches!(node, crate::source_acquisition::capture::CapturedSourceNode::Symlink { .. }) {
-                        tree.canonicalize(path).map_err(|error| {
-                            crate::source_acquisition::tree::filesystem::io_error(&root.join(path), error)
-                        })?;
+                    .map_err(|error| {
+                        crate::source_acquisition::tree::filesystem::io_error(&root, error)
+                    })?;
+                if has_symlink {
+                    for (path, node) in tree.entries() {
+                        if matches!(
+                            node,
+                            crate::source_acquisition::capture::CapturedSourceNode::Symlink { .. }
+                        ) {
+                            tree.canonicalize(path).map_err(|error| {
+                                crate::source_acquisition::tree::filesystem::io_error(
+                                    &root.join(path),
+                                    error,
+                                )
+                            })?;
+                        }
                     }
                 }
                 let (byte_count, content_identity) = identity.finish();
@@ -139,7 +138,7 @@ impl GitWorkspaceSession {
                     ),
                     requested_root: root.clone(),
                     normalized: ResolvedLocalSource {
-                        root: root.clone(),
+                        root,
                         file_count,
                         byte_count,
                         content_identity,
@@ -153,4 +152,26 @@ impl GitWorkspaceSession {
         storage.verify_path_identity()?;
         result
     }
+}
+
+fn catalog_entry_excluded(relative_path: &std::path::Path) -> bool {
+    let mut components = relative_path.components();
+    let Some(first) = components.next() else {
+        return false;
+    };
+    if excluded_from_capture(
+        SourceTreePolicy::LocalPackage,
+        std::path::Path::new(""),
+        first.as_os_str(),
+    ) {
+        return true;
+    }
+    let nested_dir = std::path::Path::new("nested");
+    components.any(|component| {
+        excluded_from_capture(
+            SourceTreePolicy::LocalPackage,
+            nested_dir,
+            component.as_os_str(),
+        )
+    })
 }

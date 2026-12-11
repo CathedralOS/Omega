@@ -1,0 +1,460 @@
+/*
+    Pure-Omega port of typed-trees `definitions/product_operand/input_selections.rs`,
+    `occurrences.rs`, and `static_environment.rs`:
+    - argument path selection and direct-type-ref fast path with slot decoding
+    - flat head-chain occurrence deduplication with sparse visited reset
+    - cycle-checked memoized static environment capture with hoisted lifetime owner.
+*/
+
+public const STEP_INVALID: u8 = 0u8;
+public const STEP_ARGUMENT: u8 = 1u8;
+public const STEP_MEMBER: u8 = 2u8;
+
+public const SLOT_DECLARATION: u8 = 0u8;
+public const SLOT_ARRAY_EXTENT: u8 = 1u8;
+
+public const TYPE_NODE_OTHER: u8 = 0u8;
+public const TYPE_NODE_NAMED: u8 = 1u8;
+public const TYPE_NODE_GENERIC: u8 = 2u8;
+public const TYPE_NODE_FIXED_ARRAY_CONST_PARAM: u8 = 3u8;
+public const TYPE_NODE_FIXED_ARRAY_CONST_CALL: u8 = 4u8;
+
+public const SEL_OK: u8 = 0u8;
+public const SEL_ERR_LOST_ARGUMENT_ORDINAL: u8 = 1u8;
+public const SEL_ERR_FOREIGN_ARGUMENT_ORDINAL: u8 = 2u8;
+public const SEL_ERR_MISSING_SOURCE_APPLICATION: u8 = 3u8;
+public const SEL_ERR_INVALID_PATH_STEP: u8 = 4u8;
+public const SEL_ERR_FOREIGN_MEMBER_CONTINUATION: u8 = 5u8;
+public const SEL_ERR_FOREIGN_TYPE_REFERENCE: u8 = 6u8;
+public const SEL_ERR_NOT_RETAINED_TYPE_INPUT: u8 = 7u8;
+public const SEL_ERR_SLOT_MISMATCH: u8 = 8u8;
+public const SEL_ERR_INVALID_RESOLVED_SYMBOL: u8 = 9u8;
+
+public const PROBE_NEEDS_CAPTURE: u8 = 0u8;
+public const PROBE_CACHED: u8 = 1u8;
+public const PROBE_CYCLE: u8 = 2u8;
+
+public const LT_OK: u8 = 0u8;
+public const LT_ERR_MISSING_OWNER_SPAN: u8 = 1u8;
+public const LT_ERR_MISSING_TEMPLATE_POSITION: u8 = 2u8;
+
+public data ArgumentStep [copy] {
+    kind: u8;
+    index: u64;
+}
+
+public data StaticArgNode [copy] {
+    symbol_id: u64;
+    has_application: bool;
+    child_start: u64;
+    child_len: u64;
+    member_node: u64;
+    has_member: bool;
+    direct_type_ref: u64;
+}
+
+public data SelectionResult [copy] {
+    error: u8;
+    symbol_id: u64;
+}
+
+public data CensusVisitEntry [copy] {
+    handle: u64;
+    bucket: u64;
+    prev_link: u64;
+}
+
+public data EnvTypeMemoEntry [copy] {
+    source_ref: u64;
+    captured_handle: u64;
+}
+
+public data EnvTypeProbeResult [copy] {
+    status: u8;
+    captured_handle: u64;
+}
+
+public data LifetimeBindSummary [copy] {
+    status: u8;
+    bound_count: u64;
+    owner_lookups: u64;
+    ordinal_sum: u64;
+}
+
+machine walk_argument_steps_loop(
+    nodes: @[StaticArgNode],
+    steps: @[ArgumentStep],
+    step_idx: u64,
+    cur_node_idx: u64
+) -> SelectionResult
+    requires step_idx <= steps.length
+    terminates by steps.length - step_idx
+{
+    match cur_node_idx < nodes.length {
+        false -> SelectionResult { error: SEL_ERR_FOREIGN_ARGUMENT_ORDINAL, symbol_id: 0u64 },
+        true ->
+            match step_idx < steps.length {
+                false -> {
+                    let sym: u64 = nodes[cur_node_idx].symbol_id;
+                    match sym == 0u64 {
+                        true -> SelectionResult { error: SEL_ERR_INVALID_RESOLVED_SYMBOL, symbol_id: 0u64 },
+                        false -> SelectionResult { error: SEL_OK, symbol_id: sym }
+                    }
+                },
+                true -> {
+                    let node: StaticArgNode = nodes[cur_node_idx];
+                    match node.has_application {
+                        false -> SelectionResult { error: SEL_ERR_MISSING_SOURCE_APPLICATION, symbol_id: 0u64 },
+                        true -> {
+                            let step: ArgumentStep = steps[step_idx];
+                            match step.kind == STEP_ARGUMENT {
+                                true ->
+                                    match step.index < node.child_len && node.child_start <= nodes.length && step.index < nodes.length - node.child_start {
+                                        false -> SelectionResult { error: SEL_ERR_FOREIGN_ARGUMENT_ORDINAL, symbol_id: 0u64 },
+                                        true -> walk_argument_steps_loop(nodes, steps, step_idx + 1u64, node.child_start + step.index)
+                                    },
+                                false ->
+                                    match step.kind == STEP_MEMBER {
+                                        true ->
+                                            match node.has_member && node.member_node < nodes.length {
+                                                false -> SelectionResult { error: SEL_ERR_FOREIGN_MEMBER_CONTINUATION, symbol_id: 0u64 },
+                                                true -> walk_argument_steps_loop(nodes, steps, step_idx + 1u64, node.member_node)
+                                            },
+                                        false -> SelectionResult { error: SEL_ERR_INVALID_PATH_STEP, symbol_id: 0u64 }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine resolve_argument_selection_path(
+    nodes: @[StaticArgNode],
+    root_count: u64,
+    argument_ordinal: u64,
+    steps: @[ArgumentStep]
+) -> SelectionResult {
+    match steps.length == 0u64 {
+        true -> SelectionResult { error: SEL_ERR_LOST_ARGUMENT_ORDINAL, symbol_id: 0u64 },
+        false -> {
+            let first: ArgumentStep = steps[0u64];
+            match first.kind == STEP_ARGUMENT && first.index == argument_ordinal {
+                false -> SelectionResult { error: SEL_ERR_LOST_ARGUMENT_ORDINAL, symbol_id: 0u64 },
+                true ->
+                    match argument_ordinal < root_count && argument_ordinal < nodes.length {
+                        false -> SelectionResult { error: SEL_ERR_FOREIGN_ARGUMENT_ORDINAL, symbol_id: 0u64 },
+                        true -> walk_argument_steps_loop(nodes, steps, 1u64, argument_ordinal)
+                    }
+            }
+        }
+    }
+}
+
+machine slice_contains_u64(
+    items: @[u64],
+    target: u64,
+    idx: u64
+) -> bool
+    requires idx <= items.length
+    terminates by items.length - idx
+{
+    match idx < items.length {
+        false -> false,
+        true ->
+            match items[idx] == target {
+                true -> true,
+                false -> slice_contains_u64(items, target, idx + 1u64)
+            }
+    }
+}
+
+public machine resolve_type_selection_slot(
+    actual_direct_type_ref: u64,
+    reachable_type_refs: @[u64],
+    target_ref: u64,
+    target_valid: bool,
+    slot: u8,
+    node_kind: u8,
+    node_symbol: u64
+) -> SelectionResult {
+    let direct_hit: bool = actual_direct_type_ref == target_ref && target_valid;
+    let found: bool = match direct_hit {
+        true -> true,
+        false -> slice_contains_u64(reachable_type_refs, target_ref, 0u64)
+    };
+    match found {
+        false -> SelectionResult { error: SEL_ERR_NOT_RETAINED_TYPE_INPUT, symbol_id: 0u64 },
+        true ->
+            match target_valid {
+                false -> SelectionResult { error: SEL_ERR_FOREIGN_TYPE_REFERENCE, symbol_id: 0u64 },
+                true -> {
+                    let slot_matches: bool = match slot == SLOT_DECLARATION {
+                        true -> node_kind == TYPE_NODE_NAMED || node_kind == TYPE_NODE_GENERIC,
+                        false ->
+                            match slot == SLOT_ARRAY_EXTENT {
+                                true -> node_kind == TYPE_NODE_FIXED_ARRAY_CONST_PARAM || node_kind == TYPE_NODE_FIXED_ARRAY_CONST_CALL,
+                                false -> false
+                            }
+                    };
+                    match slot_matches {
+                        false -> SelectionResult { error: SEL_ERR_SLOT_MISMATCH, symbol_id: 0u64 },
+                        true ->
+                            match node_symbol == 0u64 {
+                                true -> SelectionResult { error: SEL_ERR_INVALID_RESOLVED_SYMBOL, symbol_id: 0u64 },
+                                false -> SelectionResult { error: SEL_OK, symbol_id: node_symbol }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine chain_contains_handle(
+    visited: @[CensusVisitEntry],
+    link: u64,
+    target: u64,
+    budget: u64
+) -> bool
+    terminates by budget
+{
+    match budget == 0u64 || link == 0u64 {
+        true -> false,
+        false -> {
+            let entry_idx: u64 = link - 1u64;
+            match entry_idx < visited.length {
+                false -> false,
+                true ->
+                    match visited[entry_idx].handle == target {
+                        true -> true,
+                        false -> chain_contains_handle(visited, visited[entry_idx].prev_link, target, budget - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+public machine census_record_expression(
+    heads: @mutable [u64],
+    visited: @mutable [CensusVisitEntry],
+    visited_len: @mutable u64,
+    handle: u64,
+    bucket: u64
+) -> bool {
+    match bucket < heads.length {
+        false -> false,
+        true -> {
+            let head: u64 = heads[bucket];
+            let cur_len: u64 = $visited_len;
+            let already_seen: bool = chain_contains_handle(@visited[..], head, handle, cur_len);
+            match already_seen {
+                true -> false,
+                false ->
+                    match cur_len < visited.length {
+                        false -> false,
+                        true -> {
+                            visited[cur_len] = CensusVisitEntry { handle: handle, bucket: bucket, prev_link: head };
+                            let next_len: u64 = cur_len + 1u64;
+                            $visited_len = next_len;
+                            heads[bucket] = next_len;
+                            true
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine clear_visited_heads_loop(
+    heads: @mutable [u64],
+    visited: @[CensusVisitEntry],
+    visited_len: u64,
+    idx: u64
+)
+    requires idx <= visited_len
+    terminates by visited_len - idx
+{
+    match idx < visited_len && idx < visited.length {
+        false -> {
+        },
+        true -> {
+            let b: u64 = visited[idx].bucket;
+            match b < heads.length {
+                true -> {
+                    heads[b] = 0u64;
+                },
+                false -> {
+                }
+            };
+            clear_visited_heads_loop(heads, visited, visited_len, idx + 1u64)
+        }
+    }
+}
+
+public machine census_reset_state(
+    heads: @mutable [u64],
+    visited: @[CensusVisitEntry],
+    visited_len: @mutable u64,
+    state_statement_count: u64
+) -> bool {
+    match state_statement_count == 0u64 {
+        true -> false,
+        false -> {
+            let cur_len: u64 = $visited_len;
+            match cur_len > 0u64 {
+                true -> {
+                    clear_visited_heads_loop(heads, visited, cur_len, 0u64);
+                    $visited_len = 0u64;
+                },
+                false -> {
+                }
+            };
+            true
+        }
+    }
+}
+
+machine find_cached_type_loop(
+    memo: @[EnvTypeMemoEntry],
+    memo_len: u64,
+    target: u64,
+    idx: u64
+) -> EnvTypeProbeResult
+    requires idx <= memo_len
+    terminates by memo_len - idx
+{
+    match idx < memo_len && idx < memo.length {
+        false -> EnvTypeProbeResult { status: PROBE_NEEDS_CAPTURE, captured_handle: 0u64 },
+        true ->
+            match memo[idx].source_ref == target {
+                true -> EnvTypeProbeResult {
+                        status: PROBE_CACHED,
+                        captured_handle: memo[idx].captured_handle
+                    },
+                false -> find_cached_type_loop(memo, memo_len, target, idx + 1u64)
+            }
+    }
+}
+
+machine active_contains_loop(
+    active: @[u64],
+    active_len: u64,
+    target: u64,
+    idx: u64
+) -> bool
+    requires idx <= active_len
+    terminates by active_len - idx
+{
+    match idx < active_len && idx < active.length {
+        false -> false,
+        true ->
+            match active[idx] == target {
+                true -> true,
+                false -> active_contains_loop(active, active_len, target, idx + 1u64)
+            }
+    }
+}
+
+public machine probe_static_env_type(
+    memo: @[EnvTypeMemoEntry],
+    memo_len: u64,
+    active: @[u64],
+    active_len: u64,
+    reference: u64
+) -> EnvTypeProbeResult {
+    let cached: EnvTypeProbeResult = find_cached_type_loop(memo, memo_len, reference, 0u64);
+    match cached.status == PROBE_CACHED {
+        true -> cached,
+        false ->
+            match active_contains_loop(active, active_len, reference, 0u64) {
+                true -> EnvTypeProbeResult { status: PROBE_CYCLE, captured_handle: 0u64 },
+                false -> EnvTypeProbeResult { status: PROBE_NEEDS_CAPTURE, captured_handle: 0u64 }
+            }
+    }
+}
+
+machine find_template_lifetime_loop(
+    template_lifetimes: @[u64],
+    target: u64,
+    idx: u64
+) -> u64
+    requires idx <= template_lifetimes.length
+    terminates by template_lifetimes.length - idx
+{
+    match idx < template_lifetimes.length {
+        false -> template_lifetimes.length,
+        true ->
+            match template_lifetimes[idx] == target {
+                true -> idx,
+                false -> find_template_lifetime_loop(template_lifetimes, target, idx + 1u64)
+            }
+    }
+}
+
+machine bind_lifetimes_loop(
+    template_lifetimes: @[u64],
+    bound_params: @[u64],
+    idx: u64,
+    has_owner_span: bool,
+    resolved_owner_once: bool,
+    owner_lookups: u64,
+    ordinal_sum: u64
+) -> LifetimeBindSummary
+    requires idx <= bound_params.length && owner_lookups <= 1u64
+    terminates by bound_params.length - idx
+{
+    match idx < bound_params.length {
+        false -> LifetimeBindSummary {
+                status: LT_OK,
+                bound_count: idx,
+                owner_lookups: owner_lookups,
+                ordinal_sum: ordinal_sum
+            },
+        true -> {
+            let ordinal: u64 = find_template_lifetime_loop(template_lifetimes, bound_params[idx], 0u64);
+            match ordinal < template_lifetimes.length {
+                false -> LifetimeBindSummary {
+                        status: LT_ERR_MISSING_TEMPLATE_POSITION,
+                        bound_count: 0u64,
+                        owner_lookups: owner_lookups,
+                        ordinal_sum: 0u64
+                    },
+                true -> {
+                    let next_sum: u64 = match ordinal <= 18446744073709551615u64 - ordinal_sum {
+                        true -> ordinal_sum + ordinal,
+                        false -> ordinal_sum
+                    };
+                    match resolved_owner_once {
+                        true -> bind_lifetimes_loop(template_lifetimes, bound_params, idx + 1u64, has_owner_span, true, owner_lookups, next_sum),
+                        false ->
+                            match has_owner_span {
+                                false ->
+                                    LifetimeBindSummary {
+                                        status: LT_ERR_MISSING_OWNER_SPAN,
+                                        bound_count: 0u64,
+                                        owner_lookups: owner_lookups,
+                                        ordinal_sum: 0u64
+                                    },
+                                true -> {
+                                    let next_lookups: u64 = match owner_lookups == 0u64 {
+                                        true -> 1u64,
+                                        false -> owner_lookups
+                                    };
+                                    bind_lifetimes_loop(template_lifetimes, bound_params, idx + 1u64, true, true, next_lookups, next_sum)
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine bind_static_environment_lifetimes(
+    template_lifetimes: @[u64],
+    bound_params: @[u64],
+    has_owner_span: bool
+) -> LifetimeBindSummary {
+    bind_lifetimes_loop(template_lifetimes, bound_params, 0u64, has_owner_span, false, 0u64, 0u64)
+}

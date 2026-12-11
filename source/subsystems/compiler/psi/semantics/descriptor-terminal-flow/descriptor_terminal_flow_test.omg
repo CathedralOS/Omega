@@ -1,0 +1,645 @@
+use block_lookup_and_privacy.omg as flow_core;
+use native_borrows.omg as borrows;
+use storage_and_writes.omg as storage_writes;
+use terminators.omg as term_flow;
+use calls.omg as call_flow;
+use operations.omg as operation_flow;
+
+public trait PsiSemanticsDescriptorTerminalFlowTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_block_lookup_modes_duplicates_and_privacy_flags()
+    satisfies PsiSemanticsDescriptorTerminalFlowTests::run
+    crashes? Trap
+{
+    // RowPurpose derivation.
+    let write_purpose: |flow_core|::PurposeConfig = |flow_core|::derive_row_purpose(|flow_core|::PURPOSE_WRITE_FRAME, 9u32);
+    require_true(write_purpose.effective_slot_kind == |flow_core|::SLOT_KIND_BORROWED_STORAGE && !write_purpose.tracks_scalar_premises);
+    let analysis_purpose: |flow_core|::PurposeConfig = |flow_core|::derive_row_purpose(|flow_core|::PURPOSE_ANALYSIS, 3u32);
+    require_true(analysis_purpose.effective_slot_kind == 3u32 && analysis_purpose.tracks_scalar_premises);
+
+    // Linear mode (<= 8 blocks) with duplicate rejection.
+    let small_ids: [u64; 4] = [10u64, 20u64, 10u64, 30u64];
+    let empty_pairs: [|flow_core|::BlockIndexPair; 1] = [|flow_core|::BlockIndexPair { block_id: 0u64, slot_index: 0u64 }];
+    require_true(|flow_core|::classify_block_lookup_mode(@small_ids[..]) == |flow_core|::LOOKUP_MODE_LINEAR);
+    let unique_hit: |flow_core|::BlockLookupResult = |flow_core|::lookup_unique_block(|flow_core|::LOOKUP_MODE_LINEAR, @small_ids[..], @empty_pairs[..], 30u64);
+    require_true(unique_hit.found && unique_hit.slot_index == 3u64);
+    let duplicate_miss: |flow_core|::BlockLookupResult = |flow_core|::lookup_unique_block(
+        |flow_core|::LOOKUP_MODE_LINEAR,
+        @small_ids[..],
+        @empty_pairs[..],
+        10u64
+    );
+    require_true(!duplicate_miss.found);
+
+    // Dense mode (9 blocks numbered 1..=9).
+    let dense_ids: [u64; 9] = [1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64];
+    require_true(|flow_core|::classify_block_lookup_mode(@dense_ids[..]) == |flow_core|::LOOKUP_MODE_DENSE);
+    let dense_hit: |flow_core|::BlockLookupResult = |flow_core|::lookup_unique_block(|flow_core|::LOOKUP_MODE_DENSE, @dense_ids[..], @empty_pairs[..], 7u64);
+    require_true(dense_hit.found && dense_hit.slot_index == 6u64);
+    require_true(!|flow_core|::lookup_unique_block(|flow_core|::LOOKUP_MODE_DENSE, @dense_ids[..], @empty_pairs[..], 0u64).found);
+    require_true(!|flow_core|::lookup_unique_block(|flow_core|::LOOKUP_MODE_DENSE, @dense_ids[..], @empty_pairs[..], 10u64).found);
+
+    // Sorted mode (sparse/reordered > 8 blocks) with neighbor duplicate rejection.
+    let sparse_ids: [u64; 9] = [50u64, 10u64, 30u64, 20u64, 40u64, 60u64, 30u64, 80u64, 90u64];
+    require_true(|flow_core|::classify_block_lookup_mode(@sparse_ids[..]) == |flow_core|::LOOKUP_MODE_SORTED);
+    let sorted_pairs: [|flow_core|::BlockIndexPair; 9] = [
+        |flow_core|::BlockIndexPair { block_id: 10u64, slot_index: 1u64 },
+        |flow_core|::BlockIndexPair { block_id: 20u64, slot_index: 3u64 },
+        |flow_core|::BlockIndexPair { block_id: 30u64, slot_index: 2u64 },
+        |flow_core|::BlockIndexPair { block_id: 30u64, slot_index: 6u64 },
+        |flow_core|::BlockIndexPair { block_id: 40u64, slot_index: 4u64 },
+        |flow_core|::BlockIndexPair { block_id: 50u64, slot_index: 0u64 },
+        |flow_core|::BlockIndexPair { block_id: 60u64, slot_index: 5u64 },
+        |flow_core|::BlockIndexPair { block_id: 80u64, slot_index: 7u64 },
+        |flow_core|::BlockIndexPair { block_id: 90u64, slot_index: 8u64 }
+    ];
+    let sorted_hit: |flow_core|::BlockLookupResult = |flow_core|::lookup_unique_block(
+        |flow_core|::LOOKUP_MODE_SORTED,
+        @sparse_ids[..],
+        @sorted_pairs[..],
+        50u64
+    );
+    require_true(sorted_hit.found && sorted_hit.slot_index == 0u64);
+    require_true(!|flow_core|::lookup_unique_block(|flow_core|::LOOKUP_MODE_SORTED, @sparse_ids[..], @sorted_pairs[..], 30u64).found);
+
+    // Privacy flags: typed_memory and no_native_write_reach.
+    let clean_ops: [|flow_core|::OperationPrivacySample; 2] = [
+        |flow_core|::OperationPrivacySample {
+            requires_native_authority: false,
+            is_port_write: false,
+            is_register_access: false
+        },
+        |flow_core|::OperationPrivacySample {
+            requires_native_authority: false,
+            is_port_write: false,
+            is_register_access: false
+        }
+    ];
+    let unsafe_ops: [|flow_core|::OperationPrivacySample; 2] = [
+        |flow_core|::OperationPrivacySample {
+            requires_native_authority: false,
+            is_port_write: false,
+            is_register_access: false
+        },
+        |flow_core|::OperationPrivacySample {
+            requires_native_authority: false,
+            is_port_write: true,
+            is_register_access: false
+        }
+    ];
+    require_true(|flow_core|::is_machine_typed_memory(@clean_ops[..]));
+    require_true(!|flow_core|::is_machine_typed_memory(@unsafe_ops[..]));
+
+    let ceiling: [u64; 3] = [10u64, 25u64, 40u64];
+    require_true(|flow_core|::has_no_native_write_reach(@ceiling[..], true, 15u64, true, 30u64));
+    require_true(!|flow_core|::has_no_native_write_reach(@ceiling[..], true, 25u64, true, 30u64));
+    require_true(!|flow_core|::has_no_native_write_reach(@ceiling[..], false, 0u64, true, 40u64));
+}
+
+public machine test_captured_storage_source_and_native_address_borrows()
+    satisfies PsiSemanticsDescriptorTerminalFlowTests::run
+    crashes? Trap
+{
+    // 1. Plain static path -> StorageAddress with no projection.
+    let static_path: [u32; 2] = [|borrows|::SEGMENT_FIELD, |borrows|::SEGMENT_FIXED_INDEX];
+    let plain_facts: |borrows|::PrefixShapeFacts = |borrows|::PrefixShapeFacts {
+        is_fixed_array: false,
+        is_byte_sequence: false,
+        is_plain_owned: true,
+        is_descriptor: false,
+        is_access_projection: false,
+        has_runtime_path_tip: true,
+        has_primitive_projection: false
+    };
+    let static_capture: |borrows|::CaptureClassification = |borrows|::classify_captured_storage_source(@static_path[..], plain_facts);
+    require_true(static_capture.valid && !static_capture.has_projection && static_capture.prefix_length == 2u64 && static_capture.backing == |borrows|::BACKING_STORAGE_ADDRESS);
+
+    // 2. Trailing FixedRange on plain-owned FixedArray -> StorageAddress with projection; non-array refused.
+    let range_path: [u32; 2] = [|borrows|::SEGMENT_FIELD, |borrows|::SEGMENT_FIXED_RANGE];
+    let array_facts: |borrows|::PrefixShapeFacts = |borrows|::PrefixShapeFacts {
+        is_fixed_array: true,
+        is_byte_sequence: false,
+        is_plain_owned: true,
+        is_descriptor: false,
+        is_access_projection: false,
+        has_runtime_path_tip: true,
+        has_primitive_projection: false
+    };
+    let range_ok: |borrows|::CaptureClassification = |borrows|::classify_captured_storage_source(@range_path[..], array_facts);
+    require_true(range_ok.valid && range_ok.has_projection && range_ok.prefix_length == 1u64 && range_ok.backing == |borrows|::BACKING_STORAGE_ADDRESS);
+    require_true(!|borrows|::classify_captured_storage_source(@range_path[..], plain_facts).valid);
+
+    // 3. ByteWindow with runtime index + fixed index allowed; ByteWindow with field suffix refused!
+    let byte_valid_path: [u32; 3] = [
+        |borrows|::SEGMENT_FIELD,
+        |borrows|::SEGMENT_RUNTIME_INDEX,
+        |borrows|::SEGMENT_FIXED_INDEX
+    ];
+    let byte_invalid_path: [u32; 3] = [
+        |borrows|::SEGMENT_FIELD,
+        |borrows|::SEGMENT_RUNTIME_INDEX,
+        |borrows|::SEGMENT_FIELD
+    ];
+    let byte_facts: |borrows|::PrefixShapeFacts = |borrows|::PrefixShapeFacts {
+        is_fixed_array: false,
+        is_byte_sequence: true,
+        is_plain_owned: false,
+        is_descriptor: false,
+        is_access_projection: false,
+        has_runtime_path_tip: false,
+        has_primitive_projection: true
+    };
+    let byte_ok: |borrows|::CaptureClassification = |borrows|::classify_captured_storage_source(@byte_valid_path[..], byte_facts);
+    require_true(byte_ok.valid && byte_ok.has_projection && byte_ok.prefix_length == 1u64 && byte_ok.backing == |borrows|::BACKING_BYTE_WINDOW);
+    require_true(!|borrows|::classify_captured_storage_source(@byte_invalid_path[..], byte_facts).valid);
+
+    // 4. Native address borrow: exact pointee match needs no formation origin; mismatch or opaque needs origin.
+    let exact_sources: [|borrows|::ObservedAddressSource; 1] = [|borrows|::ObservedAddressSource { has_pointee: true, pointee_type_id: 42u32, has_projection: false }];
+    let mismatch_sources: [|borrows|::ObservedAddressSource; 2] = [
+        |borrows|::ObservedAddressSource {
+            has_pointee: true,
+            pointee_type_id: 42u32,
+            has_projection: false
+        },
+        |borrows|::ObservedAddressSource {
+            has_pointee: true,
+            pointee_type_id: 99u32,
+            has_projection: false
+        }
+    ];
+    let exact_decision: |borrows|::NativeBorrowDecision = |borrows|::evaluate_native_address_borrow(true, 42u32, @exact_sources[..], true, 0u64, false);
+    require_true(exact_decision.valid && exact_decision.records_native_borrow && !exact_decision.needs_native_formation_origin && exact_decision.enclosing_source_count == 0u64);
+
+    let enclosing_decision: |borrows|::NativeBorrowDecision = |borrows|::evaluate_native_address_borrow(true, 42u32, @mismatch_sources[..], true, 0u64, false);
+    require_true(enclosing_decision.valid && enclosing_decision.records_native_borrow && enclosing_decision.needs_native_formation_origin && enclosing_decision.enclosing_source_count == 1u64);
+
+    let opaque_decision: |borrows|::NativeBorrowDecision = |borrows|::evaluate_native_address_borrow(true, 42u32, @exact_sources[..], true, 0u64, true);
+    require_true(opaque_decision.valid && opaque_decision.records_native_borrow && opaque_decision.needs_native_formation_origin);
+
+    let non_ref_decision: |borrows|::NativeBorrowDecision = |borrows|::evaluate_native_address_borrow(false, 42u32, @exact_sources[..], true, 0u64, false);
+    require_true(!non_ref_decision.valid);
+}
+
+public machine test_storage_and_writes_consumption_escape_and_invalidations()
+    satisfies PsiSemanticsDescriptorTerminalFlowTests::run
+    crashes? Trap
+{
+    // 1. Call carrier consumption: owned+owned consumes affine, linear, and
+    // reference-containing unrestricted carriers; skips plain unrestricted copies and borrows.
+    let specs: [|storage_writes|::CallArgumentConsumeSpec; 5] = [
+        |storage_writes|::CallArgumentConsumeSpec {
+            argument_access: |storage_writes|::ACCESS_OWNED,
+            parameter_access: |storage_writes|::ACCESS_OWNED,
+            parameter_multiplicity: |storage_writes|::MULTIPLICITY_UNRESTRICTED,
+            parameter_contains_reference: false
+        },
+        |storage_writes|::CallArgumentConsumeSpec {
+            argument_access: |storage_writes|::ACCESS_OWNED,
+            parameter_access: |storage_writes|::ACCESS_OWNED,
+            parameter_multiplicity: |storage_writes|::MULTIPLICITY_UNRESTRICTED,
+            parameter_contains_reference: true
+        },
+        |storage_writes|::CallArgumentConsumeSpec {
+            argument_access: |storage_writes|::ACCESS_OWNED,
+            parameter_access: |storage_writes|::ACCESS_OWNED,
+            parameter_multiplicity: |storage_writes|::MULTIPLICITY_AFFINE,
+            parameter_contains_reference: false
+        },
+        |storage_writes|::CallArgumentConsumeSpec {
+            argument_access: |storage_writes|::ACCESS_SHARED_BORROW,
+            parameter_access: |storage_writes|::ACCESS_OWNED,
+            parameter_multiplicity: |storage_writes|::MULTIPLICITY_LINEAR,
+            parameter_contains_reference: true
+        },
+        |storage_writes|::CallArgumentConsumeSpec {
+            argument_access: |storage_writes|::ACCESS_OWNED,
+            parameter_access: |storage_writes|::ACCESS_OWNED,
+            parameter_multiplicity: |storage_writes|::MULTIPLICITY_LINEAR,
+            parameter_contains_reference: false
+        }
+    ];
+    mutable consumed: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    let arity_mismatch: |storage_writes|::CallConsumptionOutcome = |storage_writes|::consume_call_arguments(@specs[..], 4u64, @mutable consumed[..]);
+    require_true(!arity_mismatch.arity_valid);
+
+    let consumed_outcome: |storage_writes|::CallConsumptionOutcome = |storage_writes|::consume_call_arguments(@specs[..], 5u64, @mutable consumed[..]);
+    require_true(consumed_outcome.arity_valid && consumed_outcome.consumed_count == 3u64);
+    require_true(consumed[0u64] == 1u64 && consumed[1u64] == 2u64 && consumed[2u64] == 4u64);
+
+    // 2. Storage-use flow classification: StorageAddress hides projection,
+    // initializing local store / owned move / scalar read keep local home private,
+    // and unresolved non-primitive uses escape except StructuralLeafCopy.
+    let addr_use: |storage_writes|::StorageUseFlowDecision = |storage_writes|::classify_storage_use_flow(
+        |storage_writes|::OP_STORAGE_ADDRESS,
+        true,
+        false,
+        false,
+        false,
+        false,
+        false
+    );
+    require_true(!addr_use.exposes_projection_to_private_tags && addr_use.observes_local_home && !addr_use.may_escape);
+
+    let init_store: |storage_writes|::StorageUseFlowDecision = |storage_writes|::classify_storage_use_flow(
+        |storage_writes|::OP_STORE_STRUCTURAL_FIELD,
+        true,
+        true,
+        false,
+        true,
+        false,
+        false
+    );
+    require_true(init_store.exposes_projection_to_private_tags && !init_store.observes_local_home && !init_store.may_escape);
+
+    let leaf_copy: |storage_writes|::StorageUseFlowDecision = |storage_writes|::classify_storage_use_flow(
+        |storage_writes|::OP_STRUCTURAL_LEAF_COPY,
+        false,
+        true,
+        false,
+        false,
+        false,
+        false
+    );
+    require_true(!leaf_copy.may_escape);
+
+    let opaque_use: |storage_writes|::StorageUseFlowDecision = |storage_writes|::classify_storage_use_flow(
+        |storage_writes|::OP_OTHER,
+        false,
+        true,
+        false,
+        false,
+        false,
+        false
+    );
+    require_true(opaque_use.may_escape);
+
+    // 3. Payload query rewriting: inline FixedArray runtime index folds to prefix,
+    // non-inline tail keeps full query, ElementView appends any_element, ByteSequence descriptor refuses.
+    let all_inline: [bool; 3] = [true, true, true];
+    let ref_tail: [bool; 3] = [true, true, false];
+    let folded: |storage_writes|::PayloadQueryDecision = |storage_writes|::classify_payload_query_shape(
+        true,
+        1u64,
+        true,
+        true,
+        @all_inline[..],
+        false,
+        false,
+        false
+    );
+    require_true(folded.action == |storage_writes|::PAYLOAD_QUERY_FOLD_ARRAY_PREFIX && folded.prefix_length == 1u64);
+
+    let kept_ref_tail: |storage_writes|::PayloadQueryDecision = |storage_writes|::classify_payload_query_shape(
+        true,
+        1u64,
+        true,
+        true,
+        @ref_tail[..],
+        false,
+        false,
+        false
+    );
+    require_true(kept_ref_tail.action == |storage_writes|::PAYLOAD_QUERY_KEEP_FULL);
+
+    let view_write: |storage_writes|::PayloadQueryDecision = |storage_writes|::classify_payload_query_shape(
+        false,
+        0u64,
+        false,
+        false,
+        @all_inline[..],
+        false,
+        true,
+        false
+    );
+    require_true(view_write.action == |storage_writes|::PAYLOAD_QUERY_APPEND_ANY_ELEMENT);
+
+    let byte_desc: |storage_writes|::PayloadQueryDecision = |storage_writes|::classify_payload_query_shape(
+        false,
+        0u64,
+        false,
+        false,
+        @all_inline[..],
+        false,
+        false,
+        true
+    );
+    require_true(byte_desc.action == |storage_writes|::PAYLOAD_QUERY_REFUSED);
+
+    // 4. Call argument invalidation frames.
+    require_true(|storage_writes|::classify_call_argument_invalidation(|storage_writes|::ACCESS_SHARED_BORROW, |storage_writes|::SHARED_MUTATION_NONE) == |storage_writes|::INVALIDATION_SKIP);
+    require_true(|storage_writes|::classify_call_argument_invalidation(|storage_writes|::ACCESS_SHARED_BORROW, |storage_writes|::SHARED_MUTATION_BOUNDED) == |storage_writes|::INVALIDATION_QUERY);
+    require_true(|storage_writes|::classify_call_argument_invalidation(|storage_writes|::ACCESS_MUTABLE_BORROW, |storage_writes|::SHARED_MUTATION_NONE) == |storage_writes|::INVALIDATION_QUERY);
+    require_true(|storage_writes|::classify_call_argument_invalidation(|storage_writes|::ACCESS_SHARED_BORROW, |storage_writes|::SHARED_MUTATION_UNBOUNDED) == |storage_writes|::INVALIDATION_OPAQUE);
+}
+
+public machine test_terminators_process_exit_arrivals_returns_and_handbacks()
+    satisfies PsiSemanticsDescriptorTerminalFlowTests::run
+    crashes? Trap
+{
+    // 1. Canonical scalar ProcessExit requires zero structural args/params, no attachment,
+    // matching scalar arity, and non-address integer types matching each actual operand.
+    let valid_exit_operands: [|term_flow|::ScalarExitOperandSpec; 1] = [|term_flow|::ScalarExitOperandSpec { declared_is_non_address_integer: true, declared_type_id: 7u32, actual_has_unique_type: true, actual_type_id: 7u32 }];
+    let address_exit_operands: [|term_flow|::ScalarExitOperandSpec; 1] = [|term_flow|::ScalarExitOperandSpec { declared_is_non_address_integer: false, declared_type_id: 7u32, actual_has_unique_type: true, actual_type_id: 7u32 }];
+    require_true(|term_flow|::is_scalar_process_exit_valid(0u64, true, true, 0u64, false, 1u64, @valid_exit_operands[..]));
+    require_true(!|term_flow|::is_scalar_process_exit_valid(1u64, true, true, 0u64, false, 1u64, @valid_exit_operands[..]));
+    require_true(!|term_flow|::is_scalar_process_exit_valid(0u64, true, true, 0u64, true, 1u64, @valid_exit_operands[..]));
+    require_true(!|term_flow|::is_scalar_process_exit_valid(0u64, true, true, 0u64, false, 1u64, @address_exit_operands[..]));
+
+    // 2. Arrival binding flow: access mismatch refused; owned ref-containing unrestricted
+    // consumes source; non-exact location escapes unless tracked ElementView with owned inventory.
+    let mismatch: |term_flow|::ArrivalBindingOutcome = |term_flow|::classify_arrival_binding_flow(
+        |storage_writes|::ACCESS_SHARED_BORROW,
+        |storage_writes|::ACCESS_OWNED,
+        |storage_writes|::MULTIPLICITY_AFFINE,
+        false,
+        true,
+        false,
+        false
+    );
+    require_true(!mismatch.valid);
+
+    let tracked_view_arrival: |term_flow|::ArrivalBindingOutcome = |term_flow|::classify_arrival_binding_flow(
+        |storage_writes|::ACCESS_OWNED,
+        |storage_writes|::ACCESS_OWNED,
+        |storage_writes|::MULTIPLICITY_UNRESTRICTED,
+        true,
+        false,
+        true,
+        true
+    );
+    require_true(tracked_view_arrival.valid && tracked_view_arrival.defines_consumed_source && !tracked_view_arrival.may_escape);
+
+    let untracked_arrival: |term_flow|::ArrivalBindingOutcome = |term_flow|::classify_arrival_binding_flow(
+        |storage_writes|::ACCESS_SHARED_BORROW,
+        |storage_writes|::ACCESS_SHARED_BORROW,
+        |storage_writes|::MULTIPLICITY_UNRESTRICTED,
+        false,
+        false,
+        false,
+        false
+    );
+    require_true(untracked_arrival.valid && !untracked_arrival.defines_consumed_source && untracked_arrival.may_escape);
+
+    // 3. Structural return exit classification.
+    let matching_return: |term_flow|::StructuralReturnOutcome = |term_flow|::classify_structural_return_exit(true, 10u32, 10u32, false);
+    require_true(matching_return.kind == |term_flow|::RETURN_EXIT_NORMAL && matching_return.records_return && matching_return.records_normal_exit
+        && matching_return.may_escape);
+
+    let empty_return: |term_flow|::StructuralReturnOutcome = |term_flow|::classify_structural_return_exit(true, 11u32, 10u32, true);
+    require_true(empty_return.kind == |term_flow|::RETURN_EXIT_UNINHABITED && !empty_return.records_return && !empty_return.records_normal_exit
+        && !empty_return.may_escape);
+
+    let bad_return: |term_flow|::StructuralReturnOutcome = |term_flow|::classify_structural_return_exit(true, 11u32, 10u32, false);
+    require_true(bad_return.kind == |term_flow|::RETURN_EXIT_REFUSED);
+
+    // 4. Terminal invocation contents invalidation.
+    require_true(!|term_flow|::terminal_invocation_invalidates_contents(true, true, false));
+    require_true(|term_flow|::terminal_invocation_invalidates_contents(false, true, false));
+    require_true(|term_flow|::terminal_invocation_invalidates_contents(true, false, false));
+    require_true(|term_flow|::terminal_invocation_invalidates_contents(true, true, true));
+
+    // 5. Normal-exit exclusive-borrow unknown contents handback validation.
+    let valid_handback: [|term_flow|::UnknownContentsHandbackEntry; 1] = [|term_flow|::UnknownContentsHandbackEntry { contents_kind: |term_flow|::UNKNOWN_CONTENTS_VALUE, ends_with_unknown_contents_segment: true }];
+    let referent_handback: [|term_flow|::UnknownContentsHandbackEntry; 1] = [|term_flow|::UnknownContentsHandbackEntry { contents_kind: |term_flow|::UNKNOWN_CONTENTS_REFERENT, ends_with_unknown_contents_segment: true }];
+    require_true(|term_flow|::validate_normal_exit_unknown_contents(true, @valid_handback[..]));
+    require_true(!|term_flow|::validate_normal_exit_unknown_contents(true, @referent_handback[..]));
+    require_true(|term_flow|::validate_normal_exit_unknown_contents(false, @referent_handback[..]));
+}
+
+public machine test_calls_selection_realizations_restorations_and_opaque_occupancy()
+    satisfies PsiSemanticsDescriptorTerminalFlowTests::run
+    crashes? Trap
+{
+    // 1. Boundary selection resolution: none, unique, and ambiguous.
+    let selections: [|call_flow|::BoundarySelectionRow; 3] = [
+        |call_flow|::BoundarySelectionRow { boundary_id: 1u32, callee_machine_id: 10u32 },
+        |call_flow|::BoundarySelectionRow { boundary_id: 2u32, callee_machine_id: 20u32 },
+        |call_flow|::BoundarySelectionRow { boundary_id: 2u32, callee_machine_id: 21u32 }
+    ];
+    let sel_unique: |call_flow|::BoundarySelectionOutcome = |call_flow|::resolve_boundary_call_selection(@selections[..], 1u32);
+    let sel_ambig: |call_flow|::BoundarySelectionOutcome = |call_flow|::resolve_boundary_call_selection(@selections[..], 2u32);
+    let sel_none: |call_flow|::BoundarySelectionOutcome = |call_flow|::resolve_boundary_call_selection(@selections[..], 3u32);
+    require_true(sel_unique.status == |call_flow|::BOUNDARY_SELECTION_UNIQUE && sel_unique.callee_machine_id == 10u32);
+    require_true(sel_ambig.status == |call_flow|::BOUNDARY_SELECTION_AMBIGUOUS);
+    require_true(sel_none.status == |call_flow|::BOUNDARY_SELECTION_NONE);
+
+    // 2. Closed callable realization roster: deduplicates matching realized machines,
+    // rejects self-recursion or bodiless descriptors as open.
+    let closed_descriptors: [|call_flow|::CallableDescriptorRow; 4] = [
+        |call_flow|::CallableDescriptorRow {
+            contract_id: 5u32,
+            machine_id: 100u32,
+            has_nonempty_body: true
+        },
+        |call_flow|::CallableDescriptorRow {
+            contract_id: 9u32,
+            machine_id: 50u32,
+            has_nonempty_body: false
+        },
+        |call_flow|::CallableDescriptorRow {
+            contract_id: 5u32,
+            machine_id: 100u32,
+            has_nonempty_body: true
+        },
+        |call_flow|::CallableDescriptorRow {
+            contract_id: 5u32,
+            machine_id: 101u32,
+            has_nonempty_body: true
+        }
+    ];
+    mutable realizations: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let closed_roster: |call_flow|::ClosedRealizationRoster = |call_flow|::collect_closed_callable_realizations(
+        @closed_descriptors[..],
+        5u32,
+        1u32,
+        @mutable realizations[..]
+    );
+    require_true(closed_roster.is_closed && closed_roster.realization_count == 2u64);
+    require_true(realizations[0u64] == 100u32 && realizations[1u64] == 101u32);
+
+    let recursive_roster: |call_flow|::ClosedRealizationRoster = |call_flow|::collect_closed_callable_realizations(
+        @closed_descriptors[..],
+        5u32,
+        100u32,
+        @mutable realizations[..]
+    );
+    require_true(!recursive_roster.is_closed && recursive_roster.realization_count == 0u64);
+
+    // 3. Single-pass mutable call restoration path classification.
+    let exact_field_index: [u8; 2] = [
+        |call_flow|::RESTORE_SEGMENT_FIELD,
+        |call_flow|::RESTORE_SEGMENT_FIXED_INDEX
+    ];
+    let runtime_tail: [u8; 2] = [
+        |call_flow|::RESTORE_SEGMENT_FIELD,
+        |call_flow|::RESTORE_SEGMENT_RUNTIME_INDEX
+    ];
+    let nested_runtime: [u8; 2] = [
+        |call_flow|::RESTORE_SEGMENT_RUNTIME_INDEX,
+        |call_flow|::RESTORE_SEGMENT_FIXED_INDEX
+    ];
+    let forbidden_path: [u8; 2] = [
+        |call_flow|::RESTORE_SEGMENT_FIELD,
+        |call_flow|::RESTORE_SEGMENT_FORBIDDEN
+    ];
+
+    let exact_and_prefix: |call_flow|::MutableRestorationPathDecision = |call_flow|::classify_mutable_call_restoration_path(
+        |storage_writes|::ACCESS_MUTABLE_BORROW,
+        |storage_writes|::ACCESS_MUTABLE_BORROW,
+        true,
+        @exact_field_index[..],
+        true
+    );
+    require_true(exact_and_prefix.eligible && exact_and_prefix.has_exact_path && exact_and_prefix.has_fixed_array_prefix && exact_and_prefix.prefix_length == 1u64);
+
+    let prefix_only: |call_flow|::MutableRestorationPathDecision = |call_flow|::classify_mutable_call_restoration_path(
+        |storage_writes|::ACCESS_MUTABLE_BORROW,
+        |storage_writes|::ACCESS_MUTABLE_BORROW,
+        true,
+        @runtime_tail[..],
+        true
+    );
+    require_true(prefix_only.eligible && !prefix_only.has_exact_path && prefix_only.has_fixed_array_prefix && prefix_only.prefix_length == 1u64);
+
+    let nested_rejected: |call_flow|::MutableRestorationPathDecision = |call_flow|::classify_mutable_call_restoration_path(
+        |storage_writes|::ACCESS_MUTABLE_BORROW,
+        |storage_writes|::ACCESS_MUTABLE_BORROW,
+        true,
+        @nested_runtime[..],
+        true
+    );
+    require_true(!nested_rejected.eligible);
+
+    let forbidden_rejected: |call_flow|::MutableRestorationPathDecision = |call_flow|::classify_mutable_call_restoration_path(
+        |storage_writes|::ACCESS_MUTABLE_BORROW,
+        |storage_writes|::ACCESS_MUTABLE_BORROW,
+        true,
+        @forbidden_path[..],
+        true
+    );
+    require_true(!forbidden_rejected.eligible);
+
+    // 4. Opaque call occupancy borrowed-view skip rule.
+    require_true(|call_flow|::opaque_call_skips_slot_overwrite(|storage_writes|::ACCESS_SHARED_BORROW, false, false, false, false, false));
+    require_true(|call_flow|::opaque_call_skips_slot_overwrite(|storage_writes|::ACCESS_MUTABLE_BORROW, true, false, false, false, false));
+    require_true(|call_flow|::opaque_call_skips_slot_overwrite(|storage_writes|::ACCESS_MUTABLE_BORROW, false, true, false, true, true));
+    require_true(!|call_flow|::opaque_call_skips_slot_overwrite(|storage_writes|::ACCESS_OWNED, true, true, true, true, true));
+}
+
+public machine test_operations_authority_reference_capture_and_array_shapes()
+    satisfies PsiSemanticsDescriptorTerminalFlowTests::run
+    crashes? Trap
+{
+    // 1. Borrow/view formations do not copy parent authority derivations; general/copy operations do.
+    require_true(|operation_flow|::operation_copies_authority_derivations(|operation_flow|::FLOW_OPERATION_GENERAL));
+    require_true(|operation_flow|::operation_copies_authority_derivations(|operation_flow|::FLOW_OPERATION_ESTABLISH_RECORD));
+    require_true(!|operation_flow|::operation_copies_authority_derivations(|operation_flow|::FLOW_OPERATION_ESTABLISH_REFERENCE));
+    require_true(!|operation_flow|::operation_copies_authority_derivations(|operation_flow|::FLOW_OPERATION_BORROW_AT));
+    require_true(!|operation_flow|::operation_copies_authority_derivations(|operation_flow|::FLOW_OPERATION_UPGRADE_MUTABILITY));
+    require_true(!|operation_flow|::operation_copies_authority_derivations(|operation_flow|::FLOW_OPERATION_ESTABLISH_ACCESS_REFERENCE));
+    require_true(!|operation_flow|::operation_copies_authority_derivations(|operation_flow|::FLOW_OPERATION_ESTABLISH_ELEMENT_VIEW));
+    require_true(!|operation_flow|::operation_copies_authority_derivations(|operation_flow|::FLOW_OPERATION_ESTABLISH_MUTABLE_ELEMENT_VIEW));
+
+    // 2. Erased-lifetime retainer origination applies to local record/case constructors under BorrowedStorage.
+    require_true(|operation_flow|::originates_erased_lifetime_retainer(
+        |operation_flow|::FLOW_OPERATION_ESTABLISH_RECORD,
+        |flow_core|::SLOT_KIND_BORROWED_STORAGE,
+        true,
+        false
+    ));
+    require_true(|operation_flow|::originates_erased_lifetime_retainer(
+        |operation_flow|::FLOW_OPERATION_ESTABLISH_STRUCTURAL_CASE,
+        |flow_core|::SLOT_KIND_BORROWED_STORAGE,
+        true,
+        false
+    ));
+    require_true(!|operation_flow|::originates_erased_lifetime_retainer(
+        |operation_flow|::FLOW_OPERATION_ESTABLISH_RECORD,
+        |flow_core|::SLOT_KIND_BORROWED_STORAGE,
+        true,
+        true
+    ));
+    require_true(!|operation_flow|::originates_erased_lifetime_retainer(
+        |operation_flow|::FLOW_OPERATION_ESTABLISH_RECORD,
+        |flow_core|::SLOT_KIND_ACCESS_ORIGINS,
+        true,
+        false
+    ));
+
+    // 3. Reference capture storage & view reborrow classification.
+    let inline_view: |operation_flow|::ReferenceCaptureFlowDecision = |operation_flow|::classify_reference_capture_storage(
+        true,
+        false,
+        |operation_flow|::COLLECTION_STORAGE_INLINE,
+        false,
+        true,
+        true
+    );
+    require_true(inline_view.captures_storage && inline_view.records_storage_derivation && !inline_view.sets_view_reborrow && !inline_view.forgets_address);
+
+    let reborrowed_mutable_view: |operation_flow|::ReferenceCaptureFlowDecision = |operation_flow|::classify_reference_capture_storage(
+        true,
+        true,
+        |operation_flow|::COLLECTION_STORAGE_BORROWED,
+        true,
+        true,
+        false
+    );
+    require_true(!reborrowed_mutable_view.captures_storage && !reborrowed_mutable_view.records_storage_derivation && reborrowed_mutable_view.sets_view_reborrow
+        && reborrowed_mutable_view.view_reborrow_access == |storage_writes|::ACCESS_MUTABLE_BORROW && reborrowed_mutable_view.forgets_address);
+
+    // 4. Structural array constructor classification.
+    let shared_view_array: |operation_flow|::StructuralArrayConstructorDecision = |operation_flow|::classify_structural_array_constructor(
+        |operation_flow|::ARRAY_SHAPE_SHARED_OR_PLAIN_VIEW,
+        0u64,
+        3u64
+    );
+    let fixed_match_array: |operation_flow|::StructuralArrayConstructorDecision = |operation_flow|::classify_structural_array_constructor(
+        |operation_flow|::ARRAY_SHAPE_FIXED_LITERAL,
+        3u64,
+        3u64
+    );
+    let fixed_mismatch_array: |operation_flow|::StructuralArrayConstructorDecision = |operation_flow|::classify_structural_array_constructor(
+        |operation_flow|::ARRAY_SHAPE_FIXED_LITERAL,
+        4u64,
+        3u64
+    );
+    let mutable_view_array: |operation_flow|::StructuralArrayConstructorDecision = |operation_flow|::classify_structural_array_constructor(
+        |operation_flow|::ARRAY_SHAPE_MUTABLE_VIEW,
+        0u64,
+        3u64
+    );
+    let applied_array: |operation_flow|::StructuralArrayConstructorDecision = |operation_flow|::classify_structural_array_constructor(
+        |operation_flow|::ARRAY_SHAPE_FIXED_APPLICATION,
+        0u64,
+        3u64
+    );
+
+    require_true(shared_view_array.valid && shared_view_array.uses_stored_origination);
+    require_true(fixed_match_array.valid && !fixed_match_array.uses_stored_origination);
+    require_true(!fixed_mismatch_array.valid);
+    require_true(!mutable_view_array.valid);
+    require_true(applied_array.valid && applied_array.uses_stored_origination);
+}

@@ -3,8 +3,14 @@
 
 #[path = "format/format.rs"]
 pub mod format;
+#[path = "rewrite/rewrite.rs"]
+pub mod rewrite;
 
 pub use format::{FormatOutcome, FormatReport, format_file, format_paths, format_text};
+pub use rewrite::{
+    FileRewriteCommit, PlannedEdit, RewriteCandidate, RewriteRule, RewriteTarget, apply_edits,
+    commit_file_edits, pending_recovery_journal, plan_file_edits, rollback_recovery_journal,
+};
 
 use source_syntax::SourceParseError;
 use std::path::Path;

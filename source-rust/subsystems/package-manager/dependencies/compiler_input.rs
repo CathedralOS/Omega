@@ -60,58 +60,58 @@ impl<'closure> PackageCompilationScope<'closure> {
         let closure = self.closure;
         let root = self.root;
         let reachable = &self.reachable;
-        let packages = closure
+        let mut packages = Vec::with_capacity(reachable.len());
+        for custody in closure
             .custodies()
             .iter()
             .filter(|custody| reachable.binary_search(custody.key()).is_ok())
-            .map(|custody| {
-                let binding = PackageSourceBinding::new(
-                    custody.key().identity(),
-                    custody.key().name().as_str(),
-                    custody.snapshot_root().to_path_buf(),
-                )
-                .with_resolution(custody.resolution())
-                .with_preparing_source(custody.preparing_source().cloned());
-                let binding = match (custody.preparing_source(), custody.key().source_lineage()) {
-                    (
-                        None,
-                        build_consent::source_acquisition::SourceLineage::ExternalLocal(lineage),
-                    ) => binding.with_local_lineage(lineage),
-                    _ => binding,
-                };
-                if custody.key() == root {
-                    if let Some(captured) = root_binding.as_ref().filter(|captured| {
-                        captured.can_reuse_for(
-                            &binding,
-                            &custody.build_entries,
-                            custody.captured_source(),
-                        )
-                    }) {
-                        return Ok(captured.clone());
-                    }
-                    let captured = binding_with_canonical_source_metadata(custody, binding)?;
-                    *root_binding = Some(captured.clone());
-                    Ok(captured)
+        {
+            let binding = PackageSourceBinding::new(
+                custody.key().identity(),
+                custody.key().name().as_str(),
+                custody.snapshot_root().to_path_buf(),
+            )
+            .with_resolution(custody.resolution())
+            .with_preparing_source(custody.preparing_source().cloned());
+            let binding = match (custody.preparing_source(), custody.key().source_lineage()) {
+                (
+                    None,
+                    build_consent::source_acquisition::SourceLineage::ExternalLocal(lineage),
+                ) => binding.with_local_lineage(lineage),
+                _ => binding,
+            };
+            let resolved = if custody.key() == root {
+                if let Some(captured) = root_binding.as_ref().filter(|captured| {
+                    captured.can_reuse_for(
+                        &binding,
+                        &custody.build_entries,
+                        custody.captured_source(),
+                    )
+                }) {
+                    captured.clone()
                 } else {
-                    if let Some(tree) = custody.captured_source() {
-                        binding
-                            .with_captured_source(std::sync::Arc::clone(tree))
-                            .and_then(|binding| {
-                                binding.with_build_entries(custody.build_entries.clone())
-                            })
-                            .map_err(|reason| PackageCompilationInputError::InvalidSourceRoot {
-                                identity: custody.key().identity(),
-                                path: custody.snapshot_root().to_path_buf(),
-                                reason,
-                            })
-                    } else {
-                        Ok(binding)
-                    }
+                    let captured = binding_with_canonical_source_metadata(custody, binding)
+                        .map_err(|error| vec![error])?;
+                    *root_binding = Some(captured.clone());
+                    captured
                 }
-            })
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|error| vec![error])?;
-        let mut dependencies = Vec::new();
+            } else if let Some(tree) = custody.captured_source() {
+                binding
+                    .with_captured_source(std::sync::Arc::clone(tree))
+                    .and_then(|binding| binding.with_build_entries(custody.build_entries.clone()))
+                    .map_err(|reason| {
+                        vec![PackageCompilationInputError::InvalidSourceRoot {
+                            identity: custody.key().identity(),
+                            path: custody.snapshot_root().to_path_buf(),
+                            reason,
+                        }]
+                    })?
+            } else {
+                binding
+            };
+            packages.push(resolved);
+        }
+        let mut dependencies = Vec::with_capacity(reachable.len());
         for package in closure
             .graph()
             .packages()

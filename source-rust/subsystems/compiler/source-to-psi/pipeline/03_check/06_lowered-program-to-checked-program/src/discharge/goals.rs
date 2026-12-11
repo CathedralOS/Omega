@@ -902,6 +902,89 @@ pub(super) fn decide_storage_predicate(
     )
 }
 
+const EMPTY_ORACLE_BUCKET: u32 = u32::MAX;
+
+struct FlatOracleTable<Key, Value> {
+    entries: Vec<(Key, Value)>,
+    buckets: Vec<u32>,
+}
+
+impl<Key, Value> Default for FlatOracleTable<Key, Value> {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+            buckets: Vec::new(),
+        }
+    }
+}
+
+impl<Key: Eq + std::hash::Hash, Value: Copy> FlatOracleTable<Key, Value> {
+    fn hash_key(key: &Key) -> usize {
+        use std::hash::BuildHasher;
+        arena::BuildIndexHasher.hash_one(key) as usize
+    }
+
+    fn get(&self, key: &Key) -> Option<Value> {
+        if self.buckets.is_empty() {
+            return None;
+        }
+        let bucket_mask = self.buckets.len() - 1;
+        let mut bucket_index = Self::hash_key(key) & bucket_mask;
+        for _ in 0..self.buckets.len() {
+            let entry_slot = self.buckets[bucket_index];
+            if entry_slot == EMPTY_ORACLE_BUCKET {
+                return None;
+            }
+            let (entry_key, entry_value) = &self.entries[entry_slot as usize];
+            if entry_key == key {
+                return Some(*entry_value);
+            }
+            bucket_index = (bucket_index + 1) & bucket_mask;
+        }
+        None
+    }
+
+    fn insert(&mut self, key: Key, value: Value) {
+        let next_entry_count = self.entries.len() + 1;
+        if self.buckets.is_empty() || next_entry_count * 10 > self.buckets.len() * 7 {
+            let next_capacity = if self.buckets.is_empty() {
+                16
+            } else {
+                self.buckets.len() * 2
+            };
+            let mut next_buckets = vec![EMPTY_ORACLE_BUCKET; next_capacity];
+            let bucket_mask = next_capacity - 1;
+            for (entry_index, (entry_key, _)) in self.entries.iter().enumerate() {
+                let mut bucket_index = Self::hash_key(entry_key) & bucket_mask;
+                while next_buckets[bucket_index] != EMPTY_ORACLE_BUCKET {
+                    bucket_index = (bucket_index + 1) & bucket_mask;
+                }
+                next_buckets[bucket_index] =
+                    u32::try_from(entry_index).expect("FlatOracleTable index overflow");
+            }
+            self.buckets = next_buckets;
+        }
+        let bucket_mask = self.buckets.len() - 1;
+        let mut bucket_index = Self::hash_key(&key) & bucket_mask;
+        loop {
+            let entry_slot = self.buckets[bucket_index];
+            if entry_slot == EMPTY_ORACLE_BUCKET {
+                let next_entry_slot =
+                    u32::try_from(self.entries.len()).expect("FlatOracleTable entry overflow");
+                self.entries.push((key, value));
+                self.buckets[bucket_index] = next_entry_slot;
+                return;
+            }
+            let (entry_key, entry_value) = &mut self.entries[entry_slot as usize];
+            if *entry_key == key {
+                *entry_value = value;
+                return;
+            }
+            bucket_index = (bucket_index + 1) & bucket_mask;
+        }
+    }
+}
+
 /// Loan checking queries both pairwise index relations and fixed-array store
 /// indices against the same checked facts, memoized per program point.
 pub(super) struct StorageIndexOracle<'a, 'b> {
@@ -912,7 +995,7 @@ pub(super) struct StorageIndexOracle<'a, 'b> {
     machine: MachineId,
     concerns: Construct,
     activity: &'b mut ProofSearchActivity,
-    relations: arena::HandleKeyMap<
+    relations: FlatOracleTable<
         (
             ProgramPoint,
             places::IndexRelation,
@@ -921,7 +1004,7 @@ pub(super) struct StorageIndexOracle<'a, 'b> {
         ),
         bool,
     >,
-    fixed_indices: arena::HandleKeyMap<(ProgramPoint, ValueId), Option<u64>>,
+    fixed_indices: FlatOracleTable<(ProgramPoint, ValueId), Option<u64>>,
 }
 
 impl<'a, 'b> StorageIndexOracle<'a, 'b> {
@@ -934,8 +1017,8 @@ impl<'a, 'b> StorageIndexOracle<'a, 'b> {
             machine: ctx.id,
             concerns,
             activity: ctx.activity,
-            relations: arena::HandleKeyMap::default(),
-            fixed_indices: arena::HandleKeyMap::default(),
+            relations: FlatOracleTable::default(),
+            fixed_indices: FlatOracleTable::default(),
         }
     }
 }
@@ -949,7 +1032,7 @@ impl places::IndexOracle for StorageIndexOracle<'_, '_> {
         right: IndexSelector,
     ) -> Checked<bool> {
         let key = (point, relation, left, right);
-        if let Some(&recorded) = self.relations.get(&key) {
+        if let Some(recorded) = self.relations.get(&key) {
             return Ok(recorded);
         }
         let result = match index_relation(self.tables, self.graph, relation, left, right)? {
@@ -980,7 +1063,7 @@ impl places::IndexOracle for StorageIndexOracle<'_, '_> {
             return Ok(None);
         }
         let key = (point, index);
-        if let Some(&recorded) = self.fixed_indices.get(&key) {
+        if let Some(recorded) = self.fixed_indices.get(&key) {
             return Ok(recorded.filter(|&k| k < extent));
         }
         let resolved = (|| -> Checked<Option<u64>> {

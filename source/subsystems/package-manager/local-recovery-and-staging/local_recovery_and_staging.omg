@@ -1,0 +1,398 @@
+// Historical local-source snapshot recovery (`local/recovery/{recovery.rs, timings.rs}`)
+// and candidate single-file replacement staging (`local/staging.rs`), ported 1:1 from
+// source-rust/subsystems/package-manager/source-acquisition/local/.
+
+public const U64_MAX_VALUE: u64 = 18446744073709551615u64;
+
+public const ENTRY_KIND_DIRECTORY: u64 = 1u64;
+public const ENTRY_KIND_FILE: u64 = 2u64;
+public const ENTRY_KIND_SYMLINK: u64 = 3u64;
+
+public const RECOVERY_HIT: u64 = 0u64;
+public const RECOVERY_MISS_NO_COLLECTION: u64 = 1u64;
+public const RECOVERY_MISS_NO_PUBLICATION: u64 = 2u64;
+public const RECOVERY_ERR_ORIGIN_INVALID: u64 = 3u64;
+public const RECOVERY_ERR_LANE_IDENTITY: u64 = 4u64;
+public const RECOVERY_ERR_NOT_CONCRETE_DIR: u64 = 5u64;
+public const RECOVERY_ERR_PIN_MISMATCH: u64 = 6u64;
+public const RECOVERY_ERR_COLLECTION_CHANGED: u64 = 7u64;
+public const RECOVERY_ERR_SNAPSHOT_INVALID: u64 = 8u64;
+
+public const STAGE_OK: u64 = 0u64;
+public const STAGE_ERR_NOT_REGULAR_FILE: u64 = 1u64;
+public const STAGE_ERR_SOURCE_CHANGED: u64 = 2u64;
+public const STAGE_ERR_TOO_MANY_BYTES: u64 = 3u64;
+
+public data RecoveryTimingsSummary [copy] {
+    direct_lookups: u64;
+    direct_hits: u64;
+    direct_misses: u64;
+    routing_reads: u64;
+    matching_candidates: u64;
+}
+
+public data RecoveryOutcome [copy] {
+    status: u64;
+    collection_verifications: u64;
+    timings: RecoveryTimingsSummary;
+}
+
+public data StagedEntry [copy] {
+    path_id: u64;
+    kind: u64;
+    byte_len: u64;
+    content_digest: u64;
+}
+
+public data StageReplacementPlan [copy] {
+    status: u64;
+    matched_index: u64;
+    proposed_bytes: u64;
+    replacement_digest: u64;
+    skip_tree_rehash: bool;
+    rehashed_entries: u64;
+}
+
+public machine validate_canonical_origin(
+    is_absolute: bool,
+    has_cur_dir: bool,
+    has_parent_dir: bool
+) -> bool {
+    is_absolute && !has_cur_dir && !has_parent_dir
+}
+
+machine empty_timings(
+) -> RecoveryTimingsSummary {
+    RecoveryTimingsSummary {
+        direct_lookups: 0u64,
+        direct_hits: 0u64,
+        direct_misses: 0u64,
+        routing_reads: 0u64,
+        matching_candidates: 0u64
+    }
+}
+
+machine exit_or_changed(
+    collection_stable_exit: bool,
+    inner_status: u64
+) -> u64 {
+    transition (collection_stable_exit) {
+        true -> inner_status,
+        false -> RECOVERY_ERR_COLLECTION_CHANGED
+    }
+}
+
+public machine plan_direct_recovery_lookup(
+    origin_absolute: bool,
+    origin_has_cur_dir: bool,
+    origin_has_parent_dir: bool,
+    lane_identity_ok: bool,
+    collection_exists: bool,
+    publication_exists: bool,
+    publication_is_symlink: bool,
+    publication_is_dir: bool,
+    routing_pin_matches: bool,
+    collection_stable_pre: bool,
+    snapshot_verified: bool,
+    lock_identity_ok: bool,
+    collection_stable_post: bool,
+    collection_stable_exit: bool
+) -> RecoveryOutcome {
+    transition (validate_canonical_origin(origin_absolute, origin_has_cur_dir, origin_has_parent_dir)) {
+        false -> RecoveryOutcome {
+                status: RECOVERY_ERR_ORIGIN_INVALID,
+                collection_verifications: 0u64,
+                timings: empty_timings()
+            },
+        true -> {
+            transition (lane_identity_ok) {
+                false -> RecoveryOutcome {
+                        status: RECOVERY_ERR_LANE_IDENTITY,
+                        collection_verifications: 0u64,
+                        timings: empty_timings()
+                    },
+                true -> {
+                    transition (collection_exists) {
+                        false -> RecoveryOutcome {
+                                status: RECOVERY_MISS_NO_COLLECTION,
+                                collection_verifications: 0u64,
+                                timings: empty_timings()
+                            },
+                        true -> {
+                            transition (publication_exists) {
+                                false -> {
+                                    let exit_status: u64 = exit_or_changed(collection_stable_exit, RECOVERY_MISS_NO_PUBLICATION);
+                                    RecoveryOutcome {
+                                        status: exit_status,
+                                        collection_verifications: 1u64,
+                                        timings: RecoveryTimingsSummary {
+                                            direct_lookups: 1u64,
+                                            direct_hits: 0u64,
+                                            direct_misses: 1u64,
+                                            routing_reads: 0u64,
+                                            matching_candidates: 0u64
+                                        }
+                                    }
+                                },
+                                true -> {
+                                    transition (publication_is_symlink || !publication_is_dir) {
+                                        true -> {
+                                            let exit_status: u64 = exit_or_changed(collection_stable_exit, RECOVERY_ERR_NOT_CONCRETE_DIR);
+                                            RecoveryOutcome {
+                                                status: exit_status,
+                                                collection_verifications: 1u64,
+                                                timings: RecoveryTimingsSummary {
+                                                    direct_lookups: 1u64,
+                                                    direct_hits: 0u64,
+                                                    direct_misses: 0u64,
+                                                    routing_reads: 0u64,
+                                                    matching_candidates: 0u64
+                                                }
+                                            }
+                                        },
+                                        false -> {
+                                            transition (routing_pin_matches) {
+                                                false -> {
+                                                    let exit_status: u64 = exit_or_changed(collection_stable_exit, RECOVERY_ERR_PIN_MISMATCH);
+                                                    RecoveryOutcome {
+                                                        status: exit_status,
+                                                        collection_verifications: 1u64,
+                                                        timings: RecoveryTimingsSummary {
+                                                            direct_lookups: 1u64,
+                                                            direct_hits: 0u64,
+                                                            direct_misses: 0u64,
+                                                            routing_reads: 1u64,
+                                                            matching_candidates: 0u64
+                                                        }
+                                                    }
+                                                },
+                                                true -> {
+                                                    transition (!collection_stable_pre) {
+                                                        true ->
+                                                            RecoveryOutcome {
+                                                                status: RECOVERY_ERR_COLLECTION_CHANGED,
+                                                                collection_verifications: 2u64,
+                                                                timings: RecoveryTimingsSummary {
+                                                                    direct_lookups: 1u64,
+                                                                    direct_hits: 0u64,
+                                                                    direct_misses: 0u64,
+                                                                    routing_reads: 1u64,
+                                                                    matching_candidates: 1u64
+                                                                }
+                                                            },
+                                                        false -> {
+                                                            transition (!snapshot_verified || !lock_identity_ok) {
+                                                                true -> {
+                                                                    let exit_status: u64 = exit_or_changed(
+                                                                        collection_stable_exit,
+                                                                        RECOVERY_ERR_SNAPSHOT_INVALID
+                                                                    );
+                                                                    RecoveryOutcome {
+                                                                        status: exit_status,
+                                                                        collection_verifications: 2u64,
+                                                                        timings: RecoveryTimingsSummary {
+                                                                            direct_lookups: 1u64,
+                                                                            direct_hits: 0u64,
+                                                                            direct_misses: 0u64,
+                                                                            routing_reads: 1u64,
+                                                                            matching_candidates: 1u64
+                                                                        }
+                                                                    }
+                                                                },
+                                                                false -> {
+                                                                    transition (!collection_stable_post || !collection_stable_exit) {
+                                                                        true ->
+                                                                            RecoveryOutcome {
+                                                                                status: RECOVERY_ERR_COLLECTION_CHANGED,
+                                                                                collection_verifications: 3u64,
+                                                                                timings: RecoveryTimingsSummary {
+                                                                                    direct_lookups: 1u64,
+                                                                                    direct_hits: 0u64,
+                                                                                    direct_misses: 0u64,
+                                                                                    routing_reads: 1u64,
+                                                                                    matching_candidates: 1u64
+                                                                                }
+                                                                            },
+                                                                        false ->
+                                                                            RecoveryOutcome {
+                                                                                status: RECOVERY_HIT,
+                                                                                collection_verifications: 3u64,
+                                                                                timings: RecoveryTimingsSummary {
+                                                                                    direct_lookups: 1u64,
+                                                                                    direct_hits: 1u64,
+                                                                                    direct_misses: 0u64,
+                                                                                    routing_reads: 1u64,
+                                                                                    matching_candidates: 1u64
+                                                                                }
+                                                                            }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine cap_u64(
+    value: u64,
+    limit: u64
+) -> u64 {
+    transition (value > limit) {
+        true -> limit,
+        false -> value
+    }
+}
+
+machine binary_search_entry_loop(
+    entries: @[StagedEntry; 8],
+    lo: u64,
+    hi: u64,
+    target_path_id: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem == 0u64 || lo >= hi || lo >= 8u64 || hi > 8u64) {
+        true -> 8u64,
+        false -> {
+            let mid: u64 = (lo + ((hi - lo) / 2u64)) & 7u64;
+            let mid_id: u64 = entries[mid].path_id;
+            transition (mid_id == target_path_id) {
+                true -> mid,
+                false -> {
+                    transition (mid_id < target_path_id) {
+                        true -> binary_search_entry_loop(entries, mid + 1u64, hi, target_path_id, rem - 1u64),
+                        false -> binary_search_entry_loop(entries, lo, mid, target_path_id, rem - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine plan_staged_file_replacement(
+    entries: @[StagedEntry; 8],
+    raw_count: u64,
+    target_path_id: u64,
+    expected_digest: u64,
+    replacement_len: u64,
+    replacement_digest: u64,
+    replacement_bytes_identical: bool,
+    current_total_bytes: u64,
+    max_bytes: u64
+) -> StageReplacementPlan {
+    let count: u64 = cap_u64(raw_count, 8u64);
+    let found: u64 = binary_search_entry_loop(entries, 0u64, count, target_path_id, 8u64);
+    transition (found >= count || found >= 8u64) {
+        true ->
+            StageReplacementPlan {
+                status: STAGE_ERR_NOT_REGULAR_FILE,
+                matched_index: 8u64,
+                proposed_bytes: current_total_bytes,
+                replacement_digest: 0u64,
+                skip_tree_rehash: false,
+                rehashed_entries: 0u64
+            },
+        false -> {
+            let entry: StagedEntry = entries[found];
+            transition (entry.kind != ENTRY_KIND_FILE) {
+                true ->
+                    StageReplacementPlan {
+                        status: STAGE_ERR_NOT_REGULAR_FILE,
+                        matched_index: found,
+                        proposed_bytes: current_total_bytes,
+                        replacement_digest: 0u64,
+                        skip_tree_rehash: false,
+                        rehashed_entries: 0u64
+                    },
+                false -> {
+                    transition (entry.content_digest != expected_digest) {
+                        true ->
+                            StageReplacementPlan {
+                                status: STAGE_ERR_SOURCE_CHANGED,
+                                matched_index: found,
+                                proposed_bytes: current_total_bytes,
+                                replacement_digest: 0u64,
+                                skip_tree_rehash: false,
+                                rehashed_entries: 0u64
+                            },
+                        false -> {
+                            transition (current_total_bytes < entry.byte_len) {
+                                true ->
+                                    StageReplacementPlan {
+                                        status: STAGE_ERR_TOO_MANY_BYTES,
+                                        matched_index: found,
+                                        proposed_bytes: current_total_bytes,
+                                        replacement_digest: 0u64,
+                                        skip_tree_rehash: false,
+                                        rehashed_entries: 0u64
+                                    },
+                                false -> {
+                                    let without_old: u64 = current_total_bytes - entry.byte_len;
+                                    transition (without_old > U64_MAX_VALUE - replacement_len) {
+                                        true ->
+                                            StageReplacementPlan {
+                                                status: STAGE_ERR_TOO_MANY_BYTES,
+                                                matched_index: found,
+                                                proposed_bytes: current_total_bytes,
+                                                replacement_digest: 0u64,
+                                                skip_tree_rehash: false,
+                                                rehashed_entries: 0u64
+                                            },
+                                        false -> {
+                                            let proposed: u64 = without_old + replacement_len;
+                                            transition (proposed > max_bytes) {
+                                                true ->
+                                                    StageReplacementPlan {
+                                                        status: STAGE_ERR_TOO_MANY_BYTES,
+                                                        matched_index: found,
+                                                        proposed_bytes: current_total_bytes,
+                                                        replacement_digest: 0u64,
+                                                        skip_tree_rehash: false,
+                                                        rehashed_entries: 0u64
+                                                    },
+                                                false -> {
+                                                    transition (replacement_bytes_identical) {
+                                                        true ->
+                                                            StageReplacementPlan {
+                                                                status: STAGE_OK,
+                                                                matched_index: found,
+                                                                proposed_bytes: proposed,
+                                                                replacement_digest: expected_digest,
+                                                                skip_tree_rehash: true,
+                                                                rehashed_entries: 0u64
+                                                            },
+                                                        false ->
+                                                            StageReplacementPlan {
+                                                                status: STAGE_OK,
+                                                                matched_index: found,
+                                                                proposed_bytes: proposed,
+                                                                replacement_digest: replacement_digest,
+                                                                skip_tree_rehash: false,
+                                                                rehashed_entries: count
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

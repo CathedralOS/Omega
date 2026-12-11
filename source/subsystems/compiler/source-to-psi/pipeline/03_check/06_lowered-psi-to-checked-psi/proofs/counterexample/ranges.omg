@@ -1,0 +1,497 @@
+// Stage 06: Integer range tightening, excluded-literal stepping, and variable-order relaxation
+// for concrete counterexample seed generation.
+//
+// 1:1 Omega port of `06_lowered-program-to-checked-program/src/proofs/prove/counterexample/ranges.rs`.
+
+public const RANGE_MAX_U64: u64 = 18446744073709551615u64;
+
+// Constraint kinds for unsigned integer range seeding.
+public const CONS_LE_LIT: u8 = 1u8;
+public const CONS_LT_LIT: u8 = 2u8;
+public const CONS_GE_LIT: u8 = 3u8;
+public const CONS_GT_LIT: u8 = 4u8;
+public const CONS_EQ_LIT: u8 = 5u8;
+public const CONS_NE_LIT: u8 = 6u8;
+public const CONS_VAR_LE: u8 = 7u8;
+public const CONS_VAR_LT: u8 = 8u8;
+
+public data UnsignedInterval [copy] {
+    lo: u64;
+    hi: u64;
+    nonempty: bool;
+}
+
+public data RangeConstraint [copy] {
+    kind: u8;
+    left_var: u64;
+    right_var: u64;
+    literal: u64;
+}
+
+public data IntegerSeed [copy] {
+    var_slot: u64;
+    has_lower: bool;
+    lower: u64;
+    has_upper: bool;
+    upper: u64;
+    has_interior: bool;
+    interior: u64;
+}
+
+public data OptionalU64 [copy] {
+    valid: bool;
+    value: u64;
+}
+
+public machine max_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    match a >= b {
+        true -> a,
+        false -> b
+    }
+}
+
+public machine min_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    match a <= b {
+        true -> a,
+        false -> b
+    }
+}
+
+public machine carrier_interval_u64(
+    bits: u32
+) -> UnsignedInterval {
+    let hi: u64 = match bits == 0u32 {
+        true -> 0u64,
+        false ->
+            match bits >= 64u32 {
+                true -> RANGE_MAX_U64,
+                false -> (1u64 << (bits as u64)) - 1u64
+            }
+    };
+    UnsignedInterval { lo: 0u64, hi: hi, nonempty: bits > 0u32 }
+}
+
+public machine interval_intersect(
+    a: UnsignedInterval,
+    b: UnsignedInterval
+) -> UnsignedInterval {
+    match !a.nonempty || !b.nonempty {
+        true -> UnsignedInterval { lo: 1u64, hi: 0u64, nonempty: false },
+        false -> {
+            let lo: u64 = max_u64(a.lo, b.lo);
+            let hi: u64 = min_u64(a.hi, b.hi);
+            UnsignedInterval { lo: lo, hi: hi, nonempty: lo <= hi }
+        }
+    }
+}
+
+public machine interval_enclose(
+    a: UnsignedInterval,
+    b: UnsignedInterval
+) -> UnsignedInterval {
+    match !a.nonempty {
+        true -> b,
+        false ->
+            match !b.nonempty {
+                true -> a,
+                false -> UnsignedInterval {
+                        lo: min_u64(a.lo, b.lo),
+                        hi: max_u64(a.hi, b.hi),
+                        nonempty: true
+                    }
+            }
+    }
+}
+
+// Compute an interior point avoiding carrier extremes (`lo + min((hi - lo)/2, 1024)` when `hi - lo >= 2`).
+public machine interior_point_u64(
+    iv: UnsignedInterval
+) -> OptionalU64 {
+    match !iv.nonempty || iv.hi < iv.lo {
+        true -> OptionalU64 { valid: false, value: 0u64 },
+        false -> {
+            let span: u64 = iv.hi - iv.lo;
+            match span < 2u64 {
+                true -> OptionalU64 { valid: false, value: 0u64 },
+                false -> {
+                    let half: u64 = span / 2u64;
+                    let offset: u64 = min_u64(half, 1024u64);
+                    match iv.lo <= RANGE_MAX_U64 - offset {
+                        true -> OptionalU64 { valid: true, value: iv.lo + offset },
+                        false -> OptionalU64 { valid: false, value: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine init_intervals(
+    i: u64,
+    var_count: u64,
+    var_bits: @[u32],
+    intervals: @mutable [UnsignedInterval]
+)
+    requires i <= var_count
+    requires var_count <= var_bits.length
+    requires var_count <= intervals.length
+    terminates by var_count - i
+{
+    match i >= var_count {
+        true -> {
+        },
+        false -> {
+            intervals[i] = carrier_interval_u64(var_bits[i]);
+            init_intervals(i + 1u64, var_count, var_bits, intervals)
+        }
+    }
+}
+
+machine apply_literal_constraints(
+    i: u64,
+    cons_count: u64,
+    var_count: u64,
+    constraints: @[RangeConstraint],
+    intervals: @mutable [UnsignedInterval]
+)
+    requires i <= cons_count
+    requires cons_count <= constraints.length
+    requires var_count <= intervals.length
+    terminates by cons_count - i
+{
+    match i >= cons_count {
+        true -> {
+        },
+        false -> {
+            let c: RangeConstraint = constraints[i];
+            match c.left_var < var_count {
+                true -> {
+                    let cur: UnsignedInterval = intervals[c.left_var];
+                    let updated: UnsignedInterval = match c.kind == CONS_LE_LIT {
+                        true -> interval_intersect(cur, UnsignedInterval { lo: 0u64, hi: c.literal, nonempty: true }),
+                        false ->
+                            match c.kind == CONS_LT_LIT {
+                                true ->
+                                    match c.literal == 0u64 {
+                                        true -> UnsignedInterval { lo: 1u64, hi: 0u64, nonempty: false },
+                                        false -> interval_intersect(cur, UnsignedInterval { lo: 0u64, hi: c.literal - 1u64, nonempty: true })
+                                    },
+                                false ->
+                                    match c.kind == CONS_GE_LIT {
+                                        true -> interval_intersect(cur, UnsignedInterval { lo: c.literal, hi: RANGE_MAX_U64, nonempty: true }),
+                                        false ->
+                                            match c.kind == CONS_GT_LIT {
+                                                true ->
+                                                    match c.literal == RANGE_MAX_U64 {
+                                                        true -> UnsignedInterval { lo: 1u64, hi: 0u64, nonempty: false },
+                                                        false ->
+                                                            interval_intersect(
+                                                                cur,
+                                                                UnsignedInterval { lo: c.literal + 1u64, hi: RANGE_MAX_U64, nonempty: true }
+                                                            )
+                                                    },
+                                                false ->
+                                                    match c.kind == CONS_EQ_LIT {
+                                                        true -> interval_intersect(cur, UnsignedInterval { lo: c.literal, hi: c.literal, nonempty: true }),
+                                                        false -> cur
+                                                    }
+                                            }
+                                    }
+                            }
+                    };
+                    intervals[c.left_var] = updated;
+                },
+                false -> {
+                }
+            };
+            apply_literal_constraints(i + 1u64, cons_count, var_count, constraints, intervals)
+        }
+    }
+}
+
+machine is_literal_excluded(
+    i: u64,
+    cons_count: u64,
+    var_slot: u64,
+    candidate: u64,
+    constraints: @[RangeConstraint]
+) -> bool
+    requires i <= cons_count
+    requires cons_count <= constraints.length
+    terminates by cons_count - i
+{
+    match i >= cons_count {
+        true -> false,
+        false -> {
+            let c: RangeConstraint = constraints[i];
+            match c.kind == CONS_NE_LIT && c.left_var == var_slot && c.literal == candidate {
+                true -> true,
+                false -> is_literal_excluded(i + 1u64, cons_count, var_slot, candidate, constraints)
+            }
+        }
+    }
+}
+
+machine step_up_excluded(
+    val: u64,
+    limit_hi: u64,
+    steps_left: u64,
+    var_slot: u64,
+    cons_count: u64,
+    constraints: @[RangeConstraint]
+) -> OptionalU64
+    requires cons_count <= constraints.length
+    terminates by steps_left
+{
+    match !is_literal_excluded(0u64, cons_count, var_slot, val, constraints) {
+        true ->
+            match val <= limit_hi {
+                true -> OptionalU64 { valid: true, value: val },
+                false -> OptionalU64 { valid: false, value: 0u64 }
+            },
+        false ->
+            match steps_left == 0u64 || val >= limit_hi || val == RANGE_MAX_U64 {
+                true -> OptionalU64 { valid: false, value: 0u64 },
+                false -> step_up_excluded(val + 1u64, limit_hi, steps_left - 1u64, var_slot, cons_count, constraints)
+            }
+    }
+}
+
+machine step_down_excluded(
+    val: u64,
+    limit_lo: u64,
+    steps_left: u64,
+    var_slot: u64,
+    cons_count: u64,
+    constraints: @[RangeConstraint]
+) -> OptionalU64
+    requires cons_count <= constraints.length
+    terminates by steps_left
+{
+    match !is_literal_excluded(0u64, cons_count, var_slot, val, constraints) {
+        true ->
+            match val >= limit_lo {
+                true -> OptionalU64 { valid: true, value: val },
+                false -> OptionalU64 { valid: false, value: 0u64 }
+            },
+        false ->
+            match steps_left == 0u64 || val <= limit_lo || val == 0u64 {
+                true -> OptionalU64 { valid: false, value: 0u64 },
+                false -> step_down_excluded(val - 1u64, limit_lo, steps_left - 1u64, var_slot, cons_count, constraints)
+            }
+    }
+}
+
+// Step interval endpoints past excluded literals before relaxing variable orders.
+machine tighten_exclusions_loop(
+    v: u64,
+    var_count: u64,
+    cons_count: u64,
+    constraints: @[RangeConstraint],
+    intervals: @mutable [UnsignedInterval]
+)
+    requires v <= var_count
+    requires var_count <= intervals.length
+    requires cons_count <= constraints.length
+    terminates by var_count - v
+{
+    match v >= var_count {
+        true -> {
+        },
+        false -> {
+            let iv: UnsignedInterval = intervals[v];
+            match iv.nonempty {
+                true -> {
+                    let lo_r: OptionalU64 = step_up_excluded(iv.lo, iv.hi, cons_count, v, cons_count, constraints);
+                    let hi_r: OptionalU64 = step_down_excluded(iv.hi, iv.lo, cons_count, v, cons_count, constraints);
+                    match lo_r.valid && hi_r.valid && lo_r.value <= hi_r.value {
+                        true -> {
+                            intervals[v] = UnsignedInterval { lo: lo_r.value, hi: hi_r.value, nonempty: true };
+                        },
+                        false -> {
+                            intervals[v] = UnsignedInterval { lo: 1u64, hi: 0u64, nonempty: false };
+                        }
+                    };
+                },
+                false -> {
+                }
+            };
+            tighten_exclusions_loop(v + 1u64, var_count, cons_count, constraints, intervals)
+        }
+    }
+}
+
+machine relax_var_orders_pass(
+    i: u64,
+    cons_count: u64,
+    var_count: u64,
+    changed: bool,
+    constraints: @[RangeConstraint],
+    intervals: @mutable [UnsignedInterval]
+) -> bool
+    requires i <= cons_count
+    requires cons_count <= constraints.length
+    requires var_count <= intervals.length
+    terminates by cons_count - i
+{
+    match i >= cons_count {
+        true -> changed,
+        false -> {
+            let c: RangeConstraint = constraints[i];
+            let is_order: bool = c.kind == CONS_VAR_LE || c.kind == CONS_VAR_LT;
+            let strict: bool = c.kind == CONS_VAR_LT;
+            match is_order && c.left_var < var_count && c.right_var < var_count && c.left_var != c.right_var {
+                false -> relax_var_orders_pass(i + 1u64, cons_count, var_count, changed, constraints, intervals),
+                true -> {
+                    let lr: UnsignedInterval = intervals[c.left_var];
+                    let rr: UnsignedInterval = intervals[c.right_var];
+                    match !lr.nonempty || !rr.nonempty {
+                        true -> relax_var_orders_pass(i + 1u64, cons_count, var_count, changed, constraints, intervals),
+                        false -> {
+                            let req_r_lo: OptionalU64 = match strict {
+                                true ->
+                                    match lr.lo < RANGE_MAX_U64 {
+                                        true -> OptionalU64 { valid: true, value: lr.lo + 1u64 },
+                                        false -> OptionalU64 { valid: false, value: 0u64 }
+                                    },
+                                false -> OptionalU64 { valid: true, value: lr.lo }
+                            };
+                            let c1: bool = match req_r_lo.valid && req_r_lo.value > rr.lo {
+                                true -> {
+                                    intervals[c.right_var] = UnsignedInterval {
+                                        lo: req_r_lo.value,
+                                        hi: rr.hi,
+                                        nonempty: req_r_lo.value <= rr.hi
+                                    };
+                                    true
+                                },
+                                false -> false
+                            };
+                            let req_l_hi: OptionalU64 = match strict {
+                                true ->
+                                    match rr.hi > 0u64 {
+                                        true -> OptionalU64 { valid: true, value: rr.hi - 1u64 },
+                                        false -> OptionalU64 { valid: false, value: 0u64 }
+                                    },
+                                false -> OptionalU64 { valid: true, value: rr.hi }
+                            };
+                            let c2: bool = match req_l_hi.valid && req_l_hi.value < lr.hi {
+                                true -> {
+                                    intervals[c.left_var] = UnsignedInterval {
+                                        lo: lr.lo,
+                                        hi: req_l_hi.value,
+                                        nonempty: lr.lo <= req_l_hi.value
+                                    };
+                                    true
+                                },
+                                false -> false
+                            };
+                            relax_var_orders_pass(i + 1u64, cons_count, var_count, changed || c1 || c2, constraints, intervals)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine relax_var_orders_rounds(
+    rounds_left: u64,
+    cons_count: u64,
+    var_count: u64,
+    constraints: @[RangeConstraint],
+    intervals: @mutable [UnsignedInterval]
+)
+    requires cons_count <= constraints.length
+    requires var_count <= intervals.length
+    terminates by rounds_left
+{
+    match rounds_left == 0u64 {
+        true -> {
+        },
+        false -> {
+            let changed: bool = relax_var_orders_pass(0u64, cons_count, var_count, false, constraints, intervals);
+            match !changed {
+                true -> {
+                },
+                false -> relax_var_orders_rounds(rounds_left - 1u64, cons_count, var_count, constraints, intervals)
+            }
+        }
+    }
+}
+
+machine emit_seeds_loop(
+    v: u64,
+    var_count: u64,
+    out_cursor: u64,
+    cons_count: u64,
+    is_defined: @[bool],
+    constraints: @[RangeConstraint],
+    intervals: @[UnsignedInterval],
+    out_seeds: @mutable [IntegerSeed]
+) -> u64
+    requires v <= var_count
+    requires var_count <= is_defined.length
+    requires var_count <= intervals.length
+    requires cons_count <= constraints.length
+    requires out_cursor <= out_seeds.length
+    terminates by var_count - v
+{
+    match v >= var_count {
+        true -> out_cursor,
+        false -> {
+            let iv: UnsignedInterval = intervals[v];
+            let skip: bool = is_defined[v] || !iv.nonempty || iv.lo > iv.hi || out_cursor >= out_seeds.length;
+            match skip {
+                true -> emit_seeds_loop(v + 1u64, var_count, out_cursor, cons_count, is_defined, constraints, intervals, out_seeds),
+                false -> {
+                    let lo_seed: OptionalU64 = step_up_excluded(iv.lo, iv.hi, cons_count, v, cons_count, constraints);
+                    let hi_seed: OptionalU64 = step_down_excluded(iv.hi, iv.lo, cons_count, v, cons_count, constraints);
+                    let mid_raw: OptionalU64 = interior_point_u64(iv);
+                    let mid_seed: OptionalU64 = match mid_raw.valid {
+                        true -> step_up_excluded(mid_raw.value, iv.hi, cons_count, v, cons_count, constraints),
+                        false -> OptionalU64 { valid: false, value: 0u64 }
+                    };
+                    out_seeds[out_cursor] = IntegerSeed {
+                        var_slot: v,
+                        has_lower: lo_seed.valid,
+                        lower: lo_seed.value,
+                        has_upper: hi_seed.valid,
+                        upper: hi_seed.value,
+                        has_interior: mid_seed.valid,
+                        interior: mid_seed.value
+                    };
+                    emit_seeds_loop(v + 1u64, var_count, out_cursor + 1u64, cons_count, is_defined, constraints, intervals, out_seeds)
+                }
+            }
+        }
+    }
+}
+
+// Compute concrete `[lower, upper, interior]` counterexample seeds for unsigned integer variables.
+public machine compute_integer_seeds(
+    var_count: u64,
+    cons_count: u64,
+    var_bits: @[u32],
+    is_defined: @[bool],
+    constraints: @[RangeConstraint],
+    intervals: @mutable [UnsignedInterval],
+    out_seeds: @mutable [IntegerSeed]
+) -> u64
+    requires var_count <= var_bits.length
+    requires var_count <= is_defined.length
+    requires var_count <= intervals.length
+    requires cons_count <= constraints.length
+{
+    init_intervals(0u64, var_count, var_bits, intervals);
+    apply_literal_constraints(0u64, cons_count, var_count, constraints, intervals);
+    tighten_exclusions_loop(0u64, var_count, cons_count, constraints, intervals);
+    relax_var_orders_rounds(4u64, cons_count, var_count, constraints, intervals);
+    emit_seeds_loop(0u64, var_count, 0u64, cons_count, is_defined, constraints, intervals, out_seeds)
+}

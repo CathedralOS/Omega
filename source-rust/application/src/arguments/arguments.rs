@@ -62,6 +62,14 @@ use std::ffi::OsString;
 
 pub(crate) const USAGE_ERROR_EXIT: u8 = 64;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RewriteSourceArguments {
+    pub rules: Vec<omega_source::RewriteRule>,
+    pub root_path: std::path::PathBuf,
+    pub target_name: Option<String>,
+    pub check: bool,
+}
+
 pub(crate) enum Invocation {
     Compile(CompileArguments),
     Run(RunArguments),
@@ -70,6 +78,7 @@ pub(crate) enum Invocation {
         paths: Vec<std::path::PathBuf>,
         check: bool,
     },
+    RewriteSource(RewriteSourceArguments),
     InspectTerminal(InspectTerminalArguments),
     Package {
         command: PackageCommand,
@@ -774,12 +783,53 @@ mod tests {
     }
 
     #[test]
-    fn source_rewrite_is_recognized_and_not_implemented() {
-        let error = parse_slice(&["source", "rewrite", "redundant-call-markers", "main.omg"])
+    fn source_rewrite_accepts_exact_rules_check_and_target_and_rejects_unknown_rules() {
+        match parse_slice(&["source", "rewrite", "redundant-call-markers", "main.omg"]).unwrap() {
+            Invocation::RewriteSource(args) => {
+                assert_eq!(
+                    args.rules,
+                    vec![omega_source::RewriteRule::RedundantCallMarkers]
+                );
+                assert_eq!(args.root_path, std::path::PathBuf::from("main.omg"));
+                assert_eq!(args.target_name, None);
+                assert!(!args.check);
+            }
+            _ => panic!("expected RewriteSource"),
+        }
+        match parse_slice(&[
+            "source",
+            "rewrite",
+            "redundant-terminates",
+            "redundant-effect-clauses",
+            "--target",
+            "linux_x86_64",
+            "--check",
+            "build.omg",
+        ])
+        .unwrap()
+        {
+            Invocation::RewriteSource(args) => {
+                assert_eq!(
+                    args.rules,
+                    vec![
+                        omega_source::RewriteRule::RedundantTerminates,
+                        omega_source::RewriteRule::RedundantEffectClauses,
+                    ]
+                );
+                assert_eq!(args.root_path, std::path::PathBuf::from("build.omg"));
+                assert_eq!(args.target_name.as_deref(), Some("linux_x86_64"));
+                assert!(args.check);
+            }
+            _ => panic!("expected RewriteSource with multiple rules"),
+        }
+        let error = parse_slice(&["source", "rewrite", "unknown-rule", "main.omg"])
             .err()
             .unwrap();
-        assert!(error.contains("not implemented"), "{error}");
-        assert!(error.contains("omega source rewrite"), "{error}");
+        assert!(error.contains("unknown rewrite rule"), "{error}");
+        let error = parse_slice(&["source", "rewrite", "redundant-terminates"])
+            .err()
+            .unwrap();
+        assert!(error.contains("usage: omega source rewrite"), "{error}");
         let error = parse_slice(&["source", "unknown", "main.omg"])
             .err()
             .unwrap();

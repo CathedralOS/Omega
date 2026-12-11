@@ -1,0 +1,469 @@
+// Tests for Stage 06 nominal call correspondence, generic symbolic storage, and machine input association.
+
+use nominal_calls.omg as nc;
+use generic_storage.omg as gs;
+use machine_inputs.omg as mi;
+
+public trait Stage06CallsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine expect(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_nominal_calls_positive_and_refusals()
+    satisfies Stage06CallsTests::run
+    crashes? Trap
+{
+    // Machine 1 (caller, has RecordIndexCompatibility) calls Machine 2 (callee with 2 total params, 1 value param, 1 structural param type 10, structural result type 20)
+    // via normal operation site 100 and tail-call edge site 200.
+    let machines: [|nc|::MachineRosterRow; 2] = [
+        |nc|::MachineRosterRow {
+            machine_id: 1u32,
+            total_parameter_count: 0u32,
+            value_parameter_count: 0u32,
+            structural_params_start: 0u64,
+            structural_params_count: 0u64,
+            has_structural_result: true,
+            result_structural_type: 21u32,
+            result_presentation_hash: 777u64,
+            has_record_index_compat_obligation: true,
+            call_sites_start: 0u64,
+            call_sites_count: 2u64
+        },
+        |nc|::MachineRosterRow {
+            machine_id: 2u32,
+            total_parameter_count: 2u32,
+            value_parameter_count: 1u32,
+            structural_params_start: 0u64,
+            structural_params_count: 1u64,
+            has_structural_result: true,
+            result_structural_type: 20u32,
+            result_presentation_hash: 777u64,
+            has_record_index_compat_obligation: false,
+            call_sites_start: 2u64,
+            call_sites_count: 0u64
+        }
+    ];
+    let formals: [|nc|::StructuralFormalRow; 1] = [|nc|::StructuralFormalRow { structural_type: 10u32, access_kind: 1u8 }];
+    let sites: [|nc|::EmittedCallSiteRow; 2] = [
+        |nc|::EmittedCallSiteRow {
+            site_kind: |nc|::SITE_OPERATION,
+            site_id: 100u32,
+            callee_machine: 2u32,
+            actual_args_start: 0u64,
+            actual_args_count: 1u64,
+            has_actual_result: true,
+            actual_result_type: 21u32,
+            actual_result_presentation_hash: 777u64
+        },
+        |nc|::EmittedCallSiteRow {
+            site_kind: |nc|::SITE_EDGE,
+            site_id: 200u32,
+            callee_machine: 2u32,
+            actual_args_start: 1u64,
+            actual_args_count: 1u64,
+            has_actual_result: true,
+            actual_result_type: 21u32,
+            actual_result_presentation_hash: 777u64
+        }
+    ];
+    let actual_args: [|nc|::ActualStructuralArgRow; 2] = [
+        |nc|::ActualStructuralArgRow { actual_tip_type: 11u32, access_kind: 1u8 },
+        |nc|::ActualStructuralArgRow { actual_tip_type: 12u32, access_kind: 1u8 }
+    ];
+    let nominal_types: [|nc|::NominalTypePair; 2] = [
+        |nc|::NominalTypePair { owner_machine: 2u32, structural_type: 10u32 },
+        |nc|::NominalTypePair { owner_machine: 2u32, structural_type: 20u32 }
+    ];
+    let nominal_calls: [|nc|::NominalCallRow; 4] = [
+        |nc|::NominalCallRow {
+            caller: 1u32,
+            site_kind: |nc|::SITE_OPERATION,
+            site_id: 100u32,
+            pos_kind: |nc|::POS_PARAMETER,
+            pos_ordinal: 0u32,
+            callee: 2u32,
+            expected_type: 10u32,
+            actual_type: 11u32,
+            const_args_start: 0u64,
+            const_args_count: 1u64,
+            actual_app_valid: true,
+            expected_app_valid: true,
+            nominal_type_matches: true,
+            same_family_transport: true
+        },
+        |nc|::NominalCallRow {
+            caller: 1u32,
+            site_kind: |nc|::SITE_OPERATION,
+            site_id: 100u32,
+            pos_kind: |nc|::POS_RESULT,
+            pos_ordinal: 0u32,
+            callee: 2u32,
+            expected_type: 20u32,
+            actual_type: 21u32,
+            const_args_start: 0u64,
+            const_args_count: 1u64,
+            actual_app_valid: true,
+            expected_app_valid: true,
+            nominal_type_matches: true,
+            same_family_transport: false
+        },
+        |nc|::NominalCallRow {
+            caller: 1u32,
+            site_kind: |nc|::SITE_EDGE,
+            site_id: 200u32,
+            pos_kind: |nc|::POS_PARAMETER,
+            pos_ordinal: 0u32,
+            callee: 2u32,
+            expected_type: 10u32,
+            actual_type: 12u32,
+            const_args_start: 0u64,
+            const_args_count: 1u64,
+            actual_app_valid: true,
+            expected_app_valid: true,
+            nominal_type_matches: true,
+            same_family_transport: false
+        },
+        |nc|::NominalCallRow {
+            caller: 1u32,
+            site_kind: |nc|::SITE_EDGE,
+            site_id: 200u32,
+            pos_kind: |nc|::POS_RESULT,
+            pos_ordinal: 0u32,
+            callee: 2u32,
+            expected_type: 20u32,
+            actual_type: 21u32,
+            const_args_start: 0u64,
+            const_args_count: 1u64,
+            actual_app_valid: true,
+            expected_app_valid: true,
+            nominal_type_matches: true,
+            same_family_transport: false
+        }
+    ];
+    let const_args: [|nc|::ConstArgBindingRow; 1] = [|nc|::ConstArgBindingRow { parameter_ordinal: 1u32 }];
+
+    let ok_res: |nc|::NominalValidationResult = |nc|::validate_nominal_calls(
+        2u64,
+        2u64,
+        4u64,
+        @machines[..],
+        @formals[..],
+        @sites[..],
+        @actual_args[..],
+        @nominal_types[..],
+        @nominal_calls[..],
+        @const_args[..]
+    );
+    expect(ok_res.status == |nc|::NOMINAL_OK);
+    expect(ok_res.observed_count == 4u64);
+
+    // Refusal 1: const argument binding ordinal 0 < start (2 - 1 = 1) must fail.
+    let bad_const: [|nc|::ConstArgBindingRow; 1] = [|nc|::ConstArgBindingRow { parameter_ordinal: 0u32 }];
+    let r_const: |nc|::NominalValidationResult = |nc|::validate_nominal_calls(
+        2u64,
+        2u64,
+        4u64,
+        @machines[..],
+        @formals[..],
+        @sites[..],
+        @actual_args[..],
+        @nominal_types[..],
+        @nominal_calls[..],
+        @bad_const[..]
+    );
+    expect(r_const.status == |nc|::NOMINAL_ERR_CHANGED_TYPE_OR_ACTUALS);
+
+    // Refusal 2: missing correspondence row (pass only 3 of 4).
+    let r_miss: |nc|::NominalValidationResult = |nc|::validate_nominal_calls(
+        2u64,
+        2u64,
+        3u64,
+        @machines[..],
+        @formals[..],
+        @sites[..],
+        @actual_args[..],
+        @nominal_types[..],
+        @nominal_calls[..],
+        @const_args[..]
+    );
+    expect(r_miss.status == |nc|::NOMINAL_ERR_MISSING_CORRESPONDENCE);
+
+    // Refusal 3: same_family_transport without RecordIndexCompatibility on caller.
+    let machines_no_compat: [|nc|::MachineRosterRow; 2] = [
+        |nc|::MachineRosterRow {
+            machine_id: 1u32,
+            total_parameter_count: 0u32,
+            value_parameter_count: 0u32,
+            structural_params_start: 0u64,
+            structural_params_count: 0u64,
+            has_structural_result: true,
+            result_structural_type: 21u32,
+            result_presentation_hash: 777u64,
+            has_record_index_compat_obligation: false,
+            call_sites_start: 0u64,
+            call_sites_count: 2u64
+        },
+        machines[1u64]
+    ];
+    let r_compat: |nc|::NominalValidationResult = |nc|::validate_nominal_calls(
+        2u64,
+        2u64,
+        4u64,
+        @machines_no_compat[..],
+        @formals[..],
+        @sites[..],
+        @actual_args[..],
+        @nominal_types[..],
+        @nominal_calls[..],
+        @const_args[..]
+    );
+    expect(r_compat.status == |nc|::NOMINAL_ERR_CHANGED_TYPE_OR_ACTUALS);
+}
+
+public machine test_generic_storage_binder_and_permission_checks()
+    satisfies Stage06CallsTests::run
+    crashes? Trap
+{
+    let types: [|gs|::StructuralTypeRow; 3] = [
+        |gs|::StructuralTypeRow {
+            type_id: 1u32,
+            shape: |gs|::SHAPE_CONCRETE,
+            identity_hash: 11u64,
+            declaration_identity_hash: 11u64,
+            multiplicity: 1u8,
+            owns_linear_claim: true,
+            no_code_affine_cleanup: false,
+            descriptor_cleanup: false,
+            has_nominal_cleanup: false,
+            has_quotient_carrier: false,
+            has_scalar_restriction: false,
+            requires_count: 0u32
+        },
+        |gs|::StructuralTypeRow {
+            type_id: 5u32,
+            shape: |gs|::SHAPE_TYPE_PARAMETER,
+            identity_hash: 500u64,
+            declaration_identity_hash: 500u64,
+            multiplicity: 1u8,
+            owns_linear_claim: false,
+            no_code_affine_cleanup: false,
+            descriptor_cleanup: false,
+            has_nominal_cleanup: false,
+            has_quotient_carrier: false,
+            has_scalar_restriction: false,
+            requires_count: 0u32
+        },
+        |gs|::StructuralTypeRow {
+            type_id: 9u32,
+            shape: |gs|::SHAPE_TYPE_PARAMETER,
+            identity_hash: 900u64,
+            declaration_identity_hash: 900u64,
+            multiplicity: 2u8,
+            owns_linear_claim: false,
+            no_code_affine_cleanup: false,
+            descriptor_cleanup: false,
+            has_nominal_cleanup: false,
+            has_quotient_carrier: false,
+            has_scalar_restriction: false,
+            requires_count: 0u32
+        }
+    ];
+    let binders: [u32; 2] = [42u32, 43u32];
+    let sources: [|gs|::GenericStorageSource; 2] = [
+        |gs|::GenericStorageSource {
+            storage_type_id: 5u32,
+            parameter_id: 42u32,
+            parameter_valid: true,
+            ordinal: 0u32,
+            identity_non_empty: true,
+            identity_hash: 500u64,
+            multiplicity: 1u8
+        },
+        |gs|::GenericStorageSource {
+            storage_type_id: 9u32,
+            parameter_id: 43u32,
+            parameter_valid: true,
+            ordinal: 1u32,
+            identity_non_empty: true,
+            identity_hash: 900u64,
+            multiplicity: 2u8
+        }
+    ];
+    expect(|gs|::validate_generic_storage(3u64, 2u64, 2u64, @types[..], @sources[..], @binders[..]) == |gs|::GENERIC_OK);
+
+    // Refusal 1: forged cleanup permission on generic type parameter.
+    let bad_perm_types: [|gs|::StructuralTypeRow; 3] = [
+        types[0u64],
+        |gs|::StructuralTypeRow {
+            type_id: 5u32,
+            shape: |gs|::SHAPE_TYPE_PARAMETER,
+            identity_hash: 500u64,
+            declaration_identity_hash: 500u64,
+            multiplicity: 1u8,
+            owns_linear_claim: false,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            has_nominal_cleanup: false,
+            has_quotient_carrier: false,
+            has_scalar_restriction: false,
+            requires_count: 0u32
+        },
+        types[2u64]
+    ];
+    expect(|gs|::validate_generic_storage(3u64, 2u64, 2u64, @bad_perm_types[..], @sources[..], @binders[..]) == |gs|::GENERIC_ERR_CHANGED_BOUND_OR_CONTENTS);
+
+    // Refusal 2: unbacked TypeParameter row (only 1 of 2 sources provided).
+    expect(|gs|::validate_generic_storage(3u64, 1u64, 2u64, @types[..], @sources[..], @binders[..]) == |gs|::GENERIC_ERR_UNBACKED_TYPE_PARAM);
+
+    // Refusal 3: duplicate carrier.
+    let dup_sources: [|gs|::GenericStorageSource; 2] = [sources[0u64], sources[0u64]];
+    expect(|gs|::validate_generic_storage(3u64, 2u64, 2u64, @types[..], @dup_sources[..], @binders[..]) == |gs|::GENERIC_ERR_DUPLICATE_CARRIER);
+}
+
+public machine test_machine_inputs_linear_association()
+    satisfies Stage06CallsTests::run
+    crashes? Trap
+{
+    let sources: [|mi|::SourceBranchRange; 3] = [
+        |mi|::SourceBranchRange { branches_start: 0u64, branches_count: 2u64 },
+        |mi|::SourceBranchRange { branches_start: 2u64, branches_count: 0u64 },
+        |mi|::SourceBranchRange { branches_start: 2u64, branches_count: 1u64 }
+    ];
+    let reqs: [u32; 2] = [2u32, 99u32];
+    // Carried offers: [3, 99, 1, 3] -> machine 1 gets offer 2, machine 2 gets none, machine 3 keeps FIRST offer 0.
+    let carried: [u32; 4] = [3u32, 99u32, 1u32, 3u32];
+    let z: |mi|::MachineInputRow = |mi|::MachineInputRow {
+        branches_start: 0u64,
+        branches_count: 0u64,
+        has_carried: false,
+        carried_index: 0u64,
+        is_requirement: false
+    };
+    mutable out_inputs: [|mi|::MachineInputRow; 3] = [z, z, z];
+
+    let visits: u64 = |mi|::prepare_machine_inputs(3u64, 3u64, 2u64, 4u64, @sources[..], @reqs[..], @carried[..], @mutable out_inputs[..]);
+    expect(visits == 12u64);
+
+    let m1: |mi|::MachineInputLookup = |mi|::lookup_machine_input(1u32, 3u64, @out_inputs[..]);
+    let m2: |mi|::MachineInputLookup = |mi|::lookup_machine_input(2u32, 3u64, @out_inputs[..]);
+    let m3: |mi|::MachineInputLookup = |mi|::lookup_machine_input(3u32, 3u64, @out_inputs[..]);
+    let m99: |mi|::MachineInputLookup = |mi|::lookup_machine_input(99u32, 3u64, @out_inputs[..]);
+
+    expect(m1.status == |mi|::INPUTS_OK && m1.row.branches_count == 2u64 && m1.row.has_carried && m1.row.carried_index == 2u64 && !m1.row.is_requirement);
+    expect(m2.status == |mi|::INPUTS_OK && m2.row.branches_count == 0u64 && !m2.row.has_carried && m2.row.is_requirement);
+    expect(m3.status == |mi|::INPUTS_OK && m3.row.branches_count == 1u64 && m3.row.has_carried && m3.row.carried_index == 0u64 && !m3.row.is_requirement);
+    expect(m99.status == |mi|::INPUTS_ERR_PAST_END);
+}
+
+public machine test_stage06_calls_and_storage_orphaned_and_unordered_refusals()
+    satisfies Stage06CallsTests::run
+    crashes? Trap
+{
+    // Unordered machines must fail fast.
+    let bad_machines: [|nc|::MachineRosterRow; 2] = [
+        |nc|::MachineRosterRow {
+            machine_id: 2u32,
+            total_parameter_count: 1u32,
+            value_parameter_count: 1u32,
+            structural_params_start: 0u64,
+            structural_params_count: 0u64,
+            has_structural_result: false,
+            result_structural_type: 0u32,
+            result_presentation_hash: 0u64,
+            has_record_index_compat_obligation: false,
+            call_sites_start: 0u64,
+            call_sites_count: 0u64
+        },
+        |nc|::MachineRosterRow {
+            machine_id: 1u32,
+            total_parameter_count: 1u32,
+            value_parameter_count: 1u32,
+            structural_params_start: 0u64,
+            structural_params_count: 0u64,
+            has_structural_result: false,
+            result_structural_type: 0u32,
+            result_presentation_hash: 0u64,
+            has_record_index_compat_obligation: false,
+            call_sites_start: 0u64,
+            call_sites_count: 0u64
+        }
+    ];
+    let formals: [|nc|::StructuralFormalRow; 1] = [|nc|::StructuralFormalRow { structural_type: 1u32, access_kind: 0u8 }];
+    let sites: [|nc|::EmittedCallSiteRow; 1] = [|nc|::EmittedCallSiteRow { site_kind: |nc|::SITE_OPERATION, site_id: 1u32, callee_machine: 2u32, actual_args_start: 0u64, actual_args_count: 0u64, has_actual_result: false, actual_result_type: 0u32, actual_result_presentation_hash: 0u64 }];
+    let actual_args: [|nc|::ActualStructuralArgRow; 1] = [|nc|::ActualStructuralArgRow { actual_tip_type: 1u32, access_kind: 0u8 }];
+    let nominal_types: [|nc|::NominalTypePair; 1] = [|nc|::NominalTypePair { owner_machine: 2u32, structural_type: 1u32 }];
+    let nominal_calls: [|nc|::NominalCallRow; 1] = [|nc|::NominalCallRow { caller: 1u32, site_kind: |nc|::SITE_OPERATION, site_id: 99u32, pos_kind: |nc|::POS_PARAMETER, pos_ordinal: 0u32, callee: 2u32, expected_type: 1u32, actual_type: 1u32, const_args_start: 0u64, const_args_count: 0u64, actual_app_valid: true, expected_app_valid: true, nominal_type_matches: true, same_family_transport: false }];
+    let const_args: [|nc|::ConstArgBindingRow; 1] = [|nc|::ConstArgBindingRow { parameter_ordinal: 0u32 }];
+
+    let r_unord: |nc|::NominalValidationResult = |nc|::validate_nominal_calls(
+        2u64,
+        1u64,
+        1u64,
+        @bad_machines[..],
+        @formals[..],
+        @sites[..],
+        @actual_args[..],
+        @nominal_types[..],
+        @nominal_calls[..],
+        @const_args[..]
+    );
+    expect(r_unord.status == |nc|::NOMINAL_ERR_UNORDERED_MACHINES);
+
+    // Ordered machines with 0 call sites but 1 orphaned nominal_calls entry -> ORPHANED_CORRESPONDENCE.
+    let ok_machines: [|nc|::MachineRosterRow; 2] = [
+        |nc|::MachineRosterRow {
+            machine_id: 1u32,
+            total_parameter_count: 0u32,
+            value_parameter_count: 0u32,
+            structural_params_start: 0u64,
+            structural_params_count: 0u64,
+            has_structural_result: false,
+            result_structural_type: 0u32,
+            result_presentation_hash: 0u64,
+            has_record_index_compat_obligation: false,
+            call_sites_start: 0u64,
+            call_sites_count: 0u64
+        },
+        |nc|::MachineRosterRow {
+            machine_id: 2u32,
+            total_parameter_count: 1u32,
+            value_parameter_count: 1u32,
+            structural_params_start: 0u64,
+            structural_params_count: 1u64,
+            has_structural_result: false,
+            result_structural_type: 0u32,
+            result_presentation_hash: 0u64,
+            has_record_index_compat_obligation: false,
+            call_sites_start: 0u64,
+            call_sites_count: 0u64
+        }
+    ];
+    let r_orph: |nc|::NominalValidationResult = |nc|::validate_nominal_calls(
+        2u64,
+        1u64,
+        1u64,
+        @ok_machines[..],
+        @formals[..],
+        @sites[..],
+        @actual_args[..],
+        @nominal_types[..],
+        @nominal_calls[..],
+        @const_args[..]
+    );
+    expect(r_orph.status == |nc|::NOMINAL_ERR_ORPHANED_CORRESPONDENCE);
+}

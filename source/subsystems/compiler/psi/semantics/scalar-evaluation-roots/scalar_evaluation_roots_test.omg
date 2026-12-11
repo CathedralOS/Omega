@@ -1,0 +1,145 @@
+use scalar_evaluation_roots.omg as ser;
+
+public trait ScalarEvaluationRootsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_fixed_point_closure_and_sorting()
+    satisfies ScalarEvaluationRootsTests::run
+    crashes? Trap
+    terminates?
+{
+    // App 0: LayoutObservation(type 0) -> type 0 reaches type 1 -> array extent app 1
+    // App 1: Evaluate(boundary 20 -> machine 2) -> machine 2 reads app 2
+    // App 2: Evaluate(machine 1) -> dep app 3
+    // App 3: Evaluate(machine 0)
+    let decls: [|ser|::ScalarAppDecl; 4] = [
+        |ser|::ScalarAppDecl { kind: |ser|::APP_LAYOUT_OBSERVATION, target: 0u64 },
+        |ser|::ScalarAppDecl { kind: |ser|::APP_EVALUATE_BOUNDARY, target: 20u64 },
+        |ser|::ScalarAppDecl { kind: |ser|::APP_EVALUATE_MACHINE, target: 1u64 },
+        |ser|::ScalarAppDecl { kind: |ser|::APP_EVALUATE_MACHINE, target: 0u64 }
+    ];
+    let module_apps: [u64; 1] = [0u64];
+    let deps: [|ser|::AppDependency; 1] = [|ser|::AppDependency { from_app: 2u64, dep_app: 3u64 }];
+    let bindings: [|ser|::BoundaryBinding; 2] = [
+        |ser|::BoundaryBinding { boundary_id: 10u64, machine_idx: 3u64 },
+        |ser|::BoundaryBinding { boundary_id: 20u64, machine_idx: 2u64 }
+    ];
+    let root_machines: [u64; 1] = [0u64];
+    let machine_types: [|ser|::MachineTypeUse; 1] = [|ser|::MachineTypeUse { machine_idx: 0u64, type_idx: 0u64 }];
+    let machine_reads: [|ser|::MachineAppRead; 1] = [|ser|::MachineAppRead { machine_idx: 2u64, app_idx: 2u64 }];
+    let type_edges: [|ser|::TypeEdge; 1] = [|ser|::TypeEdge { from_type: 0u64, to_type: 1u64 }];
+    let extents: [|ser|::TypeArrayExtentApp; 1] = [|ser|::TypeArrayExtentApp { type_idx: 1u64, app_idx: 1u64 }];
+
+    mutable visited_m: [bool; 4] = [false, false, false, false];
+    mutable visited_t: [bool; 4] = [false, false, false, false];
+    mutable type_wl: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable discovered: [bool; 4] = [false, false, false, false];
+    mutable pending: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable current: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable callables: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable evaluated: [|ser|::EvalEntry; 4] = [
+        |ser|::EvalEntry { is_boundary: false, id: 0u64 },
+        |ser|::EvalEntry { is_boundary: false, id: 0u64 },
+        |ser|::EvalEntry { is_boundary: false, id: 0u64 },
+        |ser|::EvalEntry { is_boundary: false, id: 0u64 }
+    ];
+
+    let res: |ser|::ClosureResult = |ser|::collect_scalar_evaluation_roots(
+        @decls[..],
+        @module_apps[..],
+        @deps[..],
+        @bindings[..],
+        false,
+        @root_machines[..],
+        @machine_types[..],
+        @machine_reads[..],
+        @type_edges[..],
+        @extents[..],
+        @mutable visited_m[..],
+        @mutable visited_t[..],
+        @mutable type_wl[..],
+        @mutable discovered[..],
+        @mutable pending[..],
+        @mutable current[..],
+        @mutable callables[..],
+        @mutable evaluated[..]
+    );
+    // Without invocation conditions, proof_walks_run == 0; evaluated sorted: Machine(0), Machine(1), Boundary(20).
+    assert_true(res.status == |ser|::ERR_OK && res.evaluated_count == 3u64 && res.proof_walks_run == 0u64);
+    assert_true(!evaluated[0u64].is_boundary && evaluated[0u64].id == 0u64);
+    assert_true(!evaluated[1u64].is_boundary && evaluated[1u64].id == 1u64);
+    assert_true(evaluated[2u64].is_boundary && evaluated[2u64].id == 20u64);
+}
+
+public machine test_unretained_app_and_lazy_proof_walk()
+    satisfies ScalarEvaluationRootsTests::run
+    crashes? Trap
+    terminates?
+{
+    let decls: [|ser|::ScalarAppDecl; 2] = [
+        |ser|::ScalarAppDecl { kind: |ser|::APP_EVALUATE_MACHINE, target: 1u64 },
+        |ser|::ScalarAppDecl { kind: |ser|::APP_MISSING, target: 0u64 }
+    ];
+    let module_apps: [u64; 1] = [1u64];
+    let deps: [|ser|::AppDependency; 1] = [|ser|::AppDependency { from_app: 9u64, dep_app: 9u64 }];
+    let bindings: [|ser|::BoundaryBinding; 1] = [|ser|::BoundaryBinding { boundary_id: 5u64, machine_idx: 0u64 }];
+    let roots: [u64; 1] = [0u64];
+    let machine_types: [|ser|::MachineTypeUse; 1] = [|ser|::MachineTypeUse { machine_idx: 9u64, type_idx: 0u64 }];
+    let machine_reads: [|ser|::MachineAppRead; 1] = [|ser|::MachineAppRead { machine_idx: 9u64, app_idx: 0u64 }];
+    let type_edges: [|ser|::TypeEdge; 1] = [|ser|::TypeEdge { from_type: 9u64, to_type: 9u64 }];
+    let extents: [|ser|::TypeArrayExtentApp; 1] = [|ser|::TypeArrayExtentApp { type_idx: 9u64, app_idx: 0u64 }];
+
+    mutable visited_m: [bool; 2] = [false, false];
+    mutable visited_t: [bool; 2] = [false, false];
+    mutable type_wl: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable discovered: [bool; 2] = [false, false];
+    mutable pending: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable current: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable callables: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable evaluated: [|ser|::EvalEntry; 2] = [
+        |ser|::EvalEntry { is_boundary: false, id: 0u64 },
+        |ser|::EvalEntry { is_boundary: false, id: 0u64 }
+    ];
+
+    let res: |ser|::ClosureResult = |ser|::collect_scalar_evaluation_roots(
+        @decls[..],
+        @module_apps[..],
+        @deps[..],
+        @bindings[..],
+        true,
+        @roots[..],
+        @machine_types[..],
+        @machine_reads[..],
+        @type_edges[..],
+        @extents[..],
+        @mutable visited_m[..],
+        @mutable visited_t[..],
+        @mutable type_wl[..],
+        @mutable discovered[..],
+        @mutable pending[..],
+        @mutable current[..],
+        @mutable callables[..],
+        @mutable evaluated[..]
+    );
+    assert_true(res.status == |ser|::ERR_UNRETAINED_APP && res.proof_walks_run == 1u64);
+    assert_true(|ser|::lookup_boundary_machine(@bindings[..], 5u64) == 0u64);
+    assert_true(|ser|::lookup_boundary_machine(@bindings[..], 6u64) == 18446744073709551615u64);
+}

@@ -1,0 +1,91 @@
+use boundary_telescope_layout.omg as btl;
+use boundary_abi_index.omg as bai;
+
+public trait BoundarySignaturesAndCallingTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_boundary_telescope_two_pointer_layout()
+    satisfies BoundarySignaturesAndCallingTests::run
+    crashes? Trap
+{
+    mutable direct: [|btl|::DirectCallbackSpec; 2] = [
+        |btl|::DirectCallbackSpec { name_id: 200u64, binder_id: 20u64, native_ordinal: 3u64 },
+        |btl|::DirectCallbackSpec { name_id: 100u64, binder_id: 10u64, native_ordinal: 1u64 }
+    ];
+    let runtime_names: [u64; 3] = [1u64, 2u64, 3u64];
+    mutable out_ordinals: [u64; 3] = [0u64, 0u64, 0u64];
+
+    let layout: |btl|::TelescopeLayoutResult = |btl|::plan_boundary_telescope(@mutable direct[..], 2u64, @runtime_names[..], 3u64, @mutable out_ordinals[..]);
+    require_true(layout.status == |btl|::TELESCOPE_OK);
+    require_true(layout.runtime_assigned_count == 3u64);
+    require_true(out_ordinals[0u64] == 0u64);
+    require_true(out_ordinals[1u64] == 2u64);
+    require_true(out_ordinals[2u64] == 4u64);
+
+    mutable dup_binder: [|btl|::DirectCallbackSpec; 2] = [
+        |btl|::DirectCallbackSpec { name_id: 200u64, binder_id: 10u64, native_ordinal: 0u64 },
+        |btl|::DirectCallbackSpec { name_id: 201u64, binder_id: 10u64, native_ordinal: 1u64 }
+    ];
+    let bad_binder: |btl|::TelescopeLayoutResult = |btl|::plan_boundary_telescope(
+        @mutable dup_binder[..],
+        2u64,
+        @runtime_names[..],
+        3u64,
+        @mutable out_ordinals[..]
+    );
+    require_true(bad_binder.status == |btl|::TELESCOPE_ERR_DUPLICATE_BINDER);
+
+    mutable name_clash: [|btl|::DirectCallbackSpec; 1] = [|btl|::DirectCallbackSpec { name_id: 2u64, binder_id: 10u64, native_ordinal: 0u64 }];
+    let bad_name: |btl|::TelescopeLayoutResult = |btl|::plan_boundary_telescope(
+        @mutable name_clash[..],
+        1u64,
+        @runtime_names[..],
+        3u64,
+        @mutable out_ordinals[..]
+    );
+    require_true(bad_name.status == |btl|::TELESCOPE_ERR_DUPLICATE_ORDINAL_OR_NAME);
+}
+
+public machine test_sorted_boundary_abi_index_and_governing_lookup()
+    satisfies BoundarySignaturesAndCallingTests::run
+    crashes? Trap
+{
+    mutable entries: [|bai|::BoundaryAbiEntry; 4] = [
+        |bai|::BoundaryAbiEntry { symbol: 40u64, abi_id: 400u64 },
+        |bai|::BoundaryAbiEntry { symbol: 10u64, abi_id: 100u64 },
+        |bai|::BoundaryAbiEntry { symbol: 30u64, abi_id: 300u64 },
+        |bai|::BoundaryAbiEntry { symbol: 20u64, abi_id: 200u64 }
+    ];
+    |bai|::sort_boundary_entries_loop(@mutable entries[..], 4u64, 1u64);
+
+    let hit: |bai|::BoundaryLookupResult = |bai|::lookup_boundary_abi(@entries[..], 4u64, 30u64);
+    require_true(hit.status == |bai|::BOUNDARY_FOUND && hit.abi_id == 300u64);
+
+    let miss: |bai|::BoundaryLookupResult = |bai|::lookup_boundary_abi(@entries[..], 4u64, 25u64);
+    require_true(miss.status == |bai|::BOUNDARY_MISSING);
+
+    let sat_unique: [u64; 2] = [99u64, 20u64];
+    let sat_ambig: [u64; 2] = [10u64, 40u64];
+    let gov_ok: |bai|::BoundaryLookupResult = |bai|::resolve_unique_governing_abi_loop(@entries[..], 4u64, @sat_unique[..], 2u64, 0u64, false, 0u64);
+    require_true(gov_ok.status == |bai|::BOUNDARY_FOUND && gov_ok.abi_id == 200u64);
+
+    let gov_ambig: |bai|::BoundaryLookupResult = |bai|::resolve_unique_governing_abi_loop(@entries[..], 4u64, @sat_ambig[..], 2u64, 0u64, false, 0u64);
+    require_true(gov_ambig.status == |bai|::BOUNDARY_AMBIGUOUS);
+}

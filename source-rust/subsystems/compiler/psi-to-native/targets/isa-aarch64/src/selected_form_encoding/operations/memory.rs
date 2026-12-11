@@ -212,15 +212,15 @@ pub fn encode_aarch64_selected_frame_form(
             if alternative != (MachineAlternativeKey { family, variant: 0 }) {
                 return Err(Error::EncodedFormMismatch);
             }
-            let [val, scratch] = resolve_exact_gprs::<2>(physical, operands)?;
-            if val == scratch {
+            let [value_register, scratch] = resolve_exact_gprs::<2>(physical, operands)?;
+            if value_register == scratch {
                 return Err(Error::EncodedFormMismatch);
             }
             let bytes = encode_frame_ldst_bytes(
                 scaled_op,
                 unscaled_op,
                 scale,
-                val,
+                value_register,
                 scratch,
                 displacement,
                 alignment_bytes,
@@ -642,7 +642,7 @@ pub fn encode_aarch64_selected_memory_form(
                 Kind::Load64Indexed => (Fam::Load64Indexed, 0xf860_7800_u32, 8_u16),
                 _ => unreachable!(),
             };
-            let [base, idx, dst] =
+            let [base, index_register, dst] =
                 request_registers::<3>(physical, alternative, family, operands, 3)?;
             let mem = if byte_count == 1 {
                 MemEff::ReadIndexedPointerV1 {
@@ -658,7 +658,9 @@ pub fn encode_aarch64_selected_memory_form(
                 }
             };
             Ok(Encoded {
-                bytes: enc::rrr(opcode, dst, base, idx).to_le_bytes().to_vec(),
+                bytes: enc::rrr(opcode, dst, base, index_register)
+                    .to_le_bytes()
+                    .to_vec(),
                 footprint: mem_footprint(
                     operands,
                     vec![0, 1],
@@ -698,7 +700,7 @@ pub fn encode_aarch64_selected_memory_form(
                     _ => Fam::LoadIndexed64,
                 }
             };
-            let [base, idx, val_or_dst] =
+            let [base, index_register, value_register] =
                 request_registers::<3>(physical, alternative, family, operands, 3)?;
             let size_bits = match byte_size {
                 1 => 0x0000_0000_u32,
@@ -734,7 +736,7 @@ pub fn encode_aarch64_selected_memory_form(
                 )
             };
             Ok(Encoded {
-                bytes: enc::rrr(opcode, val_or_dst, base, idx)
+                bytes: enc::rrr(opcode, value_register, base, index_register)
                     .to_le_bytes()
                     .to_vec(),
                 footprint: mem_footprint(
@@ -760,9 +762,9 @@ pub fn encode_aarch64_selected_memory_form(
                 Fam::StorePacked
             };
             let w = width.byte_size();
-            let [base, val, scratch] =
+            let [base, value_register, scratch] =
                 request_registers::<3>(physical, alternative, family, operands, 2)?;
-            if (load && base == val)
+            if (load && base == value_register)
                 || byte_offset != disp
                 || disp
                     .checked_add(u32::from(w) - 1)
@@ -772,20 +774,20 @@ pub fn encode_aarch64_selected_memory_form(
             }
             let mut words = enc::WordBuf::<16>::new();
             if !load {
-                words.push(enc::mov(scratch, val));
+                words.push(enc::mov(scratch, value_register));
             }
             for byte in 0..u32::from(w) {
                 let off = disp + byte;
                 if load {
-                    let dst = if byte == 0 { val } else { scratch };
+                    let dst = if byte == 0 { value_register } else { scratch };
                     words.push(enc::ldst_imm(0x3940_0000, dst, base, off));
                     if byte != 0 {
                         words.push(
                             0xaa00_0000
                                 | (u32::from(scratch) << 16)
                                 | ((byte * 8) << 10)
-                                | (u32::from(val) << 5)
-                                | u32::from(val),
+                                | (u32::from(value_register) << 5)
+                                | u32::from(value_register),
                         );
                     }
                 } else {
@@ -835,13 +837,13 @@ pub fn encode_aarch64_selected_memory_form(
                 _ => return Err(Error::EncodedFormMismatch),
             };
             let scale = u32::from(byte_size);
-            let [base, val] =
+            let [base, value_register] =
                 request_registers::<2>(physical, alternative, Fam::Store, operands, 2)?;
             if byte_offset != disp || !disp.is_multiple_of(scale) || disp / scale > 4095 {
                 return Err(Error::EncodedFormMismatch);
             }
             Ok(Encoded {
-                bytes: enc::ldst_imm(opcode, val, base, disp / scale)
+                bytes: enc::ldst_imm(opcode, value_register, base, disp / scale)
                     .to_le_bytes()
                     .to_vec(),
                 footprint: mem_footprint(

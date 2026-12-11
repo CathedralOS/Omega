@@ -1,0 +1,8 @@
+use control_test.omg as ctest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage05_lowering_control" };
+    _ = builder.tests.group::<|ctest|::Stage05LoweringControlTests::run>();
+}

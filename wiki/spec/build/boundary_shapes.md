@@ -16,7 +16,7 @@ Opaque by-value roots first need their exact [representation application](opaque
 
 ## Foreign declarations
 
-Omega has no implicit C array decay: `[T; N]` passes an aggregate by value, and `@[T; N]` passes a reference. If C writes a parameter as an array but passes a pointer, declare the matching pointer or reference contract.
+Omega has no implicit C array decay: `[Element; COUNT]` passes an aggregate by value, and `@[Element; COUNT]` passes a reference. If C writes a parameter as an array but passes a pointer, declare the matching pointer or reference contract.
 
 Slices, text views, vectors, and bounded text omit foreign length type, nullability, retention, ownership, terminator, and descriptor layout, so default native policies reject them bare at a leaf. For separate pointer and length arguments, declare both:
 

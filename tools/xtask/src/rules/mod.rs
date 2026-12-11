@@ -172,20 +172,20 @@ pub fn run(args: &[String]) -> Result<(), u8> {
     let mut update_flags = BTreeSet::new();
     let mut update_dangling = false;
 
-    let mut i = 0;
-    while i < args.len() {
-        match args[i].as_str() {
+    let mut argument_index = 0;
+    while argument_index < args.len() {
+        match args[argument_index].as_str() {
             "--base" => {
-                i += 1;
-                base = args.get(i).cloned();
+                argument_index += 1;
+                base = args.get(argument_index).cloned();
             }
             "--title" => {
-                i += 1;
-                title = args.get(i).cloned();
+                argument_index += 1;
+                title = args.get(argument_index).cloned();
             }
             "--body-file" => {
-                i += 1;
-                body_file = args.get(i).map(PathBuf::from);
+                argument_index += 1;
+                body_file = args.get(argument_index).map(PathBuf::from);
             }
             "--update-dangling-task-ids" => {
                 update_dangling = true;
@@ -198,7 +198,10 @@ pub fn run(args: &[String]) -> Result<(), u8> {
             }
             other => {
                 let flag = other.strip_prefix("--").unwrap_or("");
-                if RATCHET_SPECS.iter().any(|s| s.flag == flag) {
+                if RATCHET_SPECS
+                    .iter()
+                    .any(|ratchet_spec| ratchet_spec.flag == flag)
+                {
                     update_flags.insert(flag.to_owned());
                 } else {
                     eprintln!("check-rules: unknown argument `{other}`");
@@ -206,17 +209,17 @@ pub fn run(args: &[String]) -> Result<(), u8> {
                 }
             }
         }
-        i += 1;
+        argument_index += 1;
     }
 
     let root = repo_root()?;
     let semantic_ids = semantic_id_names(&root).map_err(report_error)?;
 
     if !update_flags.is_empty() {
-        for (idx, spec) in RATCHET_SPECS.iter().enumerate() {
+        for (ratchet_index, spec) in RATCHET_SPECS.iter().enumerate() {
             if update_flags.contains(spec.flag) {
-                let counts =
-                    compute_ratchet_counts(&root, idx, &semantic_ids).map_err(report_error)?;
+                let counts = compute_ratchet_counts(&root, ratchet_index, &semantic_ids)
+                    .map_err(report_error)?;
                 let text = format_ratchet_file(spec, &counts);
                 write_baseline(&root, spec.baseline, &text)?;
                 println!(
@@ -261,10 +264,14 @@ pub fn run(args: &[String]) -> Result<(), u8> {
     let mut violations = Vec::new();
     let (all_counts, interior_violations) =
         compute_all_ratchet_counts(&root, &semantic_ids).map_err(report_error)?;
-    for (idx, spec) in RATCHET_SPECS.iter().enumerate() {
+    for (ratchet_index, spec) in RATCHET_SPECS.iter().enumerate() {
         let baseline_text = read_rule_file(&root, spec.baseline)?;
         let baseline = read_baseline(&baseline_text);
-        violations.extend(ratchet_violations(spec, &all_counts[idx], &baseline));
+        violations.extend(ratchet_violations(
+            spec,
+            &all_counts[ratchet_index],
+            &baseline,
+        ));
     }
 
     violations.extend(interior_violations);
@@ -325,22 +332,22 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         .map_err(report_error)?;
     violations.extend(tasks_board_violations(&head_tasks));
 
-    if let Some(t) = &title {
+    if let Some(pr_title) = &title {
         let agents_text = fs::read_to_string(root.join("AGENTS.md")).unwrap_or_default();
-        violations.extend(subject_violations(t, &lanes(&agents_text)));
+        violations.extend(subject_violations(pr_title, &lanes(&agents_text)));
     }
-    if let Some(bf) = body_file {
-        let body = fs::read_to_string(&bf).unwrap_or_default();
+    if let Some(body_path) = body_file {
+        let body = fs::read_to_string(&body_path).unwrap_or_default();
         violations.extend(provenance_violations(&body));
-        if let Some(t) = &title {
-            violations.extend(gate_violations(t, &body));
-            violations.extend(proof_violations(t, &body));
-            violations.extend(spec_violations(t, &body, &root));
+        if let Some(pr_title) = &title {
+            violations.extend(gate_violations(pr_title, &body));
+            violations.extend(proof_violations(pr_title, &body));
+            violations.extend(spec_violations(pr_title, &body, &root));
         }
     }
 
-    for v in &violations {
-        eprintln!("check_rules: {v}");
+    for violation in &violations {
+        eprintln!("check_rules: {violation}");
     }
     if violations.is_empty() {
         let short_base = &base_rev[..base_rev.len().min(12)];

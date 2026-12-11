@@ -4,6 +4,216 @@ use super::*;
 // Iterative ProofNode elaboration
 // ============================================================================
 
+const EMPTY_TERM_BUCKET: u32 = u32::MAX;
+
+#[derive(Clone, Copy)]
+struct ScopedTermEntry {
+    scope_id: u64,
+    node_address: usize,
+    term: TermHandle,
+    uses_local: bool,
+}
+
+#[derive(Clone, Copy)]
+struct AmbientTermEntry {
+    node_address: usize,
+    depth: u32,
+    term: TermHandle,
+}
+
+enum ElaboratedTermHit {
+    Exact { term: TermHandle, uses_local: bool },
+    AmbientShift { term: TermHandle, shift_amount: u32 },
+}
+
+#[derive(Default)]
+struct ElaborationTermTable {
+    scoped_entries: Vec<ScopedTermEntry>,
+    scoped_buckets: Vec<u32>,
+    ambient_entries: Vec<AmbientTermEntry>,
+    ambient_buckets: Vec<u32>,
+}
+
+impl ElaborationTermTable {
+    fn hash_scoped_key(scope_id: u64, node_address: usize) -> usize {
+        let mixed = scope_id.wrapping_mul(0x9e37_79b9_7f4a_7c15)
+            ^ (node_address as u64).wrapping_mul(0xc2b2_ae3d_27d4_eb4f);
+        (mixed ^ (mixed >> 32)) as usize
+    }
+
+    fn hash_node_address(node_address: usize) -> usize {
+        let mixed = (node_address as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        (mixed ^ (mixed >> 32)) as usize
+    }
+
+    fn lookup(
+        &self,
+        scope_id: u64,
+        node_address: usize,
+        current_depth: u32,
+    ) -> Option<ElaboratedTermHit> {
+        if !self.scoped_buckets.is_empty() {
+            let bucket_mask = self.scoped_buckets.len() - 1;
+            let mut bucket_index = Self::hash_scoped_key(scope_id, node_address) & bucket_mask;
+            for _ in 0..self.scoped_buckets.len() {
+                let entry_slot = self.scoped_buckets[bucket_index];
+                if entry_slot == EMPTY_TERM_BUCKET {
+                    break;
+                }
+                let entry = self.scoped_entries[entry_slot as usize];
+                if entry.scope_id == scope_id && entry.node_address == node_address {
+                    return Some(ElaboratedTermHit::Exact {
+                        term: entry.term,
+                        uses_local: entry.uses_local,
+                    });
+                }
+                bucket_index = (bucket_index + 1) & bucket_mask;
+            }
+        }
+        if !self.ambient_buckets.is_empty() {
+            let bucket_mask = self.ambient_buckets.len() - 1;
+            let mut bucket_index = Self::hash_node_address(node_address) & bucket_mask;
+            for _ in 0..self.ambient_buckets.len() {
+                let entry_slot = self.ambient_buckets[bucket_index];
+                if entry_slot == EMPTY_TERM_BUCKET {
+                    break;
+                }
+                let entry = self.ambient_entries[entry_slot as usize];
+                if entry.node_address == node_address {
+                    return (current_depth >= entry.depth).then(|| {
+                        ElaboratedTermHit::AmbientShift {
+                            term: entry.term,
+                            shift_amount: current_depth - entry.depth,
+                        }
+                    });
+                }
+                bucket_index = (bucket_index + 1) & bucket_mask;
+            }
+        }
+        None
+    }
+
+    fn insert_scoped(
+        &mut self,
+        scope_id: u64,
+        node_address: usize,
+        term: TermHandle,
+        uses_local: bool,
+    ) {
+        self.ensure_scoped_bucket_capacity();
+        let bucket_mask = self.scoped_buckets.len() - 1;
+        let mut bucket_index = Self::hash_scoped_key(scope_id, node_address) & bucket_mask;
+        loop {
+            let entry_slot = self.scoped_buckets[bucket_index];
+            if entry_slot == EMPTY_TERM_BUCKET {
+                let next_entry_slot = u32::try_from(self.scoped_entries.len())
+                    .expect("ElaborationTermTable scoped entry overflow");
+                self.scoped_entries.push(ScopedTermEntry {
+                    scope_id,
+                    node_address,
+                    term,
+                    uses_local,
+                });
+                self.scoped_buckets[bucket_index] = next_entry_slot;
+                return;
+            }
+            let entry = &mut self.scoped_entries[entry_slot as usize];
+            if entry.scope_id == scope_id && entry.node_address == node_address {
+                entry.term = term;
+                entry.uses_local = uses_local;
+                return;
+            }
+            bucket_index = (bucket_index + 1) & bucket_mask;
+        }
+    }
+
+    fn record_elaborated(
+        &mut self,
+        scope_id: u64,
+        node_address: usize,
+        depth: u32,
+        term: TermHandle,
+        uses_local: bool,
+    ) {
+        self.insert_scoped(scope_id, node_address, term, uses_local);
+        if uses_local {
+            return;
+        }
+        self.ensure_ambient_bucket_capacity();
+        let bucket_mask = self.ambient_buckets.len() - 1;
+        let mut bucket_index = Self::hash_node_address(node_address) & bucket_mask;
+        loop {
+            let entry_slot = self.ambient_buckets[bucket_index];
+            if entry_slot == EMPTY_TERM_BUCKET {
+                let next_entry_slot = u32::try_from(self.ambient_entries.len())
+                    .expect("ElaborationTermTable ambient entry overflow");
+                self.ambient_entries.push(AmbientTermEntry {
+                    node_address,
+                    depth,
+                    term,
+                });
+                self.ambient_buckets[bucket_index] = next_entry_slot;
+                return;
+            }
+            let entry = &mut self.ambient_entries[entry_slot as usize];
+            if entry.node_address == node_address {
+                if depth < entry.depth {
+                    entry.depth = depth;
+                    entry.term = term;
+                }
+                return;
+            }
+            bucket_index = (bucket_index + 1) & bucket_mask;
+        }
+    }
+
+    fn ensure_scoped_bucket_capacity(&mut self) {
+        let next_entry_count = self.scoped_entries.len() + 1;
+        if self.scoped_buckets.is_empty() || next_entry_count * 10 > self.scoped_buckets.len() * 7 {
+            let next_capacity = if self.scoped_buckets.is_empty() {
+                16
+            } else {
+                self.scoped_buckets.len() * 2
+            };
+            let mut next_buckets = vec![EMPTY_TERM_BUCKET; next_capacity];
+            let bucket_mask = next_capacity - 1;
+            for (entry_index, entry) in self.scoped_entries.iter().enumerate() {
+                let mut bucket_index =
+                    Self::hash_scoped_key(entry.scope_id, entry.node_address) & bucket_mask;
+                while next_buckets[bucket_index] != EMPTY_TERM_BUCKET {
+                    bucket_index = (bucket_index + 1) & bucket_mask;
+                }
+                next_buckets[bucket_index] =
+                    u32::try_from(entry_index).expect("ElaborationTermTable scoped index overflow");
+            }
+            self.scoped_buckets = next_buckets;
+        }
+    }
+
+    fn ensure_ambient_bucket_capacity(&mut self) {
+        let next_entry_count = self.ambient_entries.len() + 1;
+        if self.ambient_buckets.is_empty() || next_entry_count * 10 > self.ambient_buckets.len() * 7
+        {
+            let next_capacity = if self.ambient_buckets.is_empty() {
+                16
+            } else {
+                self.ambient_buckets.len() * 2
+            };
+            let mut next_buckets = vec![EMPTY_TERM_BUCKET; next_capacity];
+            let bucket_mask = next_capacity - 1;
+            for (entry_index, entry) in self.ambient_entries.iter().enumerate() {
+                let mut bucket_index = Self::hash_node_address(entry.node_address) & bucket_mask;
+                while next_buckets[bucket_index] != EMPTY_TERM_BUCKET {
+                    bucket_index = (bucket_index + 1) & bucket_mask;
+                }
+                next_buckets[bucket_index] = u32::try_from(entry_index)
+                    .expect("ElaborationTermTable ambient index overflow");
+            }
+            self.ambient_buckets = next_buckets;
+        }
+    }
+}
+
 pub(super) struct Elaboration<'a> {
     pub(super) denotation: Denotation,
     pub(super) context: &'a PropositionContext,
@@ -428,88 +638,85 @@ impl<'a> Elaboration<'a> {
         // same de Bruijn `TermHandle`. Nodes that cite only ambient premises
         // (`!uses_local`) are also reusable across sibling and deeper scopes
         // by shifting their free de Bruijn variables when `self.depth` grows.
-        let mut scoped_terms: HandleKeyMap<(u64, usize), (TermHandle, bool)> =
-            HandleKeyMap::default();
-        let mut ambient_terms: HandleKeyMap<usize, (u32, TermHandle)> = HandleKeyMap::default();
+        let mut term_table = ElaborationTermTable::default();
         'drive: loop {
             let (mut val, mut val_uses_local) = match cur {
                 W::Node(p) => {
                     let ptr = p as *const ProofNode as usize;
-                    let key = (self.scope_id, ptr);
-                    if let Some(&(cached, uses_local)) = scoped_terms.get(&key) {
-                        self.steps += 1;
-                        if self.steps > MAX_ELABORATION_NODES {
-                            return Err(BoundedDenotationError::DepthLimitExceeded);
-                        }
-                        (cached, uses_local)
-                    } else if let Some(&(cached_depth, cached_term)) = ambient_terms.get(&ptr)
-                        && self.depth >= cached_depth
-                    {
-                        self.steps += 1;
-                        if self.steps > MAX_ELABORATION_NODES {
-                            return Err(BoundedDenotationError::DepthLimitExceeded);
-                        }
-                        let term = if self.depth == cached_depth {
-                            cached_term
-                        } else {
-                            shift(
-                                &mut self.denotation.arena,
-                                cached_term,
-                                0,
-                                self.depth - cached_depth,
-                            )
-                        };
-                        scoped_terms.insert(key, (term, false));
-                        (term, false)
-                    } else {
-                        self.enter(p)?;
-                        match &p.rule {
-                            ProofRule::ImplicationIntroduction { body } => {
-                                let Proposition::Implication { premise, .. } = &p.conclusion else {
-                                    return Err(proof_evidence_error!(
-                                        ProofError::RuleConclusionMismatch(
-                                            "implication introduction"
-                                        )
-                                    ));
-                                };
-                                let dom = self.denotation.denote(premise)?;
-                                let sc = self.push_hypothesis(premise);
-                                pending.push(P::Imp(p, body, dom, sc));
-                                cur = W::Node(body);
-                                continue 'drive;
+                    match term_table.lookup(self.scope_id, ptr, self.depth) {
+                        Some(ElaboratedTermHit::Exact {
+                            term: cached,
+                            uses_local,
+                        }) => {
+                            self.steps += 1;
+                            if self.steps > MAX_ELABORATION_NODES {
+                                return Err(BoundedDenotationError::DepthLimitExceeded);
                             }
-                            ProofRule::DisjunctionElimination {
-                                disjunction,
-                                branches,
-                            } => {
-                                pending.push(P::Disj(p, disjunction, branches));
-                                cur = W::Node(disjunction);
-                                continue 'drive;
+                            (cached, uses_local)
+                        }
+                        Some(ElaboratedTermHit::AmbientShift {
+                            term: cached_term,
+                            shift_amount,
+                        }) => {
+                            self.steps += 1;
+                            if self.steps > MAX_ELABORATION_NODES {
+                                return Err(BoundedDenotationError::DepthLimitExceeded);
                             }
-                            _ => {
-                                let mut node = PartialNode::new(p)?;
-                                if let Some(c) = node.next_child() {
-                                    pending.push(P::Children(node));
-                                    cur = W::Node(c);
+                            let term = if shift_amount == 0 {
+                                cached_term
+                            } else {
+                                shift(&mut self.denotation.arena, cached_term, 0, shift_amount)
+                            };
+                            term_table.insert_scoped(self.scope_id, ptr, term, false);
+                            (term, false)
+                        }
+                        None => {
+                            self.enter(p)?;
+                            match &p.rule {
+                                ProofRule::ImplicationIntroduction { body } => {
+                                    let Proposition::Implication { premise, .. } = &p.conclusion
+                                    else {
+                                        return Err(proof_evidence_error!(
+                                            ProofError::RuleConclusionMismatch(
+                                                "implication introduction"
+                                            )
+                                        ));
+                                    };
+                                    let dom = self.denotation.denote(premise)?;
+                                    let sc = self.push_hypothesis(premise);
+                                    pending.push(P::Imp(p, body, dom, sc));
+                                    cur = W::Node(body);
                                     continue 'drive;
                                 }
-                                let uses_local = matches!(
-                                    p.rule,
-                                    ProofRule::Assumption { index } if index >= self.ambient
-                                );
-                                let term = node.finish(self, subjects, budget)?;
-                                scoped_terms.insert(key, (term, uses_local));
-                                if !uses_local {
-                                    ambient_terms
-                                        .entry(ptr)
-                                        .and_modify(|entry| {
-                                            if self.depth < entry.0 {
-                                                *entry = (self.depth, term);
-                                            }
-                                        })
-                                        .or_insert((self.depth, term));
+                                ProofRule::DisjunctionElimination {
+                                    disjunction,
+                                    branches,
+                                } => {
+                                    pending.push(P::Disj(p, disjunction, branches));
+                                    cur = W::Node(disjunction);
+                                    continue 'drive;
                                 }
-                                (term, uses_local)
+                                _ => {
+                                    let mut node = PartialNode::new(p)?;
+                                    if let Some(c) = node.next_child() {
+                                        pending.push(P::Children(node));
+                                        cur = W::Node(c);
+                                        continue 'drive;
+                                    }
+                                    let uses_local = matches!(
+                                        p.rule,
+                                        ProofRule::Assumption { index } if index >= self.ambient
+                                    );
+                                    let term = node.finish(self, subjects, budget)?;
+                                    term_table.record_elaborated(
+                                        self.scope_id,
+                                        ptr,
+                                        self.depth,
+                                        term,
+                                        uses_local,
+                                    );
+                                    (term, uses_local)
+                                }
                             }
                         }
                     }
@@ -544,17 +751,13 @@ impl<'a> Elaboration<'a> {
                             );
                         val = node.finish(self, subjects, budget)?;
                         val_uses_local = uses_local;
-                        scoped_terms.insert((self.scope_id, done_ptr), (val, uses_local));
-                        if !uses_local {
-                            ambient_terms
-                                .entry(done_ptr)
-                                .and_modify(|entry| {
-                                    if self.depth < entry.0 {
-                                        *entry = (self.depth, val);
-                                    }
-                                })
-                                .or_insert((self.depth, val));
-                        }
+                        term_table.record_elaborated(
+                            self.scope_id,
+                            done_ptr,
+                            self.depth,
+                            val,
+                            uses_local,
+                        );
                     }
                     Some(P::Imp(p, body, dom, sc)) => {
                         sc.close_hypothesis(self);
@@ -571,8 +774,12 @@ impl<'a> Elaboration<'a> {
                             .insert(AcceptedProofRule::ImplicationIntroduction);
                         val = term;
                         val_uses_local = true;
-                        scoped_terms
-                            .insert((self.scope_id, p as *const ProofNode as usize), (val, true));
+                        term_table.insert_scoped(
+                            self.scope_id,
+                            p as *const ProofNode as usize,
+                            val,
+                            true,
+                        );
                     }
                     Some(P::Disj(p, disj, branches)) => {
                         let Proposition::Disjunction(ds) = &disj.conclusion else {
@@ -603,8 +810,12 @@ impl<'a> Elaboration<'a> {
                         }
                         self.rules.insert(AcceptedProofRule::DisjunctionElimination);
                         val_uses_local = true;
-                        scoped_terms
-                            .insert((self.scope_id, p as *const ProofNode as usize), (val, true));
+                        term_table.insert_scoped(
+                            self.scope_id,
+                            p as *const ProofNode as usize,
+                            val,
+                            true,
+                        );
                     }
                     Some(P::CaseZero(case, first, sc)) => {
                         sc.close_hypothesis(self);
@@ -1698,5 +1909,38 @@ impl<'a> Elaboration<'a> {
             assumptions: self.assumptions.premises,
             semantic_axioms: self.semantic_axioms.premises,
         }
+    }
+}
+
+#[cfg(test)]
+mod elaboration_term_table_tests {
+    use super::{ElaboratedTermHit, ElaborationTermTable};
+    use mathematical_kernel::{Term, TermArena};
+
+    #[test]
+    fn ambient_lookup_at_shallower_depth_misses_without_underflow() {
+        let mut arena = TermArena::new();
+        let deep_term = arena.insert(Term::TwoZero);
+        let shallow_term = arena.insert(Term::TwoOne);
+        let mut table = ElaborationTermTable::default();
+
+        table.record_elaborated(1, 0x1000, 3, deep_term, false);
+        assert!(table.lookup(2, 0x1000, 1).is_none());
+        assert!(matches!(
+            table.lookup(2, 0x1000, 5),
+            Some(ElaboratedTermHit::AmbientShift {
+                term,
+                shift_amount: 2,
+            }) if term == deep_term
+        ));
+
+        table.record_elaborated(2, 0x1000, 1, shallow_term, false);
+        assert!(matches!(
+            table.lookup(3, 0x1000, 4),
+            Some(ElaboratedTermHit::AmbientShift {
+                term,
+                shift_amount: 3,
+            }) if term == shallow_term
+        ));
     }
 }

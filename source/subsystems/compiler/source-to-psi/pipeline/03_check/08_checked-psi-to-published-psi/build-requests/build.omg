@@ -1,0 +1,9 @@
+use {omega}/build/dependency.omg;
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "checked_build_request_sites" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/source-files/custody" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../psi" }));
+}

@@ -203,6 +203,18 @@ pub(super) fn packed_instruction_primitive(
                 PackedIntegerBinaryOperation::UnpackHighWordsInLanesU8x32 => {
                     P::UnpackHighWordsInLanesU8x32
                 }
+                PackedIntegerBinaryOperation::MinI32x8 => P::MinI32x8,
+                PackedIntegerBinaryOperation::MaxI32x8 => P::MaxI32x8,
+                PackedIntegerBinaryOperation::BitAndI32x8 => P::BitAndI32x8,
+                PackedIntegerBinaryOperation::BitOrI32x8 => P::BitOrI32x8,
+                PackedIntegerBinaryOperation::PermuteVarI32x8 => P::PermuteVarI32x8,
+                PackedIntegerBinaryOperation::MinI16x16 => P::MinI16x16,
+                PackedIntegerBinaryOperation::MaxI16x16 => P::MaxI16x16,
+                PackedIntegerBinaryOperation::BitOrI16x16 => P::BitOrI16x16,
+                PackedIntegerBinaryOperation::CmpGtI16x16 => P::CmpGtI16x16,
+                PackedIntegerBinaryOperation::BitAndI16x16 => P::BitAndI16x16,
+                PackedIntegerBinaryOperation::BitAndNotI16x16 => P::BitAndNotI16x16,
+                PackedIntegerBinaryOperation::AbsDiffI16x16 => P::AbsDiffI16x16,
             })
         }
         LegalizedScalarInstructionKind::PackedIntegerUnary { operation, .. } => {
@@ -304,6 +316,12 @@ pub(super) fn packed_instruction_primitive(
                 }
                 PackedIntegerUnaryOperation::LowHalfU8x32 => P::LowHalfU8x32,
                 PackedIntegerUnaryOperation::HighHalfU8x32 => P::HighHalfU8x32,
+                PackedIntegerUnaryOperation::ShiftRightLogicalI32x8 { .. } => {
+                    P::ShiftRightLogicalI32x8
+                }
+                PackedIntegerUnaryOperation::BitcastI32x8ToU8x32 => P::BitcastI32x8ToU8x32,
+                PackedIntegerUnaryOperation::ShiftLeftI16x16 { .. } => P::ShiftLeftI16x16,
+                PackedIntegerUnaryOperation::BitcastI16x16ToU8x32 => P::BitcastI16x16ToU8x32,
             })
         }
         LegalizedScalarInstructionKind::PackedIntegerTernary { operation, .. } => {
@@ -322,6 +340,8 @@ pub(super) fn packed_instruction_primitive(
                 semantic_vocabulary::PackedIntegerTernaryOperation::SdotAddI8x16ToI32x4 => {
                     P::SdotAddI8x16ToI32x4
                 }
+                semantic_vocabulary::PackedIntegerTernaryOperation::SdotAddI8x32ToI32x8 => P::SdotAddI8x32ToI32x8,
+                semantic_vocabulary::PackedIntegerTernaryOperation::UsdotAddU8I8x32ToI32x8 => P::UsdotAddU8I8x32ToI32x8,
                 semantic_vocabulary::PackedIntegerTernaryOperation::UsdotAddU8I8x16ToI32x4 => {
                     P::UsdotAddU8I8x16ToI32x4
                 }
@@ -350,6 +370,8 @@ pub(super) fn packed_instruction_primitive(
                 FB::AddF32x8 => P::AddF32x8,
                 FB::SubF32x8 => P::SubF32x8,
                 FB::MulF32x8 => P::MulF32x8,
+                FB::MinF32x8 => P::MinF32x8,
+                FB::MaxF32x8 => P::MaxF32x8,
             })
         }
         LegalizedScalarInstructionKind::PackedFloatUnary { operation, .. } => {
@@ -361,6 +383,8 @@ pub(super) fn packed_instruction_primitive(
                 FU::ConvertI32x4ToF32x4 => P::ConvertI32x4ToF32x4,
                 FU::ConvertF16x4ToF32x4 => P::ConvertF16x4ToF32x4,
                 FU::ConvertF32x4ToF16x4 => P::ConvertF32x4ToF16x4,
+                FU::ConvertF16x8ToF32x8 => P::ConvertF16x8ToF32x8,
+                FU::ConvertF32x8ToF16x8 => P::ConvertF32x8ToF16x8,
                 FU::ConvertF32x4ToI32x4Saturating => P::ConvertF32x4ToI32x4Saturating,
                 FU::SplatF32x8 => P::SplatF32x8,
                 FU::HsumF32x8 => P::HsumF32x8,
@@ -377,6 +401,8 @@ pub(super) fn packed_instruction_primitive(
                 FU::StoreLeF32x4 => P::StoreLeF32x4,
                 FU::LoadLeF64x2 => P::LoadLeF64x2,
                 FU::StoreLeF64x2 => P::StoreLeF64x2,
+                FU::ConvertF32x8ToI32x8Saturating => P::ConvertF32x8ToI32x8Saturating,
+                FU::ConvertI32x8ToF32x8 => P::ConvertI32x8ToF32x8,
             })
         }
         LegalizedScalarInstructionKind::PackedFloatTernary { operation, .. } => {
@@ -1072,7 +1098,19 @@ pub(super) fn packed_consumer_admits_vector(
                 | PackedIntegerBinaryOperation::UnpackLowBytesInLanesU8x32
                 | PackedIntegerBinaryOperation::UnpackHighBytesInLanesU8x32
                 | PackedIntegerBinaryOperation::UnpackLowWordsInLanesU8x32
-                | PackedIntegerBinaryOperation::UnpackHighWordsInLanesU8x32 => {
+                | PackedIntegerBinaryOperation::UnpackHighWordsInLanesU8x32
+                | PackedIntegerBinaryOperation::MinI32x8
+                | PackedIntegerBinaryOperation::MaxI32x8
+                | PackedIntegerBinaryOperation::BitAndI32x8
+                | PackedIntegerBinaryOperation::BitOrI32x8
+                | PackedIntegerBinaryOperation::PermuteVarI32x8
+                | PackedIntegerBinaryOperation::MinI16x16
+                | PackedIntegerBinaryOperation::MaxI16x16
+                | PackedIntegerBinaryOperation::BitOrI16x16
+                | PackedIntegerBinaryOperation::CmpGtI16x16
+                | PackedIntegerBinaryOperation::BitAndI16x16
+                | PackedIntegerBinaryOperation::BitAndNotI16x16
+                | PackedIntegerBinaryOperation::AbsDiffI16x16 => {
                     return false;
                 }
             };
@@ -1247,7 +1285,11 @@ pub(super) fn packed_consumer_admits_vector(
                 | PackedIntegerUnaryOperation::WidenLowInLanesU8x32ToI16x16
                 | PackedIntegerUnaryOperation::WidenHighInLanesU8x32ToI16x16
                 | PackedIntegerUnaryOperation::LowHalfU8x32
-                | PackedIntegerUnaryOperation::HighHalfU8x32 => return false,
+                | PackedIntegerUnaryOperation::HighHalfU8x32
+                | PackedIntegerUnaryOperation::ShiftRightLogicalI32x8 { .. }
+                | PackedIntegerUnaryOperation::BitcastI32x8ToU8x32
+                | PackedIntegerUnaryOperation::ShiftLeftI16x16 { .. }
+                | PackedIntegerUnaryOperation::BitcastI16x16ToU8x32 => return false,
             };
             packed_reg_equivalent(sel_kind, keys).is_some() && check_arg(source, ib)
         }
@@ -1317,7 +1359,9 @@ pub(super) fn packed_consumer_admits_vector(
                 }
                 semantic_vocabulary::PackedFloatBinaryOperation::AddF32x8
                 | semantic_vocabulary::PackedFloatBinaryOperation::SubF32x8
-                | semantic_vocabulary::PackedFloatBinaryOperation::MulF32x8 => return false,
+                | semantic_vocabulary::PackedFloatBinaryOperation::MulF32x8
+                | semantic_vocabulary::PackedFloatBinaryOperation::MinF32x8
+                | semantic_vocabulary::PackedFloatBinaryOperation::MaxF32x8 => return false,
             };
             packed_reg_equivalent(sel_kind, keys).is_some()
                 && check_arg(left, 16)
@@ -1346,6 +1390,10 @@ pub(super) fn packed_consumer_admits_vector(
                 }
                 semantic_vocabulary::PackedFloatUnaryOperation::ConvertI32x4ToF32x4 => {
                     SelectedInstructionKind::PackedConvertI32x4ToF32x4
+                }
+                semantic_vocabulary::PackedFloatUnaryOperation::ConvertF16x8ToF32x8
+                | semantic_vocabulary::PackedFloatUnaryOperation::ConvertF32x8ToF16x8 => {
+                    return false;
                 }
                 semantic_vocabulary::PackedFloatUnaryOperation::ConvertF16x4ToF32x4 => {
                     SelectedInstructionKind::PackedConvertF16x4ToF32x4Reg
@@ -1382,7 +1430,11 @@ pub(super) fn packed_consumer_admits_vector(
                     SelectedInstructionKind::PackedCopy128Reg
                 }
                 semantic_vocabulary::PackedFloatUnaryOperation::SplatF32x8
-                | semantic_vocabulary::PackedFloatUnaryOperation::HsumF32x8 => return false,
+                | semantic_vocabulary::PackedFloatUnaryOperation::HsumF32x8
+                | semantic_vocabulary::PackedFloatUnaryOperation::ConvertF32x8ToI32x8Saturating
+                | semantic_vocabulary::PackedFloatUnaryOperation::ConvertI32x8ToF32x8 => {
+                    return false;
+                }
             };
             packed_reg_equivalent(sel_kind, keys).is_some() && check_arg(source, 16)
         }
@@ -1424,6 +1476,10 @@ pub(super) fn packed_consumer_admits_vector(
                     16,
                     16,
                 ),
+                semantic_vocabulary::PackedIntegerTernaryOperation::SdotAddI8x32ToI32x8
+                | semantic_vocabulary::PackedIntegerTernaryOperation::UsdotAddU8I8x32ToI32x8 => {
+                    return false;
+                }
                 semantic_vocabulary::PackedIntegerTernaryOperation::UsdotAddU8I8x16ToI32x4 => (
                     SelectedInstructionKind::PackedUsdotAddU8I8x16ToI32x4,
                     16,

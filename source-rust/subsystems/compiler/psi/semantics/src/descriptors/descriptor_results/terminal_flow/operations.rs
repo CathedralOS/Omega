@@ -458,7 +458,8 @@ impl FlowAdapter<'_> {
                 ..
             } => {
                 if let Some(result) = result {
-                    let mut selected = source.path.clone();
+                    let mut selected = Vec::with_capacity(source.path.len() + 1 + path.len());
+                    selected.extend_from_slice(&source.path);
                     selected.push(StructuralPathSegment::RuntimeIndex {
                         index: *index,
                         obligation: *obligation,
@@ -682,11 +683,12 @@ impl FlowAdapter<'_> {
     ) -> Option<()> {
         let types = self.zeroed_cases.types();
         let destination = DescriptorLocation::whole(result.place);
+        let source_root_type = *self.graph.place_types.get(&source.place)?;
         let (source_location, mut backing_projection, capture) = captured_storage_source_indexed(
             types,
             source.place,
             &source.path,
-            *self.graph.place_types.get(&source.place)?,
+            source_root_type,
             position,
         )?;
         if let OperationKind::EstablishReference {
@@ -740,8 +742,8 @@ impl FlowAdapter<'_> {
         // address, just as references do. A view of another
         // descriptor instead retains that descriptor's
         // payload origin, never the descriptor's home.
-        let captures_storage = match &operation.kind {
-            element_view_establish_pair_pattern!(source, element, ..) => {
+        let (captures_storage, preserves_coordinates) = match &operation.kind {
+            element_view_establish_pair_pattern!(source, element, region, ..) => {
                 let access = if matches!(operation.kind, OperationKind::EstablishElementView { .. })
                 {
                     StructuralAccess::SharedBorrow
@@ -750,28 +752,35 @@ impl FlowAdapter<'_> {
                 };
                 let is_borrowed_view =
                     crate::descriptor_results::is_borrowed_view_source(self.machine, types, source);
-                crate::runtime_structural_path_tip(
-                    types,
-                    *self.graph.place_types.get(&source.place)?,
-                    &source.path,
-                )
-                .and_then(|collection| {
-                    crate::storage::collection_backing::collection_backing_indexed(
+                let collection_tip =
+                    crate::runtime_structural_path_tip(types, source_root_type, &source.path);
+                let captures_storage = collection_tip
+                    .and_then(|collection| {
+                        crate::storage::collection_backing::collection_backing_indexed(
+                            types,
+                            collection.id,
+                            *element,
+                        )
+                    })
+                    .is_some_and(|backing| match backing.storage {
+                        crate::CollectionStorage::Inline => true,
+                        crate::CollectionStorage::Borrowed if !is_borrowed_view => true,
+                        crate::CollectionStorage::Borrowed => {
+                            step.view_reborrow = Some(access);
+                            false
+                        }
+                    });
+                let preserves_coordinates = collection_tip.is_some_and(|collection| {
+                    crate::storage::collection_backing::collection_view_preserves_coordinates_indexed(
                         types,
                         collection.id,
                         *element,
+                        *region,
                     )
-                })
-                .is_some_and(|backing| match backing.storage {
-                    crate::CollectionStorage::Inline => true,
-                    crate::CollectionStorage::Borrowed if !is_borrowed_view => true,
-                    crate::CollectionStorage::Borrowed => {
-                        step.view_reborrow = Some(access);
-                        false
-                    }
-                })
+                });
+                (captures_storage, preserves_coordinates)
             }
-            _ => true,
+            _ => (true, true),
         };
         if capture == CapturedBacking::StorageAddress && captures_storage {
             self.graph.storage_derivations.insert((
@@ -780,24 +789,6 @@ impl FlowAdapter<'_> {
                 destination.clone(),
             ));
         }
-        let preserves_coordinates = match &operation.kind {
-            element_view_establish_pair_pattern!(source, element, region, ..) => {
-                crate::runtime_structural_path_tip(
-                    types,
-                    *self.graph.place_types.get(&source.place)?,
-                    &source.path,
-                )
-                .is_some_and(|collection| {
-                    crate::storage::collection_backing::collection_view_preserves_coordinates_indexed(
-                        types,
-                        collection.id,
-                        *element,
-                        *region,
-                    )
-                })
-            }
-            _ => true,
-        };
         if !preserves_coordinates {
             backing_projection
                 .get_or_insert_with(|| Projection::new(&[]))
@@ -890,12 +881,10 @@ impl FlowAdapter<'_> {
         step: &mut DescriptorFlowStep,
     ) -> Option<()> {
         let types = self.zeroed_cases.types();
-        let value_type = crate::runtime_structural_path_tip(
-            types,
-            *self.graph.place_types.get(&value.place)?,
-            &value.path,
-        )?
-        .id;
+        let value_root_type = *self.graph.place_types.get(&value.place)?;
+        let destination_root_type = *self.graph.place_types.get(&destination)?;
+        let value_type =
+            crate::runtime_structural_path_tip(types, value_root_type, &value.path)?.id;
         let expressions = self.scalar_expressions();
         let scalar_formals = &self.scalar_formals;
         let selector = |value| {
@@ -910,13 +899,13 @@ impl FlowAdapter<'_> {
                 self.slot_kind,
                 DescriptorContentsOperand {
                     root: value.place,
-                    root_type: *self.graph.place_types.get(&value.place)?,
+                    root_type: value_root_type,
                     path: &value.path,
                     field: None,
                 },
                 DescriptorContentsOperand {
                     root: destination,
-                    root_type: *self.graph.place_types.get(&destination)?,
+                    root_type: destination_root_type,
                     path,
                     field,
                 },
@@ -931,10 +920,9 @@ impl FlowAdapter<'_> {
         ) {
             step.definitions.push(destination.clone());
             step.copy_value(source, destination.clone());
-            let destination_type = *self.graph.place_types.get(&destination.root)?;
             if destination.path.is_empty()
-                && !types.is_descriptor(destination_type)
-                && !self.slot_kind.is_slot_indexed(types, destination_type)
+                && !types.is_descriptor(destination_root_type)
+                && !self.slot_kind.is_slot_indexed(types, destination_root_type)
             {
                 self.graph.originations.entry(position).or_default().push((
                     destination.clone(),
@@ -949,7 +937,7 @@ impl FlowAdapter<'_> {
                 .extend(self.slot_kind.overwritten_slots_indexed(
                     types,
                     destination,
-                    *self.graph.place_types.get(&destination)?,
+                    destination_root_type,
                     path,
                     field,
                     self.graph.contents_transfers.get(&position)?,

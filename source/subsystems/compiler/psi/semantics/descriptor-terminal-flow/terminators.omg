@@ -1,0 +1,213 @@
+/*
+psi/semantics/descriptor-terminal-flow/terminators.omg:
+1:1 Omega port of terminator descriptor-flow classification rules from
+`source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/terminal_flow/terminators.rs`:
+- canonical non-address scalar `ProcessExit` acceptance,
+- arrival edge binding consumption & `ElementView` escape tracking,
+- structural return type / uninhabited `ProvedEmpty` exit classification,
+- terminal invocation unresolved-contents invalidation, and
+- normal-exit exclusive-borrow handback validation.
+*/
+
+use storage_and_writes.omg as storage_writes;
+
+public const RETURN_EXIT_REFUSED: u8 = 0u8;
+public const RETURN_EXIT_NORMAL: u8 = 1u8;
+public const RETURN_EXIT_UNINHABITED: u8 = 2u8;
+
+public const UNKNOWN_CONTENTS_VALUE: u8 = 0u8;
+public const UNKNOWN_CONTENTS_REFERENT: u8 = 1u8;
+
+public data ScalarExitOperandSpec [copy] {
+    declared_is_non_address_integer: bool;
+    declared_type_id: u32;
+    actual_has_unique_type: bool;
+    actual_type_id: u32;
+}
+
+public data ArrivalBindingOutcome [copy] {
+    valid: bool;
+    defines_consumed_source: bool;
+    may_escape: bool;
+}
+
+public data StructuralReturnOutcome [copy] {
+    kind: u8;
+    records_return: bool;
+    records_normal_exit: bool;
+    may_escape: bool;
+}
+
+public data UnknownContentsHandbackEntry [copy] {
+    contents_kind: u8;
+    ends_with_unknown_contents_segment: bool;
+}
+
+machine check_scalar_exit_operands_loop(
+    operands: @[ScalarExitOperandSpec],
+    operand_index: u64
+) -> bool
+    requires operand_index <= operands.length
+    reaches none
+    terminates by operands.length - operand_index
+{
+    match operand_index < operands.length {
+        true -> {
+            let operand: ScalarExitOperandSpec = operands[operand_index];
+            match operand.declared_is_non_address_integer && operand.actual_has_unique_type && operand.actual_type_id == operand.declared_type_id {
+                true -> check_scalar_exit_operands_loop(operands, operand_index + 1u64),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+// Verify whether an `ExternalCompletion::ProcessExit` terminator passes only
+// non-address scalar operands and therefore ends execution without reaching
+// caller structural storage (1:1 port of `FlowAdapter::is_scalar_process_exit`).
+public machine is_scalar_process_exit_valid(
+    structural_argument_count: u64,
+    has_unique_boundary_declaration: bool,
+    boundary_is_process_exit: bool,
+    boundary_structural_parameter_count: u64,
+    boundary_has_attachment: bool,
+    boundary_scalar_parameter_count: u64,
+    operands: @[ScalarExitOperandSpec]
+) -> bool
+    reaches none
+{
+    match structural_argument_count == 0u64 && has_unique_boundary_declaration && boundary_is_process_exit && boundary_structural_parameter_count == 0u64
+            && !boundary_has_attachment && operands.length == boundary_scalar_parameter_count {
+        true -> check_scalar_exit_operands_loop(operands, 0u64),
+        _ -> false
+    }
+}
+
+// Classify one structural arrival binding in `record_arrival_edge`:
+// - argument and parameter access must match;
+// - owned parameters consume non-unrestricted or reference-containing carriers;
+// - bindings without an exact location escape unless their indexed-borrow parent
+//   is an `ElementView` whose element type matches the parameter and carries an
+//   owned slot inventory.
+public machine classify_arrival_binding_flow(
+    argument_access: u8,
+    parameter_access: u8,
+    parameter_multiplicity: u8,
+    parameter_contains_reference: bool,
+    has_exact_location: bool,
+    parent_is_matching_element_view: bool,
+    parameter_has_owned_inventory: bool
+) -> ArrivalBindingOutcome
+    reaches none
+{
+    match argument_access == parameter_access {
+        true -> {
+            let consumes_source: bool = parameter_access == |storage_writes|::ACCESS_OWNED && (parameter_multiplicity != |storage_writes|::MULTIPLICITY_UNRESTRICTED
+                || parameter_contains_reference);
+            let tracked_element: bool = parent_is_matching_element_view && parameter_has_owned_inventory;
+            let may_escape: bool = !has_exact_location && !tracked_element;
+            ArrivalBindingOutcome {
+                valid: true,
+                defines_consumed_source: consumes_source,
+                may_escape: may_escape
+            }
+        },
+        _ -> ArrivalBindingOutcome {
+                valid: false,
+                defines_consumed_source: false,
+                may_escape: false
+            }
+    }
+}
+
+// Classify a `ReturnStructural` terminator (1:1 port of `adapt_return_structural`).
+public machine classify_structural_return_exit(
+    has_declared_returns_table: bool,
+    actual_type_id: u32,
+    expected_type_id: u32,
+    is_uninhabited_return: bool
+) -> StructuralReturnOutcome
+    reaches none
+{
+    match !has_declared_returns_table {
+        true -> StructuralReturnOutcome {
+                kind: RETURN_EXIT_NORMAL,
+                records_return: false,
+                records_normal_exit: true,
+                may_escape: true
+            },
+        _ -> {
+            match actual_type_id == expected_type_id {
+                true -> StructuralReturnOutcome {
+                        kind: RETURN_EXIT_NORMAL,
+                        records_return: true,
+                        records_normal_exit: true,
+                        may_escape: true
+                    },
+                _ -> {
+                    match is_uninhabited_return {
+                        true -> StructuralReturnOutcome {
+                                kind: RETURN_EXIT_UNINHABITED,
+                                records_return: false,
+                                records_normal_exit: false,
+                                may_escape: false
+                            },
+                        _ -> StructuralReturnOutcome {
+                                kind: RETURN_EXIT_REFUSED,
+                                records_return: false,
+                                records_normal_exit: false,
+                                may_escape: false
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Determine whether a terminal invocation conservatively invalidates contents
+// (1:1 port of `adapt_terminal_invocation`).
+public machine terminal_invocation_invalidates_contents(
+    has_direct_call: bool,
+    all_arguments_resolved: bool,
+    is_public_invalidating_target: bool
+) -> bool
+    reaches none
+{
+    !has_direct_call || !all_arguments_resolved || is_public_invalidating_target
+}
+
+machine validate_unknown_contents_handback_loop(
+    entries: @[UnknownContentsHandbackEntry],
+    entry_index: u64
+) -> bool
+    requires entry_index <= entries.length
+    reaches none
+    terminates by entries.length - entry_index
+{
+    match entry_index < entries.length {
+        true -> {
+            let entry: UnknownContentsHandbackEntry = entries[entry_index];
+            match entry.contents_kind == UNKNOWN_CONTENTS_VALUE && entry.ends_with_unknown_contents_segment {
+                true -> validate_unknown_contents_handback_loop(entries, entry_index + 1u64),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+// Validate unknown-contents handback entries on a normal exit for an exclusive
+// borrow parameter (1:1 port of `record_normal_exit_handbacks`).
+public machine validate_normal_exit_unknown_contents(
+    parameter_is_exclusive_borrow: bool,
+    entries: @[UnknownContentsHandbackEntry]
+) -> bool
+    reaches none
+{
+    match !parameter_is_exclusive_borrow {
+        true -> true,
+        _ -> validate_unknown_contents_handback_loop(entries, 0u64)
+    }
+}

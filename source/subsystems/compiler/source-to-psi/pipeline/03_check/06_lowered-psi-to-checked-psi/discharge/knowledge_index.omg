@@ -1,0 +1,1904 @@
+// Stage 06 dominating knowledge indexing, cone-of-influence construction,
+// and stamped BFS connectedness filtering.
+// 1:1 port of `06_lowered-program-to-checked-program/src/discharge/knowledge_index.rs`
+// using flat CSR tables for block rows, edge-target rows, value->row, and row->value adjacency.
+
+public const JUST_OTHER: u8 = 0u8;
+public const JUST_OP_SEMANTICS: u8 = 1u8;
+public const JUST_CALLEE_GUARANTEE: u8 = 2u8;
+public const JUST_FORMAL_TYPE: u8 = 3u8;
+
+public const LOC_BLOCK: u8 = 0u8;
+public const LOC_EDGE_DOMINATED: u8 = 1u8;
+public const LOC_EXACT_EDGE: u8 = 2u8;
+public const LOC_CLEANUP: u8 = 3u8;
+
+public const QUERY_BLOCK_POINT: u8 = 0u8;
+public const QUERY_EDGE_POINT: u8 = 1u8;
+public const QUERY_CLEANUP_POINT: u8 = 2u8;
+
+public const NARROW_ALL: u8 = 0u8;
+public const NARROW_NARROWED: u8 = 1u8;
+
+public const NO_DEF: u32 = 4294967295u32;
+public const NO_IDOM: u64 = 18446744073709551615u64;
+public const MAX_STAMP: u32 = 4294967295u32;
+
+public data DominanceInterval [copy] {
+    start: u64;
+    end: u64;
+    idom_slot: u64;
+}
+
+public data ValueOriginInfo [copy] {
+    is_operation: bool;
+    op_id: u64;
+}
+
+public data DefinitionRowMeta [copy] {
+    justification: u8;
+    op_id: u64;
+    // For CalleeGuarantee: whether proposition is `Equal(Value(lhs_val), rhs_expr)`
+    // where `rhs_expr` is non-value and does not mention `lhs_val`.
+    is_pure_eq_def: bool;
+    lhs_val_id: u64;
+}
+
+public data DefinedResult [copy] {
+    has_def: bool;
+    val_id: u64;
+}
+
+public data ValueRowRef [copy] {
+    traversal_start: u64;
+    pos: u64;
+    row_idx: u32;
+}
+
+public data BlockKnowledgeRow [copy] {
+    pos: u64;
+    row_idx: u32;
+}
+
+public data ExactEdgeRow [copy] {
+    edge_id: u64;
+    row_idx: u32;
+}
+
+public data RowLocation [copy] {
+    kind: u8;
+    // Block slot (0-based) for LOC_BLOCK and LOC_EDGE_DOMINATED.
+    block_slot: u64;
+    // Position within block for LOC_BLOCK.
+    pos: u64;
+    // Exact edge id for LOC_EXACT_EDGE / LOC_CLEANUP.
+    edge_id: u64;
+    // Cleanup ordinal for LOC_CLEANUP (0..).
+    cleanup_ordinal: u64;
+}
+
+public data NarrowResult [copy] {
+    status: u8;
+    kept_count: u64;
+    next_stamp: u32;
+    total_dominating: u64;
+}
+
+public machine interval_dominates(
+    outer: DominanceInterval,
+    inner: DominanceInterval
+) -> bool {
+    match outer.start <= inner.start && inner.end <= outer.end {
+        true -> true,
+        false -> false
+    }
+}
+
+// 1:1 port of `knowledge_index.rs::is_definition`.
+public machine is_definition_row(
+    meta: DefinitionRowMeta,
+    value_origins: @[ValueOriginInfo]
+) -> bool {
+    match meta.justification {
+        1u8 -> true,
+        2u8 -> {
+            match meta.is_pure_eq_def && meta.lhs_val_id > 0u64 && meta.lhs_val_id - 1u64 < value_origins.length {
+                true -> value_origins[meta.lhs_val_id - 1u64].is_operation,
+                false -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+// 1:1 port of `knowledge_index.rs::defined_value`.
+public machine defined_value_of_row(
+    meta: DefinitionRowMeta,
+    row_values: @[u64],
+    row_value_count: u64,
+    value_origins: @[ValueOriginInfo]
+) -> DefinedResult
+    requires row_value_count <= row_values.length
+{
+    match meta.justification {
+        1u8 -> find_unique_op_result(0u64, row_value_count, meta.op_id, false, 0u64, row_values, value_origins),
+        2u8 -> {
+            match meta.is_pure_eq_def && meta.lhs_val_id > 0u64 && meta.lhs_val_id - 1u64 < value_origins.length {
+                true -> {
+                    match value_origins[meta.lhs_val_id - 1u64].is_operation {
+                        true -> DefinedResult { has_def: true, val_id: meta.lhs_val_id },
+                        false -> DefinedResult { has_def: false, val_id: 0u64 }
+                    }
+                },
+                false -> DefinedResult { has_def: false, val_id: 0u64 }
+            }
+        },
+        _ -> DefinedResult { has_def: false, val_id: 0u64 }
+    }
+}
+
+machine find_unique_op_result(
+    idx: u64,
+    count: u64,
+    op_id: u64,
+    found_any: bool,
+    found_val: u64,
+    row_values: @[u64],
+    value_origins: @[ValueOriginInfo]
+) -> DefinedResult
+    requires idx <= count
+    requires count <= row_values.length
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> DefinedResult { has_def: found_any, val_id: found_val },
+        false -> {
+            let val_id: u64 = row_values[idx];
+            let matches_op: bool = match val_id > 0u64 && val_id - 1u64 < value_origins.length {
+                true -> {
+                    let info: ValueOriginInfo = value_origins[val_id - 1u64];
+                    info.is_operation && info.op_id == op_id
+                },
+                false -> false
+            };
+            match matches_op {
+                true -> {
+                    match found_any {
+                        false -> find_unique_op_result(idx + 1u64, count, op_id, true, val_id, row_values, value_origins),
+                        true -> {
+                            match found_val == val_id {
+                                true -> find_unique_op_result(idx + 1u64, count, op_id, true, found_val, row_values, value_origins),
+                                false -> DefinedResult { has_def: false, val_id: 0u64 }
+                            }
+                        }
+                    }
+                },
+                false -> find_unique_op_result(idx + 1u64, count, op_id, found_any, found_val, row_values, value_origins)
+            }
+        }
+    }
+}
+
+// Computes per-block strict-dominator counts in preorder along `idom` links
+// (1:1 port of `SharedKnowledgeIndex::new` lines 344-362).
+public machine build_strict_dom_counts(
+    block_count: u64,
+    preorder_slots: @[u64],
+    doms: @[DominanceInterval],
+    block_row_offsets: @[u64],
+    edge_target_offsets: @[u64],
+    strict_dom_block_count: @mutable [u64],
+    strict_dom_edge_count: @mutable [u64]
+)
+    requires block_count <= 1048576u64
+    requires block_count <= preorder_slots.length
+    requires block_count <= doms.length
+    requires block_row_offsets.length > 0u64
+    requires block_count <= block_row_offsets.length - 1u64
+    requires edge_target_offsets.length > 0u64
+    requires block_count <= edge_target_offsets.length - 1u64
+    requires block_count <= strict_dom_block_count.length
+    requires block_count <= strict_dom_edge_count.length
+{
+    zero_u64(strict_dom_block_count, 0u64, block_count);
+    zero_u64(strict_dom_edge_count, 0u64, block_count);
+    strict_dom_step(0u64, block_count, preorder_slots, doms, block_row_offsets, edge_target_offsets, strict_dom_block_count, strict_dom_edge_count);
+}
+
+machine strict_dom_step(
+    idx: u64,
+    block_count: u64,
+    preorder_slots: @[u64],
+    doms: @[DominanceInterval],
+    block_row_offsets: @[u64],
+    edge_target_offsets: @[u64],
+    strict_dom_block_count: @mutable [u64],
+    strict_dom_edge_count: @mutable [u64]
+)
+    requires idx <= block_count
+    requires block_count <= 1048576u64
+    requires block_count <= preorder_slots.length
+    requires block_count <= doms.length
+    requires block_row_offsets.length > 0u64
+    requires block_count <= block_row_offsets.length - 1u64
+    requires edge_target_offsets.length > 0u64
+    requires block_count <= edge_target_offsets.length - 1u64
+    requires block_count <= strict_dom_block_count.length
+    requires block_count <= strict_dom_edge_count.length
+    terminates by block_count - idx
+{
+    match idx >= block_count {
+        true -> {
+        },
+        false -> {
+            let slot: u64 = preorder_slots[idx];
+            match slot < block_count && slot < doms.length && slot < strict_dom_block_count.length && slot < strict_dom_edge_count.length {
+                true -> {
+                    let d: DominanceInterval = doms[slot];
+                    let parent: u64 = d.idom_slot;
+                    match parent < 1048576u64 {
+                        true -> {
+                            let next_p: u64 = parent + 1u64;
+                            match parent < block_count && parent < strict_dom_block_count.length && parent < strict_dom_edge_count.length && parent < block_row_offsets.length
+                                    && next_p < block_row_offsets.length && parent < edge_target_offsets.length && next_p < edge_target_offsets.length {
+                                true -> {
+                                    let b_start: u64 = block_row_offsets[parent];
+                                    let b_end: u64 = block_row_offsets[next_p];
+                                    let b_len: u64 = match b_end >= b_start {
+                                        true -> {
+                                            b_end - b_start
+                                        },
+                                        false -> 0u64
+                                    };
+                                    let e_start: u64 = edge_target_offsets[parent];
+                                    let e_end: u64 = edge_target_offsets[next_p];
+                                    let e_len: u64 = match e_end >= e_start {
+                                        true -> {
+                                            e_end - e_start
+                                        },
+                                        false -> 0u64
+                                    };
+                                    let p_bc: u64 = strict_dom_block_count[parent];
+                                    let p_ec: u64 = strict_dom_edge_count[parent];
+                                    match p_bc <= 18446744073709551615u64 - b_len {
+                                        true -> {
+                                            strict_dom_block_count[slot] = p_bc + b_len;
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                    match p_ec <= 18446744073709551615u64 - e_len {
+                                        true -> {
+                                            strict_dom_edge_count[slot] = p_ec + e_len;
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                },
+                                false -> {
+                                }
+                            };
+                        },
+                        false -> {
+                        }
+                    };
+                },
+                false -> {
+                }
+            };
+            strict_dom_step(
+                idx + 1u64,
+                block_count,
+                preorder_slots,
+                doms,
+                block_row_offsets,
+                edge_target_offsets,
+                strict_dom_block_count,
+                strict_dom_edge_count
+            )
+        }
+    }
+}
+
+// Builds directed cone-of-influence adjacency CSR (`cone_val_row_offsets` / `cone_val_rows`)
+// from full `val_row_offsets` / `val_rows` (1:1 port of `SharedKnowledgeIndex::new` lines 454-526).
+// Pure single-result definitions expand backward from their result, and only expand forward
+// from operands when their result reaches a non-FormalType constraint row.
+public machine build_cone_of_influence(
+    val_count: u64,
+    row_count: u64,
+    row_def_dense: @[u32],
+    row_seeds_constraint: @[u8],
+    row_val_offsets: @[u64],
+    row_vals: @[u32],
+    val_row_offsets: @[u64],
+    val_rows: @[ValueRowRef],
+    val_def_offsets: @mutable [u64],
+    val_def_cursor: @mutable [u64],
+    val_def_rows: @mutable [u32],
+    val_constrained: @mutable [u8],
+    def_reaches_constraint: @mutable [u8],
+    work: @mutable [u32],
+    cone_val_row_offsets: @mutable [u64],
+    cone_val_rows: @mutable [ValueRowRef]
+) -> u64
+    requires val_count <= 1048576u64
+    requires row_count <= 1048576u64
+    requires row_count <= row_def_dense.length
+    requires row_count <= row_seeds_constraint.length
+    requires row_val_offsets.length > 0u64
+    requires row_count <= row_val_offsets.length - 1u64
+    requires val_row_offsets.length > 0u64
+    requires val_count <= val_row_offsets.length - 1u64
+    requires val_def_offsets.length > 0u64
+    requires val_count <= val_def_offsets.length - 1u64
+    requires val_count <= val_def_cursor.length
+    requires val_count <= val_constrained.length
+    requires row_count <= def_reaches_constraint.length
+    requires val_count <= work.length
+    requires cone_val_row_offsets.length > 0u64
+    requires val_count <= cone_val_row_offsets.length - 1u64
+{
+    zero_u64(val_def_offsets, 0u64, val_count + 1u64);
+    zero_u8(val_constrained, 0u64, val_count);
+    zero_u8(def_reaches_constraint, 0u64, row_count);
+
+    // 1. Build CSR `val_def_offsets` / `val_def_rows` mapping dense value -> definition rows.
+    count_val_defs(0u64, row_count, val_count, row_def_dense, val_def_offsets);
+    let total_defs: u64 = prefix_sum_offsets(0u64, val_count, 0u64, val_def_offsets, val_def_cursor);
+    match total_defs <= val_def_rows.length {
+        true -> {
+            scatter_val_defs(0u64, row_count, val_count, row_def_dense, val_def_cursor, val_def_rows);
+            // 2. Seed constrained values from every non-FormalType constraint row.
+            let initial_sp: u64 = seed_constrained_rows(
+                0u64,
+                0u64,
+                row_count,
+                val_count,
+                row_seeds_constraint,
+                row_val_offsets,
+                row_vals,
+                val_constrained,
+                work
+            );
+            // 3. Backward-propagate through pure definitions to mark `def_reaches_constraint`.
+            propagate_constraints(
+                initial_sp,
+                val_count + 1u64,
+                val_count,
+                row_count,
+                val_def_offsets,
+                val_def_rows,
+                row_val_offsets,
+                row_vals,
+                val_constrained,
+                def_reaches_constraint,
+                work
+            );
+            // 4. Filter `val_rows` into `cone_val_rows`.
+            cone_val_row_offsets[0u64] = 0u64;
+            filter_cone_values(
+                0u64,
+                0u64,
+                val_count,
+                row_count,
+                row_def_dense,
+                def_reaches_constraint,
+                val_row_offsets,
+                val_rows,
+                cone_val_row_offsets,
+                cone_val_rows
+            )
+        },
+        false -> 0u64
+    }
+}
+
+machine zero_u64(
+    buf: @mutable [u64],
+    idx: u64,
+    count: u64
+)
+    requires idx <= count
+    requires count <= buf.length
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> {
+        },
+        false -> {
+            buf[idx] = 0u64;
+            zero_u64(buf, idx + 1u64, count)
+        }
+    }
+}
+
+machine zero_u32(
+    buf: @mutable [u32],
+    idx: u64,
+    count: u64
+)
+    requires idx <= count
+    requires count <= buf.length
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> {
+        },
+        false -> {
+            buf[idx] = 0u32;
+            zero_u32(buf, idx + 1u64, count)
+        }
+    }
+}
+
+machine zero_u8(
+    buf: @mutable [u8],
+    idx: u64,
+    count: u64
+)
+    requires idx <= count
+    requires count <= buf.length
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> {
+        },
+        false -> {
+            buf[idx] = 0u8;
+            zero_u8(buf, idx + 1u64, count)
+        }
+    }
+}
+
+machine count_val_defs(
+    row_idx: u64,
+    row_count: u64,
+    val_count: u64,
+    row_def_dense: @[u32],
+    val_def_offsets: @mutable [u64]
+)
+    requires row_idx <= row_count
+    requires row_count <= row_def_dense.length
+    requires val_count <= 1048576u64
+    requires val_def_offsets.length > 0u64
+    requires val_count <= val_def_offsets.length - 1u64
+    terminates by row_count - row_idx
+{
+    match row_idx >= row_count {
+        true -> {
+        },
+        false -> {
+            let def_v: u32 = row_def_dense[row_idx];
+            match def_v != NO_DEF {
+                true -> {
+                    let dv: u64 = def_v as u64;
+                    match dv < val_count && dv < 1048576u64 {
+                        true -> {
+                            match dv + 1u64 < val_def_offsets.length {
+                                true -> {
+                                    let cur: u64 = val_def_offsets[dv + 1u64];
+                                    match cur < 1048576u64 {
+                                        true -> {
+                                            val_def_offsets[dv + 1u64] = cur + 1u64;
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                },
+                                false -> {
+                                }
+                            };
+                        },
+                        false -> {
+                        }
+                    };
+                },
+                false -> {
+                }
+            };
+            count_val_defs(row_idx + 1u64, row_count, val_count, row_def_dense, val_def_offsets)
+        }
+    }
+}
+
+machine prefix_sum_offsets(
+    slot: u64,
+    count: u64,
+    running: u64,
+    offsets: @mutable [u64],
+    cursor: @mutable [u64]
+) -> u64
+    requires slot <= count
+    requires count <= 1048576u64
+    requires offsets.length > 0u64
+    requires count <= offsets.length - 1u64
+    requires count <= cursor.length
+    terminates by count - slot
+{
+    match slot >= count {
+        true -> running,
+        false -> {
+            let deg: u64 = offsets[slot + 1u64];
+            cursor[slot] = running;
+            let next_running: u64 = match running <= 18446744073709551615u64 - deg {
+                true -> {
+                    running + deg
+                },
+                false -> 18446744073709551615u64
+            };
+            offsets[slot + 1u64] = next_running;
+            prefix_sum_offsets(slot + 1u64, count, next_running, offsets, cursor)
+        }
+    }
+}
+
+machine scatter_val_defs(
+    row_idx: u64,
+    row_count: u64,
+    val_count: u64,
+    row_def_dense: @[u32],
+    val_def_cursor: @mutable [u64],
+    val_def_rows: @mutable [u32]
+)
+    requires row_idx <= row_count
+    requires row_count <= 1048576u64
+    requires row_count <= row_def_dense.length
+    requires val_count <= val_def_cursor.length
+    terminates by row_count - row_idx
+{
+    match row_idx >= row_count {
+        true -> {
+        },
+        false -> {
+            let def_v: u32 = row_def_dense[row_idx];
+            match def_v != NO_DEF {
+                true -> {
+                    let dv: u64 = def_v as u64;
+                    match dv < val_count && dv < val_def_cursor.length {
+                        true -> {
+                            let pos: u64 = val_def_cursor[dv];
+                            match pos < val_def_rows.length && pos < 18446744073709551615u64 {
+                                true -> {
+                                    val_def_rows[pos] = row_idx as u32;
+                                    val_def_cursor[dv] = pos + 1u64;
+                                },
+                                false -> {
+                                }
+                            };
+                        },
+                        false -> {
+                        }
+                    };
+                },
+                false -> {
+                }
+            };
+            scatter_val_defs(row_idx + 1u64, row_count, val_count, row_def_dense, val_def_cursor, val_def_rows)
+        }
+    }
+}
+
+machine seed_constrained_rows(
+    row_idx: u64,
+    sp: u64,
+    row_count: u64,
+    val_count: u64,
+    row_seeds_constraint: @[u8],
+    row_val_offsets: @[u64],
+    row_vals: @[u32],
+    val_constrained: @mutable [u8],
+    work: @mutable [u32]
+) -> u64
+    requires row_idx <= row_count
+    requires row_count <= 1048576u64
+    requires row_count <= row_seeds_constraint.length
+    requires row_val_offsets.length > 0u64
+    requires row_count <= row_val_offsets.length - 1u64
+    requires val_count <= val_constrained.length
+    requires val_count <= work.length
+    terminates by row_count - row_idx
+{
+    match row_idx >= row_count {
+        true -> sp,
+        false -> {
+            let next_sp: u64 = match row_seeds_constraint[row_idx] != 0u8 {
+                true -> {
+                    let v_start: u64 = row_val_offsets[row_idx];
+                    let v_end: u64 = row_val_offsets[row_idx + 1u64];
+                    match v_start <= v_end && v_end <= row_vals.length {
+                        true -> mark_values_constrained(v_start, v_end, sp, val_count, row_vals, val_constrained, work),
+                        false -> sp
+                    }
+                },
+                false -> sp
+            };
+            seed_constrained_rows(row_idx + 1u64, next_sp, row_count, val_count, row_seeds_constraint, row_val_offsets, row_vals, val_constrained, work)
+        }
+    }
+}
+
+machine mark_values_constrained(
+    idx: u64,
+    end: u64,
+    sp: u64,
+    val_count: u64,
+    row_vals: @[u32],
+    val_constrained: @mutable [u8],
+    work: @mutable [u32]
+) -> u64
+    requires idx <= end
+    requires end <= row_vals.length
+    requires val_count <= val_constrained.length
+    requires val_count <= work.length
+    terminates by end - idx
+{
+    match idx >= end {
+        true -> sp,
+        false -> {
+            let dense_u32: u32 = row_vals[idx];
+            let dense: u64 = dense_u32 as u64;
+            let next_sp: u64 = match dense < val_count && dense < val_constrained.length && sp < work.length {
+                true -> {
+                    match val_constrained[dense] == 0u8 {
+                        true -> {
+                            val_constrained[dense] = 1u8;
+                            work[sp] = dense_u32;
+                            sp + 1u64
+                        },
+                        false -> sp
+                    }
+                },
+                false -> sp
+            };
+            mark_values_constrained(idx + 1u64, end, next_sp, val_count, row_vals, val_constrained, work)
+        }
+    }
+}
+
+machine propagate_constraints(
+    sp: u64,
+    budget: u64,
+    val_count: u64,
+    row_count: u64,
+    val_def_offsets: @[u64],
+    val_def_rows: @[u32],
+    row_val_offsets: @[u64],
+    row_vals: @[u32],
+    val_constrained: @mutable [u8],
+    def_reaches_constraint: @mutable [u8],
+    work: @mutable [u32]
+)
+    requires val_count <= 1048576u64
+    requires row_count <= 1048576u64
+    requires val_def_offsets.length > 0u64
+    requires val_count <= val_def_offsets.length - 1u64
+    requires row_val_offsets.length > 0u64
+    requires row_count <= row_val_offsets.length - 1u64
+    requires val_count <= val_constrained.length
+    requires row_count <= def_reaches_constraint.length
+    requires val_count <= work.length
+    terminates by budget
+{
+    match sp == 0u64 || budget == 0u64 {
+        true -> {
+        },
+        false -> {
+            let next_sp: u64 = sp - 1u64;
+            match next_sp < work.length {
+                true -> {
+                    let dense: u64 = work[next_sp] as u64;
+                    match dense < val_count && dense < 1048576u64 && dense + 1u64 < val_def_offsets.length {
+                        true -> {
+                            let d_start: u64 = val_def_offsets[dense];
+                            let d_end: u64 = val_def_offsets[dense + 1u64];
+                            let pushed_sp: u64 = match d_start <= d_end && d_end <= val_def_rows.length {
+                                true ->
+                                    expand_def_rows(
+                                        d_start,
+                                        d_end,
+                                        next_sp,
+                                        val_count,
+                                        row_count,
+                                        val_def_rows,
+                                        row_val_offsets,
+                                        row_vals,
+                                        val_constrained,
+                                        def_reaches_constraint,
+                                        work
+                                    ),
+                                false -> next_sp
+                            };
+                            propagate_constraints(
+                                pushed_sp,
+                                budget - 1u64,
+                                val_count,
+                                row_count,
+                                val_def_offsets,
+                                val_def_rows,
+                                row_val_offsets,
+                                row_vals,
+                                val_constrained,
+                                def_reaches_constraint,
+                                work
+                            )
+                        },
+                        false -> {
+                        }
+                    }
+                },
+                false -> {
+                }
+            }
+        }
+    }
+}
+
+machine expand_def_rows(
+    idx: u64,
+    end: u64,
+    sp: u64,
+    val_count: u64,
+    row_count: u64,
+    val_def_rows: @[u32],
+    row_val_offsets: @[u64],
+    row_vals: @[u32],
+    val_constrained: @mutable [u8],
+    def_reaches_constraint: @mutable [u8],
+    work: @mutable [u32]
+) -> u64
+    requires idx <= end
+    requires end <= val_def_rows.length
+    requires row_count <= 1048576u64
+    requires row_val_offsets.length > 0u64
+    requires row_count <= row_val_offsets.length - 1u64
+    requires val_count <= val_constrained.length
+    requires row_count <= def_reaches_constraint.length
+    requires val_count <= work.length
+    terminates by end - idx
+{
+    match idx >= end {
+        true -> sp,
+        false -> {
+            let r_idx: u64 = val_def_rows[idx] as u64;
+            let next_sp: u64 = match r_idx < row_count && r_idx < 1048576u64 && r_idx < def_reaches_constraint.length && r_idx < row_val_offsets.length
+                    && r_idx + 1u64 < row_val_offsets.length {
+                true -> {
+                    match def_reaches_constraint[r_idx] == 0u8 {
+                        true -> {
+                            def_reaches_constraint[r_idx] = 1u8;
+                            let v_start: u64 = row_val_offsets[r_idx];
+                            let v_end: u64 = row_val_offsets[r_idx + 1u64];
+                            match v_start <= v_end && v_end <= row_vals.length {
+                                true -> mark_values_constrained(v_start, v_end, sp, val_count, row_vals, val_constrained, work),
+                                false -> sp
+                            }
+                        },
+                        false -> sp
+                    }
+                },
+                false -> sp
+            };
+            expand_def_rows(
+                idx + 1u64,
+                end,
+                next_sp,
+                val_count,
+                row_count,
+                val_def_rows,
+                row_val_offsets,
+                row_vals,
+                val_constrained,
+                def_reaches_constraint,
+                work
+            )
+        }
+    }
+}
+
+machine filter_cone_values(
+    dense: u64,
+    out_len: u64,
+    val_count: u64,
+    row_count: u64,
+    row_def_dense: @[u32],
+    def_reaches_constraint: @[u8],
+    val_row_offsets: @[u64],
+    val_rows: @[ValueRowRef],
+    cone_val_row_offsets: @mutable [u64],
+    cone_val_rows: @mutable [ValueRowRef]
+) -> u64
+    requires dense <= val_count
+    requires val_count <= 1048576u64
+    requires row_count <= row_def_dense.length
+    requires row_count <= def_reaches_constraint.length
+    requires val_row_offsets.length > 0u64
+    requires val_count <= val_row_offsets.length - 1u64
+    requires cone_val_row_offsets.length > 0u64
+    requires val_count <= cone_val_row_offsets.length - 1u64
+    terminates by val_count - dense
+{
+    match dense >= val_count {
+        true -> out_len,
+        false -> {
+            let start: u64 = val_row_offsets[dense];
+            let end: u64 = val_row_offsets[dense + 1u64];
+            let next_len: u64 = match start <= end && end <= val_rows.length {
+                true -> filter_one_val_cone(start, end, out_len, dense as u32, row_count, row_def_dense, def_reaches_constraint, val_rows, cone_val_rows),
+                false -> out_len
+            };
+            cone_val_row_offsets[dense + 1u64] = next_len;
+            filter_cone_values(
+                dense + 1u64,
+                next_len,
+                val_count,
+                row_count,
+                row_def_dense,
+                def_reaches_constraint,
+                val_row_offsets,
+                val_rows,
+                cone_val_row_offsets,
+                cone_val_rows
+            )
+        }
+    }
+}
+
+machine filter_one_val_cone(
+    idx: u64,
+    end: u64,
+    out_len: u64,
+    dense_u32: u32,
+    row_count: u64,
+    row_def_dense: @[u32],
+    def_reaches_constraint: @[u8],
+    val_rows: @[ValueRowRef],
+    cone_val_rows: @mutable [ValueRowRef]
+) -> u64
+    requires idx <= end
+    requires end <= val_rows.length
+    requires row_count <= row_def_dense.length
+    requires row_count <= def_reaches_constraint.length
+    terminates by end - idx
+{
+    match idx >= end {
+        true -> out_len,
+        false -> {
+            let entry: ValueRowRef = val_rows[idx];
+            let r_idx: u64 = entry.row_idx as u64;
+            let keep: bool = match r_idx < row_count && r_idx < row_def_dense.length && r_idx < def_reaches_constraint.length {
+                true -> {
+                    let def_v: u32 = row_def_dense[r_idx];
+                    def_v == NO_DEF || def_v == dense_u32 || def_reaches_constraint[r_idx] != 0u8
+                },
+                false -> false
+            };
+            let next_len: u64 = match keep && out_len < cone_val_rows.length {
+                true -> {
+                    cone_val_rows[out_len] = entry;
+                    out_len + 1u64
+                },
+                false -> out_len
+            };
+            filter_one_val_cone(idx + 1u64, end, next_len, dense_u32, row_count, row_def_dense, def_reaches_constraint, val_rows, cone_val_rows)
+        }
+    }
+}
+
+// Binary-search prefix limit for `(entry.traversal_start, entry.pos) <= (used_start, used_pos)`.
+machine partition_val_rows(
+    entries: @[ValueRowRef],
+    lo: u64,
+    hi: u64,
+    budget: u64,
+    used_start: u64,
+    used_pos: u64
+) -> u64
+    requires lo <= hi
+    requires hi <= entries.length
+    terminates by budget
+{
+    match lo >= hi || budget == 0u64 {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match mid >= lo && mid < hi {
+                true -> {
+                    let e: ValueRowRef = entries[mid];
+                    let le: bool = e.traversal_start < used_start || (e.traversal_start == used_start && e.pos <= used_pos);
+                    match le {
+                        true -> partition_val_rows(entries, mid + 1u64, hi, budget - 1u64, used_start, used_pos),
+                        false -> partition_val_rows(entries, lo, mid, budget - 1u64, used_start, used_pos)
+                    }
+                },
+                false -> lo
+            }
+        }
+    }
+}
+
+machine partition_block_rows(
+    rows: @[BlockKnowledgeRow],
+    lo: u64,
+    hi: u64,
+    budget: u64,
+    used_pos: u64
+) -> u64
+    requires lo <= hi
+    requires hi <= rows.length
+    terminates by budget
+{
+    match lo >= hi || budget == 0u64 {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match mid >= lo && mid < hi {
+                true -> {
+                    match rows[mid].pos <= used_pos {
+                        true -> partition_block_rows(rows, mid + 1u64, hi, budget - 1u64, used_pos),
+                        false -> partition_block_rows(rows, lo, mid, budget - 1u64, used_pos)
+                    }
+                },
+                false -> lo
+            }
+        }
+    }
+}
+
+machine partition_exact_edges(
+    rows: @[ExactEdgeRow],
+    lo: u64,
+    hi: u64,
+    budget: u64,
+    used_edge: u64
+) -> u64
+    requires lo <= hi
+    requires hi <= rows.length
+    terminates by budget
+{
+    match lo >= hi || budget == 0u64 {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match mid >= lo && mid < hi {
+                true -> {
+                    match rows[mid].edge_id < used_edge {
+                        true -> partition_exact_edges(rows, mid + 1u64, hi, budget - 1u64, used_edge),
+                        false -> partition_exact_edges(rows, lo, mid, budget - 1u64, used_edge)
+                    }
+                },
+                false -> lo
+            }
+        }
+    }
+}
+
+// Dominance predicate for a single knowledge row against query point
+// (1:1 port of `SharedKnowledgeIndex::dominates_row`).
+public machine row_dominates_query(
+    loc: RowLocation,
+    query_kind: u8,
+    used_block: u64,
+    used_pos: u64,
+    used_edge: u64,
+    used_cleanup_ord: u64,
+    doms: @[DominanceInterval]
+) -> bool
+    requires used_block < doms.length
+{
+    let used_dom: DominanceInterval = doms[used_block];
+    match loc.kind {
+        0u8 -> {
+            match loc.block_slot == used_block {
+                true -> {
+                    loc.pos <= used_pos
+                },
+                false -> {
+                    match loc.block_slot < doms.length {
+                        true -> interval_dominates(doms[loc.block_slot], used_dom),
+                        false -> false
+                    }
+                }
+            }
+        },
+        1u8 -> {
+            match loc.block_slot < doms.length {
+                true -> {
+                    let dom_ok: bool = interval_dominates(doms[loc.block_slot], used_dom);
+                    match query_kind == QUERY_EDGE_POINT {
+                        true -> {
+                            dom_ok || loc.edge_id == used_edge
+                        },
+                        false -> dom_ok
+                    }
+                },
+                false -> false
+            }
+        },
+        2u8 -> {
+            query_kind == QUERY_EDGE_POINT && loc.edge_id == used_edge
+        },
+        3u8 -> {
+            match query_kind {
+                2u8 -> {
+                    loc.edge_id == used_edge && loc.cleanup_ordinal <= used_cleanup_ord
+                },
+                1u8 -> {
+                    loc.edge_id == used_edge
+                },
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+// Exact count of dominating knowledge rows at a query point
+// (1:1 port of `SharedKnowledgeIndex::count_dominating` using flat CSR block & edge-target tables).
+public machine count_dominating_rows(
+    block_count: u64,
+    query_kind: u8,
+    used_block: u64,
+    used_pos: u64,
+    used_edge: u64,
+    used_cleanup_ord: u64,
+    has_edge_or_cleanup: bool,
+    doms: @[DominanceInterval],
+    row_locations: @[RowLocation],
+    strict_dom_block_count: @[u64],
+    strict_dom_edge_count: @[u64],
+    block_row_offsets: @[u64],
+    block_rows: @[BlockKnowledgeRow],
+    edge_target_offsets: @[u64],
+    edge_target_rows: @[u32],
+    exact_edge_rows: @[ExactEdgeRow],
+    exact_edge_count: u64,
+    cleanup_rows: @[u32],
+    cleanup_count: u64
+) -> u64
+    requires block_count <= 1048576u64
+    requires used_block < block_count
+    requires block_count <= doms.length
+    requires block_count <= strict_dom_block_count.length
+    requires block_count <= strict_dom_edge_count.length
+    requires block_row_offsets.length > 0u64
+    requires block_count <= block_row_offsets.length - 1u64
+    requires edge_target_offsets.length > 0u64
+    requires block_count <= edge_target_offsets.length - 1u64
+    requires exact_edge_count <= exact_edge_rows.length
+    requires cleanup_count <= cleanup_rows.length
+{
+    let b_start: u64 = block_row_offsets[used_block];
+    let b_end: u64 = block_row_offsets[used_block + 1u64];
+    let in_block: u64 = match b_start <= b_end && b_end <= block_rows.length {
+        true -> {
+            let cut: u64 = partition_block_rows(block_rows, b_start, b_end, b_end - b_start, used_pos);
+            match cut >= b_start {
+                true -> {
+                    cut - b_start
+                },
+                false -> 0u64
+            }
+        },
+        false -> 0u64
+    };
+    let base_total: u64 = saturating_add_u64(strict_dom_block_count[used_block], in_block);
+    match !has_edge_or_cleanup {
+        true -> base_total,
+        false -> {
+            let with_edge_targets: u64 = match query_kind == QUERY_BLOCK_POINT {
+                true -> {
+                    let e_start: u64 = edge_target_offsets[used_block];
+                    let e_end: u64 = edge_target_offsets[used_block + 1u64];
+                    let e_len: u64 = match e_end >= e_start {
+                        true -> {
+                            e_end - e_start
+                        },
+                        false -> 0u64
+                    };
+                    saturating_add_u64(saturating_add_u64(base_total, strict_dom_edge_count[used_block]), e_len)
+                },
+                false -> {
+                    let chain_edges: u64 = walk_idom_edge_rows(
+                        used_block,
+                        block_count,
+                        0u64,
+                        block_count,
+                        query_kind,
+                        used_block,
+                        used_pos,
+                        used_edge,
+                        used_cleanup_ord,
+                        doms,
+                        row_locations,
+                        edge_target_offsets,
+                        edge_target_rows
+                    );
+                    let with_chain: u64 = saturating_add_u64(base_total, chain_edges);
+                    match query_kind == QUERY_EDGE_POINT {
+                        true -> {
+                            let start_idx: u64 = partition_exact_edges(exact_edge_rows, 0u64, exact_edge_count, exact_edge_count, used_edge);
+                            let extra: u64 = match start_idx <= exact_edge_count {
+                                true -> count_exact_edge_extra(start_idx, exact_edge_count, 0u64, used_edge, used_block, doms, row_locations, exact_edge_rows),
+                                false -> 0u64
+                            };
+                            saturating_add_u64(with_chain, extra)
+                        },
+                        false -> with_chain
+                    }
+                }
+            };
+            let cleanup_extra: u64 = count_dominating_cleanup(
+                0u64,
+                cleanup_count,
+                0u64,
+                query_kind,
+                used_block,
+                used_pos,
+                used_edge,
+                used_cleanup_ord,
+                doms,
+                row_locations,
+                cleanup_rows
+            );
+            saturating_add_u64(with_edge_targets, cleanup_extra)
+        }
+    }
+}
+
+machine saturating_add_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    match a <= 18446744073709551615u64 - b {
+        true -> {
+            a + b
+        },
+        false -> 18446744073709551615u64
+    }
+}
+
+machine walk_idom_edge_rows(
+    cur_block: u64,
+    budget: u64,
+    acc: u64,
+    block_count: u64,
+    query_kind: u8,
+    used_block: u64,
+    used_pos: u64,
+    used_edge: u64,
+    used_cleanup_ord: u64,
+    doms: @[DominanceInterval],
+    row_locations: @[RowLocation],
+    edge_target_offsets: @[u64],
+    edge_target_rows: @[u32]
+) -> u64
+    requires block_count <= 1048576u64
+    requires used_block < block_count
+    requires block_count <= doms.length
+    requires edge_target_offsets.length > 0u64
+    requires block_count <= edge_target_offsets.length - 1u64
+    terminates by budget
+{
+    match budget == 0u64 || cur_block >= block_count {
+        true -> acc,
+        false -> {
+            let e_start: u64 = edge_target_offsets[cur_block];
+            let e_end: u64 = edge_target_offsets[cur_block + 1u64];
+            let added: u64 = match e_start <= e_end && e_end <= edge_target_rows.length {
+                true ->
+                    count_dom_row_list(
+                        e_start,
+                        e_end,
+                        0u64,
+                        query_kind,
+                        used_block,
+                        used_pos,
+                        used_edge,
+                        used_cleanup_ord,
+                        doms,
+                        row_locations,
+                        edge_target_rows
+                    ),
+                false -> 0u64
+            };
+            let next_acc: u64 = saturating_add_u64(acc, added);
+            let parent: u64 = doms[cur_block].idom_slot;
+            walk_idom_edge_rows(
+                parent,
+                budget - 1u64,
+                next_acc,
+                block_count,
+                query_kind,
+                used_block,
+                used_pos,
+                used_edge,
+                used_cleanup_ord,
+                doms,
+                row_locations,
+                edge_target_offsets,
+                edge_target_rows
+            )
+        }
+    }
+}
+
+machine count_dom_row_list(
+    idx: u64,
+    end: u64,
+    acc: u64,
+    query_kind: u8,
+    used_block: u64,
+    used_pos: u64,
+    used_edge: u64,
+    used_cleanup_ord: u64,
+    doms: @[DominanceInterval],
+    row_locations: @[RowLocation],
+    rows: @[u32]
+) -> u64
+    requires idx <= end
+    requires end <= rows.length
+    requires used_block < doms.length
+    terminates by end - idx
+{
+    match idx >= end {
+        true -> acc,
+        false -> {
+            let r_idx: u64 = rows[idx] as u64;
+            let hit: u64 = match r_idx < row_locations.length {
+                true -> {
+                    match row_dominates_query(row_locations[r_idx], query_kind, used_block, used_pos, used_edge, used_cleanup_ord, doms) {
+                        true -> 1u64,
+                        false -> 0u64
+                    }
+                },
+                false -> 0u64
+            };
+            count_dom_row_list(
+                idx + 1u64,
+                end,
+                saturating_add_u64(acc, hit),
+                query_kind,
+                used_block,
+                used_pos,
+                used_edge,
+                used_cleanup_ord,
+                doms,
+                row_locations,
+                rows
+            )
+        }
+    }
+}
+
+machine count_exact_edge_extra(
+    idx: u64,
+    count: u64,
+    acc: u64,
+    used_edge: u64,
+    used_block: u64,
+    doms: @[DominanceInterval],
+    row_locations: @[RowLocation],
+    exact_edge_rows: @[ExactEdgeRow]
+) -> u64
+    requires idx <= count
+    requires count <= exact_edge_rows.length
+    requires used_block < doms.length
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> acc,
+        false -> {
+            let row: ExactEdgeRow = exact_edge_rows[idx];
+            match row.edge_id != used_edge {
+                true -> acc,
+                false -> {
+                    let r_idx: u64 = row.row_idx as u64;
+                    let already_counted: bool = match r_idx < row_locations.length {
+                        true -> {
+                            let loc: RowLocation = row_locations[r_idx];
+                            match loc.kind == LOC_EDGE_DOMINATED && loc.block_slot < doms.length {
+                                true -> interval_dominates(doms[loc.block_slot], doms[used_block]),
+                                false -> false
+                            }
+                        },
+                        false -> false
+                    };
+                    let hit: u64 = match already_counted {
+                        true -> 0u64,
+                        false -> 1u64
+                    };
+                    count_exact_edge_extra(idx + 1u64, count, saturating_add_u64(acc, hit), used_edge, used_block, doms, row_locations, exact_edge_rows)
+                }
+            }
+        }
+    }
+}
+
+machine count_dominating_cleanup(
+    idx: u64,
+    count: u64,
+    acc: u64,
+    query_kind: u8,
+    used_block: u64,
+    used_pos: u64,
+    used_edge: u64,
+    used_cleanup_ord: u64,
+    doms: @[DominanceInterval],
+    row_locations: @[RowLocation],
+    cleanup_rows: @[u32]
+) -> u64
+    requires idx <= count
+    requires count <= cleanup_rows.length
+    requires used_block < doms.length
+    terminates by count - idx
+{
+    count_dom_row_list(idx, count, acc, query_kind, used_block, used_pos, used_edge, used_cleanup_ord, doms, row_locations, cleanup_rows)
+}
+
+// Stamped BFS connectedness filter over either full `val_row_offsets`/`val_rows`
+// or cone-of-influence `cone_val_row_offsets`/`cone_val_rows`
+// (1:1 port of `KnowledgeIndex::narrowed_with_adjacency`).
+public machine narrowed_bfs(
+    val_count: u64,
+    row_count: u64,
+    goal_dense_vals: @[u32],
+    goal_val_count: u64,
+    query_kind: u8,
+    used_block: u64,
+    used_pos: u64,
+    used_edge: u64,
+    used_cleanup_ord: u64,
+    total_dominating: u64,
+    doms: @[DominanceInterval],
+    row_locations: @[RowLocation],
+    adj_offsets: @[u64],
+    adj_rows: @[ValueRowRef],
+    row_val_offsets: @[u64],
+    row_vals: @[u32],
+    always_kept: @[u32],
+    always_kept_count: u64,
+    prev_stamp: u32,
+    visited_val: @mutable [u32],
+    visited_row: @mutable [u32],
+    queue: @mutable [u32],
+    out_kept_rows: @mutable [u32]
+) -> NarrowResult
+    requires val_count <= 1048576u64
+    requires row_count <= 1048576u64
+    requires goal_val_count <= goal_dense_vals.length
+    requires used_block < doms.length
+    requires row_count <= row_locations.length
+    requires adj_offsets.length > 0u64
+    requires val_count <= adj_offsets.length - 1u64
+    requires row_val_offsets.length > 0u64
+    requires row_count <= row_val_offsets.length - 1u64
+    requires always_kept_count <= always_kept.length
+    requires val_count <= visited_val.length
+    requires row_count <= visited_row.length
+    requires val_count <= queue.length
+    requires row_count <= out_kept_rows.length
+{
+    let stamp: u32 = match prev_stamp == MAX_STAMP {
+        true -> {
+            zero_u32(visited_val, 0u64, val_count);
+            zero_u32(visited_row, 0u64, row_count);
+            1u32
+        },
+        false -> {
+            prev_stamp + 1u32
+        }
+    };
+    let seeded_sp: u64 = seed_goal_values(0u64, 0u64, goal_val_count, val_count, stamp, goal_dense_vals, visited_val, queue);
+    let used_start: u64 = doms[used_block].start;
+    let bfs_kept: u64 = run_stamped_bfs(
+        seeded_sp,
+        0u64,
+        val_count + 1u64,
+        val_count,
+        row_count,
+        stamp,
+        query_kind,
+        used_block,
+        used_start,
+        used_pos,
+        used_edge,
+        used_cleanup_ord,
+        doms,
+        row_locations,
+        adj_offsets,
+        adj_rows,
+        row_val_offsets,
+        row_vals,
+        visited_val,
+        visited_row,
+        queue,
+        out_kept_rows
+    );
+    let total_kept: u64 = append_always_kept(
+        0u64,
+        always_kept_count,
+        bfs_kept,
+        row_count,
+        stamp,
+        query_kind,
+        used_block,
+        used_pos,
+        used_edge,
+        used_cleanup_ord,
+        doms,
+        row_locations,
+        always_kept,
+        visited_row,
+        out_kept_rows
+    );
+    let bounded_kept: u64 = match total_kept <= out_kept_rows.length {
+        true -> total_kept,
+        false -> out_kept_rows.length
+    };
+    sort_u32_insertion(out_kept_rows, bounded_kept);
+    let status: u8 = match bounded_kept < total_dominating {
+        true -> NARROW_NARROWED,
+        false -> NARROW_ALL
+    };
+    NarrowResult {
+        status: status,
+        kept_count: bounded_kept,
+        next_stamp: stamp,
+        total_dominating: total_dominating
+    }
+}
+
+machine seed_goal_values(
+    idx: u64,
+    sp: u64,
+    goal_val_count: u64,
+    val_count: u64,
+    stamp: u32,
+    goal_dense_vals: @[u32],
+    visited_val: @mutable [u32],
+    queue: @mutable [u32]
+) -> u64
+    requires idx <= goal_val_count
+    requires goal_val_count <= goal_dense_vals.length
+    requires val_count <= visited_val.length
+    requires val_count <= queue.length
+    terminates by goal_val_count - idx
+{
+    match idx >= goal_val_count {
+        true -> sp,
+        false -> {
+            let v_u32: u32 = goal_dense_vals[idx];
+            let v: u64 = v_u32 as u64;
+            let next_sp: u64 = match v < val_count && v < visited_val.length && sp < queue.length {
+                true -> {
+                    match visited_val[v] != stamp {
+                        true -> {
+                            visited_val[v] = stamp;
+                            queue[sp] = v_u32;
+                            sp + 1u64
+                        },
+                        false -> sp
+                    }
+                },
+                false -> sp
+            };
+            seed_goal_values(idx + 1u64, next_sp, goal_val_count, val_count, stamp, goal_dense_vals, visited_val, queue)
+        }
+    }
+}
+
+data BfsStepOut [copy] {
+    sp: u64;
+    kept_len: u64;
+}
+
+machine run_stamped_bfs(
+    sp: u64,
+    kept_len: u64,
+    budget: u64,
+    val_count: u64,
+    row_count: u64,
+    stamp: u32,
+    query_kind: u8,
+    used_block: u64,
+    used_start: u64,
+    used_pos: u64,
+    used_edge: u64,
+    used_cleanup_ord: u64,
+    doms: @[DominanceInterval],
+    row_locations: @[RowLocation],
+    adj_offsets: @[u64],
+    adj_rows: @[ValueRowRef],
+    row_val_offsets: @[u64],
+    row_vals: @[u32],
+    visited_val: @mutable [u32],
+    visited_row: @mutable [u32],
+    queue: @mutable [u32],
+    out_kept_rows: @mutable [u32]
+) -> u64
+    requires val_count <= 1048576u64
+    requires row_count <= 1048576u64
+    requires used_block < doms.length
+    requires row_count <= row_locations.length
+    requires adj_offsets.length > 0u64
+    requires val_count <= adj_offsets.length - 1u64
+    requires row_val_offsets.length > 0u64
+    requires row_count <= row_val_offsets.length - 1u64
+    requires val_count <= visited_val.length
+    requires row_count <= visited_row.length
+    requires val_count <= queue.length
+    requires row_count <= out_kept_rows.length
+    terminates by budget
+{
+    match sp == 0u64 || budget == 0u64 {
+        true -> kept_len,
+        false -> {
+            let next_sp: u64 = sp - 1u64;
+            match next_sp < queue.length {
+                true -> {
+                    let dense: u64 = queue[next_sp] as u64;
+                    match dense < val_count && dense < 1048576u64 && dense + 1u64 < adj_offsets.length {
+                        true -> {
+                            let start: u64 = adj_offsets[dense];
+                            let end: u64 = adj_offsets[dense + 1u64];
+                            match start <= end && end <= adj_rows.length {
+                                true -> {
+                                    let limit: u64 = partition_val_rows(adj_rows, start, end, end - start, used_start, used_pos);
+                                    let step_out: BfsStepOut = match start <= limit && limit <= adj_rows.length {
+                                        true ->
+                                            visit_adj_rows(
+                                                start,
+                                                limit,
+                                                next_sp,
+                                                kept_len,
+                                                val_count,
+                                                row_count,
+                                                stamp,
+                                                query_kind,
+                                                used_block,
+                                                used_pos,
+                                                used_edge,
+                                                used_cleanup_ord,
+                                                doms,
+                                                row_locations,
+                                                adj_rows,
+                                                row_val_offsets,
+                                                row_vals,
+                                                visited_val,
+                                                visited_row,
+                                                queue,
+                                                out_kept_rows
+                                            ),
+                                        false -> BfsStepOut { sp: next_sp, kept_len: kept_len }
+                                    };
+                                    run_stamped_bfs(
+                                        step_out.sp,
+                                        step_out.kept_len,
+                                        budget - 1u64,
+                                        val_count,
+                                        row_count,
+                                        stamp,
+                                        query_kind,
+                                        used_block,
+                                        used_start,
+                                        used_pos,
+                                        used_edge,
+                                        used_cleanup_ord,
+                                        doms,
+                                        row_locations,
+                                        adj_offsets,
+                                        adj_rows,
+                                        row_val_offsets,
+                                        row_vals,
+                                        visited_val,
+                                        visited_row,
+                                        queue,
+                                        out_kept_rows
+                                    )
+                                },
+                                false ->
+                                    run_stamped_bfs(
+                                        next_sp,
+                                        kept_len,
+                                        budget - 1u64,
+                                        val_count,
+                                        row_count,
+                                        stamp,
+                                        query_kind,
+                                        used_block,
+                                        used_start,
+                                        used_pos,
+                                        used_edge,
+                                        used_cleanup_ord,
+                                        doms,
+                                        row_locations,
+                                        adj_offsets,
+                                        adj_rows,
+                                        row_val_offsets,
+                                        row_vals,
+                                        visited_val,
+                                        visited_row,
+                                        queue,
+                                        out_kept_rows
+                                    )
+                            }
+                        },
+                        false -> kept_len
+                    }
+                },
+                false -> kept_len
+            }
+        }
+    }
+}
+
+machine visit_adj_rows(
+    idx: u64,
+    end: u64,
+    sp: u64,
+    kept_len: u64,
+    val_count: u64,
+    row_count: u64,
+    stamp: u32,
+    query_kind: u8,
+    used_block: u64,
+    used_pos: u64,
+    used_edge: u64,
+    used_cleanup_ord: u64,
+    doms: @[DominanceInterval],
+    row_locations: @[RowLocation],
+    adj_rows: @[ValueRowRef],
+    row_val_offsets: @[u64],
+    row_vals: @[u32],
+    visited_val: @mutable [u32],
+    visited_row: @mutable [u32],
+    queue: @mutable [u32],
+    out_kept_rows: @mutable [u32]
+) -> BfsStepOut
+    requires idx <= end
+    requires end <= adj_rows.length
+    requires val_count <= 1048576u64
+    requires row_count <= 1048576u64
+    requires used_block < doms.length
+    requires row_count <= row_locations.length
+    requires row_val_offsets.length > 0u64
+    requires row_count <= row_val_offsets.length - 1u64
+    requires val_count <= visited_val.length
+    requires row_count <= visited_row.length
+    requires val_count <= queue.length
+    requires row_count <= out_kept_rows.length
+    terminates by end - idx
+{
+    match idx >= end {
+        true -> BfsStepOut { sp: sp, kept_len: kept_len },
+        false -> {
+            let entry: ValueRowRef = adj_rows[idx];
+            let r_idx: u64 = entry.row_idx as u64;
+            let next_state: BfsStepOut = match r_idx < row_count && r_idx < 1048576u64 && r_idx < visited_row.length && r_idx < row_locations.length
+                    && r_idx + 1u64 < row_val_offsets.length {
+                true -> {
+                    match visited_row[r_idx] == stamp {
+                        true -> BfsStepOut { sp: sp, kept_len: kept_len },
+                        false -> {
+                            visited_row[r_idx] = stamp;
+                            let dom_ok: bool = row_dominates_query(row_locations[r_idx], query_kind, used_block, used_pos, used_edge, used_cleanup_ord, doms);
+                            match !dom_ok {
+                                true -> BfsStepOut { sp: sp, kept_len: kept_len },
+                                false -> {
+                                    let next_kept: u64 = match kept_len < out_kept_rows.length {
+                                        true -> {
+                                            out_kept_rows[kept_len] = entry.row_idx;
+                                            kept_len + 1u64
+                                        },
+                                        false -> kept_len
+                                    };
+                                    let v_start: u64 = row_val_offsets[r_idx];
+                                    let v_end: u64 = row_val_offsets[r_idx + 1u64];
+                                    let next_sp: u64 = match v_start <= v_end && v_end <= row_vals.length {
+                                        true -> enqueue_row_vals(v_start, v_end, sp, val_count, stamp, row_vals, visited_val, queue),
+                                        false -> sp
+                                    };
+                                    BfsStepOut { sp: next_sp, kept_len: next_kept }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> BfsStepOut { sp: sp, kept_len: kept_len }
+            };
+            visit_adj_rows(
+                idx + 1u64,
+                end,
+                next_state.sp,
+                next_state.kept_len,
+                val_count,
+                row_count,
+                stamp,
+                query_kind,
+                used_block,
+                used_pos,
+                used_edge,
+                used_cleanup_ord,
+                doms,
+                row_locations,
+                adj_rows,
+                row_val_offsets,
+                row_vals,
+                visited_val,
+                visited_row,
+                queue,
+                out_kept_rows
+            )
+        }
+    }
+}
+
+machine enqueue_row_vals(
+    idx: u64,
+    end: u64,
+    sp: u64,
+    val_count: u64,
+    stamp: u32,
+    row_vals: @[u32],
+    visited_val: @mutable [u32],
+    queue: @mutable [u32]
+) -> u64
+    requires idx <= end
+    requires end <= row_vals.length
+    requires val_count <= visited_val.length
+    requires val_count <= queue.length
+    terminates by end - idx
+{
+    match idx >= end {
+        true -> sp,
+        false -> {
+            let v_u32: u32 = row_vals[idx];
+            let v: u64 = v_u32 as u64;
+            let next_sp: u64 = match v < val_count && v < visited_val.length && sp < queue.length {
+                true -> {
+                    match visited_val[v] != stamp {
+                        true -> {
+                            visited_val[v] = stamp;
+                            queue[sp] = v_u32;
+                            sp + 1u64
+                        },
+                        false -> sp
+                    }
+                },
+                false -> sp
+            };
+            enqueue_row_vals(idx + 1u64, end, next_sp, val_count, stamp, row_vals, visited_val, queue)
+        }
+    }
+}
+
+machine append_always_kept(
+    idx: u64,
+    count: u64,
+    kept_len: u64,
+    row_count: u64,
+    stamp: u32,
+    query_kind: u8,
+    used_block: u64,
+    used_pos: u64,
+    used_edge: u64,
+    used_cleanup_ord: u64,
+    doms: @[DominanceInterval],
+    row_locations: @[RowLocation],
+    always_kept: @[u32],
+    visited_row: @mutable [u32],
+    out_kept_rows: @mutable [u32]
+) -> u64
+    requires idx <= count
+    requires count <= always_kept.length
+    requires used_block < doms.length
+    requires row_count <= row_locations.length
+    requires row_count <= visited_row.length
+    requires row_count <= out_kept_rows.length
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> kept_len,
+        false -> {
+            let r_u32: u32 = always_kept[idx];
+            let r_idx: u64 = r_u32 as u64;
+            let next_kept: u64 = match r_idx < row_count && r_idx < visited_row.length && r_idx < row_locations.length {
+                true -> {
+                    match visited_row[r_idx] != stamp {
+                        true -> {
+                            match row_dominates_query(row_locations[r_idx], query_kind, used_block, used_pos, used_edge, used_cleanup_ord, doms)
+                                    && kept_len < out_kept_rows.length {
+                                true -> {
+                                    visited_row[r_idx] = stamp;
+                                    out_kept_rows[kept_len] = r_u32;
+                                    kept_len + 1u64
+                                },
+                                false -> kept_len
+                            }
+                        },
+                        false -> kept_len
+                    }
+                },
+                false -> kept_len
+            };
+            append_always_kept(
+                idx + 1u64,
+                count,
+                next_kept,
+                row_count,
+                stamp,
+                query_kind,
+                used_block,
+                used_pos,
+                used_edge,
+                used_cleanup_ord,
+                doms,
+                row_locations,
+                always_kept,
+                visited_row,
+                out_kept_rows
+            )
+        }
+    }
+}
+
+machine sort_u32_insertion(
+    buf: @mutable [u32],
+    count: u64
+)
+    requires count <= buf.length
+{
+    match count <= 1u64 {
+        true -> {
+        },
+        false -> sort_u32_outer(buf, 1u64, count)
+    }
+}
+
+machine sort_u32_outer(
+    buf: @mutable [u32],
+    idx: u64,
+    count: u64
+)
+    requires idx <= count
+    requires count <= buf.length
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> {
+        },
+        false -> {
+            let key: u32 = buf[idx];
+            sort_u32_inner(buf, idx, key);
+            sort_u32_outer(buf, idx + 1u64, count)
+        }
+    }
+}
+
+machine sort_u32_inner(
+    buf: @mutable [u32],
+    pos: u64,
+    key: u32
+)
+    requires pos < buf.length
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> {
+            buf[0u64] = key;
+        },
+        false -> {
+            let prev: u32 = buf[pos - 1u64];
+            match prev > key {
+                true -> {
+                    buf[pos] = prev;
+                    sort_u32_inner(buf, pos - 1u64, key)
+                },
+                false -> {
+                    buf[pos] = key;
+                }
+            }
+        }
+    }
+}

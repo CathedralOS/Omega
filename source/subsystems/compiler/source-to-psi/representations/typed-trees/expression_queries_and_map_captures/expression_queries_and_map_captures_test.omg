@@ -1,0 +1,128 @@
+use expression_queries.omg as eq;
+use named_capture_index.omg as nci;
+
+public trait ExpressionQueriesAndMapCapturesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_expression_queries()
+    satisfies ExpressionQueriesAndMapCapturesTests::run
+    crashes? Trap
+{
+    // Valid commit selection with inputs succeeds.
+    let commit_ok: |eq|::BuildSelectionProbe = |eq|::BuildSelectionProbe {
+        expr_is_valid: true,
+        expr_is_call: true,
+        call_has_selection: true,
+        call_selection_id: 7u64,
+        has_attached_inputs: true,
+        inputs_request_id: 7u64,
+        request_is_valid: true,
+        operation_prepares: false,
+        inputs_phase: |eq|::PHASE_COMMIT,
+        lexical_owner_valid: true,
+        inputs_count: 2u64
+    };
+    require_true(|eq|::validate_build_selection_inputs(commit_ok) == |eq|::BSEL_OK_SOME);
+
+    // Preparation phase carrying non-empty inputs is refused.
+    let prep_bad: |eq|::BuildSelectionProbe = |eq|::BuildSelectionProbe {
+        expr_is_valid: true,
+        expr_is_call: true,
+        call_has_selection: true,
+        call_selection_id: 7u64,
+        has_attached_inputs: true,
+        inputs_request_id: 7u64,
+        request_is_valid: true,
+        operation_prepares: true,
+        inputs_phase: |eq|::PHASE_PREPARATION,
+        lexical_owner_valid: true,
+        inputs_count: 1u64
+    };
+    require_true(|eq|::validate_build_selection_inputs(prep_bad) == |eq|::BSEL_ERR_INVALID_INPUTS);
+
+    // Attach selection occurrences: deduped append + unchanged fast path on repeats.
+    mutable occ_buf: [u64; 4] = [10u64, 20u64, 0u64, 0u64];
+    let dup_in: [u64; 2] = [10u64, 20u64];
+    let r_dup: |eq|::OccurrenceEditResult = |eq|::attach_selection_occurrences(@mutable occ_buf[..], 2u64, @dup_in[..]);
+    require_true(!r_dup.changed && r_dup.new_len == 2u64);
+
+    let new_in: [u64; 2] = [20u64, 30u64];
+    let r_add: |eq|::OccurrenceEditResult = |eq|::attach_selection_occurrences(@mutable occ_buf[..], 2u64, @new_in[..]);
+    require_true(r_add.changed && r_add.new_len == 3u64 && occ_buf[2u64] == 30u64);
+
+    // Replace occurrence: no-op when shared == own or absent; replaces when present.
+    require_true(!|eq|::replace_selection_occurrence(@mutable occ_buf[..], 3u64, 10u64, 10u64));
+    require_true(!|eq|::replace_selection_occurrence(@mutable occ_buf[..], 3u64, 99u64, 40u64));
+    require_true(|eq|::replace_selection_occurrence(@mutable occ_buf[..], 3u64, 20u64, 25u64));
+    require_true(occ_buf[1u64] == 25u64);
+
+    // Authored length receiver classification.
+    require_true(|eq|::is_authored_length_member(false, |eq|::MEMBER_SEL_LENGTH, false));
+    require_true(|eq|::is_authored_length_member(false, |eq|::MEMBER_SEL_UNRESOLVED, true));
+    require_true(!|eq|::is_authored_length_member(true, |eq|::MEMBER_SEL_LENGTH, true));
+}
+
+public machine test_named_capture_index()
+    satisfies ExpressionQueriesAndMapCapturesTests::run
+    crashes? Trap
+{
+    let empty_slot: |nci|::CaptureIndexSlot = |nci|::CaptureIndexSlot {
+        state: |nci|::SLOT_EMPTY,
+        owner: 0u64,
+        identity: 0u64,
+        handle: 0u64
+    };
+    mutable slots: [|nci|::CaptureIndexSlot; 8] = [
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot
+    ];
+
+    // Unique insert + idempotent same-handle insert + distinct-handle ambiguity poison.
+    require_true(|nci|::capture_index_insert(@mutable slots[..], 1u64, 100u64, 50u64));
+    require_true(|nci|::capture_index_insert(@mutable slots[..], 1u64, 100u64, 50u64));
+    let hit1: |nci|::CaptureLookupResult = |nci|::capture_index_lookup(@slots[..], 1u64, 100u64);
+    require_true(hit1.status == |nci|::LOOKUP_FOUND && hit1.handle == 50u64);
+
+    require_true(|nci|::capture_index_insert(@mutable slots[..], 1u64, 100u64, 51u64));
+    let amb: |nci|::CaptureLookupResult = |nci|::capture_index_lookup(@slots[..], 1u64, 100u64);
+    require_true(amb.status == |nci|::LOOKUP_AMBIGUOUS);
+
+    let miss: |nci|::CaptureLookupResult = |nci|::capture_index_lookup(@slots[..], 2u64, 999u64);
+    require_true(miss.status == |nci|::LOOKUP_MISSING);
+
+    // Capture key consistency fast path skips recomputing binding identity when args match.
+    let fast_ok: |nci|::CaptureKeyCheckResult = |nci|::check_capture_key_consistency(true, 100u64, 100u64, true, true, false);
+    require_true(fast_ok.consistent && !fast_ok.recomputed_binding_identity);
+
+    let enc_fail: |nci|::CaptureKeyCheckResult = |nci|::check_capture_key_consistency(false, 0u64, 100u64, false, false, true);
+    require_true(!enc_fail.consistent && !enc_fail.recomputed_binding_identity);
+
+    // Expanding recursion check: 2 growth steps within width 2 is finite; 3 exceeds width 2.
+    let finite_steps: [bool; 3] = [true, false, true];
+    require_true(!|nci|::is_expanding_map_recursion(@finite_steps[..], 2u64));
+    let expanding_steps: [bool; 3] = [true, true, true];
+    require_true(|nci|::is_expanding_map_recursion(@expanding_steps[..], 2u64));
+}

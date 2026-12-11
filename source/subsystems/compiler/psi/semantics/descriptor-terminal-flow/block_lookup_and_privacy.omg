@@ -1,0 +1,266 @@
+/*
+    1:1 Omega port of `terminal_flow.rs`:
+    `BlockLookup` (linear <= 8 with duplicate detection, zero-alloc dense 1..=N,
+    and sorted flat pairs with neighbor duplicate rejection), `RowPurpose`, and
+    machine privacy flags (`typed_memory` & `no_native_write_reach`).
+*/
+
+public const LOOKUP_MODE_LINEAR: u32 = 0u32;
+public const LOOKUP_MODE_DENSE: u32 = 1u32;
+public const LOOKUP_MODE_SORTED: u32 = 2u32;
+
+public const PURPOSE_ANALYSIS: u32 = 0u32;
+public const PURPOSE_WRITE_FRAME: u32 = 1u32;
+
+public const SLOT_KIND_ACCESS_ORIGINS: u32 = 0u32;
+public const SLOT_KIND_BORROWED_STORAGE: u32 = 1u32;
+
+public data BlockIndexPair [copy] {
+    block_id: u64;
+    slot_index: u64;
+}
+
+public data BlockLookupResult [copy] {
+    found: bool;
+    slot_index: u64;
+}
+
+public data PurposeConfig [copy] {
+    effective_slot_kind: u32;
+    tracks_scalar_premises: bool;
+}
+
+public data OperationPrivacySample [copy] {
+    requires_native_authority: bool;
+    is_port_write: bool;
+    is_register_access: bool;
+}
+
+public machine derive_row_purpose(
+    purpose_kind: u32,
+    requested_slot_kind: u32
+) -> PurposeConfig {
+    match purpose_kind == PURPOSE_WRITE_FRAME {
+        true -> PurposeConfig {
+                effective_slot_kind: SLOT_KIND_BORROWED_STORAGE,
+                tracks_scalar_premises: false
+            },
+        false -> PurposeConfig {
+                effective_slot_kind: requested_slot_kind,
+                tracks_scalar_premises: true
+            }
+    }
+}
+
+machine check_dense_block_ids_loop(
+    block_ids: @[u64],
+    block_index: u64
+) -> bool
+    requires block_index <= block_ids.length
+    terminates by block_ids.length - block_index
+{
+    match block_index == block_ids.length {
+        true -> true,
+        false ->
+            match block_ids[block_index] == block_index + 1u64 {
+                true -> check_dense_block_ids_loop(block_ids, block_index + 1u64),
+                false -> false
+            }
+    }
+}
+
+public machine classify_block_lookup_mode(
+    block_ids: @[u64]
+) -> u32 {
+    match block_ids.length <= 8u64 {
+        true -> LOOKUP_MODE_LINEAR,
+        false ->
+            match check_dense_block_ids_loop(block_ids, 0u64) {
+                true -> LOOKUP_MODE_DENSE,
+                false -> LOOKUP_MODE_SORTED
+            }
+    }
+}
+
+machine linear_unique_block_loop(
+    block_ids: @[u64],
+    target_block_id: u64,
+    scan_index: u64,
+    found_any: bool,
+    found_slot: u64
+) -> BlockLookupResult
+    requires scan_index <= block_ids.length
+    terminates by block_ids.length - scan_index
+{
+    match scan_index == block_ids.length {
+        true -> BlockLookupResult { found: found_any, slot_index: found_slot },
+        false ->
+            match block_ids[scan_index] == target_block_id {
+                false -> linear_unique_block_loop(block_ids, target_block_id, scan_index + 1u64, found_any, found_slot),
+                true ->
+                    match found_any {
+                        true -> BlockLookupResult { found: false, slot_index: 0u64 },
+                        false -> linear_unique_block_loop(block_ids, target_block_id, scan_index + 1u64, true, scan_index)
+                    }
+            }
+    }
+}
+
+machine sorted_binary_search_loop(
+    sorted_pairs: @[BlockIndexPair],
+    target_block_id: u64,
+    low_index: u64,
+    high_index: u64,
+    remaining_steps: u64
+) -> u64
+    requires low_index <= high_index
+    requires high_index <= sorted_pairs.length
+    ensures result <= sorted_pairs.length
+    terminates by remaining_steps
+{
+    match remaining_steps == 0u64 || low_index >= high_index {
+        true -> sorted_pairs.length,
+        false -> {
+            let half_span: u64 = (high_index - low_index) / 2u64;
+            match half_span < high_index - low_index {
+                false -> sorted_pairs.length,
+                true -> {
+                    let middle_index: u64 = low_index + half_span;
+                    let candidate_id: u64 = sorted_pairs[middle_index].block_id;
+                    match candidate_id == target_block_id {
+                        true -> middle_index,
+                        false ->
+                            match candidate_id < target_block_id {
+                                true -> sorted_binary_search_loop(sorted_pairs, target_block_id, middle_index + 1u64, high_index, remaining_steps - 1u64),
+                                false -> sorted_binary_search_loop(sorted_pairs, target_block_id, low_index, middle_index, remaining_steps - 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine lookup_unique_block(
+    lookup_mode: u32,
+    block_ids: @[u64],
+    sorted_pairs: @[BlockIndexPair],
+    target_block_id: u64
+) -> BlockLookupResult {
+    match lookup_mode == LOOKUP_MODE_LINEAR {
+        true -> linear_unique_block_loop(block_ids, target_block_id, 0u64, false, 0u64),
+        false ->
+            match lookup_mode == LOOKUP_MODE_DENSE {
+                true ->
+                    match target_block_id > 0u64 && target_block_id - 1u64 < block_ids.length {
+                        true -> BlockLookupResult { found: true, slot_index: target_block_id - 1u64 },
+                        false -> BlockLookupResult { found: false, slot_index: 0u64 }
+                    },
+                false -> {
+                    let found_position: u64 = sorted_binary_search_loop(sorted_pairs, target_block_id, 0u64, sorted_pairs.length, 64u64);
+                    match found_position < sorted_pairs.length {
+                        false -> BlockLookupResult { found: false, slot_index: 0u64 },
+                        true -> {
+                            let duplicate_left: bool = found_position > 0u64 && sorted_pairs[found_position - 1u64].block_id == target_block_id;
+                            let duplicate_right: bool = found_position + 1u64 < sorted_pairs.length && sorted_pairs[found_position + 1u64].block_id == target_block_id;
+                            match duplicate_left || duplicate_right {
+                                true -> BlockLookupResult { found: false, slot_index: 0u64 },
+                                false -> BlockLookupResult {
+                                        found: true,
+                                        slot_index: sorted_pairs[found_position].slot_index
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine operations_are_typed_memory_loop(
+    operations: @[OperationPrivacySample],
+    operation_index: u64
+) -> bool
+    requires operation_index <= operations.length
+    terminates by operations.length - operation_index
+{
+    match operation_index == operations.length {
+        true -> true,
+        false -> {
+            let sample: OperationPrivacySample = operations[operation_index];
+            match sample.requires_native_authority || sample.is_port_write || sample.is_register_access {
+                true -> false,
+                false -> operations_are_typed_memory_loop(operations, operation_index + 1u64)
+            }
+        }
+    }
+}
+
+public machine is_machine_typed_memory(
+    operations: @[OperationPrivacySample]
+) -> bool {
+    operations_are_typed_memory_loop(operations, 0u64)
+}
+
+machine sorted_u64_contains_loop(
+    sorted_values: @[u64],
+    target_value: u64,
+    low_index: u64,
+    high_index: u64,
+    remaining_steps: u64
+) -> bool
+    requires low_index <= high_index
+    requires high_index <= sorted_values.length
+    terminates by remaining_steps
+{
+    match remaining_steps == 0u64 || low_index >= high_index {
+        true -> false,
+        false -> {
+            let half_span: u64 = (high_index - low_index) / 2u64;
+            match half_span < high_index - low_index {
+                false -> false,
+                true -> {
+                    let middle_index: u64 = low_index + half_span;
+                    let candidate_value: u64 = sorted_values[middle_index];
+                    match candidate_value == target_value {
+                        true -> true,
+                        false ->
+                            match candidate_value < target_value {
+                                true -> sorted_u64_contains_loop(sorted_values, target_value, middle_index + 1u64, high_index, remaining_steps - 1u64),
+                                false -> sorted_u64_contains_loop(sorted_values, target_value, low_index, middle_index, remaining_steps - 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine has_no_native_write_reach(
+    published_service_ceiling: @[u64],
+    has_upgrade_service: bool,
+    upgrade_service_id: u64,
+    has_raw_write_service: bool,
+    raw_write_service_id: u64
+) -> bool {
+    match published_service_ceiling.length == 0u64 {
+        true -> true,
+        false -> {
+            let reaches_upgrade: bool = has_upgrade_service && sorted_u64_contains_loop(
+                published_service_ceiling,
+                upgrade_service_id,
+                0u64,
+                published_service_ceiling.length,
+                64u64
+            );
+            let reaches_raw_write: bool = has_raw_write_service && sorted_u64_contains_loop(
+                published_service_ceiling,
+                raw_write_service_id,
+                0u64,
+                published_service_ceiling.length,
+                64u64
+            );
+            !reaches_upgrade && !reaches_raw_write
+        }
+    }
+}

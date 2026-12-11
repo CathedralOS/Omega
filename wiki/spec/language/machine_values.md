@@ -65,7 +65,7 @@ Omitted `crashes`, `suspends`, `blocks`, and `terminates` take their uniform
 safe defaults everywhere (never crashes, never suspends, never blocks, and
 terminates).
 
-For example, `data Predicate<T> = machine(value: T) -> bool;` names an open
+For example, `data Predicate<Value> = machine(value: Value) -> bool;` names an open
 contract. `const Accept: Predicate<u8>` accepts a statically selected machine
 and keeps its effects when called. The compiler rejects a runtime parameter
 `accept: Predicate<u8>` because the contract leaves its reach ceiling open.
@@ -95,12 +95,12 @@ integer-to-callable cast.
 
 ## Invocation, storage and evidence
 
-Calling `f(args)` or `record.operation(args)` uses the value's current callable
+Calling `callback(arguments)` or `record.operation(arguments)` uses the value's current callable
 contract and exact argument-to-result mapping. The call proves current
 preconditions and access obligations, propagates permitted effects and progress,
 and yields checked postconditions and returned-borrow origins. Calls may pass
 zero, one, or several state arguments. Parentheses around the callee are
-optional: `(record.operation)(args)` invokes the same callable. Reading the
+optional: `(record.operation)(arguments)` invokes the same callable. Reading the
 field from the record passes no implicit receiver argument.
 
 Every call — whether through a direct name, a known callable selection, an
@@ -126,8 +126,8 @@ or an optimizer's target prediction as an unconditional promise.
 
 <a id="bundle-evidence-field-type"></a>
 
-For a field `step: NonzeroIsPositive`, `laws.step(n)` invokes the selected
-machine. In a proof argument, `use_step::<laws.step>(n)` cites its checked
+For a field `step: NonzeroIsPositive`, `laws.step(value)` invokes the selected
+machine. In a proof argument, `use_step::<laws.step>(value)` cites its checked
 evidence for the complete aliased implication. Storing the field requires
 ordinary callable refinement. At citation, the caller proves the premises for
 the actual argument and checks the evidence against every selection still

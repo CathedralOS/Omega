@@ -1,0 +1,8 @@
+use bundled_artifact_store_and_storage_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "package_manager_bundled_artifact_store_and_storage" };
+    _ = builder.tests.group::<|tests|::BundledArtifactStoreAndStorageTests::run>();
+}

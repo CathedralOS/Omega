@@ -1,0 +1,83 @@
+// A supported fixture parameter is an ordinary mutable reference to a known
+// record, scalar or slice. reference_carrier resolves names in their own
+// declaring file and returns the same carrier used by ordinary calls.
+machine OmegaScalarCompiler::mutable_signature_parameter(@mutable self, source: @[u8], parameter: i32) -> i32 {
+    let row: OmegaMachineParameterSyntax = self.parser.machine_parameters[parameter];
+    transition row.is_const == 0 {
+        true -> view(self.parser.type_references[row.type_reference])
+        _ -> return 0
+    }
+    machine view(node: OmegaTypeReferenceSyntax) {
+        transition node.kind {
+            OmegaTypeReferenceKind::Reference -> access(node)
+            _ -> return 0
+        }
+    }
+    machine access(node: OmegaTypeReferenceSyntax) {
+        transition (node.payload2 == 0) && (node.payload1 == 1) {
+            true -> referent(node, self.parser.type_references[node.payload0].kind)
+            _ -> return 0
+        }
+    }
+    machine referent(node: OmegaTypeReferenceSyntax, kind: OmegaTypeReferenceKind) {
+        transition kind {
+            OmegaTypeReferenceKind::Named -> return self.reference_carrier(source, node)
+            OmegaTypeReferenceKind::Slice -> return self.reference_carrier(source, node)
+            _ -> return 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::mutable_signature_parameters(@mutable self, source: @[u8], first: i32, count: i32) -> i32 {
+    transition count > 0 { true -> parameter() _ -> return 1 }
+    machine parameter() {
+        transition self.mutable_signature_parameter(source, first) > 0 {
+            true -> return self.mutable_signature_parameters(source, first + 1, count - 1)
+            _ -> return 0
+        }
+    }
+}
+
+// Every supplied argument is compared at its own ordinal. Restrict the
+// comparison to representable reference targets and preserve unsupported
+// syntax even when it happens to have the same printed spelling.
+machine OmegaScalarCompiler::check_mutable_signature_arguments(@mutable self, source: @[u8],
+    required: i32, provided: i32, count: i32) -> i32 {
+    transition count > 0 {
+        true -> parameter(self.parser.machine_parameters[provided], self.mutable_signature_parameter(source, required))
+        _ -> return 1
+    }
+    machine parameter(row: OmegaMachineParameterSyntax, wanted: i32) {
+        transition (wanted > 0) && (row.is_const == 0) {
+            true -> operand(row, wanted, self.parser.type_references[row.type_reference])
+            _ -> unsupported(row.name.start)
+        }
+    }
+    machine operand(row: OmegaMachineParameterSyntax, wanted: i32, ty: OmegaTypeReferenceSyntax) {
+        transition ty.kind {
+            OmegaTypeReferenceKind::Reference -> view(row, wanted, ty)
+            OmegaTypeReferenceKind::Named -> scalar(row, self.scalar_type(source, row.type_reference))
+            _ -> unsupported(row.name.start)
+        }
+    }
+    machine scalar(row: OmegaMachineParameterSyntax, kind: i32) {
+        transition kind > 0 { true -> reject(row.name.start) _ -> unsupported(row.name.start) }
+    }
+    machine view(row: OmegaMachineParameterSyntax, wanted: i32, ty: OmegaTypeReferenceSyntax) {
+        transition ty.payload2 == 0 {
+            true -> compare(row, wanted, self.reference_carrier(source, ty))
+            _ -> unsupported(row.name.start)
+        }
+    }
+    machine compare(row: OmegaMachineParameterSyntax, wanted: i32, actual: i32) {
+        transition actual > 0 { true -> known(row, wanted, actual) _ -> unsupported(row.name.start) }
+    }
+    machine known(row: OmegaMachineParameterSyntax, wanted: i32, actual: i32) {
+        transition wanted == actual {
+            true -> return self.check_mutable_signature_arguments(source, required + 1, provided + 1, count - 1)
+            _ -> reject(row.name.start)
+        }
+    }
+    machine reject(at: i32) { self.record_reject(-1, 4, at); return 0; }
+    machine unsupported(at: i32) { self.record_incomplete(4, at); return 0; }
+}

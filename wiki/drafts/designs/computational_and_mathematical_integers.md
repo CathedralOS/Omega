@@ -77,7 +77,7 @@ approved here.
 The computational division bridge uses named integer quotient:
 
 ```text
-embed(a / b) == integer::quotient(embed(a), embed(b))
+embed(dividend / divisor) == integer::quotient(embed(dividend), embed(divisor))
 ```
 
 It never equates that result with rational `embed(a) / embed(b)`. Keep the

@@ -1,0 +1,259 @@
+/*
+    Pure-Omega port of typed-trees `definitions/declarations/invocations.rs`
+    and `expressions/values/expression/static_members.rs`:
+    - zero-alloc `declared_targets` resolution with empty fast path, deduped push,
+      and single end-of-loop canonical sort
+    - in-place static argument member remapping without O(D^2) argument re-cloning.
+*/
+
+public const INV_UNRESOLVED: u8 = 0u8;
+public const INV_PARAMETER: u8 = 1u8;
+public const INV_SERVICE: u8 = 2u8;
+public const INV_APPLIED_SERVICE: u8 = 3u8;
+
+public const TGT_PARAM: u8 = 0u8;
+public const TGT_SERVICE: u8 = 1u8;
+public const TGT_APPLIED_SERVICE: u8 = 2u8;
+
+public data AuthoredInvocationRow [copy] {
+    kind: u8;
+    ordinal_or_id: u64;
+    symbol_id: u64;
+    target_exists: bool;
+}
+
+public data ResolvedInvocationTarget [copy] {
+    tag: u8;
+    key: u64;
+}
+
+public data InvocationResolveSummary [copy] {
+    ok: bool;
+    count: u64;
+}
+
+machine target_less(
+    a: ResolvedInvocationTarget,
+    b: ResolvedInvocationTarget
+) -> bool {
+    a.tag < b.tag || (a.tag == b.tag && a.key < b.key)
+}
+
+machine target_equal(
+    a: ResolvedInvocationTarget,
+    b: ResolvedInvocationTarget
+) -> bool {
+    a.tag == b.tag && a.key == b.key
+}
+
+machine targets_contains_loop(
+    out: @[ResolvedInvocationTarget],
+    len: u64,
+    needle: ResolvedInvocationTarget,
+    idx: u64
+) -> bool
+    requires idx <= len && len <= out.length
+    terminates by len - idx
+{
+    match idx < len {
+        false -> false,
+        true ->
+            match target_equal(out[idx], needle) {
+                true -> true,
+                false -> targets_contains_loop(out, len, needle, idx + 1u64)
+            }
+    }
+}
+
+machine shift_insert_loop(
+    out: @mutable [ResolvedInvocationTarget],
+    item: ResolvedInvocationTarget,
+    pos: u64
+)
+    requires pos < out.length
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> {
+            out[0u64] = item;
+        },
+        false -> {
+            let prev: ResolvedInvocationTarget = out[pos - 1u64];
+            match target_less(item, prev) {
+                true -> {
+                    out[pos] = prev;
+                    shift_insert_loop(out, item, pos - 1u64)
+                },
+                false -> {
+                    out[pos] = item;
+                }
+            }
+        }
+    }
+}
+
+machine insertion_sort_targets_loop(
+    out: @mutable [ResolvedInvocationTarget],
+    len: u64,
+    idx: u64
+)
+    requires idx <= len && len <= out.length
+    terminates by len - idx
+{
+    match idx < len {
+        false -> {
+        },
+        true -> {
+            let item: ResolvedInvocationTarget = out[idx];
+            shift_insert_loop(out, item, idx);
+            insertion_sort_targets_loop(out, len, idx + 1u64)
+        }
+    }
+}
+
+machine resolve_invocations_loop(
+    decls: @[AuthoredInvocationRow],
+    param_symbols: @[u64],
+    out: @mutable [ResolvedInvocationTarget],
+    idx: u64,
+    out_len: u64
+) -> InvocationResolveSummary
+    requires idx <= decls.length && out_len <= out.length
+    terminates by decls.length - idx
+{
+    match idx < decls.length {
+        false -> InvocationResolveSummary { ok: true, count: out_len },
+        true -> {
+            let d: AuthoredInvocationRow = decls[idx];
+            let valid_param: bool = d.kind == INV_PARAMETER && d.ordinal_or_id < param_symbols.length && param_symbols[d.ordinal_or_id] == d.symbol_id;
+            let valid_service: bool = d.kind == INV_SERVICE && d.target_exists;
+            let valid_applied: bool = d.kind == INV_APPLIED_SERVICE && d.target_exists;
+            match valid_param || valid_service || valid_applied {
+                false -> InvocationResolveSummary { ok: false, count: 0u64 },
+                true -> {
+                    let target: ResolvedInvocationTarget = match valid_param {
+                        true -> ResolvedInvocationTarget { tag: TGT_PARAM, key: d.ordinal_or_id },
+                        false ->
+                            match valid_service {
+                                true -> ResolvedInvocationTarget { tag: TGT_SERVICE, key: d.symbol_id },
+                                false -> ResolvedInvocationTarget { tag: TGT_APPLIED_SERVICE, key: d.ordinal_or_id }
+                            }
+                    };
+                    match targets_contains_loop(@out[..], out_len, target, 0u64) {
+                        true -> resolve_invocations_loop(decls, param_symbols, out, idx + 1u64, out_len),
+                        false ->
+                            match out_len < out.length {
+                                false -> InvocationResolveSummary { ok: false, count: 0u64 },
+                                true -> {
+                                    out[out_len] = target;
+                                    resolve_invocations_loop(decls, param_symbols, out, idx + 1u64, out_len + 1u64)
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/*
+    Mirrors optimized `declared_targets` in `invocations.rs`:
+    - empty declarations immediately return count = 0 without touching parameters
+    - deduplicates into `out` and sorts ONCE at the end when `count > 1`.
+*/
+public machine resolve_declared_invocations(
+    decls: @[AuthoredInvocationRow],
+    param_symbols: @[u64],
+    out: @mutable [ResolvedInvocationTarget]
+) -> InvocationResolveSummary {
+    match decls.length == 0u64 {
+        true -> InvocationResolveSummary { ok: true, count: 0u64 },
+        false -> {
+            let res: InvocationResolveSummary = resolve_invocations_loop(decls, param_symbols, out, 0u64, 0u64);
+            match res.ok && res.count > 1u64 && res.count <= out.length {
+                true -> {
+                    insertion_sort_targets_loop(out, res.count, 1u64);
+                    res
+                },
+                false -> res
+            }
+        }
+    }
+}
+
+/*
+    Mirrors in-place `copy_static_argument_members_in_place` and
+    `remap_static_argument_symbols` in `static_members.rs`:
+    each node is visited and rewritten in place exactly once (O(N), no re-cloning).
+*/
+public data StaticMemberRecord [copy] {
+    symbol_id: u64;
+    has_member_handle: bool;
+    member_handle: u64;
+    remap_visits: u64;
+}
+
+public data SymbolMapPair [copy] {
+    from_sym: u64;
+    to_sym: u64;
+}
+
+machine lookup_remap_loop(
+    map: @[SymbolMapPair],
+    sym: u64,
+    idx: u64
+) -> u64
+    requires idx <= map.length
+    terminates by map.length - idx
+{
+    match idx < map.length {
+        false -> sym,
+        true ->
+            match map[idx].from_sym == sym {
+                true -> map[idx].to_sym,
+                false -> lookup_remap_loop(map, sym, idx + 1u64)
+            }
+    }
+}
+
+machine remap_records_in_place_loop(
+    records: @mutable [StaticMemberRecord],
+    map: @[SymbolMapPair],
+    member_handle_offset: u64,
+    idx: u64
+)
+    requires idx <= records.length
+    terminates by records.length - idx
+{
+    match idx < records.length {
+        false -> {
+        },
+        true -> {
+            let rec: StaticMemberRecord = records[idx];
+            let new_sym: u64 = lookup_remap_loop(map, rec.symbol_id, 0u64);
+            let new_member: u64 = match rec.has_member_handle && rec.member_handle <= 18446744073709551615u64 - member_handle_offset {
+                true -> rec.member_handle + member_handle_offset,
+                false -> rec.member_handle
+            };
+            let next_visits: u64 = match rec.remap_visits < 18446744073709551615u64 {
+                true -> rec.remap_visits + 1u64,
+                false -> rec.remap_visits
+            };
+            records[idx] = StaticMemberRecord {
+                symbol_id: new_sym,
+                has_member_handle: rec.has_member_handle,
+                member_handle: new_member,
+                remap_visits: next_visits
+            };
+            remap_records_in_place_loop(records, map, member_handle_offset, idx + 1u64)
+        }
+    }
+}
+
+public machine remap_static_members_in_place(
+    records: @mutable [StaticMemberRecord],
+    map: @[SymbolMapPair],
+    member_handle_offset: u64
+) {
+    remap_records_in_place_loop(records, map, member_handle_offset, 0u64)
+}

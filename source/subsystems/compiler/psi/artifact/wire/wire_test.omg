@@ -4,6 +4,7 @@ use {psi_optimization_selections}/optimization_selections.omg as optsel;
 use loading_and_sections.omg as wire;
 use semantic_prefix.omg as prefix;
 use scalar_module_declarations.omg as scalar_scope;
+use scalar_machine_body.omg as scalar_values;
 use observation_profile.omg as obs;
 use verification.omg as ver;
 
@@ -395,9 +396,9 @@ public machine test_semantic_prefix()
     mutable work: |wire|::LoadAccount = |wire|::LoadAccount { used: 0, limit: 10000 };
     let result: |prefix|::PrefixResult = |prefix|::decode_semantic_prefix(@encoded[..], @mutable slots[..], @mutable work);
     let ok: bool = match result {
-        |prefix|::PrefixResult::Decoded { entry, identity_count, next } ->
+        |prefix|::PrefixResult::Decoded { entry, identity_count, identity_start, next } ->
             match entry {
-                |prefix|::CallableEntry::Boundary { id } -> (id == 5 && identity_count == 3 && next == 40),
+                |prefix|::CallableEntry::Boundary { id } -> (id == 5 && identity_start == 26 && identity_count == 3 && next == 40),
                 _ -> false
             },
         _ -> false
@@ -407,9 +408,9 @@ public machine test_semantic_prefix()
     let machine_entry: |prefix|::PrefixResult = |prefix|::decode_semantic_prefix(@encoded[..], @mutable slots[..], @mutable work);
     require_true(
         match machine_entry {
-            |prefix|::PrefixResult::Decoded { entry, identity_count, next } ->
+            |prefix|::PrefixResult::Decoded { entry, identity_count, identity_start, next } ->
                 match entry {
-                    |prefix|::CallableEntry::Machine { id } -> (id == 5 && identity_count == 3 && next == 40),
+                    |prefix|::CallableEntry::Machine { id } -> (id == 5 && identity_start == 26 && identity_count == 3 && next == 40),
                     _ -> false
                 },
             _ -> false
@@ -420,9 +421,9 @@ public machine test_semantic_prefix()
     let no_entry: |prefix|::PrefixResult = |prefix|::decode_semantic_prefix(@empty[..], @mutable slots[..], @mutable work);
     require_true(
         match no_entry {
-            |prefix|::PrefixResult::Decoded { entry, identity_count, next } ->
+            |prefix|::PrefixResult::Decoded { entry, identity_count, identity_start, next } ->
                 match entry {
-                    |prefix|::CallableEntry::None -> (identity_count == 1 && next == 21),
+                    |prefix|::CallableEntry::None -> (identity_start == 17 && identity_count == 1 && next == 21),
                     _ -> false
                 },
             _ -> false
@@ -502,6 +503,12 @@ public machine test_scalar_type_identity_and_trailing_catalogs()
     crashes? Trap
     terminates?
 {
+    let boolean: [u8; 46] = "\x2A\0\0\0named(name(compiler-type\\(atom\\(bool\\)\\)))";
+    mutable retained: [|scalar_values|::ScalarType; 1];
+    require_true(|scalar_scope|::scalar_types(@boolean[..], 0, 1, @mutable retained[..]));
+    require_true(|scalar_values|::is_boolean(retained[0]));
+    require_true(!|scalar_values|::same_type(retained[0], |scalar_values|::unsigned_type(1)));
+    require_true(!|scalar_scope|::scalar_types(@boolean[0..45], 0, 1, @mutable retained[..]));
     // Present machine, two identities, empty sentinel, then canonical u32.
     mutable encoded: [u8; 75] = "PSITERM\0A\x01\x8F\0\x01\x01\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x29\0\0\0named(name(compiler-type\\(atom\\(u32\\)\\)))";
     mutable widths: [u16; 2];

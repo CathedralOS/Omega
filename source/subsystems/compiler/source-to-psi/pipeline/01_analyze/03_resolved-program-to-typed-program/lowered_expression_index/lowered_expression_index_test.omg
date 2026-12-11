@@ -1,0 +1,227 @@
+use lowered_expression_index.omg as expr_index;
+
+public data LoweredExpressionWorkspace [copy] {
+    entries: [|expr_index|::LoweredExpressionEntry; 32];
+    source_buckets: [u32; 64];
+    lowered_buckets: [u32; 64];
+}
+
+public trait LoweredExpressionIndexTests {
+    machine run(
+        workspace: @mutable LoweredExpressionWorkspace
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data LoweredExpressionTestFunction = machine(workspace: @mutable LoweredExpressionWorkspace) crashes? Trap terminates?;
+
+public machine with_lowered_expression_workspace<const Test: LoweredExpressionTestFunction>()
+    crashes? Trap
+    terminates?
+{
+    mutable workspace: LoweredExpressionWorkspace;
+    Test(@mutable workspace);
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    terminates?
+{
+    match condition {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine insert_batch_loop(
+    workspace: @mutable LoweredExpressionWorkspace,
+    state: |expr_index|::LoweredIndexState,
+    offset: u32,
+    count: u32
+) -> |expr_index|::LoweredIndexState
+    requires offset <= count && count <= 20u32 && state.entry_count <= 32u64
+    ensures result.entry_count <= 32u64
+    crashes? Trap
+    terminates by count - offset
+{
+    match offset < count {
+        true -> {
+            let source_handle: |expr_index|::ExpressionHandle = |expr_index|::ExpressionHandle { arena_index: 10u32 + offset, generation: 1u32 };
+            let lowered_handle: |expr_index|::ExpressionHandle = |expr_index|::ExpressionHandle { arena_index: 200u32 + offset, generation: 1u32 };
+            let outcome: |expr_index|::LoweredInsertOutcome = |expr_index|::lowered_expression_index_insert(
+                @mutable workspace.entries[..],
+                @mutable workspace.source_buckets[..],
+                @mutable workspace.lowered_buckets[..],
+                state,
+                source_handle,
+                (offset & 1u32) == 0u32,
+                lowered_handle
+            );
+            require_true(outcome.inserted);
+            insert_batch_loop(workspace, outcome.state, offset + 1u32, count)
+        },
+        _ -> state
+    }
+}
+
+public machine test_inline_spillover_keep_first_and_last_wins(
+    workspace: @mutable LoweredExpressionWorkspace
+)
+    satisfies LoweredExpressionIndexTests::run
+    crashes? Trap
+    terminates?
+{
+    let initial_state: |expr_index|::LoweredIndexState = |expr_index|::empty_lowered_index_state();
+    let src_zero: |expr_index|::ExpressionHandle = |expr_index|::ExpressionHandle { arena_index: 1u32, generation: 1u32 };
+    let src_one: |expr_index|::ExpressionHandle = |expr_index|::ExpressionHandle { arena_index: 2u32, generation: 1u32 };
+    let low_zero: |expr_index|::ExpressionHandle = |expr_index|::ExpressionHandle { arena_index: 100u32, generation: 1u32 };
+    let low_dup: |expr_index|::ExpressionHandle = |expr_index|::ExpressionHandle { arena_index: 101u32, generation: 1u32 };
+
+    // Inline mode: keep-first source lookup and last-wins reverse lowered lookup.
+    let s1: |expr_index|::LoweredInsertOutcome = |expr_index|::lowered_expression_index_insert(
+        @mutable workspace.entries[..],
+        @mutable workspace.source_buckets[..],
+        @mutable workspace.lowered_buckets[..],
+        initial_state,
+        src_zero,
+        false,
+        low_zero
+    );
+    let s2: |expr_index|::LoweredInsertOutcome = |expr_index|::lowered_expression_index_insert(
+        @mutable workspace.entries[..],
+        @mutable workspace.source_buckets[..],
+        @mutable workspace.lowered_buckets[..],
+        s1.state,
+        src_zero,
+        false,
+        low_dup
+    );
+    let s3: |expr_index|::LoweredInsertOutcome = |expr_index|::lowered_expression_index_insert(
+        @mutable workspace.entries[..],
+        @mutable workspace.source_buckets[..],
+        @mutable workspace.lowered_buckets[..],
+        s2.state,
+        src_zero,
+        true,
+        low_dup
+    );
+    let s4: |expr_index|::LoweredInsertOutcome = |expr_index|::lowered_expression_index_insert(
+        @mutable workspace.entries[..],
+        @mutable workspace.source_buckets[..],
+        @mutable workspace.lowered_buckets[..],
+        s3.state,
+        src_one,
+        false,
+        low_zero
+    );
+    require_true(s1.inserted && s2.inserted && s3.inserted && s4.inserted && !s4.state.is_indexed);
+
+    let inline_false: |expr_index|::ExpressionLookup = |expr_index|::lowered_expression_index_get(
+        @workspace.entries[..],
+        @workspace.source_buckets[..],
+        s4.state,
+        src_zero,
+        false
+    );
+    let inline_true: |expr_index|::ExpressionLookup = |expr_index|::lowered_expression_index_get(
+        @workspace.entries[..],
+        @workspace.source_buckets[..],
+        s4.state,
+        src_zero,
+        true
+    );
+    let inline_rev: |expr_index|::ExpressionLookup = |expr_index|::lowered_expression_index_last_source(
+        @workspace.entries[..],
+        @workspace.lowered_buckets[..],
+        s4.state,
+        low_zero
+    );
+    require_true(inline_false.found && |expr_index|::expression_handles_equal(inline_false.handle, low_zero));
+    require_true(inline_true.found && |expr_index|::expression_handles_equal(inline_true.handle, low_dup));
+    require_true(inline_rev.found && |expr_index|::expression_handles_equal(inline_rev.handle, src_one));
+
+    // Spill past INLINE_LOWERED_EXPRESSION_LIMIT (4 + 20 = 24 entries -> indexed mode).
+    let spilled_state: |expr_index|::LoweredIndexState = insert_batch_loop(workspace, s4.state, 0u32, 20u32);
+    require_true(spilled_state.is_indexed && spilled_state.entry_count == 24u64);
+
+    // Pre-spill entries preserve exact keep-first and last-wins invariants after spillover.
+    let indexed_false: |expr_index|::ExpressionLookup = |expr_index|::lowered_expression_index_get(
+        @workspace.entries[..],
+        @workspace.source_buckets[..],
+        spilled_state,
+        src_zero,
+        false
+    );
+    let indexed_true: |expr_index|::ExpressionLookup = |expr_index|::lowered_expression_index_get(
+        @workspace.entries[..],
+        @workspace.source_buckets[..],
+        spilled_state,
+        src_zero,
+        true
+    );
+    let indexed_rev: |expr_index|::ExpressionLookup = |expr_index|::lowered_expression_index_last_source(
+        @workspace.entries[..],
+        @workspace.lowered_buckets[..],
+        spilled_state,
+        low_zero
+    );
+    require_true(indexed_false.found && |expr_index|::expression_handles_equal(indexed_false.handle, low_zero));
+    require_true(indexed_true.found && |expr_index|::expression_handles_equal(indexed_true.handle, low_dup));
+    require_true(indexed_rev.found && |expr_index|::expression_handles_equal(indexed_rev.handle, src_one));
+
+    // Post-spill insert: duplicate source keeps first; shared lowered overwrites reverse target.
+    let late_source: |expr_index|::ExpressionHandle = |expr_index|::ExpressionHandle { arena_index: 500u32, generation: 2u32 };
+    let first_batch_source: |expr_index|::ExpressionHandle = |expr_index|::ExpressionHandle { arena_index: 10u32, generation: 1u32 };
+    let first_batch_lowered: |expr_index|::ExpressionHandle = |expr_index|::ExpressionHandle { arena_index: 200u32, generation: 1u32 };
+    let extra_lowered: |expr_index|::ExpressionHandle = |expr_index|::ExpressionHandle { arena_index: 999u32, generation: 1u32 };
+
+    let post_one: |expr_index|::LoweredInsertOutcome = |expr_index|::lowered_expression_index_insert(
+        @mutable workspace.entries[..],
+        @mutable workspace.source_buckets[..],
+        @mutable workspace.lowered_buckets[..],
+        spilled_state,
+        first_batch_source,
+        true,
+        extra_lowered
+    );
+    let post_two: |expr_index|::LoweredInsertOutcome = |expr_index|::lowered_expression_index_insert(
+        @mutable workspace.entries[..],
+        @mutable workspace.source_buckets[..],
+        @mutable workspace.lowered_buckets[..],
+        post_one.state,
+        late_source,
+        false,
+        first_batch_lowered
+    );
+    require_true(post_one.inserted && post_two.inserted);
+
+    let kept_first: |expr_index|::ExpressionLookup = |expr_index|::lowered_expression_index_get(
+        @workspace.entries[..],
+        @workspace.source_buckets[..],
+        post_two.state,
+        first_batch_source,
+        true
+    );
+    let updated_last: |expr_index|::ExpressionLookup = |expr_index|::lowered_expression_index_last_source(
+        @workspace.entries[..],
+        @workspace.lowered_buckets[..],
+        post_two.state,
+        first_batch_lowered
+    );
+    let wrong_generation: |expr_index|::ExpressionLookup = |expr_index|::lowered_expression_index_get(
+        @workspace.entries[..],
+        @workspace.source_buckets[..],
+        post_two.state,
+        |expr_index|::ExpressionHandle { arena_index: 500u32, generation: 1u32 },
+        false
+    );
+    require_true(kept_first.found && |expr_index|::expression_handles_equal(kept_first.handle, first_batch_lowered));
+    require_true(updated_last.found && |expr_index|::expression_handles_equal(updated_last.handle, late_source));
+    require_true(!wrong_generation.found);
+}

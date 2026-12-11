@@ -1,14 +1,48 @@
 use super::*;
+use std::borrow::Cow;
 
-fn check_correlated_witness(
+enum CorrelatedKind {
+    Add,
+    Subtract,
+    Multiply,
+}
+
+pub(super) fn check_correlated_witness(
     context: &PropositionContext,
     semantic_axioms: &[Proposition],
     witness: &IntegerAffineWitness,
-    outer: TermMatcher,
-    inner: TermMatcher,
-    endpoint_step: impl FnOnce(ScalarTerm, IntegerType) -> Option<CheckedIntegerEndpointStep>,
 ) -> Result<Option<CheckedIntegerAffineForm>, IntegerAffineWitnessError> {
-    let Some((scalar_type, left, right)) = outer(&witness.target) else {
+    let (scalar_type, left, right, inner, kind): (
+        &IntegerType,
+        &ScalarTerm,
+        &ScalarTerm,
+        TermMatcher,
+        CorrelatedKind,
+    ) = if let Some((scalar_type, left, right)) = exact_integer_add(&witness.target) {
+        (
+            scalar_type,
+            left,
+            right,
+            exact_integer_subtract,
+            CorrelatedKind::Add,
+        )
+    } else if let Some((scalar_type, left, right)) = exact_integer_subtract(&witness.target) {
+        (
+            scalar_type,
+            left,
+            right,
+            exact_integer_add,
+            CorrelatedKind::Subtract,
+        )
+    } else if let Some((scalar_type, left, right)) = exact_integer_multiply(&witness.target) {
+        (
+            scalar_type,
+            left,
+            right,
+            exact_integer_divide,
+            CorrelatedKind::Multiply,
+        )
+    } else {
         return Ok(None);
     };
     if !scalar_type.is_computational()
@@ -55,12 +89,41 @@ fn check_correlated_witness(
         {
             return Ok(None);
         }
-        landed.literal.into_owned()
+        landed.literal
     } else {
-        endpoint.clone()
+        Cow::Borrowed(endpoint)
     };
-    let Some(endpoint_step) = endpoint_step(endpoint, *scalar_type) else {
-        return Ok(None);
+    let endpoint_step = match kind {
+        CorrelatedKind::Add => {
+            if direct_math_leaf(endpoint.as_ref(), *scalar_type).is_none() {
+                return Ok(None);
+            }
+            CheckedIntegerEndpointStep::CorrelatedAdd {
+                endpoint: endpoint.into_owned(),
+            }
+        }
+        CorrelatedKind::Subtract => {
+            let Some(step) = carrier_step(
+                endpoint.as_ref(),
+                *scalar_type,
+                CheckedIntegerEndpointStep::CorrelatedSubtractLower,
+                CheckedIntegerEndpointStep::CorrelatedSubtractUpper,
+            ) else {
+                return Ok(None);
+            };
+            step
+        }
+        CorrelatedKind::Multiply => {
+            let Some(step) = carrier_step(
+                endpoint.as_ref(),
+                *scalar_type,
+                CheckedIntegerEndpointStep::CorrelatedMultiplyMinimum,
+                CheckedIntegerEndpointStep::CorrelatedMultiplyMaximum,
+            ) else {
+                return Ok(None);
+            };
+            step
+        }
     };
     Ok(Some(CheckedIntegerAffineForm {
         root: witness.root.clone(),
@@ -72,26 +135,8 @@ fn check_correlated_witness(
     }))
 }
 
-pub(super) fn check_correlated_add_witness(
-    context: &PropositionContext,
-    semantic_axioms: &[Proposition],
-    witness: &IntegerAffineWitness,
-) -> Result<Option<CheckedIntegerAffineForm>, IntegerAffineWitnessError> {
-    check_correlated_witness(
-        context,
-        semantic_axioms,
-        witness,
-        exact_integer_add,
-        exact_integer_subtract,
-        |endpoint, integer| {
-            direct_math_leaf(&endpoint, integer)?;
-            Some(CheckedIntegerEndpointStep::CorrelatedAdd { endpoint })
-        },
-    )
-}
-
 fn carrier_step(
-    endpoint: ScalarTerm,
+    endpoint: &ScalarTerm,
     integer: IntegerType,
     minimum: CheckedIntegerEndpointStep,
     maximum: CheckedIntegerEndpointStep,
@@ -107,48 +152,4 @@ fn carrier_step(
     } else {
         None
     }
-}
-
-pub(super) fn check_correlated_subtract_witness(
-    context: &PropositionContext,
-    semantic_axioms: &[Proposition],
-    witness: &IntegerAffineWitness,
-) -> Result<Option<CheckedIntegerAffineForm>, IntegerAffineWitnessError> {
-    check_correlated_witness(
-        context,
-        semantic_axioms,
-        witness,
-        exact_integer_subtract,
-        exact_integer_add,
-        |endpoint, integer| {
-            carrier_step(
-                endpoint,
-                integer,
-                CheckedIntegerEndpointStep::CorrelatedSubtractLower,
-                CheckedIntegerEndpointStep::CorrelatedSubtractUpper,
-            )
-        },
-    )
-}
-
-pub(super) fn check_correlated_multiply_witness(
-    context: &PropositionContext,
-    semantic_axioms: &[Proposition],
-    witness: &IntegerAffineWitness,
-) -> Result<Option<CheckedIntegerAffineForm>, IntegerAffineWitnessError> {
-    check_correlated_witness(
-        context,
-        semantic_axioms,
-        witness,
-        exact_integer_multiply,
-        exact_integer_divide,
-        |endpoint, integer| {
-            carrier_step(
-                endpoint,
-                integer,
-                CheckedIntegerEndpointStep::CorrelatedMultiplyMinimum,
-                CheckedIntegerEndpointStep::CorrelatedMultiplyMaximum,
-            )
-        },
-    )
 }

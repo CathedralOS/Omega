@@ -72,17 +72,17 @@ impl LinuxLaunchSpec {
     ) -> io::Result<Self> {
         let mut env_map = BTreeMap::<OsString, OsString>::new();
         if !env_cleared {
-            for (k, v) in std::env::vars_os() {
-                env_map.insert(k, v);
+            for (name, value) in std::env::vars_os() {
+                env_map.insert(name, value);
             }
         }
-        for (k, v) in env_entries {
-            match v {
-                Some(val) => {
-                    env_map.insert(k, val);
+        for (name, value) in env_entries {
+            match value {
+                Some(override_value) => {
+                    env_map.insert(name, override_value);
                 }
                 None => {
-                    env_map.remove(&k);
+                    env_map.remove(&name);
                 }
             }
         }
@@ -92,10 +92,10 @@ impl LinuxLaunchSpec {
             .or_else(|| std::env::var_os("PATH"));
 
         let mut envp = Vec::with_capacity(env_map.len());
-        for (k, v) in env_map {
-            let mut entry = k.as_bytes().to_vec();
+        for (name, value) in env_map {
+            let mut entry = name.as_bytes().to_vec();
             entry.push(b'=');
-            entry.extend_from_slice(v.as_bytes());
+            entry.extend_from_slice(value.as_bytes());
             envp.push(CString::new(entry)?);
         }
 
@@ -463,11 +463,11 @@ impl LinuxTrampolineChild {
     }
 
     pub(crate) fn try_wait(&mut self, observe_resources: bool) -> io::Result<Option<ExitStatus>> {
-        let Some(ctrl) = self.ctrl.as_mut() else {
+        let Some(control_stream) = self.ctrl.as_mut() else {
             return Ok(None);
         };
         while self.completion_len < 152 {
-            match ctrl.read(&mut self.completion_buf[self.completion_len..]) {
+            match control_stream.read(&mut self.completion_buf[self.completion_len..]) {
                 Ok(0) => {
                     self.ctrl = None;
                     self.reap_helper();
@@ -476,22 +476,31 @@ impl LinuxTrampolineChild {
                         "Linux spawn trampoline exited before reporting child status",
                     ));
                 }
-                Ok(n) => {
-                    self.completion_len += n;
+                Ok(byte_count) => {
+                    self.completion_len += byte_count;
                 }
-                Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
-                Err(err) if err.kind() == io::ErrorKind::WouldBlock => return Ok(None),
-                Err(err) => return Err(err),
+                Err(completion_read_error)
+                    if completion_read_error.kind() == io::ErrorKind::Interrupted =>
+                {
+                    continue;
+                }
+                Err(completion_read_error)
+                    if completion_read_error.kind() == io::ErrorKind::WouldBlock =>
+                {
+                    return Ok(None);
+                }
+                Err(completion_read_error) => return Err(completion_read_error),
             }
         }
-        let raw_status = i32::from_le_bytes(self.completion_buf[0..4].try_into().unwrap());
-        let raw_rusage: [u8; 144] = self.completion_buf[8..152].try_into().unwrap();
+        let raw_exit_status = i32::from_le_bytes(self.completion_buf[0..4].try_into().unwrap());
+        let resource_usage_bytes: [u8; 144] = self.completion_buf[8..152].try_into().unwrap();
         if observe_resources {
-            self.resource_usage = Some(resource_usage::from_raw_rusage_bytes(&raw_rusage));
+            self.resource_usage =
+                Some(resource_usage::from_raw_rusage_bytes(&resource_usage_bytes));
         }
         self.ctrl = None;
         self.reap_helper();
-        Ok(Some(ExitStatus::from_raw(raw_status)))
+        Ok(Some(ExitStatus::from_raw(raw_exit_status)))
     }
 
     pub(crate) fn take_resource_usage(&mut self) -> Option<ProcessResourceUsage> {
@@ -651,10 +660,10 @@ fn send_launch_spec(control_stream: &mut UnixStream, spec: &LinuxLaunchSpec) -> 
 
     control_stream.write_all(&launch_payload)?;
 
-    for chunk in descriptors_to_send.chunks(64) {
-        let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(64))];
-        let mut control = SendAncillaryBuffer::new(&mut space);
-        if !control.push(SendAncillaryMessage::ScmRights(chunk)) {
+    for descriptor_batch in descriptors_to_send.chunks(64) {
+        let mut ancillary_bytes = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(64))];
+        let mut ancillary_buffer = SendAncillaryBuffer::new(&mut ancillary_bytes);
+        if !ancillary_buffer.push(SendAncillaryMessage::ScmRights(descriptor_batch)) {
             return Err(io::Error::other(
                 "control buffer overflow sending descriptors",
             ));
@@ -663,13 +672,13 @@ fn send_launch_spec(control_stream: &mut UnixStream, spec: &LinuxLaunchSpec) -> 
             match sendmsg(
                 &*control_stream,
                 &[IoSlice::new(b"F")],
-                &mut control,
+                &mut ancillary_buffer,
                 SendFlags::NOSIGNAL,
             ) {
                 Ok(1) => break,
                 Ok(_) => return Err(io::Error::from(io::ErrorKind::WriteZero)),
                 Err(rustix::io::Errno::INTR) => continue,
-                Err(err) => return Err(err.into()),
+                Err(send_error) => return Err(send_error.into()),
             }
         }
     }

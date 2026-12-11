@@ -187,7 +187,7 @@ fn parse_git_tree_entries_with_policy(
         });
     }
     if !entries_sorted && entries.len() > 1 {
-        entries.sort_by(|left, right| left.relative_bytes.cmp(&right.relative_bytes));
+        entries.sort_unstable_by(|left, right| left.relative_bytes.cmp(&right.relative_bytes));
     }
     for entry in &entries {
         for separator in entry
@@ -231,7 +231,9 @@ pub(crate) fn git_directory_paths(entries: &[GitTreeEntry]) -> Vec<Vec<u8>> {
         .map(|entry| entry.relative_bytes.clone())
         .collect();
     if dirs.len() > 1 {
-        dirs.sort_unstable();
+        if !dirs.is_sorted() {
+            dirs.sort_unstable();
+        }
         dirs.dedup();
     }
     dirs
@@ -291,14 +293,21 @@ fn validate_portable_git_component(
         .split(|byte| *byte == b'.')
         .next()
         .unwrap_or(component);
-    let reserved_device = [b"CON".as_slice(), b"PRN", b"AUX", b"NUL"]
-        .iter()
-        .any(|reserved| stem.eq_ignore_ascii_case(reserved))
-        || (stem.len() == 4
-            && (stem[..3].eq_ignore_ascii_case(b"COM") || stem[..3].eq_ignore_ascii_case(b"LPT"))
-            && matches!(stem[3], b'1'..=b'9'))
-        || stem.eq_ignore_ascii_case(b"CONIN$")
-        || stem.eq_ignore_ascii_case(b"CONOUT$");
+    let reserved_device = match stem.len() {
+        3 => {
+            stem.eq_ignore_ascii_case(b"CON")
+                || stem.eq_ignore_ascii_case(b"PRN")
+                || stem.eq_ignore_ascii_case(b"AUX")
+                || stem.eq_ignore_ascii_case(b"NUL")
+        }
+        4 => {
+            (stem[..3].eq_ignore_ascii_case(b"COM") || stem[..3].eq_ignore_ascii_case(b"LPT"))
+                && matches!(stem[3], b'1'..=b'9')
+        }
+        6 => stem.eq_ignore_ascii_case(b"CONIN$"),
+        7 => stem.eq_ignore_ascii_case(b"CONOUT$"),
+        _ => false,
+    };
     if reserved_device {
         return Err(bad!(path => "path component uses a reserved Windows device name"));
     }

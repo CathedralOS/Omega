@@ -9,7 +9,7 @@ overflow—or for you to state the overflow policy explicitly.
 ```omega
 let count: i32 = 3i32;
 let ratio: f64 = 3.0f64;
-let proof_n: Nat = 3;
+let proof_count: Nat = 3;
 ```
 
 A suffix fixes the type; without one, a literal takes its type from context.
@@ -17,7 +17,7 @@ A suffix fixes the type; without one, a literal takes its type from context.
 
 Arguments, operands, and record fields evaluate left to right, once each; `&&`
 and `||` short-circuit. Assignment evaluates its destination before its
-right-hand side (`values[i] = next(@mutable i)` stores at the original `i`).
+right-hand side (`values[index] = next(@mutable index)` stores at the original `index`).
 
 ## Calls
 
@@ -56,9 +56,9 @@ let view: @[Item] = @fixed[..];
 let middle: @mutable [u8] = @mutable bytes[2..4];
 ```
 
-`[T; N]` owns a fixed array; `@fixed[..]` or `@mutable fixed[..]` borrows a
-slice (`@[T]` or `@mutable [T]`, with `.length`). Ranges are `a..b`, `a..=b`,
-`a..`, `..b`, and `..`
+`[Element; LENGTH]` owns a fixed array; `@fixed[..]` or `@mutable fixed[..]` borrows a
+slice (`@[Element]` or `@mutable [Element]`, with `.length`). Ranges are `start..end`, `start..=end`,
+`start..`, `..end`, and `..`
 ([views of a fixed array](../spec/language/expressions.md#views-of-a-fixed-array)).
 
 Every index must be proved in bounds—there is no fallback runtime check:
@@ -142,7 +142,7 @@ let clamped: i32 in Saturating = I32::from_f64(value); // clamps; NaN -> 0
 
 ```omega
 data Particle {
-    x: f64;
+    position_x: f64;
     speed: f64 in Finite;
     mass: f64 in Finite & Positive;
 }

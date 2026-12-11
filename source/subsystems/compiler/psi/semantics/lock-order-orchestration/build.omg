@@ -1,0 +1,8 @@
+use lock_order_orchestration_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "lock_order_orchestration" };
+    _ = builder.tests.group::<|test|::LockOrderOrchestrationTests::run>();
+}

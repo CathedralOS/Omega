@@ -358,37 +358,56 @@ impl Prover<'_> {
             for _ in 0..4 {
                 let mut changed = false;
                 for &(left_id, right_id, integer, strict) in &var_orders {
-                    let Some(left_range) = intervals.get(left_id).and_then(Option::as_ref).cloned()
-                    else {
-                        continue;
+                    let (new_right_lower, new_left_upper) = {
+                        let Some(left_range) = intervals.get(left_id).and_then(Option::as_ref)
+                        else {
+                            continue;
+                        };
+                        let Some(right_range) = intervals.get(right_id).and_then(Option::as_ref)
+                        else {
+                            continue;
+                        };
+                        if left_range.integer != integer || right_range.integer != integer {
+                            continue;
+                        }
+                        let new_right_lower = if strict {
+                            left_range
+                                .lower
+                                .stepped(integer, Direction::Lower)
+                                .filter(|req| {
+                                    req.compare(integer, &right_range.lower)
+                                        == Some(Ordering::Greater)
+                                })
+                        } else if left_range.lower.compare(integer, &right_range.lower)
+                            == Some(Ordering::Greater)
+                        {
+                            Some(left_range.lower.clone())
+                        } else {
+                            None
+                        };
+                        let new_left_upper = if strict {
+                            right_range
+                                .upper
+                                .stepped(integer, Direction::Upper)
+                                .filter(|req| {
+                                    req.compare(integer, &left_range.upper) == Some(Ordering::Less)
+                                })
+                        } else if right_range.upper.compare(integer, &left_range.upper)
+                            == Some(Ordering::Less)
+                        {
+                            Some(right_range.upper.clone())
+                        } else {
+                            None
+                        };
+                        (new_right_lower, new_left_upper)
                     };
-                    let Some(right_range) =
-                        intervals.get(right_id).and_then(Option::as_ref).cloned()
-                    else {
-                        continue;
-                    };
-                    if left_range.integer != integer || right_range.integer != integer {
-                        continue;
-                    }
-                    let req_right_lower = if strict {
-                        left_range.lower.stepped(integer, Direction::Lower)
-                    } else {
-                        Some(left_range.lower.clone())
-                    };
-                    if let Some(req) = req_right_lower
-                        && req.compare(integer, &right_range.lower) == Some(Ordering::Greater)
+                    if let Some(req) = new_right_lower
                         && let Some(Some(slot)) = intervals.get_mut(right_id)
                     {
                         slot.lower = req;
                         changed = true;
                     }
-                    let req_left_upper = if strict {
-                        right_range.upper.stepped(integer, Direction::Upper)
-                    } else {
-                        Some(right_range.upper.clone())
-                    };
-                    if let Some(req) = req_left_upper
-                        && req.compare(integer, &left_range.upper) == Some(Ordering::Less)
+                    if let Some(req) = new_left_upper
                         && let Some(Some(slot)) = intervals.get_mut(left_id)
                     {
                         slot.upper = req;
@@ -400,6 +419,7 @@ impl Prover<'_> {
                 }
             }
         }
+        let has_excluded = !excluded.is_empty();
         let mut seeds = Vec::with_capacity(touched.len());
         for value in touched {
             if self.definitions.get(value).is_some_and(Option::is_some) {
@@ -414,9 +434,10 @@ impl Prover<'_> {
                 continue;
             };
             let is_excluded = |candidate: &BoundLiteral| {
-                excluded
-                    .iter()
-                    .any(|(id, ty, ex)| *id == value && *ty == range.integer && ex == candidate)
+                has_excluded
+                    && excluded
+                        .iter()
+                        .any(|(id, ty, ex)| *id == value && *ty == range.integer && ex == candidate)
             };
             let [lower, upper] = [false, true].map(|upper| {
                 let mut endpoint = range.endpoint(upper).clone();

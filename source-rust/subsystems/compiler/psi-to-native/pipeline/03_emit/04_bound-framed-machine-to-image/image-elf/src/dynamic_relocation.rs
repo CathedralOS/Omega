@@ -11,7 +11,9 @@ use crate::image_elf::dynamic_layout::{
     DynamicLayoutPlan, DynamicSectionIndex, checked_product, checked_sum, checked_sum_u64,
     checked_u32, checked_u64, require,
 };
-use crate::image_elf::dynamic_tables::{DynamicTableAddresses, ElfDynamicImportBinding, encode_dynamic_table};
+use crate::image_elf::dynamic_tables::{
+    DynamicTableAddresses, ElfDynamicImportBinding, encode_dynamic_table,
+};
 use crate::image_elf::imports::{ElfImportLocator, ElfImportRequest};
 use diagnostics::Diagnostic;
 use image::{
@@ -555,14 +557,20 @@ pub(crate) fn resolve_dynamic_relocations(
             }
         };
 
-        let buf: &mut [u8] = match storage {
+        let section_bytes: &mut [u8] = match storage {
             FixupStorage::SourceText => &mut text_bytes,
             FixupStorage::Plt => &mut plt_bytes,
             FixupStorage::GotPlt => &mut got_plt_bytes,
             FixupStorage::RelaPlt => &mut rela_plt_bytes,
             FixupStorage::RelaDyn => &mut rela_dyn_bytes,
         };
-        apply_fixup(buf, byte_offset, kind, source_address, target_address)?;
+        apply_fixup(
+            section_bytes,
+            byte_offset,
+            kind,
+            source_address,
+            target_address,
+        )?;
     }
 
     let mut import_regions = Vec::with_capacity(plan.linkage.slots.len());

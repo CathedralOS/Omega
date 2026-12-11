@@ -1,0 +1,8 @@
+use scalar_evaluation_roots_test.omg as sertest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "scalar_evaluation_roots" };
+    _ = builder.tests.group::<|sertest|::ScalarEvaluationRootsTests::run>();
+}

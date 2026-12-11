@@ -44,16 +44,21 @@ fn find_key_indices(
     keys: &[RegisterConstraintKey],
 ) -> Option<Vec<usize>> {
     let mut indices = Vec::with_capacity(keys.len());
-    let mut hint = 0usize;
+    let mut search_start_index = 0usize;
     for &key in keys {
-        if let Some(pos) = constraints[hint..].iter().position(|row| row.key == key) {
-            let idx = hint + pos;
-            indices.push(idx);
-            hint = idx + 1;
+        if let Some(match_offset) = constraints[search_start_index..]
+            .iter()
+            .position(|row| row.key == key)
+        {
+            let constraint_index = search_start_index + match_offset;
+            indices.push(constraint_index);
+            search_start_index = constraint_index + 1;
         } else {
-            let idx = constraints[..hint].iter().position(|row| row.key == key)?;
-            indices.push(idx);
-            hint = idx + 1;
+            let constraint_index = constraints[..search_start_index]
+                .iter()
+                .position(|row| row.key == key)?;
+            indices.push(constraint_index);
+            search_start_index = constraint_index + 1;
         }
     }
     Some(indices)
@@ -182,12 +187,12 @@ pub(super) fn append_constraints(
                 constraints.push(row);
             }
         }
-        for idx in reg_unit_indices
+        for constraint_index in reg_unit_indices
             .into_iter()
             .chain(mixed_unit_indices)
             .chain(unit_start..unit_start + 72)
         {
-            let mut row = constraints[idx].clone();
+            let mut row = constraints[constraint_index].clone();
             let Some(key) = agg_iter.next() else {
                 return;
             };

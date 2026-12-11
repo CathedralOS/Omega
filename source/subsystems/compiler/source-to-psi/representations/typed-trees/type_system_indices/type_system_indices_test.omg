@@ -1,0 +1,179 @@
+use slice_view_and_policy_indices.omg as type_indices;
+
+public trait TypeSystemIndicesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_slice_view_alias_rows_and_arithmetic_indices()
+    satisfies TypeSystemIndicesTests::run
+    crashes? Trap
+{
+    let empty_slot: |type_indices|::SliceViewSlot = |type_indices|::empty_slice_view_slot();
+    let empty_overflow: |type_indices|::SliceViewOverflowRow = |type_indices|::empty_slice_view_overflow();
+    let empty_named: |type_indices|::NamedRowEntry = |type_indices|::empty_named_row_entry();
+    let empty_arith: |type_indices|::ArithmeticRowEntry = |type_indices|::empty_arithmetic_row_entry();
+
+    // 1. SliceViewIndex: dense slot + same-index different-generation overflow + out-of-range overflow.
+    mutable slice_slots: [|type_indices|::SliceViewSlot; 8] = [
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot
+    ];
+    mutable slice_overflow: [|type_indices|::SliceViewOverflowRow; 4] = [empty_overflow, empty_overflow, empty_overflow, empty_overflow];
+    let elem_gen1: |type_indices|::TypeHandle = |type_indices|::TypeHandle { arena_index: 3u32, generation: 1u32 };
+    let elem_gen2: |type_indices|::TypeHandle = |type_indices|::TypeHandle { arena_index: 3u32, generation: 2u32 };
+    let elem_high: |type_indices|::TypeHandle = |type_indices|::TypeHandle { arena_index: 50u32, generation: 1u32 };
+
+    let ov_1: u64 = |type_indices|::record_slice_view(
+        @mutable slice_slots[..],
+        @mutable slice_overflow[..],
+        0u64,
+        elem_gen1,
+        |type_indices|::ACCESS_SLOT_SHARED
+    );
+    let ov_2: u64 = |type_indices|::record_slice_view(
+        @mutable slice_slots[..],
+        @mutable slice_overflow[..],
+        ov_1,
+        elem_gen1,
+        |type_indices|::ACCESS_SLOT_MUTABLE
+    );
+    let ov_3: u64 = |type_indices|::record_slice_view(
+        @mutable slice_slots[..],
+        @mutable slice_overflow[..],
+        ov_2,
+        elem_gen2,
+        |type_indices|::ACCESS_SLOT_MUTABLE
+    );
+    let ov_4: u64 = |type_indices|::record_slice_view(
+        @mutable slice_slots[..],
+        @mutable slice_overflow[..],
+        ov_3,
+        elem_high,
+        |type_indices|::ACCESS_SLOT_SHARED
+    );
+    require_true(ov_1 == 0u64 && ov_2 == 0u64 && ov_3 == 1u64 && ov_4 == 2u64);
+
+    let flags_gen1: |type_indices|::SliceViewAccessFlags = |type_indices|::lookup_slice_view_accesses(@slice_slots[..], @slice_overflow[..], ov_4, elem_gen1);
+    let flags_gen2: |type_indices|::SliceViewAccessFlags = |type_indices|::lookup_slice_view_accesses(@slice_slots[..], @slice_overflow[..], ov_4, elem_gen2);
+    let flags_high: |type_indices|::SliceViewAccessFlags = |type_indices|::lookup_slice_view_accesses(@slice_slots[..], @slice_overflow[..], ov_4, elem_high);
+    require_true(flags_gen1.has_shared && flags_gen1.has_mutable);
+    require_true(!flags_gen2.has_shared && flags_gen2.has_mutable);
+    require_true(flags_high.has_shared && !flags_high.has_mutable);
+
+    // 2. AliasApplicationRows: exact instance key range query across generations.
+    let key_gen1: u64 = |type_indices|::pack_alias_instance_key(elem_gen1);
+    let key_gen2: u64 = |type_indices|::pack_alias_instance_key(elem_gen2);
+    let key_high: u64 = |type_indices|::pack_alias_instance_key(elem_high);
+    let sorted_rows: [|type_indices|::AliasApplicationRow; 5] = [
+        |type_indices|::AliasApplicationRow {
+            instance_key: key_gen1,
+            application_handle: |type_indices|::TypeHandle { arena_index: 10u32, generation: 1u32 }
+        },
+        |type_indices|::AliasApplicationRow {
+            instance_key: key_gen1,
+            application_handle: |type_indices|::TypeHandle { arena_index: 12u32, generation: 1u32 }
+        },
+        |type_indices|::AliasApplicationRow {
+            instance_key: key_gen2,
+            application_handle: |type_indices|::TypeHandle { arena_index: 15u32, generation: 1u32 }
+        },
+        |type_indices|::AliasApplicationRow {
+            instance_key: key_high,
+            application_handle: |type_indices|::TypeHandle { arena_index: 20u32, generation: 1u32 }
+        },
+        |type_indices|::AliasApplicationRow {
+            instance_key: key_high,
+            application_handle: |type_indices|::TypeHandle { arena_index: 21u32, generation: 1u32 }
+        }
+    ];
+    let range_gen1: |type_indices|::AliasRangeResult = |type_indices|::alias_application_range_for_instance(@sorted_rows[..], elem_gen1);
+    let range_gen2: |type_indices|::AliasRangeResult = |type_indices|::alias_application_range_for_instance(@sorted_rows[..], elem_gen2);
+    let range_missing: |type_indices|::AliasRangeResult = |type_indices|::alias_application_range_for_instance(
+        @sorted_rows[..],
+        |type_indices|::TypeHandle { arena_index: 9u32, generation: 1u32 }
+    );
+    require_true(range_gen1.start_index == 0u64 && range_gen1.end_index == 2u64);
+    require_true(range_gen2.start_index == 2u64 && range_gen2.end_index == 3u64);
+    require_true(range_missing.start_index == range_missing.end_index);
+
+    // 3. NamedRowIndex (keeps minimum arena_index) & ArithmeticRowIndex (Exact shortcut + first-match retention).
+    mutable named_entries: [|type_indices|::NamedRowEntry; 4] = [empty_named, empty_named, empty_named, empty_named];
+    mutable arith_entries: [|type_indices|::ArithmeticRowEntry; 4] = [empty_arith, empty_arith, empty_arith, empty_arith];
+    let int_symbol: |type_indices|::TypeHandle = |type_indices|::TypeHandle { arena_index: 7u32, generation: 1u32 };
+    let named_later: |type_indices|::TypeHandle = |type_indices|::TypeHandle { arena_index: 25u32, generation: 1u32 };
+    let named_earlier: |type_indices|::TypeHandle = |type_indices|::TypeHandle { arena_index: 5u32, generation: 1u32 };
+    let wrapping_first: |type_indices|::TypeHandle = |type_indices|::TypeHandle { arena_index: 30u32, generation: 1u32 };
+    let wrapping_second: |type_indices|::TypeHandle = |type_indices|::TypeHandle { arena_index: 31u32, generation: 1u32 };
+
+    let named_count_1: u64 = |type_indices|::note_named_row(@mutable named_entries[..], 0u64, int_symbol, named_later);
+    let named_count_2: u64 = |type_indices|::note_named_row(@mutable named_entries[..], named_count_1, int_symbol, named_earlier);
+    require_true(named_count_2 == 1u64);
+    let exact_result: |type_indices|::TypeHandle = |type_indices|::find_arithmetic_result_type_reference(
+        @named_entries[..],
+        named_count_2,
+        @arith_entries[..],
+        0u64,
+        int_symbol,
+        |type_indices|::ARITHMETIC_DOMAIN_EXACT
+    );
+    require_true(exact_result.arena_index == 5u32);
+
+    let arith_count_1: u64 = |type_indices|::record_arithmetic_result_row(
+        @mutable arith_entries[..],
+        0u64,
+        int_symbol,
+        |type_indices|::ARITHMETIC_DOMAIN_WRAPPING,
+        wrapping_first
+    );
+    let arith_count_2: u64 = |type_indices|::record_arithmetic_result_row(
+        @mutable arith_entries[..],
+        arith_count_1,
+        int_symbol,
+        |type_indices|::ARITHMETIC_DOMAIN_WRAPPING,
+        wrapping_second
+    );
+    require_true(arith_count_2 == 1u64);
+    let wrapping_result: |type_indices|::TypeHandle = |type_indices|::find_arithmetic_result_type_reference(
+        @named_entries[..],
+        named_count_2,
+        @arith_entries[..],
+        arith_count_2,
+        int_symbol,
+        |type_indices|::ARITHMETIC_DOMAIN_WRAPPING
+    );
+    require_true(wrapping_result.arena_index == 30u32);
+    require_true(!|type_indices|::is_valid_type_handle(|type_indices|::find_arithmetic_result_type_reference(
+        @named_entries[..],
+        named_count_2,
+        @arith_entries[..],
+        arith_count_2,
+        |type_indices|::invalid_type_handle(),
+        |type_indices|::ARITHMETIC_DOMAIN_WRAPPING
+    )));
+}

@@ -23,23 +23,29 @@ impl ExpressionTable {
         argument: &StaticMachineArgument,
     ) -> StaticMachineArgument {
         let mut copied = argument.clone();
-        if let Some(application) = &mut copied.application {
-            application.arguments = application
-                .arguments
-                .iter()
-                .map(|argument| self.copy_static_argument_members(source, argument))
-                .collect();
+        self.copy_static_argument_members_in_place(source, &mut copied);
+        copied
+    }
+
+    fn copy_static_argument_members_in_place(
+        &mut self,
+        source: Option<&Self>,
+        argument: &mut StaticMachineArgument,
+    ) {
+        if let Some(application) = &mut argument.application {
+            for nested in &mut application.arguments {
+                self.copy_static_argument_members_in_place(source, nested);
+            }
             if application.member.is_valid() {
-                let member = source
+                let mut copied_member = source
                     .unwrap_or(self)
                     .static_member(application.member)
                     .expect("qualified static member belongs to its source expression table")
                     .clone();
-                let copied_member = self.copy_static_argument_members(source, &member);
+                self.copy_static_argument_members_in_place(source, &mut copied_member);
                 application.member = self.insert_static_member(copied_member);
             }
         }
-        copied
     }
 
     pub fn remap_static_argument_symbols<'scope>(

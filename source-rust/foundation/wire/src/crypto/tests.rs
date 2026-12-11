@@ -4,12 +4,12 @@ use super::sha256::Sha256;
 
 fn to_hex(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for &b in bytes {
-        out.push(HEX[(b >> 4) as usize] as char);
-        out.push(HEX[(b & 0x0f) as usize] as char);
+    let mut encoded_hex = String::with_capacity(bytes.len() * 2);
+    for &byte in bytes {
+        encoded_hex.push(HEX[(byte >> 4) as usize] as char);
+        encoded_hex.push(HEX[(byte & 0x0f) as usize] as char);
     }
-    out
+    encoded_hex
 }
 
 fn from_hex(hex: &str) -> Vec<u8> {
@@ -153,11 +153,11 @@ fn blake3_matches_official_test_vectors_and_streaming_splits() {
         ),
     ];
 
-    for &(len, expected) in vectors {
+    for &(input_byte_count, expected_digest) in vectors {
         assert_eq!(
-            blake3::hash(&blake3_pattern(len)).to_hex(),
-            expected,
-            "official BLAKE3 vector mismatch at len={len}"
+            blake3::hash(&blake3_pattern(input_byte_count)).to_hex(),
+            expected_digest,
+            "official BLAKE3 vector mismatch at input_byte_count={input_byte_count}"
         );
     }
 
@@ -168,32 +168,32 @@ fn blake3_matches_official_test_vectors_and_streaming_splits() {
     );
 
     // Official 2048-byte, 3072-byte, 8192-byte, 16384-byte, 102400-byte SIMD vs byte-by-byte streaming:
-    for &len in &[
+    for &input_byte_count in &[
         0usize, 1, 63, 64, 65, 1023, 1024, 1025, 2048, 3072, 4096, 5120, 7168, 8192, 8193, 9216,
         16384, 17408, 25600, 102400,
     ] {
-        let input = blake3_pattern(len);
-        let one_shot = blake3::hash(&input);
+        let input = blake3_pattern(input_byte_count);
+        let expected_hash = blake3::hash(&input);
 
         // Stream in 1-byte / 37-byte / 1000-byte increments (bypasses full-chunk SIMD when <1024).
-        let mut streamed_small = blake3::Hasher::new();
-        for piece in input.chunks(37) {
-            streamed_small.update(piece);
+        let mut short_chunk_hasher = blake3::Hasher::new();
+        for input_chunk in input.chunks(37) {
+            short_chunk_hasher.update(input_chunk);
         }
         assert_eq!(
-            one_shot,
-            streamed_small.finalize(),
-            "one-shot vs 37-byte streaming mismatch at len={len}"
+            expected_hash,
+            short_chunk_hasher.finalize(),
+            "one-shot vs 37-byte streaming mismatch at input_byte_count={input_byte_count}"
         );
 
-        let mut streamed_odd = blake3::Hasher::new();
-        for piece in input.chunks(3333) {
-            streamed_odd.update(piece);
+        let mut wide_chunk_hasher = blake3::Hasher::new();
+        for input_chunk in input.chunks(3333) {
+            wide_chunk_hasher.update(input_chunk);
         }
         assert_eq!(
-            one_shot,
-            streamed_odd.finalize(),
-            "one-shot vs 3333-byte streaming mismatch at len={len}"
+            expected_hash,
+            wide_chunk_hasher.finalize(),
+            "one-shot vs 3333-byte streaming mismatch at input_byte_count={input_byte_count}"
         );
     }
 }

@@ -4,9 +4,9 @@ Expressions preserve their selected operation identities and source evaluation
 order across checking, semantic evaluation, and realization.
 
 Comparison operators (`==`, `!=`, `<`, `<=`, `>`, `>=`) require parentheses
-when either operand is itself a comparison. Write `lo < value && value < hi` to
-test a range, or `(a < b) == expected` to compare the Boolean result. Explicit
-generic calls use [`id::<T>(value)`](generics.md#source-spelling).
+when either operand is itself a comparison. Write `low < value && value < high` to
+test a range, or `(left < right) == expected` to compare the Boolean result. Explicit
+generic calls use [`identity::<Value>(value)`](generics.md#source-spelling).
 
 ## Evaluation schedule
 
@@ -63,7 +63,7 @@ namespace and semantic home, not an implicit receiver; dot syntax accesses data
 fields and never calls a machine.
 
 Boundary requirements use the same qualified static call form,
-`R::operation(arguments)`: every parameter is explicit in source order, with no
+`Requirement::operation(arguments)`: every parameter is explicit in source order, with no
 receiver or extra binding argument. The closed requirement application forms a
 static [provider slot](../build/component_publication.md#provider-slots-and-era-entry).
 Checking records that demand, and realization rejects unless provider planning
@@ -82,8 +82,8 @@ applying the term; expected-type and executable-demand checks still apply.
 `address_of(reference)` returns the referenced storage address. These are
 compiler-known core queries, not casts or bit reinterpretations, and qualifying
 a machine name captures no data instance. See
-[address exposure](counts_and_addresses.md#address-exposure). `size_of::<T>()`
-and `align_of::<T>()` query data layout; `code_layout::<Selected<Arguments>>()`
+[address exposure](counts_and_addresses.md#address-exposure). `size_of::<Value>()`
+and `align_of::<Value>()` query data layout; `code_layout::<Selected<Arguments>>()`
 queries late native code regions. Static arguments pick types or exact machine
 applications without creating runtime type objects. None of these queries
 constructs a [runtime machine value](machine_values.md); callable values are
@@ -175,8 +175,8 @@ a breaking source revision. There is no `spelling` clause.
 Each of `+`, `-`, `*`, `/`, `%`, `<<`, and `>>` also has three
 [policy forms](numeric_values.md#policy-operators) suffixed `%` (Wrapping), `|`
 (Saturating), and `!` (Trapping), with the base operator's precedence,
-associativity, and arity. The lexer takes the longest operator, so `a +!b`
-lexes as a trapping add; write `a + !b` (or parentheses) for logical negation
+associativity, and arity. The lexer takes the longest operator, so `left +!right`
+lexes as a trapping add; write `left + !right` (or parentheses) for logical negation
 after `+`. Right shift stays two adjacent `>` tokens with `%`, `|`, or `!`
 immediately after the second `>`; no `>>` token is added. Suffixed forms are
 builtin integer operations only and cannot be bound by `machine` declarations.
@@ -184,8 +184,8 @@ builtin integer operations only and cannot be bound by `machine` declarations.
 `as` and its [cast entries](domains.md#grouping) form one postfix cast. In
 `samples as [-Km]`, the closing bracket ends the entries applied to the
 [slice elements](domains.md#slice-element-domain-casts). Without brackets, the
-optional carrier type and every following `=D`, `+D`, or `-D` entry belong to
-the cast; write `(x as -Km) + y` or `(x as u32) + y` for arithmetic on the
+optional carrier type and every following `=Domain`, `+Domain`, or `-Domain` entry belong to
+the cast; write `(left as -Km) + right` or `(left as u32) + right` for arithmetic on the
 result.
 
 Grouping is independent of evaluation order. One declaration binds at most one
@@ -196,9 +196,9 @@ remain callable by name, including compiler-owned semantic operations without
 punctuation.
 
 Overload signatures are structural: renaming or reordering generic binders
-without changing how they occur creates duplicates (`index<T>(@[T], u64) -> T`
-and `index<U>(@[U], u64) -> U` duplicate, as do `combine<T,U>(T,U)` and
-`combine<A,B>(B,A)`). Return carrier or predicate refinement alone never
+without changing how they occur creates duplicates (`index<Element>(@[Element], u64) -> Element`
+and `index<Item>(@[Item], u64) -> Item` duplicate, as do `combine<First, Second>(First, Second)` and
+`combine<Left, Right>(Right, Left)`). Return carrier or predicate refinement alone never
 distinguishes overloads. Operator syntax is operand-directed; named calls may
 also use [result-domain selection](domains.md#result-domain-overloads).
 
@@ -477,7 +477,7 @@ received as a reference; a mutable subrange requires explicit
 `@mutable items[start..end]`. The source must already allow exclusive access—the
 spelling cannot upgrade a shared ancestor. This rule applies uniformly to local
 initializers, call arguments, state transfers, returns, and fields; an expected
-`@mutable [T]` type never inserts a mutable borrow, even on a local declaration.
+`@mutable [Element]` type never inserts a mutable borrow, even on a local declaration.
 
 ```omega
 let shared: @[u8] = view[2..4];
@@ -500,7 +500,7 @@ even to empty ranges.
 #### Views of a fixed array
 
 Borrowing a fixed array keeps its array type across every position: `@bytes`
-and `@mutable bytes` on `[T; N]` have types `@[T; N]` and `@mutable [T; N]`
+and `@mutable bytes` on `[Element; COUNT]` have types `@[Element; COUNT]` and `@mutable [Element; COUNT]`
 regardless of expected type. Form an element view explicitly via range access, a
 [checked cast](../layouts/recasts.md#slices-and-fixed-array-references), or a
 named adapter like `ArrayAccess::as_slice` or `as_mut_slice`.
@@ -517,8 +517,8 @@ set_first(@mutable bytes[..], 7); // A view of all 38 elements.
 set_first(@mutable bytes, 7);     // Rejected: a reference to the array, not a view.
 ```
 
-A full-array view covers `0..N` with no copy or allocation and proves its
-length equals `N`, discharging preconditions like `buffer.length > 0` above. It
+A full-array view covers `0..COUNT` with no copy or allocation and proves its
+length equals `COUNT`, discharging preconditions like `buffer.length > 0` above. It
 keeps the backing, access, lifetime, and custody of any borrowed range. Form
 mutable views directly under exclusive access, never by upgrading a shared
 view. A zero-length array produces an empty view and no element reference.
@@ -526,18 +526,18 @@ view. A zero-length array produces an empty view and no element reference.
 This applies uniformly to local initializers, assignments, call arguments, state
 transfers, returns, and fields. Because the compiler inserts no coercion,
 overload selection and generic inference see the written type: for
-`machine length<T>(items: @[T]) -> u64`, `length(@bytes[..])` infers `T = u8`
+`machine length<Element>(items: @[Element]) -> u64`, `length(@bytes[..])` infers `Element = u8`
 with no extra rule. Existing views forward unchanged; only converting an array
 to an element view is written.
 
 ### Range endpoints
 
-`a..b` is exclusive; `a..=b` is inclusive. Open forms are `a..`, `..b`, and
+`start..end` is exclusive; `start..=end` is inclusive. Open forms are `start..`, `..end`, and
 `..`, defaulting omitted endpoints to zero and collection length. Inclusive
-ranges normalize to `a..(b+1)`, so exclusive end validity is `b <= len` and
-inclusive end validity is `b < len` (matching index `b`). A valid inclusive
+ranges normalize to `start..(end + 1)`, so exclusive end validity is `end <= length` and
+inclusive end validity is `end < length` (matching index `end`). A valid inclusive
 range is also proved nonempty. Invalid or overflowing endpoint math is a proof
-error, not a runtime panic: `..=len-1` requires nonzero length, and an
+error, not a runtime panic: `..=length - 1` requires nonzero length, and an
 inclusive maximum cannot silently wrap its exclusive successor.
 
 Range formation also proves start/end ordering and the lower bounds in
@@ -549,28 +549,28 @@ character or grapheme indexing, which need separate named operations.
 
 ## Explicit dereference
 
-Prefix `$` dereferences one reference: for `v: @u8`, `v` has type `@u8` and
-`$v` is the referenced `u8` place. The operand evaluates once. Prefixes nest
-right-to-left (`$$r` follows two references), and field selection and indexing
+Prefix `$` dereferences one reference: for `view: @u8`, `view` has type `@u8` and
+`$view` is the referenced `u8` place. The operand evaluates once. Prefixes nest
+right-to-left (`$$nested_view` follows two references), and field selection and indexing
 bind tighter (`$record.view` dereferences the reference in the field). The
 operand of `$` must be a reference.
 
 Omega never inserts a dereference to satisfy an expected value type, even for
 `[copy]` types—across bindings, assignments, field initializers, returns, call
-arguments, operator operands, and value patterns. For `v: @u8` and
-`take(n: u8)`:
+arguments, operator operands, and value patterns. For `view: @u8` and
+`take(byte: u8)`:
 
 | Source | Result |
 | --- | --- |
-| `let byte: u8 = $v;` | Copies the referenced byte. |
-| `let byte: u8 = v;` | Type error. |
-| `take($v)` or `$v + 1u8` | Supplies the byte as an operand. |
-| `take(v)` | Requires a candidate accepting the reference itself. A by-value candidate is inapplicable. |
-| `match $v { 0 -> true, _ -> false }` | Compares the referenced byte with zero. |
+| `let byte: u8 = $view;` | Copies the referenced byte. |
+| `let byte: u8 = view;` | Type error. |
+| `take($view)` or `$view + 1u8` | Supplies the byte as an operand. |
+| `take(view)` | Requires a candidate accepting the reference itself. A by-value candidate is inapplicable. |
+| `match $view { 0 -> true, _ -> false }` | Compares the referenced byte with zero. |
 
-How the place is used sets the required access. Reading `$v` follows
+How the place is used sets the required access. Reading `$view` follows
 [ownership rules](ownership.md) for reads from borrowed storage. Writing
-`$v = x;` needs writable access and targets the referent; a write-only loan
+`$view = next_byte;` needs writable access and targets the referent; a write-only loan
 allows replacement and forbids reading the old value. Every use preserves the
 loan's lifetime, qualifications, and restoration obligations. Shared call
 lending, field projection, and borrowed structural patterns keep their existing

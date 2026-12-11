@@ -4764,9 +4764,18 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         transition self.parser.roots[index].kind {
             OmegaRootKind::InstructionEffect -> subject_unsupported_root(index, self.parser.callable_signatures[self.parser.roots[index].item_index].start)
             OmegaRootKind::TraitRefinement -> subject_unsupported_root(index, self.parser.refinements[self.parser.roots[index].item_index].start)
-            OmegaRootKind::Trait -> subject_unsupported_root(index, self.parser.ordinary_traits[self.parser.roots[index].item_index].keyword.start)
+            OmegaRootKind::Trait -> ordinary_trait_root(index, self.parser.ordinary_traits[self.parser.roots[index].item_index])
             _ -> check_extra_roots(index + 1)
         }
+    }
+    machine ordinary_trait_root(index: i32, item: OmegaTraitSyntax) {
+        transition self.is_subject_unit(self.parser.sources.unit_at(item.keyword.start)) {
+            1 -> checked_ordinary_trait(index, self.check_unit_trait(source, item))
+            _ -> check_extra_roots(index + 1)
+        }
+    }
+    machine checked_ordinary_trait(index: i32, checked: i32) {
+        transition checked { 1 -> check_extra_roots(index + 1) _ -> return }
     }
     machine subject_unsupported_root(index: i32, start: i32) {
         transition self.is_subject_unit(self.parser.sources.unit_at(start)) {
@@ -5227,6 +5236,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine machine_clause(index: i32, cursor: i32, end: i32) {
         let clause: OmegaMachineClauseSyntax = self.parser.machine_clauses[cursor];
         transition clause.kind {
+            OmegaMachineClauseKind::Satisfies -> satisfaction(index, cursor, end)
             OmegaMachineClauseKind::Reaches -> reach_ceiling(index, cursor, end)
             OmegaMachineClauseKind::Blocks -> block_ceiling(index, cursor, end, 1)
             OmegaMachineClauseKind::BlocksFalse -> block_ceiling(index, cursor, end, 0)
@@ -5235,6 +5245,12 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
             OmegaMachineClauseKind::MustCrash -> declared_crash(index, cursor, end)
             OmegaMachineClauseKind::EventualTermination -> machine_clauses(index, cursor + 1, end)
             _ -> incomplete(4, clause.start)
+        }
+    }
+    machine satisfaction(index: i32, cursor: i32, end: i32) {
+        transition self.check_unit_satisfaction(source, self.parser.machine_items[index], cursor) {
+            1 -> machine_clauses(index, cursor + 1, end)
+            _ -> return
         }
     }
     machine ranked(index: i32, cursor: i32, end: i32) {
@@ -5989,7 +6005,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         transition self.check_invocation_cycles() { 1 -> service_reach() _ -> return }
     }
     machine service_reach() {
-        transition self.check_service_calls() {
+        transition self.check_service_calls(source) {
             1 -> seed_effect(1, 0, 0)
             _ -> return
         }
@@ -10106,15 +10122,22 @@ machine OmegaScalarCompiler::retain_call_effects(
         transition self.value_kinds[expression] {
             OmegaCheckedValueKind::Borrow -> place_range(index, self.value_payloads[expression])
             OmegaCheckedValueKind::ForwardedReference -> place_range(index, expression)
-            OmegaCheckedValueKind::SliceRange -> place_range(index, self.slice_ranges[expression].collection)
+            OmegaCheckedValueKind::SliceRange -> slice_range(index, expression)
             OmegaCheckedValueKind::SliceSubrange -> range(index, self.slice_subranges[expression].backing)
             _ -> unsupported()
+        }
+    }
+    machine slice_range(index: i32, expression: i32) {
+        transition self.slice_ranges[expression].constant_image >= 0 {
+            true -> next(index + 1)
+            _ -> place_range(index, self.slice_ranges[expression].collection)
         }
     }
     machine range(index: i32, backing: OmegaSliceBacking) {
         transition backing {
             OmegaSliceBacking::Array{place, extent} -> place_range(index, place)
             OmegaSliceBacking::Descriptor{slot} -> descriptor(index, slot)
+            OmegaSliceBacking::Constant{image, extent} -> next(index + 1)
         }
     }
     machine descriptor(index: i32, slot: i32) {

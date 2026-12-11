@@ -109,14 +109,14 @@ machine OmegaScalarCompiler::authored_reach(@mutable self, state_index: i32) -> 
 
 // Propagate each service along actual calls and transfers, including cycles.
 // Every declaration is checked, even when the selected entry never calls it.
-machine OmegaScalarCompiler::check_service_calls(@mutable self) -> i32 {
+machine OmegaScalarCompiler::check_service_calls(@mutable self, source: @[u8]) -> i32 {
     self.service_parents.begin_queries(self.parser.boundary_trait_count);
     transition self.dependency_reach.active {
         1 -> prepare_edges()
         _ -> service(0)
     }
     machine prepare_edges() {
-        transition self.prepare_dependency_reach() { 1 -> service(0) _ -> return 0 }
+        transition self.prepare_dependency_reach(source) { 1 -> service(0) _ -> return 0 }
     }
     machine service(index: i32) {
         transition index < self.parser.boundary_trait_count { true -> select(index) _ -> return 1 }

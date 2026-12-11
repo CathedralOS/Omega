@@ -58,24 +58,24 @@ impl Denotation {
 
         // Unpack `defs` into `(opt_lit, def)` pairs matching `witness.literal_axioms`.
         let mut raw_steps = Vec::with_capacity(witness.definition_axioms.len());
-        let mut idx = 0;
-        for opt_lit in &witness.literal_axioms {
-            let lit = if opt_lit.is_some() {
-                let Some(entry) = defs.get(idx) else {
+        let mut evidence_index = 0;
+        for literal_axiom in &witness.literal_axioms {
+            let literal_evidence = if literal_axiom.is_some() {
+                let Some(evidence) = defs.get(evidence_index) else {
                     return Ok(None);
                 };
-                idx += 1;
-                Some(entry)
+                evidence_index += 1;
+                Some(evidence)
             } else {
                 None
             };
-            let Some(def) = defs.get(idx) else {
+            let Some(definition_evidence) = defs.get(evidence_index) else {
                 return Ok(None);
             };
-            idx += 1;
-            raw_steps.push((lit, def));
+            evidence_index += 1;
+            raw_steps.push((literal_evidence, definition_evidence));
         }
-        if idx != defs.len() {
+        if evidence_index != defs.len() {
             return Ok(None);
         }
 
@@ -89,46 +89,55 @@ impl Denotation {
             Option<(ChainOp, TermHandle, TermHandle)>,
             BoundedDenotationError,
         > {
-            let resolve_lit = |this: &mut Self,
-                               sibling: &ScalarTerm,
-                               opt_lit: Option<&(Proposition, TermHandle)>|
+            let resolve_literal = |this: &mut Self,
+                                   sibling: &ScalarTerm,
+                                   opt_lit: Option<&(Proposition, TermHandle)>|
              -> Result<
                 Option<(BigInt, TermHandle, Option<TermHandle>)>,
                 BoundedDenotationError,
             > {
-                if let Some((ty, val)) = sibling.integer_big() {
-                    if ty != ity || opt_lit.is_some() {
+                if let Some((literal_type, literal_value)) = sibling.integer_big() {
+                    if literal_type != ity || opt_lit.is_some() {
                         return Ok(None);
                     }
-                    let t = this.fixed_scalar_term(sibling)?;
-                    return Ok(Some((val, t, None)));
+                    let sibling_term = this.fixed_scalar_term(sibling)?;
+                    return Ok(Some((literal_value, sibling_term, None)));
                 }
-                let Some((lit_prop, lit_ev)) = opt_lit else {
+                let Some((literal_proposition, literal_evidence)) = opt_lit else {
                     return Ok(None);
                 };
-                let Proposition::Equal(a, b) = lit_prop else {
+                let Proposition::Equal(left, right) = literal_proposition else {
                     return Ok(None);
                 };
-                let lit_term = if a == sibling {
-                    b
-                } else if b == sibling {
-                    a
+                let literal_operand = if left == sibling {
+                    right
+                } else if right == sibling {
+                    left
                 } else {
                     return Ok(None);
                 };
-                let Some((ty, val)) = lit_term.integer_big() else {
+                let Some((literal_type, literal_value)) = literal_operand.integer_big() else {
                     return Ok(None);
                 };
-                if ty != ity {
+                if literal_type != ity {
                     return Ok(None);
                 }
-                let var_t = this.fixed_scalar_term(sibling)?;
-                let lit_t = this.fixed_scalar_term(lit_term)?;
-                let Some(eq_var_lit) = this.directed_prop_eq(lit_prop, *lit_ev, var_t, lit_t)?
+                let sibling_term = this.fixed_scalar_term(sibling)?;
+                let literal_term = this.fixed_scalar_term(literal_operand)?;
+                let Some(sibling_equals_literal) = this.directed_prop_eq(
+                    literal_proposition,
+                    *literal_evidence,
+                    sibling_term,
+                    literal_term,
+                )?
                 else {
                     return Ok(None);
                 };
-                Ok(Some((val, lit_t, Some(eq_var_lit))))
+                Ok(Some((
+                    literal_value,
+                    literal_term,
+                    Some(sibling_equals_literal),
+                )))
             };
 
             let (core, order) = this.ensure_integer_order_laws()?;
@@ -191,7 +200,7 @@ impl Denotation {
                 {
                     let swapped = left.as_ref() != current;
                     let sibling = if swapped { left } else { right };
-                    let Some((val, lit_t, eq_vl)) = resolve_lit(this, sibling, opt_lit)? else {
+                    let Some((val, lit_t, eq_vl)) = resolve_literal(this, sibling, opt_lit)? else {
                         return Ok(None);
                     };
                     let sib_t = this.fixed_scalar_term(sibling)?;
@@ -212,7 +221,7 @@ impl Denotation {
                     left,
                     right,
                 } if *scalar_type == ity && left.as_ref() == current => {
-                    let Some((val, lit_t, eq_vl)) = resolve_lit(this, right, opt_lit)? else {
+                    let Some((val, lit_t, eq_vl)) = resolve_literal(this, right, opt_lit)? else {
                         return Ok(None);
                     };
                     let sib_t = this.fixed_scalar_term(right)?;
@@ -229,7 +238,7 @@ impl Denotation {
                 {
                     let swapped = left.as_ref() != current;
                     let sibling = if swapped { left } else { right };
-                    let Some((val, lit_t, eq_vl)) = resolve_lit(this, sibling, opt_lit)? else {
+                    let Some((val, lit_t, eq_vl)) = resolve_literal(this, sibling, opt_lit)? else {
                         return Ok(None);
                     };
                     let (_, _, mul_laws) = this.ensure_integer_mul_laws()?;
@@ -261,7 +270,7 @@ impl Denotation {
                     left,
                     right,
                 } if *scalar_type == ity && left.as_ref() == current => {
-                    let Some((val, lit_t, eq_vl)) = resolve_lit(this, right, opt_lit)? else {
+                    let Some((val, lit_t, eq_vl)) = resolve_literal(this, right, opt_lit)? else {
                         return Ok(None);
                     };
                     if val.is_zero() {
@@ -364,7 +373,7 @@ impl Denotation {
                     left,
                     right,
                 } if *scalar_type == ity && left.as_ref() == current => {
-                    let Some((val, lit_t, eq_vl)) = resolve_lit(this, right, opt_lit)? else {
+                    let Some((val, lit_t, eq_vl)) = resolve_literal(this, right, opt_lit)? else {
                         return Ok(None);
                     };
                     if val.is_zero() {
@@ -385,7 +394,7 @@ impl Denotation {
                 {
                     let swapped = left.as_ref() != current;
                     let sibling = if swapped { left } else { right };
-                    let Some((val, lit_t, eq_vl)) = resolve_lit(this, sibling, opt_lit)? else {
+                    let Some((val, lit_t, eq_vl)) = resolve_literal(this, sibling, opt_lit)? else {
                         return Ok(None);
                     };
                     if val.is_negative() {
@@ -414,7 +423,7 @@ impl Denotation {
                 {
                     let swapped = left.as_ref() != current;
                     let sibling = if swapped { left } else { right };
-                    let Some((val, lit_t, eq_vl)) = resolve_lit(this, sibling, opt_lit)? else {
+                    let Some((val, lit_t, eq_vl)) = resolve_literal(this, sibling, opt_lit)? else {
                         return Ok(None);
                     };
                     if val.is_negative() {
@@ -447,7 +456,7 @@ impl Denotation {
                     };
                     let swapped = left.as_ref() != current;
                     let sibling = if swapped { left } else { right };
-                    let Some((val, lit_t, eq_vl)) = resolve_lit(this, sibling, opt_lit)? else {
+                    let Some((val, lit_t, eq_vl)) = resolve_literal(this, sibling, opt_lit)? else {
                         return Ok(None);
                     };
                     let sib_t = this.fixed_scalar_term(sibling)?;
@@ -492,7 +501,7 @@ impl Denotation {
                     left,
                     right,
                 } if *scalar_type == ity && ity.bits().is_some() && left.as_ref() == current => {
-                    let Some((val, lit_t, eq_vl)) = resolve_lit(this, right, opt_lit)? else {
+                    let Some((val, lit_t, eq_vl)) = resolve_literal(this, right, opt_lit)? else {
                         return Ok(None);
                     };
                     let sib_t = this.fixed_scalar_term(right)?;
@@ -552,7 +561,7 @@ impl Denotation {
                     let modulus = hi.sub(&lo).add(&BigInt::from(1u64));
                     let swapped = left.as_ref() != current;
                     let sibling = if swapped { left } else { right };
-                    let Some((val, lit_t, eq_vl)) = resolve_lit(this, sibling, opt_lit)? else {
+                    let Some((val, lit_t, eq_vl)) = resolve_literal(this, sibling, opt_lit)? else {
                         return Ok(None);
                     };
                     let sib_t = this.fixed_scalar_term(sibling)?;
@@ -609,7 +618,7 @@ impl Denotation {
                         return Ok(None);
                     };
                     let modulus = hi.sub(&lo).add(&BigInt::from(1u64));
-                    let Some((val, lit_t, eq_vl)) = resolve_lit(this, right, opt_lit)? else {
+                    let Some((val, lit_t, eq_vl)) = resolve_literal(this, right, opt_lit)? else {
                         return Ok(None);
                     };
                     let sib_t = this.fixed_scalar_term(right)?;

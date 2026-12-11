@@ -1,0 +1,270 @@
+// Transaction change-decision recovery, cumulative review byte budgets,
+// source-diff output budgeting, and baseline source recovery selection, ported
+// 1:1 from `source-rust/subsystems/package-manager/transaction/{change_decisions.rs,state.rs,source_review/{source_review.rs,old_sources.rs}}`.
+
+public const STATUS_OK: u64 = 0u64;
+public const ERR_BYTE_LIMIT_EXCEEDED: u64 = 1u64;
+public const ERR_MISSING_REVIEW_DOC: u64 = 2u64;
+public const ERR_CORRUPT_REVIEW_DOC: u64 = 3u64;
+public const ERR_BASELINE_UNAVAILABLE: u64 = 4u64;
+public const ERR_RECOVERY_MISMATCH: u64 = 5u64;
+
+public const REVIEW_DOC_BYTE_LIMIT: u64 = 134217728u64;
+public const SOURCE_DIFF_BYTE_LIMIT: u64 = 8388608u64;
+
+// Recovery result tags from `recover_package_policy_review`.
+public const RECOVER_ALL_ACCEPTED: u64 = 0u64;
+public const RECOVER_SOME_REJECTED: u64 = 1u64;
+public const RECOVER_UNRESOLVED: u64 = 2u64;
+public const RECOVER_PARSE_ERROR: u64 = 3u64;
+
+// Source resolution kinds for `old_sources::recover`.
+public const RES_LOCAL: u64 = 1u64;
+public const RES_GIT: u64 = 2u64;
+public const RES_OTHER: u64 = 3u64;
+
+public const RECOVERY_REUSE_CANDIDATE: u64 = 1u64;
+public const RECOVERY_LOCAL_CACHE: u64 = 2u64;
+public const RECOVERY_GIT_PIN: u64 = 3u64;
+
+public data TargetReviewRow [copy] {
+    rendered_bytes: u64;
+    disk_present: bool;
+    disk_bytes: u64;
+    recovery_outcome: u64;
+}
+
+public data DecisionsOutcome [copy] {
+    status: u64;
+    blocked: bool;
+    total_bytes: u64;
+    resolutions_count: u64;
+    reads_count: u64;
+}
+
+public data SourceDiffPatchRow [copy] {
+    patch_ok: bool;
+    patch_bytes: u64;
+    fallback_bytes: u64;
+}
+
+public data SourceDiffBudgetOutcome [copy] {
+    document_bytes: u64;
+    appended_patches: u64;
+    fallback_count: u64;
+}
+
+public data OldSourceRecoveryInput [copy] {
+    candidate_matches_resolution: bool;
+    candidate_matches_navigation: bool;
+    resolution_kind: u64;
+    local_cache_hit: bool;
+    has_git_edge: bool;
+    recovered_matches_expected: bool;
+}
+
+public data OldSourceRecoveryResult [copy] {
+    status: u64;
+    source_path: u64;
+}
+
+machine min_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (a <= b) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine select_u64(
+    cond: bool,
+    when_true: u64,
+    when_false: u64
+) -> u64 {
+    transition (cond) {
+        true -> when_true,
+        false -> when_false
+    }
+}
+
+machine prepare_decisions_loop(
+    rows: @[TargetReviewRow; 8],
+    count: u64,
+    idx: u64,
+    resume: bool,
+    byte_limit: u64,
+    total_bytes: u64,
+    blocked: bool,
+    resolutions: u64,
+    reads: u64,
+    rem: u64
+) -> DecisionsOutcome
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= count || idx >= 8u64) {
+        true -> DecisionsOutcome {
+                status: STATUS_OK,
+                blocked: blocked,
+                total_bytes: total_bytes,
+                resolutions_count: resolutions,
+                reads_count: reads
+            },
+        false -> {
+            let row: TargetReviewRow = rows[idx];
+            let add_bytes: u64 = select_u64(resume, row.disk_bytes & 16777215u64, row.rendered_bytes & 16777215u64) & 16777215u64;
+            let next_bytes: u64 = (total_bytes & 268435455u64) + add_bytes;
+            transition (!resume && next_bytes > byte_limit) {
+                true ->
+                    DecisionsOutcome {
+                        status: ERR_BYTE_LIMIT_EXCEEDED,
+                        blocked: blocked,
+                        total_bytes: total_bytes,
+                        resolutions_count: resolutions,
+                        reads_count: reads
+                    },
+                false -> {
+                    transition (!row.disk_present) {
+                        true ->
+                            DecisionsOutcome {
+                                status: ERR_MISSING_REVIEW_DOC,
+                                blocked: blocked,
+                                total_bytes: total_bytes,
+                                resolutions_count: resolutions,
+                                reads_count: reads
+                            },
+                        false -> {
+                            transition (resume && next_bytes > byte_limit) {
+                                true ->
+                                    DecisionsOutcome {
+                                        status: ERR_BYTE_LIMIT_EXCEEDED,
+                                        blocked: blocked,
+                                        total_bytes: total_bytes,
+                                        resolutions_count: resolutions,
+                                        reads_count: reads
+                                    },
+                                false -> {
+                                    transition (row.recovery_outcome == RECOVER_PARSE_ERROR) {
+                                        true ->
+                                            DecisionsOutcome {
+                                                status: ERR_CORRUPT_REVIEW_DOC,
+                                                blocked: blocked,
+                                                total_bytes: next_bytes,
+                                                resolutions_count: resolutions,
+                                                reads_count: reads
+                                            },
+                                        false -> {
+                                            let is_unresolved: bool = row.recovery_outcome == RECOVER_UNRESOLVED;
+                                            let is_rejected: bool = row.recovery_outcome == RECOVER_SOME_REJECTED;
+                                            let res_inc: u64 = select_u64(is_unresolved, 0u64, 1u64) & 1u64;
+                                            prepare_decisions_loop(
+                                                rows,
+                                                count,
+                                                idx + 1u64,
+                                                resume,
+                                                byte_limit,
+                                                next_bytes,
+                                                blocked || is_unresolved || is_rejected,
+                                                (resolutions & 15u64) + res_inc,
+                                                (reads & 15u64) + 1u64,
+                                                rem - 1u64
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `change_decisions.rs::prepare`.
+public machine prepare_change_decisions(
+    rows: @[TargetReviewRow; 8],
+    count: u64,
+    resume: bool,
+    byte_limit: u64
+) -> DecisionsOutcome {
+    let capped: u64 = min_u64(count, 8u64);
+    prepare_decisions_loop(rows, capped, 0u64, resume, byte_limit, 0u64, false, 0u64, 0u64, capped)
+}
+
+machine source_diff_budget_loop(
+    rows: @[SourceDiffPatchRow; 8],
+    count: u64,
+    idx: u64,
+    byte_limit: u64,
+    doc_bytes: u64,
+    appended: u64,
+    fallbacks: u64,
+    rem: u64
+) -> SourceDiffBudgetOutcome
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= count || idx >= 8u64) {
+        true -> SourceDiffBudgetOutcome {
+                document_bytes: doc_bytes,
+                appended_patches: appended,
+                fallback_count: fallbacks
+            },
+        false -> {
+            let row: SourceDiffPatchRow = rows[idx];
+            let patch_add: u64 = row.patch_bytes & 16777215u64;
+            let with_patch: u64 = (doc_bytes & 16777215u64) + patch_add;
+            transition (row.patch_ok && with_patch <= byte_limit) {
+                true -> source_diff_budget_loop(rows, count, idx + 1u64, byte_limit, with_patch, (appended & 15u64) + 1u64, fallbacks, rem - 1u64),
+                false -> {
+                    let fb_add: u64 = row.fallback_bytes & 16777215u64;
+                    let with_fb: u64 = (doc_bytes & 16777215u64) + fb_add;
+                    let next_doc: u64 = select_u64(with_fb <= byte_limit, with_fb, doc_bytes);
+                    source_diff_budget_loop(rows, count, idx + 1u64, byte_limit, next_doc, appended, (fallbacks & 15u64) + 1u64, rem - 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `source_review.rs::prepare` bounded `source-diff.txt` assembly.
+public machine budget_source_diff_document(
+    header_bytes: u64,
+    rows: @[SourceDiffPatchRow; 8],
+    count: u64,
+    byte_limit: u64
+) -> SourceDiffBudgetOutcome {
+    let capped: u64 = min_u64(count, 8u64);
+    source_diff_budget_loop(rows, capped, 0u64, byte_limit, header_bytes & 16777215u64, 0u64, 0u64, capped)
+}
+
+// Mirrors `old_sources.rs::recover` baseline custody routing and post-check.
+public machine plan_old_source_recovery(
+    input: OldSourceRecoveryInput
+) -> OldSourceRecoveryResult {
+    transition (input.candidate_matches_resolution && input.candidate_matches_navigation) {
+        true -> OldSourceRecoveryResult { status: STATUS_OK, source_path: RECOVERY_REUSE_CANDIDATE },
+        false -> {
+            transition (input.resolution_kind == RES_LOCAL && input.local_cache_hit) {
+                true -> {
+                    transition (input.recovered_matches_expected) {
+                        true -> OldSourceRecoveryResult { status: STATUS_OK, source_path: RECOVERY_LOCAL_CACHE },
+                        false -> OldSourceRecoveryResult { status: ERR_RECOVERY_MISMATCH, source_path: 0u64 }
+                    }
+                },
+                false -> {
+                    transition (input.resolution_kind == RES_GIT && input.has_git_edge) {
+                        true -> {
+                            transition (input.recovered_matches_expected) {
+                                true -> OldSourceRecoveryResult { status: STATUS_OK, source_path: RECOVERY_GIT_PIN },
+                                false -> OldSourceRecoveryResult { status: ERR_RECOVERY_MISMATCH, source_path: 0u64 }
+                            }
+                        },
+                        false -> OldSourceRecoveryResult { status: ERR_BASELINE_UNAVAILABLE, source_path: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}

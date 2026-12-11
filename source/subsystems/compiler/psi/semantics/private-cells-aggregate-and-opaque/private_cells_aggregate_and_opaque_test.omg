@@ -1,0 +1,202 @@
+use private_cells_aggregate_and_opaque.omg as pcao;
+
+public trait PrivateCellsAggregateAndOpaqueTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+    terminates?
+{
+    transition (actual == expected) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_eq_bool(
+    actual: bool,
+    expected: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (actual == expected) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_aggregate_establishment_plans()
+    satisfies PrivateCellsAggregateAndOpaqueTests::run
+    crashes? Trap
+    terminates?
+{
+    let rec: |pcao|::EstablishPlan = |pcao|::plan_establish_aggregate(|pcao|::OP_ESTABLISH_RECORD, 0u64, 3u64, true);
+    assert_eq_u64(rec.status, |pcao|::STATUS_OK);
+    assert_eq_bool(rec.has_variant_tag, false);
+    assert_eq_u64(rec.initialized_fields, 3u64);
+
+    let sc: |pcao|::EstablishPlan = |pcao|::plan_establish_aggregate(|pcao|::OP_ESTABLISH_SCALAR_CASE, 2u64, 2u64, true);
+    assert_eq_u64(sc.status, |pcao|::STATUS_OK);
+    assert_eq_bool(sc.has_variant_tag, true);
+    assert_eq_u64(sc.variant_tag, 2u64);
+
+    let bad: |pcao|::EstablishPlan = |pcao|::plan_establish_aggregate(|pcao|::OP_ESTABLISH_STRUCTURAL_CASE, 1u64, 1u64, false);
+    assert_eq_u64(bad.status, |pcao|::STATUS_NONE);
+}
+
+public machine test_structural_case_dispatch_and_payload_skip()
+    satisfies PrivateCellsAggregateAndOpaqueTests::run
+    crashes? Trap
+    terminates?
+{
+    let pad: |pcao|::CaseEdgeSpec = |pcao|::CaseEdgeSpec {
+        case_id: 0u64,
+        payload_field_count: 0u64,
+        dest_param_count: 0u64
+    };
+    let cases: [|pcao|::CaseEdgeSpec; 8] = [
+        |pcao|::CaseEdgeSpec {
+            case_id: 10u64,
+            payload_field_count: 0u64,
+            dest_param_count: 0u64
+        },
+        |pcao|::CaseEdgeSpec {
+            case_id: 20u64,
+            payload_field_count: 2u64,
+            dest_param_count: 2u64
+        },
+        |pcao|::CaseEdgeSpec {
+            case_id: 30u64,
+            payload_field_count: 2u64,
+            dest_param_count: 1u64
+        },
+        pad,
+        pad,
+        pad,
+        pad,
+        pad
+    ];
+
+    // Known tag 10 with zero payload fields skips projection
+    let c0: |pcao|::DispatchOutcome = |pcao|::dispatch_structural_case(@cases, 3u64, false, 0u64, true, 10u64, 0u64, true);
+    assert_eq_u64(c0.kind, |pcao|::DISPATCH_SELECTED);
+    assert_eq_u64(c0.selected_arm, 0u64);
+    assert_eq_u64(c0.projected_payload_fields, 0u64);
+
+    // Known tag 20 with location projects 2 payload fields; without location projects 0
+    let c1: |pcao|::DispatchOutcome = |pcao|::dispatch_structural_case(@cases, 3u64, false, 0u64, true, 20u64, 0u64, true);
+    assert_eq_u64(c1.kind, |pcao|::DISPATCH_SELECTED);
+    assert_eq_u64(c1.selected_arm, 1u64);
+    assert_eq_u64(c1.projected_payload_fields, 2u64);
+
+    let c1_noloc: |pcao|::DispatchOutcome = |pcao|::dispatch_structural_case(@cases, 3u64, false, 0u64, true, 20u64, 0u64, false);
+    assert_eq_u64(c1_noloc.kind, |pcao|::DISPATCH_SELECTED);
+    assert_eq_u64(c1_noloc.projected_payload_fields, 0u64);
+
+    // Arity mismatch on arm 2 rejects
+    let c2_bad: |pcao|::DispatchOutcome = |pcao|::dispatch_structural_case(@cases, 3u64, true, 2u64, false, 0u64, 0u64, true);
+    assert_eq_u64(c2_bad.kind, |pcao|::DISPATCH_NONE);
+
+    // Unknown tag with 2 admitted arms (mask 0b11 = 3) forks across 2 arms
+    let fork: |pcao|::DispatchOutcome = |pcao|::dispatch_structural_case(@cases, 3u64, false, 0u64, false, 0u64, 3u64, true);
+    assert_eq_u64(fork.kind, |pcao|::DISPATCH_FORK);
+    assert_eq_u64(fork.fork_arm_count, 2u64);
+}
+
+public machine test_opaque_provider_normal_return_and_loan_clobbering()
+    satisfies PrivateCellsAggregateAndOpaqueTests::run
+    crashes? Trap
+    terminates?
+{
+    let base_spec: |pcao|::OpaqueCallSpec = |pcao|::OpaqueCallSpec {
+        is_callable_role: true,
+        is_provider_exec: true,
+        has_required_contract: false,
+        scalar_arity_matches: true,
+        structural_arity_matches: true,
+        reference_outputs_empty: true,
+        local_root_introductions_empty: true,
+        published_sync_entries_empty: true,
+        result_kind: |pcao|::RESULT_STRUCTURAL,
+        result_plain_or_affine: true,
+        result_ref_regions_empty: true,
+        result_no_code_cleanup_and_no_linear: true,
+        result_has_borrowed_storage: false,
+        fixed_service_reach_empty: true,
+        published_service_ceiling_empty: true,
+        pending_provider: false,
+        unconditional_termination: true,
+        requires_and_crashes_empty: true,
+        may_suspend_or_block: false
+    };
+    assert_eq_bool(|pcao|::returns_without_new_authority(base_spec), true);
+
+    let pad_param: |pcao|::StructuralParamPair = |pcao|::StructuralParamPair {
+        formal_access: |pcao|::ACCESS_OWNED,
+        actual_access: |pcao|::ACCESS_OWNED,
+        has_borrowed_storage: false,
+        located: true
+    };
+    let params: [|pcao|::StructuralParamPair; 8] = [
+        |pcao|::StructuralParamPair {
+            formal_access: |pcao|::ACCESS_OWNED,
+            actual_access: |pcao|::ACCESS_OWNED,
+            has_borrowed_storage: false,
+            located: true
+        },
+        |pcao|::StructuralParamPair {
+            formal_access: |pcao|::ACCESS_MUTABLE,
+            actual_access: |pcao|::ACCESS_MUTABLE,
+            has_borrowed_storage: false,
+            located: true
+        },
+        pad_param,
+        pad_param,
+        pad_param,
+        pad_param,
+        pad_param,
+        pad_param
+    ];
+    let ok: |pcao|::OpaqueReturnOutcome = |pcao|::frame_opaque_normal_return(base_spec, @params, 2u64);
+    assert_eq_u64(ok.kind, |pcao|::RETURN_GUARANTEED);
+    assert_eq_u64(ok.clobbered_loans, 1u64);
+
+    // Non-empty fixed service reach without pending_provider -> UnknownServiceEffects
+    let reach_spec: |pcao|::OpaqueCallSpec = |pcao|::OpaqueCallSpec {
+        is_callable_role: true,
+        is_provider_exec: true,
+        has_required_contract: false,
+        scalar_arity_matches: true,
+        structural_arity_matches: true,
+        reference_outputs_empty: true,
+        local_root_introductions_empty: true,
+        published_sync_entries_empty: true,
+        result_kind: |pcao|::RESULT_UNIT,
+        result_plain_or_affine: true,
+        result_ref_regions_empty: true,
+        result_no_code_cleanup_and_no_linear: true,
+        result_has_borrowed_storage: false,
+        fixed_service_reach_empty: false,
+        published_service_ceiling_empty: true,
+        pending_provider: false,
+        unconditional_termination: true,
+        requires_and_crashes_empty: true,
+        may_suspend_or_block: false
+    };
+    let unk: |pcao|::OpaqueReturnOutcome = |pcao|::frame_opaque_normal_return(reach_spec, @params, 2u64);
+    assert_eq_u64(unk.kind, |pcao|::RETURN_UNKNOWN_SERVICE_EFFECTS);
+    assert_eq_u64(unk.clobbered_loans, 0u64);
+}

@@ -841,9 +841,9 @@ fn parse_cli_args(
         role,
         "check-only" | "intended-invalid" | "expected-incomplete" | "library"
     );
-    let mut i = 0;
-    while i < tokens.len() {
-        let token = tokens[i].as_str();
+    let mut argument_index = 0;
+    while argument_index < tokens.len() {
+        let token = tokens[argument_index].as_str();
         if token == "--" {
             return Err(format!(
                 "{}: cli_args cannot contain `--`",
@@ -881,39 +881,39 @@ fn parse_cli_args(
                 meta_path.display()
             ));
         }
-        if i + spec.arity >= tokens.len() {
+        if argument_index + spec.arity >= tokens.len() {
             return Err(format!(
                 "{}: cli_args flag `{token}` requires {} argument(s)",
                 meta_path.display(),
                 spec.arity
             ));
         }
-        for offset in 1..=spec.arity {
-            let arg = tokens[i + offset].as_str();
-            if arg.starts_with('-') {
+        for argument_offset in 1..=spec.arity {
+            let option_argument = tokens[argument_index + argument_offset].as_str();
+            if option_argument.starts_with('-') {
                 return Err(format!(
-                    "{}: cli_args flag `{token}` expected an argument, found option `{arg}`",
+                    "{}: cli_args flag `{token}` expected an argument, found option `{option_argument}`",
                     meta_path.display()
                 ));
             }
         }
-        i += 1 + spec.arity;
+        argument_index += 1 + spec.arity;
     }
 
     Ok(tokens)
 }
 
 fn has_check_only_arg(args: &[String]) -> bool {
-    let mut i = 0;
-    while i < args.len() {
-        let token = args[i].as_str();
+    let mut argument_index = 0;
+    while argument_index < args.len() {
+        let token = args[argument_index].as_str();
         if let Some(spec) = lookup_cli_flag(token) {
             if spec.requires_check_role {
                 return true;
             }
-            i += 1 + spec.arity;
+            argument_index += 1 + spec.arity;
         } else {
-            i += 1;
+            argument_index += 1;
         }
     }
     false
@@ -924,17 +924,17 @@ pub(super) fn with_cli_args<'command>(
     args: &[String],
     kind: CliCommand,
 ) -> &'command mut Command {
-    let mut i = 0;
-    while i < args.len() {
-        let token = args[i].as_str();
+    let mut argument_index = 0;
+    while argument_index < args.len() {
+        let token = args[argument_index].as_str();
         if let Some(spec) = lookup_cli_flag(token) {
-            let end = (i + 1 + spec.arity).min(args.len());
+            let option_end_index = (argument_index + 1 + spec.arity).min(args.len());
             if spec.allows(kind) {
-                command.args(&args[i..end]);
+                command.args(&args[argument_index..option_end_index]);
             }
-            i = end;
+            argument_index = option_end_index;
         } else {
-            i += 1;
+            argument_index += 1;
         }
     }
     command
@@ -1637,9 +1637,9 @@ pub fn run(args: &[String]) -> Result<(), u8> {
     let mut cli_override: Option<PathBuf> = None;
     let mut target = host_target().to_owned();
 
-    let mut i = 0;
-    while i < args.len() {
-        match args[i].as_str() {
+    let mut argument_index = 0;
+    while argument_index < args.len() {
+        match args[argument_index].as_str() {
             "-h" | "--help" => {
                 println!(
                     "usage: cargo xtask sample-gate [--filter <paths-or-fragments>] [--exact] [--facts | --facts-core] [--programs-only] [--target <target>] [--cli <path>] [--jobs <n>] [--check-only | --source-only] [--no-cache] [--out <file.json>]\n       cargo xtask sample-gate --summarize <file.json>"
@@ -1648,7 +1648,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
             }
             "--no-cache" => use_cache = false,
             "--check-only" | "--source-only" => {
-                let selected = if args[i] == "--check-only" {
+                let selected = if args[argument_index] == "--check-only" {
                     GateMode::CheckOnly
                 } else {
                     GateMode::SourceOnly
@@ -1664,9 +1664,9 @@ pub fn run(args: &[String]) -> Result<(), u8> {
             "--facts-core" => facts_core_only = true,
             "--programs-only" => programs_only = true,
             "--jobs" => {
-                i += 1;
+                argument_index += 1;
                 jobs = args
-                    .get(i)
+                    .get(argument_index)
                     .and_then(|value| value.parse().ok())
                     .filter(|jobs: &usize| *jobs > 0)
                     .ok_or_else(|| {
@@ -1675,35 +1675,38 @@ pub fn run(args: &[String]) -> Result<(), u8> {
                     })?;
             }
             "--out" => {
-                i += 1;
-                out = Some(PathBuf::from(args.get(i).ok_or_else(|| {
-                    eprintln!("sample-gate: --out requires a path");
-                    2u8
-                })?));
+                argument_index += 1;
+                out = Some(PathBuf::from(args.get(argument_index).ok_or_else(
+                    || {
+                        eprintln!("sample-gate: --out requires a path");
+                        2u8
+                    },
+                )?));
             }
             "--filter" => {
-                i += 1;
-                let val = args.get(i).ok_or_else(|| {
+                argument_index += 1;
+                let filter_value = args.get(argument_index).ok_or_else(|| {
                     eprintln!("sample-gate: --filter requires a value");
                     2u8
                 })?;
                 filters.extend(
-                    val.split(',')
+                    filter_value
+                        .split(',')
                         .map(str::trim)
                         .filter(|s| !s.is_empty())
                         .map(str::to_owned),
                 );
             }
             "--target" => {
-                i += 1;
-                target = args.get(i).cloned().ok_or_else(|| {
+                argument_index += 1;
+                target = args.get(argument_index).cloned().ok_or_else(|| {
                     eprintln!("sample-gate: --target requires a value");
                     2u8
                 })?;
             }
             "--cli" => {
-                i += 1;
-                let path = args.get(i).ok_or_else(|| {
+                argument_index += 1;
+                let path = args.get(argument_index).ok_or_else(|| {
                     eprintln!("sample-gate: --cli requires a path");
                     2u8
                 })?;
@@ -1714,7 +1717,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
                 return Err(2);
             }
         }
-        i += 1;
+        argument_index += 1;
     }
 
     let search_root = if facts_core_only || facts_only {

@@ -201,57 +201,63 @@ fn last_errno() -> c_int {
     unsafe { *__errno_location() }
 }
 
-struct CtrlStream;
+struct LaunchControlStream;
 
-impl Read for CtrlStream {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+impl Read for LaunchControlStream {
+    fn read(&mut self, destination_bytes: &mut [u8]) -> io::Result<usize> {
         loop {
-            // SAFETY: `CTRL_FD` is open and `buf` is valid for `buf.len()` bytes.
-            let n = unsafe { read(CTRL_FD, buf.as_mut_ptr().cast(), buf.len()) };
-            if n < 0 {
-                let err = last_errno();
-                if err == 4 {
+            // SAFETY: `CTRL_FD` is open and `destination_bytes` is valid for `destination_bytes.len()` bytes.
+            let read_result = unsafe {
+                read(
+                    CTRL_FD,
+                    destination_bytes.as_mut_ptr().cast(),
+                    destination_bytes.len(),
+                )
+            };
+            if read_result < 0 {
+                let read_errno = last_errno();
+                if read_errno == 4 {
                     continue;
                 }
-                return Err(io::Error::from_raw_os_error(err));
+                return Err(io::Error::from_raw_os_error(read_errno));
             }
-            return Ok(n as usize);
+            return Ok(read_result as usize);
         }
     }
 }
 
-fn read_u8(control_stream: &mut CtrlStream) -> io::Result<u8> {
+fn read_u8(control_stream: &mut LaunchControlStream) -> io::Result<u8> {
     let mut encoded_bytes = [0u8; 1];
     control_stream.read_exact(&mut encoded_bytes)?;
     Ok(encoded_bytes[0])
 }
 
-fn read_u32(control_stream: &mut CtrlStream) -> io::Result<u32> {
+fn read_u32(control_stream: &mut LaunchControlStream) -> io::Result<u32> {
     let mut encoded_bytes = [0u8; 4];
     control_stream.read_exact(&mut encoded_bytes)?;
     Ok(u32::from_le_bytes(encoded_bytes))
 }
 
-fn read_i32(control_stream: &mut CtrlStream) -> io::Result<i32> {
+fn read_i32(control_stream: &mut LaunchControlStream) -> io::Result<i32> {
     let mut encoded_bytes = [0u8; 4];
     control_stream.read_exact(&mut encoded_bytes)?;
     Ok(i32::from_le_bytes(encoded_bytes))
 }
 
-fn read_u64(control_stream: &mut CtrlStream) -> io::Result<u64> {
+fn read_u64(control_stream: &mut LaunchControlStream) -> io::Result<u64> {
     let mut encoded_bytes = [0u8; 8];
     control_stream.read_exact(&mut encoded_bytes)?;
     Ok(u64::from_le_bytes(encoded_bytes))
 }
 
-fn read_bytes(control_stream: &mut CtrlStream) -> io::Result<Vec<u8>> {
+fn read_bytes(control_stream: &mut LaunchControlStream) -> io::Result<Vec<u8>> {
     let payload_byte_count = read_u32(control_stream)? as usize;
     let mut payload_bytes = vec![0u8; payload_byte_count];
     control_stream.read_exact(&mut payload_bytes)?;
     Ok(payload_bytes)
 }
 
-fn read_u64_words(control_stream: &mut CtrlStream) -> io::Result<Vec<u64>> {
+fn read_u64_words(control_stream: &mut LaunchControlStream) -> io::Result<Vec<u64>> {
     let byte_count = read_u32(control_stream)? as usize;
     if !byte_count.is_multiple_of(8) {
         return Err(io::Error::from_raw_os_error(22));
@@ -267,12 +273,12 @@ fn read_u64_words(control_stream: &mut CtrlStream) -> io::Result<Vec<u64>> {
     Ok(words)
 }
 
-fn read_cstring(control_stream: &mut CtrlStream) -> io::Result<CString> {
+fn read_cstring(control_stream: &mut LaunchControlStream) -> io::Result<CString> {
     let bytes = read_bytes(control_stream)?;
     CString::new(bytes).map_err(|_| io::Error::from_raw_os_error(22))
 }
 
-fn read_cstring_vec(control_stream: &mut CtrlStream) -> io::Result<Vec<CString>> {
+fn read_cstring_vec(control_stream: &mut LaunchControlStream) -> io::Result<Vec<CString>> {
     let string_count = read_u32(control_stream)? as usize;
     let mut strings = Vec::with_capacity(string_count);
     for _ in 0..string_count {
@@ -328,76 +334,92 @@ struct LaunchRequest {
     private_root: Option<PrivateRootSpec>,
 }
 
-fn recv_fd_batch(expected: usize, out: &mut Vec<c_int>) -> io::Result<()> {
+fn recv_fd_batch(
+    expected_descriptor_count: usize,
+    received_descriptors: &mut Vec<c_int>,
+) -> io::Result<()> {
     #[repr(C)]
-    union ControlBuf {
-        buf: [u8; 512], // > CMSG_SPACE(64 * 4) = 272 bytes
+    union AncillaryBuffer {
+        bytes: [u8; 512], // > CMSG_SPACE(64 * 4) = 272 bytes
         align: usize,
     }
-    while out.len() < expected {
+    while received_descriptors.len() < expected_descriptor_count {
         let mut marker = [0u8; 1];
-        let mut iov = IoVec {
+        let mut marker_vector = IoVec {
             iov_base: marker.as_mut_ptr().cast(),
             iov_len: 1,
         };
-        let mut control = ControlBuf { buf: [0u8; 512] };
-        let mut msg = MsgHdr {
+        let mut ancillary_buffer = AncillaryBuffer { bytes: [0u8; 512] };
+        let mut message_header = MsgHdr {
             msg_name: std::ptr::null_mut(),
             msg_namelen: 0,
-            msg_iov: &raw mut iov,
+            msg_iov: &raw mut marker_vector,
             msg_iovlen: 1,
-            // SAFETY: union `buf` is initialized and sized for control data.
-            msg_control: unsafe { control.buf.as_mut_ptr().cast() },
+            // SAFETY: union `bytes` is initialized and sized for ancillary data.
+            msg_control: unsafe { ancillary_buffer.bytes.as_mut_ptr().cast() },
             msg_controllen: 512,
             msg_flags: 0,
         };
-        // SAFETY: `CTRL_FD` and `msg` point to valid initialized buffers.
-        let n = unsafe { recvmsg(CTRL_FD, &raw mut msg, MSG_CMSG_CLOEXEC) };
-        if n < 0 {
-            let err = last_errno();
-            if err == 4 {
+        // SAFETY: `CTRL_FD` and `message_header` point to valid initialized buffers.
+        let received_byte_count =
+            unsafe { recvmsg(CTRL_FD, &raw mut message_header, MSG_CMSG_CLOEXEC) };
+        if received_byte_count < 0 {
+            let receive_errno = last_errno();
+            if receive_errno == 4 {
                 continue;
             }
-            return Err(io::Error::from_raw_os_error(err));
+            return Err(io::Error::from_raw_os_error(receive_errno));
         }
-        if n != 1 || marker[0] != b'F' {
+        if received_byte_count != 1 || marker[0] != b'F' {
             return Err(io::Error::from_raw_os_error(22));
         }
-        let hdr_size = size_of::<CmsgHdr>();
-        let mut offset = 0usize;
+        let control_header_size = size_of::<CmsgHdr>();
+        let mut control_byte_offset = 0usize;
         // SAFETY: `msg_controllen` bytes were populated by `recvmsg`.
-        let total = msg.msg_controllen;
-        while offset + hdr_size <= total {
-            let hdr_ptr = unsafe { control.buf.as_ptr().add(offset) }.cast::<CmsgHdr>();
-            let hdr = unsafe { std::ptr::read_unaligned(hdr_ptr) };
-            if hdr.cmsg_len < hdr_size || offset + hdr.cmsg_len > total {
+        let control_byte_count = message_header.msg_controllen;
+        while control_byte_offset + control_header_size <= control_byte_count {
+            let control_header_pointer =
+                unsafe { ancillary_buffer.bytes.as_ptr().add(control_byte_offset) }
+                    .cast::<CmsgHdr>();
+            let control_header = unsafe { std::ptr::read_unaligned(control_header_pointer) };
+            if control_header.cmsg_len < control_header_size
+                || control_byte_offset + control_header.cmsg_len > control_byte_count
+            {
                 break;
             }
-            if hdr.cmsg_level == SOL_SOCKET && hdr.cmsg_type == SCM_RIGHTS {
-                let data_len = hdr.cmsg_len - hdr_size;
-                let fd_count = data_len / size_of::<c_int>();
-                let data_ptr = unsafe { control.buf.as_ptr().add(offset + hdr_size) };
-                for i in 0..fd_count {
-                    let fd = unsafe {
+            if control_header.cmsg_level == SOL_SOCKET && control_header.cmsg_type == SCM_RIGHTS {
+                let descriptor_byte_count = control_header.cmsg_len - control_header_size;
+                let descriptor_count = descriptor_byte_count / size_of::<c_int>();
+                let descriptor_data_pointer = unsafe {
+                    ancillary_buffer
+                        .bytes
+                        .as_ptr()
+                        .add(control_byte_offset + control_header_size)
+                };
+                for descriptor_index in 0..descriptor_count {
+                    let received_descriptor = unsafe {
                         std::ptr::read_unaligned(
-                            data_ptr.add(i * size_of::<c_int>()).cast::<c_int>(),
+                            descriptor_data_pointer
+                                .add(descriptor_index * size_of::<c_int>())
+                                .cast::<c_int>(),
                         )
                     };
-                    out.push(fd);
+                    received_descriptors.push(received_descriptor);
                 }
             }
-            let aligned = (hdr.cmsg_len + size_of::<usize>() - 1) & !(size_of::<usize>() - 1);
-            if aligned == 0 {
+            let aligned_message_size =
+                (control_header.cmsg_len + size_of::<usize>() - 1) & !(size_of::<usize>() - 1);
+            if aligned_message_size == 0 {
                 break;
             }
-            offset += aligned;
+            control_byte_offset += aligned_message_size;
         }
     }
     Ok(())
 }
 
 fn read_request() -> io::Result<LaunchRequest> {
-    let mut r = CtrlStream;
+    let mut r = LaunchControlStream;
     let magic = read_u32(&mut r)?;
     if magic != MAGIC {
         return Err(io::Error::from_raw_os_error(22));
@@ -865,13 +887,13 @@ unsafe fn run_child(
 
         // Relocate received retained descriptors above `err_fd` so `dup2` onto
         // exact target descriptor numbers cannot clobber any sibling descriptor.
-        for (i, (_, received)) in req.retained_fds.iter().enumerate() {
-            let tmp = fcntl(*received, F_DUPFD_CLOEXEC, max_target + 2);
-            if tmp < 0 {
+        for (descriptor_index, (_, received)) in req.retained_fds.iter().enumerate() {
+            let relocated_fd = fcntl(*received, F_DUPFD_CLOEXEC, max_target + 2);
+            if relocated_fd < 0 {
                 child_fail(err_fd, last_errno());
             }
             close(*received);
-            temp_retained[i].1 = tmp;
+            temp_retained[descriptor_index].1 = relocated_fd;
         }
 
         close(CTRL_FD);
@@ -880,11 +902,11 @@ unsafe fn run_child(
             child_fail(err_fd, last_errno());
         }
 
-        for &(target, tmp) in temp_retained.iter() {
-            if dup2(tmp, target) < 0 {
+        for &(target, relocated_fd) in temp_retained.iter() {
+            if dup2(relocated_fd, target) < 0 {
                 child_fail(err_fd, last_errno());
             }
-            close(tmp);
+            close(relocated_fd);
         }
 
         if req.create_private_files {

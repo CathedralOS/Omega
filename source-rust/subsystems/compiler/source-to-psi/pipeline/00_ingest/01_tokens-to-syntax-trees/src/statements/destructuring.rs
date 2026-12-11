@@ -70,8 +70,8 @@ pub(crate) fn parse_data_pattern_let<'tokens, 'source>(
     } else {
         // Keep a computed record alive while its fields are bound. The
         // generated name cannot be written by source and is local to this let.
-        let at = rest.source_span_until(after_value);
-        let name = Identifier::generated(format!("__pattern_subject#{}", at.span.start));
+        let subject_span = rest.source_span_until(after_value);
+        let name = Identifier::generated(format!("__pattern_subject#{}", subject_span.span.start));
         let capture = syntax_trees
             .statements
             .insert(StatementNode::LocalData(TableLocalData {
@@ -85,7 +85,9 @@ pub(crate) fn parse_data_pattern_let<'tokens, 'source>(
             members: HandleSpan::from_parts(member, 1),
             application: None,
         });
-        syntax_trees.expressions.set_source_span(subject, at);
+        syntax_trees
+            .expressions
+            .set_source_span(subject, subject_span);
         subject
     };
     let rest = after_value.take_punctuation(PunctuationKind::Semicolon, ";")?;

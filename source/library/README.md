@@ -117,17 +117,17 @@ provides operations. Selecting a provider does not construct or capture a mutabl
 runtime allocator. Its state, backing, access and lifecycle must still be
 established. Explicit arena/pool instances remain ordinary library choices.
 
-A generic `Vec<T>` owns a live typed run and adjacent vacant spare backing.
+A generic `Vec<Element>` owns a live typed run and adjacent vacant spare backing.
 Within-capacity operations need not acquire fresh backing or borrow an allocator
 instance. Growth accounts for its selected service, failure outcome, live elements
 and old/replacement backing. Automatic reclamation must satisfy the ordinary
 infallible, terminating, nonblocking and nonsuspending cleanup contract;
 otherwise release is explicit.
 
-Use `capacity_for::<T>(bytes)` from `{system}/vec.omg` to plan backing for
+Use `capacity_for::<Element>(bytes)` from `{system}/vec.omg` to plan backing for
 ordinary native elements. It counts whole array elements, including native
 padding. Zero-byte elements have a logical limit of 2⁶⁴ − 1. Given a borrowed
-`Vec<T>`, `length` reads its live element count and `capacity` counts whole cells
+`Vec<Element>`, `length` reads its live element count and `capacity` counts whole cells
 across its live and spare backing.
 
 For the bump strategy alone, select the bundled package `allocation_bump` and
@@ -228,7 +228,7 @@ distinct.
 
 ## C record storage
 
-`CLayout<T> = LayoutStorage<T, CAbiPolicy<T>>` is an ordinary transparent alias
+`CLayout<Record> = LayoutStorage<Record, CAbiPolicy<Record>>` is an ordinary transparent alias
 in [the core C layout file](core/memory/c_layout.omg). The policy computes offsets, alignment and
 trailing padding. Geometry grants no storage, foreign, atomic or access authority.
 

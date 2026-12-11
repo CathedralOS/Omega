@@ -63,6 +63,16 @@ impl<'program> AppliedTraitScope<'program> {
             .collect()
     }
 
+    fn has_refining_prefix(&self, program: &TypedTrees) -> bool {
+        self.region_scopes.iter().any(|frame| {
+            program
+                .trait_definition_by_symbol(frame.declaration)
+                .is_some_and(|declaration| {
+                    declaration.refines.is_some() && !declaration.refinement_clauses.is_empty()
+                })
+        })
+    }
+
     pub fn callable_contract_key(
         &self,
         program: &TypedTrees,
@@ -70,6 +80,14 @@ impl<'program> AppliedTraitScope<'program> {
         SymbolHandle,
         crate::source_state::type_identity::NormalizedTypeIdentity,
     )> {
+        if !self.has_refining_prefix(program) {
+            return crate::source_state::type_identity::local_trait_contract_identity(
+                program,
+                self.application_identity(program)?,
+                &[],
+            )
+            .map(|identity| (self.declaration.symbol, identity));
+        }
         let prefixes = self.refinement_prefixes(program);
         let owner = prefixes
             .first()
@@ -89,6 +107,9 @@ impl<'program> AppliedTraitScope<'program> {
     /// The portable applications of the refinements whose clauses reach
     /// this scope, sorted. Empty when no refinement narrows its contract.
     pub fn portable_refinement_identities(&self, program: &TypedTrees) -> Option<Vec<String>> {
+        if !self.has_refining_prefix(program) {
+            return Some(Vec::new());
+        }
         let mut identities = self
             .refinement_prefixes(program)
             .iter()
@@ -99,8 +120,10 @@ impl<'program> AppliedTraitScope<'program> {
                     .filter(|text| !text.is_empty())
             })
             .collect::<Option<Vec<_>>>()?;
-        identities.sort();
-        identities.dedup();
+        if identities.len() > 1 {
+            identities.sort();
+            identities.dedup();
+        }
         Some(identities)
     }
 
@@ -123,20 +146,37 @@ impl<'program> AppliedTraitScope<'program> {
         program: &TypedTrees,
         requirement: &str,
     ) -> Vec<(TraitRefinementClause, super::TraitApplicationEnvironment)> {
-        self.refinement_prefixes(program)
-            .into_iter()
-            .flat_map(|prefix| {
-                let environment = prefix.environment();
-                prefix
-                    .declaration
+        let mut result = Vec::new();
+        for (position, frame) in self.region_scopes.iter().enumerate() {
+            let Some(declaration) = program.trait_definition_by_symbol(frame.declaration) else {
+                continue;
+            };
+            if declaration.refines.is_none()
+                || !declaration
                     .refinement_clauses
                     .iter()
-                    .filter(|clause| clause.applies_to(requirement))
-                    .cloned()
-                    .map(|clause| (clause, environment.clone()))
-                    .collect::<Vec<_>>()
-            })
-            .collect()
+                    .any(|clause| clause.applies_to(requirement))
+            {
+                continue;
+            }
+            let mut prefix: AppliedTraitScope<'_> = self.clone();
+            prefix.declaration = declaration;
+            let end = self
+                .substitution_scope_starts
+                .get(position + 1)
+                .copied()
+                .unwrap_or(self.substitutions.len());
+            prefix.substitutions.truncate(end);
+            prefix.substitution_scope_starts.truncate(position + 1);
+            prefix.region_scopes.truncate(position + 1);
+            let environment = prefix.environment();
+            for clause in &declaration.refinement_clauses {
+                if clause.applies_to(requirement) {
+                    result.push((clause.clone(), environment.clone()));
+                }
+            }
+        }
+        result
     }
 }
 
@@ -162,6 +202,9 @@ impl TypedTrees {
                     continue;
                 };
                 let narrowed = self.refinement_service_keys(&scope, narrowed)?;
+                if narrowed.is_empty() {
+                    continue;
+                }
                 for requirement in self
                     .trait_machine_signatures(base.declaration)
                     .iter()
@@ -191,8 +234,12 @@ impl TypedTrees {
         scope: &AppliedTraitScope<'_>,
         row: semantic_vocabulary::ServiceReachRowId,
     ) -> Result<Vec<crate::type_identity::TypeIdentityId>, &'static str> {
-        let mut services = Vec::new();
-        for &id in self.service_reach_rows.services(row) {
+        let row_services = self.service_reach_rows.services(row);
+        if row_services.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut services = Vec::with_capacity(row_services.len());
+        for &id in row_services {
             let member = self
                 .service_reach_scope(id)
                 .ok_or("refined service lacks its complete declared application")?
@@ -208,8 +255,10 @@ impl TypedTrees {
                 Ok(())
             })?;
         }
-        services.sort_unstable();
-        services.dedup();
+        if services.len() > 1 {
+            services.sort_unstable();
+            services.dedup();
+        }
         Ok(services)
     }
 
@@ -348,11 +397,12 @@ impl TypedTrees {
                 let current = signature.service_reach_row;
                 let abstract_row = self.service_reach_rows.is_abstract(current)
                     || self.service_reach_rows.is_abstract(row);
+                let row_services = self.service_reach_rows.services(row);
                 let services = self
                     .service_reach_rows
                     .services(current)
                     .iter()
-                    .filter(|service| self.service_reach_rows.services(row).contains(service))
+                    .filter(|service| row_services.contains(service))
                     .copied()
                     .collect();
                 let ceiling = self.service_reach_rows.intern(services);

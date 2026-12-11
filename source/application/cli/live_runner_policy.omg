@@ -2483,20 +2483,10 @@ public machine os_handle_psi_inspect_artifact(
             },
             |saved|::SavedInput::Saved { inspection } ->
                 match inspection {
-                    |inspect|::Inspection::Scalar { machine as id, body, fingerprint as fp } -> {
+                    |inspect|::Inspection::Program { summary, fingerprint as fp } -> {
                         transition {
                             plan.emit_obs_profile || plan.verify_obs_profile -> reject(art_path, "observation profile unavailable for saved scalar Psi"),
-                            body.parameter_count <= parameters.length && body.operation_count <= operations.length -> {
-                                |report|::write(id, body, @parameters[..], @operations[..], @fp);
-                                0
-                            },
-                            _ -> reject(art_path, "saved Psi exceeds inspector resources")
-                        }
-                    },
-                    |inspect|::Inspection::DirectCall { entry, first, second, fingerprint as fp } -> {
-                        transition {
-                            plan.emit_obs_profile || plan.verify_obs_profile -> reject(art_path, "observation profile unavailable for saved scalar Psi"),
-                            |report|::write_pair(entry, first, second, @parameters[..], @operations[..], @arguments[..], @fp) -> 0,
+                            |report|::write_program(@summary, @parameters[..], @operations[..], @arguments[..], @fp) -> 0,
                             _ -> reject(art_path, "saved Psi exceeds inspector resources")
                         }
                     },
@@ -3593,7 +3583,10 @@ public machine flush_pending(
     {
         let d: |ptab|::Decl = prog.decls[did];
         let _f: bool = match retry.pending[did] != 0 {
-            true -> fail_p2_named(stats, src, d.name_start, d.name_len, fidx, |loader|::STREAM_FAIL_CHECK, retry.err_kind[did], retry.err_pos[did]),
+            true -> {
+                |pl_pool|::retain_first_check_carrier(stats, fidx, retry.err_carrier[did]);
+                fail_p2_named(stats, src, d.name_start, d.name_len, fidx, |loader|::STREAM_FAIL_CHECK, retry.err_kind[did], retry.err_pos[did])
+            },
             _ -> true
         };
         transition {

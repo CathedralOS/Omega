@@ -1,0 +1,433 @@
+use activation_funding.omg as af;
+
+public trait InterpreterActivationFundingTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine make_frame(
+    identity: u64,
+    may_suspend: bool,
+    call_start: u64,
+    call_len: u64
+) -> |af|::TaskFrameRow {
+    |af|::TaskFrameRow {
+        identity: identity,
+        may_suspend: may_suspend,
+        has_unresolved_calls: false,
+        state_start: 0u64,
+        state_len: 0u64,
+        call_start: call_start,
+        call_len: call_len
+    }
+}
+
+machine make_val(
+    kind: u64,
+    size_or_bits: u64,
+    known: bool,
+    is_opaque: bool
+) -> |af|::TaskValueRow {
+    |af|::TaskValueRow {
+        kind: kind,
+        size_or_bits: size_or_bits,
+        known: known,
+        is_opaque: is_opaque
+    }
+}
+
+public machine test_fixed_and_split_path_bounds()
+    satisfies InterpreterActivationFundingTests::run
+    crashes? Trap
+{
+    mutable visit_states: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable bounds: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable pending_slot: [u64; 16] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    mutable pending_leaving: [bool; 16] = [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+    ];
+
+    // Diamond call graph: 1 -> {2, 3}, 2 -> {4}, 3 -> {4}, 4 -> {}.
+    let diamond_frames: [|af|::TaskFrameRow; 4] = [
+        make_frame(1u64, false, 0u64, 2u64),
+        make_frame(2u64, false, 2u64, 1u64),
+        make_frame(3u64, false, 3u64, 1u64),
+        make_frame(4u64, false, 4u64, 0u64)
+    ];
+    let diamond_sizes: [u64; 4] = [8u64, 32u64, 64u64, 16u64];
+    let diamond_calls: [u64; 4] = [2u64, 3u64, 4u64, 4u64];
+    let fixed_bound: |af|::SizeOption = |af|::path_bound(
+        1u64,
+        @diamond_frames[..],
+        @diamond_sizes[..],
+        @diamond_calls[..],
+        |af|::FILTER_ALL,
+        @mutable visit_states[..],
+        @mutable bounds[..],
+        @mutable pending_slot[..],
+        @mutable pending_leaving[..],
+        64u64
+    );
+    require_true(fixed_bound.valid && fixed_bound.bytes == 88u64);
+    let prep_default: |af|::SizeOption = |af|::SizeOption { valid: true, bytes: 8u64 };
+    require_true(|af|::supports_retained(
+        |af|::STORAGE_FIXED,
+        1u64,
+        prep_default,
+        @diamond_frames[..],
+        @diamond_sizes[..],
+        @diamond_calls[..],
+        88u64,
+        1u64,
+        @mutable visit_states[..],
+        @mutable bounds[..],
+        @mutable pending_slot[..],
+        @mutable pending_leaving[..],
+        64u64
+    ));
+    require_true(!|af|::supports_retained(
+        |af|::STORAGE_FIXED,
+        1u64,
+        prep_default,
+        @diamond_frames[..],
+        @diamond_sizes[..],
+        @diamond_calls[..],
+        87u64,
+        1u64,
+        @mutable visit_states[..],
+        @mutable bounds[..],
+        @mutable pending_slot[..],
+        @mutable pending_leaving[..],
+        64u64
+    ));
+
+    // Cycle 4 -> 1 is rejected.
+    let cyclic_frames: [|af|::TaskFrameRow; 4] = [
+        make_frame(1u64, false, 0u64, 2u64),
+        make_frame(2u64, false, 2u64, 1u64),
+        make_frame(3u64, false, 3u64, 1u64),
+        make_frame(4u64, false, 4u64, 1u64)
+    ];
+    let cyclic_calls: [u64; 5] = [2u64, 3u64, 4u64, 4u64, 1u64];
+    let cyclic_bound: |af|::SizeOption = |af|::path_bound(
+        1u64,
+        @cyclic_frames[..],
+        @diamond_sizes[..],
+        @cyclic_calls[..],
+        |af|::FILTER_ALL,
+        @mutable visit_states[..],
+        @mutable bounds[..],
+        @mutable pending_slot[..],
+        @mutable pending_leaving[..],
+        64u64
+    );
+    require_true(!cyclic_bound.valid);
+
+    // Missing frame 4 is rejected.
+    let missing_frames: [|af|::TaskFrameRow; 3] = [
+        make_frame(1u64, false, 0u64, 2u64),
+        make_frame(2u64, false, 2u64, 1u64),
+        make_frame(3u64, false, 3u64, 1u64)
+    ];
+    let missing_sizes: [u64; 3] = [8u64, 32u64, 64u64];
+    let missing_bound: |af|::SizeOption = |af|::path_bound(
+        1u64,
+        @missing_frames[..],
+        @missing_sizes[..],
+        @diamond_calls[..],
+        |af|::FILTER_ALL,
+        @mutable visit_states[..],
+        @mutable bounds[..],
+        @mutable pending_slot[..],
+        @mutable pending_leaving[..],
+        64u64
+    );
+    require_true(!missing_bound.valid);
+
+    // Split storage: 1 (susp) -> {2 (susp), 3 (non-susp)}, 3 -> {4 (non-susp)}.
+    let split_frames: [|af|::TaskFrameRow; 4] = [
+        make_frame(1u64, true, 0u64, 2u64),
+        make_frame(2u64, true, 2u64, 0u64),
+        make_frame(3u64, false, 2u64, 1u64),
+        make_frame(4u64, false, 3u64, 0u64)
+    ];
+    let split_sizes: [u64; 4] = [16u64, 24u64, 128u64, 64u64];
+    let split_calls: [u64; 3] = [2u64, 3u64, 4u64];
+    let split_all: |af|::SizeOption = |af|::path_bound(
+        1u64,
+        @split_frames[..],
+        @split_sizes[..],
+        @split_calls[..],
+        |af|::FILTER_ALL,
+        @mutable visit_states[..],
+        @mutable bounds[..],
+        @mutable pending_slot[..],
+        @mutable pending_leaving[..],
+        64u64
+    );
+    require_true(split_all.valid && split_all.bytes == 208u64);
+    let split_susp: |af|::SizeOption = |af|::path_bound(
+        1u64,
+        @split_frames[..],
+        @split_sizes[..],
+        @split_calls[..],
+        |af|::FILTER_SUSPENDING_ONLY,
+        @mutable visit_states[..],
+        @mutable bounds[..],
+        @mutable pending_slot[..],
+        @mutable pending_leaving[..],
+        64u64
+    );
+    require_true(split_susp.valid && split_susp.bytes == 40u64);
+    let split_exec: |af|::SizeOption = |af|::path_bound(
+        3u64,
+        @split_frames[..],
+        @split_sizes[..],
+        @split_calls[..],
+        |af|::FILTER_NON_SUSPENDING_ONLY,
+        @mutable visit_states[..],
+        @mutable bounds[..],
+        @mutable pending_slot[..],
+        @mutable pending_leaving[..],
+        64u64
+    );
+    require_true(split_exec.valid && split_exec.bytes == 192u64);
+    require_true(|af|::supports_retained(
+        |af|::STORAGE_SPLIT,
+        1u64,
+        prep_default,
+        @split_frames[..],
+        @split_sizes[..],
+        @split_calls[..],
+        40u64,
+        1u64,
+        @mutable visit_states[..],
+        @mutable bounds[..],
+        @mutable pending_slot[..],
+        @mutable pending_leaving[..],
+        64u64
+    ));
+    require_true(!|af|::supports_retained(
+        |af|::STORAGE_SPLIT,
+        1u64,
+        prep_default,
+        @split_frames[..],
+        @split_sizes[..],
+        @split_calls[..],
+        39u64,
+        1u64,
+        @mutable visit_states[..],
+        @mutable bounds[..],
+        @mutable pending_slot[..],
+        @mutable pending_leaving[..],
+        64u64
+    ));
+    require_true(|af|::supports_split_execution(
+        1u64,
+        @split_frames[..],
+        @split_sizes[..],
+        @split_calls[..],
+        192u64,
+        1u64,
+        @mutable visit_states[..],
+        @mutable bounds[..],
+        @mutable pending_slot[..],
+        @mutable pending_leaving[..],
+        64u64
+    ));
+    require_true(!|af|::supports_split_execution(
+        1u64,
+        @split_frames[..],
+        @split_sizes[..],
+        @split_calls[..],
+        191u64,
+        1u64,
+        @mutable visit_states[..],
+        @mutable bounds[..],
+        @mutable pending_slot[..],
+        @mutable pending_leaving[..],
+        64u64
+    ));
+
+    // Non-suspending Split root uses entry_prepare_bytes for retained backing.
+    let params: [|af|::TaskValueRow; 3] = [
+        make_val(|af|::VALUE_SCALAR_BOOL, 0u64, true, false),
+        make_val(|af|::VALUE_SCALAR_INT, 9u64, true, false),
+        make_val(|af|::VALUE_SCALAR_CALLABLE, 0u64, true, false)
+    ];
+    let prep: |af|::SizeOption = |af|::entry_prepare_bytes(@params[..]);
+    // 8 (control) + 1 (bool) + 2 (i9) + 0 (callable) = 11 bytes.
+    require_true(prep.valid && prep.bytes == 11u64);
+    require_true(|af|::supports_retained(
+        |af|::STORAGE_SPLIT,
+        1u64,
+        prep,
+        @diamond_frames[..],
+        @diamond_sizes[..],
+        @diamond_calls[..],
+        11u64,
+        1u64,
+        @mutable visit_states[..],
+        @mutable bounds[..],
+        @mutable pending_slot[..],
+        @mutable pending_leaving[..],
+        64u64
+    ));
+    require_true(!|af|::supports_retained(
+        |af|::STORAGE_SPLIT,
+        1u64,
+        prep,
+        @diamond_frames[..],
+        @diamond_sizes[..],
+        @diamond_calls[..],
+        10u64,
+        1u64,
+        @mutable visit_states[..],
+        @mutable bounds[..],
+        @mutable pending_slot[..],
+        @mutable pending_leaving[..],
+        64u64
+    ));
+    require_true(|af|::supports_split_execution(
+        1u64,
+        @diamond_frames[..],
+        @diamond_sizes[..],
+        @diamond_calls[..],
+        88u64,
+        1u64,
+        @mutable visit_states[..],
+        @mutable bounds[..],
+        @mutable pending_slot[..],
+        @mutable pending_leaving[..],
+        64u64
+    ));
+}
+
+public machine test_frame_bytes_and_value_sizes()
+    satisfies InterpreterActivationFundingTests::run
+    crashes? Trap
+{
+    let s_unit: |af|::SizeOption = |af|::task_value_size(make_val(|af|::VALUE_UNIT, 0u64, true, false));
+    require_true(s_unit.valid && s_unit.bytes == 0u64);
+    let s_struct: |af|::SizeOption = |af|::task_value_size(make_val(|af|::VALUE_STRUCTURAL, 24u64, true, false));
+    require_true(s_struct.valid && s_struct.bytes == 24u64);
+    let s_opaque: |af|::SizeOption = |af|::task_value_size(make_val(|af|::VALUE_STRUCTURAL, 0u64, false, true));
+    require_true(s_opaque.valid && s_opaque.bytes == 8u64);
+    let s_bad_struct: |af|::SizeOption = |af|::task_value_size(make_val(|af|::VALUE_STRUCTURAL, 0u64, false, false));
+    require_true(!s_bad_struct.valid);
+    let s_i7: |af|::SizeOption = |af|::task_value_size(make_val(|af|::VALUE_SCALAR_INT, 7u64, true, false));
+    require_true(s_i7.valid && s_i7.bytes == 1u64);
+    let s_i9: |af|::SizeOption = |af|::task_value_size(make_val(|af|::VALUE_SCALAR_INT, 9u64, true, false));
+    require_true(s_i9.valid && s_i9.bytes == 2u64);
+    let s_open_int: |af|::SizeOption = |af|::task_value_size(make_val(|af|::VALUE_SCALAR_INT, 64u64, false, false));
+    require_true(!s_open_int.valid);
+    let s_f32: |af|::SizeOption = |af|::task_value_size(make_val(|af|::VALUE_SCALAR_F32, 0u64, true, false));
+    require_true(s_f32.valid && s_f32.bytes == 4u64);
+    let s_f64: |af|::SizeOption = |af|::task_value_size(make_val(|af|::VALUE_SCALAR_F64, 0u64, true, false));
+    require_true(s_f64.valid && s_f64.bytes == 8u64);
+    let s_call: |af|::SizeOption = |af|::task_value_size(make_val(|af|::VALUE_SCALAR_CALLABLE, 0u64, true, false));
+    require_true(s_call.valid && s_call.bytes == 8u64);
+
+    // State 0: resident [bool (1), f32 (4)] -> base 13; crossing0 [f64 (8)] -> 21, crossing1 [struct(16), callable(8)] -> 37.
+    // State 1: resident [struct(24)] -> base 32; no crossings -> 32. Peak = 37.
+    let values: [|af|::TaskValueRow; 6] = [
+        make_val(|af|::VALUE_SCALAR_BOOL, 0u64, true, false),
+        make_val(|af|::VALUE_SCALAR_F32, 0u64, true, false),
+        make_val(|af|::VALUE_SCALAR_F64, 0u64, true, false),
+        make_val(|af|::VALUE_STRUCTURAL, 16u64, true, false),
+        make_val(|af|::VALUE_SCALAR_CALLABLE, 0u64, true, false),
+        make_val(|af|::VALUE_STRUCTURAL, 24u64, true, false)
+    ];
+    let crossings: [|af|::CrossingGroupRow; 2] = [
+        |af|::CrossingGroupRow { value_start: 2u64, value_len: 1u64 },
+        |af|::CrossingGroupRow { value_start: 3u64, value_len: 2u64 }
+    ];
+    let states: [|af|::TaskStateRow; 2] = [
+        |af|::TaskStateRow {
+            resident_start: 0u64,
+            resident_len: 2u64,
+            crossing_start: 0u64,
+            crossing_len: 2u64
+        },
+        |af|::TaskStateRow {
+            resident_start: 5u64,
+            resident_len: 1u64,
+            crossing_start: 2u64,
+            crossing_len: 0u64
+        }
+    ];
+    let ok_frame: |af|::TaskFrameRow = |af|::TaskFrameRow {
+        identity: 1u64,
+        may_suspend: true,
+        has_unresolved_calls: false,
+        state_start: 0u64,
+        state_len: 2u64,
+        call_start: 0u64,
+        call_len: 0u64
+    };
+    let peak: |af|::SizeOption = |af|::frame_bytes(ok_frame, @states[..], @crossings[..], @values[..]);
+    require_true(peak.valid && peak.bytes == 37u64);
+
+    let unresolved_frame: |af|::TaskFrameRow = |af|::TaskFrameRow {
+        identity: 2u64,
+        may_suspend: true,
+        has_unresolved_calls: true,
+        state_start: 0u64,
+        state_len: 2u64,
+        call_start: 0u64,
+        call_len: 0u64
+    };
+    let unres_peak: |af|::SizeOption = |af|::frame_bytes(unresolved_frame, @states[..], @crossings[..], @values[..]);
+    require_true(!unres_peak.valid);
+}

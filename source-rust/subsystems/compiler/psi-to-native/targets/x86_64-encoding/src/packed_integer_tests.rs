@@ -1363,6 +1363,41 @@ fn avx2_int256_instructions_round_trip() {
                     source_ymm: r1,
                     count: (r0 + r1 + 16) & 31,
                 },
+                VpsrldImmYmm {
+                    destination_ymm: r0,
+                    source_ymm: r1,
+                    count: (r0 + r1 + 7) & 31,
+                },
+                VpminsdYmm {
+                    destination_ymm: r0,
+                    left_ymm: r1,
+                    right_ymm: r2,
+                },
+                VpmaxsdYmm {
+                    destination_ymm: r0,
+                    left_ymm: r1,
+                    right_ymm: r2,
+                },
+                VpermdYmm {
+                    destination_ymm: r0,
+                    indices_ymm: r1,
+                    values_ymm: r2,
+                },
+                VpminswYmm {
+                    destination_ymm: r0,
+                    left_ymm: r1,
+                    right_ymm: r2,
+                },
+                VpmaxswYmm {
+                    destination_ymm: r0,
+                    left_ymm: r1,
+                    right_ymm: r2,
+                },
+                VpcmpgtwYmm {
+                    destination_ymm: r0,
+                    left_ymm: r1,
+                    right_ymm: r2,
+                },
                 VpmovzxbwYmm {
                     destination_ymm: r0,
                     source_xmm: r1,
@@ -1486,6 +1521,45 @@ fn avx2_int256_instructions_round_trip() {
                     left_ymm: r1,
                     right_ymm: r2,
                     imm: 0xf0,
+                },
+                VminpsYmm {
+                    destination_ymm: r0,
+                    left_ymm: r1,
+                    right_ymm: r2,
+                },
+                VmaxpsYmm {
+                    destination_ymm: r0,
+                    left_ymm: r1,
+                    right_ymm: r2,
+                },
+                VcmppsYmm {
+                    destination_ymm: r0,
+                    left_ymm: r1,
+                    right_ymm: r2,
+                    predicate: 2,
+                },
+                VpandnYmm {
+                    destination_ymm: r0,
+                    left_ymm: r1,
+                    right_ymm: r2,
+                },
+                VpcmpeqdYmm {
+                    destination_ymm: r0,
+                    left_ymm: r1,
+                    right_ymm: r2,
+                },
+                VpslldImmYmm {
+                    destination_ymm: r0,
+                    source_ymm: r1,
+                    count: 28,
+                },
+                Vcvtdq2psYmm {
+                    destination_ymm: r0,
+                    source_ymm: r1,
+                },
+                Vcvttps2dqYmm {
+                    destination_ymm: r0,
+                    source_ymm: r1,
                 },
             ] {
                 let mut bytes = Vec::new();

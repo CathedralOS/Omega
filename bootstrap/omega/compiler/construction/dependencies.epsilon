@@ -124,7 +124,7 @@ machine OmegaScalarCompiler::build_value_matches(@mutable self, source: @[u8], a
         transition value {
             GroundBuildValue::Source{selection} -> return self.span_equals(source, start, end, "Source")
             GroundBuildValue::Description{selection} -> return self.span_equals(source, start, end, "DependencyDescription")
-            GroundBuildValue::Service{coordinate} -> return self.span_equals(source, start, end, "BoundaryServiceReference")
+            GroundBuildValue::Service{reference} -> return self.span_equals(source, start, end, "BoundaryServiceReference")
             GroundBuildValue::Registration -> return self.span_equals(source, start, end, "DependencyRegistration")
             _ -> return 0
         }
@@ -169,10 +169,10 @@ machine OmegaScalarCompiler::ground_value(@mutable self, source: @[u8], body: Om
         }
     }
     machine service_element(first: i32, count: i32, base: i32, i: i32, value: GroundBuildValue) {
-        transition value { GroundBuildValue::Service{coordinate} -> keep_service(first, count, base, i, coordinate) _ -> return GroundBuildValue::Invalid }
+        transition value { GroundBuildValue::Service{reference} -> keep_service(first, count, base, i, reference) _ -> return GroundBuildValue::Invalid }
     }
-    machine keep_service(first: i32, count: i32, base: i32, i: i32, coordinate: i32) {
-        self.build.services[base + i] = coordinate;
+    machine keep_service(first: i32, count: i32, base: i32, i: i32, reference: GroundServiceReference) {
+        self.build.services[base + i] = reference;
         transition true { true -> element(first, count, base, i + 1) }
     }
     machine shared(row: OmegaExpressionSyntax) {
@@ -223,20 +223,10 @@ machine OmegaScalarCompiler::ground_value(@mutable self, source: @[u8], body: Om
     }
     machine service_operand(slot: OmegaStaticMachineArgumentSyntax) {
         transition self.provider_path(source, handle, slot) {
-            1 -> resolved(self.resolve_declaration(source, slot.start, slot.end, OmegaDeclarationKind::Service))
+            1 -> return self.form_build_service(source, slot.start, slot.end, execute)
             _ -> return GroundBuildValue::Invalid
         }
     }
-    machine resolved(index: i32) {
-        transition index >= 0 { true -> monomorphic(index) _ -> return GroundBuildValue::Invalid }
-    }
-    machine monomorphic(index: i32) {
-        transition self.parser.boundary_traits[index].static_parameter_count == 0 {
-            true -> canonical(self.declaration_name(OmegaDeclarationKind::Service, index))
-            _ -> return GroundBuildValue::Invalid
-        }
-    }
-    machine canonical(name: OmegaRelativeSpan) { return GroundBuildValue::Service(name.start); }
     machine add(arity: i32) {
         let index: i32 = self.build_dependency_operation(source, expression, "add", arity);
         transition index >= 0 { true -> arguments(self.parser.call_expressions[index].first_argument, arity) _ -> return GroundBuildValue::Invalid }
@@ -335,5 +325,91 @@ machine OmegaScalarCompiler::build_source_value(@mutable self, source: @[u8], in
             0 -> return GroundBuildValue::Source(GroundSource::Path(span))
             _ -> return GroundBuildValue::Source(GroundSource::Bundled(span))
         }
+    }
+}
+
+// An external file supplied by the preceding Build has an ordinary checked
+// service identity. Other external designators describe Product declarations;
+// their source spelling stays with the selecting Build until Product admission.
+machine OmegaScalarCompiler::form_build_service(@mutable self, source: @[u8], start: i32, end: i32, execute: i32) -> GroundBuildValue {
+    let owner: i32 = self.parser.sources.unit_at(start);
+    transition (owner >= 0) && (start < end) && (end <= source.len) { true -> selector(owner) _ -> return GroundBuildValue::Invalid }
+    machine selector(owner: i32) {
+        transition source[start] == '|' {
+            true -> qualified(owner)
+            _ -> checked()
+        }
+    }
+    machine qualified(owner: i32) {
+        transition (self.parser.file_selected_name(source[0..end], start) == 1) && (self.parser.scan.token_end == end) {
+            true -> imported(owner, self.parser.selector_member, self.file_import_named(source, owner, self.parser.selector_alias))
+            _ -> return GroundBuildValue::Invalid
+        }
+    }
+    machine imported(owner: i32, member: OmegaRelativeSpan, binding: i32) {
+        transition binding >= 0 {
+            true -> scope(owner, member, self.parser.uses[binding])
+            _ -> return GroundBuildValue::Invalid
+        }
+    }
+    machine scope(owner: i32, member: OmegaRelativeSpan, row: OmegaUseSyntax) {
+        transition (row.package_root.start == row.package_root.end) ||
+            (self.span_equals(source, row.package_root.start, row.package_root.end, "omega") == 1) {
+            true -> checked()
+            _ -> supplied(owner, member, row, 0)
+        }
+    }
+    machine supplied(owner: i32, member: OmegaRelativeSpan, row: OmegaUseSyntax, index: i32) {
+        transition (self.build.has_preparing_scope == 1) && (index < self.parser.sources.package_count) {
+            true -> package(owner, member, row, index)
+            _ -> describe(owner, member, row)
+        }
+    }
+    machine package(owner: i32, member: OmegaRelativeSpan, row: OmegaUseSyntax, index: i32) {
+        transition (self.build.stage_inputs[index] == 1) &&
+            (self.parser.sources.equal_name(source, row.package_root, self.parser.sources.packages[index].name) == 1) {
+            true -> checked()
+            _ -> supplied(owner, member, row, index + 1)
+        }
+    }
+    machine checked() {
+        let index: i32 = self.resolve_declaration(source, start, end, OmegaDeclarationKind::Service);
+        transition (index >= 0) && (self.parser.boundary_traits[index].static_parameter_count == 0) {
+            true -> canonical(self.declaration_name(OmegaDeclarationKind::Service, index))
+            _ -> return GroundBuildValue::Invalid
+        }
+    }
+    machine canonical(name: OmegaRelativeSpan) { return GroundBuildValue::Service(GroundServiceReference::Checked(name.start)); }
+    machine describe(owner: i32, member: OmegaRelativeSpan, row: OmegaUseSyntax) {
+        transition execute {
+            1 -> formed(owner, member, row, 0)
+            _ -> return GroundBuildValue::Service(GroundServiceReference::Unexecuted)
+        }
+    }
+    machine formed(owner: i32, member: OmegaRelativeSpan, row: OmegaUseSyntax, index: i32) {
+        transition index < self.dependency_reach.formation_count {
+            true -> occurrence(owner, member, row, index)
+            _ -> capacity(owner, member, row, index)
+        }
+    }
+    machine occurrence(owner: i32, member: OmegaRelativeSpan, row: OmegaUseSyntax, index: i32) {
+        transition (self.dependency_reach.formations[index].site.start == start) &&
+            (self.dependency_reach.formations[index].requester == self.parser.sources.units[owner].package) {
+            true -> return GroundBuildValue::Service(GroundServiceReference::Deferred(index))
+            _ -> formed(owner, member, row, index + 1)
+        }
+    }
+    machine capacity(owner: i32, member: OmegaRelativeSpan, row: OmegaUseSyntax, index: i32) {
+        transition index < 16384 { true -> retain(owner, member, row, index) _ -> return GroundBuildValue::Invalid }
+    }
+    machine retain(owner: i32, member: OmegaRelativeSpan, row: OmegaUseSyntax, index: i32) {
+        self.dependency_reach.formations[index].site.start = start;
+        self.dependency_reach.formations[index].site.end = end;
+        self.dependency_reach.formations[index].member = member;
+        self.dependency_reach.formations[index].package_alias = row.package_root;
+        self.dependency_reach.formations[index].file = row.file_path;
+        self.dependency_reach.formations[index].requester = self.parser.sources.units[owner].package;
+        self.dependency_reach.formation_count = index + 1;
+        return GroundBuildValue::Service(GroundServiceReference::Deferred(index));
     }
 }

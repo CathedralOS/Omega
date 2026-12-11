@@ -773,6 +773,10 @@ pub enum SelectedInstructionKind {
     PackedSubF32x8Reg,
     PackedMulF32x8Reg,
     PackedFmaF32x8Reg,
+    PackedSdotAddI8x32ToI32x8Reg,
+    PackedUsdotAddU8I8x32ToI32x8Reg,
+    PackedConvertF16x8ToF32x8Reg,
+    PackedConvertF32x8ToF16x8Reg,
     PackedHsumF32x8ToF32Reg,
     PackedAddI16x16Reg,
     PackedSubI16x16Reg,
@@ -788,6 +792,24 @@ pub enum SelectedInstructionKind {
     PackedSraI32x8Reg {
         count: u8,
     },
+    PackedMinI32x8Reg,
+    PackedMaxI32x8Reg,
+    PackedSrlI32x8Reg {
+        count: u8,
+    },
+    PackedPermuteVarI32x8Reg,
+    PackedMinI16x16Reg,
+    PackedMaxI16x16Reg,
+    PackedSllI16x16Reg {
+        count: u8,
+    },
+    PackedMinF32x8Reg,
+    PackedMaxF32x8Reg,
+    PackedConvertF32x8ToI32x8SaturatingReg,
+    PackedConvertI32x8ToF32x8Reg,
+    PackedCmpGtI16x16Reg,
+    PackedAndNotU8x32Reg,
+    PackedAbsDiffI16x16Reg,
     PackedWidenU8x16ToI16x16Reg,
     PackedWidenI16x8ToI32x8Reg,
     PackedAddU8x32Reg,
@@ -1629,6 +1651,10 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedSubF32x8Reg
             | $crate::SelectedInstructionKind::PackedMulF32x8Reg
             | $crate::SelectedInstructionKind::PackedFmaF32x8Reg
+            | $crate::SelectedInstructionKind::PackedSdotAddI8x32ToI32x8Reg
+            | $crate::SelectedInstructionKind::PackedUsdotAddU8I8x32ToI32x8Reg
+            | $crate::SelectedInstructionKind::PackedConvertF16x8ToF32x8Reg
+            | $crate::SelectedInstructionKind::PackedConvertF32x8ToF16x8Reg
             | $crate::SelectedInstructionKind::PackedHsumF32x8ToF32Reg
             | $crate::SelectedInstructionKind::PackedAddI16x16Reg
             | $crate::SelectedInstructionKind::PackedSubI16x16Reg
@@ -1640,6 +1666,20 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedNarrowI16x16ToU8x32Reg
             | $crate::SelectedInstructionKind::PackedSraI16x16Reg { .. }
             | $crate::SelectedInstructionKind::PackedSraI32x8Reg { .. }
+            | $crate::SelectedInstructionKind::PackedMinI32x8Reg
+            | $crate::SelectedInstructionKind::PackedMaxI32x8Reg
+            | $crate::SelectedInstructionKind::PackedSrlI32x8Reg { .. }
+            | $crate::SelectedInstructionKind::PackedPermuteVarI32x8Reg
+            | $crate::SelectedInstructionKind::PackedMinI16x16Reg
+            | $crate::SelectedInstructionKind::PackedMaxI16x16Reg
+            | $crate::SelectedInstructionKind::PackedSllI16x16Reg { .. }
+            | $crate::SelectedInstructionKind::PackedMinF32x8Reg
+            | $crate::SelectedInstructionKind::PackedMaxF32x8Reg
+            | $crate::SelectedInstructionKind::PackedConvertF32x8ToI32x8SaturatingReg
+            | $crate::SelectedInstructionKind::PackedConvertI32x8ToF32x8Reg
+            | $crate::SelectedInstructionKind::PackedCmpGtI16x16Reg
+            | $crate::SelectedInstructionKind::PackedAndNotU8x32Reg
+            | $crate::SelectedInstructionKind::PackedAbsDiffI16x16Reg
             | $crate::SelectedInstructionKind::PackedWidenU8x16ToI16x16Reg
             | $crate::SelectedInstructionKind::PackedWidenI16x8ToI32x8Reg
             | $crate::SelectedInstructionKind::PackedAddU8x32Reg

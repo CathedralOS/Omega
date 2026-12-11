@@ -12,6 +12,7 @@ use crate::source_acquisition::git::workspace::{
     GitWorkspaceDeclaration, GitWorkspaceDeclarationLimits,
 };
 use crate::source_acquisition::{LocalSourceLimits, SourceRelativePath, SourceResolveError};
+use std::collections::HashSet;
 
 pub(in crate::source_acquisition::git::resolution) fn open_root(
     inspection: &AuthenticatedGitTreeInspection,
@@ -21,11 +22,10 @@ pub(in crate::source_acquisition::git::resolution) fn open_root(
     declaration_limits: GitWorkspaceDeclarationLimits,
 ) -> Result<GitWorkspaceDeclaration, SourceResolveError> {
     validate_workspace_declaration_limits(limits, declaration_limits)?;
-    let root_path = b"build.omg".to_vec();
     let mut root_entries = inspection.open_regular_files(
         executor,
         repository,
-        [root_path.clone()],
+        [b"build.omg".to_vec()],
         LocalSourceLimits {
             max_entries: 1,
             max_bytes: declaration_limits
@@ -37,12 +37,12 @@ pub(in crate::source_acquisition::git::resolution) fn open_root(
     let root_entry = root_entries
         .pop()
         .expect("one exact root declaration path yields one authenticated entry");
-    let root_declaration = GitWorkspaceDeclaration::root(
+    let (oid, bytes) = into_git_file_parts(root_entry)?;
+    Ok(GitWorkspaceDeclaration::root(
         "build.omg".to_owned(),
-        root_entry.oid.clone(),
-        git_file_bytes(&root_entry)?.to_vec(),
-    );
-    Ok(root_declaration)
+        oid,
+        bytes,
+    ))
 }
 
 pub(in crate::source_acquisition::git::resolution) fn open_members(
@@ -66,19 +66,20 @@ pub(in crate::source_acquisition::git::resolution) fn open_members(
         return Err(too_many_files(maximum_members));
     }
 
-    let mut unique_members: Vec<&SourceRelativePath> = Vec::with_capacity(member_paths.len());
+    let mut seen_members: HashSet<&str> = HashSet::with_capacity(member_paths.len());
     let mut member_declaration_paths = Vec::with_capacity(member_paths.len());
     for member_path in member_paths {
-        match unique_members.binary_search(&member_path) {
-            Ok(_) => {
-                return Err(SourceResolveError::GitTreeInvalid {
-                    path: member_path.as_str().as_bytes().to_vec(),
-                    message: "workspace planner returned one member path more than once".to_owned(),
-                });
-            }
-            Err(position) => unique_members.insert(position, member_path),
+        let member_str = member_path.as_str();
+        if !seen_members.insert(member_str) {
+            return Err(SourceResolveError::GitTreeInvalid {
+                path: member_str.as_bytes().to_vec(),
+                message: "workspace planner returned one member path more than once".to_owned(),
+            });
         }
-        member_declaration_paths.push(format!("{}/build.omg", member_path.as_str()).into_bytes());
+        let mut declaration_path = String::with_capacity(member_str.len() + "/build.omg".len());
+        declaration_path.push_str(member_str);
+        declaration_path.push_str("/build.omg");
+        member_declaration_paths.push(declaration_path);
     }
 
     let root_bytes = u64::try_from(root_declaration.bytes().len())
@@ -89,7 +90,9 @@ pub(in crate::source_acquisition::git::resolution) fn open_members(
     let member_entries = inspection.open_regular_files(
         executor,
         repository,
-        member_declaration_paths.clone(),
+        member_declaration_paths
+            .iter()
+            .map(|path| path.as_bytes().to_vec()),
         LocalSourceLimits {
             max_entries: maximum_members,
             max_bytes: remaining_declaration_bytes,
@@ -100,20 +103,18 @@ pub(in crate::source_acquisition::git::resolution) fn open_members(
     for ((member_path, repository_path), entry) in member_paths
         .iter()
         .cloned()
-        .zip(member_declaration_paths.iter())
+        .zip(member_declaration_paths)
         .zip(member_entries)
     {
         if entry.size > maximum_declaration_bytes {
             return Err(too_many_bytes(maximum_declaration_bytes));
         }
-        let repository_path = std::str::from_utf8(repository_path)
-            .expect("validated workspace member paths are UTF-8")
-            .to_owned();
+        let (oid, bytes) = into_git_file_parts(entry)?;
         member_declarations.push(GitWorkspaceDeclaration::member(
             member_path,
             repository_path,
-            entry.oid.clone(),
-            git_file_bytes(&entry)?.to_vec(),
+            oid,
+            bytes,
         ));
     }
 
@@ -139,11 +140,11 @@ fn validate_workspace_declaration_limits(
     Ok(())
 }
 
-fn git_file_bytes(entry: &GitTreeEntry) -> Result<&[u8], SourceResolveError> {
-    match &entry.kind {
-        GitTreeEntryKind::File { bytes, .. } => Ok(bytes.as_slice()),
+fn into_git_file_parts(entry: GitTreeEntry) -> Result<(String, Vec<u8>), SourceResolveError> {
+    match entry.kind {
+        GitTreeEntryKind::File { bytes, .. } => Ok((entry.oid, bytes.as_slice().to_vec())),
         _ => Err(SourceResolveError::GitTreeInvalid {
-            path: entry.relative_bytes.clone(),
+            path: entry.relative_bytes,
             message: "authenticated declaration is not a regular file".to_owned(),
         }),
     }

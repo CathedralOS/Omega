@@ -8,7 +8,7 @@ access, and cleanup rules, and boundary services for acquiring backing.
 The caller supplies backing and its established properties. An allocator cannot
 reclassify backing as RAM, MMIO, GPU, persistent, or other storage, nor bypass
 backing establishment, access, transfer, or cleanup rules through splitting or
-accounting. Generic allocation does not promise an ordinary `@mutable T`;
+accounting. Generic allocation does not promise an ordinary `@mutable Value`;
 non-RAM backing may require an [access view](access.md).
 
 Using held storage needs no provider reach. Acquiring fresh backing through a
@@ -45,7 +45,7 @@ placement. These are separate premises.
 
 ## Dense collections over allocated backing
 
-A library `Vec<T>` pairs a [live typed run](typed_runs.md) for its established
+A library `Vec<Element>` pairs a [live typed run](typed_runs.md) for its established
 prefix with adjacent granted vacant backing for spare capacity, composing
 compiler-realized cell operations with vacant-extent transformations:
 

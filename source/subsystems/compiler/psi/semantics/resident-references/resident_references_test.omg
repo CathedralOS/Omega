@@ -1,0 +1,135 @@
+use resident_references.omg;
+
+public trait PsiSemanticsResidentReferencesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_resident_owner_fields_validation()
+    satisfies PsiSemanticsResidentReferencesTests::run
+    crashes? Trap
+{
+    // Valid record ignores erased field with wrong type, accepts address base + u64 length.
+    let valid_fields: [|resident_references|::ResidentFieldSpec; 3] = [
+        |resident_references|::ResidentFieldSpec {
+            field_id: 1u64,
+            is_erased: true,
+            scalar_kind: |resident_references|::FIELD_SCALAR_OTHER
+        },
+        |resident_references|::ResidentFieldSpec {
+            field_id: 1u64,
+            is_erased: false,
+            scalar_kind: |resident_references|::FIELD_SCALAR_ADDRESS
+        },
+        |resident_references|::ResidentFieldSpec {
+            field_id: 2u64,
+            is_erased: false,
+            scalar_kind: |resident_references|::FIELD_SCALAR_UNSIGNED_64
+        }
+    ];
+    require_true(|resident_references|::validate_resident_owner_fields(true, true, 1u64, 2u64, @valid_fields[..]) == |resident_references|::RESIDENT_STATUS_OK);
+
+    // Non-record, non-linear, and duplicate field IDs fail closed.
+    require_true(|resident_references|::validate_resident_owner_fields(false, true, 1u64, 2u64, @valid_fields[..]) == |resident_references|::RESIDENT_STATUS_NOT_RECORD);
+    require_true(|resident_references|::validate_resident_owner_fields(true, false, 1u64, 2u64, @valid_fields[..]) == |resident_references|::RESIDENT_STATUS_LOST_LINEAR_OR_DISTINCT_FIELDS);
+    require_true(|resident_references|::validate_resident_owner_fields(true, true, 1u64, 1u64, @valid_fields[..]) == |resident_references|::RESIDENT_STATUS_LOST_LINEAR_OR_DISTINCT_FIELDS);
+
+    // Wrong field scalar types fail fast.
+    let bad_length_fields: [|resident_references|::ResidentFieldSpec; 2] = [
+        |resident_references|::ResidentFieldSpec {
+            field_id: 1u64,
+            is_erased: false,
+            scalar_kind: |resident_references|::FIELD_SCALAR_ADDRESS
+        },
+        |resident_references|::ResidentFieldSpec {
+            field_id: 2u64,
+            is_erased: false,
+            scalar_kind: |resident_references|::FIELD_SCALAR_OTHER
+        }
+    ];
+    require_true(|resident_references|::validate_resident_owner_fields(true, true, 1u64, 2u64, @bad_length_fields[..]) == |resident_references|::RESIDENT_STATUS_INVALID_FIELD_TYPES);
+}
+
+public machine test_resident_reference_plan_access_domains_and_uniqueness()
+    satisfies PsiSemanticsResidentReferencesTests::run
+    crashes? Trap
+{
+    // Borrow downgrade Mutable -> Shared is admitted; Shared -> Mutable escalation is refused.
+    require_true(|resident_references|::resident_access_admitted(|resident_references|::ACCESS_MUTABLE_BORROW, |resident_references|::ACCESS_SHARED_BORROW));
+    require_true(|resident_references|::resident_access_admitted(|resident_references|::ACCESS_MUTABLE_BORROW, |resident_references|::ACCESS_MUTABLE_BORROW));
+    require_true(!|resident_references|::resident_access_admitted(|resident_references|::ACCESS_SHARED_BORROW, |resident_references|::ACCESS_MUTABLE_BORROW));
+    require_true(!|resident_references|::resident_access_admitted(|resident_references|::ACCESS_OWNED, |resident_references|::ACCESS_SHARED_BORROW));
+
+    let unique_plans: [u64; 3] = [10u64, 42u64, 99u64];
+    let duplicate_plans: [u64; 3] = [42u64, 10u64, 42u64];
+
+    // Valid full plan selection returns index 1.
+    let ok_outcome: |resident_references|::ResidentPlanValidationOutcome = |resident_references|::validate_resident_reference_plan(
+        |resident_references|::RESIDENT_STATUS_OK,
+        true,
+        |resident_references|::ACCESS_MUTABLE_BORROW,
+        |resident_references|::ACCESS_SHARED_BORROW,
+        7u64,
+        100u64,
+        101u64,
+        true,
+        7u64,
+        true,
+        7u64,
+        42u64,
+        @unique_plans[..]
+    );
+    require_true(ok_outcome.status == |resident_references|::RESIDENT_STATUS_OK && ok_outcome.plan_index == 1u64);
+
+    // Identical granted/resident domain IDs fail closed.
+    let same_domain: |resident_references|::ResidentPlanValidationOutcome = |resident_references|::validate_resident_reference_plan(
+        |resident_references|::RESIDENT_STATUS_OK,
+        true,
+        |resident_references|::ACCESS_SHARED_BORROW,
+        |resident_references|::ACCESS_SHARED_BORROW,
+        7u64,
+        100u64,
+        100u64,
+        true,
+        7u64,
+        true,
+        7u64,
+        42u64,
+        @unique_plans[..]
+    );
+    require_true(same_domain.status == |resident_references|::RESIDENT_STATUS_INVALID_DOMAIN_ROLES);
+
+    // Duplicate retained placements for referent fail closed.
+    let ambiguous_plan: |resident_references|::ResidentPlanValidationOutcome = |resident_references|::validate_resident_reference_plan(
+        |resident_references|::RESIDENT_STATUS_OK,
+        true,
+        |resident_references|::ACCESS_SHARED_BORROW,
+        |resident_references|::ACCESS_SHARED_BORROW,
+        7u64,
+        100u64,
+        101u64,
+        true,
+        7u64,
+        true,
+        7u64,
+        42u64,
+        @duplicate_plans[..]
+    );
+    require_true(ambiguous_plan.status == |resident_references|::RESIDENT_STATUS_PLAN_NOT_UNIQUE);
+}

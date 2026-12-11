@@ -36,20 +36,20 @@ rules. Type equality and primitive relations (including cross-carrier integer
 comparisons) keep their existing rules.
 
 With `use {omega}/language/core/proof/foundation.omg as proof;`,
-`|proof|::Identity::<T>(left, right)` forms the foundation's proof-relevant
-`Id T left right`. It is a sealed core declaration—not a keyword, operator,
+`|proof|::Identity::<Carrier>(left, right)` forms the foundation's proof-relevant
+`Id Carrier left right`. It is a sealed core declaration—not a keyword, operator,
 executable Boolean comparison, or self-proving theorem. It keeps its core
 declaration identity, typed subjects, and universe formation (copying its name
 grants no privilege), and works for both proof-only and runtime types without an
-`Equatable<T>` algorithm. Writing the claim does not prove it. On a type with no
+`Equatable<Carrier>` algorithm. Writing the claim does not prove it. On a type with no
 selected executable equality, `==` rejects and the diagnostic suggests explicit
 identity. Identity itself requires no runtime code.
 
 For example, a generic algebra states commutativity as:
 
 ```omega
-machine add_comm(a: T, b: T)
-ensures |proof|::Identity::<T>(add(a, b), add(b, a));
+machine add_comm(left: Element, right: Element)
+ensures |proof|::Identity::<Element>(add(left, right), add(right, left));
 ```
 
 This states identity of results regardless of any equality operator; each
@@ -58,7 +58,7 @@ implementation's theorem body must prove it.
 ### Record identity from field identities
 
 For two values of the same concrete record type whose identity is determined by
-its fields, the checker must derive `|proof|::Identity::<R>(a, b)` whenever
+its fields, the checker must derive `|proof|::Identity::<Record>(left, right)` whenever
 valid evidence establishes identity for every corresponding field of those exact
 values. The proof body may be empty, and a cited theorem proving a missing field
 identity works just like an entry requirement.
@@ -79,35 +79,35 @@ checked law evidence bridges the two directions explicitly:
 
 | Law premise | Conclusion | Use |
 | --- | --- | --- |
-| Selected `equals(@a, @b) == true` | `\|proof\|::Identity::<T>(a, b)` | Substitute identical subjects under ordinary identity rules. |
-| `\|proof\|::Identity::<T>(a, b)` | Selected `equals(@a, @b) == true` | Derive that comparison from identity. |
+| Selected `equals(@left, @right) == true` | `\|proof\|::Identity::<Element>(left, right)` | Substitute identical subjects under ordinary identity rules. |
+| `\|proof\|::Identity::<Element>(left, right)` | Selected `equals(@left, @right) == true` | Derive that comparison from identity. |
 
-Core's `EqualImpliesIdentity<T>` and `IdentityImpliesEqual<T>` traits each
-inherit `Equatable<T>` and add the theorem for their direction; a trait
+Core's `EqualImpliesIdentity<Element>` and `IdentityImpliesEqual<Element>` traits each
+inherit `Equatable<Element>` and add the theorem for their direction; a trait
 inheriting both shares one `equals` member. Each law binds the final selected
 implementation of `equals` (including generic arguments), and applying it to
-`a == b` requires `==` to select that exact comparison.
+`left == right` requires `==` to select that exact comparison.
 
 Either evidence bound guarantees that its inherited `equals` is admissible in a
 proof clause: every conformance must prove `reaches none`, no crash routes, and
-termination for `equals`. A generic caller with evidence parameter `E` can then
-call `E::equals(@a, @b)` in a clause and cite `E`'s theorem, whereas plain
-`Equatable<T>` requires only an executable comparison. Check premises, subjects,
+termination for `equals`. A generic caller with evidence parameter `Evidence` can then
+call `Evidence::equals(@left, @right)` in a clause and cite `Evidence`'s theorem, whereas plain
+`Equatable<Element>` requires only an executable comparison. Check premises, subjects,
 value versions, and assumption closure at every use. A cited standalone theorem
 about the same applied comparison provides the same bridge.
 
 Core synthesis proves either direction only when component laws justify it—never
 granting identity substitution to IEEE float equality or to a structural
 comparison containing a float field without extra evidence. For raw floats,
-`a == b` is IEEE comparison while `|proof|::Identity::<f32>(a, b)` (or `f64`) is
+`left == right` is IEEE comparison while `|proof|::Identity::<f32>(left, right)` (or `f64`) is
 exact same-format bit identity: IEEE equality equates `+0` and `-0` despite
 different sign bits, and treats NaN as unequal to itself even though its bits
 match itself. See
 [float equality and source identity](../terminal-psi/mathematical_values.md#float-equality-and-source-identity).
 
-For operands `x` and `y` of the same builtin computational integer type `T`
-(`i<N>`, `u<N>` at any admitted width, `i`, or `u`), builtin `x == y` being true
-proves `|proof|::Identity::<T>(x, y)`, and conversely. The comparison still
+For operands `left` and `right` of the same builtin computational integer type `Integer`
+(`i<WIDTH>`, `u<WIDTH>` at any admitted width, `i`, or `u`), builtin `left == right` being true
+proves `|proof|::Identity::<Integer>(left, right)`, and conversely. The comparison still
 returns a Boolean. Cross-type comparisons such as `7i == 7u` are true, but
 operands of different types cannot form one identity. See
 [integer equality proof evidence records](../terminal-psi/integer_proof_evidence.md#same-type-integer-identity).
@@ -121,8 +121,8 @@ comparisons expose consequences only through checked contracts, cited evidence,
 or admitted computation—never from their name or return type.
 
 Repeated admitted pure calls to the same operation with identical unchanged
-arguments evaluate to the same Boolean. Thus `requires a == b` proves an
-unchanged `a == b` in the body true without either identity bridge. Any change
+arguments evaluate to the same Boolean. Thus `requires left == right` proves an
+unchanged `left == right` in the body true without either identity bridge. Any change
 in argument values or observed referent versions, unaccounted external
 observations, different operation selection, or failed admission invalidates
 this reasoning. This is call congruence, not an assertion that every comparison
@@ -245,7 +245,7 @@ All integer and address carriers embed into signed `Int`, so subtraction on
 embedded values is signed even for unsigned sources. Exact conversion to `Nat`
 requires nonnegativity. Ordinary `Nat - Nat` requires right <= left, whereas
 `|nat|::saturating_sub` equals `max(left - right, 0)`. Because `Nat` includes
-zero, exact `n - 1` needs `1 <= n` (not `1 < n`); being natural numbers alone
+zero, exact `count - 1` needs `1 <= count` (not `1 < count`); being natural numbers alone
 implies no order between two operands. `|nat|::subtract(left, right)` shares
 `left - right`'s order premise, distinct from saturating subtraction, across
 both proof and executable uses. Target-relative bounds keep their observation
@@ -263,7 +263,7 @@ needs explicit exact narrowing for integer-only positions. No other mathematical
 promotions are implicit.
 
 For admitted computational division and remainder,
-`embed(a / b) == |integer|::quotient(embed(a), embed(b))` and likewise for
+`embed(dividend / divisor) == |integer|::quotient(embed(dividend), embed(divisor))` and likewise for
 `|integer|::remainder`, subject to the operation's policy and formation rules.
 Signed quotient truncates toward zero, and remainder is zero or matches the
 dividend's sign. Both stay available for number theory and are distinct from
@@ -271,22 +271,22 @@ rational `/`. Overflow policies apply to this integer result, never to rational
 division.
 
 Every nested term carries its own formation obligation: neither cancelling
-`x / x` nor multiplying by zero proves a nonzero divisor, and a goal never
+`value / value` nor multiplying by zero proves a nonzero divisor, and a goal never
 justifies its own formation. Symbolic variables, generic calls, and closed
 constants follow the exact same rules—constant-only shortcuts do not satisfy
 this contract.
 
-For mathematical primitive result `M` and carrier bounds `[MIN, MAX]`, once
+For mathematical primitive result `exact_result` and carrier bounds `[MIN, MAX]`, once
 primitive definedness holds, each policy gives:
 
 | Policy | Law |
 | --- | --- |
-| Exact | Formation proves `MIN <= M <= MAX`; embedded result equals `M`. |
-| Wrapping | Embedded result equals width-specific wrapping of `M`. |
-| Saturating | Embedded result equals `M` clamped to the carrier. |
-| Trapping | A normal return embeds to `M`; the exact primitive trap predicate governs failure. |
+| Exact | Formation proves `MIN <= exact_result <= MAX`; embedded result equals `exact_result`. |
+| Wrapping | Embedded result equals width-specific wrapping of `exact_result`. |
+| Saturating | Embedded result equals `exact_result` clamped to the carrier. |
+| Trapping | A normal return embeds to `exact_result`; the exact primitive trap predicate governs failure. |
 
-Here `M` is the primitive's integer result (truncating quotient for division).
+Here `exact_result` is the primitive's integer result (truncating quotient for division).
 Unbounded `i`/`u` have no upper representability bound (`u` keeps
 nonnegativity), and this table grants no modulus, finite endpoint, or overflow
 policy to unbounded types.
@@ -348,7 +348,7 @@ An ordinary statement call cites a checked theorem: the caller establishes its
 compiler erases fact-only calls. Erasing a fact-only call does not waive call
 ownership rules: passing a non-`copy` argument by value still transfers
 ownership, so a lemma that inspects an owned value without consuming it
-requires `[copy]` or takes a shared borrow (`@T`). Imports never activate
+requires `[copy]` or takes a shared borrow (`@Value`). Imports never activate
 global rewrite rules; diagnostics may suggest lemmas, but citations live in
 source.
 
@@ -416,9 +416,9 @@ them. Mismatched relevance or type rows reject.
 validity:
 
 ```omega
-data Certified<T> {
-    value: T;
-    proof [erased]: Valid<T>;
+data Certified<Value> {
+    value: Value;
+    proof [erased]: Valid<Value>;
 }
 ```
 
@@ -482,13 +482,13 @@ Trapping arithmetic still obeys proof-term admission rules.
 Canonical keys describe identity, not newly executed arithmetic. Key equality
 never erases or discharges an authored expression's formation obligations, and
 any new expression or call introduced in a proof owes its own preconditions and
-totality. Simplifying `0 * (B + C)` cannot discharge an Exact overflow check on
-`B + C`, and regrouping a key never authorizes executing a different partial
+totality. Simplifying `0 * (left + right)` cannot discharge an Exact overflow check on
+`left + right`, and regrouping a key never authorizes executing a different partial
 expression.
 
 Canonical identity performs no distributive expansion, factoring, user-law
-search, or budgeted expansion: symbolic `N + N` need not share a key with
-`2 * N`. The fixed profile must be deterministic and idempotent, flattening and
+search, or budgeted expansion: symbolic `COUNT + COUNT` need not share a key with
+`2 * COUNT`. The fixed profile must be deterministic and idempotent, flattening and
 sorting without multiplying terms (sorting is not claimed to be linear).
 Compiler resource exhaustion stops compilation cleanly rather than returning a
 partially normalized key.
@@ -503,14 +503,14 @@ or published contract stays an ordinary API change.
 
 ### Literal-linked index identities
 
-Core-profile neutral removal may identify `Indexed<N + 0>` with `Indexed<N>`,
+Core-profile neutral removal may identify `Indexed<COUNT + 0>` with `Indexed<COUNT>`,
 while for user algebras the same conversion is automatic proved compatibility
 when checked laws establish it.
 
 An abstract right-identity law
-`|proof|::Identity::<T>(add(value, zero()), value)` combines with a checked
-connection `|proof|::Identity::<T>(zero(), 0)` (with the literal in exact
-carrier `T`); multiplication uses the matching law and connection to `1`. Each
+`|proof|::Identity::<Carrier>(add(value, zero()), value)` combines with a checked
+connection `|proof|::Identity::<Carrier>(zero(), 0)` (with the literal in exact
+carrier `Carrier`); multiplication uses the matching law and connection to `1`. Each
 proof requires only its own laws (not a full ring or semiring), left and right
 identities stay separate, and user laws never rename signatures or
 specializations even when automatic. Dropping a zero product separately requires
@@ -535,8 +535,8 @@ unrestricted global rewrite search.
 Under an appropriate distributive operation, for instance:
 
 ```text
-Buffer<A * (B + C)>
-Buffer<A * B + A * C>
+Buffer<FACTOR * (FIRST + SECOND)>
+Buffer<FACTOR * FIRST + FACTOR * SECOND>
 ```
 
 These open forms have distinct canonical keys, yet a checked distributivity
@@ -548,7 +548,7 @@ and emits no runtime proof or conversion.
 Selected user associativity, commutativity, literal connections, and
 distributivity all operate here, citing their exact operations and law
 applications—a law for one operation never rewrites another. Internal repetition
-counts do not define abstract numerals: `N + N = 2 * N` requires the relevant
+counts do not define abstract numerals: `COUNT + COUNT = 2 * COUNT` requires the relevant
 checked connection.
 
 Mutual distributivity disables neither direction, and declaration identity picks
@@ -589,7 +589,7 @@ ordinary data and
 existing typed initializers, assignments, arguments (including explicit static
 arguments), and returns. No transport keyword, implicit implementation search,
 or forwarding machine is added. For example, an ordering on buffers indexed by
-`N + N` can serve the same ordering schema at `2 * N` once index equality and
+`COUNT + COUNT` can serve the same ordering schema at `2 * COUNT` once index equality and
 the full receiving contract are proved, without matching canonical keys and
 without building a `Reindexed` wrapper conformance.
 
@@ -781,11 +781,11 @@ therefore discharge one specified set of obligations—the floor—with no cited
 lemma and no hint. A checker may prove more, never less.
 
 ```omega
-machine get(items: @[u8], i: u64, n: u64) -> u8
-requires i < n
-requires n <= items.length
+machine get(items: @[u8], entry_index: u64, count: u64) -> u8
+requires entry_index < count
+requires count <= items.length
 {
-    items[i]             // floor: i < items.length by order reasoning
+    items[entry_index]   // floor: entry_index < items.length by order reasoning
 }
 
 machine area(count: u32, size: u32) -> u32
@@ -817,7 +817,7 @@ including projections like `items.length`. An order-atom goal—or `!=` implied 
 a strict inequality—is in the floor when it follows in integer arithmetic from
 the premise order atoms. Checkers must be complete for this fragment: arbitrary
 transitivity chains, equality substitution, adding a literal to both sides,
-switching between `a < b` and `a + 1 <= b`, and contradicting unreachable paths.
+switching between `left < right` and `left + 1 <= right`, and contradicting unreachable paths.
 
 **Range propagation.** Each integer defined by add, subtract, multiply, divide,
 remainder, shift, or cast receives bounds from its operands' tightest

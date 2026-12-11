@@ -82,26 +82,26 @@ impl NormalizedComponentLocator {
     }
 
     pub fn image_filename(&self) -> String {
-        let suffix = match self.target.native_target().object_format {
+        let extension = match self.target.native_target().object_format {
             crate::ObjectFormat::Elf => "so",
             crate::ObjectFormat::MachO => "dylib",
             crate::ObjectFormat::Coff => "dll",
             crate::ObjectFormat::WasmModule | crate::ObjectFormat::WasmComponent => "wasm",
         };
         const PREFIX: &str = "libomega-component-";
-        let mut result = String::with_capacity(PREFIX.len() + 64 + 1 + suffix.len());
-        result.push_str(PREFIX);
-        push_hexadecimal(&mut result, &self.image_digest);
-        result.push('.');
-        result.push_str(suffix);
-        result
+        let mut filename = String::with_capacity(PREFIX.len() + 64 + 1 + extension.len());
+        filename.push_str(PREFIX);
+        push_hexadecimal(&mut filename, &self.image_digest);
+        filename.push('.');
+        filename.push_str(extension);
+        filename
     }
     pub fn export_symbol(&self) -> String {
         const PREFIX: &str = "__omega_slot_";
-        let mut result = String::with_capacity(PREFIX.len() + 64);
-        result.push_str(PREFIX);
-        push_hexadecimal(&mut result, &self.slot_commitment);
-        result
+        let mut symbol_name = String::with_capacity(PREFIX.len() + 64);
+        symbol_name.push_str(PREFIX);
+        push_hexadecimal(&mut symbol_name, &self.slot_commitment);
+        symbol_name
     }
 }
 
@@ -206,14 +206,16 @@ pub fn component_export_slot(
     digest.finish()
 }
 
-fn push_hexadecimal(out: &mut String, bytes: &[u8; 32]) {
+fn push_hexadecimal(output: &mut String, bytes: &[u8; 32]) {
     const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut buf = [0u8; 64];
-    for (idx, &byte) in bytes.iter().enumerate() {
-        buf[idx * 2] = HEX[(byte >> 4) as usize];
-        buf[idx * 2 + 1] = HEX[(byte & 0x0f) as usize];
+    let mut hexadecimal_bytes = [0u8; 64];
+    for (digest_byte_index, &byte) in bytes.iter().enumerate() {
+        hexadecimal_bytes[digest_byte_index * 2] = HEX[(byte >> 4) as usize];
+        hexadecimal_bytes[digest_byte_index * 2 + 1] = HEX[(byte & 0x0f) as usize];
     }
-    out.push_str(std::str::from_utf8(&buf).expect("ASCII hex digits are valid UTF-8"));
+    output.push_str(
+        std::str::from_utf8(&hexadecimal_bytes).expect("ASCII hex digits are valid UTF-8"),
+    );
 }
 
 #[cfg(test)]

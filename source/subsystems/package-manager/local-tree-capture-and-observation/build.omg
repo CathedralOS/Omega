@@ -1,0 +1,8 @@
+use local_tree_capture_and_observation_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "package_manager_local_tree_capture_and_observation" };
+    _ = builder.tests.group::<|tests|::LocalTreeCaptureAndObservationTests::run>();
+}

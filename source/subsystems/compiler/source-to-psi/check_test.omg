@@ -11,6 +11,7 @@ use representations/mono.omg;
 use representations/mono_core.omg as mcor;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower.omg;
 use pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
+use pipeline/03_check/06_lowered-psi-to-checked-psi/check_intervals.omg as intervals;
 use {compiler_foundation}/check_state.omg as cst;
 use case_copies_test.omg as case_copies;
 
@@ -389,7 +390,10 @@ machine test_check_u16_shifts_and_logic(
     let neg: [u8; 34] = "machine bad(x: u8) -> u8 { x << 8}";
     let ok_n: bool = !compile_and_check(@neg[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_SHIFT_RANGE;
 
-    ok_p1 && ok_p2 && ok_n
+    let overflow: @[u8] = "machine sh(x: u8) -> u8 { x << 1 }";
+    let bad_result: bool = !compile_and_check(overflow, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_SHIFT_RESULT_RANGE;
+
+    ok_p1 && ok_p2 && ok_n && bad_result
 }
 
 machine test_dag_loan_merge(
@@ -1828,6 +1832,21 @@ machine test_check_m10_mutual_scc_and_lex_tuple(
     ok_p && ok3n && ok4n
 }
 
+machine test_core_relative_natural_rank(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+) -> bool
+    terminates?
+{
+    let input: [u8; 194] = "language/core/cryptography/blake3.omg\nuse math/nat.omg; machine step(i:u64)->u64 requires i<=64u64 terminates by i -> |nat|::Nat::IncreasingTo(64u64){transition i<64u64{true->step(i+1u64),_->i}}";
+    let source_start: u64 = 38;
+    |arena|::reset_program(prog);
+    let bundled: bool = |index|::scan_file_in_pkg(@input[..], |arena|::PKG_OMEGA, 0, 0, source_start - 1, source_start, input.length - source_start, ts, prog);
+    |arena|::reset_program(prog);
+    let project: bool = |index|::scan_file_in_pkg(@input[..], |arena|::PKG_ROOT, 0, 0, source_start - 1, source_start, input.length - source_start, ts, prog);
+    bundled && !project && prog.err_kind == |arena|::CHK_TERM_UNRESOLVED_VIEW
+}
+
 // M10 Group 42: `IncreasingTo(limit)`, `BoundedDistance`, `Length` declaration resolution + Calling terminating vs non-terminating callees (T5, T6).
 machine test_check_m10_increasing_to_and_callees(
     ts: @mutable |lex|::TokenStream,
@@ -1874,7 +1893,7 @@ machine test_check_m10_increasing_to_and_callees(
     let ok6p2: bool = compile_and_check_mono(@t6_p2[..], ts, prog, mono, ir, cs);
 
     ok_p && ok5n && ok_inc_alias && ok_inc_other && ok_inc_local && ok_bd_alias && ok_bd_other && ok_bd_local && ok_len && ok_len_other && ok_len_local
-        && ok_len_shadow && ok6n && ok6p2
+        && ok_len_shadow && ok6n && ok6p2 && test_core_relative_natural_rank(ts, prog)
 }
 
 // M10 Group 43: Cyclic `terminates` without `by` + `ProcessExit` / `crash` + `terminates` (T7, T8).
@@ -4140,6 +4159,26 @@ machine require_zero(
     crashes? Trap
 {
     require_true(rc == 0);
+}
+
+// Consecutive machine checks reuse this arena. Cover a full reset batch and its tail.
+machine check_place_versions_reset(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |case_copies|::CheckIrTests::run
+    crashes? Trap
+    terminates?
+{
+    cs.dirty_places = 5;
+    cs.place_ver[1] = 1;
+    cs.place_ver[2] = 2;
+    cs.place_ver[3] = 3;
+    cs.place_ver[4] = 4;
+    cs.place_ver[5] = 5;
+    |intervals|::reset_check_state(cs);
+    require_true(cs.place_ver[1] == 0 && cs.place_ver[2] == 0 && cs.place_ver[3] == 0 && cs.place_ver[4] == 0 && cs.place_ver[5] == 0);
 }
 
 machine check_lifecycle_example(

@@ -1,0 +1,8 @@
+use private_cells_activation_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "private_cells_activation_and_scalar_access" };
+    _ = builder.tests.group::<|tests|::PrivateCellsActivationTests::run>();
+}

@@ -1,0 +1,538 @@
+// 1:1 Omega port of `invocations/calls/closed_conformances.rs`:
+// - `validate_schema_classification` (`definition_types` schema classification)
+// - `argument_matches_param` (`argument_matches`)
+// - `binder_category_matches` (method argument binder check)
+// - `validate_schema_row_coverage` (Open / Nongeneric / Finite coverage & canonical tuple order)
+// - `dispatch_application_lookup` (`dispatch_application` range binary search)
+// - `resolve_clause_operation` (`ClauseOperations::resolve` sorted range lookup)
+// - `validate_clause_contract_purity` & `validate_selected_effects_match`
+
+public const SCHEMA_NONGENERIC: u8 = 0u8;
+public const SCHEMA_OPEN: u8 = 1u8;
+public const SCHEMA_FINITE: u8 = 2u8;
+
+public const ARG_TYPE: u8 = 1u8;
+public const ARG_CONST: u8 = 2u8;
+public const ARG_FINITE_CONST: u8 = 3u8;
+public const ARG_MACHINE: u8 = 4u8;
+public const ARG_CONFORMANCE: u8 = 5u8;
+public const ARG_PROPOSITION: u8 = 6u8;
+
+public const PARAM_TYPE: u8 = 1u8;
+public const PARAM_CONST: u8 = 2u8;
+public const PARAM_MACHINE: u8 = 4u8;
+public const PARAM_PROPOSITION: u8 = 6u8;
+
+public const ERR_OK: u32 = 0u32;
+public const ERR_SCHEMA_CLASS: u32 = 1u32;
+public const ERR_OPEN_HAS_ROWS: u32 = 2u32;
+public const ERR_NONGENERIC_ROW: u32 = 3u32;
+public const ERR_FINITE_ORDER: u32 = 4u32;
+public const ERR_FINITE_COVERAGE: u32 = 5u32;
+public const ERR_DISPATCH_CALLEE: u32 = 6u32;
+public const ERR_DISPATCH_APP_NOT_UNIQUE: u32 = 7u32;
+public const ERR_DISPATCH_SCHEMA_NOT_UNIQUE: u32 = 8u32;
+public const ERR_DISPATCH_METHOD_NOT_UNIQUE: u32 = 9u32;
+public const ERR_CLAUSE_MISSING: u32 = 10u32;
+public const ERR_CLAUSE_CONFLICT: u32 = 11u32;
+public const ERR_CLAUSE_NO_BODY: u32 = 12u32;
+public const ERR_CLAUSE_IMPURE: u32 = 13u32;
+public const ERR_EFFECTS_MISMATCH: u32 = 14u32;
+
+public data ReachArgSpec [copy] {
+    kind: u8;
+    identity: u64;
+    value_identity: u64;
+    commitment: u64;
+}
+
+public data ReachParamSpec [copy] {
+    kind: u8;
+    identity: u64;
+    is_runtime_value_carrier: bool;
+    commitment: u64;
+}
+
+public data SchemaRowSummary [copy] {
+    schema_id: u32;
+    tuple_key: u64;
+    tuple_empty: bool;
+    realization_id: u64;
+}
+
+public data DispatchAppEntry [copy] {
+    owner: u64;
+    commitment: u64;
+    fingerprint: u64;
+    matching_schema_count: u32;
+    matching_method_count: u32;
+    app_index: u64;
+}
+
+public data ClauseOpEntry [copy] {
+    owner: u64;
+    decl_id: u64;
+    has_body: bool;
+    body_machine: u64;
+}
+
+public data ClausePurityFlags [copy] {
+    terminates: bool;
+    declared_reach_empty: bool;
+    declared_crash_empty: bool;
+    sync_entries_empty: bool;
+    may_suspend: bool;
+    may_block: bool;
+    requires_empty: bool;
+    source_requires_empty: bool;
+    membership_requires_empty: bool;
+    entry_claims_empty: bool;
+    content_claims_empty: bool;
+    erased_proof_empty: bool;
+    erased_scalar_empty: bool;
+    published_writes_empty: bool;
+}
+
+public data SelectedEffectsFlags [copy] {
+    has_declared_reach: bool;
+    reach_matches_body: bool;
+    has_declared_sync: bool;
+    sync_matches_body: bool;
+    has_declared_crash: bool;
+    crash_matches_body: bool;
+    deferred_invocations_match: bool;
+}
+
+public data LookupResult [copy] {
+    status: u32;
+    value: u64;
+}
+
+machine all_kinds_in_finite_range_loop(
+    kinds: @[u8],
+    idx: u64
+) -> bool
+    requires idx <= kinds.length
+    terminates by kinds.length - idx
+{
+    match idx < kinds.length {
+        false -> true,
+        true -> {
+            let k: u8 = kinds[idx];
+            match k == 2u8 || k == 3u8 {
+                true -> all_kinds_in_finite_range_loop(kinds, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+machine all_tuple_lens_match_loop(
+    tuple_lens: @[u64],
+    expected_len: u64,
+    idx: u64
+) -> bool
+    requires idx <= tuple_lens.length
+    terminates by tuple_lens.length - idx
+{
+    match idx < tuple_lens.length {
+        false -> true,
+        true ->
+            match tuple_lens[idx] == expected_len {
+                true -> all_tuple_lens_match_loop(tuple_lens, expected_len, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+public machine validate_schema_classification(
+    schema_kind: u8,
+    lifetime_param_count: u32,
+    param_kinds: @[u8],
+    has_finite_tuples: bool,
+    finite_tuple_lens: @[u64]
+) -> u32 {
+    let generic: bool = lifetime_param_count != 0u32 || param_kinds.length > 0u64;
+    match schema_kind {
+        0u8 ->
+            match !generic && !has_finite_tuples {
+                true -> ERR_OK,
+                false -> ERR_SCHEMA_CLASS
+            },
+        1u8 ->
+            match generic && !has_finite_tuples {
+                true -> ERR_OK,
+                false -> ERR_SCHEMA_CLASS
+            },
+        2u8 ->
+            match generic && has_finite_tuples && lifetime_param_count == 0u32 && all_kinds_in_finite_range_loop(param_kinds, 0u64) && all_tuple_lens_match_loop(
+                    finite_tuple_lens,
+                    param_kinds.length,
+                    0u64
+                ) {
+                true -> ERR_OK,
+                false -> ERR_SCHEMA_CLASS
+            },
+        _ -> ERR_SCHEMA_CLASS
+    }
+}
+
+public machine binder_category_matches(
+    actual_kind: u8,
+    expected_kind: u8
+) -> bool {
+    actual_kind == expected_kind || (actual_kind == 2u8 && expected_kind == 3u8)
+}
+
+public machine argument_matches_param(
+    expected: ReachArgSpec,
+    actual: ReachParamSpec
+) -> bool {
+    match expected.kind {
+        1u8 -> actual.kind == PARAM_TYPE && expected.identity == actual.identity,
+        6u8 -> actual.kind == PARAM_PROPOSITION && expected.identity == actual.identity,
+        2u8 ->
+            match actual.kind {
+                1u8 -> actual.is_runtime_value_carrier && expected.identity == actual.identity,
+                2u8 -> expected.identity == actual.identity,
+                _ -> false
+            },
+        5u8 -> actual.kind == PARAM_CONST && expected.value_identity == actual.identity,
+        4u8 -> actual.kind == PARAM_MACHINE && expected.identity == actual.identity && expected.commitment == actual.commitment,
+        _ -> false
+    }
+}
+
+machine strictly_increasing_u64_loop(
+    keys: @[u64],
+    idx: u64
+) -> bool
+    requires idx <= keys.length
+    terminates by keys.length - idx
+{
+    match idx < keys.length {
+        false -> true,
+        true ->
+            match idx == 0u64 {
+                true -> strictly_increasing_u64_loop(keys, 1u64),
+                false ->
+                    match keys[idx - 1u64] < keys[idx] {
+                        true -> strictly_increasing_u64_loop(keys, idx + 1u64),
+                        false -> false
+                    }
+            }
+    }
+}
+
+machine count_schema_rows_loop(
+    rows: @[SchemaRowSummary],
+    schema_id: u32,
+    idx: u64,
+    count: u64
+) -> u64
+    requires idx <= rows.length
+    requires count <= idx
+    terminates by rows.length - idx
+{
+    match idx < rows.length {
+        false -> count,
+        true -> {
+            let next_c: u64 = match rows[idx].schema_id == schema_id {
+                true -> count + 1u64,
+                false -> count
+            };
+            count_schema_rows_loop(rows, schema_id, idx + 1u64, next_c)
+        }
+    }
+}
+
+machine count_matching_tuple_rows_loop(
+    rows: @[SchemaRowSummary],
+    schema_id: u32,
+    tuple_key: u64,
+    idx: u64,
+    count: u64
+) -> u64
+    requires idx <= rows.length
+    requires count <= idx
+    terminates by rows.length - idx
+{
+    match idx < rows.length {
+        false -> count,
+        true -> {
+            let r: SchemaRowSummary = rows[idx];
+            let next_c: u64 = match r.schema_id == schema_id && r.tuple_key == tuple_key {
+                true -> count + 1u64,
+                false -> count
+            };
+            count_matching_tuple_rows_loop(rows, schema_id, tuple_key, idx + 1u64, next_c)
+        }
+    }
+}
+
+machine check_nongeneric_row_loop(
+    rows: @[SchemaRowSummary],
+    schema_id: u32,
+    expected_realization: u64,
+    idx: u64,
+    found: u64
+) -> u32
+    requires idx <= rows.length
+    requires found <= 1u64
+    terminates by rows.length - idx
+{
+    match idx < rows.length {
+        false ->
+            match found == 1u64 {
+                true -> ERR_OK,
+                false -> ERR_NONGENERIC_ROW
+            },
+        true -> {
+            let r: SchemaRowSummary = rows[idx];
+            match r.schema_id == schema_id {
+                false -> check_nongeneric_row_loop(rows, schema_id, expected_realization, idx + 1u64, found),
+                true ->
+                    match found == 0u64 && r.tuple_empty && r.realization_id == expected_realization {
+                        true -> check_nongeneric_row_loop(rows, schema_id, expected_realization, idx + 1u64, 1u64),
+                        false -> ERR_NONGENERIC_ROW
+                    }
+            }
+        }
+    }
+}
+
+machine check_finite_tuples_covered_loop(
+    rows: @[SchemaRowSummary],
+    schema_id: u32,
+    tuple_keys: @[u64],
+    idx: u64
+) -> bool
+    requires idx <= tuple_keys.length
+    terminates by tuple_keys.length - idx
+{
+    match idx < tuple_keys.length {
+        false -> true,
+        true ->
+            match count_matching_tuple_rows_loop(rows, schema_id, tuple_keys[idx], 0u64, 0u64) == 1u64 {
+                true -> check_finite_tuples_covered_loop(rows, schema_id, tuple_keys, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+public machine validate_schema_row_coverage(
+    schema_kind: u8,
+    schema_id: u32,
+    expected_realization: u64,
+    finite_tuple_keys: @[u64],
+    rows: @[SchemaRowSummary]
+) -> u32 {
+    match schema_kind {
+        1u8 ->
+            match count_schema_rows_loop(rows, schema_id, 0u64, 0u64) == 0u64 {
+                true -> ERR_OK,
+                false -> ERR_OPEN_HAS_ROWS
+            },
+        0u8 -> check_nongeneric_row_loop(rows, schema_id, expected_realization, 0u64, 0u64),
+        2u8 ->
+            match strictly_increasing_u64_loop(finite_tuple_keys, 0u64) {
+                false -> ERR_FINITE_ORDER,
+                true ->
+                    match count_schema_rows_loop(rows, schema_id, 0u64, 0u64) == finite_tuple_keys.length && check_finite_tuples_covered_loop(
+                            rows,
+                            schema_id,
+                            finite_tuple_keys,
+                            0u64
+                        ) {
+                        true -> ERR_OK,
+                        false -> ERR_FINITE_COVERAGE
+                    }
+            },
+        _ -> ERR_SCHEMA_CLASS
+    }
+}
+
+machine app_key_lt(
+    a: DispatchAppEntry,
+    owner: u64,
+    commitment: u64,
+    fingerprint: u64
+) -> bool {
+    match a.owner != owner {
+        true -> a.owner < owner,
+        false ->
+            match a.commitment != commitment {
+                true -> a.commitment < commitment,
+                false -> a.fingerprint < fingerprint
+            }
+    }
+}
+
+machine app_key_eq(
+    a: DispatchAppEntry,
+    owner: u64,
+    commitment: u64,
+    fingerprint: u64
+) -> bool {
+    a.owner == owner && a.commitment == commitment && a.fingerprint == fingerprint
+}
+
+machine lower_bound_dispatch_loop(
+    apps: @[DispatchAppEntry],
+    owner: u64,
+    commitment: u64,
+    fingerprint: u64,
+    lo: u64,
+    hi: u64,
+    fuel: u64
+) -> u64
+    terminates by fuel
+{
+    match fuel == 0u64 || lo >= hi {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo +% ((hi -% lo) / 2u64);
+            match mid < apps.length {
+                false -> lo,
+                true ->
+                    match app_key_lt(apps[mid], owner, commitment, fingerprint) {
+                        true -> lower_bound_dispatch_loop(apps, owner, commitment, fingerprint, mid +% 1u64, hi, fuel - 1u64),
+                        false -> lower_bound_dispatch_loop(apps, owner, commitment, fingerprint, lo, mid, fuel - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+public machine dispatch_application_lookup(
+    sorted_apps: @[DispatchAppEntry],
+    caller: u64,
+    callee: u64,
+    realization: u64,
+    commitment: u64,
+    fingerprint: u64
+) -> LookupResult {
+    match callee == realization {
+        false -> LookupResult { status: ERR_DISPATCH_CALLEE, value: 0u64 },
+        true -> {
+            let pos: u64 = lower_bound_dispatch_loop(sorted_apps, caller, commitment, fingerprint, 0u64, sorted_apps.length, 64u64);
+            match pos < sorted_apps.length {
+                false -> LookupResult { status: ERR_DISPATCH_APP_NOT_UNIQUE, value: 0u64 },
+                true -> {
+                    let row: DispatchAppEntry = sorted_apps[pos];
+                    let has_dup: bool = match pos + 1u64 < sorted_apps.length {
+                        true -> app_key_eq(sorted_apps[pos + 1u64], caller, commitment, fingerprint),
+                        false -> false
+                    };
+                    match app_key_eq(row, caller, commitment, fingerprint) && !has_dup {
+                        false -> LookupResult { status: ERR_DISPATCH_APP_NOT_UNIQUE, value: 0u64 },
+                        true ->
+                            match row.matching_schema_count == 1u32 {
+                                false -> LookupResult { status: ERR_DISPATCH_SCHEMA_NOT_UNIQUE, value: 0u64 },
+                                true ->
+                                    match row.matching_method_count == 1u32 {
+                                        false -> LookupResult { status: ERR_DISPATCH_METHOD_NOT_UNIQUE, value: 0u64 },
+                                        true -> LookupResult { status: ERR_OK, value: row.app_index }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine clause_key_lt(
+    e: ClauseOpEntry,
+    owner: u64,
+    decl_id: u64
+) -> bool {
+    match e.owner != owner {
+        true -> e.owner < owner,
+        false -> e.decl_id < decl_id
+    }
+}
+
+machine lower_bound_clause_loop(
+    entries: @[ClauseOpEntry],
+    owner: u64,
+    decl_id: u64,
+    lo: u64,
+    hi: u64,
+    fuel: u64
+) -> u64
+    terminates by fuel
+{
+    match fuel == 0u64 || lo >= hi {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo +% ((hi -% lo) / 2u64);
+            match mid < entries.length {
+                false -> lo,
+                true ->
+                    match clause_key_lt(entries[mid], owner, decl_id) {
+                        true -> lower_bound_clause_loop(entries, owner, decl_id, mid +% 1u64, hi, fuel - 1u64),
+                        false -> lower_bound_clause_loop(entries, owner, decl_id, lo, mid, fuel - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+public machine resolve_clause_operation(
+    sorted_entries: @[ClauseOpEntry],
+    owner: u64,
+    decl_id: u64
+) -> LookupResult {
+    let pos: u64 = lower_bound_clause_loop(sorted_entries, owner, decl_id, 0u64, sorted_entries.length, 64u64);
+    match pos < sorted_entries.length {
+        false -> LookupResult { status: ERR_CLAUSE_MISSING, value: 0u64 },
+        true -> {
+            let row: ClauseOpEntry = sorted_entries[pos];
+            match row.owner == owner && row.decl_id == decl_id {
+                false -> LookupResult { status: ERR_CLAUSE_MISSING, value: 0u64 },
+                true -> {
+                    let conflict: bool = match pos + 1u64 < sorted_entries.length {
+                        true -> {
+                            let next: ClauseOpEntry = sorted_entries[pos + 1u64];
+                            next.owner == owner && next.decl_id == decl_id
+                        },
+                        false -> false
+                    };
+                    match conflict {
+                        true -> LookupResult { status: ERR_CLAUSE_CONFLICT, value: 0u64 },
+                        false ->
+                            match row.has_body {
+                                true -> LookupResult { status: ERR_OK, value: row.body_machine },
+                                false -> LookupResult { status: ERR_CLAUSE_NO_BODY, value: 0u64 }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_clause_contract_purity(
+    f: ClausePurityFlags
+) -> u32 {
+    match f.terminates && f.declared_reach_empty && f.declared_crash_empty && f.sync_entries_empty && !f.may_suspend && !f.may_block && f.requires_empty
+            && f.source_requires_empty && f.membership_requires_empty && f.entry_claims_empty && f.content_claims_empty && f.erased_proof_empty
+            && f.erased_scalar_empty && f.published_writes_empty {
+        true -> ERR_OK,
+        false -> ERR_CLAUSE_IMPURE
+    }
+}
+
+public machine validate_selected_effects_match(
+    e: SelectedEffectsFlags
+) -> u32 {
+    let bad_reach: bool = !e.has_declared_reach && !e.reach_matches_body;
+    let bad_sync: bool = !e.has_declared_sync && !e.sync_matches_body;
+    let bad_crash: bool = !e.has_declared_crash && !e.crash_matches_body;
+    let bad_deferred: bool = !e.has_declared_sync && !e.deferred_invocations_match;
+    match bad_reach || bad_sync || bad_crash || bad_deferred {
+        true -> ERR_EFFECTS_MISMATCH,
+        false -> ERR_OK
+    }
+}

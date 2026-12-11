@@ -23,8 +23,11 @@ pub use native_compiler::{
 };
 use source_compiler as source_to_psi;
 pub use source_compiler::{
-    DeclarationUsageAdvisories, PublishedPsi, RetainedProductTyping, StageSource,
+    DeclarationUsageAdvisories, PublishedPsi, RetainedProductTyping, RewriteSourceId, RewriteSpan,
+    SourceRewriteAnalysis, SourceRewriteFinding, SourceRewriteFindingKind, SourceRewriteQuery,
+    SourceRewriteSnapshot, StageSource, StagedSourceOverride, analyze_source_rewrites,
     check_with_declaration_usage, check_with_retained_typing_and_declaration_usage, inspect,
+    recheck_staged_source_rewrites,
 };
 
 /// Source-checked package declarations and target publication, before semantic

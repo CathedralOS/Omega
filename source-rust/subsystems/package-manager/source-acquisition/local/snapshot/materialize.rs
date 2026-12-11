@@ -40,10 +40,10 @@ pub(super) fn materialize_local_snapshot(
     limits: LocalSourceLimits,
 ) -> Result<ResolvedLocalSource, SourceResolveError> {
     let identity = &captured.normalized.content_identity;
-    let pending = PendingMaterializedSnapshot::create(
+    let pending = PendingMaterializedSnapshot::create_args(
         StorageCustodyKind::LocalSnapshot,
         snapshots,
-        &format!(".source-{identity}.stage"),
+        format_args!(".source-{identity}.stage"),
     )?;
     materialize_pending_local_snapshot(
         pending,
@@ -64,11 +64,11 @@ pub(super) fn materialize_local_snapshot_from_open_parent(
     limits: LocalSourceLimits,
 ) -> Result<ResolvedLocalSource, SourceResolveError> {
     let identity = &captured.normalized.content_identity;
-    let pending = PendingMaterializedSnapshot::create_from_open_parent(
+    let pending = PendingMaterializedSnapshot::create_from_open_parent_args(
         StorageCustodyKind::LocalSnapshot,
         snapshots,
         retained_snapshots,
-        &format!(".source-{identity}.stage"),
+        format_args!(".source-{identity}.stage"),
     )?;
     materialize_pending_local_snapshot(
         pending,

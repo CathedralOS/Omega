@@ -206,7 +206,7 @@ is a class, and a lift that does not pass each formal once as it is selects
 no transport theorem: it owes that statement itself, over its formals.
 
 Data that contains itself may hold other values beside itself, and may take
-types (`data Seq<T> { case Empty; case Cons(head: T, tail: Seq<T>); }`). The
+types (`data Seq<Element> { case Empty; case Cons(head: Element, tail: Seq<Element>); }`). The
 signature declares each such type as a native inductive declaration
 (`read/typing/signature/signature.rs`, `PlainData`): a field of the data itself is a recursive
 child with an induction hypothesis, and any other field is a payload of its own
@@ -221,7 +221,7 @@ parameter (`GenericPlainData`). An application such as `Seq<u64>` is that block
 at the argument types: definitions laid out as plain data, so laws over the
 application read and judge as over any plain data. When the template has no
 such form, because a field applies a parameter inside another type (a field
-`Seq<T>` of `Tagged<T>`) or the data holds itself at other arguments than its
+`Seq<Element>` of `Tagged<Element>`) or the data holds itself at other arguments than its
 own parameters, each application is declared as written instead: `Tagged<u64>`
 is plain data with a `Seq<u64>` payload.
 
@@ -233,7 +233,7 @@ as one native inductive declaration with a former, constructors and a
 recursor per member (`PlainData::block`). The block is found among the
 records the program uses, so a closed application of generic data is a
 member as written. `Tree<u64>` and `Forest<u64>`, applications of a generic
-`Tree<T>` and `Forest<T>` that hold each other, are one block. A `Rose` with a
+`Tree<Element>` and `Forest<Element>` that hold each other, are one block. A `Rose` with a
 field `children: Seq<Rose>` is a nested inductive: `proof_stratum` reaches
 `Rose` through the type argument of `Seq<Rose>`, and `Rose` and `Seq<Rose>`
 are one block, while `Seq<u64>` elsewhere in the program stays the generic
@@ -1276,15 +1276,15 @@ plain record whose fields are builtin integers, `bool` or other such records.
 A `[copy]` declaration permits copying; ordinary data remains affine. On such values the subset
 serves:
 
-- the record literal `R { a: x, b: y }`, the field read `r.a` and `r.a.b`,
-  and copying a record value (`let b = a;`, passing it by value, returning
+- the record literal `Record { first: first_value, second: second_value }`, the field read `record.first` and `record.first.second`,
+  and copying a record value (`let copy = original;`, passing it by value, returning
   it, moving it into a field of a literal);
-- a store into a field of a `mutable` local, `r.a = x` and `r.a.b = x`, and the
-  replacement of a record field by a record, `l.from = p`;
-- whole assignment to a `mutable` local, `r = R { ... }` and `r = other;`;
-- a local declared without an initializer: `mutable r: R;` holds the zero
-  value of `R`, and `mutable x: u32;` holds zero;
-- the record pattern `let { a, b as c, d as _ } = r;` over a place: each
+- a store into a field of a `mutable` local, `record.first = next_value` and `record.first.second = next_value`, and the
+  replacement of a record field by a record, `segment.from = point`;
+- whole assignment to a `mutable` local, `record = Record { ... }` and `record = other;`;
+- a local declared without an initializer: `mutable record: Record;` holds the zero
+  value of `Record`, and `mutable count: u32;` holds zero;
+- the record pattern `let { first, second as renamed, third as _ } = record;` over a place: each
   bound field is the ordinary local that follows the pattern's marker, a
   field read of the subject, and the marker itself lowers to nothing. The
   pattern is served when its roster names every field of the subject's
@@ -1292,11 +1292,11 @@ serves:
   "A pattern that can fail rejects; a binding introduces no hidden branch,
   trap, fallback or runtime assertion."). One that omits a field is refused
   as `statement record pattern that omits a field`. The positional pattern
-  `let (x, _) = r;`, a final `..` and the headed `let R { a, b as _ } = r;`
+  `let (first_value, _) = record;`, a final `..` and the headed `let Record { first, second as _ } = record;`
   reach this stage as the same marker and field reads, because typing gave
   each place and each waived field its name;
-- a dispatch arm whose pattern decomposes a record, `R { a, b as _ } -> ...`
-  or `(x, ..) -> ...`, in a `match` and in a `transition`. A record has one
+- a dispatch arm whose pattern decomposes a record, `Record { first, second as _ } -> ...`
+  or `(first_value, ..) -> ...`, in a `match` and in a `transition`. A record has one
   shape, so the arm takes every value as `_` does and the dispatch has no
   case terminator: lowering jumps to the arm's block with the subject saved
   for the field reads its bindings became. The pattern must name each field
@@ -1467,9 +1467,9 @@ refuses, by name, what the slice does not serve:
 | a borrow anywhere but the argument for a borrowed formal | `expression borrow` |
 | an owned argument that requires an explicit loan, a borrow with another access than its formal's, or a borrow of a value that is not a place | `call argument for a borrowed formal that is not a borrow`, `call borrow whose access differs from its formal's`, `call borrow of a value that is not a place` |
 | `@mutable` of a binding that is not `mutable` (an exclusive reborrow of a shared reference is the checker's conflict) | `call exclusive loan of an immutable binding` |
-| another argument of the same call that names a lent slot (`f(@mutable a, a)`): Lowering evaluates an earlier scalar to a value or transfers an owned record into its own home before the next loan forms. An overlapping read after an exclusive loan still refuses. A shared loan beside a shared loan is not refused: a nested call's `@a` in `f(g(@a), @a)` reborrows and moves nothing | `argument that names storage another argument lends` |
+| another argument of the same call that names a lent slot (`update(@mutable target, target)`): Lowering evaluates an earlier scalar to a value or transfers an owned record into its own home before the next loan forms. An overlapping read after an exclusive loan still refuses. A shared loan beside a shared loan is not refused: a nested call's `@target` in `combine(inspect(@target), @target)` reborrows and moves nothing | `argument that names storage another argument lends` |
 | a loan that would give an SSA local a home inside the right of `&&` or `||` or a value `match` arm, so on some paths only | `call loan of a value local on some paths only` |
-| `mutable r = reference;` without a declared type | `statement mutable local bound to a reference without a declared type` |
+| `mutable binding = reference;` without a declared type | `statement mutable local bound to a reference without a declared type` |
 | whole assignment to a slice formal | `statement whole assignment through a reference` |
 | an `ensures` that names a borrowed formal: what it holds at the return is a version no slice states yet | `contract clause that names a borrowed formal outside requires`, `contract clause that projects a formal or result` |
 
@@ -1480,18 +1480,18 @@ served wherever a record is: as a formal, a local, a result, a field or
 payload field, and an argument. A payload field is a builtin integer,
 `bool` or other such data. On sums the subset serves:
 
-- the case literal `S::C { p: x }`, `S::C {}` and `S::C`, and copying a
+- the case literal `Choice::Branch { payload: value }`, `Choice::Branch {}` and `Choice::Branch`, and copying a
   `[copy]` sum value;
-- membership `s in S::C`, including on a sum with payload fields;
+- membership `choice in Choice::Branch`, including on a sum with payload fields;
 - ordinary `==` and `!=` between the same complete, unqualified payload-free
   sum types, through observed value expressions. Equality compares retained
   case identities and observes the left operand before evaluating the right.
   A selected user comparison remains a call; a named-case operand is only a
   lowering optimization. Payload-bearing equality keeps its selected
   comparison or conformance call;
-- `transition s { S::A { p } -> .., S::B -> .., _ -> .. }`, with payload
-  bindings, renames (`p as q`), waived fields (`p as _`), field-value tests
-  (`p: value`), guards and `..`, with repeated alternatives and an ordered fallback;
+- `transition choice { Choice::First { payload } -> .., Choice::Second -> .., _ -> .. }`, with payload
+  bindings, renames (`payload as renamed`), waived fields (`payload as _`), field-value tests
+  (`payload: value`), guards and `..`, with repeated alternatives and an ordered fallback;
 - `match` and `transition` over a record, including field equality tests and guards
   that read bindings from the saved subject;
 - value-position `match` over a sum expression, with scalar arms;
@@ -1876,7 +1876,7 @@ Copy locals may retain their initializer's unrestricted root. A local declared
 without an initializer has the home its zero-establishing operation produces. `PlaceId`s are dense per
 machine, like every identity here.
 
-**Projections.** `r.a` is the row `(r, Segment::Field(a))`, found by binary
+**Projections.** `record.first` is the row `(record, Segment::Field(first))`, found by binary
 search of the parent's sorted `children` and pushed only when absent, so a
 path is one `ExactPlaceId` however often it is used.
 
@@ -1930,10 +1930,10 @@ with `ValueOrigin::EntryContent { place }`, minted the first time an
 operation names the leaf or a place above it and shared by every later use.
 No value is invented.
 
-**Stores.** `r.a.b = x` evaluates `x` and emits one
-`StructuralScalarFieldStore` whose path is the carrier `a` and whose field is
-the leaf `b`; a plain field has no declared range, so `range_obligation` is
-`None`. `l.from = p` constructs the value first (a literal is its own root, a
+**Stores.** `record.first.second = next_value` evaluates `next_value` and emits one
+`StructuralScalarFieldStore` whose path is the carrier `first` and whose field is
+the leaf `second`; a plain field has no declared range, so `range_obligation` is
+`None`. `segment.from = point` constructs the value first (a literal is its own root, a
 local is copied whole) and replaces the field with one
 `StoreStructuralField`, never with member stores
 ([structural access](../../../../../../wiki/spec/terminal-psi/structural_access.md#store-vocabulary):
@@ -1941,14 +1941,14 @@ local is copied whole) and replaces the field with one
 destination through the ordinary structural replacement operation ... Root,
 field, and indexed destinations do not change construction semantics or
 decompose the assignment into member stores"). Whole assignment to a local,
-`r = R { ... }`, constructs the value and then the local names that root,
+`record = Record { ... }`, constructs the value and then the local names that root,
 the same rebinding a scalar assignment does. Stores go straight into the
 root a local names ("A whole, unqualified, claim-free owned record home
 (entry, block parameter, or completed establishment/call result) supplies
 write authority directly").
 
-**Locals with no initializer.** `mutable r: R;` emits
-`EstablishZeroedStructural` and `mutable x: u32;` a zero constant and
+**Locals with no initializer.** `mutable record: Record;` emits
+`EstablishZeroedStructural` and `mutable count: u32;` a zero constant and
 `EstablishPrimitiveLocal`, which the interpreter runs.
 
 A data local is zero-established. Its declaration logs one row for the
@@ -1966,7 +1966,7 @@ established value or the type is gated
 ([terminal-psi-to-terminal-psi](../06_lowered-program-to-checked-program/README.md#zero-establishment)).
 
 A scalar local is zero-constructed by the same rule
-(`local-without-initializer`): `mutable x: u32; f(x)` reads zero.
+(`local-without-initializer`): `mutable count: u32; consume(count)` reads zero.
 Lowering logs `Content::Value(zero)` on the scalar
 home at its `EstablishPrimitiveLocal`, naming the zero constant emitted just
 before it

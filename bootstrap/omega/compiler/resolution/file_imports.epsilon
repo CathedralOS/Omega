@@ -9,7 +9,7 @@ machine OmegaScalarCompiler::imported_file(@mutable self, source: @[u8], row: Om
     machine root(requester: i32) {
         transition self.span_equals(source, row.package_root.start, row.package_root.end, "omega") {
             1 -> toolchain()
-            _ -> dependency(0, requester)
+            _ -> return self.dependency_file(source, requester, row.package_root, row.file_path)
         }
     }
     machine toolchain() {
@@ -37,16 +37,21 @@ machine OmegaScalarCompiler::imported_file(@mutable self, source: @[u8], row: Om
         path.start = path.start + 14;
         return self.package_file(source, package, path);
     }
-    machine dependency(index: i32, requester: i32) {
+}
+
+machine OmegaScalarCompiler::dependency_file(@mutable self, source: @[u8], requester: i32,
+    alias: OmegaRelativeSpan, path: OmegaRelativeSpan) -> i32 {
+    transition true { true -> dependency(0) }
+    machine dependency(index: i32) {
         transition index < self.parser.sources.dependency_count {
-            true -> edge(index, requester, self.parser.sources.dependencies[index])
+            true -> edge(index, self.parser.sources.dependencies[index])
             _ -> return -1
         }
     }
-    machine edge(index: i32, requester: i32, edge: OmegaSourceDependency) {
-        transition (edge.requester == requester) && (self.parser.sources.equal_name(source, row.package_root, edge.alias) == 1) {
-            true -> return self.package_file(source, edge.target, row.file_path)
-            _ -> dependency(index + 1, requester)
+    machine edge(index: i32, edge: OmegaSourceDependency) {
+        transition (edge.requester == requester) && (self.parser.sources.equal_name(source, alias, edge.alias) == 1) {
+            true -> return self.package_file(source, edge.target, path)
+            _ -> dependency(index + 1)
         }
     }
 }

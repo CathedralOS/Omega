@@ -1,0 +1,720 @@
+/*
+    1:1 Omega port of `CapturedMachineApplicationTable` in
+    `expressions/access_views_and_commitments/commitments.rs`:
+    inline-first flat open-addressed map from `instance` symbol to ordered
+    `(application_handle, declaration_position)` pairs with backward-shift
+    deletion on application retirement and declaration reindexing.
+*/
+
+use applied_callable_table.omg as callable_table;
+
+public const EMPTY_BUCKET: u32 = 4294967295u32;
+public const MAX_CAPACITY: u64 = 4294967294u64;
+
+public data CapturedDeclarationRef [copy] {
+    application_handle: |callable_table|::RowHandle;
+    declaration_position: u32;
+}
+
+public data CapturedInstanceEntry [copy] {
+    instance_symbol: |callable_table|::RowHandle;
+    primary_ref: CapturedDeclarationRef;
+    overflow_start: u32;
+    overflow_count: u32;
+}
+
+public data CapturedInsertOutcome [copy] {
+    inserted: bool;
+    entry_count: u64;
+    overflow_used: u64;
+}
+
+public data CapturedLookupSlot [copy] {
+    found: bool;
+    slot_index: u64;
+    entry_index: u32;
+}
+
+public machine empty_captured_ref(
+) -> CapturedDeclarationRef {
+    CapturedDeclarationRef {
+        application_handle: |callable_table|::invalid_row_handle(),
+        declaration_position: 0u32
+    }
+}
+
+public machine empty_captured_entry(
+) -> CapturedInstanceEntry {
+    CapturedInstanceEntry {
+        instance_symbol: |callable_table|::invalid_row_handle(),
+        primary_ref: empty_captured_ref(),
+        overflow_start: 0u32,
+        overflow_count: 0u32
+    }
+}
+
+machine clear_buckets_loop(
+    buckets: @mutable [u32],
+    bucket_index: u64
+)
+    requires bucket_index <= buckets.length
+    terminates by buckets.length - bucket_index
+{
+    match bucket_index == buckets.length {
+        true -> {
+        },
+        false -> {
+            buckets[bucket_index] = EMPTY_BUCKET;
+            clear_buckets_loop(buckets, bucket_index + 1u64)
+        }
+    }
+}
+
+public machine clear_captured_buckets(
+    buckets: @mutable [u32]
+) {
+    clear_buckets_loop(buckets, 0u64);
+}
+
+machine hash_symbol_handle(
+    symbol: |callable_table|::RowHandle
+) -> u64 {
+    let combined: u64 = ((symbol.arena_index as u64) * 2654435761u64) ^ ((symbol.generation as u64) * 2246822519u64);
+    combined ^ (combined >> 16u64)
+}
+
+machine captured_refs_equal(
+    left_ref: CapturedDeclarationRef,
+    right_ref: CapturedDeclarationRef
+) -> bool {
+    |callable_table|::row_handles_equal(left_ref.application_handle, right_ref.application_handle) && left_ref.declaration_position == right_ref.declaration_position
+}
+
+machine captured_ref_less_than(
+    left_ref: CapturedDeclarationRef,
+    right_ref: CapturedDeclarationRef
+) -> bool {
+    left_ref.application_handle.arena_index < right_ref.application_handle.arena_index || (left_ref.application_handle.arena_index == right_ref.application_handle.arena_index
+        && left_ref.declaration_position < right_ref.declaration_position)
+}
+
+machine find_bucket_slot_loop(
+    entries: @[CapturedInstanceEntry],
+    buckets: @[u32],
+    entry_count: u64,
+    symbol: |callable_table|::RowHandle,
+    slot_index: u64,
+    remaining_probes: u64
+) -> CapturedLookupSlot
+    requires entry_count <= entries.length
+    requires buckets.length > 0u64
+    requires slot_index < buckets.length
+    terminates by remaining_probes
+{
+    match remaining_probes == 0u64 {
+        true -> CapturedLookupSlot {
+                found: false,
+                slot_index: slot_index,
+                entry_index: EMPTY_BUCKET
+            },
+        false -> {
+            let entry_index: u32 = buckets[slot_index];
+            match entry_index == EMPTY_BUCKET {
+                true -> CapturedLookupSlot {
+                        found: false,
+                        slot_index: slot_index,
+                        entry_index: EMPTY_BUCKET
+                    },
+                false -> {
+                    let entry_position: u64 = entry_index as u64;
+                    match entry_position < entry_count && entry_position < entries.length && |callable_table|::row_handles_equal(
+                            entries[entry_position].instance_symbol,
+                            symbol
+                        ) {
+                        true -> CapturedLookupSlot {
+                                found: true,
+                                slot_index: slot_index,
+                                entry_index: entry_index
+                            },
+                        false -> {
+                            let next_slot: u64 = (slot_index + 1u64) & (buckets.length - 1u64);
+                            match next_slot < buckets.length {
+                                true -> find_bucket_slot_loop(entries, buckets, entry_count, symbol, next_slot, remaining_probes - 1u64),
+                                false -> CapturedLookupSlot {
+                                        found: false,
+                                        slot_index: slot_index,
+                                        entry_index: EMPTY_BUCKET
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_captured_slot(
+    entries: @[CapturedInstanceEntry],
+    buckets: @[u32],
+    entry_count: u64,
+    symbol: |callable_table|::RowHandle
+) -> CapturedLookupSlot
+    requires entry_count <= entries.length
+{
+    match buckets.length == 0u64 || (buckets.length & (buckets.length - 1u64)) != 0u64 {
+        true -> CapturedLookupSlot { found: false, slot_index: 0u64, entry_index: EMPTY_BUCKET },
+        false -> {
+            let start_slot: u64 = hash_symbol_handle(symbol) & (buckets.length - 1u64);
+            match start_slot < buckets.length {
+                true -> find_bucket_slot_loop(entries, buckets, entry_count, symbol, start_slot, buckets.length),
+                false -> CapturedLookupSlot { found: false, slot_index: 0u64, entry_index: EMPTY_BUCKET }
+            }
+        }
+    }
+}
+
+machine copy_refs_with_insert_loop(
+    overflow: @mutable [CapturedDeclarationRef],
+    read_position: u64,
+    read_end: u64,
+    write_position: u64,
+    new_ref: CapturedDeclarationRef,
+    already_inserted: bool
+) -> u64
+    requires read_position <= read_end
+    requires read_end <= overflow.length
+    requires write_position <= overflow.length
+    ensures result <= overflow.length
+    terminates by read_end - read_position
+{
+    match read_position < read_end {
+        false ->
+            match !already_inserted && write_position < overflow.length {
+                true -> {
+                    overflow[write_position] = new_ref;
+                    write_position + 1u64
+                },
+                false -> write_position
+            },
+        true -> {
+            let existing: CapturedDeclarationRef = overflow[read_position];
+            match !already_inserted && captured_refs_equal(existing, new_ref) {
+                true ->
+                    match write_position < overflow.length {
+                        true -> {
+                            overflow[write_position] = existing;
+                            copy_refs_with_insert_loop(overflow, read_position + 1u64, read_end, write_position + 1u64, new_ref, true)
+                        },
+                        false -> write_position
+                    },
+                false ->
+                    match !already_inserted && captured_ref_less_than(new_ref, existing) {
+                        true ->
+                            match write_position < overflow.length && write_position + 1u64 < overflow.length {
+                                true -> {
+                                    overflow[write_position] = new_ref;
+                                    overflow[write_position + 1u64] = existing;
+                                    copy_refs_with_insert_loop(overflow, read_position + 1u64, read_end, write_position + 2u64, new_ref, true)
+                                },
+                                false -> write_position
+                            },
+                        false ->
+                            match write_position < overflow.length {
+                                true -> {
+                                    overflow[write_position] = existing;
+                                    copy_refs_with_insert_loop(overflow, read_position + 1u64, read_end, write_position + 1u64, new_ref, already_inserted)
+                                },
+                                false -> write_position
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine insert_captured_declaration(
+    entries: @mutable [CapturedInstanceEntry],
+    buckets: @mutable [u32],
+    overflow: @mutable [CapturedDeclarationRef],
+    entry_count: u64,
+    overflow_used: u64,
+    instance_symbol: |callable_table|::RowHandle,
+    declaration_ref: CapturedDeclarationRef
+) -> CapturedInsertOutcome
+    requires entry_count <= entries.length
+    requires overflow_used <= overflow.length
+    ensures result.entry_count <= entries.length
+    ensures result.overflow_used <= overflow.length
+{
+    match buckets.length == 0u64 || (buckets.length & (buckets.length - 1u64)) != 0u64 || !|callable_table|::is_valid_row_handle(instance_symbol) {
+        true -> CapturedInsertOutcome {
+                inserted: false,
+                entry_count: entry_count,
+                overflow_used: overflow_used
+            },
+        false -> {
+            let lookup: CapturedLookupSlot = find_captured_slot(entries, buckets, entry_count, instance_symbol);
+            match !lookup.found {
+                true ->
+                    match entry_count < entries.length && entry_count < MAX_CAPACITY && lookup.slot_index < buckets.length && buckets[lookup.slot_index] == EMPTY_BUCKET {
+                        false -> CapturedInsertOutcome {
+                                inserted: false,
+                                entry_count: entry_count,
+                                overflow_used: overflow_used
+                            },
+                        true -> {
+                            entries[entry_count] = CapturedInstanceEntry {
+                                instance_symbol: instance_symbol,
+                                primary_ref: declaration_ref,
+                                overflow_start: 0u32,
+                                overflow_count: 0u32
+                            };
+                            buckets[lookup.slot_index] = entry_count as u32;
+                            CapturedInsertOutcome {
+                                inserted: true,
+                                entry_count: entry_count + 1u64,
+                                overflow_used: overflow_used
+                            }
+                        }
+                    },
+                false -> {
+                    let entry_position: u64 = lookup.entry_index as u64;
+                    match entry_position < entry_count && entry_position < entries.length {
+                        false -> CapturedInsertOutcome {
+                                inserted: false,
+                                entry_count: entry_count,
+                                overflow_used: overflow_used
+                            },
+                        true -> {
+                            let existing_entry: CapturedInstanceEntry = entries[entry_position];
+                            match existing_entry.overflow_count == 0u32 {
+                                true ->
+                                    match captured_refs_equal(existing_entry.primary_ref, declaration_ref) {
+                                        true -> CapturedInsertOutcome {
+                                                inserted: true,
+                                                entry_count: entry_count,
+                                                overflow_used: overflow_used
+                                            },
+                                        false ->
+                                            match overflow_used < overflow.length && overflow_used + 1u64 < overflow.length && overflow_used < MAX_CAPACITY {
+                                                false -> CapturedInsertOutcome {
+                                                        inserted: false,
+                                                        entry_count: entry_count,
+                                                        overflow_used: overflow_used
+                                                    },
+                                                true -> {
+                                                    let first_in_order: CapturedDeclarationRef = match captured_ref_less_than(
+                                                            existing_entry.primary_ref,
+                                                            declaration_ref
+                                                        ) {
+                                                        true -> existing_entry.primary_ref,
+                                                        false -> declaration_ref
+                                                    };
+                                                    let second_in_order: CapturedDeclarationRef = match captured_ref_less_than(
+                                                            existing_entry.primary_ref,
+                                                            declaration_ref
+                                                        ) {
+                                                        true -> declaration_ref,
+                                                        false -> existing_entry.primary_ref
+                                                    };
+                                                    overflow[overflow_used] = first_in_order;
+                                                    overflow[overflow_used + 1u64] = second_in_order;
+                                                    entries[entry_position] = CapturedInstanceEntry {
+                                                        instance_symbol: existing_entry.instance_symbol,
+                                                        primary_ref: first_in_order,
+                                                        overflow_start: overflow_used as u32,
+                                                        overflow_count: 2u32
+                                                    };
+                                                    CapturedInsertOutcome {
+                                                        inserted: true,
+                                                        entry_count: entry_count,
+                                                        overflow_used: overflow_used + 2u64
+                                                    }
+                                                }
+                                            }
+                                    },
+                                false -> {
+                                    let old_start: u64 = existing_entry.overflow_start as u64;
+                                    let old_count: u64 = existing_entry.overflow_count as u64;
+                                    match old_start <= overflow.length && old_count <= overflow.length - old_start && overflow.length - overflow_used > old_count
+                                            && overflow_used < MAX_CAPACITY {
+                                        false -> CapturedInsertOutcome {
+                                                inserted: false,
+                                                entry_count: entry_count,
+                                                overflow_used: overflow_used
+                                            },
+                                        true -> {
+                                            let next_overflow_end: u64 = copy_refs_with_insert_loop(
+                                                overflow,
+                                                old_start,
+                                                old_start + old_count,
+                                                overflow_used,
+                                                declaration_ref,
+                                                false
+                                            );
+                                            match next_overflow_end >= overflow_used && next_overflow_end - overflow_used <= MAX_CAPACITY && overflow_used < overflow.length {
+                                                false -> CapturedInsertOutcome {
+                                                        inserted: false,
+                                                        entry_count: entry_count,
+                                                        overflow_used: overflow_used
+                                                    },
+                                                true -> {
+                                                    let next_count: u64 = next_overflow_end - overflow_used;
+                                                    entries[entry_position] = CapturedInstanceEntry {
+                                                        instance_symbol: existing_entry.instance_symbol,
+                                                        primary_ref: overflow[overflow_used],
+                                                        overflow_start: overflow_used as u32,
+                                                        overflow_count: next_count as u32
+                                                    };
+                                                    CapturedInsertOutcome {
+                                                        inserted: true,
+                                                        entry_count: entry_count,
+                                                        overflow_used: next_overflow_end
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine compact_overflow_excluding_application_loop(
+    overflow: @mutable [CapturedDeclarationRef],
+    read_position: u64,
+    slice_end: u64,
+    write_position: u64,
+    removed_application: |callable_table|::RowHandle
+) -> u64
+    requires read_position <= slice_end
+    requires write_position <= read_position
+    requires slice_end <= overflow.length
+    ensures result <= slice_end
+    terminates by slice_end - read_position
+{
+    match read_position < slice_end {
+        false -> write_position,
+        true -> {
+            let candidate: CapturedDeclarationRef = overflow[read_position];
+            match |callable_table|::row_handles_equal(candidate.application_handle, removed_application) {
+                true -> compact_overflow_excluding_application_loop(overflow, read_position + 1u64, slice_end, write_position, removed_application),
+                false -> {
+                    overflow[write_position] = candidate;
+                    compact_overflow_excluding_application_loop(overflow, read_position + 1u64, slice_end, write_position + 1u64, removed_application)
+                }
+            }
+        }
+    }
+}
+
+machine cyclic_distance_from_ideal(
+    ideal_slot: u64,
+    target_slot: u64,
+    bucket_capacity: u64
+) -> u64
+    requires ideal_slot < bucket_capacity
+    requires target_slot < bucket_capacity
+{
+    match target_slot >= ideal_slot {
+        true -> target_slot - ideal_slot,
+        false -> bucket_capacity - (ideal_slot - target_slot)
+    }
+}
+
+machine backward_shift_delete_loop(
+    entries: @[CapturedInstanceEntry],
+    buckets: @mutable [u32],
+    entry_count: u64,
+    hole_slot: u64,
+    scan_slot: u64,
+    remaining_steps: u64
+)
+    requires entry_count <= entries.length
+    requires buckets.length > 0u64
+    requires hole_slot < buckets.length
+    requires scan_slot < buckets.length
+    terminates by remaining_steps
+{
+    match remaining_steps == 0u64 {
+        true -> {
+            buckets[hole_slot] = EMPTY_BUCKET;
+        },
+        false -> {
+            let candidate_entry: u32 = buckets[scan_slot];
+            match candidate_entry == EMPTY_BUCKET {
+                true -> {
+                    buckets[hole_slot] = EMPTY_BUCKET;
+                },
+                false -> {
+                    let candidate_position: u64 = candidate_entry as u64;
+                    match candidate_position < entry_count {
+                        false -> {
+                            buckets[hole_slot] = EMPTY_BUCKET;
+                        },
+                        true -> {
+                            let ideal_slot: u64 = hash_symbol_handle(entries[candidate_position].instance_symbol) & (buckets.length - 1u64);
+                            match ideal_slot < buckets.length {
+                                false -> {
+                                    buckets[hole_slot] = EMPTY_BUCKET;
+                                },
+                                true -> {
+                                    let distance_to_hole: u64 = cyclic_distance_from_ideal(ideal_slot, hole_slot, buckets.length);
+                                    let distance_to_scan: u64 = cyclic_distance_from_ideal(ideal_slot, scan_slot, buckets.length);
+                                    let next_hole: u64 = match distance_to_hole < distance_to_scan {
+                                        true -> {
+                                            buckets[hole_slot] = candidate_entry;
+                                            scan_slot
+                                        },
+                                        false -> hole_slot
+                                    };
+                                    let next_scan: u64 = (scan_slot + 1u64) & (buckets.length - 1u64);
+                                    match next_scan < buckets.length {
+                                        true -> backward_shift_delete_loop(entries, buckets, entry_count, next_hole, next_scan, remaining_steps - 1u64),
+                                        false -> {
+                                            buckets[next_hole] = EMPTY_BUCKET;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_slot_for_entry_index_loop(
+    buckets: @[u32],
+    target_entry_index: u32,
+    slot_index: u64,
+    remaining_probes: u64
+) -> u64
+    requires buckets.length > 0u64
+    requires slot_index < buckets.length
+    ensures result <= buckets.length
+    terminates by remaining_probes
+{
+    match remaining_probes == 0u64 {
+        true -> buckets.length,
+        false ->
+            match buckets[slot_index] == target_entry_index {
+                true -> slot_index,
+                false ->
+                    match buckets[slot_index] == EMPTY_BUCKET {
+                        true -> buckets.length,
+                        false -> {
+                            let next_slot: u64 = (slot_index + 1u64) & (buckets.length - 1u64);
+                            match next_slot < buckets.length {
+                                true -> find_slot_for_entry_index_loop(buckets, target_entry_index, next_slot, remaining_probes - 1u64),
+                                false -> buckets.length
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+public machine remove_captured_application(
+    entries: @mutable [CapturedInstanceEntry],
+    buckets: @mutable [u32],
+    overflow: @mutable [CapturedDeclarationRef],
+    entry_count: u64,
+    instance_symbol: |callable_table|::RowHandle,
+    removed_application: |callable_table|::RowHandle
+) -> u64
+    requires entry_count <= entries.length
+    ensures result <= entries.length
+{
+    match buckets.length == 0u64 || (buckets.length & (buckets.length - 1u64)) != 0u64 {
+        true -> entry_count,
+        false -> {
+            let lookup: CapturedLookupSlot = find_captured_slot(entries, buckets, entry_count, instance_symbol);
+            match !lookup.found {
+                true -> entry_count,
+                false -> {
+                    let entry_position: u64 = lookup.entry_index as u64;
+                    match entry_position < entry_count && entry_position < entries.length {
+                        false -> entry_count,
+                        true -> {
+                            let existing: CapturedInstanceEntry = entries[entry_position];
+                            let became_empty: bool = match existing.overflow_count == 0u32 {
+                                true -> |callable_table|::row_handles_equal(existing.primary_ref.application_handle, removed_application),
+                                false -> {
+                                    let slice_start: u64 = existing.overflow_start as u64;
+                                    let slice_count: u64 = existing.overflow_count as u64;
+                                    match slice_start <= overflow.length && slice_count <= overflow.length - slice_start {
+                                        false -> false,
+                                        true -> {
+                                            let compacted_end: u64 = compact_overflow_excluding_application_loop(
+                                                overflow,
+                                                slice_start,
+                                                slice_start + slice_count,
+                                                slice_start,
+                                                removed_application
+                                            );
+                                            let remaining_count: u64 = match compacted_end >= slice_start {
+                                                true -> compacted_end - slice_start,
+                                                false -> 0u64
+                                            };
+                                            match remaining_count == 0u64 {
+                                                true -> true,
+                                                false ->
+                                                    match remaining_count == 1u64 && slice_start < overflow.length {
+                                                        true -> {
+                                                            entries[entry_position] = CapturedInstanceEntry {
+                                                                instance_symbol: existing.instance_symbol,
+                                                                primary_ref: overflow[slice_start],
+                                                                overflow_start: 0u32,
+                                                                overflow_count: 0u32
+                                                            };
+                                                            false
+                                                        },
+                                                        false ->
+                                                            match remaining_count <= MAX_CAPACITY && slice_start < overflow.length {
+                                                                true -> {
+                                                                    entries[entry_position] = CapturedInstanceEntry {
+                                                                        instance_symbol: existing.instance_symbol,
+                                                                        primary_ref: overflow[slice_start],
+                                                                        overflow_start: existing.overflow_start,
+                                                                        overflow_count: remaining_count as u32
+                                                                    };
+                                                                    false
+                                                                },
+                                                                false -> false
+                                                            }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            };
+                            match !became_empty || lookup.slot_index >= buckets.length {
+                                true -> entry_count,
+                                false -> {
+                                    let next_scan: u64 = (lookup.slot_index + 1u64) & (buckets.length - 1u64);
+                                    let bucket_capacity: u64 = buckets.length;
+                                    match next_scan < bucket_capacity {
+                                        true -> {
+                                            backward_shift_delete_loop(entries, buckets, entry_count, lookup.slot_index, next_scan, bucket_capacity);
+                                        },
+                                        false -> {
+                                            buckets[lookup.slot_index] = EMPTY_BUCKET;
+                                        }
+                                    };
+                                    let last_entry_position: u64 = entry_count - 1u64;
+                                    match entry_position < last_entry_position && last_entry_position <= MAX_CAPACITY {
+                                        true -> {
+                                            let moved_entry: CapturedInstanceEntry = entries[last_entry_position];
+                                            entries[entry_position] = moved_entry;
+                                            let moved_start_slot: u64 = hash_symbol_handle(moved_entry.instance_symbol) & (buckets.length - 1u64);
+                                            match moved_start_slot < buckets.length {
+                                                true -> {
+                                                    let moved_slot: u64 = find_slot_for_entry_index_loop(
+                                                        buckets,
+                                                        last_entry_position as u32,
+                                                        moved_start_slot,
+                                                        bucket_capacity
+                                                    );
+                                                    match moved_slot < buckets.length && entry_position <= MAX_CAPACITY {
+                                                        true -> {
+                                                            buckets[moved_slot] = entry_position as u32;
+                                                        },
+                                                        false -> {
+                                                        }
+                                                    };
+                                                },
+                                                false -> {
+                                                }
+                                            };
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                    last_entry_position
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine count_captured_declarations_for_instance(
+    entries: @[CapturedInstanceEntry],
+    buckets: @[u32],
+    entry_count: u64,
+    instance_symbol: |callable_table|::RowHandle
+) -> u64
+    requires entry_count <= entries.length
+{
+    match !|callable_table|::is_valid_row_handle(instance_symbol) {
+        true -> 0u64,
+        false -> {
+            let lookup: CapturedLookupSlot = find_captured_slot(entries, buckets, entry_count, instance_symbol);
+            match !lookup.found {
+                true -> 0u64,
+                false -> {
+                    let entry_position: u64 = lookup.entry_index as u64;
+                    match entry_position < entry_count && entry_position < entries.length {
+                        false -> 0u64,
+                        true ->
+                            match entries[entry_position].overflow_count == 0u32 {
+                                true -> 1u64,
+                                false -> entries[entry_position].overflow_count as u64
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine captured_declaration_at_position(
+    entries: @[CapturedInstanceEntry],
+    buckets: @[u32],
+    overflow: @[CapturedDeclarationRef],
+    entry_count: u64,
+    instance_symbol: |callable_table|::RowHandle,
+    result_position: u64
+) -> CapturedDeclarationRef
+    requires entry_count <= entries.length
+{
+    let lookup: CapturedLookupSlot = find_captured_slot(entries, buckets, entry_count, instance_symbol);
+    match !lookup.found {
+        true -> empty_captured_ref(),
+        false -> {
+            let entry_position: u64 = lookup.entry_index as u64;
+            match entry_position < entry_count && entry_position < entries.length {
+                false -> empty_captured_ref(),
+                true -> {
+                    let entry: CapturedInstanceEntry = entries[entry_position];
+                    match entry.overflow_count == 0u32 {
+                        true ->
+                            match result_position == 0u64 {
+                                true -> entry.primary_ref,
+                                false -> empty_captured_ref()
+                            },
+                        false -> {
+                            let slice_start: u64 = entry.overflow_start as u64;
+                            let slice_count: u64 = entry.overflow_count as u64;
+                            match result_position < slice_count && slice_start <= overflow.length && result_position < overflow.length - slice_start {
+                                true -> overflow[slice_start + result_position],
+                                false -> empty_captured_ref()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

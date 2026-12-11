@@ -285,7 +285,7 @@ pub(super) struct PreparedModuleImport {
 
 #[derive(Clone, Default)]
 pub(super) struct ModulePathIndex {
-    pub(super) paths: arena::HandleKeyMap<SymbolHandle, Arc<str>>,
+    pub(super) paths: FlatIndexMap<SymbolHandle, Arc<str>>,
 }
 
 /*

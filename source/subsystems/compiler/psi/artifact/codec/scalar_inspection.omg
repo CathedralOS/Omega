@@ -1,4 +1,4 @@
-// Close isolated unsigned scalar machines and a pair linked by one direct call.
+// Close the checked declarations, machine bodies, and direct calls of a named scalar program.
 use {psi_artifact_wire}/scalar_module_declarations.omg as scope;
 use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/semantic_prefix.omg as prefix;
@@ -10,11 +10,18 @@ use closed_module.omg as closed;
 public data MachineSummary [copy] {
     id: u64;
     body: |scalar|::ScalarBodyResult;
+    first_parameter: u64;
+    first_operation: u64;
+}
+
+public data ScalarProgram {
+    entry: |prefix|::CallableEntry;
+    count: u64;
+    machines: [MachineSummary; 128];
 }
 
 public data Inspection {
-    case Scalar(machine: u64, body: |scalar|::ScalarBodyResult, fingerprint: [u8; 32]);
-    case DirectCall(entry: u64, first: MachineSummary, second: MachineSummary, fingerprint: [u8; 32]);
+    case Program(summary: ScalarProgram, fingerprint: [u8; 32]);
     case RecordRefusal(reason: |records|::InspectionRecords);
     case UnsupportedShape;
 }
@@ -52,9 +59,8 @@ public machine read_with_arguments(
                 layout.sections.has_debug || layout.seal_count != 0 -> Inspection::UnsupportedShape,
                 _ ->
                     match layout.entry {
-                        |prefix|::CallableEntry::Machine { id } ->
-                            close_scalar(@bytes[start..start + len], layout, @metadata, id, parameters, operations, arguments),
-                        _ -> Inspection::UnsupportedShape
+                        |prefix|::CallableEntry::Boundary { id } -> Inspection::UnsupportedShape,
+                        _ -> close_scalar(@bytes[start..start + len], layout, @metadata, parameters, operations, arguments)
                     }
             }
         },
@@ -66,7 +72,6 @@ machine close_scalar(
     bytes: @[u8],
     layout: |records|::RecordLayout,
     metadata: @|publication|::PublishedEntryMetadata,
-    machine: u64,
     parameters: @mutable [|scalar|::ScalarValue],
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64]
@@ -74,35 +79,107 @@ machine close_scalar(
     terminates?
 {
     mutable types: [u32; 1024];
-    mutable widths: [u16; 4096];
-    let none: |scalar|::DirectCallSite = |scalar|::DirectCallSite { block: 0, operation: 0, callee: 0 };
+    mutable scalar_types: [|scalar|::ScalarType; 4096];
+    mutable graph: |scope|::ScalarGraph;
+    mutable summary: ScalarProgram;
+    mutable known: [u64; 128];
     transition {
         bytes.length == 0 -> Inspection::UnsupportedShape,
-        !within_work(layout.work, bytes.length, parameters.length, operations.length) || layout.identity_count > widths.length ->
+        !within_work(layout.work, bytes.length, parameters.length, operations.length) || layout.identity_count > scalar_types.length ->
             Inspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
-        !|scope|::fixed_unsigned_widths(bytes, layout.identity_count, @mutable widths[..]) -> Inspection::UnsupportedShape,
-        _ ->
-            match |scope|::read(bytes, layout.next_semantic_table, layout.identity_count, machine, @mutable types[..]) {
-                |scope|::ScalarDeclarationResult::Located { layout as decl } -> {
-                    let body: |scalar|::ScalarBodyResult = checked_body(bytes, decl, decl.machine_start, none, @widths[..], parameters, operations, arguments);
-                    let known: [u64; 1] = [machine];
-                    transition {
-                        !body.ok || !|scope|::complete_tail(bytes, body.next_offset) -> Inspection::UnsupportedShape,
-                        !attached(layout, metadata, @known[..]) -> Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidDeclarations },
-                        _ -> Inspection::Scalar {
-                                machine: machine,
-                                body: body,
-                                fingerprint: layout.semantic_identity.program_fingerprint
-                            }
-                    }
-                },
-                _ ->
-                    match |scope|::read_direct_call(bytes, layout.next_semantic_table, layout.identity_count, machine, @mutable types[..]) {
-                        |scope|::DirectCallResult::Located { layout as pair } ->
-                            close_pair(bytes, layout, metadata, machine, pair, @widths[..], parameters, operations, arguments),
-                        _ -> Inspection::UnsupportedShape
+        !|scope|::scalar_types(bytes, layout.identity_start, layout.identity_count, @mutable scalar_types[..]) -> Inspection::UnsupportedShape,
+        !|scope|::decode_graph(bytes, layout.identity_start, layout.next_semantic_table, layout.identity_count, @mutable types[..], @mutable graph) ->
+            Inspection::UnsupportedShape,
+        graph.count > summary.machines.length || graph.count > known.length -> Inspection::UnsupportedShape,
+        _ -> {
+            summary.entry = layout.entry;
+            summary.count = graph.count;
+            transition {
+                !bodies(bytes, @graph, @scalar_types[..], parameters, operations, arguments, @mutable summary, @mutable known[..], 0, graph.body_start, 0, 0, 0) ->
+                    Inspection::UnsupportedShape,
+                !linked(@graph, @summary, parameters, operations, arguments, 0) || !reachable(@graph, layout.entry) -> Inspection::UnsupportedShape,
+                !attached(layout, metadata, @known[0..graph.count]) -> Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidDeclarations },
+                _ -> Inspection::Program {
+                        summary: move summary,
+                        fingerprint: layout.semantic_identity.program_fingerprint
                     }
             }
+        }
+    }
+}
+
+machine bodies(
+    bytes: @[u8],
+    graph: @|scope|::ScalarGraph,
+    scalar_types: @[|scalar|::ScalarType],
+    parameters: @mutable [|scalar|::ScalarValue],
+    operations: @mutable [|scalar|::ScalarOperation],
+    arguments: @mutable [u64],
+    summary: @mutable ScalarProgram,
+    known: @mutable [u64],
+    i: u64,
+    offset: u64,
+    first_parameter: u64,
+    first_operation: u64,
+    first_argument: u64
+) -> bool
+    terminates?
+{
+    let pc: u64 = parameters.length;
+    let oc: u64 = operations.length;
+    transition {
+        i == graph.count -> |scope|::complete_tail(bytes, offset),
+        i >= graph.rows.length || i >= summary.machines.length || i >= known.length || first_parameter > pc || first_operation > oc -> false,
+        _ -> {
+            let machine_row: |scope|::GraphMachine = graph.rows[i];
+            let first: u64 = machine_row.first_call;
+            let count: u64 = machine_row.call_count;
+            transition {
+                first > graph.sites.length || count > graph.sites.length - first -> false,
+                _ -> {
+                    let body: |scalar|::ScalarBodyResult = checked_body(
+                        bytes,
+                        machine_row.decl,
+                        offset,
+                        @graph.sites[first..first + count],
+                        scalar_types,
+                        @mutable parameters[first_parameter..pc],
+                        @mutable operations[first_operation..oc],
+                        arguments,
+                        first_argument
+                    );
+                    transition {
+                        !body.ok || body.next_offset <= offset || body.parameter_count > pc - first_parameter || body.operation_count > oc - first_operation ->
+                            false,
+                        _ -> {
+                            summary.machines[i] = MachineSummary {
+                                id: machine_row.decl.machine,
+                                body: body,
+                                first_parameter: first_parameter,
+                                first_operation: first_operation
+                            };
+                            known[i] = machine_row.decl.
+                            machine;
+                            bodies(
+                                bytes,
+                                graph,
+                                scalar_types,
+                                parameters,
+                                operations,
+                                arguments,
+                                summary,
+                                known,
+                                i + 1,
+                                body.next_offset,
+                                first_parameter + body.parameter_count,
+                                first_operation + body.operation_count,
+                                body.argument_end
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -110,16 +187,17 @@ machine checked_body(
     bytes: @[u8],
     decl: |scope|::ScalarDeclarationLayout,
     start: u64,
-    site: |scalar|::DirectCallSite,
-    widths: @[u16],
+    sites: @[|scalar|::DirectCallSite],
+    scalar_types: @[|scalar|::ScalarType],
     parameters: @mutable [|scalar|::ScalarValue],
     operations: @mutable [|scalar|::ScalarOperation],
-    arguments: @mutable [u64]
+    arguments: @mutable [u64],
+    first_argument: u64
 ) -> |scalar|::ScalarBodyResult
     terminates?
 {
     mutable types: [u32; 1024];
-    mutable body: |scalar|::ScalarBodyResult = |scalar|::read_with_call(
+    mutable body: |scalar|::ScalarBodyResult = |scalar|::read_sites(
         bytes,
         start,
         decl.machine,
@@ -128,12 +206,19 @@ machine checked_body(
         @mutable types[..],
         parameters,
         operations,
-        site,
-        arguments
+        sites,
+        arguments,
+        first_argument
     );
     let result: u64 = decl.result_type as u64;
     body.ok = body.ok && body.parameter_count == decl.parameter_count && body.parameter_count <= parameters.length && body.operation_count <= operations.length
-        && result < widths.length && widths[result] == body.result.width && matching_parameters(@types[..], widths, parameters, body.parameter_count, 0);
+        && result < scalar_types.length && |scalar|::same_type(scalar_types[result], body.result.scalar_type) && matching_parameters(
+        @types[..],
+        scalar_types,
+        parameters,
+        body.parameter_count,
+        0
+    );
     body
 }
 
@@ -148,77 +233,205 @@ machine attached(
     !layout.sections.has_publication || |publication|::pub_validate_declarations(metadata, @empty[0..0], @empty[0..0], known)
 }
 
-machine close_pair(
-    bytes: @[u8],
-    layout: |records|::RecordLayout,
-    metadata: @|publication|::PublishedEntryMetadata,
-    entry: u64,
-    pair: |scope|::DirectCallLayout,
-    widths: @[u16],
-    parameters: @mutable [|scalar|::ScalarValue],
-    operations: @mutable [|scalar|::ScalarOperation],
-    arguments: @mutable [u64]
-) -> Inspection
+machine linked(
+    graph: @|scope|::ScalarGraph,
+    summary: @ScalarProgram,
+    params: @[|scalar|::ScalarValue],
+    ops: @[|scalar|::ScalarOperation],
+    arguments: @[u64],
+    i: u64
+) -> bool
     terminates?
 {
-    let none: |scalar|::DirectCallSite = |scalar|::DirectCallSite { block: 0, operation: 0, callee: 0 };
-    let site: |scalar|::DirectCallSite = |scalar|::DirectCallSite {
-        block: pair.block,
-        operation: pair.operation,
-        callee: pair.callee
-    };
-    let first_calls: bool = pair.first.
-    machine == pair.caller;
-    let first_site: |scalar|::DirectCallSite = match first_calls {
-        true -> site,
-        _ -> none
-    };
-    let second_site: |scalar|::DirectCallSite = match first_calls {
-        true -> none,
-        _ -> site
-    };
-    let first: |scalar|::ScalarBodyResult = checked_body(bytes, pair.first, pair.first.machine_start, first_site, widths, parameters, operations, arguments);
-    let p: u64 = first.parameter_count;
-    let o: u64 = first.operation_count;
-    let param_capacity: u64 = parameters.length;
-    let op_capacity: u64 = operations.length;
     transition {
-        !first.ok || p > param_capacity || o > op_capacity -> Inspection::UnsupportedShape,
+        i == graph.count -> true,
+        i >= summary.machines.length -> false,
         _ -> {
-            let second: |scalar|::ScalarBodyResult = checked_body(
-                bytes,
-                pair.second,
-                first.next_offset,
-                second_site,
-                widths,
-                @mutable parameters[p..param_capacity],
-                @mutable operations[o..op_capacity],
-                arguments
-            );
-            let known: [u64; 2] = [pair.first.machine, pair.second.machine];
-            transition {
-                !second.ok || !|scope|::complete_tail(bytes, second.next_offset) -> Inspection::UnsupportedShape,
-                first_calls && !|scalar|::call_matches(first, second, site, @parameters[0..p], @operations[0..o], @parameters[p..param_capacity], arguments) ->
-                    Inspection::UnsupportedShape,
-                !first_calls && !|scalar|::call_matches(second, first, site, @parameters[p..param_capacity], @operations[o..op_capacity], @parameters[0..p], arguments) ->
-                    Inspection::UnsupportedShape,
-                !attached(layout, metadata, @known[..]) -> Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidDeclarations },
-                _ ->
-                    Inspection::DirectCall {
-                        entry: entry,
-                        first: MachineSummary { id: pair.first.machine, body: first },
-                        second: MachineSummary { id: pair.second.machine, body: second },
-                        fingerprint: layout.semantic_identity.program_fingerprint
-                    }
+            let row: MachineSummary = summary.machines[i];
+            transition row.first_operation <= ops.length && row.first_parameter <= params.length && check_calls(
+                    graph,
+                    summary,
+                    params,
+                    @params[row.first_parameter..params.length],
+                    @ops[row.first_operation..ops.length],
+                    arguments,
+                    row,
+                    0
+                ) {
+                true -> linked(graph, summary, params, ops, arguments, i + 1),
+                _ -> false
             }
         }
     }
 }
 
-// Four linear scans cover identity resolution, declarations and contract
-// comparison. Each parameter or operation carries a 20-byte value declaration.
-// Only their rows take part in pairwise comparisons for duplicate definitions,
-// operation identities and pairs of operands.
+// Scan each caller's executable operations once. read_sites already matched
+// every call with the scope, retained behavior and authored formation records.
+machine check_calls(
+    graph: @|scope|::ScalarGraph,
+    summary: @ScalarProgram,
+    params: @[|scalar|::ScalarValue],
+    caller_params: @[|scalar|::ScalarValue],
+    caller_ops: @[|scalar|::ScalarOperation],
+    arguments: @[u64],
+    caller: MachineSummary,
+    i: u64
+) -> bool
+    terminates?
+{
+    transition {
+        i == caller.body.operation_count -> true,
+        i >= caller_ops.length -> false,
+        caller_ops[i].kind != |scalar|::SCALAR_CALL -> check_calls(graph, summary, params, caller_params, caller_ops, arguments, caller, i + 1),
+        _ -> {
+            let op: |scalar|::ScalarOperation = caller_ops[i];
+            let target: u64 = |scope|::machine_index(graph, op.callee);
+            let site: |scalar|::DirectCallSite = |scalar|::DirectCallSite {
+                block: caller.body.entry_block,
+                operation: op.id,
+                callee: op.callee
+            };
+            transition {
+                target >= graph.count || target >= summary.machines.length -> false,
+                _ -> {
+                    let callee: MachineSummary = summary.machines[target];
+                    transition callee.first_parameter <= params.length && |scalar|::call_at(
+                            caller.body,
+                            callee.body,
+                            site,
+                            caller_params,
+                            caller_ops,
+                            @params[callee.first_parameter..params.length],
+                            arguments,
+                            i
+                        ) {
+                        true -> check_calls(graph, summary, params, caller_params, caller_ops, arguments, caller, i + 1),
+                        _ -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Empty recursion facts require an acyclic graph. An explicit entry must
+// reach every declaration. With no entry, inspect each component.
+data Reachability {
+    marks: [u8; 128];
+    machines: [u64; 128];
+    next_call: [u64; 128];
+    finished: u64;
+}
+machine reachable(
+    graph: @|scope|::ScalarGraph,
+    entry: |prefix|::CallableEntry
+) -> bool
+    terminates?
+{
+    mutable walk: Reachability;
+    transition graph.count <= walk.marks.length {
+        false -> false,
+        true ->
+            match entry {
+                |prefix|::CallableEntry::None -> visit_components(graph, @mutable walk, 0),
+                |prefix|::CallableEntry::Machine { id } -> {
+                    let root: u64 = |scope|::machine_index(graph, id);
+                    start_component(graph, @mutable walk, root) && walk.finished == graph.count
+                },
+                _ -> false
+            }
+    }
+}
+
+// A library has no process entry. Check every component, including exported
+// functions independent of one another; all still have empty recursion facts.
+machine visit_components(
+    graph: @|scope|::ScalarGraph,
+    walk: @mutable Reachability,
+    i: u64
+) -> bool
+    terminates?
+{
+    transition {
+        i == graph.count -> (walk.finished == graph.count),
+        i >= walk.marks.length -> false,
+        walk.marks[i] == 2 -> visit_components(graph, walk, i + 1),
+        !start_component(graph, walk, i) -> false,
+        _ -> visit_components(graph, walk, i + 1)
+    }
+}
+machine start_component(
+    graph: @|scope|::ScalarGraph,
+    walk: @mutable Reachability,
+    i: u64
+) -> bool
+    terminates?
+{
+    transition {
+        i >= graph.count || i >= walk.marks.length || walk.marks[i] != 0 -> false,
+        _ -> {
+            walk.marks[i] = 1;
+            walk.machines[0] = i;
+            walk.next_call[0] = 0;
+            walk_graph(graph, walk, 1)
+        }
+    }
+}
+machine walk_graph(
+    graph: @|scope|::ScalarGraph,
+    walk: @mutable Reachability,
+    depth: u64
+) -> bool
+    terminates?
+{
+    transition {
+        depth == 0 -> true,
+        depth > walk.machines.length -> false,
+        _ -> {
+            let top: u64 = depth - 1;
+            let owner: u64 = walk.machines[top];
+            transition {
+                owner >= graph.count || owner >= graph.rows.length || owner >= walk.marks.length -> false,
+                _ -> {
+                    let row: |scope|::GraphMachine = graph.rows[owner];
+                    let next: u64 = walk.next_call[top];
+                    transition {
+                        next == row.call_count && walk.finished < graph.count -> {
+                            walk.marks[owner] = 2;
+                            walk.finished = walk.finished + 1;
+                            walk_graph(graph, walk, top)
+                        },
+                        next >= row.call_count || row.first_call >= graph.sites.length || next >= graph.sites.length - row.first_call || next >= graph.sites.length ->
+                            false,
+                        _ -> {
+                            let site: u64 = row.first_call +% next;
+                            let target: u64 = match site < graph.sites.length {
+                                true -> |scope|::machine_index(graph, graph.sites[site].callee),
+                                _ -> graph.count
+                            };
+                            walk.next_call[top] = next + 1;
+                            transition {
+                                target >= graph.count || target >= walk.marks.length || walk.marks[target] == 1 -> false,
+                                walk.marks[target] == 2 -> walk_graph(graph, walk, depth),
+                                depth >= walk.machines.length -> false,
+                                _ -> {
+                                    walk.marks[target] = 1;
+                                    walk.machines[depth] = target;
+                                    walk.next_call[depth] = 0;
+                                    walk_graph(graph, walk, depth + 1)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+// Bytes cover decoding, indexed identity resolution, declaration copies and
+// call graph traversal. Each parameter and operation contains at least a
+// 20-byte value declaration. SSA identity uniqueness and each operand's
+// previously defined value may require pairwise row comparisons.
 machine within_work(
     work: |loading|::LoadAccount,
     bytes: u64,
@@ -251,7 +464,7 @@ machine within_work(
 
 machine matching_parameters(
     types: @[u32],
-    widths: @[u16],
+    scalar_types: @[|scalar|::ScalarType],
     values: @[|scalar|::ScalarValue],
     count: u64,
     i: u64
@@ -264,8 +477,8 @@ machine matching_parameters(
         _ -> {
             let index: u64 = types[i] as u64;
             transition {
-                index >= widths.length || widths[index] != values[i].width -> false,
-                _ -> matching_parameters(types, widths, values, count, i + 1)
+                index >= scalar_types.length || !|scalar|::same_type(scalar_types[index], values[i].scalar_type) -> false,
+                _ -> matching_parameters(types, scalar_types, values, count, i + 1)
             }
         }
     }

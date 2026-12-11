@@ -46,14 +46,24 @@ pub(crate) fn open_absolute_directory_nofollow(
 ) -> Result<CapabilityDirectory, std::io::Error> {
     use std::path::Component;
 
-    let mut anchor = PathBuf::new();
-    let mut relative_components = Vec::new();
+    let mut prefix_anchor: Option<PathBuf> = None;
+    let mut has_root_dir = false;
+    let mut relative_components: Vec<&OsStr> = Vec::new();
     for component in canonical_root.components() {
         match component {
-            Component::Prefix(prefix) => anchor.push(prefix.as_os_str()),
-            Component::RootDir => anchor.push(component.as_os_str()),
+            Component::Prefix(prefix) => {
+                prefix_anchor
+                    .get_or_insert_with(PathBuf::new)
+                    .push(prefix.as_os_str());
+            }
+            Component::RootDir => {
+                has_root_dir = true;
+                if let Some(anchor) = &mut prefix_anchor {
+                    anchor.push(component.as_os_str());
+                }
+            }
             Component::CurDir => {}
-            Component::Normal(name) => relative_components.push(name.to_os_string()),
+            Component::Normal(name) => relative_components.push(name),
             Component::ParentDir => {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::InvalidInput,
@@ -62,16 +72,20 @@ pub(crate) fn open_absolute_directory_nofollow(
             }
         }
     }
-    if anchor.as_os_str().is_empty() {
+    let anchor: &Path = if let Some(anchor) = prefix_anchor.as_deref() {
+        anchor
+    } else if has_root_dir {
+        Path::new(std::path::MAIN_SEPARATOR_STR)
+    } else {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
             "canonical directory is not absolute",
         ));
-    }
+    };
 
-    let mut directory = CapabilityDirectory::open_ambient_dir(&anchor, ambient_authority())?;
+    let mut directory = CapabilityDirectory::open_ambient_dir(anchor, ambient_authority())?;
     for component in relative_components {
-        directory = directory.open_dir_nofollow(&component)?;
+        directory = directory.open_dir_nofollow(component)?;
     }
     let metadata = directory.dir_metadata()?;
     if !metadata.is_dir() {
@@ -235,15 +249,18 @@ pub(crate) fn require_unchanged_entry(
     display_path: &Path,
 ) -> Result<(), SourceResolveError> {
     require_same_entry(initial, observed, display_path)?;
-    let same_modified =
-        initial.modified().at(display_path)? == observed.modified().at(display_path)?;
     #[cfg(unix)]
     let same_change_time =
         { initial.ctime() == observed.ctime() && initial.ctime_nsec() == observed.ctime_nsec() };
     #[cfg(not(unix))]
     let same_change_time = true;
 
-    if initial.len() != observed.len() || !same_modified || !same_change_time {
+    if initial.len() != observed.len() || !same_change_time {
+        return Err(local_source_changed(display_path));
+    }
+    let same_modified =
+        initial.modified().at(display_path)? == observed.modified().at(display_path)?;
+    if !same_modified {
         return Err(local_source_changed(display_path));
     }
     Ok(())

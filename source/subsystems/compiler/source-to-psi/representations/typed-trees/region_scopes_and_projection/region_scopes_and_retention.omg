@@ -1,0 +1,299 @@
+/*
+    Pure-Omega port of typed-trees `definitions/trait_definition/applications/regions.rs`
+    and `retention.rs`:
+    - parameter_application reverse lookup + binary-search scope start resolution
+    - zero-parameter / zero-lifetime fast path skipping identity scope framing
+    - single-buffer flattened identity scope framing (eliminating nested Vecs)
+    - invocation-frame prefix analysis (`keeps_declared_signatures`, `is_abstract_projection_equivalent`)
+    - hoisted lifetime-owner frame matching in `TraitApplicationEnvironment::lifetime_identity`.
+*/
+
+public const INVALID_U64: u64 = 18446744073709551615u64;
+
+public const SYM_OTHER: u8 = 0u8;
+public const SYM_MACHINE: u8 = 1u8;
+public const SYM_TRAIT: u8 = 2u8;
+
+public data SubstitutionEntry [copy] {
+    binder: u64;
+    actual_ref: u64;
+    is_type_arg: bool;
+}
+
+public data RegionScopeHeader [copy] {
+    declaration_symbol: u64;
+    declaration_kind: u8;
+    owner_symbol: u64;
+    lifetime_count: u64;
+}
+
+public data FlatIdentityScope [copy] {
+    declaration_symbol: u64;
+    owner_symbol: u64;
+    arg_start: u64;
+    arg_end: u64;
+    lifetime_count: u64;
+}
+
+public data ParamAppLookup [copy] {
+    found: bool;
+    actual_ref: u64;
+    outer_scope_idx: u64;
+}
+
+/*
+    Mirrors fast-path checks in `portable_application_identity`, `application_identity`,
+    and `portable_lifetime_arguments`: when a trait declares no type parameters and
+    no lifetime parameters, identity computation needs zero scope frames.
+*/
+public machine scope_identity_needs_frames(
+    trait_type_param_count: u64,
+    trait_lifetime_param_count: u64
+) -> bool {
+    trait_type_param_count > 0u64 || trait_lifetime_param_count > 0u64
+}
+
+machine find_last_substitution_loop(
+    substitutions: @[SubstitutionEntry],
+    parameter: u64,
+    remaining: u64
+) -> u64
+    requires remaining <= substitutions.length
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> INVALID_U64,
+        false -> {
+            let idx: u64 = remaining - 1u64;
+            match substitutions[idx].binder == parameter {
+                true -> idx,
+                false -> find_last_substitution_loop(substitutions, parameter, idx)
+            }
+        }
+    }
+}
+
+machine partition_point_le_loop(
+    starts: @[u64],
+    ordinal: u64,
+    lo: u64,
+    hi: u64,
+    budget: u64
+) -> u64
+    requires lo <= hi && hi <= starts.length
+    terminates by budget
+{
+    match budget == 0u64 || lo >= hi {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match mid < hi && mid < starts.length {
+                false -> lo,
+                true ->
+                    match starts[mid] <= ordinal {
+                        true -> partition_point_le_loop(starts, ordinal, mid + 1u64, hi, budget - 1u64),
+                        false -> partition_point_le_loop(starts, ordinal, lo, mid, budget - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+/*
+    Mirrors `AppliedTraitScope::parameter_application`: finds the innermost
+    matching substitution by scanning backward and resolves its enclosing scope
+    index via `partition_point(|start| start <= ordinal) - 1`.
+*/
+public machine resolve_parameter_application(
+    substitutions: @[SubstitutionEntry],
+    scope_starts: @[u64],
+    parameter: u64
+) -> ParamAppLookup {
+    let ordinal: u64 = find_last_substitution_loop(substitutions, parameter, substitutions.length);
+    match ordinal == INVALID_U64 || ordinal >= substitutions.length {
+        true -> ParamAppLookup { found: false, actual_ref: 0u64, outer_scope_idx: 0u64 },
+        false -> {
+            let pp: u64 = partition_point_le_loop(scope_starts, ordinal, 0u64, scope_starts.length, 64u64);
+            match pp == 0u64 {
+                true -> ParamAppLookup { found: false, actual_ref: 0u64, outer_scope_idx: 0u64 },
+                false -> ParamAppLookup {
+                        found: true,
+                        actual_ref: substitutions[ordinal].actual_ref,
+                        outer_scope_idx: pp - 1u64
+                    }
+            }
+        }
+    }
+}
+
+/*
+    Mirrors flattened `with_identity_scopes`: maps each scope frame into an
+    O(1) `[arg_start, arg_end)` slice over one shared flat substitution buffer
+    rather than allocating a separate Vec per frame.
+*/
+machine build_flat_scopes_loop(
+    regions: @[RegionScopeHeader],
+    scope_starts: @[u64],
+    total_substitutions: u64,
+    out_scopes: @mutable [FlatIdentityScope],
+    idx: u64,
+    limit: u64
+) -> u64
+    requires idx <= limit && limit <= regions.length && limit <= scope_starts.length && limit <= out_scopes.length
+    terminates by limit - idx
+{
+    match idx < limit {
+        false -> limit,
+        true -> {
+            let start: u64 = scope_starts[idx];
+            let end_val: u64 = match idx + 1u64 < scope_starts.length {
+                true -> scope_starts[idx + 1u64],
+                false -> total_substitutions
+            };
+            let clamped_start: u64 = match start <= total_substitutions {
+                true -> start,
+                false -> total_substitutions
+            };
+            let clamped_end: u64 = match end_val >= clamped_start && end_val <= total_substitutions {
+                true -> end_val,
+                false -> clamped_start
+            };
+            let region: RegionScopeHeader = regions[idx];
+            out_scopes[idx] = FlatIdentityScope {
+                declaration_symbol: region.declaration_symbol,
+                owner_symbol: region.owner_symbol,
+                arg_start: clamped_start,
+                arg_end: clamped_end,
+                lifetime_count: region.lifetime_count
+            };
+            build_flat_scopes_loop(regions, scope_starts, total_substitutions, out_scopes, idx + 1u64, limit)
+        }
+    }
+}
+
+public machine build_flat_identity_scopes(
+    regions: @[RegionScopeHeader],
+    scope_starts: @[u64],
+    total_substitutions: u64,
+    out_scopes: @mutable [FlatIdentityScope]
+) -> u64 {
+    let min_rs: u64 = match regions.length < scope_starts.length {
+        true -> regions.length,
+        false -> scope_starts.length
+    };
+    let limit: u64 = match min_rs < out_scopes.length {
+        true -> min_rs,
+        false -> out_scopes.length
+    };
+    build_flat_scopes_loop(regions, scope_starts, total_substitutions, out_scopes, 0u64, limit)
+}
+
+machine count_machine_prefix_loop(
+    regions: @[RegionScopeHeader],
+    idx: u64
+) -> u64
+    requires idx <= regions.length
+    terminates by regions.length - idx
+{
+    match idx < regions.length {
+        false -> idx,
+        true ->
+            match regions[idx].declaration_symbol != 0u64 && regions[idx].declaration_kind == SYM_MACHINE {
+                true -> count_machine_prefix_loop(regions, idx + 1u64),
+                false -> idx
+            }
+    }
+}
+
+machine suffix_lifetimes_empty_loop(
+    regions: @[RegionScopeHeader],
+    idx: u64
+) -> bool
+    requires idx <= regions.length
+    terminates by regions.length - idx
+{
+    match idx < regions.length {
+        false -> true,
+        true ->
+            match regions[idx].lifetime_count == 0u64 {
+                false -> false,
+                true -> suffix_lifetimes_empty_loop(regions, idx + 1u64)
+            }
+    }
+}
+
+/*
+    Mirrors `keeps_declared_signatures` and `is_abstract_projection_equivalent`.
+*/
+public machine scope_keeps_declared_signatures(
+    regions: @[RegionScopeHeader],
+    scope_starts: @[u64],
+    total_substitutions: u64,
+    trait_lifetime_param_count: u64
+) -> bool {
+    match trait_lifetime_param_count != 0u64 {
+        true -> false,
+        false -> {
+            let inv_frames: u64 = count_machine_prefix_loop(regions, 0u64);
+            match inv_frames < scope_starts.length {
+                false -> false,
+                true -> scope_starts[inv_frames] == total_substitutions
+            }
+        }
+    }
+}
+
+public machine scope_is_abstract_projection_equivalent(
+    regions: @[RegionScopeHeader],
+    scope_starts: @[u64],
+    total_substitutions: u64,
+    trait_type_param_count: u64,
+    trait_lifetime_param_count: u64
+) -> bool {
+    match trait_type_param_count != 0u64 || trait_lifetime_param_count != 0u64 {
+        true -> false,
+        false -> {
+            let inv_frames: u64 = count_machine_prefix_loop(regions, 0u64);
+            match inv_frames < scope_starts.length && inv_frames <= regions.length {
+                false -> false,
+                true -> scope_starts[inv_frames] == total_substitutions && suffix_lifetimes_empty_loop(regions, inv_frames)
+            }
+        }
+    }
+}
+
+/*
+    Mirrors hoisted `target_owner` reverse scan in `TraitApplicationEnvironment::lifetime_identity`:
+    finds the rightmost visible frame whose lifetime declaration owner matches `target_owner`.
+*/
+machine find_lifetime_owner_frame_loop(
+    frame_owners: @[u64],
+    target_owner: u64,
+    remaining: u64
+) -> u64
+    requires remaining <= frame_owners.length
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> INVALID_U64,
+        false -> {
+            let idx: u64 = remaining - 1u64;
+            match frame_owners[idx] == target_owner {
+                true -> idx,
+                false -> find_lifetime_owner_frame_loop(frame_owners, target_owner, idx)
+            }
+        }
+    }
+}
+
+public machine find_lifetime_owner_frame(
+    frame_owners: @[u64],
+    preceding_frames: u64,
+    target_owner: u64
+) -> u64 {
+    let limit: u64 = match preceding_frames <= frame_owners.length {
+        true -> preceding_frames,
+        false -> frame_owners.length
+    };
+    find_lifetime_owner_frame_loop(frame_owners, target_owner, limit)
+}

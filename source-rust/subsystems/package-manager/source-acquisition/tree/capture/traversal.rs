@@ -297,19 +297,35 @@ pub(super) fn close_captured_directory(
     Ok(())
 }
 
-enum VerifyTask<'a> {
+enum VerifyTask<'a, 'b> {
     Directory {
         parent_directory: Option<Arc<CapabilityDirectory>>,
         record: &'a CapturedDirectoryObservation,
     },
     MemberBatch {
         directory: Arc<CapabilityDirectory>,
-        members: Vec<&'a CapturedMemberObservation>,
+        members: &'b [&'a CapturedMemberObservation],
     },
 }
 
+enum VerifySink<'a, 'b, 'q> {
+    Local(&'q mut Vec<VerifyTask<'a, 'b>>),
+    Shared(&'q WorkQueue<VerifyTask<'a, 'b>>),
+}
+
+impl<'a, 'b> VerifySink<'a, 'b, '_> {
+    fn push_many(&mut self, items: impl IntoIterator<Item = VerifyTask<'a, 'b>>) {
+        match self {
+            Self::Local(stack) => stack.extend(items),
+            Self::Shared(queue) => queue.push_many(items),
+        }
+    }
+}
+
 fn group_by_parent<'a, T>(mut rows: Vec<(&'a Path, T)>) -> Vec<(&'a Path, Vec<T>)> {
-    rows.sort_by_key(|(left, _)| *left);
+    if !rows.is_sorted_by_key(|(left, _)| *left) {
+        rows.sort_unstable_by_key(|(left, _)| *left);
+    }
     let mut grouped: Vec<(&'a Path, Vec<T>)> = Vec::new();
     for (parent, item) in rows {
         if let Some((_, bucket)) = grouped.last_mut().filter(|(last, _)| *last == parent) {
@@ -372,7 +388,7 @@ pub(super) fn verify_captured_tree(
     let children_by_parent = group_by_parent(child_rows);
 
     let root_arc = Arc::new(root_directory.try_clone().at(root)?);
-    let mut initial_tasks: Vec<VerifyTask<'_>> = roots
+    let mut initial_tasks: Vec<VerifyTask<'_, '_>> = roots
         .into_iter()
         .map(|record| VerifyTask::Directory {
             parent_directory: None,
@@ -382,10 +398,10 @@ pub(super) fn verify_captured_tree(
 
     // Handle any orphan member observations whose parent was not recorded in
     // `observations.directories` (only possible in synthetic unit fixtures).
-    let mut orphan_members: Vec<(&Path, Vec<&CapturedMemberObservation>)> = Vec::new();
+    let mut orphan_members: Vec<(&Path, &[&CapturedMemberObservation])> = Vec::new();
     for (parent, members) in &members_by_parent {
         if dir_paths.binary_search(parent).is_err() {
-            orphan_members.push((*parent, members.clone()));
+            orphan_members.push((*parent, members.as_slice()));
         }
     }
 
@@ -407,9 +423,9 @@ pub(super) fn verify_captured_tree(
     };
 
     if workers <= 1 {
-        let queue = WorkQueue::new(initial_tasks);
-        while let Some((task, _guard)) = queue.pop() {
-            process_verify_task(task, &queue, &context)?;
+        while let Some(task) = initial_tasks.pop() {
+            let mut sink = VerifySink::Local(&mut initial_tasks);
+            process_verify_task(task, &mut sink, &context)?;
         }
     } else {
         // Reversing keeps the first root at the top of the Vec stack.
@@ -421,8 +437,9 @@ pub(super) fn verify_captured_tree(
             for _ in 0..workers {
                 scope.spawn(|| {
                     while let Some((task, _guard)) = queue.pop() {
+                        let mut sink = VerifySink::Shared(&queue);
                         if !failed.load(Ordering::Relaxed)
-                            && let Err(error) = process_verify_task(task, &queue, &context)
+                            && let Err(error) = process_verify_task(task, &mut sink, &context)
                         {
                             failed.store(true, Ordering::Relaxed);
                             queue.cancel();
@@ -442,7 +459,7 @@ pub(super) fn verify_captured_tree(
         let mut open_dirs = OpenDirectoryHandles::new(root_directory, root)?;
         for (parent, members) in orphan_members {
             let directory = open_dirs.open(parent, root)?;
-            verify_member_slice(&directory, root, &members, policy)?;
+            verify_member_slice(&directory, root, members, policy)?;
         }
     }
     Ok(())
@@ -458,10 +475,10 @@ struct VerifyContext<'a, 'b> {
     policy: SourceTreePolicy,
 }
 
-fn process_verify_task<'a>(
-    task: VerifyTask<'a>,
-    queue: &WorkQueue<VerifyTask<'a>>,
-    context: &VerifyContext<'a, '_>,
+fn process_verify_task<'a, 'b>(
+    task: VerifyTask<'a, 'b>,
+    sink: &mut VerifySink<'a, 'b, '_>,
+    context: &VerifyContext<'a, 'b>,
 ) -> Result<(), SourceResolveError> {
     match task {
         VerifyTask::Directory {
@@ -497,7 +514,12 @@ fn process_verify_task<'a>(
                         closed_names.push(name);
                     }
                 }
-                closed_names.sort();
+                if closed_names.len() != listed_names.len() {
+                    return Err(local_source_changed(&display_path));
+                }
+                if !closed_names.is_sorted() {
+                    closed_names.sort_unstable();
+                }
                 if closed_names != *listed_names {
                     return Err(local_source_changed(&display_path));
                 }
@@ -506,7 +528,7 @@ fn process_verify_task<'a>(
             if let Some(children) =
                 lookup_grouped(context.children_by_parent, record.relative_path.as_path())
             {
-                queue.push_many(children.iter().map(|child| VerifyTask::Directory {
+                sink.push_many(children.iter().map(|child| VerifyTask::Directory {
                     parent_directory: Some(Arc::clone(&directory)),
                     record: child,
                 }));
@@ -516,9 +538,9 @@ fn process_verify_task<'a>(
                 lookup_grouped(context.members_by_parent, record.relative_path.as_path())
             {
                 if context.parallel_members && members.len() >= 32 {
-                    queue.push_many(members.chunks(16).map(|batch| VerifyTask::MemberBatch {
+                    sink.push_many(members.chunks(16).map(|batch| VerifyTask::MemberBatch {
                         directory: Arc::clone(&directory),
-                        members: batch.to_vec(),
+                        members: batch,
                     }));
                 } else {
                     verify_member_slice(&directory, context.root, members, context.policy)?;
@@ -527,7 +549,7 @@ fn process_verify_task<'a>(
             Ok(())
         }
         VerifyTask::MemberBatch { directory, members } => {
-            verify_member_slice(&directory, context.root, &members, context.policy)
+            verify_member_slice(&directory, context.root, members, context.policy)
         }
     }
 }
@@ -539,7 +561,6 @@ fn verify_member_slice(
     policy: SourceTreePolicy,
 ) -> Result<(), SourceResolveError> {
     for member in members {
-        let display_path = root.join(&member.relative_path);
         let name = member
             .relative_path
             .file_name()
@@ -547,11 +568,23 @@ fn verify_member_slice(
         let metadata = match directory.symlink_metadata(name) {
             Ok(metadata) => metadata,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Err(local_source_changed(&display_path));
+                return Err(local_source_changed(&root.join(&member.relative_path)));
             }
-            Err(error) => return Err(io_error(&display_path, error)),
+            Err(error) => return Err(io_error(&root.join(&member.relative_path), error)),
         };
-        policy.verify_entry(&member.metadata, &metadata, &display_path)?;
+        if let Err(error) = policy.verify_entry(&member.metadata, &metadata, Path::new("")) {
+            let display_path = root.join(&member.relative_path);
+            return Err(match error {
+                SourceResolveError::LocalSourceChanged { .. } => {
+                    local_source_changed(&display_path)
+                }
+                SourceResolveError::Io { message, .. } => SourceResolveError::Io {
+                    path: display_path,
+                    message,
+                },
+                other => other,
+            });
+        }
     }
     Ok(())
 }

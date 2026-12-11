@@ -1,0 +1,8 @@
+use git_resolution_acquisition_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "package_manager_git_resolution_acquisition" };
+    _ = builder.tests.group::<|tests|::GitResolutionAcquisitionTests::run>();
+}

@@ -473,11 +473,13 @@ fn declared_callable_identity(
     Ok(match &declaration.specialization {
         None => callable.to_owned(),
         Some(specialization) => {
-            let commitment = specialization
-                .commitment
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect::<String>();
+            const HEX: &[u8; 16] = b"0123456789abcdef";
+            let mut commitment = [0u8; 64];
+            for (index, &byte) in specialization.commitment.iter().enumerate() {
+                commitment[index * 2] = HEX[(byte >> 4) as usize];
+                commitment[index * 2 + 1] = HEX[(byte & 0x0f) as usize];
+            }
+            let commitment = std::str::from_utf8(&commitment).expect("hex digits are ASCII");
             format!(
                 "specialized-machine|callable={}:{}|application={commitment}",
                 callable.len(),
@@ -525,11 +527,18 @@ fn definition_type<'a>(bytes: &mut &'a [u8]) -> Result<&'a str, &'static str> {
 }
 
 fn validate_definition(schema: &ClosedConformanceSchema) -> Result<(), &'static str> {
-    definition_types(schema).map(|_| ())
+    parse_definition(schema, false).map(|_| ())
 }
 
 pub(crate) fn definition_types(
     schema: &ClosedConformanceSchema,
+) -> Result<Option<(u32, Vec<&str>, &str)>, &'static str> {
+    parse_definition(schema, true)
+}
+
+fn parse_definition(
+    schema: &ClosedConformanceSchema,
+    collect_types: bool,
 ) -> Result<Option<(u32, Vec<&str>, &str)>, &'static str> {
     let mut bytes = schema.definition.as_slice();
     let domain = b"omega.requirement-schema.v5\0";
@@ -582,14 +591,20 @@ pub(crate) fn definition_types(
                 return Err("original signature parameter types are truncated");
             }
             let mut parameters = Vec::new();
-            parameters
-                .try_reserve_exact(count)
-                .map_err(|_| "original signature parameter allocation failed")?;
-            for _ in 0..count {
-                parameters.push(definition_type(&mut bytes)?);
+            if collect_types {
+                parameters
+                    .try_reserve_exact(count)
+                    .map_err(|_| "original signature parameter allocation failed")?;
+                for _ in 0..count {
+                    parameters.push(definition_type(&mut bytes)?);
+                }
+            } else {
+                for _ in 0..count {
+                    let _ = definition_type(&mut bytes)?;
+                }
             }
             let result = definition_type(&mut bytes)?;
-            Some((lifetimes, parameters, result))
+            collect_types.then_some((lifetimes, parameters, result))
         }
         _ => return Err("original signature has an invalid type-presence flag"),
     };
@@ -675,6 +690,23 @@ pub fn dispatch_application<'module>(
     dispatch: &terminal_psi::StaticRequirementDispatch,
     callee: semantic_vocabulary::MachineId,
 ) -> Result<&'module terminal_psi::ClosedConformanceApplication, &'static str> {
+    dispatch_application_parts(applications, caller, dispatch, callee)
+        .map(|(application, _, _)| application)
+}
+
+fn dispatch_application_parts<'module>(
+    applications: &[&'module terminal_psi::ClosedConformanceApplication],
+    caller: semantic_vocabulary::MachineId,
+    dispatch: &terminal_psi::StaticRequirementDispatch,
+    callee: semantic_vocabulary::MachineId,
+) -> Result<
+    (
+        &'module terminal_psi::ClosedConformanceApplication,
+        &'module ClosedConformanceSchema,
+        &'module terminal_psi::ClosedConformanceStaticApplication,
+    ),
+    &'static str,
+> {
     if callee != dispatch.realization {
         return Err("static requirement dispatch differs from its ordinary runtime call");
     }
@@ -688,35 +720,31 @@ pub fn dispatch_application<'module>(
     let [application] = &applications[start..end] else {
         return Err("static requirement dispatch has no unique closed conformance application");
     };
-    if application
-        .schemas
-        .iter()
-        .filter(|schema| {
-            schema.declaring_trait_identity == dispatch.declaring_trait_identity
-                && schema.public_requirement_identity == dispatch.public_requirement_identity
-                && schema.requirement_identity == dispatch.requirement_identity
-                && schema.realization_identity == dispatch.realization_identity
-        })
-        .count()
-        != 1
-    {
+    let mut matching_schemas = application.schemas.iter().filter(|schema| {
+        schema.declaring_trait_identity == dispatch.declaring_trait_identity
+            && schema.public_requirement_identity == dispatch.public_requirement_identity
+            && schema.requirement_identity == dispatch.requirement_identity
+            && schema.realization_identity == dispatch.realization_identity
+    });
+    let Some(schema) = matching_schemas.next() else {
+        return Err("static requirement dispatch has no exact original schema");
+    };
+    if matching_schemas.next().is_some() {
         return Err("static requirement dispatch has no exact original schema");
     }
-    if application
-        .static_applications
-        .iter()
-        .filter(|applied| {
-            applied.public_requirement_identity == dispatch.public_requirement_identity
-                && applied.realization_identity == dispatch.realization_identity
-                && applied.source_callable_identity == dispatch.realization_callable_identity
-                && applied.callable == TargetMachineCallable::Machine(dispatch.realization)
-        })
-        .count()
-        != 1
-    {
+    let mut matching_methods = application.static_applications.iter().filter(|applied| {
+        applied.public_requirement_identity == dispatch.public_requirement_identity
+            && applied.realization_identity == dispatch.realization_identity
+            && applied.source_callable_identity == dispatch.realization_callable_identity
+            && applied.callable == TargetMachineCallable::Machine(dispatch.realization)
+    });
+    let Some(method) = matching_methods.next() else {
+        return Err("static requirement dispatch has no exact executable method application");
+    };
+    if matching_methods.next().is_some() {
         return Err("static requirement dispatch has no exact executable method application");
     }
-    Ok(*application)
+    Ok((*application, schema, method))
 }
 
 /// Prepare the existing application lookup once for a receiving operation.
@@ -941,8 +969,9 @@ pub fn validate_clause_application(
                         "selected clause operation does not observe an unconditional input",
                     );
                 }
-                let declared = module
-                    .structural_type(parameter.structural_type)
+                let declared = analyses
+                    .type_index()
+                    .find(parameter.structural_type)
                     .ok_or("selected clause operation has no structural carrier")?;
                 match declared.shape {
                     StructuralTypeShape::PrimitiveScalar(ty) => ClauseCarrier::Scalar(ty),
@@ -993,56 +1022,56 @@ pub fn validate_closed_conformances(module: &TerminalModule) -> Result<(), &'sta
             }
             previous = Some(key);
             validate_definition(schema)?;
-            let rows = application
-                .rows
-                .iter()
-                .filter(|row| {
-                    row.declaring_trait_identity == schema.declaring_trait_identity
-                        && row.public_requirement_identity == schema.public_requirement_identity
-                        && row.requirement_identity == schema.requirement_identity
-                        && row.requirement_declaration == schema.requirement_declaration
-                })
-                .collect::<Vec<_>>();
+            let mut matching_rows = application.rows.iter().filter(|row| {
+                row.declaring_trait_identity == schema.declaring_trait_identity
+                    && row.public_requirement_identity == schema.public_requirement_identity
+                    && row.requirement_identity == schema.requirement_identity
+                    && row.requirement_declaration == schema.requirement_declaration
+            });
             match schema.kind {
-                ClosedConformanceSchemaKind::Open if !rows.is_empty() => {
-                    return Err("open conformance schema advertises finite execution coverage");
+                ClosedConformanceSchemaKind::Open => {
+                    if matching_rows.next().is_some() {
+                        return Err("open conformance schema advertises finite execution coverage");
+                    }
                 }
-                ClosedConformanceSchemaKind::Nongeneric
-                    if rows.len() != 1
-                        || !rows[0].family_tuple.is_empty()
-                        || rows[0].realization_identity != schema.realization_identity =>
-                {
-                    return Err("nongeneric conformance schema lost its original row");
+                ClosedConformanceSchemaKind::Nongeneric => {
+                    let Some(row) = matching_rows.next() else {
+                        return Err("nongeneric conformance schema lost its original row");
+                    };
+                    if matching_rows.next().is_some()
+                        || !row.family_tuple.is_empty()
+                        || row.realization_identity != schema.realization_identity
+                    {
+                        return Err("nongeneric conformance schema lost its original row");
+                    }
                 }
                 ClosedConformanceSchemaKind::Finite => {
+                    let rows = matching_rows.collect::<Vec<_>>();
                     let tuples = schema
                         .finite_tuples
                         .as_ref()
                         .ok_or("finite schema lost its declared roster")?;
+                    let mut previous_tuple: Option<Vec<&str>> = None;
+                    let mut current_tuple = Vec::with_capacity(schema.parameter_kinds.len());
                     for tuple in tuples {
+                        current_tuple.clear();
                         for argument in tuple {
-                            identity(module, *argument)?;
+                            current_tuple.push(identity(module, *argument)?);
+                        }
+                        if previous_tuple
+                            .as_ref()
+                            .is_some_and(|prev| prev.as_slice() >= current_tuple.as_slice())
+                        {
+                            return Err(
+                                "finite conformance schema tuples are repeated or not canonical",
+                            );
+                        }
+                        match &mut previous_tuple {
+                            Some(prev) => std::mem::swap(prev, &mut current_tuple),
+                            None => previous_tuple = Some(std::mem::take(&mut current_tuple)),
                         }
                     }
-                    let tuple_keys = tuples
-                        .iter()
-                        .map(|tuple| {
-                            tuple
-                                .iter()
-                                .map(|argument| identity(module, *argument))
-                                .collect::<Result<Vec<_>, _>>()
-                        })
-                        .collect::<Result<Vec<_>, _>>()?;
-                    if tuple_keys.windows(2).any(|pair| pair[0] >= pair[1]) {
-                        return Err(
-                            "finite conformance schema tuples are repeated or not canonical",
-                        );
-                    }
-                    if tuples
-                        .iter()
-                        .enumerate()
-                        .any(|(index, tuple)| tuples[..index].contains(tuple))
-                        || rows.len() != tuples.len()
+                    if rows.len() != tuples.len()
                         || tuples.iter().any(|tuple| {
                             rows.iter().filter(|row| &row.family_tuple == tuple).count() != 1
                         })
@@ -1052,7 +1081,6 @@ pub fn validate_closed_conformances(module: &TerminalModule) -> Result<(), &'sta
                         );
                     }
                 }
-                _ => {}
             }
         }
         for row in &application.rows {
@@ -1072,21 +1100,22 @@ pub fn validate_closed_conformances(module: &TerminalModule) -> Result<(), &'sta
                 return Err("conformance row has no unique original schema");
             }
         }
-        let mut registry_identities = Vec::new();
-        let mut registry_machines = Vec::new();
+        let mut previous_registry_identity: Option<&str> = None;
+        let mut registry_machines = Vec::with_capacity(application.realization_callables.len());
         for callable in &application.realization_callables {
             let callable_identity = identity(module, callable.source_callable_identity)?;
-            if registry_identities
-                .last()
-                .is_some_and(|previous| *previous >= callable_identity)
-                || registry_machines.contains(&callable.callable)
-            {
+            if previous_registry_identity.is_some_and(|previous| previous >= callable_identity) {
                 return Err(
                     "conformance callable registry has duplicate identities or machine bindings, or is not canonical",
                 );
             }
-            registry_identities.push(callable_identity);
-            registry_machines.push(callable.callable);
+            let Err(slot) = registry_machines.binary_search(&callable.callable) else {
+                return Err(
+                    "conformance callable registry has duplicate identities or machine bindings, or is not canonical",
+                );
+            };
+            previous_registry_identity = Some(callable_identity);
+            registry_machines.insert(slot, callable.callable);
             if callable.result != callable_result(module, callable.callable)? {
                 return Err(
                     "conformance callable registry result differs from its emitted declaration",
@@ -1099,29 +1128,31 @@ pub fn validate_closed_conformances(module: &TerminalModule) -> Result<(), &'sta
                 );
             }
         }
-        let application_keys = application
-            .static_applications
-            .iter()
-            .map(|row| static_application_order_key(&module.identities, row))
-            .collect::<Result<Vec<_>, _>>()?;
-        if application_keys.windows(2).any(|pair| pair[0] >= pair[1]) {
-            return Err("conformance static applications are repeated or not canonical");
+        let mut previous_application_key: Option<StaticApplicationOrderKey<'_>> = None;
+        for row in &application.static_applications {
+            let key = static_application_order_key(&module.identities, row)?;
+            if previous_application_key
+                .as_ref()
+                .is_some_and(|previous| previous >= &key)
+            {
+                return Err("conformance static applications are repeated or not canonical");
+            }
+            previous_application_key = Some(key);
         }
         for applied in &application.static_applications {
             identity(module, applied.public_requirement_identity)?;
             identity(module, applied.realization_identity)?;
             identity(module, applied.source_callable_identity)?;
-            let schemas = application
-                .schemas
-                .iter()
-                .filter(|schema| {
-                    schema.public_requirement_identity == applied.public_requirement_identity
-                        && schema.realization_identity == applied.realization_identity
-                })
-                .collect::<Vec<_>>();
-            let [schema] = schemas.as_slice() else {
+            let mut matching_schemas = application.schemas.iter().filter(|schema| {
+                schema.public_requirement_identity == applied.public_requirement_identity
+                    && schema.realization_identity == applied.realization_identity
+            });
+            let Some(schema) = matching_schemas.next() else {
                 return Err("static conformance application has no unique original schema");
             };
+            if matching_schemas.next().is_some() {
+                return Err("static conformance application has no unique original schema");
+            }
             if applied.method_arguments.len() != schema.parameter_kinds.len() {
                 return Err(
                     "static conformance method tuple differs from its independent telescope",
@@ -1258,6 +1289,7 @@ pub fn validate_closed_conformances(module: &TerminalModule) -> Result<(), &'sta
             .ok_or("static requirement dispatch has no ordinary named runtime call")?;
         dispatch_application(&applications, invocation.caller, dispatch, callee)?;
     }
+    let mut type_index: Option<crate::descriptor_lifetimes::StructuralTypeIndex<'_>> = None;
     for machine in &module.machines {
         for invocation in machine.module_invocations() {
             let Some(required) = invocation.inputs.required_contract else {
@@ -1297,7 +1329,7 @@ pub fn validate_closed_conformances(module: &TerminalModule) -> Result<(), &'sta
                 .selected_application
                 .as_ref()
                 .ok_or("selected call public contract has no closed application")?;
-            let application = dispatch_application(
+            let (_, schema, method) = dispatch_application_parts(
                 &applications,
                 machine.id,
                 dispatch,
@@ -1324,17 +1356,6 @@ pub fn validate_closed_conformances(module: &TerminalModule) -> Result<(), &'sta
                 .declaration
                 .as_ref()
                 .ok_or("selected call public contract has no source declaration")?;
-            let schema = application
-                .schemas
-                .iter()
-                .find(|schema| {
-                    schema.declaring_trait_identity == dispatch.declaring_trait_identity
-                        && schema.public_requirement_identity
-                            == dispatch.public_requirement_identity
-                        && schema.requirement_identity == dispatch.requirement_identity
-                        && schema.realization_identity == dispatch.realization_identity
-                })
-                .ok_or("selected public contract has no original requirement schema")?;
             match &declaration.specialization {
                 None => {
                     if declaration.state != schema.requirement_declaration
@@ -1352,20 +1373,6 @@ pub fn validate_closed_conformances(module: &TerminalModule) -> Result<(), &'sta
                         || specialization.template_callable != schema.public_requirement_identity
                     {
                         return Err("selected public member has another source template");
-                    }
-                    let mut methods = application.static_applications.iter().filter(|method| {
-                        method.public_requirement_identity == dispatch.public_requirement_identity
-                            && method.realization_identity == dispatch.realization_identity
-                            && method.source_callable_identity
-                                == dispatch.realization_callable_identity
-                            && method.callable
-                                == TargetMachineCallable::Machine(dispatch.realization)
-                    });
-                    let method = methods
-                        .next()
-                        .ok_or("selected public member lost its exact method application")?;
-                    if methods.next().is_some() {
-                        return Err("selected public member has no unique complete method tuple");
                     }
                     let arguments = method.method_arguments.iter().map(|argument| {
                         use application_identity::conformance_identity::MachineOperandSelectionIdentity;
@@ -1392,26 +1399,31 @@ pub fn validate_closed_conformances(module: &TerminalModule) -> Result<(), &'sta
                     }
                 }
             }
-            if contract.result.structural().is_some_and(|result| {
-                terminal_psi::structural_type_contains_reference_by(
-                    |id| module.structural_type(id),
+            if let Some(result) = contract.result.structural() {
+                let indexed = type_index.get_or_insert_with(|| {
+                    crate::descriptor_lifetimes::StructuralTypeIndex::new(
+                        &module.types.structural_types,
+                    )
+                });
+                if terminal_psi::structural_type_contains_reference_by(
+                    |id| indexed.find(id),
                     result.structural_type,
-                )
-            }) {
-                let public = crate::selected_reference_result(
-                    module,
-                    machine.id,
-                    invocation.inputs.callee,
-                    required,
-                )?;
-                let actual = body
-                    .result
-                    .structural()
-                    .ok_or("selected reference body has no structural result")?;
-                public.validate_actual_sources(
-                    &body.structural_parameters,
-                    &actual.reference_sources,
-                )?;
+                ) {
+                    let public = crate::selected_reference_result(
+                        module,
+                        machine.id,
+                        invocation.inputs.callee,
+                        required,
+                    )?;
+                    let actual = body
+                        .result
+                        .structural()
+                        .ok_or("selected reference body has no structural result")?;
+                    public.validate_actual_sources(
+                        &body.structural_parameters,
+                        &actual.reference_sources,
+                    )?;
+                }
             }
         }
     }

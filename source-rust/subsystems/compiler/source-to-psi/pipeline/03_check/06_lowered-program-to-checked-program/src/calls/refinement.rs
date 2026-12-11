@@ -171,8 +171,9 @@ pub fn finalize_callable_refinements(
                 &error.detail,
             )
         })?;
-    let mut prepared = Vec::with_capacity(module.execution.callables.descriptors.len());
-    for descriptor in &module.execution.callables.descriptors {
+    let mut prepared = Vec::new();
+    for (descriptor_index, descriptor) in module.execution.callables.descriptors.iter().enumerate()
+    {
         let refuse = |reason, detail: &str| {
             crate::refusal(reason, descriptor.machine, Construct::Machine, detail)
         };
@@ -226,7 +227,7 @@ pub fn finalize_callable_refinements(
                 })
             })
             .collect::<Checked<Vec<_>>>()?;
-        prepared.push((descriptor.id, proof_evidence));
+        prepared.push((descriptor_index, proof_evidence));
     }
     if let Some(descriptor) = module.execution.callables.descriptors.first() {
         validate_callable_evidence_contracts_in(
@@ -245,15 +246,9 @@ pub fn finalize_callable_refinements(
             )
         })?;
     }
-    for (id, proof_evidence) in prepared {
-        let descriptor = module
-            .execution
-            .callables
-            .descriptors
-            .iter_mut()
-            .find(|row| row.id == id)
-            .expect("prepared descriptors remain in the borrowed catalog");
-        descriptor.refinement_evidence = proof_evidence;
+    for (descriptor_index, proof_evidence) in prepared {
+        module.execution.callables.descriptors[descriptor_index].refinement_evidence =
+            proof_evidence;
     }
     if let Some(descriptor) = module.execution.callables.descriptors.first() {
         validate_descriptor_refinement_evidence(module).map_err(|detail| {

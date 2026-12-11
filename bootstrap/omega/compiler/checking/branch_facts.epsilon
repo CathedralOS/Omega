@@ -724,11 +724,148 @@ data OmegaMatchBound {
     case Signed(has_min: i32, minimum: i32, has_max: i32, maximum: i32);
 }
 
+// A checked expression is read-only when it contains no mutable borrows, no
+// process/IO intrinsics, no higher-order machine callbacks, and every ordinary
+// machine call within it takes only by-value or shared-reference parameters.
+// Evaluating such an expression cannot mutate caller storage, so prior facts
+// survive it, though no new guard facts are extracted from call-bearing guards.
+machine OmegaScalarCompiler::read_only_value(@mutable self, expression: i32, depth: i32) -> i32 {
+    transition (expression < 0) || (depth <= 0) {
+        true -> return 0
+        _ -> dispatch(self.parser.expressions[expression])
+    }
+    machine dispatch(row: OmegaExpressionSyntax) {
+        transition row.kind {
+            OmegaExpressionKind::Path -> return 1
+            OmegaExpressionKind::String -> return 1
+            OmegaExpressionKind::Integer -> return 1
+            OmegaExpressionKind::Boolean -> return 1
+            OmegaExpressionKind::Projection -> return self.read_only_value(row.payload0, depth - 1)
+            OmegaExpressionKind::Borrow -> borrow(row)
+            OmegaExpressionKind::Cast -> return self.read_only_value(self.parser.cast_expressions[row.payload0].value, depth - 1)
+            OmegaExpressionKind::Unary -> return self.read_only_value(self.parser.unary_expressions[row.payload0].operand, depth - 1)
+            OmegaExpressionKind::Binary -> binary(self.parser.binary_expressions[row.payload0])
+            OmegaExpressionKind::PolicyBinary{rule} -> binary(self.parser.binary_expressions[row.payload0])
+            OmegaExpressionKind::Indexed -> indexed(self.parser.indexed_expressions[row.payload0])
+            OmegaExpressionKind::Range -> range(self.parser.range_expressions[row.payload0])
+            OmegaExpressionKind::StructLiteral -> fields(self.parser.struct_literals[row.payload0], 0)
+            OmegaExpressionKind::Match -> match_expr(row)
+            OmegaExpressionKind::MatchPatternTest -> return self.read_only_value(row.payload0, depth - 1)
+            OmegaExpressionKind::Call -> call_kind(self.parser.call_expressions[row.payload0])
+            _ -> return 0
+        }
+    }
+    machine borrow(row: OmegaExpressionSyntax) {
+        transition row.payload1 {
+            0 -> return self.read_only_value(row.payload0, depth - 1)
+            _ -> return 0
+        }
+    }
+    machine binary(row: OmegaBinaryExpressionSyntax) {
+        return (self.read_only_value(row.left, depth - 1) == 1) && (self.read_only_value(row.right, depth - 1) == 1);
+    }
+    machine indexed(row: OmegaIndexedExpressionSyntax) {
+        return (self.read_only_value(row.base, depth - 1) == 1) && (self.read_only_value(row.index, depth - 1) == 1);
+    }
+    machine range(row: OmegaRangeExpressionSyntax) {
+        return ((row.has_start == 0) || (self.read_only_value(row.start, depth - 1) == 1)) &&
+            ((row.has_end == 0) || (self.read_only_value(row.end, depth - 1) == 1));
+    }
+    machine fields(row: OmegaStructLiteralSyntax, offset: i32) {
+        transition offset < row.field_count {
+            true -> field(row, offset, self.parser.struct_literal_fields[row.first_field + offset].value)
+            _ -> return 1
+        }
+    }
+    machine field(row: OmegaStructLiteralSyntax, offset: i32, value: i32) {
+        transition self.read_only_value(value, depth - 1) {
+            1 -> fields(row, offset + 1)
+            _ -> return 0
+        }
+    }
+    machine match_expr(row: OmegaExpressionSyntax) {
+        transition ((row.payload2 < 0) || (self.read_only_value(row.payload2, depth - 1) == 1)) &&
+            (row.payload1 >= 0) && (self.read_only_value(row.payload1, depth - 1) == 1) {
+            true -> match_arms(row.payload0)
+            _ -> return 0
+        }
+    }
+    machine match_arms(index: i32) {
+        transition index >= 0 {
+            true -> match_arm(self.parser.match_arms[index])
+            _ -> return 1
+        }
+    }
+    machine match_arm(row: OmegaValueMatchArm) {
+        transition (self.read_only_value(row.condition, depth - 1) == 1) &&
+            (self.read_only_value(row.value, depth - 1) == 1) {
+            true -> match_arms(row.next_arm)
+            _ -> return 0
+        }
+    }
+    machine call_kind(call: OmegaCallExpressionSyntax) {
+        transition self.value_kinds[expression] {
+            OmegaCheckedValueKind::Call -> ordinary_call(call, self.value_payloads[expression])
+            OmegaCheckedValueKind::WrappingPrimitive -> pure_primitive_call(call)
+            OmegaCheckedValueKind::LowBits -> pure_primitive_call(call)
+            OmegaCheckedValueKind::CaseLiteral -> pure_primitive_call(call)
+            OmegaCheckedValueKind::PackedByteAdd -> pure_primitive_call(call)
+            OmegaCheckedValueKind::PackedByteSub -> pure_primitive_call(call)
+            OmegaCheckedValueKind::PackedByteMinUnsigned -> pure_primitive_call(call)
+            OmegaCheckedValueKind::PackedByteMaxUnsigned -> pure_primitive_call(call)
+            OmegaCheckedValueKind::PackedByteOr -> pure_primitive_call(call)
+            OmegaCheckedValueKind::PackedByteAnd -> pure_primitive_call(call)
+            OmegaCheckedValueKind::PackedByteXor -> pure_primitive_call(call)
+            OmegaCheckedValueKind::PackedByteEquality -> pure_primitive_call(call)
+            OmegaCheckedValueKind::PackedByteMovemask -> pure_primitive_call(call)
+            _ -> return 0
+        }
+    }
+    machine pure_primitive_call(call: OmegaCallExpressionSyntax) {
+        transition (call.machine_argument_count == 0) && (call.has_receiver == 0) {
+            true -> call_args(call.first_argument, call.argument_count, 0)
+            _ -> return 0
+        }
+    }
+    machine ordinary_call(call: OmegaCallExpressionSyntax, target: i32) {
+        transition (call.machine_argument_count == 0) && (target >= 0) &&
+            ((call.has_receiver == 0) || (self.read_only_value(call.receiver, depth - 1) == 1)) {
+            true -> call_params(call, self.state_first_parameter(target), self.state_parameter_count(target), 0)
+            _ -> return 0
+        }
+    }
+    machine call_params(call: OmegaCallExpressionSyntax, first: i32, count: i32, offset: i32) {
+        transition offset < count {
+            true -> check_param(call, first, count, offset)
+            _ -> call_args(call.first_argument, call.argument_count, 0)
+        }
+    }
+    machine check_param(call: OmegaCallExpressionSyntax, first: i32, count: i32, offset: i32) {
+        transition self.parameter_types[first + offset] < 500000 {
+            true -> call_params(call, first, count, offset + 1)
+            _ -> return 0
+        }
+    }
+    machine call_args(first: i32, count: i32, offset: i32) {
+        transition offset < count {
+            true -> check_arg(first, count, offset)
+            _ -> return 1
+        }
+    }
+    machine check_arg(first: i32, count: i32, offset: i32) {
+        transition self.read_only_value(self.parser.call_arguments[first + offset], depth - 1) {
+            1 -> call_args(first, count, offset + 1)
+            _ -> return 0
+        }
+    }
+}
+
 machine OmegaScalarCompiler::match_meets_bound(
     @mutable self, source: @[u8], state: i32, before: i32, row: OmegaExpressionSyntax,
     bound: OmegaMatchBound
 ) -> i32 {
-    transition (row.payload2 < 0) || (self.pure_value(row.payload2) == 1) {
+    transition (row.payload2 < 0) || (self.pure_value(row.payload2) == 1) ||
+        (self.read_only_value(row.payload2, 16) == 1) {
         true -> next(row.payload0, -1)
         _ -> return 0
     }
@@ -741,6 +878,12 @@ machine OmegaScalarCompiler::match_meets_bound(
     machine arm(choice: OmegaValueMatchArm) {
         transition self.pure_value(choice.condition) {
             1 -> predicate(choice)
+            _ -> arm_readonly(choice)
+        }
+    }
+    machine arm_readonly(choice: OmegaValueMatchArm) {
+        transition self.read_only_value(choice.condition, 16) {
+            1 -> result(choice, -1)
             _ -> return 0
         }
     }

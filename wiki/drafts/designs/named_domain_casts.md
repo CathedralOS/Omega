@@ -2,7 +2,7 @@
 
 Ratified 2026-11-09. Previously, a value could gain or lose a domain silently:
 an annotated `let` attached one to a literal, predicate-only domains vanished
-wherever a plain type was expected, and a proved `requires x in D` could change
+wherever a plain type was expected, and a proved `requires value in Domain` could change
 what `+` meant. Readers could not tell from a line what domains a value
 carried. Now, a declared type gains or loses a domain only through a cast that
 names every domain the value carries: `value as =Keep -Remove +Add`.
@@ -38,17 +38,17 @@ declaration later turns every outdated cast into a compile error.
 1. A declared type gains or loses a domain only via a cast naming it. Proved
    facts never attach, remove, or select domains; nothing weakens implicitly,
    including predicate-only domains.
-2. Domain-only casts account for every attached domain: `=D` keeps, `-D`
-   removes, `+D` adds. Parents, alias expansions, and compiler-owned domains
+2. Domain-only casts account for every attached domain: `=Domain` keeps, `-Domain`
+   removes, `+Domain` adds. Parents, alias expansions, and compiler-owned domains
    all count. Entries apply simultaneously in any order; any mismatch rejects.
    "Carries" means attached to the static type, not merely provable.
-3. `+D` enforces `D`'s establishment rules (proving predicates, checking
-   routes). `-D` drops no facts and never widens access; owned claims, cleanup
+3. `+Domain` enforces `Domain`'s establishment rules (proving predicates, checking
+   routes). `-Domain` drops no facts and never widens access; owned claims, cleanup
    rules, and access policies cannot be cast away.
 4. A carrier cast accepts only an unqualified operand and may only add domains:
    `near as -Metres as i64 +Metres`. `near as i64`, `near as i64 =Metres`, and
    `near as i64 -Metres +Metres` all reject.
-5. Whole-type targets `x as T in D` and `x as T::D` are retired.
+5. Whole-type targets `value as BaseType in Domain` and `value as BaseType::Domain` are retired.
 6. Child domains travel with all ancestors, each named in the cast, producing
    an ancestor-complete set. Naming an alias names its expansion.
 7. Literals gain domains only via casts. Expected types choose carriers and
@@ -61,7 +61,7 @@ declaration later turns every outdated cast into a compile error.
    qualified types. Domains' operators never compose; a domain may declare an
    operator mixing itself with a plain operand.
 10. On a mutable reference, a cast may remove a domain exactly when the lender
-    could re-add it. Ending the loan acts as an implicit `+D`, checked on the
+    could re-add it. Ending the loan acts as an implicit `+Domain`, checked on the
     final contents under invariant-window rules.
 11. Unbracketed `as` takes an optional carrier followed by the longest run of
     entries. Parsing does no name lookup, so arithmetic after a cast needs
@@ -77,9 +77,9 @@ declaration later turns every outdated cast into a compile error.
   search of `source/library` found ~250 machines taking `@[u8] in Path`,
   affecting callers passing plain bytes and bodies calling plain-byte helpers
   (count not re-verified here).
-- Whole-type casts change syntax: `x as i32` on qualified `x` becomes
-  `x as -D`, and changing a qualified value's carrier takes two casts.
-- `x as u32 + 1` becomes `(x as u32) + 1`, since `+` and `-` after `as` start
+- Whole-type casts change syntax: `value as i32` on qualified `value` becomes
+  `value as -Domain`, and changing a qualified value's carrier takes two casts.
+- `value as u32 + 1` becomes `(value as u32) + 1`, since `+` and `-` after `as` start
   cast entries.
 - Operators and comparisons on qualified operands need an exact-match
   declaration or a cast. Core declares policy-domain ops for two qualified
@@ -100,7 +100,7 @@ declaration later turns every outdated cast into a compile error.
    assignment, argument, field, return, arm, and join sites.
 4. Restrict builtin ops to unqualified operands, enforce exact matching on
    declared ops, and add core's policy-domain operand shapes.
-5. Allow `-D` on mutable references when the lender can re-add `D`, checking
+5. Allow `-Domain` on mutable references when the lender can re-add `Domain`, checking
    each removed domain again when the loan ends as an invariant-window debt.
 6. Migrate `source/library`, then `samples` and `tests/fixtures`. `source/psi`
    is off the product path and can follow last.

@@ -22,25 +22,157 @@ use crate::source_resolved::trait_definition::{Conformance, ConformanceRow, Conf
 use crate::source_resolved::types::{TypeConstraint, TypeReference};
 use crate::source_symbols::SymbolLookup;
 use diagnostics::Diagnostic;
+use std::sync::Arc;
 use symbols::{SymbolHandle, SymbolKind};
+
+const EMPTY_BUCKET_SLOT: u32 = u32::MAX;
+
+struct FlatSymbolMap<Value> {
+    entries: Vec<(SymbolHandle, Value)>,
+    buckets: Vec<u32>,
+}
+
+impl<Value> Default for FlatSymbolMap<Value> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<Value> FlatSymbolMap<Value> {
+    fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+            buckets: Vec::new(),
+        }
+    }
+
+    fn with_capacity(expected_entries: usize) -> Self {
+        if expected_entries == 0 {
+            return Self::new();
+        }
+        let bucket_capacity = expected_entries
+            .saturating_mul(2)
+            .max(8)
+            .next_power_of_two();
+        Self {
+            entries: Vec::with_capacity(expected_entries),
+            buckets: vec![EMPTY_BUCKET_SLOT; bucket_capacity],
+        }
+    }
+
+    fn hash_symbol_handle(symbol: SymbolHandle) -> usize {
+        let packed = (symbol.arena_index() as u64) | ((symbol.generation() as u64) << 32);
+        let mixed = packed.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        (mixed ^ (mixed >> 32)) as usize
+    }
+
+    fn get(&self, key: SymbolHandle) -> Option<&Value> {
+        if self.buckets.is_empty() {
+            return None;
+        }
+        let bucket_mask = self.buckets.len() - 1;
+        let mut bucket_index = Self::hash_symbol_handle(key) & bucket_mask;
+        for _ in 0..self.buckets.len() {
+            let entry_slot = self.buckets[bucket_index];
+            if entry_slot == EMPTY_BUCKET_SLOT {
+                return None;
+            }
+            let (entry_key, entry_value) = &self.entries[entry_slot as usize];
+            if *entry_key == key {
+                return Some(entry_value);
+            }
+            bucket_index = (bucket_index + 1) & bucket_mask;
+        }
+        None
+    }
+
+    fn contains_key(&self, key: SymbolHandle) -> bool {
+        self.get(key).is_some()
+    }
+
+    fn insert(&mut self, key: SymbolHandle, value: Value) {
+        self.ensure_bucket_capacity_for_insert();
+        let bucket_mask = self.buckets.len() - 1;
+        let mut bucket_index = Self::hash_symbol_handle(key) & bucket_mask;
+        loop {
+            let entry_slot = self.buckets[bucket_index];
+            if entry_slot == EMPTY_BUCKET_SLOT {
+                let new_entry_slot =
+                    u32::try_from(self.entries.len()).expect("FlatSymbolMap entry count overflow");
+                self.entries.push((key, value));
+                self.buckets[bucket_index] = new_entry_slot;
+                return;
+            }
+            let (entry_key, entry_value) = &mut self.entries[entry_slot as usize];
+            if *entry_key == key {
+                *entry_value = value;
+                return;
+            }
+            bucket_index = (bucket_index + 1) & bucket_mask;
+        }
+    }
+
+    fn insert_if_absent(&mut self, key: SymbolHandle, value: Value) {
+        self.insert_if_absent_with(key, || value);
+    }
+
+    fn insert_if_absent_with(&mut self, key: SymbolHandle, build_value: impl FnOnce() -> Value) {
+        self.ensure_bucket_capacity_for_insert();
+        let bucket_mask = self.buckets.len() - 1;
+        let mut bucket_index = Self::hash_symbol_handle(key) & bucket_mask;
+        loop {
+            let entry_slot = self.buckets[bucket_index];
+            if entry_slot == EMPTY_BUCKET_SLOT {
+                let new_entry_slot =
+                    u32::try_from(self.entries.len()).expect("FlatSymbolMap entry count overflow");
+                self.entries.push((key, build_value()));
+                self.buckets[bucket_index] = new_entry_slot;
+                return;
+            }
+            if self.entries[entry_slot as usize].0 == key {
+                return;
+            }
+            bucket_index = (bucket_index + 1) & bucket_mask;
+        }
+    }
+
+    fn ensure_bucket_capacity_for_insert(&mut self) {
+        let next_entry_count = self.entries.len() + 1;
+        if self.buckets.is_empty() || next_entry_count * 10 > self.buckets.len() * 7 {
+            let next_bucket_capacity = if self.buckets.is_empty() {
+                8
+            } else {
+                self.buckets.len() * 2
+            };
+            let mut next_buckets = vec![EMPTY_BUCKET_SLOT; next_bucket_capacity];
+            let bucket_mask = next_bucket_capacity - 1;
+            for (entry_index, (entry_key, _)) in self.entries.iter().enumerate() {
+                let mut bucket_index = Self::hash_symbol_handle(*entry_key) & bucket_mask;
+                while next_buckets[bucket_index] != EMPTY_BUCKET_SLOT {
+                    bucket_index = (bucket_index + 1) & bucket_mask;
+                }
+                next_buckets[bucket_index] =
+                    u32::try_from(entry_index).expect("FlatSymbolMap entry index overflow");
+            }
+            self.buckets = next_buckets;
+        }
+    }
+}
 
 struct TraitCatalog<'program> {
     entries: Vec<TraitCatalogEntry<'program>>,
-    by_symbol: arena::HandleKeyMap<SymbolHandle, usize>,
-    requirement_parameters: arena::HandleKeyMap<SymbolHandle, usize>,
+    by_symbol: FlatSymbolMap<usize>,
+    requirement_parameters: FlatSymbolMap<usize>,
 }
 
 impl<'program> TraitCatalog<'program> {
     fn build(program: &'program SymbolResolvedTrees) -> Self {
         let mut entries = Vec::with_capacity(program.traits.len());
-        let mut by_symbol =
-            arena::HandleKeyMap::with_capacity_and_hasher(program.traits.len(), Default::default());
-        let mut requirement_parameters = arena::HandleKeyMap::default();
+        let mut by_symbol = FlatSymbolMap::with_capacity(program.traits.len());
+        let mut requirement_parameters = FlatSymbolMap::new();
         for trait_definition in program.traits.iter() {
             let entry_index = entries.len();
-            by_symbol
-                .entry(trait_definition.symbol)
-                .or_insert(entry_index);
+            by_symbol.insert_if_absent(trait_definition.symbol, entry_index);
             let parents = program
                 .trait_requirements(trait_definition.requires)
                 .iter()
@@ -50,8 +182,7 @@ impl<'program> TraitCatalog<'program> {
             let mut requirements = Vec::with_capacity(signatures.len());
             for (ordinal, requirement) in signatures.iter().enumerate() {
                 requirement_parameters
-                    .entry(requirement.symbol)
-                    .or_insert(requirement.parameters.len());
+                    .insert_if_absent(requirement.symbol, requirement.parameters.len());
                 requirements.push(RequirementCatalogEntry {
                     ordinal,
                     declaring_trait: trait_definition.symbol,
@@ -77,13 +208,13 @@ impl<'program> TraitCatalog<'program> {
 
     fn get(&self, symbol: SymbolHandle) -> Option<&TraitCatalogEntry<'program>> {
         self.by_symbol
-            .get(&symbol)
-            .map(|&index| &self.entries[index])
+            .get(symbol)
+            .map(|&entry_index| &self.entries[entry_index])
     }
 
     fn parameter_count(&self, requirement: SymbolHandle) -> usize {
         self.requirement_parameters
-            .get(&requirement)
+            .get(requirement)
             .copied()
             .unwrap_or(0)
     }
@@ -265,7 +396,7 @@ struct RequirementRoute {
 #[derive(Clone)]
 struct ConformanceRoutingPlan {
     machine: SymbolHandle,
-    routes: Vec<RequirementRoute>,
+    routes: Arc<[RequirementRoute]>,
     /* Present when `machine` instantiates a trait default body. */
     default_body: Option<DefaultBodyScope>,
 }
@@ -283,11 +414,11 @@ struct DefaultBodyScope {
 }
 
 impl DefaultBodyScope {
-    fn new(
+    fn new<'name>(
         declaring_trait: SymbolHandle,
         implementation: String,
         trait_catalog: &TraitCatalog<'_>,
-        conformance_names: impl IntoIterator<Item = DiagnosticName>,
+        conformance_names: impl IntoIterator<Item = &'name DiagnosticName>,
     ) -> Self {
         let mut surface = Vec::new();
         collect_requirement_closure(
@@ -305,7 +436,7 @@ impl DefaultBodyScope {
                     .iter()
                     .any(|hidden| hidden.as_str() == name.as_str())
             {
-                hidden_names.push(name);
+                hidden_names.push(name.clone());
             }
         }
         Self {
@@ -341,23 +472,16 @@ pub(crate) fn route_named_implementation_calls(
     if !headers_rewalked && work.is_empty() && !has_new_contracts {
         return;
     }
-    let mut implementation_rows: arena::HandleKeyMap<
-        SymbolHandle,
-        Vec<(DiagnosticName, SymbolHandle)>,
-    > = arena::HandleKeyMap::with_capacity_and_hasher(
-        program.conformances.len(),
-        Default::default(),
-    );
+    let mut implementation_rows: FlatSymbolMap<Vec<(DiagnosticName, SymbolHandle)>> =
+        FlatSymbolMap::with_capacity(program.conformances.len());
     for conformance in &program.conformances {
-        implementation_rows
-            .entry(conformance.symbol)
-            .or_insert_with(|| {
-                conformance
-                    .rows
-                    .iter()
-                    .map(|row| (row.requirement_name.clone(), row.requirement))
-                    .collect()
-            });
+        implementation_rows.insert_if_absent_with(conformance.symbol, || {
+            conformance
+                .rows
+                .iter()
+                .map(|row| (row.requirement_name.clone(), row.requirement))
+                .collect()
+        });
     }
     let mut select_requirement = |site: &super::body_calls::CallSite<'_>| {
         named_implementation_requirement(&implementation_rows, site)
@@ -552,13 +676,13 @@ pub(crate) fn bind_named_implementation_values(
 }
 
 fn named_implementation_requirement(
-    implementation_rows: &arena::HandleKeyMap<SymbolHandle, Vec<(DiagnosticName, SymbolHandle)>>,
+    implementation_rows: &FlatSymbolMap<Vec<(DiagnosticName, SymbolHandle)>>,
     site: &super::body_calls::CallSite<'_>,
 ) -> Option<SymbolHandle> {
     if !site.receiver_symbol.is_valid() {
         return None;
     }
-    let rows = implementation_rows.get(&site.receiver_symbol)?;
+    let rows = implementation_rows.get(site.receiver_symbol)?;
     Some(
         named_requirement(
             rows.iter().map(|(name, requirement)| (name, *requirement)),
@@ -626,21 +750,21 @@ pub(crate) fn route_conformance_requirement_calls(
     }
     let plans = {
         let trait_catalog = TraitCatalog::build(program);
-        program
-            .conformances
-            .iter()
-            .filter(|conformance| {
-                relevant_owners.as_ref().is_none_or(|owners| {
-                    conformance.rows.iter().any(|row| {
-                        row.source.owns_realization() && owners.contains(row.realization_machine)
-                    })
+        let mut plans = FlatSymbolMap::new();
+        for conformance in program.conformances.iter().filter(|conformance| {
+            relevant_owners.as_ref().is_none_or(|owners| {
+                conformance.rows.iter().any(|row| {
+                    row.source.owns_realization() && owners.contains(row.realization_machine)
                 })
             })
-            .flat_map(|conformance| {
+        }) {
+            for plan in
                 conformance_routing_plans(program, conformance, &conformance.rows, &trait_catalog)
-            })
-            .map(|plan| (plan.machine, plan))
-            .collect::<arena::HandleKeyMap<_, _>>()
+            {
+                plans.insert(plan.machine, plan);
+            }
+        }
+        plans
     };
     let bodies = program
         .machines
@@ -648,7 +772,7 @@ pub(crate) fn route_conformance_requirement_calls(
         .filter(|machine| headers_rewalked || work.contains(machine.symbol))
         .filter_map(|machine| {
             let owner = machine.lexical_root(&program.machines).symbol;
-            Some((machine.symbol, plans.get(&owner)?))
+            Some((machine.symbol, plans.get(owner)?))
         })
         .collect::<Vec<_>>();
 
@@ -740,7 +864,7 @@ fn conformance_routing_plans(
     rows: &[ConformanceRow],
     trait_catalog: &TraitCatalog<'_>,
 ) -> Vec<ConformanceRoutingPlan> {
-    let routes = rows
+    let routes: Arc<[RequirementRoute]> = rows
         .iter()
         .filter(|row| row.realization_state.is_valid())
         .map(|row| RequirementRoute {
@@ -748,7 +872,8 @@ fn conformance_routing_plans(
             realization_state: row.realization_state,
             parameter_count: trait_catalog.parameter_count(row.requirement),
         })
-        .collect::<Vec<_>>();
+        .collect::<Vec<_>>()
+        .into();
     rows.iter()
         .filter(|row| row.source.owns_realization() && row.realization_machine.is_valid())
         .map(|row| {
@@ -759,7 +884,7 @@ fn conformance_routing_plans(
                 });
             ConformanceRoutingPlan {
                 machine: row.realization_machine,
-                routes: routes.clone(),
+                routes: Arc::clone(&routes),
                 default_body: declaring_trait.is_valid().then(|| {
                     DefaultBodyScope::new(
                         declaring_trait,
@@ -768,7 +893,7 @@ fn conformance_routing_plans(
                             .as_ref()
                             .map_or_else(String::new, |name| name.as_str().to_owned()),
                         trait_catalog,
-                        rows.iter().map(|row| row.requirement_name.clone()),
+                        rows.iter().map(|row| &row.requirement_name),
                     )
                 }),
             }
@@ -785,8 +910,8 @@ fn conformance_routing_plans(
 pub(crate) struct ProvisionalBodyCallRouting<'program> {
     program: &'program SymbolResolvedTrees,
     trait_catalog: Option<TraitCatalog<'program>>,
-    owner_namespaces: arena::HandleKeyMap<SymbolHandle, SymbolHandle>,
-    conformances: arena::HandleKeyMap<SymbolHandle, PreparedConformanceRouting>,
+    owner_namespaces: FlatSymbolMap<SymbolHandle>,
+    conformances: FlatSymbolMap<PreparedConformanceRouting>,
 }
 
 struct PreparedConformanceRouting {
@@ -799,8 +924,8 @@ impl<'program> ProvisionalBodyCallRouting<'program> {
         Self {
             program,
             trait_catalog: None,
-            owner_namespaces: Default::default(),
-            conformances: Default::default(),
+            owner_namespaces: FlatSymbolMap::new(),
+            conformances: FlatSymbolMap::new(),
         }
     }
 
@@ -812,7 +937,7 @@ impl<'program> ProvisionalBodyCallRouting<'program> {
         let machine = self.program.machine(machine).map_or(machine, |body| {
             body.lexical_root(&self.program.machines).symbol
         });
-        let namespace = if let Some(&namespace) = self.owner_namespaces.get(&machine) {
+        let namespace = if let Some(&namespace) = self.owner_namespaces.get(machine) {
             namespace
         } else {
             let namespace = crate::names::owned_conformance_namespace(self.program, machine)?;
@@ -910,11 +1035,11 @@ impl<'program> ProvisionalBodyCallRouting<'program> {
         &mut self,
         namespace: SymbolHandle,
     ) -> Result<&PreparedConformanceRouting, String> {
-        if !self.conformances.contains_key(&namespace) {
+        if !self.conformances.contains_key(namespace) {
             self.prepare_namespace(namespace)?;
         }
         self.conformances
-            .get(&namespace)
+            .get(namespace)
             .ok_or_else(|| "source call has no prepared implementation declaration".into())
     }
 
@@ -1500,5 +1625,41 @@ fn resolve_realizations<'program>(
                 .collect()
         }
         SymbolLookup::NotFound => Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod flat_symbol_map_tests {
+    use super::FlatSymbolMap;
+    use symbols::SymbolHandle;
+
+    #[test]
+    fn flat_symbol_map_keep_first_overwrite_and_rehash_preserve_distinct_generations() {
+        let mut map = FlatSymbolMap::new();
+        assert!(map.buckets.is_empty());
+        assert_eq!(map.get(SymbolHandle::from_parts(1, 1)), None);
+
+        let first_generation = SymbolHandle::from_parts(7, 1);
+        let second_generation = SymbolHandle::from_parts(7, 2);
+        map.insert_if_absent(first_generation, 10usize);
+        map.insert_if_absent(first_generation, 99usize);
+        map.insert_if_absent(second_generation, 20usize);
+        assert_eq!(map.get(first_generation), Some(&10));
+        assert_eq!(map.get(second_generation), Some(&20));
+
+        map.insert(first_generation, 30usize);
+        assert_eq!(map.get(first_generation), Some(&30));
+
+        for index in 0..64u32 {
+            let symbol = SymbolHandle::from_parts(100 + index, 1);
+            map.insert_if_absent(symbol, index as usize);
+        }
+        assert_eq!(map.get(first_generation), Some(&30));
+        assert_eq!(map.get(second_generation), Some(&20));
+        for index in 0..64u32 {
+            let symbol = SymbolHandle::from_parts(100 + index, 1);
+            assert_eq!(map.get(symbol), Some(&(index as usize)));
+            assert!(!map.contains_key(SymbolHandle::from_parts(100 + index, 2)));
+        }
     }
 }

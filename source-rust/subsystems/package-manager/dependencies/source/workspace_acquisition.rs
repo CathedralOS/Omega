@@ -13,11 +13,13 @@ use super::{
 };
 use crate::declarations::dependencies::read::{DependencyPurpose, DependencyUse, PackageSelection};
 use crate::resolution::graph::PackageRootSourceRequest;
+use build_consent::source_acquisition::git::resolution::{
+    GitWorkspaceCatalog, GitWorkspaceSession,
+};
+use build_consent::source_acquisition::{ImmutableSourceResolution, LocalSourceLimits};
+use package_compilation::CapturedLocalSource;
 use package_compilation::build_declarations::{BuildDeclaration, WorkspaceMemberPath};
 use project_build::build_execution::SourceBuildDeclaration;
-use package_compilation::CapturedLocalSource;
-use build_consent::source_acquisition::git::resolution::{GitWorkspaceCatalog, GitWorkspaceSession};
-use build_consent::source_acquisition::{ImmutableSourceResolution, LocalSourceLimits};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -140,58 +142,68 @@ impl AcquiredWorkspaceBuild {
         let mut members = Vec::with_capacity(workspace.members.len());
         let mut entries = 0usize;
         let mut bytes = 0u64;
-        for path in &workspace.members {
+        for (path, relative_member_path) in workspace.members.iter().zip(paths) {
             let prefix = Path::new(path.as_str());
-            if !root.source_capture().tree().entries().any(|(entry, node)| {
-                entry == prefix
-                    && matches!(
+            let mut found_dir = false;
+            let mut projected = Vec::new();
+            let mut member_bytes = 0u64;
+            let mut bytes_overflowed = false;
+            for (entry, node) in root.source_capture().tree().entries() {
+                if entry == prefix {
+                    if matches!(
                         node,
                         build_consent::source_acquisition::capture::CapturedSourceNode::Directory
-                    )
-            }) {
-                return Err(format!(
-                    "workspace member `{}` is not an authenticated directory",
-                    path.as_str()
-                ));
-            }
-            let projected = root
-                .source_capture()
-                .tree()
-                .entries()
-                .filter_map(|(entry, node)| {
-                    let relative = entry.strip_prefix(prefix).ok()?;
-                    if relative.as_os_str().is_empty() {
-                        return None;
+                    ) {
+                        found_dir = true;
                     }
-                    Some((relative.to_path_buf(), node.clone()))
-                })
-                .collect::<Vec<_>>();
-            entries = entries
-                .checked_add(projected.len())
-                .ok_or("workspace inventory entry count overflowed")?;
-            for (_, node) in &projected {
+                    continue;
+                }
+                let Ok(relative) = entry.strip_prefix(prefix) else {
+                    continue;
+                };
+                if relative.as_os_str().is_empty() {
+                    continue;
+                }
                 if let build_consent::source_acquisition::capture::CapturedSourceNode::File {
                     bytes: content,
                     ..
                 } = node
                 {
-                    bytes = bytes
-                        .checked_add(
-                            u64::try_from(content.len())
-                                .map_err(|_| "workspace file size overflowed")?,
-                        )
-                        .ok_or("workspace inventory byte count overflowed")?;
+                    match u64::try_from(content.len())
+                        .ok()
+                        .and_then(|len| member_bytes.checked_add(len))
+                    {
+                        Some(next) => member_bytes = next,
+                        None => bytes_overflowed = true,
+                    }
                 }
+                projected.push((relative.to_path_buf(), node.clone()));
             }
+            if !found_dir {
+                return Err(format!(
+                    "workspace member `{}` is not an authenticated directory",
+                    path.as_str()
+                ));
+            }
+            if bytes_overflowed {
+                return Err("workspace inventory byte count overflowed".into());
+            }
+            entries = entries
+                .checked_add(projected.len())
+                .ok_or("workspace inventory entry count overflowed")?;
+            bytes = bytes
+                .checked_add(member_bytes)
+                .ok_or("workspace inventory byte count overflowed")?;
             if entries > self.root.limits.max_entries || bytes > self.root.limits.max_bytes {
                 return Err(
                     "workspace catalog exceeds its captured-inventory resource ceiling".into(),
                 );
             }
-            let expected = build_consent::source_acquisition::capture::CapturedSourceTree::new(projected)
-                .map_err(|error| error.to_string())?;
+            let expected =
+                build_consent::source_acquisition::capture::CapturedSourceTree::new(projected)
+                    .map_err(|error| error.to_string())?;
             let materialized = catalog
-                .materialize(storage, &source_relative_path(path))
+                .materialize(storage, &relative_member_path)
                 .map_err(|error| error.to_string())?;
             let acquired = AcquiredBuildSource::capture_git(&materialized, self.request.clone())?;
             let capture = acquired.capture;
@@ -209,7 +221,7 @@ impl AcquiredWorkspaceBuild {
                     limits: self.root.limits,
                     resolution: self.root.resolution.clone(),
                     root_request: PackageRootSourceRequest::Git(self.request.clone()),
-                    navigation: PackageSourceNavigation::Member(source_relative_path(path)),
+                    navigation: PackageSourceNavigation::Member(relative_member_path),
                     selection: PackageSourceSelectionEvidence::Root,
                 },
             ));
@@ -394,8 +406,9 @@ impl ExecutedWorkspace {
         request: GitPackageSourceRequest,
         selected: &crate::declarations::PackageName,
     ) -> Result<AcquiredBuildSource, String> {
-        let selected = package_compilation::build_declarations::ProjectName::parse(selected.as_str())
-            .map_err(|error| error.to_string())?;
+        let selected =
+            package_compilation::build_declarations::ProjectName::parse(selected.as_str())
+                .map_err(|error| error.to_string())?;
         let evidence = super::GitWorkspaceSelectionEvidence::from_executed(
             &selected,
             self.root.clone(),

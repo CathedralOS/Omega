@@ -441,21 +441,21 @@ pub fn encode_aarch64_selected_dynamic_call_template(
         effects,
     )
     .ok_or(Aarch64ScalarCallTemplateError::OperandViewMismatch)?;
-    let mut ordinary = views.into_owned();
-    let pos = ordinary
+    let mut ordinary_operand_views = views.into_owned();
+    let selector_operand_index = ordinary_operand_views
         .iter()
-        .position(|v| *v == selector)
+        .position(|view| *view == selector)
         .ok_or(Aarch64ScalarCallTemplateError::OperandViewMismatch)?;
-    ordinary.remove(pos);
+    ordinary_operand_views.remove(selector_operand_index);
     if physical
         .model()
         .view_named("x9")
-        .is_some_and(|view| ordinary.contains(&view.id))
+        .is_some_and(|view| ordinary_operand_views.contains(&view.id))
     {
         return Err(Aarch64ScalarCallTemplateError::OperandViewMismatch);
     }
-    let baseline = expected_call_mechanics(abi, physical, kind, &ordinary)?;
-    if pos != baseline.external_operand_reads.len() {
+    let baseline = expected_call_mechanics(abi, physical, kind, &ordinary_operand_views)?;
+    if selector_operand_index != baseline.external_operand_reads.len() {
         return Err(Aarch64ScalarCallTemplateError::OperandViewMismatch);
     }
     let expected = selected_instructions::calls::dynamic::encoded_effects(

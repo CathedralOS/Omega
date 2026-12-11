@@ -133,6 +133,18 @@ pub enum PackedIntegerBinaryOperation {
     UnpackHighBytesInLanesU8x32,
     UnpackLowWordsInLanesU8x32,
     UnpackHighWordsInLanesU8x32,
+    MinI32x8,
+    MaxI32x8,
+    BitAndI32x8,
+    BitOrI32x8,
+    PermuteVarI32x8,
+    MinI16x16,
+    MaxI16x16,
+    BitOrI16x16,
+    CmpGtI16x16,
+    BitAndI16x16,
+    BitAndNotI16x16,
+    AbsDiffI16x16,
 }
 
 /// One read-only packed array produces a fresh fixed array.
@@ -209,6 +221,10 @@ pub enum PackedIntegerUnaryOperation {
     LowHalfU8x32,
     HighHalfU8x32,
     WidenU8x8ToI32x8,
+    ShiftRightLogicalI32x8 { count: u8 },
+    BitcastI32x8ToU8x32,
+    ShiftLeftI16x16 { count: u8 },
+    BitcastI16x16ToU8x32,
 }
 
 /// Ternary packed integer operations taking three fixed-array inputs and returning a fixed array.
@@ -220,7 +236,9 @@ pub enum PackedIntegerTernaryOperation {
     WidenMulAddU8x8ToU16x8,
     UdotAddU8x16ToU32x4,
     SdotAddI8x16ToI32x4,
+    SdotAddI8x32ToI32x8,
     UsdotAddU8I8x16ToI32x4,
+    UsdotAddU8I8x32ToI32x8,
 }
 
 /// Unary packed IEEE-754 binary32 and binary64 operations.
@@ -232,7 +250,9 @@ pub enum PackedFloatUnaryOperation {
     SqrtF64x2,
     ConvertI32x4ToF32x4,
     ConvertF16x4ToF32x4,
+    ConvertF16x8ToF32x8,
     ConvertF32x4ToF16x4,
+    ConvertF32x8ToF16x8,
     ConvertF32x4ToI32x4Saturating,
     NegF32x4,
     ShuffleF32x4 { control: u8 },
@@ -249,6 +269,8 @@ pub enum PackedFloatUnaryOperation {
     StoreLeF32x4,
     LoadLeF64x2,
     StoreLeF64x2,
+    ConvertF32x8ToI32x8Saturating,
+    ConvertI32x8ToF32x8,
 }
 
 /// Binary packed IEEE-754 binary32 and binary64 operations.
@@ -275,6 +297,8 @@ pub enum PackedFloatBinaryOperation {
     MaxF32x4,
     MinF64x2,
     MaxF64x2,
+    MinF32x8,
+    MaxF32x8,
 }
 
 /// Ternary packed IEEE-754 binary32 and binary64 fused multiply-add operations.

@@ -1,0 +1,174 @@
+// 1:1 port of `integer_rules/affine/remainder/remainder.rs`:
+// Correlated remainder & dividend witness rules, quotient-relation mapping,
+// remainder-within-dividend endpoint clamping, in-place polynomial monomial
+// normalization, and multiple-remainder bound checking.
+
+public const MAX_MULTIPLE_DEPTH: u64 = 32u64;
+public const MAX_MULTIPLE_NODES: u64 = 64u64;
+public const MAX_MULTIPLE_MONOMIALS: u64 = 64u64;
+
+public const QUOT_REL_ERR: u64 = 0u64;
+public const QUOT_REL_LE: u64 = 1u64;
+public const QUOT_REL_LT: u64 = 2u64;
+
+public const DIV_BOUND_ERR: u64 = 0u64;
+public const DIV_BOUND_UPPER: u64 = 1u64;
+public const DIV_BOUND_LOWER: u64 = 2u64;
+
+public data DividendBoundResult [copy] {
+    kind: u64;
+    endpoint: i64;
+}
+
+public data MonomialSummary [copy] {
+    valid: bool;
+    kept_count: u64;
+    cancelled_count: u64;
+}
+
+machine select_u64(
+    cond: bool,
+    when_true: u64,
+    when_false: u64
+) -> u64 {
+    transition cond {
+        true -> when_true,
+        false -> when_false
+    }
+}
+
+machine add_clamped_i64(
+    a: i64,
+    b: i64
+) -> i64 {
+    transition a >= -1000i64 && a <= 1000i64 && b >= -1000i64 && b <= 1000i64 {
+        true -> {
+            a + b
+        },
+        false -> 0i64
+    }
+}
+
+// 1:1 with `map_quotient_relation` in `remainder.rs`.
+public machine map_quotient_relation_kind(
+    is_non_strict_div_lower: bool,
+    div_lower: i64,
+    divisor_is_gt: bool,
+    divisor_lower: i64
+) -> u64 {
+    transition !divisor_is_gt {
+        true -> QUOT_REL_ERR,
+        false -> {
+            transition is_non_strict_div_lower && div_lower >= 0i64 && divisor_lower == 0i64 {
+                true -> QUOT_REL_LE,
+                false -> {
+                    transition !is_non_strict_div_lower && div_lower == 0i64 && divisor_lower == 1i64 {
+                        true -> QUOT_REL_LT,
+                        false -> QUOT_REL_ERR
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with `map_dividend_bound` in `remainder.rs` (`max(U, 0)` / `min(L, 0)`).
+public machine map_dividend_bound_endpoint(
+    divisor_positive: bool,
+    divisor_below_minus_one: bool,
+    bound_is_le: bool,
+    is_upper_bound: bool,
+    raw_endpoint: i64
+) -> DividendBoundResult {
+    transition (!divisor_positive && !divisor_below_minus_one) || !bound_is_le {
+        true -> DividendBoundResult { kind: DIV_BOUND_ERR, endpoint: 0i64 },
+        false -> {
+            transition is_upper_bound {
+                true -> {
+                    transition raw_endpoint >= 0i64 {
+                        true -> DividendBoundResult { kind: DIV_BOUND_UPPER, endpoint: raw_endpoint },
+                        false -> DividendBoundResult { kind: DIV_BOUND_UPPER, endpoint: 0i64 }
+                    }
+                },
+                false -> {
+                    transition raw_endpoint <= 0i64 {
+                        true -> DividendBoundResult { kind: DIV_BOUND_LOWER, endpoint: raw_endpoint },
+                        false -> DividendBoundResult { kind: DIV_BOUND_LOWER, endpoint: 0i64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with in-place `normalize_polynomial` over sorted bounded monomials
+// (combines adjacent equal keys, drops zeroes, counts cancellations).
+machine normalize_sorted_loop(
+    keys: [u64; 8],
+    coeffs: [i64; 8],
+    count: u64,
+    idx: u64,
+    has_prev: bool,
+    prev_key: u64,
+    prev_coeff: i64,
+    kept: u64,
+    cancelled: u64,
+    rem: u64
+) -> MonomialSummary
+    terminates by rem
+{
+    transition rem == 0u64 || idx >= count || idx >= 8u64 {
+        true -> {
+            let final_add: u64 = select_u64(has_prev && prev_coeff != 0i64, 1u64, 0u64) & 1u64;
+            let total_kept: u64 = (kept & 15u64) + final_add;
+            MonomialSummary {
+                valid: total_kept <= MAX_MULTIPLE_MONOMIALS,
+                kept_count: total_kept,
+                cancelled_count: cancelled
+            }
+        },
+        false -> {
+            let c: i64 = coeffs[idx];
+            transition c == 0i64 {
+                true -> normalize_sorted_loop(keys, coeffs, count, idx + 1u64, has_prev, prev_key, prev_coeff, kept, cancelled, rem - 1u64),
+                false -> {
+                    let k: u64 = keys[idx];
+                    transition has_prev && k == prev_key {
+                        true -> {
+                            let sum: i64 = add_clamped_i64(prev_coeff, c);
+                            transition sum == 0i64 {
+                                true -> normalize_sorted_loop(keys, coeffs, count, idx + 1u64, false, 0u64, 0i64, kept, (cancelled & 15u64) + 1u64, rem - 1u64),
+                                false -> normalize_sorted_loop(keys, coeffs, count, idx + 1u64, true, prev_key, sum, kept, cancelled, rem - 1u64)
+                            }
+                        },
+                        false -> {
+                            let flush_add: u64 = select_u64(has_prev && prev_coeff != 0i64, 1u64, 0u64) & 1u64;
+                            let next_kept: u64 = (kept & 15u64) + flush_add;
+                            normalize_sorted_loop(keys, coeffs, count, idx + 1u64, true, k, c, next_kept, cancelled, rem - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine summarize_normalized_polynomial(
+    sorted_keys: [u64; 8],
+    coeffs: [i64; 8],
+    count: u64
+) -> MonomialSummary {
+    normalize_sorted_loop(sorted_keys, coeffs, count, 0u64, false, 0u64, 0i64, 0u64, 0u64, 8u64)
+}
+
+// 1:1 with `check_multiple_bound` (`target <= 0` or `0 <= target` without cloning).
+public machine matches_multiple_zero_bound(
+    premise_ok: bool,
+    conclusion_is_le: bool,
+    left_is_target: bool,
+    right_is_zero: bool,
+    left_is_zero: bool,
+    right_is_target: bool
+) -> bool {
+    premise_ok && conclusion_is_le && ((left_is_target && right_is_zero) || (left_is_zero && right_is_target))
+}

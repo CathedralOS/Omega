@@ -196,19 +196,20 @@ pub(super) fn validate_transition(
             return Err(mismatch);
         }
         let offsets = BlockOffsets::from_blocks(&after.blocks);
-        let mut offset = 0_u64;
-        for (index, (original, block)) in before.blocks.iter().zip(&after.blocks).enumerate() {
+        let mut output_byte_offset = 0_u64;
+        for (block_index, (original, block)) in before.blocks.iter().zip(&after.blocks).enumerate()
+        {
             if original.block != block.block
-                || block.offset != offset
+                || block.offset != output_byte_offset
                 || original.instructions.len() != block.instructions.len()
             {
                 return Err(mismatch);
             }
             for (source, row) in original.instructions.iter().zip(&block.instructions) {
-                let end = offset
+                let instruction_end_offset = output_byte_offset
                     .checked_add(row.bytes.len() as u64)
                     .ok_or(OptimizedX86BranchRelaxationError::OffsetOverflow)?;
-                if row.offset != offset
+                if row.offset != output_byte_offset
                     || row.instruction != source.instruction
                     || row.internal_machine_fixup != source.internal_machine_fixup
                     || row.normalized_foreign_call_fixup != source.normalized_foreign_call_fixup
@@ -240,12 +241,12 @@ pub(super) fn validate_transition(
                             {
                                 return Err(mismatch);
                             }
-                            offset = end;
+                            output_byte_offset = instruction_end_offset;
                             continue;
                         }
                         if elide_fallthrough
                             && matches!(previous, machine_code::ResolvedBranchEvidence::Jump(jump)
-                                if before.blocks.get(index + 1).is_some_and(|next| next.block == jump.target_block))
+                                if before.blocks.get(block_index + 1).is_some_and(|next| next.block == jump.target_block))
                             && original
                                 .instructions
                                 .last()
@@ -255,7 +256,7 @@ pub(super) fn validate_transition(
                             {
                                 return Err(mismatch);
                             }
-                            offset = end;
+                            output_byte_offset = instruction_end_offset;
                             continue;
                         }
                         let options = forms.get(row.instruction).ok_or(mismatch.clone())?;
@@ -275,20 +276,27 @@ pub(super) fn validate_transition(
                                 .is_some_and(|short| std::ptr::eq(short, form))
                             && row.bytes.len() < source.bytes.len();
                         if !(unchanged_form || shortened_conditional)
-                            || !branch_preserves_edge(previous, current, form, row, end, &offsets)
+                            || !branch_preserves_edge(
+                                previous,
+                                current,
+                                form,
+                                row,
+                                instruction_end_offset,
+                                &offsets,
+                            )
                         {
                             return Err(mismatch);
                         }
                     }
                     _ => return Err(mismatch),
                 }
-                offset = end;
+                output_byte_offset = instruction_end_offset;
             }
-            if block.byte_count != offset - block.offset {
+            if block.byte_count != output_byte_offset - block.offset {
                 return Err(mismatch);
             }
         }
-        if after.byte_count != offset {
+        if after.byte_count != output_byte_offset {
             return Err(mismatch);
         }
     }

@@ -5,37 +5,49 @@ impl Instruction {
         if bytes.starts_with(&[0xc5, 0xf8, 0x77]) {
             return Some((Self::Vzeroupper, &bytes[3..]));
         }
-        let (&lead, rest) = bytes.split_first()?;
-        let (map, r_high, b_high, w, is_256, vvvv, pp, after_vex) = match lead {
-            0xc5 => {
-                let (&b1, tail) = rest.split_first()?;
-                let is_256 = (b1 & 0x04) != 0;
-                let r_high = ((b1 >> 7) ^ 1) << 3;
-                let vvvv = (!(b1 >> 3)) & 0x0f;
-                (1_u8, r_high, 0_u8, false, is_256, vvvv, b1 & 3, tail)
-            }
-            0xc4 => {
-                let (&b1, tail) = rest.split_first()?;
-                let (&b2, tail) = tail.split_first()?;
-                if (b1 & 0x40) == 0 {
-                    return None; // X=0 (~X=1) required
+        let (&leading_prefix_byte, bytes_after_prefix_lead) = bytes.split_first()?;
+        let (map, r_high, b_high, w, is_256, vvvv, pp, bytes_after_prefix) =
+            match leading_prefix_byte {
+                0xc5 => {
+                    let (&first_prefix_payload_byte, tail) =
+                        bytes_after_prefix_lead.split_first()?;
+                    let is_256 = (first_prefix_payload_byte & 0x04) != 0;
+                    let r_high = ((first_prefix_payload_byte >> 7) ^ 1) << 3;
+                    let vvvv = (!(first_prefix_payload_byte >> 3)) & 0x0f;
+                    (
+                        1_u8,
+                        r_high,
+                        0_u8,
+                        false,
+                        is_256,
+                        vvvv,
+                        first_prefix_payload_byte & 3,
+                        tail,
+                    )
                 }
-                let map = b1 & 0x1f;
-                let r_high = ((b1 >> 7) ^ 1) << 3;
-                let b_high = (((b1 >> 5) & 1) ^ 1) << 3;
-                let w = (b2 >> 7) != 0;
-                let is_256 = (b2 & 0x04) != 0;
-                let vvvv = (!(b2 >> 3)) & 0x0f;
-                let pp = b2 & 3;
-                if map == 1 && !w && b_high == 0 {
-                    return None; // Non-canonical 3-byte VEX when 2-byte applies
+                0xc4 => {
+                    let (&first_prefix_payload_byte, tail) =
+                        bytes_after_prefix_lead.split_first()?;
+                    let (&second_prefix_payload_byte, tail) = tail.split_first()?;
+                    if (first_prefix_payload_byte & 0x40) == 0 {
+                        return None; // X=0 (~X=1) required
+                    }
+                    let map = first_prefix_payload_byte & 0x1f;
+                    let r_high = ((first_prefix_payload_byte >> 7) ^ 1) << 3;
+                    let b_high = (((first_prefix_payload_byte >> 5) & 1) ^ 1) << 3;
+                    let w = (second_prefix_payload_byte >> 7) != 0;
+                    let is_256 = (second_prefix_payload_byte & 0x04) != 0;
+                    let vvvv = (!(second_prefix_payload_byte >> 3)) & 0x0f;
+                    let pp = second_prefix_payload_byte & 3;
+                    if map == 1 && !w && b_high == 0 {
+                        return None; // Non-canonical 3-byte VEX when 2-byte applies
+                    }
+                    (map, r_high, b_high, w, is_256, vvvv, pp, tail)
                 }
-                (map, r_high, b_high, w, is_256, vvvv, pp, tail)
-            }
-            _ => return None,
-        };
-        let (&opcode, after_op) = after_vex.split_first()?;
-        let (&modrm, after_modrm) = after_op.split_first()?;
+                _ => return None,
+            };
+        let (&opcode, bytes_after_opcode) = bytes_after_prefix.split_first()?;
+        let (&modrm, after_modrm) = bytes_after_opcode.split_first()?;
         let mode = modrm >> 6;
         let reg = r_high | ((modrm >> 3) & 7);
         let rm = b_high | (modrm & 7);
@@ -306,6 +318,81 @@ impl Instruction {
                         },
                         after_modrm,
                     ),
+                    (1, 0, false, 0x5d) => (
+                        Self::VminpsYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (1, 0, false, 0x5f) => (
+                        Self::VmaxpsYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (1, 0, false, 0xc2) => {
+                        let (&predicate, tail) = after_modrm.split_first()?;
+                        if predicate >= 32 {
+                            return None;
+                        }
+                        (
+                            Self::VcmppsYmm {
+                                destination_ymm: reg,
+                                left_ymm: vvvv,
+                                right_ymm: rm,
+                                predicate,
+                            },
+                            tail,
+                        )
+                    }
+                    (1, 1, false, 0xdf) => (
+                        Self::VpandnYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (1, 1, false, 0x76) => (
+                        Self::VpcmpeqdYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (1, 1, false, 0x72) if reg == 6 => {
+                        let (&count, tail) = after_modrm.split_first()?;
+                        if count >= 32 {
+                            return None;
+                        }
+                        (
+                            Self::VpslldImmYmm {
+                                destination_ymm: vvvv,
+                                source_ymm: rm,
+                                count,
+                            },
+                            tail,
+                        )
+                    }
+                    (1, 0, false, 0x5b) if vvvv == 0 => (
+                        Self::Vcvtdq2psYmm {
+                            destination_ymm: reg,
+                            source_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (1, 2, false, 0x5b) if vvvv == 0 => (
+                        Self::Vcvttps2dqYmm {
+                            destination_ymm: reg,
+                            source_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
                     (3, 1, false, 0x02) => {
                         let (&imm, tail) = after_modrm.split_first()?;
                         (
@@ -326,6 +413,34 @@ impl Instruction {
                         },
                         after_modrm,
                     ),
+                    (2, 1, false, 0x04) => (
+                        Self::VpmaddubswYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (2, 1, false, 0x13) if vvvv == 0 => (
+                        Self::Vcvtph2psYmm {
+                            destination_ymm: reg,
+                            source_xmm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (3, 1, false, 0x1d) if vvvv == 0 => {
+                        let (&rounding, tail) = after_modrm.split_first()?;
+                        if rounding != 0 {
+                            return None;
+                        }
+                        (
+                            Self::Vcvtps2phYmm {
+                                destination_xmm: rm,
+                                source_ymm: reg,
+                            },
+                            tail,
+                        )
+                    }
                     (1, 1, false, 0xf5) => (
                         Self::VpmaddwdYmm {
                             destination_ymm: reg,
@@ -413,6 +528,68 @@ impl Instruction {
                             tail,
                         )
                     }
+                    (1, 1, false, 0x72) if reg == 2 => {
+                        let (&count, tail) = after_modrm.split_first()?;
+                        if count >= 32 {
+                            return None;
+                        }
+                        (
+                            Self::VpsrldImmYmm {
+                                destination_ymm: vvvv,
+                                source_ymm: rm,
+                                count,
+                            },
+                            tail,
+                        )
+                    }
+                    (2, 1, false, 0x39) => (
+                        Self::VpminsdYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (2, 1, false, 0x3d) => (
+                        Self::VpmaxsdYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (2, 1, false, 0x36) => (
+                        Self::VpermdYmm {
+                            destination_ymm: reg,
+                            indices_ymm: vvvv,
+                            values_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (1, 1, false, 0xea) => (
+                        Self::VpminswYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (1, 1, false, 0xee) => (
+                        Self::VpmaxswYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (1, 1, false, 0x65) => (
+                        Self::VpcmpgtwYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
                     (2, 1, false, 0x30) if vvvv == 0 => (
                         Self::VpmovzxbwYmm {
                             destination_ymm: reg,

@@ -30,6 +30,56 @@ pub(super) fn index(raw: u64) -> Result<usize, Error> {
         .ok_or(Error::malformed("zero or oversized dense identity"))
 }
 
+/// Sorted table mapping descriptor positions to unique backing root places.
+#[derive(Default)]
+pub(super) struct ReferenceBackingUses {
+    entries: Vec<(
+        crate::descriptor_lifetimes::DescriptorPosition,
+        Vec<PlaceId>,
+    )>,
+}
+
+impl ReferenceBackingUses {
+    pub(super) fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub(super) fn get(
+        &self,
+        position: crate::descriptor_lifetimes::DescriptorPosition,
+    ) -> &[PlaceId] {
+        self.entries
+            .binary_search_by_key(&position, |(entry_position, _)| *entry_position)
+            .ok()
+            .map_or(&[], |entry_index| self.entries[entry_index].1.as_slice())
+    }
+}
+
+#[cfg(test)]
+impl<const COUNT: usize>
+    From<
+        [(
+            crate::descriptor_lifetimes::DescriptorPosition,
+            Vec<PlaceId>,
+        ); COUNT],
+    > for ReferenceBackingUses
+{
+    fn from(
+        rows: [(
+            crate::descriptor_lifetimes::DescriptorPosition,
+            Vec<PlaceId>,
+        ); COUNT],
+    ) -> Self {
+        let mut entries = rows.into_iter().collect::<Vec<_>>();
+        entries.sort_unstable_by_key(|(position, _)| *position);
+        for (_, places) in &mut entries {
+            places.sort_unstable();
+            places.dedup();
+        }
+        Self { entries }
+    }
+}
+
 /// A carrier's use also keeps its original storage alive. Descriptor homes
 /// and their backing are different owners: disposing the latter just because
 /// its authored name is dead invalidates a still-live reference.
@@ -39,10 +89,7 @@ pub(super) fn reference_backing_uses(
     type_index: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
     references: &mut crate::descriptor_results::DescriptorAnalysis<'_>,
     candidates: Option<&crate::reference_ends::Candidates>,
-) -> Result<
-    std::collections::BTreeMap<crate::descriptor_lifetimes::DescriptorPosition, Vec<PlaceId>>,
-    Error,
-> {
+) -> Result<ReferenceBackingUses, Error> {
     use crate::descriptor_lifetimes::{DescriptorLocation, DescriptorPathSegment};
     use crate::descriptor_results::{
         DescriptorCallOrigin, DescriptorSlotKind, DescriptorSourceOrigin, FlowFeasibility,
@@ -84,12 +131,18 @@ pub(super) fn reference_backing_uses(
             }
         }
     }
-    local_formations.sort_unstable_by_key(|(op_id, _)| *op_id);
-    let mut uses = std::collections::BTreeMap::new();
+    if local_formations.len() > 1 {
+        local_formations.sort_unstable_by_key(|(op_id, _)| *op_id);
+    }
+    let mut entries: Vec<(
+        crate::descriptor_lifetimes::DescriptorPosition,
+        Vec<PlaceId>,
+    )> = Vec::new();
     let mut templates_by_root: Vec<
         Option<Option<&crate::descriptor_lifetimes::locations::SlotInventoryTemplate>>,
     > = Vec::new();
     for (at, step) in &graph.flow {
+        let mut position_roots: Vec<PlaceId> = Vec::new();
         let mut observe_input = |input: &DescriptorLocation| -> Result<(), Error> {
             if !graph.place_types.contains_key(&input.root)
                 || graph.place_definition(input.root).is_none()
@@ -122,7 +175,7 @@ pub(super) fn reference_backing_uses(
                     // An unknown packet has no address we can resolve. Keep
                     // its entire carrier live; this supplies no access to its
                     // hidden referents and does not authorize their release.
-                    uses.entry(*at).or_insert_with(Vec::new).push(input.root);
+                    position_roots.push(input.root);
                 }
             }
             if template.slots.is_empty() {
@@ -166,7 +219,7 @@ pub(super) fn reference_backing_uses(
                     root: input.root,
                     path: slot_path.to_vec(),
                 };
-                let roots = uses.entry(*at).or_insert_with(Vec::new);
+                let roots = &mut position_roots;
                 if let Some(mut origins) = references.symbolic_source_origins(graph.id, *at, &slot)
                 {
                     // The descriptor may name provider storage. Its declared input
@@ -283,22 +336,43 @@ pub(super) fn reference_backing_uses(
                 ))?;
             observe_input(&location)?;
         }
+        if !position_roots.is_empty() {
+            if position_roots.len() > 1 {
+                position_roots.sort_unstable();
+                position_roots.dedup();
+            }
+            entries.push((*at, position_roots));
+        }
     }
-    for roots in uses.values_mut() {
-        roots.sort_unstable();
-        roots.dedup();
+    if !entries.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+        entries.sort_unstable_by_key(|(position, _)| *position);
+        let mut merged: Vec<(
+            crate::descriptor_lifetimes::DescriptorPosition,
+            Vec<PlaceId>,
+        )> = Vec::with_capacity(entries.len());
+        for (position, roots) in entries {
+            if let Some(last) = merged.last_mut()
+                && last.0 == position
+            {
+                last.1.extend(roots);
+                if last.1.len() > 1 {
+                    last.1.sort_unstable();
+                    last.1.dedup();
+                }
+            } else {
+                merged.push((position, roots));
+            }
+        }
+        entries = merged;
     }
-    Ok(uses)
+    Ok(ReferenceBackingUses { entries })
 }
 
 pub(super) fn live_entries(
     machine: &TerminalMachine,
     types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
     reference_candidates: Option<&crate::reference_ends::Candidates>,
-    reference_backing: &std::collections::BTreeMap<
-        crate::descriptor_lifetimes::DescriptorPosition,
-        Vec<PlaceId>,
-    >,
+    reference_backing: &ReferenceBackingUses,
 ) -> Result<Vec<IdSet<PlaceId>>, Error> {
     let valid = |place: PlaceId| -> Result<PlaceId, Error> {
         if index(place.get())? < machine.structural_places.len() {
@@ -338,8 +412,10 @@ pub(super) fn live_entries(
                 });
                 let names = incoming.storage_names(*block, place);
                 let mut roots: Vec<_> = names.captured_roots().collect();
-                roots.sort_unstable();
-                roots.dedup();
+                if roots.len() > 1 {
+                    roots.sort_unstable();
+                    roots.dedup();
+                }
                 roots
             });
             for &root in roots.iter() {
@@ -380,12 +456,10 @@ pub(super) fn live_entries(
         }
         let end = u32::try_from(block.operations.len())
             .map_err(|_| Error::malformed("reference observation position overflows"))?;
-        for &root in reference_backing
-            .get(&(block.id, end))
-            .into_iter()
-            .flatten()
-        {
-            observe(before, root)?;
+        if !reference_backing.is_empty() {
+            for &root in reference_backing.get((block.id, end)) {
+                observe(before, root)?;
+            }
         }
         for (position, operation) in block.operations.iter().enumerate().rev() {
             if let Some(result) = operation.result.as_structural() {
@@ -407,12 +481,10 @@ pub(super) fn live_entries(
             // child still runs. The final verifier reads emitted uses.
             let position = u32::try_from(position)
                 .map_err(|_| Error::malformed("reference end position overflows"))?;
-            for &root in reference_backing
-                .get(&(block.id, position))
-                .into_iter()
-                .flatten()
-            {
-                observe(before, root)?;
+            if !reference_backing.is_empty() {
+                for &root in reference_backing.get((block.id, position)) {
+                    observe(before, root)?;
+                }
             }
             for candidate in reference_candidates
                 .and_then(|candidates| candidates.get(&(block.id, position)))
@@ -451,16 +523,30 @@ pub(super) fn live_entries(
     while let Some(block) = work.pop_front() {
         queued[block] = false;
         let transfer = &transfers[block];
-        let mut before = IdSet::new();
-        for &target in &transfer.successors {
-            before.union_with(&live[target]);
-        }
-        for &place in &transfer.definitions {
-            before.remove(place);
-        }
-        before.union_with(&transfer.uses);
-        if live[block] != before {
-            live[block] = before;
+        let changed = if transfer.successors.is_empty() {
+            if live[block] != transfer.uses {
+                live[block] = transfer.uses.clone();
+                true
+            } else {
+                false
+            }
+        } else {
+            let mut before = IdSet::new();
+            for &target in &transfer.successors {
+                before.union_with(&live[target]);
+            }
+            for &place in &transfer.definitions {
+                before.remove(place);
+            }
+            before.union_with(&transfer.uses);
+            if live[block] != before {
+                live[block] = before;
+                true
+            } else {
+                false
+            }
+        };
+        if changed {
             for &predecessor in &incoming[block] {
                 if !queued[predecessor] {
                     queued[predecessor] = true;
@@ -540,7 +626,11 @@ pub fn borrowed_address_liveness(
                     "borrowed address header lost its declared carrier",
                 ))?;
             if crate::descriptor_results::DescriptorSlotKind::BorrowedStorage
-                .borrows_inline_storage(types, parameter.place, parameter.structural_type)
+                .borrows_inline_storage_indexed(
+                    &type_index,
+                    parameter.place,
+                    parameter.structural_type,
+                )
                 && headers.insert(parameter.place)
             {
                 header_places.push(parameter.place);
@@ -600,8 +690,11 @@ pub fn borrowed_address_liveness(
                 retain(place, position);
             }
         }
-        last_uses.sort_unstable_by_key(|(place, position)| (*place, std::cmp::Reverse(*position)));
-        last_uses.dedup_by_key(|(place, _)| *place);
+        if last_uses.len() > 1 {
+            last_uses
+                .sort_unstable_by_key(|(place, position)| (*place, std::cmp::Reverse(*position)));
+            last_uses.dedup_by_key(|(place, _)| *place);
+        }
         let row = result
             .blocks
             .get_mut(index(block.id.get())?)

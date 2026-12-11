@@ -99,8 +99,20 @@ The unchanged 357-unit packet ran for 2,537 seconds. Generation one passed
 the earlier type-row refusal and returned guest status 2 with nine output
 bytes. Arena byte 3,596,049 (wire byte 3,603,365) is the start of the selected
 `source/application/construction/build.omg`. The Build replay uses this
-location when it lacks a more specific diagnostic. The failing operation
-still needs a separate trace.
+location when it lacks a more specific diagnostic.
+
+A source-mapped replay of that same ELF and packet reproduced the original
+nine bytes (SHA-256
+`58ba5bc33ebf857c7e573ac56efa20c8fe7dfd86876750afd2a722bc6b27a506`).
+The root Build selected its entry and registered its bundled system supplier.
+The supplier's 246 demanded Product sources yielded 1,768 machines, 913
+imports and 3,767 roots. Its 125,567-byte Build added 107 imports and 15
+machines. The import and service-declaration checks passed. Before executing
+that Build, `check_terminal_suppliers` returned Incomplete at arena byte
+2,290,662, the inline `exit_process` at
+`targets/wasm32_wasi/process_exit_impl.omg:13:13`. That provider forwards to
+the WASI import. The system Build selects it for `wasm32_wasi` and selects
+`NativeProcessExit` for `alpha_bootstrap`.
 
 The construction and generation reports include `reported_source_locations`
 for a guest source offset. Each candidate identifies the captured Product or
@@ -160,6 +172,38 @@ each returned status 252 and no output on the full packet. Build selection
 can therefore be checked separately on the complete deployment while the
 compiler's 192 KiB retained-source limit still applies to code generation.
 Running the Build bodies and checking platform services remain later stages.
+
+### Rebuild the ordinary CLI with its published Linux executable
+
+At `094f0e9697e7de699934b49cb311cca3f14a9f3e`, the Rust compiler built
+the ordinary Omega-written Linux CLI from `source/application/build.omg`. All
+259 registered tests in eighteen groups passed in Psi and native execution.
+The published CLI was 12,147,592 bytes, SHA-256
+`d45e300bbaa6f5098615e123f0d946872faa330a7d9d91fb6af103c66617edbb`.
+
+To repeat the recursive build, point `checkout` at that clean revision and
+`published_omega` at the absolute path of that Linux executable.
+
+```sh
+trial=$(mktemp -d)
+ln -s "$checkout/source" "$trial/source"
+mkdir "$trial/build"
+(cd "$trial" && "$published_omega" build --target linux_x86_64 \
+    --build-dir build source/application/build.omg)
+```
+
+The published CLI loaded 199 files (13,972,087 bytes, eleven packages) and
+indexed 45 files with 6,321 declarations. It exited 1 without an output
+executable. Index error 237 pointed to byte 34,360 in the streaming arena,
+byte 1,592 of `language/core/cryptography/blake3.omg` (line 54, column 26).
+The source selected `|nat|::Nat::IncreasingTo(64u64)` through a core-relative
+`use math/nat.omg`.
+
+In a diagnostic copy, qualifying just that import as
+`{omega}/language/core/math/nat.omg` let the same binary index 197 files
+with 25,013 declarations. It next refused a bounds check in `lexer.omg`.
+The reproducible optimized rebuild of the ordinary CLI still requires an
+executable that can publish and run the unmodified Product again.
 
 ### Replay the selected hosted Build
 
@@ -232,9 +276,10 @@ accounted for 18 groups and ten optimization selections. Fifteen service
 occurrences across two registrations matched the ordinary per-edge counts.
 For the root, the ordinary compiler recorded twelve checked service
 identities. For `compiler_source_to_psi` it recorded two checked identities
-and the deferred Product path `|vmem|::OsPageMemory`. The scoped observer can
-locate that service in `system/virtual_memory.omg`. Its report preserves the
-ordinary deferred path alongside the source coordinate. The ordinary ceiling
+and the deferred Product path `|vmem|::OsPageMemory`. The scoped observer
+compares the deferred path at the exact Build operand with the ordinary
+handoff. The complete Product checks its declaration in the admitted
+`system/virtual_memory.omg`. The ordinary ceiling
 reports matched byte for byte (SHA-256
 `dda2fd0b282da3bbb9ed4bc2a58dd905158c4594df93ab505f6135a7f42cfbb6`).
 The system package's platform provider installation and the final Product declaration join remain
@@ -329,14 +374,78 @@ and on the frozen deployment. Pass `--test-group-requests` to
 revision both hashed to
 `bc3d6605767f0caf8727cf99f229feb8013d332b846531acb2ac4a13ad046b00`.
 
-Product typing must still resolve these inert references in their author's
-Product scope, including formations in uncalled helpers. The current
-constructor reports the first pending group at its authored call and emits
-no tape. Test discovery, test execution, and applying the selected optimization
-rules each have a downstream consumer. The complete 425- and 643-source
-deployments have separate custody and execution gates.
+The ground compiler resolves each concrete test-group formation in its Build
+author's Product scope, including calls in inactive helpers. It matches a
+requirement to its ordinary trait and an optional adapter to its visible
+Product machine body. The active Build records their syntax identities beside
+the authored coordinates. A repeated active registration of the same
+requirement produces a refusal at the second call. A missing member or wrong
+adapter kind produces a refusal at that operand. An unserved application or a
+bare lookup with an incomplete package inventory preserves a coverage refusal.
+For an ordinary trait with one concrete Unit requirement, Product
+typing resolves a direct `satisfies` clause in the machine's source file.
+The member must match the requirement's parameter and result types. Its
+unguarded Trap and divergence permissions must fit the requirement's
+ceilings. The ordinary body checker still enforces the machine's own crash
+declarations and checks the types of its statements. Generic requirements,
+callbacks, by-value parameters, explicit results and additional contracts retain
+a coverage refusal in this profile. A selected dependency trait keeps its
+original source coordinate across Build replay, including when the Product
+entry has no direct import of that trait.
+
+The frozen ordinary roster contains 42 satisfiers of `AppUnitTests::run` in
+nine files. The seed evaluator parsed a 7,810-byte projection containing the
+original 42 machine declarations, their explicit file imports and the
+requirement. The production conformance checker resolved all 42 edges, each
+at the original declaration's location in the projection. The fixed source
+arena hashes to `f7a87b58dab092dac62ea269c83207587af147f35afb06e97926266d1f44f5a0`.
+The 677-byte observation hashes to
+`4e529da94896909cb04e881cc6dd39b4f101bd1ae63cdf83ee4b72cabcf62ec0`.
+The full body type and execution verdicts belong to separate Product and
+Test runs. The approved `ordinary-test-declared` and `ordinary-test-stronger`
+deployments exercise ordinary Product checking on the seed construction
+route. The `ordinary-test-` refusal controls cover the file alias, member
+identity, argument and return types, crash ceiling, and an ill-typed body.
+
+For a mutable reference parameter, Product checking resolves the referent in
+each declaration's authoring file. The arguments must agree in position,
+access and checked referent. The `mutable-satisfaction-call` deployment passes
+two distinct records through file imports with different aliases. Its
+satisfier reads the second and writes the first. The emitted 525-byte Alpha
+program returns 42 on both the reference evaluator and stamped Linux
+(SHA-256 `91b00823bf097e03419a97bad0ba5729c738b48ce1fcb772347f4745bef0ad96`).
+The signature checks and this direct call are ordinary Product operations.
+Selected Test execution also requires specializing and calling the registered
+fixture adapter.
+
+When replaying a hosted Git revision, the adapter reads its explicit package
+and dependency declarations from that same revision. This preserves the
+original package ordinals and edges across later graph changes, including
+the addition of the `compiler_psi` package. The frozen packet and ordinary
+Build reports must still match their original hashes.
+
+The root-group observer uses the same preparing stage and the exact
+`app_test_fixtures.omg` selected by the root's file alias. It compares the
+Product definition spans retained by the active Build to the ordinary
+requests, in order. The entry, fixture and service declarations come from the
+scoped Product projection described above. The 425- and 643-source
+deployments retain separate custody and execution gates. Discovering
+satisfiers and invoking test adapters belong to the test planner and runners.
+Applying the ten selected optimization rules remains a separate compiler
+operation.
+
+For the original 643-source capture, the 167,174-byte projection reproduced
+SHA-256 `ea5b831f4ab2dd44dda134deabd3db14d1a43748591af06f74c2baae1c2825d8`.
+Running the seed-built Epsilon evaluator on the approved projection produced
+a 1,409-byte observer result with SHA-256
+`64791cb1a9fb47cc2334d92ccc0eea5eb4345350777d183c3474bee5030e440f`.
+All 18 reached requirements and 17 supplied adapters matched their declaration
+sites in `app_test_fixtures.omg`. The first requirement, `AppUnitTests::run`,
+selected the trait name at bytes 996–1008 and signature name at 1023–1026 in
+that file (half-open offsets). The root formed it without an adapter.
 
 ```sh
+python3 tests/bootstrap/independent/test_group_join.py "$work/ordinary" "$epsilon_evaluator" "$work/joined-groups"
 python3 tests/bootstrap/independent/hosted_build_stage.py /tmp/omega-hosted-plan \
   "$work/hosted-stage" --evaluator "$epsilon_evaluator"
 python3 tests/bootstrap/independent/process_domain.py "$work/hosted-stage-product" \
@@ -568,6 +677,20 @@ An optional profile-2 Delta compiler groups up to seven admitted literal bytes
 in a positive Gamma integer. A private support function reconstructs ordinary
 immutable bytes, including the last short group. The sealed Product and
 constructor source retain their independent identities.
+
+The construction lowerer splits long literals on seven-byte word boundaries.
+It writes printable words of three to seven bytes as Gamma quoted integers.
+Source order in the quote is reversed because Gamma reads the first octet as
+least significant. The decoder still receives the original word length. A
+newline uses Gamma's newline escape. An apostrophe, backslash, tab or carriage
+return selects decimal spelling for that word. All ordinary Delta source and
+support validation precedes this choice.
+
+For example, the 75,547 source bytes in the frozen WASI filesystem module
+at `a675929dc4bc` produced 447,348 bytes of Gamma in an append-to-stdin
+program with the earlier decimal lowerer and 275,669 bytes with the aligned
+lowerer. The independent Linux programs each returned the complete original
+source followed by all 256 possible input bytes.
 
 Build the peer with the same seed-derived Gamma and Delta executables. Pass a
 canonical profile-2 request from `whole_request.py --frame-result` to compile

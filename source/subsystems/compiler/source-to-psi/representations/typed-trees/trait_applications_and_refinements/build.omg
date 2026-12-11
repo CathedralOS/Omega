@@ -1,0 +1,8 @@
+use trait_applications_and_refinements_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_trait_applications_and_refinements" };
+    _ = builder.tests.group::<|tests|::TraitApplicationsAndRefinementsTests::run>();
+}

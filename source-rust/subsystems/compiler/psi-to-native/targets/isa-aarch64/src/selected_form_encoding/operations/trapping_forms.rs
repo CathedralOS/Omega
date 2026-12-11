@@ -41,7 +41,7 @@ pub(crate) fn append_words(w: &mut enc::WordBuf<16>, form: TrappingForm, regs: &
         w.push(enc::mov(dst, src));
         return;
     }
-    let (left, right, val, scratch) = (regs[0], regs[1], regs[2], regs[3]);
+    let (left, right, result_register, scratch) = (regs[0], regs[1], regs[2], regs[3]);
     match form.operation {
         Op::Add | Op::Subtract if !c.is_narrow() => {
             let op = if form.operation == Op::Add {
@@ -49,7 +49,7 @@ pub(crate) fn append_words(w: &mut enc::WordBuf<16>, form: TrappingForm, regs: &
             } else {
                 0xeb00_0000
             };
-            w.push(enc::rrr(op, val, left, right));
+            w.push(enc::rrr(op, result_register, left, right));
             let cond = match (form.operation, c.is_signed()) {
                 (_, true) => enc::VC,
                 (Op::Add, false) => enc::LO,
@@ -63,8 +63,8 @@ pub(crate) fn append_words(w: &mut enc::WordBuf<16>, form: TrappingForm, regs: &
                 Op::Subtract => 0xcb00_0000,
                 _ => 0x9b00_7c00,
             };
-            w.push(enc::rrr(op, val, left, right));
-            narrow_check(w, val);
+            w.push(enc::rrr(op, result_register, left, right));
+            narrow_check(w, result_register);
         }
         Op::Multiply => {
             let hi_op = if c.is_signed() {
@@ -74,9 +74,9 @@ pub(crate) fn append_words(w: &mut enc::WordBuf<16>, form: TrappingForm, regs: &
             };
             w.extend_slice(&[
                 enc::rrr(hi_op, scratch, left, right),
-                enc::rrr(0x9b00_7c00, val, left, right),
+                enc::rrr(0x9b00_7c00, result_register, left, right),
                 if c.is_signed() {
-                    0xeb80_fc1f | (u32::from(val) << 16) | (u32::from(scratch) << 5)
+                    0xeb80_fc1f | (u32::from(result_register) << 16) | (u32::from(scratch) << 5)
                 } else {
                     enc::cmp_imm(true, scratch, 0)
                 },
@@ -92,8 +92,8 @@ pub(crate) fn append_words(w: &mut enc::WordBuf<16>, form: TrappingForm, regs: &
                 ]);
                 skip_trap(w, enc::VC);
             }
-            let q = if form.operation == Op::Divide {
-                val
+            let quotient_register = if form.operation == Op::Divide {
+                result_register
             } else {
                 scratch
             };
@@ -103,15 +103,15 @@ pub(crate) fn append_words(w: &mut enc::WordBuf<16>, form: TrappingForm, regs: &
                 } else {
                     0x9ac0_0800
                 },
-                q,
+                quotient_register,
                 left,
                 right,
             ));
             if c.is_signed() && c.is_narrow() {
-                narrow_check(w, q);
+                narrow_check(w, quotient_register);
             }
             if form.operation == Op::Remainder {
-                w.push(enc::msub(val, scratch, right, left));
+                w.push(enc::msub(result_register, scratch, right, left));
             }
         }
         Op::ShiftLeft | Op::ShiftRight => {
@@ -124,15 +124,15 @@ pub(crate) fn append_words(w: &mut enc::WordBuf<16>, form: TrappingForm, regs: &
                     } else {
                         0x9ac0_2400
                     },
-                    val,
+                    result_register,
                     left,
                     right,
                 ));
                 return;
             }
-            w.push(enc::rrr(0x9ac0_2000, val, left, right));
+            w.push(enc::rrr(0x9ac0_2000, result_register, left, right));
             if c.is_narrow() {
-                narrow_check(w, val);
+                narrow_check(w, result_register);
             } else {
                 w.extend_slice(&[
                     enc::rrr(
@@ -142,7 +142,7 @@ pub(crate) fn append_words(w: &mut enc::WordBuf<16>, form: TrappingForm, regs: &
                             0x9ac0_2400
                         },
                         scratch,
-                        val,
+                        result_register,
                         right,
                     ),
                     enc::cmp_reg(scratch, left),

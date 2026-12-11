@@ -8,6 +8,9 @@ impl CallableApplication {
         program: &mut TypedTrees,
         original: types::TypeReferenceHandle,
     ) -> Result<types::TypeReferenceHandle, &'static str> {
+        if !original.is_valid() {
+            return Ok(original);
+        }
         let obligations = program
             .type_reference_table
             .type_alias_applications(original)
@@ -110,10 +113,14 @@ impl CallableApplication {
                 {
                     return Ok(*argument);
                 }
-                let count = program
-                    .unique_data_definition_by_symbol(symbol)
-                    .map_or(0, |data| data.lifetime_parameters.len());
-                if self.invocation_elision.is_some() && count != 0 {
+                let count = if self.invocation_elision.is_some() {
+                    program
+                        .unique_data_definition_by_symbol(symbol)
+                        .map_or(0, |data| data.lifetime_parameters.len())
+                } else {
+                    0
+                };
+                if count != 0 {
                     let regions = (0..count)
                         .map(|_| self.invocation_region(program))
                         .collect::<Result<Vec<_>, _>>()?;
@@ -755,9 +762,8 @@ impl CallableApplication {
                                 entry.semantic_id,
                             )?;
                         }
-                        if let Some(slot) = program
-                            .expression_table
-                            .resolved_domain_cast_mut(handle)
+                        if let Some(slot) =
+                            program.expression_table.resolved_domain_cast_mut(handle)
                         {
                             *slot = plan;
                         }

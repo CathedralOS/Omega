@@ -9,7 +9,7 @@ No compiler support or test result is claimed here. Delete this note once
 
 ## Context
 
-Only the runtime could resume a parked activation; a `Task<T>` holder could
+Only the runtime could resume a parked activation; a `Task<Output>` holder could
 only cancel or finish it. Pulling items from a producer with nested control flow
 therefore needed a hand-written state machine or a task, mailbox, and scheduler,
 with no deterministic stepping. Core iteration was callback-only. The spec
@@ -45,7 +45,7 @@ lacked access to the first.
 9. A generator is a rendezvous library. `emit` is a normal suspending call; the
    consumer replies continue or stop, and stop runs producer cleanup. Paused
    activations cannot be discarded; closing may suspend.
-10. `Task<T>` stays the observation/completion handle with no stepping right. A
+10. `Task<Output>` stays the observation/completion handle with no stepping right. A
     task system combines stepping, a scheduler, and a completion protocol.
 11. Core holds compiler-backed activation declarations and basic rendezvous and
     generator libraries; packages hold executors, pools, and host wait adapters.
@@ -69,9 +69,9 @@ Names illustrate the planned core library.
 ```omega
 data Announcement { first: u32; second: u32; }
 
-machine announce(out: @mutable Emitter<u32>, job: Announcement) suspends {
-    suspend Emitter::emit(out, job.first);
-    suspend Emitter::emit(out, job.second);
+machine announce(emitter: @mutable Emitter<u32>, job: Announcement) suspends {
+    suspend Emitter::emit(emitter, job.first);
+    suspend Emitter::emit(emitter, job.second);
 }
 
 machine drain(generator: Generator<u32>) suspends {
@@ -98,5 +98,5 @@ machine drain(generator: Generator<u32>) suspends {
   dropping a paused activation fails to compile.
 - A borrowed slice and thread-restricted resource held by the producer stay
   enforced across every park.
-- `Task<T>` cannot step or resume its activation.
+- `Task<Output>` cannot step or resume its activation.
 - Tasks rebuilt on this primitive keep their documented behavior.

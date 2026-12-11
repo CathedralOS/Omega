@@ -1,0 +1,630 @@
+// Custody-verified private artifact store (`bundled_store.rs`) and retained
+// user cache storage roots/lanes (`storage.rs`), ported 1:1 from
+// source-rust/subsystems/package-manager/source-acquisition/.
+
+public const DEFAULT_CACHE_MAX_BYTES: u64 = 17179869184u64;
+public const CACHE_HIGH_WATER_NUMERATOR: u64 = 3u64;
+public const CACHE_HIGH_WATER_DENOMINATOR: u64 = 4u64;
+public const LRU_MTIME_REFRESH_INTERVAL_SECS: u64 = 60u64;
+public const PRIVATE_CACHE_DIR_MODE: u64 = 448u64;
+public const PRIVATE_CACHE_FILE_MODE: u64 = 384u64;
+public const U64_MAX_VALUE: u64 = 18446744073709551615u64;
+
+public const STORAGE_BASE_USE_OVERRIDE: u64 = 0u64;
+public const STORAGE_BASE_USE_FALLBACK: u64 = 1u64;
+public const STORAGE_BASE_REJECT_RELATIVE_OVERRIDE: u64 = 2u64;
+public const STORAGE_BASE_MISSING_FALLBACK: u64 = 3u64;
+public const STORAGE_BASE_REJECT_RELATIVE_FALLBACK: u64 = 4u64;
+
+public const PLATFORM_MACOS: u64 = 0u64;
+public const PLATFORM_LINUX: u64 = 1u64;
+public const PLATFORM_WINDOWS: u64 = 2u64;
+public const PLATFORM_UNSUPPORTED: u64 = 3u64;
+
+public const PLATFORM_BASE_LOCAL_APP_DATA: u64 = 0u64;
+public const PLATFORM_BASE_MACOS_LIBRARY_CACHES: u64 = 1u64;
+public const PLATFORM_BASE_XDG_CACHE_HOME: u64 = 2u64;
+public const PLATFORM_BASE_UNIX_DOT_CACHE: u64 = 3u64;
+public const PLATFORM_BASE_REJECT_RELATIVE: u64 = 4u64;
+public const PLATFORM_BASE_UNAVAILABLE: u64 = 5u64;
+
+public const READ_STATUS_MISSING: u64 = 0u64;
+public const READ_STATUS_VALID: u64 = 1u64;
+public const READ_STATUS_REJECT_NON_REGULAR: u64 = 2u64;
+public const READ_STATUS_REJECT_CUSTODY: u64 = 3u64;
+public const READ_STATUS_REJECT_OPEN_CHANGED: u64 = 4u64;
+public const READ_STATUS_REJECT_OVERSIZED_METADATA: u64 = 5u64;
+public const READ_STATUS_REJECT_OVERSIZED_READ: u64 = 6u64;
+
+public data StorageBaseOutcome [copy] {
+    kind: u64;
+}
+
+public data LruEntry [copy] {
+    mtime_secs: u64;
+    name_id: u64;
+    byte_len: u64;
+    is_stage: bool;
+    is_symlink: bool;
+    is_regular_file: bool;
+    is_protected: bool;
+}
+
+public data LruCandidate [copy] {
+    source_index: u64;
+    mtime_secs: u64;
+    name_id: u64;
+    byte_len: u64;
+}
+
+public data LruEvictionPlan [copy] {
+    total_before: u64;
+    target_bytes: u64;
+    evicted_bytes: u64;
+    evicted_count: u64;
+    evicted_mask: u64;
+}
+
+public machine saturating_add_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (a > U64_MAX_VALUE - b) {
+        true -> U64_MAX_VALUE,
+        false -> {
+            a + b
+        }
+    }
+}
+
+public machine saturating_sub_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (a <= b) {
+        true -> 0u64,
+        false -> {
+            a - b
+        }
+    }
+}
+
+public machine cache_high_water_bytes(
+    max_bytes: u64
+) -> u64 {
+    let q: u64 = max_bytes / CACHE_HIGH_WATER_DENOMINATOR;
+    let r: u64 = max_bytes % CACHE_HIGH_WATER_DENOMINATOR;
+    let main_part: u64 = q * CACHE_HIGH_WATER_NUMERATOR;
+    let rem_part: u64 = (r * CACHE_HIGH_WATER_NUMERATOR) / CACHE_HIGH_WATER_DENOMINATOR;
+    main_part + rem_part
+}
+
+public machine should_refresh_lru_mtime(
+    now_secs: u64,
+    modified_secs: u64
+) -> bool {
+    transition (now_secs < modified_secs) {
+        true -> false,
+        false -> {
+            (now_secs - modified_secs) >= LRU_MTIME_REFRESH_INTERVAL_SECS
+        }
+    }
+}
+
+machine is_ascii_whitespace(
+    byte: u8
+) -> bool {
+    byte == 32u8 || byte == 9u8 || byte == 10u8 || byte == 13u8
+}
+
+machine skip_leading_ws(
+    bytes: @[u8; 32],
+    idx: u64,
+    end: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= end || idx >= 32u64) {
+        true -> idx,
+        false -> {
+            transition (is_ascii_whitespace(bytes[idx])) {
+                true -> skip_leading_ws(bytes, idx + 1u64, end, rem - 1u64),
+                false -> idx
+            }
+        }
+    }
+}
+
+machine trim_trailing_ws(
+    bytes: @[u8; 32],
+    start: u64,
+    end: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem == 0u64 || end <= start || end > 32u64) {
+        true -> end,
+        false -> {
+            let last: u64 = (end - 1u64) & 31u64;
+            transition (is_ascii_whitespace(bytes[last])) {
+                true -> trim_trailing_ws(bytes, start, end - 1u64, rem - 1u64),
+                false -> end
+            }
+        }
+    }
+}
+
+machine u64_from_digit_byte(
+    b: u8
+) -> u64 {
+    transition (b) {
+        48u8 -> 0u64,
+        49u8 -> 1u64,
+        50u8 -> 2u64,
+        51u8 -> 3u64,
+        52u8 -> 4u64,
+        53u8 -> 5u64,
+        54u8 -> 6u64,
+        55u8 -> 7u64,
+        56u8 -> 8u64,
+        _ -> 9u64
+    }
+}
+
+machine parse_decimal_loop(
+    bytes: @[u8; 32],
+    idx: u64,
+    end: u64,
+    acc: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= end || idx >= 32u64) {
+        true -> acc,
+        false -> {
+            let b: u8 = bytes[idx];
+            transition (b < 48u8 || b > 57u8) {
+                true -> DEFAULT_CACHE_MAX_BYTES,
+                false -> {
+                    let digit: u64 = u64_from_digit_byte(b);
+                    transition (acc > 1844674407370955161u64) {
+                        true -> DEFAULT_CACHE_MAX_BYTES,
+                        false -> {
+                            let scaled: u64 = acc * 10u64;
+                            transition (scaled > U64_MAX_VALUE - digit) {
+                                true -> DEFAULT_CACHE_MAX_BYTES,
+                                false -> parse_decimal_loop(bytes, idx + 1u64, end, scaled + digit, rem - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine cap_u64(
+    value: u64,
+    limit: u64
+) -> u64 {
+    transition (value > limit) {
+        true -> limit,
+        false -> value
+    }
+}
+
+public machine parse_cache_max_bytes(
+    has_value: bool,
+    bytes: @[u8; 32],
+    raw_len: u64
+) -> u64 {
+    transition (has_value) {
+        false -> DEFAULT_CACHE_MAX_BYTES,
+        true -> {
+            let capped_len: u64 = cap_u64(raw_len, 32u64);
+            let start: u64 = skip_leading_ws(bytes, 0u64, capped_len, 32u64);
+            let end: u64 = trim_trailing_ws(bytes, start, capped_len, 32u64);
+            transition (start >= end) {
+                true -> DEFAULT_CACHE_MAX_BYTES,
+                false -> parse_decimal_loop(bytes, start, end, 0u64, 32u64)
+            }
+        }
+    }
+}
+
+machine hex_nibble_ascii(
+    nibble: u8
+) -> u8 {
+    transition (nibble) {
+        0u8 -> 48u8,
+        1u8 -> 49u8,
+        2u8 -> 50u8,
+        3u8 -> 51u8,
+        4u8 -> 52u8,
+        5u8 -> 53u8,
+        6u8 -> 54u8,
+        7u8 -> 55u8,
+        8u8 -> 56u8,
+        9u8 -> 57u8,
+        10u8 -> 97u8,
+        11u8 -> 98u8,
+        12u8 -> 99u8,
+        13u8 -> 100u8,
+        14u8 -> 101u8,
+        _ -> 102u8
+    }
+}
+
+machine format_hex_loop(
+    digest: @[u8; 32],
+    out: @mutable [u8; 64],
+    idx: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= 32u64) {
+        true -> idx,
+        false -> {
+            let byte: u8 = digest[idx];
+            let hi: u8 = (byte >> 4u8) & 15u8;
+            let lo: u8 = byte & 15u8;
+            let dst_hi: u64 = (idx * 2u64) & 63u64;
+            let dst_lo: u64 = ((idx * 2u64) + 1u64) & 63u64;
+            out[dst_hi] = hex_nibble_ascii(hi);
+            out[dst_lo] = hex_nibble_ascii(lo);
+            format_hex_loop(digest, out, idx + 1u64, rem - 1u64)
+        }
+    }
+}
+
+public machine format_hex_digest(
+    digest: @[u8; 32],
+    out: @mutable [u8; 64]
+) {
+    _ = format_hex_loop(digest, out, 0u64, 32u64);
+}
+
+public machine is_stage_entry_name(
+    name: @[u8; 32],
+    len: u64
+) -> bool {
+    transition (len < 7u64) {
+        true -> false,
+        false -> {
+            name[0u64] == 46u8 && name[1u64] == 115u8 && name[2u64] == 116u8 && name[3u64] == 97u8 && name[4u64] == 103u8 && name[5u64] == 101u8
+                && name[6u64] == 45u8
+        }
+    }
+}
+
+public machine resolve_user_storage_base(
+    has_override: bool,
+    override_len: u64,
+    override_absolute: bool,
+    has_fallback: bool,
+    fallback_absolute: bool
+) -> StorageBaseOutcome {
+    transition (has_override && override_len > 0u64) {
+        true -> {
+            transition (override_absolute) {
+                true -> StorageBaseOutcome { kind: STORAGE_BASE_USE_OVERRIDE },
+                false -> StorageBaseOutcome { kind: STORAGE_BASE_REJECT_RELATIVE_OVERRIDE }
+            }
+        },
+        false -> {
+            transition (has_fallback) {
+                false -> StorageBaseOutcome { kind: STORAGE_BASE_MISSING_FALLBACK },
+                true -> {
+                    transition (fallback_absolute) {
+                        true -> StorageBaseOutcome { kind: STORAGE_BASE_USE_FALLBACK },
+                        false -> StorageBaseOutcome { kind: STORAGE_BASE_REJECT_RELATIVE_FALLBACK }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine resolve_platform_default_cache_base(
+    platform: u64,
+    has_local_app_data: bool,
+    local_app_data_abs: bool,
+    has_xdg_cache_home: bool,
+    xdg_abs: bool,
+    has_home: bool,
+    home_abs: bool
+) -> u64 {
+    transition (platform) {
+        0u64 -> {
+            transition (has_home) {
+                false -> PLATFORM_BASE_UNAVAILABLE,
+                true -> {
+                    transition (home_abs) {
+                        true -> PLATFORM_BASE_MACOS_LIBRARY_CACHES,
+                        false -> PLATFORM_BASE_REJECT_RELATIVE
+                    }
+                }
+            }
+        },
+        1u64 -> {
+            transition (has_xdg_cache_home) {
+                true -> {
+                    transition (xdg_abs) {
+                        true -> PLATFORM_BASE_XDG_CACHE_HOME,
+                        false -> PLATFORM_BASE_REJECT_RELATIVE
+                    }
+                },
+                false -> {
+                    transition (has_home) {
+                        false -> PLATFORM_BASE_UNAVAILABLE,
+                        true -> {
+                            transition (home_abs) {
+                                true -> PLATFORM_BASE_UNIX_DOT_CACHE,
+                                false -> PLATFORM_BASE_REJECT_RELATIVE
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        2u64 -> {
+            transition (has_local_app_data) {
+                false -> PLATFORM_BASE_UNAVAILABLE,
+                true -> {
+                    transition (local_app_data_abs) {
+                        true -> PLATFORM_BASE_LOCAL_APP_DATA,
+                        false -> PLATFORM_BASE_REJECT_RELATIVE
+                    }
+                }
+            }
+        },
+        _ -> PLATFORM_BASE_UNAVAILABLE
+    }
+}
+
+public machine validate_read_entry_metadata(
+    exists: bool,
+    is_symlink: bool,
+    is_regular_file: bool,
+    owner_and_mode_ok: bool,
+    acl_ok: bool,
+    open_is_file: bool,
+    declared_len: u64,
+    read_len: u64,
+    max_bytes: u64
+) -> u64 {
+    transition (exists) {
+        false -> READ_STATUS_MISSING,
+        true -> {
+            transition (is_symlink || !is_regular_file) {
+                true -> READ_STATUS_REJECT_NON_REGULAR,
+                false -> {
+                    transition (!owner_and_mode_ok || !acl_ok) {
+                        true -> READ_STATUS_REJECT_CUSTODY,
+                        false -> {
+                            transition (open_is_file) {
+                                false -> READ_STATUS_REJECT_OPEN_CHANGED,
+                                true -> {
+                                    transition (declared_len > max_bytes) {
+                                        true -> READ_STATUS_REJECT_OVERSIZED_METADATA,
+                                        false -> {
+                                            transition (read_len > max_bytes) {
+                                                true -> READ_STATUS_REJECT_OVERSIZED_READ,
+                                                false -> READ_STATUS_VALID
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine candidate_is_older(
+    a: LruCandidate,
+    b: LruCandidate
+) -> bool {
+    transition (a.mtime_secs < b.mtime_secs) {
+        true -> true,
+        false -> {
+            transition (a.mtime_secs > b.mtime_secs) {
+                true -> false,
+                false -> {
+                    a.name_id < b.name_id
+                }
+            }
+        }
+    }
+}
+
+data CollectSummary [copy] {
+    cand_len: u64;
+    total_bytes: u64;
+}
+
+machine collect_candidates_loop(
+    entries: @[LruEntry; 8],
+    count: u64,
+    idx: u64,
+    candidates: @mutable [LruCandidate; 8],
+    cand_len: u64,
+    total_bytes: u64,
+    rem: u64
+) -> CollectSummary
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= count || idx >= 8u64) {
+        true -> CollectSummary { cand_len: cand_len, total_bytes: total_bytes },
+        false -> {
+            let entry: LruEntry = entries[idx];
+            let usable: bool = !entry.is_stage && !entry.is_symlink && entry.is_regular_file;
+            transition (usable) {
+                false -> collect_candidates_loop(entries, count, idx + 1u64, candidates, cand_len, total_bytes, rem - 1u64),
+                true -> {
+                    let next_total: u64 = saturating_add_u64(total_bytes, entry.byte_len);
+                    transition (!entry.is_protected && cand_len < 8u64) {
+                        true -> {
+                            let dst: u64 = cand_len & 7u64;
+                            candidates[dst] = LruCandidate {
+                                source_index: idx,
+                                mtime_secs: entry.mtime_secs,
+                                name_id: entry.name_id,
+                                byte_len: entry.byte_len
+                            };
+                            collect_candidates_loop(entries, count, idx + 1u64, candidates, cand_len + 1u64, next_total, rem - 1u64)
+                        },
+                        false -> collect_candidates_loop(entries, count, idx + 1u64, candidates, cand_len, next_total, rem - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_min_candidate_loop(
+    candidates: @[LruCandidate; 8],
+    cand_len: u64,
+    idx: u64,
+    best_idx: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= cand_len || idx >= 8u64) {
+        true -> best_idx,
+        false -> {
+            let best_pos: u64 = best_idx & 7u64;
+            transition (candidate_is_older(candidates[idx], candidates[best_pos])) {
+                true -> find_min_candidate_loop(candidates, cand_len, idx + 1u64, idx, rem - 1u64),
+                false -> find_min_candidate_loop(candidates, cand_len, idx + 1u64, best_pos, rem - 1u64)
+            }
+        }
+    }
+}
+
+machine sort_candidates_loop(
+    candidates: @mutable [LruCandidate; 8],
+    cand_len: u64,
+    idx: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= cand_len || idx >= 8u64) {
+        true -> idx,
+        false -> {
+            let min_pos: u64 = find_min_candidate_loop(candidates, cand_len, idx + 1u64, idx, 8u64) & 7u64;
+            transition (min_pos != idx) {
+                true -> {
+                    let tmp: LruCandidate = candidates[idx];
+                    candidates[idx] = candidates[min_pos];
+                    candidates[min_pos] = tmp;
+                    sort_candidates_loop(candidates, cand_len, idx + 1u64, rem - 1u64)
+                },
+                false -> sort_candidates_loop(candidates, cand_len, idx + 1u64, rem - 1u64)
+            }
+        }
+    }
+}
+
+machine evict_candidates_loop(
+    candidates: @[LruCandidate; 8],
+    cand_len: u64,
+    idx: u64,
+    target_bytes: u64,
+    remaining_bytes: u64,
+    evicted_bytes: u64,
+    evicted_count: u64,
+    evicted_mask: u64,
+    rem: u64
+) -> LruEvictionPlan
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= cand_len || idx >= 8u64 || remaining_bytes <= target_bytes) {
+        true ->
+            LruEvictionPlan {
+                total_before: remaining_bytes,
+                target_bytes: target_bytes,
+                evicted_bytes: evicted_bytes,
+                evicted_count: evicted_count,
+                evicted_mask: evicted_mask
+            },
+        false -> {
+            let cand: LruCandidate = candidates[idx];
+            let next_remaining: u64 = saturating_sub_u64(remaining_bytes, cand.byte_len);
+            let next_evicted_bytes: u64 = saturating_add_u64(evicted_bytes, cand.byte_len);
+            let bit_shift: u64 = cand.source_index & 7u64;
+            let next_mask: u64 = evicted_mask | (1u64 << bit_shift);
+            evict_candidates_loop(
+                candidates,
+                cand_len,
+                idx + 1u64,
+                target_bytes,
+                next_remaining,
+                next_evicted_bytes,
+                (evicted_count & 255u64) + 1u64,
+                next_mask,
+                rem - 1u64
+            )
+        }
+    }
+}
+
+public machine plan_lru_eviction(
+    entries: @[LruEntry; 8],
+    raw_count: u64,
+    max_bytes: u64
+) -> LruEvictionPlan {
+    transition (max_bytes == U64_MAX_VALUE) {
+        true ->
+            LruEvictionPlan {
+                total_before: 0u64,
+                target_bytes: cache_high_water_bytes(max_bytes),
+                evicted_bytes: 0u64,
+                evicted_count: 0u64,
+                evicted_mask: 0u64
+            },
+        false -> {
+            let count: u64 = cap_u64(raw_count, 8u64);
+            let empty: LruCandidate = LruCandidate {
+                source_index: 0u64,
+                mtime_secs: 0u64,
+                name_id: 0u64,
+                byte_len: 0u64
+            };
+            mutable candidates: [LruCandidate; 8] = [empty, empty, empty, empty, empty, empty, empty, empty];
+            let summary: CollectSummary = collect_candidates_loop(entries, count, 0u64, @mutable candidates, 0u64, 0u64, 8u64);
+            let cand_len: u64 = summary.cand_len;
+            let total_bytes: u64 = summary.total_bytes;
+            let target: u64 = cache_high_water_bytes(max_bytes);
+            transition (total_bytes <= max_bytes) {
+                true -> LruEvictionPlan {
+                        total_before: total_bytes,
+                        target_bytes: target,
+                        evicted_bytes: 0u64,
+                        evicted_count: 0u64,
+                        evicted_mask: 0u64
+                    },
+                false -> {
+                    _ = sort_candidates_loop(@mutable candidates, cand_len, 0u64, 8u64);
+                    let result: LruEvictionPlan = evict_candidates_loop(@candidates, cand_len, 0u64, target, total_bytes, 0u64, 0u64, 0u64, 8u64);
+                    LruEvictionPlan {
+                        total_before: total_bytes,
+                        target_bytes: target,
+                        evicted_bytes: result.evicted_bytes,
+                        evicted_count: result.evicted_count,
+                        evicted_mask: result.evicted_mask
+                    }
+                }
+            }
+        }
+    }
+}

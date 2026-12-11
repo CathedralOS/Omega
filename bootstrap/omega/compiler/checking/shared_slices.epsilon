@@ -3,6 +3,7 @@
 // writes must prove their index against this particular descriptor.
 data OmegaSliceRange {
     collection: i32;
+    constant_image: i32;
     start: i32;
     length: i32;
 }
@@ -12,6 +13,7 @@ data OmegaSliceRange {
 data OmegaSliceBacking {
     case Descriptor(slot: i32);
     case Array(place: i32, extent: i32);
+    case Constant(image: i32, extent: i32);
 }
 
 data OmegaSliceSubrange {
@@ -125,8 +127,55 @@ machine OmegaScalarCompiler::check_slice_range(
     machine base(collection: i32, range: OmegaRangeExpressionSyntax) {
         transition self.slice_cell(source, state_index, before, collection) >= 0 {
             true -> return self.check_slice_subrange(source, state_index, before, expression, collection, range, expected)
+            _ -> constant_base(collection, range, self.visible_array_constant(source, state_index, before, collection))
+        }
+    }
+    machine constant_base(collection: i32, range: OmegaRangeExpressionSyntax, image: i32) {
+        transition image >= 0 {
+            true -> constant_access(collection, range, image)
             _ -> fixed_base(collection, range)
         }
+    }
+    machine constant_access(collection: i32, range: OmegaRangeExpressionSyntax, image: i32) {
+        transition expected / 100000 == 4 {
+            true -> constant_array(collection, range, image, self.fixed_array_row(self.const_types[image]))
+            _ -> rejected(self.diagnostic_offset)
+        }
+    }
+    machine constant_array(collection: i32, range: OmegaRangeExpressionSyntax, image: i32, array: i32) {
+        transition (array >= 0) && (self.array_element_kind(source, array) == omega_slice_element(expected)) && (range.end_inclusive == 0) {
+            true -> constant_count(collection, range, image, self.array_count(source, array))
+            _ -> unsupported()
+        }
+    }
+    machine constant_count(collection: i32, range: OmegaRangeExpressionSyntax, image: i32, count: i32) {
+        transition count > 0 {
+            true -> constant_bounds(collection, range, image, count)
+            _ -> unsupported()
+        }
+    }
+    machine constant_bounds(collection: i32, range: OmegaRangeExpressionSyntax, image: i32, count: i32) {
+        let lo: i32 = self.slice_range_bound(source, range.has_start, range.start, 0);
+        let hi: i32 = self.slice_range_bound(source, range.has_end, range.end, count);
+        transition (lo >= 0) && (hi >= 0) {
+            true -> constant_ordered(range, image, count, lo, hi)
+            _ -> return self.check_slice_endpoints(source, state_index, before, expression, collection,
+                range, expected, OmegaSliceBacking::Constant(image, count))
+        }
+    }
+    machine constant_ordered(range: OmegaRangeExpressionSyntax, image: i32, count: i32, lo: i32, hi: i32) {
+        transition (lo <= hi) && (hi <= count) {
+            true -> retain_constant(image, lo, hi)
+            _ -> rejected(range.operator_start)
+        }
+    }
+    machine retain_constant(image: i32, lo: i32, hi: i32) {
+        self.slice_ranges[expression].collection = -1;
+        self.slice_ranges[expression].constant_image = image;
+        self.slice_ranges[expression].start = lo;
+        self.slice_ranges[expression].length = hi - lo;
+        self.value_kinds[expression] = OmegaCheckedValueKind::SliceRange;
+        return 1;
     }
     machine fixed_base(collection: i32, range: OmegaRangeExpressionSyntax) {
         transition self.check_index_base(source, state_index, before, collection, expected / 100000 - 4) {
@@ -270,6 +319,7 @@ machine OmegaScalarCompiler::check_slice_endpoints(
         transition backing {
             OmegaSliceBacking::Descriptor{slot} -> incoming_end(slot)
             OmegaSliceBacking::Array{place, extent} -> pair()
+            OmegaSliceBacking::Constant{image, extent} -> pair()
         }
     }
     machine incoming_end(slot: i32) {
@@ -314,6 +364,8 @@ machine OmegaScalarCompiler::slice_endpoint_within(@mutable self, source: @[u8],
     transition backing {
         OmegaSliceBacking::Descriptor{slot} -> return self.slice_subrange_endpoint(source, state_index, before, endpoint, collection, slot)
         OmegaSliceBacking::Array{place, extent} -> return self.prove_bound(source, state_index, before, endpoint, 0, extent,
+            self.value_guard.condition, self.value_guard.truth)
+        OmegaSliceBacking::Constant{image, extent} -> return self.prove_bound(source, state_index, before, endpoint, 0, extent,
             self.value_guard.condition, self.value_guard.truth)
     }
 }
@@ -610,10 +662,15 @@ machine OmegaScalarCompiler::formal_offset_bound(
         }
     }
     machine pair(index: i32, cursor: i32, row: OmegaEntryBound) {
-        // A u32 index can equal u32::MAX while its widened value is
-        // below a larger slice's u64 length. Its u32 successor can overflow.
-        transition (amount == 1) && (row.root == index) && (row.offset == 0) && ((row.right_field >= 0) || (row.right_offset != 8) ||
-            (omega_integer_policy_carrier(self.parameter_types[index]) == 64)) &&
+        // A narrower unsigned index can equal its carrier maximum while its
+        // value is strictly below a wider scalar or slice length; its
+        // successor could overflow its own carrier.
+        let left_width: i32 = omega_unsigned_width(omega_integer_policy_carrier(self.parameter_types[index]));
+        let right_width: i32 = omega_unsigned_width(omega_integer_policy_carrier(self.parameter_types[row.right]));
+        transition (amount == 1) && (row.root == index) && (row.offset == 0) &&
+            ((row.right_field >= 0) ||
+             ((row.right_offset == 8) && (left_width == 64)) ||
+             ((row.right_offset == 0) && (left_width > 0) && (right_width > 0) && (left_width >= right_width))) &&
             (self.preserve_entry_place(state_index, before, row.right, row.right_offset) == 1) {
             true -> return 1
             _ -> next(index, cursor + 1)
@@ -1365,6 +1422,7 @@ machine OmegaScalarCompiler::checked_known_slice_length(@mutable self, value: i3
     machine backing(first: i32, backing: OmegaSliceBacking) {
         transition backing {
             OmegaSliceBacking::Array{place, extent} -> backing_start(first, extent)
+            OmegaSliceBacking::Constant{image, extent} -> backing_start(first, extent)
             _ -> return -1
         }
     }
@@ -1473,6 +1531,7 @@ machine OmegaScalarCompiler::known_slice_length(@mutable self, source: @[u8], va
     machine backing(first: i32, backing: OmegaSliceBacking) {
         transition backing {
             OmegaSliceBacking::Array{place, extent} -> backing_start(first, extent)
+            OmegaSliceBacking::Constant{image, extent} -> backing_start(first, extent)
             _ -> return -1
         }
     }
@@ -1990,6 +2049,7 @@ machine OmegaScalarCompiler::retain_fixed_slice(@mutable self, source: @[u8],
     transition self.retain_array_slice_loan(source, collection, expected / 100000 - 4) { 1 -> retain() _ -> return 0 }
     machine retain() {
         self.slice_ranges[expression].collection = collection;
+        self.slice_ranges[expression].constant_image = -1;
         self.slice_ranges[expression].start = lo;
         self.slice_ranges[expression].length = hi - lo;
         self.value_kinds[expression] = OmegaCheckedValueKind::SliceRange;

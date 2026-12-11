@@ -1,0 +1,8 @@
+use domains_invocations_and_static_members_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_domains_invocations_and_static_members" };
+    _ = builder.tests.group::<|tests|::DomainsInvocationsAndStaticMembersTests::run>();
+}

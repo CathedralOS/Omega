@@ -29,8 +29,10 @@ impl<'p> CallableValueView<'p> {
                 value,
                 contract,
             } => {
-                self.scalar_query(*machine, *value, *contract)?;
                 let body = self.body(*machine)?;
+                if body.scalar_type(*value) != Some(ScalarType::Callable(*contract)) {
+                    return Err("callable provenance SSA type disagrees with its exact contract");
+                }
                 let source = match body
                     .definition(*value)
                     .ok_or("callable provenance SSA definition is absent")?
@@ -145,6 +147,9 @@ impl<'p> CallableValueView<'p> {
         let base = analysis.location(caller, at, actual)?;
         DescriptorLocation::captured(base.root, &base.path)?;
         let flow = self.flow(callee).ok()?;
+        if flow.normal_exits.is_empty() {
+            return None;
+        }
         let formal = flow.places.iter().find(|p| {
             matches!(
                 p.definition,
@@ -172,7 +177,7 @@ impl<'p> CallableValueView<'p> {
                     && matches!(body.scalar_type(*value), Some(ScalarType::Callable(_)))
             })
         });
-        if !writes_callable || flow.normal_exits.is_empty() {
+        if !writes_callable {
             return None;
         }
         Some(Source::Invocation(
@@ -192,24 +197,30 @@ impl<'p> CallableValueView<'p> {
         if !flow.flow.contains_key(&position) {
             return Err("callable storage query has a stale observation cut");
         }
-        let mut analysis =
-            DescriptorAnalysis::with_reference_slots(self.structural_types, self.graph);
-        let incoming_borrow = flow.places.iter().any(|place| {
-            place.place == observed.root
-                && matches!(place.definition,
-                    DescriptorDefinition::Parameter { access, .. }
-                        | DescriptorDefinition::Arrival { access }
-                    if access != terminal_psi::StructuralAccess::Owned)
-        });
+        let mut analysis = match self.type_index {
+            Some(index) => DescriptorAnalysis::with_reference_slots_indexed(
+                self.structural_types,
+                index,
+                self.graph,
+            ),
+            None => DescriptorAnalysis::with_reference_slots(self.structural_types, self.graph),
+        };
         let (location, unresolved_address) = match analysis
             .location(machine, position, observed)
             .or_else(|| analysis.projected_storage_location(machine, position, observed))
         {
             Some(location) => (location, false),
-            None => (
-                observed.clone(),
-                incoming_borrow || observed.path.contains(&DescriptorPathSegment::Referent),
-            ),
+            None => {
+                let incoming_borrow = observed.path.contains(&DescriptorPathSegment::Referent)
+                    || flow.places.iter().any(|place| {
+                        place.place == observed.root
+                            && matches!(place.definition,
+                                    DescriptorDefinition::Parameter { access, .. }
+                                        | DescriptorDefinition::Arrival { access }
+                                    if access != terminal_psi::StructuralAccess::Owned)
+                    });
+                (observed.clone(), incoming_borrow)
+            }
         };
         let element_index = location.path.iter().position(|segment| {
             matches!(
@@ -387,7 +398,8 @@ impl<'p> CallableValueView<'p> {
         // The existing version proof is a fast path for a single definition
         // that reaches every incoming path. Branch-dependent definitions fall
         // through to the general reaching-definition equations below.
-        let package = &self.body(machine)?.package_sites;
+        let body = self.body(machine)?;
+        let package = &body.package_sites;
         if !unresolved_address
             && !has_element_wildcard
             && let Some(sources) = crate::descriptor_results::unchanged_stored_projection_sources_in(
@@ -435,8 +447,10 @@ impl<'p> CallableValueView<'p> {
                 }
                 let mut arrival = location.clone();
                 let mut replaced = false;
+                let mut matched_binding = false;
                 for binding in &edge.bindings {
                     if binding.parameter.contains(&arrival) {
+                        matched_binding = true;
                         let Some((actual, formal)) = binding.locations() else {
                             result.push(Source::Ceiling);
                             replaced = true;
@@ -451,15 +465,11 @@ impl<'p> CallableValueView<'p> {
                 if replaced {
                     continue;
                 }
-                if edge
-                    .parameters
-                    .iter()
-                    .any(|formal| formal.contains(&location))
-                    && arrival == location
-                    && !edge
-                        .bindings
+                if !matched_binding
+                    && edge
+                        .parameters
                         .iter()
-                        .any(|binding| binding.parameter.contains(&location))
+                        .any(|formal| formal.contains(&location))
                 {
                     return Err("callable storage arrival has no exact actual binding");
                 }
@@ -499,7 +509,6 @@ impl<'p> CallableValueView<'p> {
                     result.push(Source::Ceiling);
                     continue;
                 }
-                let body = self.body(machine)?;
                 if body.structural_result(*producer) == Some(arrival.root)
                     && body.has_primary_invocation(*producer)
                 {
@@ -510,33 +519,34 @@ impl<'p> CallableValueView<'p> {
                     ));
                     continue;
                 }
-                let copies = step
-                    .derivations
-                    .iter()
-                    .filter_map(|(source, destination)| {
-                        if !destination.contains(&arrival) {
-                            return None;
-                        }
-                        let transported = arrival.transported(destination, source)?;
-                        let root = *flow.place_types.get(&transported.root)?;
-                        Self::callable_storage_contract(
-                            self.structural_types,
-                            self.type_index,
-                            root,
-                            &transported.path,
-                        )?;
-                        Some(transported)
-                    })
-                    .collect::<Vec<_>>();
-                if !copies.is_empty() {
-                    for location in copies {
+                let before_copies = result.len();
+                for (source, destination) in &step.derivations {
+                    if !destination.contains(&arrival) {
+                        continue;
+                    }
+                    let Some(transported) = arrival.transported(destination, source) else {
+                        continue;
+                    };
+                    let Some(&root) = flow.place_types.get(&transported.root) else {
+                        continue;
+                    };
+                    if Self::callable_storage_contract(
+                        self.structural_types,
+                        self.type_index,
+                        root,
+                        &transported.path,
+                    )
+                    .is_some()
+                    {
                         result.push(Source::Value(CallableValueQuery::Storage {
                             machine,
                             position: *producer,
-                            location,
+                            location: transported,
                             contract,
                         }));
                     }
+                }
+                if result.len() > before_copies {
                     continue;
                 }
                 let invalidated = flow.unresolved_contents_writes.contains(producer)

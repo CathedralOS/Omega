@@ -9,7 +9,7 @@
 // `VerifiedGitRepository::open`, drops the open metadata handle so Windows
 // permits the directory rename, and atomically publishes the cache entry.
 
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
 use std::io::Write;
 use std::path::Path;
 
@@ -67,23 +67,31 @@ pub(crate) fn create_git_cache_entry(
         pending.verify_ambient_path_identity(cache_dir),
         None,
     )?;
-    let mut init_arguments = vec![
-        OsString::from("init"),
-        OsString::from("--quiet"),
-        OsString::from("--bare"),
-    ];
-    if object_format == GitObjectIdAlgorithm::Sha256 {
-        init_arguments.push(OsString::from("--object-format=sha256"));
-    }
-    init_arguments.push(OsString::from("--template"));
-    init_arguments.push(OsString::from("empty-template"));
-    init_arguments.push(OsString::from(GIT_CACHE_REPOSITORY));
+    let init_arguments: &[&str] = match object_format {
+        GitObjectIdAlgorithm::Sha1 => &[
+            "init",
+            "--quiet",
+            "--bare",
+            "--template",
+            "empty-template",
+            GIT_CACHE_REPOSITORY,
+        ],
+        GitObjectIdAlgorithm::Sha256 => &[
+            "init",
+            "--quiet",
+            "--bare",
+            "--object-format=sha256",
+            "--template",
+            "empty-template",
+            GIT_CACHE_REPOSITORY,
+        ],
+    };
     pending.verify_ambient_path_identity(cache_dir)?;
     let init_result = run_git(
         executor,
         &pending.root,
         ResolverExecutionPhase::RepositoryInitialization,
-        init_arguments.iter(),
+        init_arguments.iter().copied(),
     );
     reconcile_git_cache_operation_result(
         init_result,

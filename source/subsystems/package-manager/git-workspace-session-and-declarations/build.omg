@@ -1,0 +1,10 @@
+use git_workspace_session_and_declarations_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package {
+        name: "package_manager_git_workspace_session_and_declarations"
+    };
+    _ = builder.tests.group::<|tests|::GitWorkspaceSessionAndDeclarationsTests::run>();
+}

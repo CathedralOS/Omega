@@ -90,7 +90,7 @@ pub fn private_wait_failure<'a>(
     if let Some((callers, parked, boundary)) = paused {
         match readiness::continuation(module, entry, callers, parked, boundary) {
             Ok(path) => {
-                paths.queue(path);
+                let _ = paths.queue(path);
             }
             Err(failure) => return Some(failure),
         }
@@ -135,7 +135,7 @@ pub fn private_wait_failure<'a>(
             );
         }
         let entry = Frame::enter(selected_entry, root_bindings, Destination::Unit)?;
-        paths.queue(Execution {
+        let _ = paths.queue(Execution {
             stack: vec![Rc::new(entry)],
             memory,
             coverage: Default::default(),
@@ -232,21 +232,25 @@ pub fn private_wait_failure<'a>(
             paused.is_some(),
         ) {
             Some(Advance::Continue) => {
-                let stack = path.stack.clone();
-                let async_shared = path.memory.async_shared_allocations.clone();
-                if !paths.queue(path) {
+                if let Err(dropped) = paths.queue(path) {
                     serial = false;
                     bailed_out = true;
-                    record_unmodeled_spin(&stack, &async_shared, &mut bailed_spin_site);
+                    record_unmodeled_spin(
+                        &dropped.stack,
+                        &dropped.memory.async_shared_allocations,
+                        &mut bailed_spin_site,
+                    );
                 }
             }
             Some(Advance::Fork(arms)) => path.fork(&arms, |arm| {
-                let stack = arm.stack.clone();
-                let async_shared = arm.memory.async_shared_allocations.clone();
-                if !paths.queue(arm) {
+                if let Err(dropped) = paths.queue(arm) {
                     serial = false;
                     bailed_out = true;
-                    record_unmodeled_spin(&stack, &async_shared, &mut bailed_spin_site);
+                    record_unmodeled_spin(
+                        &dropped.stack,
+                        &dropped.memory.async_shared_allocations,
+                        &mut bailed_spin_site,
+                    );
                 }
             }),
             Some(Advance::Blocked(failure)) if failure.cause == ProgressFailure::Deadlock => {
@@ -342,18 +346,17 @@ fn machine_reaches_async_registrar(
     if module.interfaces.callback_applications.is_empty() {
         return false;
     }
-    let mut visited = super::facts::Facts::<semantic_vocabulary::MachineId, ()>::default();
+    let mut registrars = arena::IdSet::<semantic_vocabulary::MachineId>::new();
+    for app in &module.interfaces.callback_applications {
+        registrars.insert(app.registrar_machine);
+    }
+    let mut visited = arena::IdSet::<semantic_vocabulary::MachineId>::new();
     let mut stack = vec![entry];
     while let Some(id) = stack.pop() {
-        if visited.insert(id, ()).is_some() {
+        if !visited.insert(id) {
             continue;
         }
-        if module
-            .interfaces
-            .callback_applications
-            .iter()
-            .any(|app| app.registrar_machine == id)
-        {
+        if registrars.contains(id) {
             return true;
         }
         let Some(machine) = module.machine(id) else {
@@ -364,7 +367,7 @@ fn machine_reaches_async_registrar(
                 if let Some(call) = op.declared_invocation()
                     && let Some(SelectedCall::Local(callee)) =
                         SelectedCall::resolve(call.callee, boundary)
-                    && visited.get(&callee).is_none()
+                    && !visited.contains(callee)
                 {
                     stack.push(callee);
                 }
@@ -372,7 +375,7 @@ fn machine_reaches_async_registrar(
             if let Some((_, call)) = block.terminator.declared_invocation()
                 && let Some(SelectedCall::Local(callee)) =
                     SelectedCall::resolve(call.callee, boundary)
-                && visited.get(&callee).is_none()
+                && !visited.contains(callee)
             {
                 stack.push(callee);
             }
@@ -392,15 +395,15 @@ pub(super) fn definite_async_callback_params(
     scope: ProgressScope,
 ) -> Vec<usize> {
     const MAX_STEPS: usize = 512;
-    if scope != ProgressScope::Executable
-        || !machine_reaches_async_registrar(module, entry, boundary)
-    {
+    if scope != ProgressScope::Executable {
         return Vec::new();
     }
     let Some(callee) = module.machine(entry) else {
         return Vec::new();
     };
-    if callee.structural_parameters.is_empty() {
+    if callee.structural_parameters.is_empty()
+        || !machine_reaches_async_registrar(module, entry, boundary)
+    {
         return Vec::new();
     }
     let mut root_bindings = Bindings::entry(module, callee);
@@ -421,7 +424,7 @@ pub(super) fn definite_async_callback_params(
     };
     let computed = computed::Invocations::new(entry);
     let mut paths = Frontier::default();
-    paths.queue(Execution {
+    let _ = paths.queue(Execution {
         stack: vec![Rc::new(entry_frame)],
         memory,
         coverage: Default::default(),
@@ -446,14 +449,14 @@ pub(super) fn definite_async_callback_params(
             false,
         ) {
             Some(Advance::Continue) => {
-                if !paths.queue(path) {
+                if paths.queue(path).is_err() {
                     return Vec::new();
                 }
             }
             Some(Advance::Fork(arms)) => {
                 let mut overflow = false;
                 path.fork(&arms, |arm| {
-                    if !paths.queue(arm) {
+                    if paths.queue(arm).is_err() {
                         overflow = true;
                     }
                 });
@@ -529,10 +532,11 @@ fn advance<'m>(
             return Some(blocked(frame.machine.id, *operation, cause));
         }
         if let Some(op) = frame.block.operations.get(frame.position) {
-            if let Some(call) = op.declared_invocation()
+            let declared = op.declared_invocation();
+            if let Some(call) = &declared
                 && let terminal_psi::TargetMachineCallable::Boundary(boundary) = call.callee
                 && let Some(row) = module.boundary_machine(boundary)
-                && let Some(transfer) = owned_steps::transfer(module, row, &call, op, frame, memory)
+                && let Some(transfer) = owned_steps::transfer(module, row, call, op, frame, memory)
             {
                 match transfer {
                     Ok(owned_steps::Transfer::Enter(child)) => {
@@ -558,7 +562,7 @@ fn advance<'m>(
             }
             // A call through an unmodeled boundary can hand off execution.
             // Keep the cross-worker checks whenever its behavior is unresolved.
-            if op.declared_invocation().is_some_and(|call| {
+            if declared.as_ref().is_some_and(|call| {
                 matches!(
                     call.callee,
                     terminal_psi::TargetMachineCallable::Boundary(_)
@@ -566,33 +570,32 @@ fn advance<'m>(
             }) {
                 *serial = false;
             }
-            let (selected, arguments, structural_arguments) =
-                if let Some(call) = op.declared_invocation() {
-                    (
-                        SelectedCall::resolve(call.callee, boundary),
-                        call.arguments,
-                        call.structural_arguments,
-                    )
-                } else if let Some(call) = op.kind.callable_invocation() {
-                    let callee = match computed.selected_at(module, boundary, frame, op.id, &call) {
-                        Some(computed::Dispatch::Machine(id)) => id,
-                        Some(computed::Dispatch::Fork(count)) => {
-                            return Some(Advance::Fork((0..count).collect::<Vec<_>>().into()));
-                        }
-                        // The unknown call may obscure the inputs to a later wait.
-                        // Include this site when checking the unfinished path.
-                        None => return Some(Advance::OpaqueReturn),
-                    };
-                    (
-                        Some(SelectedCall::Local(callee)),
-                        call.arguments,
-                        call.structural_arguments,
-                    )
-                } else {
-                    frame.step(module, op, memory)?;
-                    frame.position += 1;
-                    continue;
+            let (selected, arguments, structural_arguments) = if let Some(call) = &declared {
+                (
+                    SelectedCall::resolve(call.callee, boundary),
+                    call.arguments,
+                    call.structural_arguments,
+                )
+            } else if let Some(call) = op.kind.callable_invocation() {
+                let callee = match computed.selected_at(module, boundary, frame, op.id, &call) {
+                    Some(computed::Dispatch::Machine(id)) => id,
+                    Some(computed::Dispatch::Fork(count)) => {
+                        return Some(Advance::Fork((0..count).collect::<Vec<_>>().into()));
+                    }
+                    // The unknown call may obscure the inputs to a later wait.
+                    // Include this site when checking the unfinished path.
+                    None => return Some(Advance::OpaqueReturn),
                 };
+                (
+                    Some(SelectedCall::Local(callee)),
+                    call.arguments,
+                    call.structural_arguments,
+                )
+            } else {
+                frame.step(module, op, memory)?;
+                frame.position += 1;
+                continue;
+            };
             let apply_wait = |wait: &super::spin::SpinWait, memory: &mut Storage| {
                 wait::apply(
                     wait,
@@ -671,7 +674,7 @@ fn advance<'m>(
                     })
                 }
                 None | Some(SelectedCall::PendingProvider) => {
-                    let call = op.declared_invocation()?;
+                    let call = declared.as_ref()?;
                     let terminal_psi::TargetMachineCallable::Boundary(slot) = call.callee else {
                         return None;
                     };
@@ -701,7 +704,7 @@ fn advance<'m>(
                         module,
                         row,
                         op,
-                        &call,
+                        call,
                         &frame.bindings,
                         memory,
                         pending,
@@ -930,6 +933,9 @@ fn advance<'m>(
 fn ensured_unsigned_bounds(
     machine: &terminal_psi::TerminalMachine,
 ) -> Option<(semantic_vocabulary::ScalarType, u64, u64)> {
+    if machine.ensures.is_empty() {
+        return None;
+    }
     let result_decl = machine.result.scalar()?;
     let semantic_vocabulary::ScalarType::Integer(int_ty) = result_decl.scalar_type else {
         return None;

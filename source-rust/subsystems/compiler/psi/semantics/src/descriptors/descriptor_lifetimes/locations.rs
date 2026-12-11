@@ -365,21 +365,33 @@ impl<'a> StructuralTypeIndex<'a> {
         root_type: StructuralTypeId,
         path: &[CanonicalStructuralPathSegment],
     ) -> Option<DescriptorLocation> {
-        let path = path
-            .iter()
-            .map(|segment| match segment {
-                CanonicalStructuralPathSegment::Field(field) => {
-                    DescriptorPathSegment::Field(*field)
-                }
-                CanonicalStructuralPathSegment::FixedIndex(index) => {
-                    DescriptorPathSegment::FixedIndex(*index)
-                }
-                CanonicalStructuralPathSegment::Case(case) => DescriptorPathSegment::Case(*case),
-                CanonicalStructuralPathSegment::Referent => DescriptorPathSegment::Referent,
-            })
-            .collect::<Vec<_>>();
-        self.resolved_tip(root_type, &path, |_, _, _| None)?;
-        Some(DescriptorLocation { root, path })
+        self.canonical_descriptor_location_with_field(root, root_type, path, None)
+    }
+
+    pub(crate) fn canonical_descriptor_location_with_field(
+        &self,
+        root: PlaceId,
+        root_type: StructuralTypeId,
+        path: &[CanonicalStructuralPathSegment],
+        final_field: Option<StructuralFieldId>,
+    ) -> Option<DescriptorLocation> {
+        let mut converted = Vec::with_capacity(path.len() + usize::from(final_field.is_some()));
+        converted.extend(path.iter().map(|segment| match segment {
+            CanonicalStructuralPathSegment::Field(field) => DescriptorPathSegment::Field(*field),
+            CanonicalStructuralPathSegment::FixedIndex(index) => {
+                DescriptorPathSegment::FixedIndex(*index)
+            }
+            CanonicalStructuralPathSegment::Case(case) => DescriptorPathSegment::Case(*case),
+            CanonicalStructuralPathSegment::Referent => DescriptorPathSegment::Referent,
+        }));
+        if let Some(field) = final_field {
+            converted.push(DescriptorPathSegment::Field(field));
+        }
+        self.resolved_tip(root_type, &converted, |_, _, _| None)?;
+        Some(DescriptorLocation {
+            root,
+            path: converted,
+        })
     }
 
     pub fn descriptor_location(

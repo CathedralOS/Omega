@@ -402,8 +402,8 @@ swapping their requirements. Unmanaged sources lack portable package
 commitments, so cross-owner name collisions stay rejected—host paths and load
 order are not identities.
 
-Generic data fields written `T in T::Domain` select an exposed
-type-polymorphic family in the template author's scope before substituting `T`.
+Generic data fields written `Element in Element::Domain` select an exposed
+type-polymorphic family in the template author's scope before substituting `Element`.
 Normalization keeps the authored occurrence and an address verified by ordinary
 lookup, preserving the certified dependency prefix on colliding logical paths.
 Closed scalar constant-record projections reach source-free Terminal with
@@ -691,7 +691,7 @@ rather than borrowing the enclosing list or inferring omitted arguments. Exact
 requirement lifetime names resolve binder indices during typing. Measures keep
 their own declaration and parameter symbols in full and seeded resolution so
 ranking reads resolved bindings rather than matching by spelling. Proof-only
-`zero_value::<T>()` keeps its resolved type graph without deciding all-zero
+`zero_value::<Value>()` keeps its resolved type graph without deciding all-zero
 validity, and named-transition evidence stays separate from runtime arguments.
 
 Signature-free requirement compatibility is checked before normalization

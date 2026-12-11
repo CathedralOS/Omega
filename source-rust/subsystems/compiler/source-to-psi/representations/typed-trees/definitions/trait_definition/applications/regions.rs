@@ -84,17 +84,20 @@ impl AppliedDeclarationRegionScope {
         parameters: &[Identifier],
         arguments: &[Identifier],
     ) -> Self {
+        let lifetimes = if parameters.is_empty() || arguments.is_empty() {
+            Vec::new()
+        } else {
+            let mut pairs = Vec::with_capacity(parameters.len().min(arguments.len()));
+            for (parameter, argument) in parameters.iter().zip(arguments) {
+                pairs.push((parameter.as_str().to_owned(), argument.as_str().to_owned()));
+            }
+            pairs
+        };
         Self {
             declaration,
             argument_owner,
             product_head: Default::default(),
-            lifetimes: parameters
-                .iter()
-                .zip(arguments)
-                .map(|(parameter, argument)| {
-                    (parameter.as_str().to_owned(), argument.as_str().to_owned())
-                })
-                .collect(),
+            lifetimes,
         }
     }
 }
@@ -213,6 +216,16 @@ impl AppliedTraitScope<'_> {
         &self,
         program: &TypedTrees,
     ) -> Option<NormalizedTypeIdentity> {
+        if program.trait_type_parameters(self.declaration).is_empty()
+            && self.declaration.lifetime_parameters.is_empty()
+        {
+            return crate::source_state::type_identity::portable_trait_application_identity(
+                program,
+                self.declaration.symbol,
+                &[],
+                &[],
+            );
+        }
         self.with_identity_scopes(program, |scopes| {
             self.portable_application_identity_in_scopes(program, self.argument_owner, scopes, 0)
         })
@@ -270,11 +283,11 @@ impl AppliedTraitScope<'_> {
         parameter: SymbolHandle,
     ) -> Option<NormalizedTypeIdentity> {
         let (reference, outer) = self.parameter_application(parameter)?;
+        let binder = program
+            .trait_type_parameters(self.declaration)
+            .iter()
+            .find(|binder| binder.symbol == parameter)?;
         self.with_identity_scopes(program, |scopes| {
-            let binder = program
-                .trait_type_parameters(self.declaration)
-                .iter()
-                .find(|binder| binder.symbol == parameter)?;
             if program.trait_argument_uses_index_value(&binder.kind, reference) {
                 portable_applied_index_identity(
                     program,
@@ -297,6 +310,9 @@ impl AppliedTraitScope<'_> {
         &self,
         program: &TypedTrees,
     ) -> Option<Vec<NormalizedTypeIdentity>> {
+        if self.declaration.lifetime_parameters.is_empty() {
+            return Some(Vec::new());
+        }
         self.with_identity_scopes(program, |scopes| {
             self.declaration
                 .lifetime_parameters
@@ -359,56 +375,51 @@ impl AppliedTraitScope<'_> {
         program: &TypedTrees,
         use_scopes: impl FnOnce(&[AppliedTypeIdentityScope<'_>]) -> Result,
     ) -> Result {
-        let arguments = self
-            .substitution_scope_starts
+        let mut flat_arguments = Vec::with_capacity(self.substitutions.len());
+        for (parameter, argument) in &self.substitutions {
+            let is_type = program
+                .data_type_parameter_by_symbol(*parameter)
+                .is_some_and(|binder| {
+                    binder.kind == TypeParameterKind::Type
+                        || (matches!(binder.kind, TypeParameterKind::Machine { .. })
+                            && !program.trait_argument_uses_index_value(&binder.kind, *argument))
+                });
+            flat_arguments.push((
+                *parameter,
+                if is_type {
+                    IndexIdentityArgument::TypeArgument(*argument)
+                } else {
+                    IndexIdentityArgument::TypeReference(*argument)
+                },
+            ));
+        }
+        let scopes = self
+            .region_scopes
             .iter()
-            .enumerate()
-            .map(|(ordinal, start)| {
+            .zip(self.substitution_scope_starts.iter().enumerate())
+            .map(|(region, (ordinal, start))| {
                 let end = self
                     .substitution_scope_starts
                     .get(ordinal + 1)
                     .copied()
-                    .unwrap_or(self.substitutions.len());
-                self.substitutions[*start..end]
-                    .iter()
-                    .map(|(parameter, argument)| {
-                        let is_type = program
-                            .data_type_parameter_by_symbol(*parameter)
-                            .is_some_and(|binder| {
-                                binder.kind == TypeParameterKind::Type
-                                    || (matches!(binder.kind, TypeParameterKind::Machine { .. })
-                                        && !program.trait_argument_uses_index_value(
-                                            &binder.kind,
-                                            *argument,
-                                        ))
-                            });
-                        (
-                            *parameter,
-                            if is_type {
-                                IndexIdentityArgument::TypeArgument(*argument)
-                            } else {
-                                IndexIdentityArgument::TypeReference(*argument)
-                            },
-                        )
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .collect::<Vec<_>>();
-        let scopes = self
-            .region_scopes
-            .iter()
-            .zip(&arguments)
-            .map(|(region, arguments)| AppliedTypeIdentityScope {
-                declaration: region.declaration,
-                argument_owner: region.argument_owner,
-                arguments,
-                lifetimes: &region.lifetimes,
+                    .unwrap_or(flat_arguments.len());
+                AppliedTypeIdentityScope {
+                    declaration: region.declaration,
+                    argument_owner: region.argument_owner,
+                    arguments: &flat_arguments[*start..end],
+                    lifetimes: &region.lifetimes,
+                }
             })
             .collect::<Vec<_>>();
         use_scopes(&scopes)
     }
 
     pub fn application_identity(&self, program: &TypedTrees) -> Option<NormalizedTypeIdentity> {
+        if program.trait_type_parameters(self.declaration).is_empty()
+            && self.declaration.lifetime_parameters.is_empty()
+        {
+            return local_trait_application_identity(program, self.declaration.symbol, &[], &[]);
+        }
         self.with_identity_scopes(program, |scopes| {
             let arguments = program
                 .trait_type_parameters(self.declaration)

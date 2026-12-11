@@ -1,0 +1,406 @@
+// Authenticated Git tree materialization, shape verification (`git/snapshot.rs`),
+// and repository-scoped workspace member publication
+// (`git/resolution/workspace_member/workspace_member.rs`), ported 1:1 from
+// source-rust/subsystems/package-manager/source-acquisition/git/.
+
+public const COMP_NORMAL: u64 = 1u64;
+public const COMP_CUR_DIR: u64 = 2u64;
+public const COMP_PARENT_DIR: u64 = 3u64;
+public const COMP_ROOT_DIR: u64 = 4u64;
+public const COMP_PREFIX: u64 = 5u64;
+
+public const KIND_DIR: u64 = 1u64;
+public const KIND_FILE: u64 = 2u64;
+public const KIND_SYMLINK: u64 = 3u64;
+
+public const SHAPE_OK: u64 = 0u64;
+public const SHAPE_ERR_UNDECLARED_DIR: u64 = 1u64;
+public const SHAPE_ERR_UNDECLARED_FILE: u64 = 2u64;
+public const SHAPE_ERR_FILE_MODE_OR_KIND: u64 = 3u64;
+public const SHAPE_ERR_UNDECLARED_SYMLINK: u64 = 4u64;
+public const SHAPE_ERR_SYMLINK_KIND: u64 = 5u64;
+public const SHAPE_ERR_MISSING_ENTRIES: u64 = 6u64;
+
+public const SNAP_REUSED: u64 = 0u64;
+public const SNAP_MATERIALIZED: u64 = 1u64;
+public const SNAP_ERR_NOT_CONCRETE_DIR: u64 = 2u64;
+public const SNAP_ERR_STAGED_MISMATCH: u64 = 3u64;
+public const SNAP_ERR_FINALIZED_MISMATCH: u64 = 4u64;
+public const SNAP_ERR_VERIFY_MISMATCH: u64 = 5u64;
+
+public data SnapshotIdentity [copy] {
+    file_count: u64;
+    byte_count: u64;
+    content_digest: u64;
+}
+
+public data ExpectedLeaf [copy] {
+    path_id: u64;
+    kind: u64;
+    executable: bool;
+}
+
+public data CapturedNode [copy] {
+    path_id: u64;
+    kind: u64;
+    executable: bool;
+}
+
+public data ShapeVerifyOutcome [copy] {
+    status: u64;
+    matched_dirs: u64;
+    matched_leaves: u64;
+}
+
+public data GitSnapshotPlan [copy] {
+    status: u64;
+    released_blobs_before_verify: bool;
+}
+
+machine cap_u64(
+    value: u64,
+    limit: u64
+) -> u64 {
+    transition (value > limit) {
+        true -> limit,
+        false -> value
+    }
+}
+
+machine check_dest_components_loop(
+    kinds: @[u64; 8],
+    count: u64,
+    idx: u64,
+    rem: u64
+) -> bool
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= count || idx >= 8u64) {
+        true -> true,
+        false -> {
+            transition (kinds[idx] == COMP_NORMAL) {
+                true -> check_dest_components_loop(kinds, count, idx + 1u64, rem - 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+public machine check_git_destination_components(
+    kinds: @[u64; 8],
+    raw_count: u64
+) -> bool {
+    let count: u64 = cap_u64(raw_count, 8u64);
+    check_dest_components_loop(kinds, count, 0u64, 8u64)
+}
+
+public machine snapshot_metadata_matches(
+    expected: SnapshotIdentity,
+    actual: SnapshotIdentity
+) -> bool {
+    expected.file_count == actual.file_count && expected.byte_count == actual.byte_count && expected.content_digest == actual.content_digest
+}
+
+machine bsearch_u64_loop(
+    arr: @[u64; 8],
+    lo: u64,
+    hi: u64,
+    target: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem == 0u64 || lo >= hi || lo >= 8u64 || hi > 8u64) {
+        true -> 8u64,
+        false -> {
+            let mid: u64 = (lo + ((hi - lo) / 2u64)) & 7u64;
+            let val: u64 = arr[mid];
+            transition (val == target) {
+                true -> mid,
+                false -> {
+                    transition (val < target) {
+                        true -> bsearch_u64_loop(arr, mid + 1u64, hi, target, rem - 1u64),
+                        false -> bsearch_u64_loop(arr, lo, mid, target, rem - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine bsearch_leaf_loop(
+    arr: @[ExpectedLeaf; 8],
+    lo: u64,
+    hi: u64,
+    target: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem == 0u64 || lo >= hi || lo >= 8u64 || hi > 8u64) {
+        true -> 8u64,
+        false -> {
+            let mid: u64 = (lo + ((hi - lo) / 2u64)) & 7u64;
+            let val: u64 = arr[mid].path_id;
+            transition (val == target) {
+                true -> mid,
+                false -> {
+                    transition (val < target) {
+                        true -> bsearch_leaf_loop(arr, mid + 1u64, hi, target, rem - 1u64),
+                        false -> bsearch_leaf_loop(arr, lo, mid, target, rem - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine verify_shape_loop(
+    expected_dirs: @[u64; 8],
+    dir_count: u64,
+    expected_leaves: @[ExpectedLeaf; 8],
+    leaf_count: u64,
+    captured: @[CapturedNode; 8],
+    cap_count: u64,
+    idx: u64,
+    seen_dirs_mask: u64,
+    seen_leaves_mask: u64,
+    matched_dirs: u64,
+    matched_leaves: u64,
+    rem: u64
+) -> ShapeVerifyOutcome
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= cap_count || idx >= 8u64) {
+        true -> {
+            transition (matched_dirs == dir_count && matched_leaves == leaf_count) {
+                true -> ShapeVerifyOutcome {
+                        status: SHAPE_OK,
+                        matched_dirs: matched_dirs,
+                        matched_leaves: matched_leaves
+                    },
+                false -> ShapeVerifyOutcome {
+                        status: SHAPE_ERR_MISSING_ENTRIES,
+                        matched_dirs: matched_dirs,
+                        matched_leaves: matched_leaves
+                    }
+            }
+        },
+        false -> {
+            let node: CapturedNode = captured[idx];
+            transition (node.kind == KIND_DIR) {
+                true -> {
+                    let pos: u64 = bsearch_u64_loop(expected_dirs, 0u64, dir_count, node.path_id, 8u64);
+                    transition (pos >= dir_count || pos >= 8u64) {
+                        true -> ShapeVerifyOutcome {
+                                status: SHAPE_ERR_UNDECLARED_DIR,
+                                matched_dirs: matched_dirs,
+                                matched_leaves: matched_leaves
+                            },
+                        false -> {
+                            let bit: u64 = 1u64 << (pos & 7u64);
+                            transition ((seen_dirs_mask & bit) != 0u64) {
+                                true -> ShapeVerifyOutcome {
+                                        status: SHAPE_ERR_UNDECLARED_DIR,
+                                        matched_dirs: matched_dirs,
+                                        matched_leaves: matched_leaves
+                                    },
+                                false ->
+                                    verify_shape_loop(
+                                        expected_dirs,
+                                        dir_count,
+                                        expected_leaves,
+                                        leaf_count,
+                                        captured,
+                                        cap_count,
+                                        idx + 1u64,
+                                        seen_dirs_mask | bit,
+                                        seen_leaves_mask,
+                                        (matched_dirs & 255u64) + 1u64,
+                                        matched_leaves,
+                                        rem - 1u64
+                                    )
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    let pos: u64 = bsearch_leaf_loop(expected_leaves, 0u64, leaf_count, node.path_id, 8u64);
+                    transition (node.kind == KIND_FILE) {
+                        true -> {
+                            transition (pos >= leaf_count || pos >= 8u64) {
+                                true -> ShapeVerifyOutcome {
+                                        status: SHAPE_ERR_UNDECLARED_FILE,
+                                        matched_dirs: matched_dirs,
+                                        matched_leaves: matched_leaves
+                                    },
+                                false -> {
+                                    let bit: u64 = 1u64 << (pos & 7u64);
+                                    transition ((seen_leaves_mask & bit) != 0u64) {
+                                        true ->
+                                            ShapeVerifyOutcome {
+                                                status: SHAPE_ERR_UNDECLARED_FILE,
+                                                matched_dirs: matched_dirs,
+                                                matched_leaves: matched_leaves
+                                            },
+                                        false -> {
+                                            let exp: ExpectedLeaf = expected_leaves[pos];
+                                            transition (exp.kind == KIND_FILE && exp.executable == node.executable) {
+                                                false ->
+                                                    ShapeVerifyOutcome {
+                                                        status: SHAPE_ERR_FILE_MODE_OR_KIND,
+                                                        matched_dirs: matched_dirs,
+                                                        matched_leaves: matched_leaves
+                                                    },
+                                                true ->
+                                                    verify_shape_loop(
+                                                        expected_dirs,
+                                                        dir_count,
+                                                        expected_leaves,
+                                                        leaf_count,
+                                                        captured,
+                                                        cap_count,
+                                                        idx + 1u64,
+                                                        seen_dirs_mask,
+                                                        seen_leaves_mask | bit,
+                                                        matched_dirs,
+                                                        (matched_leaves & 255u64) + 1u64,
+                                                        rem - 1u64
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            transition (pos >= leaf_count || pos >= 8u64) {
+                                true -> ShapeVerifyOutcome {
+                                        status: SHAPE_ERR_UNDECLARED_SYMLINK,
+                                        matched_dirs: matched_dirs,
+                                        matched_leaves: matched_leaves
+                                    },
+                                false -> {
+                                    let bit: u64 = 1u64 << (pos & 7u64);
+                                    transition ((seen_leaves_mask & bit) != 0u64) {
+                                        true ->
+                                            ShapeVerifyOutcome {
+                                                status: SHAPE_ERR_UNDECLARED_SYMLINK,
+                                                matched_dirs: matched_dirs,
+                                                matched_leaves: matched_leaves
+                                            },
+                                        false -> {
+                                            let exp: ExpectedLeaf = expected_leaves[pos];
+                                            transition (exp.kind == KIND_SYMLINK) {
+                                                false ->
+                                                    ShapeVerifyOutcome {
+                                                        status: SHAPE_ERR_SYMLINK_KIND,
+                                                        matched_dirs: matched_dirs,
+                                                        matched_leaves: matched_leaves
+                                                    },
+                                                true ->
+                                                    verify_shape_loop(
+                                                        expected_dirs,
+                                                        dir_count,
+                                                        expected_leaves,
+                                                        leaf_count,
+                                                        captured,
+                                                        cap_count,
+                                                        idx + 1u64,
+                                                        seen_dirs_mask,
+                                                        seen_leaves_mask | bit,
+                                                        matched_dirs,
+                                                        (matched_leaves & 255u64) + 1u64,
+                                                        rem - 1u64
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine verify_captured_snapshot_shape(
+    expected_dirs: @[u64; 8],
+    raw_dir_count: u64,
+    expected_leaves: @[ExpectedLeaf; 8],
+    raw_leaf_count: u64,
+    captured: @[CapturedNode; 8],
+    raw_cap_count: u64
+) -> ShapeVerifyOutcome {
+    let dir_count: u64 = cap_u64(raw_dir_count, 8u64);
+    let leaf_count: u64 = cap_u64(raw_leaf_count, 8u64);
+    let cap_count: u64 = cap_u64(raw_cap_count, 8u64);
+    verify_shape_loop(expected_dirs, dir_count, expected_leaves, leaf_count, captured, cap_count, 0u64, 0u64, 0u64, 0u64, 0u64, 8u64)
+}
+
+public machine plan_git_snapshot_resolution(
+    publication_exists: bool,
+    publication_is_concrete_dir: bool,
+    staged_matches: bool,
+    finalized_matches: bool,
+    verified_matches: bool
+) -> GitSnapshotPlan {
+    transition (publication_exists) {
+        true -> {
+            transition (publication_is_concrete_dir) {
+                false -> GitSnapshotPlan {
+                        status: SNAP_ERR_NOT_CONCRETE_DIR,
+                        released_blobs_before_verify: false
+                    },
+                true -> {
+                    transition (verified_matches) {
+                        true -> GitSnapshotPlan { status: SNAP_REUSED, released_blobs_before_verify: true },
+                        false -> GitSnapshotPlan {
+                                status: SNAP_ERR_VERIFY_MISMATCH,
+                                released_blobs_before_verify: true
+                            }
+                    }
+                }
+            }
+        },
+        false -> {
+            transition (staged_matches) {
+                false -> GitSnapshotPlan {
+                        status: SNAP_ERR_STAGED_MISMATCH,
+                        released_blobs_before_verify: true
+                    },
+                true -> {
+                    transition (finalized_matches) {
+                        false -> GitSnapshotPlan {
+                                status: SNAP_ERR_FINALIZED_MISMATCH,
+                                released_blobs_before_verify: true
+                            },
+                        true -> {
+                            transition (verified_matches) {
+                                true -> GitSnapshotPlan {
+                                        status: SNAP_MATERIALIZED,
+                                        released_blobs_before_verify: true
+                                    },
+                                false -> GitSnapshotPlan {
+                                        status: SNAP_ERR_VERIFY_MISMATCH,
+                                        released_blobs_before_verify: true
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine member_roots_are_disjoint(
+    repo_a_namespace_id: u64,
+    repo_b_namespace_id: u64,
+    member_tree_a: u64,
+    member_tree_b: u64
+) -> bool {
+    repo_a_namespace_id != repo_b_namespace_id || member_tree_a != member_tree_b
+}

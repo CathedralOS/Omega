@@ -208,13 +208,20 @@ impl TypedTrees {
                 );
             }
         }
-        let parameters = self.machine_callable_parameters(bound);
+        let owned_callable_parameters = if bound.conformance_bounds.is_empty() {
+            None
+        } else {
+            Some(self.machine_callable_parameters(bound))
+        };
         let bindings = self.static_machine_application_bindings(receipt.binding_application);
         let arguments = self.static_machine_application_arguments(receipt.binding_application);
-        if parameters.len() != bindings.len() || parameters.len() != arguments.len() {
+        let param_len = owned_callable_parameters
+            .as_ref()
+            .map_or(parameters.len(), Vec::len);
+        if param_len != bindings.len() || param_len != arguments.len() {
             return Err("specialization binding declaration has an incomplete argument tuple");
         }
-        for parameter in &parameters {
+        let check_parameter = |parameter: &crate::source_state::data::TypeParameter| {
             let mut selected = bindings
                 .iter()
                 .filter(|binding| binding.parameter == parameter.symbol);
@@ -246,6 +253,16 @@ impl TypedTrees {
                 return Err(
                     "specialization retained binding differs from its declared parameter kind",
                 );
+            }
+            Ok(())
+        };
+        if let Some(callable_parameters) = &owned_callable_parameters {
+            for parameter in callable_parameters {
+                check_parameter(parameter)?;
+            }
+        } else {
+            for parameter in parameters {
+                check_parameter(parameter)?;
             }
         }
         Ok(declaration)
@@ -396,23 +413,36 @@ impl TypedTrees {
         if !source.is_valid() || source == reader {
             return Ok(None);
         }
+        let table = &self.type_reference_table;
+        // type_symbol peels references. A pointee and a reference with a
+        // different access or lifetime spelling cannot be copies of the
+        // same supplied reference. Compare complete identities afterward.
+        let reference_shape = |handle| match table
+            .type_reference(table.unconstrained_type_reference(handle))
+        {
+            crate::source_state::types::TypeReferenceNode::Reference {
+                access, lifetime, ..
+            } => Some((*access, lifetime.is_some())),
+            _ => None,
+        };
+        let ref_shape = reference_shape(reference);
+        let ref_symbol = table.type_symbol(reference);
+        let ref_origin = table.operand_origin(reference);
+        let ref_alias_count = table.type_alias_applications(reference).count();
         let matches_actual = |actual| -> Result<bool, &'static str> {
-            let table = &self.type_reference_table;
-            // type_symbol peels references. A pointee and a reference with a
-            // different access or lifetime spelling cannot be copies of the
-            // same supplied reference. Compare complete identities afterward.
-            let reference_shape =
-                |handle| match table.type_reference(table.unconstrained_type_reference(handle)) {
-                    crate::source_state::types::TypeReferenceNode::Reference {
-                        access,
-                        lifetime,
-                        ..
-                    } => Some((*access, lifetime.is_some())),
-                    _ => None,
-                };
-            let same_alias_applications = table.type_alias_applications(actual).count()
-                == table.type_alias_applications(reference).count()
-                && table
+            if actual == reference {
+                return Ok(true);
+            }
+            if table.operand_lifetime_owner(actual) != source
+                || reference_shape(actual) != ref_shape
+                || table.type_symbol(actual) != ref_symbol
+                || table.operand_origin(actual) != ref_origin
+                || table.type_alias_applications(actual).count() != ref_alias_count
+            {
+                return Ok(false);
+            }
+            if ref_alias_count > 0
+                && !table
                     .type_alias_applications(actual)
                     .zip(table.type_alias_applications(reference))
                     .all(|(left, right)| {
@@ -423,14 +453,11 @@ impl TypedTrees {
                             && left.arguments == right.arguments
                             && left.lifetime_arguments == right.lifetime_arguments
                             && left.supplied_operand_owner == right.supplied_operand_owner
-                    });
-            Ok(actual == reference
-                || (table.operand_lifetime_owner(actual) == source
-                    && reference_shape(actual) == reference_shape(reference)
-                    && table.type_symbol(actual) == table.type_symbol(reference)
-                    && table.operand_origin(actual) == table.operand_origin(reference)
-                    && same_alias_applications
-                    && self.specialization_carriers_match(actual, source, reference, source)?))
+                    })
+            {
+                return Ok(false);
+            }
+            self.specialization_carriers_match(actual, source, reference, source)
         };
         if let Some(closed) = self.closed_requirement_application(reader) {
             if let Some(scope) = closed.trait_scope.scope(self) {

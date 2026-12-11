@@ -13,7 +13,7 @@ Symbolic mathematical definitions use
 instead, naming checked terms without requesting evaluation. This leaves local
 `let` unchanged and does not turn `const` into a noncomputability escape.
 
-Constants are not fields and add nothing to `size_of::<T>()`. A constant's full
+Constants are not fields and add nothing to `size_of::<Value>()`. A constant's full
 type must be recursively copyable with no cleanup obligation, shared ownership,
 or interior mutability. Fixed arrays, records, and copy-eligible sums qualify;
 an unrestricted active case does not make a structurally linear sum eligible. A
@@ -34,7 +34,7 @@ runtime storage address, load-resolved entry address, or interpreter identity
 into a canonical constant input. Entry relocations are realization dependencies,
 not permission to bake evaluator addresses into `const` values.
 
-Data `size_of::<T>()` and `align_of::<T>()` work as constants once the target
+Data `size_of::<Value>()` and `align_of::<Value>()` work as constants once the target
 and validated layout are fixed. Native `code_layout::<Machine>()` is late
 artifact metadata; its sizes cannot feed the same product's semantic constants
 or layout decisions. See
@@ -82,7 +82,7 @@ and reproducible raw bytes—require a proved canonical form. This distinction
 never exposes the opaque representative to source code.
 
 `const` implies no addressable image storage; exporting an immutable
-`CLayout<T>` or `LayoutStorage` value as a named image symbol uses the Build
+`CLayout<Value>` or `LayoutStorage` value as a named image symbol uses the Build
 export contract under
 [foreign shared-library exports](../build/foreign_bindings.md#foreign-shared-library-exports).
 Omega has no ambient mutable `static`. Long-lived entry state is

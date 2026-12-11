@@ -140,7 +140,6 @@ impl PendingBuildSource {
         if let Some(custody) = self
             .request
             .acquired_source(&acquired.lineage, &acquired.navigation)
-            .cloned()
         {
             if custody.resolution() != &acquired.resolution
                 || !custody.matches_requested_content(&acquired.capture)
@@ -150,6 +149,7 @@ impl PendingBuildSource {
                     .fail("source requests select conflicting immutable content")
                     .to_string());
             }
+            let custody = custody.clone();
             let next = self
                 .request
                 .complete::<String>(custody)
@@ -309,7 +309,7 @@ impl ResolvedBuildSources {
                 },
             )
             .collect::<Vec<_>>();
-        let inputs = self.compilation_inputs(root)?;
+        let inputs = self.compilation_inputs_for_key(custody.key())?;
         result.join_dependency_sources(&inputs, &selections)?;
         Ok(inputs)
     }
@@ -324,7 +324,14 @@ impl ResolvedBuildSources {
             .iter()
             .find(|custody| custody.key().identity() == root)
             .ok_or("requested package does not belong to the resolved Build source graph")?;
-        crate::resolution::PackageCompilationScope::new(&self.closure, custody.key())
+        self.compilation_inputs_for_key(custody.key())
+    }
+
+    fn compilation_inputs_for_key(
+        &self,
+        root: &crate::declarations::PackageKey,
+    ) -> Result<PackageCompilationInputs, String> {
+        crate::resolution::PackageCompilationScope::new(&self.closure, root)
             .compilation_inputs_reusing(&mut None)
             .map_err(|errors| format!("cannot join executed source graph: {errors:?}"))
     }

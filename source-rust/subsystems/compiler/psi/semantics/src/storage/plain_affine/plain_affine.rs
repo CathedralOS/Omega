@@ -388,7 +388,8 @@ struct Region {
 enum Decomposition {
     #[default]
     Plain,
-    QualifiedFields(std::sync::Arc<std::collections::BTreeSet<Vec<Segment>>>),
+    /// Sorted unique canonical paths of qualified fields.
+    QualifiedFields(std::sync::Arc<Vec<Vec<Segment>>>),
     QualifiedRoot,
 }
 
@@ -448,7 +449,8 @@ struct Arrival {
 
 struct Residence {
     path: Vec<Segment>,
-    live: std::collections::BTreeSet<crate::descriptor_lifetimes::DescriptorPosition>,
+    /// Sorted unique descriptor positions where this residence is live.
+    live: Vec<crate::descriptor_lifetimes::DescriptorPosition>,
 }
 
 struct Components<'a> {

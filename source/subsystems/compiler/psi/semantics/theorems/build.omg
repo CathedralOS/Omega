@@ -1,0 +1,8 @@
+use theorems_test.omg as thmtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "theorems" };
+    _ = builder.tests.group::<|thmtest|::TheoremsTests::run>();
+}

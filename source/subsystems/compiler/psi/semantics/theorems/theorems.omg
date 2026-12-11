@@ -1,0 +1,827 @@
+// 1:1 Omega port of `proofs/theorems/theorems.rs`:
+// - `validate_contract_subjects` (`contract_subjects` + `contract_context`, O(1) sum check)
+// - `find_unique_parameter` (`parameter`)
+// - `machine_does_no_work` & `machine_returns_with_operations`
+// - `validate_named_contract` (`named_contract`)
+// - `validate_theorem_application` (`application`, fused single-pass CFG check)
+// - `resolve_subject_value` / `resolve_subject_sum` (`Subjects::{value, sum}`, O(1) fast path)
+// - `validate_citation_header` & `weaken_assumption_indices` (`citation_goals_with`, `weaken_closed_proof`)
+
+public const SCALAR_BOOLEAN: u8 = 0u8;
+public const SCALAR_IEEE_FLOAT: u8 = 1u8;
+public const SCALAR_FIXED_INT: u8 = 2u8;
+public const SCALAR_UNBOUNDED_INT: u8 = 3u8;
+
+public const CLAUSE_SCALAR_ATOMIC: u8 = 0u8;
+public const CLAUSE_CASE_MEMBERSHIP: u8 = 1u8;
+public const CLAUSE_DECL_IDENTITY: u8 = 2u8;
+public const CLAUSE_CONNECTIVE: u8 = 3u8;
+public const CLAUSE_UNSUPPORTED: u8 = 4u8;
+
+public const FORMAL_SOURCE_GENERIC: u8 = 0u8;
+public const FORMAL_SOURCE_OTHER: u8 = 1u8;
+
+public const TERM_JUMP: u8 = 0u8;
+public const TERM_RETURN_UNIT: u8 = 1u8;
+public const TERM_OTHER: u8 = 2u8;
+
+public const OP_CALL_UNIT_PURE: u8 = 0u8;
+public const OP_SCALAR_LEAF: u8 = 1u8;
+public const OP_OTHER: u8 = 2u8;
+
+public const PLACE_PARAM: u8 = 0u8;
+public const PLACE_OP_RESULT: u8 = 1u8;
+public const PLACE_OTHER: u8 = 2u8;
+
+public const ARG_FIXED_SCALAR: u8 = 0u8;
+public const ARG_OTHER: u8 = 1u8;
+
+public const PROOF_SYSTEM_CURRENT: u32 = 1u32;
+
+public const ERR_OK: u32 = 0u32;
+public const ERR_SCALAR_TELESCOPE: u32 = 1u32;
+public const ERR_SCALAR_CARRIER: u32 = 2u32;
+public const ERR_SUM_TELESCOPE: u32 = 3u32;
+public const ERR_CLAUSE_VOCAB: u32 = 4u32;
+public const ERR_NESTED_PROOF_PARAMS: u32 = 5u32;
+public const ERR_PARAM_MISSING: u32 = 6u32;
+public const ERR_PARAM_DUPLICATE: u32 = 7u32;
+public const ERR_PARAM_FORMAL_MISSING: u32 = 8u32;
+public const ERR_PARAM_FORMAL_KIND: u32 = 9u32;
+public const ERR_NAMED_SELF: u32 = 10u32;
+public const ERR_NAMED_RESULT: u32 = 11u32;
+public const ERR_NAMED_RECORD_AND_ERASED: u32 = 12u32;
+public const ERR_NAMED_PROOF_FORMALS: u32 = 13u32;
+public const ERR_NAMED_CRASH: u32 = 14u32;
+public const ERR_NAMED_EFFECTS: u32 = 15u32;
+public const ERR_NAMED_OUTCOME: u32 = 16u32;
+public const ERR_NAMED_DOES_WORK: u32 = 17u32;
+public const ERR_APP_MACHINE: u32 = 18u32;
+public const ERR_APP_ARITY: u32 = 19u32;
+public const ERR_APP_INSTANTIATION: u32 = 20u32;
+public const ERR_APP_SUM_ARITY: u32 = 21u32;
+public const ERR_APP_SUM_TYPE: u32 = 22u32;
+public const ERR_APP_SCALAR_ARG: u32 = 23u32;
+public const ERR_APP_INCOMING_EDGE: u32 = 24u32;
+public const ERR_APP_JUMP_SOURCE: u32 = 25u32;
+public const ERR_CITE_DOES_WORK: u32 = 26u32;
+public const ERR_CITE_PROOF_ROSTER: u32 = 27u32;
+public const ERR_CITE_SUPPLY_COUNT: u32 = 28u32;
+public const ERR_CITE_FIXED_CONTRACT: u32 = 29u32;
+public const ERR_CITE_DERIVATION_ROLE: u32 = 30u32;
+
+public data ScalarFormalSpec [copy] {
+    id: u64;
+    scalar_kind: u8;
+    scalar_type_id: u32;
+    qualifications: u32;
+}
+
+public data DataSubjectSpec [copy] {
+    place: u64;
+    structural_type: u32;
+}
+
+public data ClauseSpec [copy] {
+    kind: u8;
+    root_a: u64;
+    path_empty_a: bool;
+    root_b: u64;
+    path_empty_b: bool;
+    pair_both_structural_inputs: bool;
+}
+
+public data TheoremParamRow [copy] {
+    machine_id: u64;
+    proof_position: u32;
+    contract_id: u32;
+}
+
+public data BlockSpec [copy] {
+    id: u64;
+    op_start: u64;
+    op_len: u64;
+    term_kind: u8;
+    jump_edge: u64;
+    jump_target: u64;
+    jump_args_empty: bool;
+    cleanup_invokes_owned: bool;
+    cleanup_empty: bool;
+    extra_target_present: bool;
+    extra_target_edge: u64;
+    extra_target_block: u64;
+}
+
+public data NamedContractFlags [copy] {
+    owner_machine: u64;
+    named_machine: u64;
+    result_is_unit: bool;
+    has_structural_params: bool;
+    has_erased_scalar_formals: bool;
+    has_erased_proof_formals: bool;
+    has_crash_routes: bool;
+    has_reach_or_suspend_or_block: bool;
+    has_outcome_or_membership_clauses: bool;
+    does_no_work: bool;
+    returns_without_running: bool;
+}
+
+public data MachinePlaceSpec [copy] {
+    place: u64;
+    kind: u8;
+    structural_type: u32;
+}
+
+public data ScalarArgSpec [copy] {
+    kind: u8;
+    scalar_type_id: u32;
+}
+
+public data AppHeaderSpec [copy] {
+    app_machine: u64;
+    owner_machine: u64;
+    entry_block: u64;
+    edge: u64;
+    successor: u64;
+    requirement_count: u64;
+    formal_require_count: u64;
+    instantiation_count: u64;
+    formal_proof_param_count: u64;
+}
+
+public data CitationFlags [copy] {
+    returns_after_logical_calls: bool;
+    erased_proof_formal_count: u64;
+    all_erased_proof_formals_generic: bool;
+    supplied_formal_count: u64;
+    expected_proof_param_count: u64;
+    instantiated: u64;
+    formals_match_expected: bool;
+    result_is_unit: bool;
+    has_disallowed_contract_extras: bool;
+}
+
+public data DerivationHeader [copy] {
+    identity: u64;
+    proof_system_marker: u32;
+}
+
+public data LookupResult [copy] {
+    status: u32;
+    value: u64;
+}
+
+machine check_scalar_formals_loop(
+    params: @[ScalarFormalSpec],
+    idx: u64
+) -> u32
+    requires idx <= params.length
+    terminates by params.length - idx
+{
+    match idx < params.length {
+        false -> ERR_OK,
+        true -> {
+            let f: ScalarFormalSpec = params[idx];
+            match f.id == idx + 1u64 && f.qualifications == 0u32 {
+                false -> ERR_SCALAR_TELESCOPE,
+                true ->
+                    match f.scalar_kind {
+                        0u8 -> check_scalar_formals_loop(params, idx + 1u64),
+                        1u8 -> check_scalar_formals_loop(params, idx + 1u64),
+                        2u8 -> check_scalar_formals_loop(params, idx + 1u64),
+                        _ -> ERR_SCALAR_CARRIER
+                    }
+            }
+        }
+    }
+}
+
+machine check_sum_subjects_loop(
+    subjects: @[DataSubjectSpec],
+    idx: u64
+) -> u32
+    requires idx <= subjects.length
+    terminates by subjects.length - idx
+{
+    match idx < subjects.length {
+        false -> ERR_OK,
+        true ->
+            match subjects[idx].place == idx + 1u64 {
+                false -> ERR_SUM_TELESCOPE,
+                true -> check_sum_subjects_loop(subjects, idx + 1u64)
+            }
+    }
+}
+
+machine is_valid_sum_place(
+    place: u64,
+    sum_count: u64
+) -> bool {
+    place >= 1u64 && place <= sum_count
+}
+
+machine check_clauses_loop(
+    clauses: @[ClauseSpec],
+    sum_count: u64,
+    idx: u64
+) -> u32
+    requires idx <= clauses.length
+    terminates by clauses.length - idx
+{
+    match idx < clauses.length {
+        false -> ERR_OK,
+        true -> {
+            let c: ClauseSpec = clauses[idx];
+            match c.kind {
+                0u8 -> check_clauses_loop(clauses, sum_count, idx + 1u64),
+                3u8 -> check_clauses_loop(clauses, sum_count, idx + 1u64),
+                1u8 ->
+                    match is_valid_sum_place(c.root_a, sum_count) && c.path_empty_a {
+                        true -> check_clauses_loop(clauses, sum_count, idx + 1u64),
+                        false -> ERR_CLAUSE_VOCAB
+                    },
+                2u8 ->
+                    match c.pair_both_structural_inputs && is_valid_sum_place(c.root_a, sum_count) && c.path_empty_a && is_valid_sum_place(c.root_b, sum_count)
+                            && c.path_empty_b {
+                        true -> check_clauses_loop(clauses, sum_count, idx + 1u64),
+                        false -> ERR_CLAUSE_VOCAB
+                    },
+                _ -> ERR_CLAUSE_VOCAB
+            }
+        }
+    }
+}
+
+machine check_nested_proof_params_loop(
+    nested_proof_counts: @[u64],
+    idx: u64
+) -> u32
+    requires idx <= nested_proof_counts.length
+    terminates by nested_proof_counts.length - idx
+{
+    match idx < nested_proof_counts.length {
+        false -> ERR_OK,
+        true ->
+            match nested_proof_counts[idx] == 0u64 {
+                true -> check_nested_proof_params_loop(nested_proof_counts, idx + 1u64),
+                false -> ERR_NESTED_PROOF_PARAMS
+            }
+    }
+}
+
+public machine validate_contract_subjects(
+    params: @[ScalarFormalSpec],
+    data_subjects: @[DataSubjectSpec],
+    clauses: @[ClauseSpec],
+    nested_proof_counts: @[u64]
+) -> u32 {
+    let s1: u32 = check_scalar_formals_loop(params, 0u64);
+    match s1 == ERR_OK {
+        false -> s1,
+        true -> {
+            let s2: u32 = check_sum_subjects_loop(data_subjects, 0u64);
+            match s2 == ERR_OK {
+                false -> s2,
+                true -> {
+                    let s3: u32 = check_clauses_loop(clauses, data_subjects.length, 0u64);
+                    match s3 == ERR_OK {
+                        false -> s3,
+                        true -> check_nested_proof_params_loop(nested_proof_counts, 0u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_param_row_loop(
+    rows: @[TheoremParamRow],
+    owner: u64,
+    position: u32,
+    idx: u64,
+    found_count: u64,
+    found_contract: u32
+) -> LookupResult
+    requires idx <= rows.length
+    terminates by rows.length - idx
+{
+    match idx < rows.length {
+        false ->
+            match found_count {
+                0u64 -> LookupResult { status: ERR_PARAM_MISSING, value: 0u64 },
+                1u64 -> LookupResult { status: ERR_OK, value: found_contract as u64 },
+                _ -> LookupResult { status: ERR_PARAM_DUPLICATE, value: 0u64 }
+            },
+        true -> {
+            let r: TheoremParamRow = rows[idx];
+            match r.machine_id == owner && r.proof_position == position {
+                true ->
+                    match found_count == 0u64 {
+                        true -> find_param_row_loop(rows, owner, position, idx + 1u64, 1u64, r.contract_id),
+                        false -> LookupResult { status: ERR_PARAM_DUPLICATE, value: 0u64 }
+                    },
+                false -> find_param_row_loop(rows, owner, position, idx + 1u64, found_count, found_contract)
+            }
+        }
+    }
+}
+
+public machine find_unique_parameter(
+    rows: @[TheoremParamRow],
+    owner: u64,
+    position: u32,
+    erased_formal_sources: @[u8]
+) -> LookupResult {
+    let row_res: LookupResult = find_param_row_loop(rows, owner, position, 0u64, 0u64, 0u32);
+    match row_res.status == ERR_OK {
+        false -> row_res,
+        true ->
+            match (position as u64) < erased_formal_sources.length {
+                false -> LookupResult { status: ERR_PARAM_FORMAL_MISSING, value: 0u64 },
+                true ->
+                    match erased_formal_sources[position as u64] == FORMAL_SOURCE_GENERIC {
+                        true -> row_res,
+                        false -> LookupResult { status: ERR_PARAM_FORMAL_KIND, value: 0u64 }
+                    }
+            }
+    }
+}
+
+public machine machine_does_no_work(
+    blocks: @[BlockSpec],
+    entry: u64
+) -> bool {
+    match blocks.length == 1u64 {
+        false -> false,
+        true -> {
+            let b: BlockSpec = blocks[0u64];
+            b.id == entry && b.op_len == 0u64 && b.term_kind == TERM_RETURN_UNIT && b.cleanup_empty
+        }
+    }
+}
+
+machine find_block_position_loop(
+    blocks: @[BlockSpec],
+    target_id: u64,
+    idx: u64
+) -> LookupResult
+    requires idx <=
+    blocks.length
+    terminates by
+    blocks.length - idx
+{
+    match idx < blocks.length {
+        false -> LookupResult { status: 1u32, value: 0u64 },
+        true ->
+            match blocks[idx].id == target_id {
+                true -> LookupResult { status: 0u32, value: idx },
+                false -> find_block_position_loop(blocks, target_id, idx + 1u64)
+            }
+    }
+}
+
+machine ops_allowed_loop(
+    ops: @[u8],
+    start: u64,
+    len: u64,
+    offset: u64,
+    allow_logical_calls: bool
+) -> bool
+    requires offset <= len
+    terminates by len - offset
+{
+    match offset < len {
+        false -> true,
+        true ->
+            match start <= ops.length && offset < ops.length - start {
+                false -> false,
+                true ->
+                    match allow_logical_calls {
+                        false -> false,
+                        true -> {
+                            let kind: u8 = ops[start + offset];
+                            match kind == OP_CALL_UNIT_PURE || kind == OP_SCALAR_LEAF {
+                                true -> ops_allowed_loop(ops, start, len, offset + 1u64, allow_logical_calls),
+                                false -> false
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+machine check_blocks_return_loop(
+    blocks: @[BlockSpec],
+    ops: @[u8],
+    allow_logical_calls: bool,
+    idx: u64
+) -> bool
+    requires idx <=
+    blocks.length
+    terminates by
+    blocks.length - idx
+{
+    match idx < blocks.length {
+        false -> true,
+        true -> {
+            let b: BlockSpec = blocks[idx];
+            match ops_allowed_loop(ops, b.op_start, b.op_len, 0u64, allow_logical_calls) {
+                false -> false,
+                true ->
+                    match b.term_kind {
+                        0u8 ->
+                            match b.cleanup_invokes_owned {
+                                true -> false,
+                                false -> {
+                                    let pos: LookupResult = find_block_position_loop(blocks, b.jump_target, 0u64);
+                                    match pos.status == 0u32 && pos.value > idx {
+                                        true -> check_blocks_return_loop(blocks, ops, allow_logical_calls, idx + 1u64),
+                                        false -> false
+                                    }
+                                }
+                            },
+                        1u8 ->
+                            match b.cleanup_invokes_owned {
+                                true -> false,
+                                false -> check_blocks_return_loop(blocks, ops, allow_logical_calls, idx + 1u64)
+                            },
+                        _ -> false
+                    }
+            }
+        }
+    }
+}
+
+public machine machine_returns_with_operations(
+    blocks: @[BlockSpec],
+    ops: @[u8],
+    entry: u64,
+    allow_logical_calls: bool
+) -> bool {
+    match blocks.length > 0u64 {
+        false -> false,
+        true ->
+            match blocks[0u64].id == entry {
+                false -> false,
+                true -> check_blocks_return_loop(blocks, ops, allow_logical_calls, 0u64)
+            }
+    }
+}
+
+public machine validate_named_contract(
+    f: NamedContractFlags
+) -> u32 {
+    match f.named_machine == f.owner_machine {
+        true -> ERR_NAMED_SELF,
+        false ->
+            match f.result_is_unit {
+                false -> ERR_NAMED_RESULT,
+                true ->
+                    match f.has_structural_params && f.has_erased_scalar_formals {
+                        true -> ERR_NAMED_RECORD_AND_ERASED,
+                        false ->
+                            match f.has_erased_proof_formals {
+                                true -> ERR_NAMED_PROOF_FORMALS,
+                                false ->
+                                    match f.has_crash_routes {
+                                        true -> ERR_NAMED_CRASH,
+                                        false ->
+                                            match f.has_reach_or_suspend_or_block {
+                                                true -> ERR_NAMED_EFFECTS,
+                                                false ->
+                                                    match f.has_outcome_or_membership_clauses {
+                                                        true -> ERR_NAMED_OUTCOME,
+                                                        false ->
+                                                            match f.does_no_work || (f.has_structural_params && f.returns_without_running) {
+                                                                true -> ERR_OK,
+                                                                false -> ERR_NAMED_DOES_WORK
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine find_place_type_loop(
+    places: @[MachinePlaceSpec],
+    place: u64,
+    want_kind: u8,
+    idx: u64
+) -> LookupResult
+    requires idx <= places.length
+    terminates by places.length - idx
+{
+    match idx < places.length {
+        false -> LookupResult { status: 1u32, value: 0u64 },
+        true -> {
+            let p: MachinePlaceSpec = places[idx];
+            match p.place == place && p.kind == want_kind {
+                true -> LookupResult { status: 0u32, value: p.structural_type as u64 },
+                false -> find_place_type_loop(places, place, want_kind, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine check_app_data_args_loop(
+    data_args: @[u64],
+    data_subjects: @[DataSubjectSpec],
+    machine_places: @[MachinePlaceSpec],
+    idx: u64
+) -> u32
+    requires data_args.length == data_subjects.length
+    requires idx <= data_args.length
+    terminates by data_args.length - idx
+{
+    match idx < data_args.length {
+        false -> ERR_OK,
+        true -> {
+            let place: u64 = data_args[idx];
+            let expected_ty: u64 = data_subjects[idx].structural_type as u64;
+            let formal: LookupResult = find_place_type_loop(machine_places, place, PLACE_PARAM, 0u64);
+            let actual: LookupResult = match formal.status == 0u32 {
+                true -> formal,
+                false -> find_place_type_loop(machine_places, place, PLACE_OP_RESULT, 0u64)
+            };
+            match actual.status == 0u32 && actual.value == expected_ty {
+                true -> check_app_data_args_loop(data_args, data_subjects, machine_places, idx + 1u64),
+                false -> ERR_APP_SUM_TYPE
+            }
+        }
+    }
+}
+
+machine check_app_scalar_args_loop(
+    args: @[ScalarArgSpec],
+    formals: @[ScalarFormalSpec],
+    idx: u64
+) -> u32
+    requires args.length == formals.length
+    requires idx <= args.length
+    terminates by args.length - idx
+{
+    match idx < args.length {
+        false -> ERR_OK,
+        true -> {
+            let a: ScalarArgSpec = args[idx];
+            let f: ScalarFormalSpec = formals[idx];
+            match a.kind == ARG_FIXED_SCALAR && a.scalar_type_id == f.scalar_type_id {
+                true -> check_app_scalar_args_loop(args, formals, idx + 1u64),
+                false -> ERR_APP_SCALAR_ARG
+            }
+        }
+    }
+}
+
+// Single-pass CFG edge check fused from the two `machine.blocks` scans in `application`.
+machine check_app_cfg_loop(
+    blocks: @[BlockSpec],
+    edge: u64,
+    successor: u64,
+    idx: u64,
+    incoming_count: u64,
+    incoming_edge_matches: bool,
+    jump_source_count: u64
+) -> u32
+    requires idx <=
+    blocks.length
+    requires incoming_count <= 1u64
+    requires jump_source_count <= idx
+    terminates by
+    blocks.length - idx
+{
+    match idx < blocks.length {
+        false ->
+            match incoming_count == 1u64 && incoming_edge_matches {
+                false -> ERR_APP_INCOMING_EDGE,
+                true ->
+                    match jump_source_count == 1u64 {
+                        true -> ERR_OK,
+                        false -> ERR_APP_JUMP_SOURCE
+                    }
+            },
+        true -> {
+            let b: BlockSpec = blocks[idx];
+            let hit1: bool = b.term_kind == TERM_JUMP && b.jump_target == successor;
+            let hit2: bool = b.extra_target_present && b.extra_target_block == successor;
+            let inc1: u64 = match hit1 {
+                true -> incoming_count + 1u64,
+                false -> incoming_count
+            };
+            let match1: bool = match hit1 {
+                true -> incoming_edge_matches && (b.jump_edge == edge),
+                false -> incoming_edge_matches
+            };
+            let inc2: u64 = match hit2 {
+                true -> inc1 + 1u64,
+                false -> inc1
+            };
+            let match2: bool = match hit2 {
+                true -> match1 && (b.extra_target_edge == edge),
+                false -> match1
+            };
+            let is_ord_jump: bool = b.term_kind == TERM_JUMP && b.jump_edge == edge && b.jump_target == successor && b.jump_args_empty;
+            let next_jumps: u64 = match is_ord_jump {
+                true -> jump_source_count + 1u64,
+                false -> jump_source_count
+            };
+            match inc2 > 1u64 {
+                true -> ERR_APP_INCOMING_EDGE,
+                false -> check_app_cfg_loop(blocks, edge, successor, idx + 1u64, inc2, match2, next_jumps)
+            }
+        }
+    }
+}
+
+public machine validate_theorem_application(
+    hdr: AppHeaderSpec,
+    scalar_args: @[ScalarArgSpec],
+    formal_scalars: @[ScalarFormalSpec],
+    data_args: @[u64],
+    data_subjects: @[DataSubjectSpec],
+    machine_places: @[MachinePlaceSpec],
+    blocks: @[BlockSpec]
+) -> u32 {
+    match hdr.app_machine == hdr.owner_machine {
+        false -> ERR_APP_MACHINE,
+        true ->
+            match scalar_args.length == formal_scalars.length && hdr.requirement_count == hdr.formal_require_count {
+                false -> ERR_APP_ARITY,
+                true ->
+                    match hdr.instantiation_count == hdr.formal_proof_param_count {
+                        false -> ERR_APP_INSTANTIATION,
+                        true ->
+                            match data_args.length == data_subjects.length {
+                                false -> ERR_APP_SUM_ARITY,
+                                true -> {
+                                    let s_data: u32 = check_app_data_args_loop(data_args, data_subjects, machine_places, 0u64);
+                                    match s_data == ERR_OK {
+                                        false -> s_data,
+                                        true -> {
+                                            let s_arg: u32 = check_app_scalar_args_loop(scalar_args, formal_scalars, 0u64);
+                                            match s_arg == ERR_OK {
+                                                false -> s_arg,
+                                                true ->
+                                                    match hdr.successor == hdr.entry_block {
+                                                        true -> ERR_APP_INCOMING_EDGE,
+                                                        false -> check_app_cfg_loop(blocks, hdr.edge, hdr.successor, 0u64, 0u64, true, 0u64)
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+public machine resolve_subject_value(
+    formals: @[ScalarFormalSpec],
+    actual_types: @[u32],
+    id: u64,
+    scalar_type: u32
+) -> LookupResult {
+    match id >= 1u64 {
+        false -> LookupResult { status: 1u32, value: 0u64 },
+        true -> {
+            let pos: u64 = id - 1u64;
+            match pos < formals.length && pos < actual_types.length {
+                false -> LookupResult { status: 1u32, value: 0u64 },
+                true -> {
+                    let f: ScalarFormalSpec = formals[pos];
+                    match f.id == id && f.scalar_type_id == scalar_type && actual_types[pos] == f.scalar_type_id {
+                        true -> LookupResult { status: 0u32, value: pos },
+                        false -> LookupResult { status: 1u32, value: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine resolve_subject_sum_scan_loop(
+    data_subjects: @[DataSubjectSpec],
+    sums: @[u64],
+    root: u64,
+    idx: u64
+) -> LookupResult
+    requires idx <= data_subjects.length
+    terminates by data_subjects.length - idx
+{
+    match idx < data_subjects.length {
+        false -> LookupResult { status: 1u32, value: 0u64 },
+        true ->
+            match data_subjects[idx].place == root && idx < sums.length {
+                true -> LookupResult { status: 0u32, value: sums[idx] },
+                false -> resolve_subject_sum_scan_loop(data_subjects, sums, root, idx + 1u64)
+            }
+    }
+}
+
+public machine resolve_subject_sum(
+    data_subjects: @[DataSubjectSpec],
+    sums: @[u64],
+    root: u64
+) -> LookupResult {
+    match root >= 1u64 && (root - 1u64) < data_subjects.length && (root - 1u64) < sums.length {
+        true -> {
+            let pos: u64 = root - 1u64;
+            match data_subjects[pos].place == root {
+                true -> LookupResult { status: 0u32, value: sums[pos] },
+                false -> resolve_subject_sum_scan_loop(data_subjects, sums, root, 0u64)
+            }
+        },
+        false -> resolve_subject_sum_scan_loop(data_subjects, sums, root, 0u64)
+    }
+}
+
+public machine validate_citation_header(
+    f: CitationFlags
+) -> u32 {
+    match f.returns_after_logical_calls {
+        false -> ERR_CITE_DOES_WORK,
+        true ->
+            match f.erased_proof_formal_count == f.supplied_formal_count && f.all_erased_proof_formals_generic {
+                false -> ERR_CITE_PROOF_ROSTER,
+                true -> {
+                    let supply_ok: bool = match f.expected_proof_param_count == 0u64 {
+                        true -> f.supplied_formal_count == f.instantiated,
+                        false -> f.instantiated == 0u64 && f.formals_match_expected
+                    };
+                    match supply_ok {
+                        false -> ERR_CITE_SUPPLY_COUNT,
+                        true ->
+                            match f.result_is_unit && !f.has_disallowed_contract_extras {
+                                true -> ERR_OK,
+                                false -> ERR_CITE_FIXED_CONTRACT
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine validate_derivations_loop(
+    derivations: @[DerivationHeader],
+    idx: u64
+) -> u32
+    requires idx <= derivations.length
+    terminates by derivations.length - idx
+{
+    match idx < derivations.length {
+        false -> ERR_OK,
+        true -> {
+            let d: DerivationHeader = derivations[idx];
+            match d.identity == idx + 1u64 && d.proof_system_marker == PROOF_SYSTEM_CURRENT {
+                true -> validate_derivations_loop(derivations, idx + 1u64),
+                false -> ERR_CITE_DERIVATION_ROLE
+            }
+        }
+    }
+}
+
+public machine validate_citation_derivations(
+    derivations: @[DerivationHeader]
+) -> u32 {
+    match derivations.length == 3u64 {
+        false -> ERR_CITE_DERIVATION_ROLE,
+        true -> validate_derivations_loop(derivations, 0u64)
+    }
+}
+
+machine weaken_indices_loop(
+    indices: @mutable [u64],
+    ambient: u64,
+    idx: u64
+) -> bool
+    requires idx <= indices.length
+    terminates by indices.length - idx
+{
+    match idx < indices.length {
+        false -> true,
+        true -> {
+            let cur: u64 = indices[idx];
+            match cur <= 18446744073709551615u64 - ambient {
+                false -> false,
+                true -> {
+                    indices[idx] = cur + ambient;
+                    weaken_indices_loop(indices, ambient, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine weaken_assumption_indices(
+    indices: @mutable [u64],
+    ambient: u64
+) -> bool {
+    match ambient == 0u64 {
+        true -> true,
+        false -> weaken_indices_loop(indices, ambient, 0u64)
+    }
+}

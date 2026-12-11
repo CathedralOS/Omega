@@ -1,0 +1,309 @@
+// 1:1 Omega port of `invocations/calls/call_composition/{fixed_byte_view.rs, bounded_byte_owner.rs}`:
+// - `fixed_byte_extent` & `borrowed_referent_presentation`
+// - `readable_collection_loan`, `fixed_collection_storage_window`, `fixed_byte_storage_window`
+// - `fixed_byte_array_window`, `fixed_byte_array_loan` (with subrange predicate narrowing)
+// - `fixed_element_array_extent`
+// - `bounded_byte_owner_capacity` (cheap-first capacity & qualification checks before domain lookup)
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED_BORROW: u8 = 1u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
+public const ACCESS_WRITE_ONLY_BORROW: u8 = 3u8;
+
+public const MULT_UNRESTRICTED: u8 = 0u8;
+public const MULT_AFFINE: u8 = 1u8;
+public const MULT_LINEAR: u8 = 2u8;
+
+public const SHAPE_OTHER: u8 = 0u8;
+public const SHAPE_BOUNDED_VIEW: u8 = 1u8;
+public const SHAPE_BORROWED_VIEW: u8 = 2u8;
+public const SHAPE_BOUNDED_OWNED: u8 = 3u8;
+public const SHAPE_FIXED_ARRAY: u8 = 4u8;
+public const SHAPE_ELEMENT_VIEW: u8 = 5u8;
+
+public const PRES_NONE: u8 = 0u8;
+public const PRES_UNCHANGED: u8 = 1u8;
+public const PRES_ADDRESS_OF_BACKING: u8 = 2u8;
+
+public const PRED_ASCII_ONLY: u64 = 1u64;
+public const PRED_NO_NUL: u64 = 2u64;
+public const PRED_UTF8: u64 = 4u64;
+public const PRED_NON_EMPTY: u64 = 8u64;
+
+public data TypeShapeSpec [copy] {
+    type_id: u32;
+    shape_kind: u8;
+    capacity_or_len: u64;
+    has_literal_len: bool;
+    element_type_id: u32;
+    element_is_u8: bool;
+}
+
+public data ExtentResult [copy] {
+    found: bool;
+    extent: u64;
+}
+
+// 1:1 port of `fixed_byte_extent_of`.
+public machine fixed_byte_extent(
+    spec: TypeShapeSpec
+) -> ExtentResult {
+    match spec.shape_kind {
+        1u8 -> ExtentResult { found: true, extent: spec.capacity_or_len },
+        4u8 -> {
+            match spec.has_literal_len && spec.element_is_u8 {
+                true -> ExtentResult { found: true, extent: spec.capacity_or_len },
+                false -> ExtentResult { found: false, extent: 0u64 }
+            }
+        },
+        _ -> ExtentResult { found: false, extent: 0u64 }
+    }
+}
+
+public data ReferentPresentationResult [copy] {
+    kind: u8;
+    byte_count: u64;
+}
+
+// 1:1 port of `borrowed_referent_presentation`.
+public machine borrowed_referent_presentation(
+    actual: TypeShapeSpec,
+    expected: TypeShapeSpec,
+    descriptor_geometry_matches: bool
+) -> ReferentPresentationResult {
+    match actual.type_id == expected.type_id || descriptor_geometry_matches {
+        true -> ReferentPresentationResult { kind: PRES_UNCHANGED, byte_count: 0u64 },
+        false -> {
+            match expected.shape_kind == SHAPE_BOUNDED_VIEW {
+                false -> ReferentPresentationResult { kind: PRES_NONE, byte_count: 0u64 },
+                true -> {
+                    let ext: ExtentResult = fixed_byte_extent(actual);
+                    match ext.found && ext.extent == expected.capacity_or_len {
+                        false -> ReferentPresentationResult { kind: PRES_NONE, byte_count: 0u64 },
+                        true -> {
+                            match actual.shape_kind {
+                                4u8 -> ReferentPresentationResult {
+                                        kind: PRES_ADDRESS_OF_BACKING,
+                                        byte_count: expected.capacity_or_len
+                                    },
+                                1u8 -> ReferentPresentationResult { kind: PRES_UNCHANGED, byte_count: 0u64 },
+                                _ -> ReferentPresentationResult { kind: PRES_NONE, byte_count: 0u64 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data LoanParamsSpec [copy] {
+    actual_place: u32;
+    arg_place: u32;
+    actual_access: u8;
+    arg_access: u8;
+    expected_access: u8;
+    actual_multiplicity: u8;
+    expected_multiplicity: u8;
+}
+
+// 1:1 port of `readable_collection_loan`.
+public machine readable_collection_loan(
+    p: LoanParamsSpec
+) -> bool {
+    let mutating_actual: bool = p.actual_access == ACCESS_OWNED || p.actual_access == ACCESS_MUTABLE_BORROW;
+    let reading_arg: bool = p.arg_access == ACCESS_SHARED_BORROW || p.arg_access == ACCESS_MUTABLE_BORROW;
+    let access_ok: bool = (mutating_actual && reading_arg) || (p.actual_access == ACCESS_SHARED_BORROW && p.arg_access == ACCESS_SHARED_BORROW);
+    let nonlinear_actual: bool = p.actual_multiplicity == MULT_UNRESTRICTED || p.actual_multiplicity == MULT_AFFINE;
+    p.actual_place == p.arg_place && p.arg_access == p.expected_access && access_ok && nonlinear_actual && p.expected_multiplicity == MULT_UNRESTRICTED
+}
+
+public data FixedWindowResult [copy] {
+    ok: bool;
+    backing_length: u64;
+    offset: u64;
+    length: u64;
+}
+
+// 1:1 port of `fixed_collection_storage_window`.
+public machine fixed_collection_storage_window(
+    backing_decl: TypeShapeSpec,
+    has_range: bool,
+    range_start: u64,
+    range_end: u64
+) -> FixedWindowResult {
+    let len_res: ExtentResult = match backing_decl.shape_kind == SHAPE_FIXED_ARRAY && backing_decl.has_literal_len {
+        true -> ExtentResult { found: true, extent: backing_decl.capacity_or_len },
+        false -> fixed_byte_extent(backing_decl)
+    };
+    match len_res.found {
+        false -> FixedWindowResult { ok: false, backing_length: 0u64, offset: 0u64, length: 0u64 },
+        true -> {
+            let start: u64 = match has_range {
+                true -> range_start,
+                false -> 0u64
+            };
+            let end: u64 = match has_range {
+                true -> range_end,
+                false -> len_res.extent
+            };
+            match start <= end && end <= len_res.extent {
+                false -> FixedWindowResult { ok: false, backing_length: 0u64, offset: 0u64, length: 0u64 },
+                true -> FixedWindowResult {
+                        ok: true,
+                        backing_length: len_res.extent,
+                        offset: start,
+                        length: end - start
+                    }
+            }
+        }
+    }
+}
+
+// 1:1 port of `fixed_byte_storage_window` (single-walk version).
+public machine fixed_byte_storage_window(
+    backing_decl: TypeShapeSpec,
+    has_range: bool,
+    range_start: u64,
+    range_end: u64
+) -> FixedWindowResult {
+    let win: FixedWindowResult = fixed_collection_storage_window(backing_decl, has_range, range_start, range_end);
+    match win.ok {
+        false -> win,
+        true -> {
+            // An erased empty fixed array has no backing to lend.
+            let empty_fixed_array: bool = backing_decl.shape_kind == SHAPE_FIXED_ARRAY && backing_decl.has_literal_len && backing_decl.capacity_or_len == 0u64;
+            let byte_ext: ExtentResult = fixed_byte_extent(backing_decl);
+            match !empty_fixed_array && byte_ext.found && byte_ext.extent == win.backing_length {
+                true -> win,
+                false -> FixedWindowResult { ok: false, backing_length: 0u64, offset: 0u64, length: 0u64 }
+            }
+        }
+    }
+}
+
+// 1:1 port of `fixed_byte_array_window`.
+public machine fixed_byte_array_window(
+    loan: LoanParamsSpec,
+    expected_decl: TypeShapeSpec,
+    backing_decl: TypeShapeSpec,
+    has_range: bool,
+    range_start: u64,
+    range_end: u64
+) -> FixedWindowResult {
+    match readable_collection_loan(loan) {
+        false -> FixedWindowResult { ok: false, backing_length: 0u64, offset: 0u64, length: 0u64 },
+        true -> {
+            let is_bounded: bool = expected_decl.shape_kind == SHAPE_BOUNDED_VIEW;
+            let is_view: bool = is_bounded || expected_decl.shape_kind == SHAPE_BORROWED_VIEW;
+            match !is_view || (is_bounded && has_range) {
+                true -> FixedWindowResult { ok: false, backing_length: 0u64, offset: 0u64, length: 0u64 },
+                false -> {
+                    let win: FixedWindowResult = fixed_byte_storage_window(backing_decl, has_range, range_start, range_end);
+                    match win.ok && (!is_bounded || win.length == expected_decl.capacity_or_len) {
+                        true -> win,
+                        false -> FixedWindowResult { ok: false, backing_length: 0u64, offset: 0u64, length: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine predicates_imply(
+    offered: u64,
+    required: u64
+) -> bool {
+    (offered & required) == required
+}
+
+// Subrange narrowing: only AsciiOnly and NoNul are hereditary across slices.
+public machine narrow_byte_predicates_for_window(
+    original_mask: u64,
+    offset: u64,
+    length: u64,
+    backing_length: u64
+) -> u64 {
+    match offset != 0u64 || length != backing_length {
+        true -> original_mask & (PRED_ASCII_ONLY | PRED_NO_NUL),
+        false -> original_mask
+    }
+}
+
+// 1:1 port of `fixed_byte_array_loan`.
+public machine fixed_byte_array_loan(
+    loan: LoanParamsSpec,
+    expected_decl: TypeShapeSpec,
+    backing_decl: TypeShapeSpec,
+    backing_path_empty: bool,
+    actual_has_whole_quals: bool,
+    selected_has_projected_quals: bool,
+    has_range: bool,
+    range_start: u64,
+    range_end: u64,
+    original_predicates: u64,
+    required_predicates: u64
+) -> FixedWindowResult {
+    let win: FixedWindowResult = fixed_byte_array_window(loan, expected_decl, backing_decl, has_range, range_start, range_end);
+    match !win.ok || (!backing_path_empty && actual_has_whole_quals) || selected_has_projected_quals {
+        true -> FixedWindowResult { ok: false, backing_length: 0u64, offset: 0u64, length: 0u64 },
+        false -> {
+            let offered: u64 = narrow_byte_predicates_for_window(original_predicates, win.offset, win.length, win.backing_length);
+            let implies_ok: bool = predicates_imply(offered, required_predicates) && (loan.arg_access == ACCESS_SHARED_BORROW || predicates_imply(
+                required_predicates,
+                original_predicates
+            ));
+            match implies_ok {
+                true -> win,
+                false -> FixedWindowResult { ok: false, backing_length: 0u64, offset: 0u64, length: 0u64 }
+            }
+        }
+    }
+}
+
+// 1:1 port of `fixed_element_array_extent`.
+public machine fixed_element_array_extent(
+    loan: LoanParamsSpec,
+    has_any_quals: bool,
+    path_all_fields: bool,
+    expected_decl: TypeShapeSpec,
+    actual_tip_decl: TypeShapeSpec
+) -> ExtentResult {
+    let ok: bool = readable_collection_loan(loan) && !has_any_quals && path_all_fields && expected_decl.shape_kind == SHAPE_ELEMENT_VIEW && actual_tip_decl.shape_kind == SHAPE_FIXED_ARRAY
+        && actual_tip_decl.has_literal_len && actual_tip_decl.element_type_id == expected_decl.element_type_id;
+    match ok {
+        true -> ExtentResult { found: true, extent: actual_tip_decl.capacity_or_len },
+        false -> ExtentResult { found: false, extent: 0u64 }
+    }
+}
+
+// 1:1 port of `bounded_byte_owner_capacity_in` (cheap-first capacity & qualification checks).
+public machine bounded_byte_owner_capacity(
+    loan: LoanParamsSpec,
+    path_empty: bool,
+    actual_has_quals: bool,
+    projection_accessible: bool,
+    expected_decl: TypeShapeSpec,
+    actual_decl_or_field_is_bounded_owned: bool,
+    actual_capacity: u64,
+    actual_predicates: u64,
+    required_predicates: u64
+) -> ExtentResult {
+    let nonlinear_actual: bool = loan.actual_multiplicity == MULT_UNRESTRICTED || loan.actual_multiplicity == MULT_AFFINE;
+    let basic_ok: bool = loan.actual_place == loan.arg_place && loan.arg_access == loan.expected_access && loan.expected_multiplicity == MULT_UNRESTRICTED
+        && nonlinear_actual && loan.arg_access != ACCESS_OWNED && (path_empty || !actual_has_quals) && expected_decl.shape_kind == SHAPE_BOUNDED_OWNED
+        && actual_decl_or_field_is_bounded_owned && actual_capacity == expected_decl.capacity_or_len && projection_accessible;
+    match basic_ok {
+        false -> ExtentResult { found: false, extent: 0u64 },
+        true -> {
+            let preds_ok: bool = predicates_imply(actual_predicates, required_predicates) && (loan.arg_access == ACCESS_SHARED_BORROW || predicates_imply(
+                required_predicates,
+                actual_predicates
+            ));
+            match preds_ok {
+                true -> ExtentResult { found: true, extent: expected_decl.capacity_or_len },
+                false -> ExtentResult { found: false, extent: 0u64 }
+            }
+        }
+    }
+}

@@ -1,0 +1,370 @@
+// 1:1 port of `integer_rules/affine/witness_checking/{witness_checking.rs, correlated.rs, definitions.rs}`:
+// Endpoint step strictness preservation, single-dispatch correlated add/sub/mul
+// witness checking, single-pass orientation & variant definition dispatch with
+// ambiguity short-circuiting, canonical chain-order validation, and affine chain folding.
+
+public const STEP_NONE: u64 = 0u64;
+public const STEP_ADD: u64 = 1u64;
+public const STEP_SUBTRACT: u64 = 2u64;
+public const STEP_MULTIPLY: u64 = 3u64;
+public const STEP_DIVIDE: u64 = 4u64;
+public const STEP_REMAINDER: u64 = 5u64;
+public const STEP_SHIFT_LEFT: u64 = 6u64;
+public const STEP_SHIFT_RIGHT: u64 = 7u64;
+public const STEP_SATURATING_ADD: u64 = 8u64;
+public const STEP_WRAPPING_ADD: u64 = 9u64;
+public const STEP_WRAPPING_ADD_BACKWARD: u64 = 10u64;
+public const STEP_CORRELATED_ADD: u64 = 11u64;
+public const STEP_CORRELATED_SUBTRACT_LOWER: u64 = 12u64;
+public const STEP_CORRELATED_SUBTRACT_UPPER: u64 = 13u64;
+public const STEP_CORRELATED_MULTIPLY_MIN: u64 = 14u64;
+public const STEP_CORRELATED_MULTIPLY_MAX: u64 = 15u64;
+
+public const OP_OTHER: u64 = 0u64;
+public const OP_EXACT_ADD: u64 = 1u64;
+public const OP_EXACT_SUBTRACT: u64 = 2u64;
+public const OP_EXACT_MULTIPLY: u64 = 3u64;
+public const OP_EXACT_DIVIDE: u64 = 4u64;
+public const OP_WRAPPING_ADD: u64 = 5u64;
+public const OP_EXACT_SHIFT: u64 = 6u64;
+public const OP_BITWISE: u64 = 7u64;
+
+public const DISPATCH_SHAPE_MISMATCH: u64 = 0u64;
+public const DISPATCH_OK: u64 = 1u64;
+public const DISPATCH_AMBIGUOUS: u64 = 2u64;
+
+public const ORDER_OK: u64 = 0u64;
+public const ORDER_LITERAL_COUNT_MISMATCH: u64 = 1u64;
+public const ORDER_NON_CANONICAL: u64 = 2u64;
+public const ORDER_LITERAL_NOT_PRIOR: u64 = 3u64;
+
+public const CHAIN_OK: u64 = 0u64;
+public const CHAIN_OVERFLOW: u64 = 1u64;
+public const CHAIN_ZERO_DIV: u64 = 2u64;
+
+public data AffineFoldResult [copy] {
+    status: u64;
+    coefficient: i64;
+    offset: i64;
+    steps: u64;
+}
+
+// 1:1 with `CheckedIntegerEndpointStep::preserves_strict_endpoint`.
+public machine preserves_strict_endpoint(
+    step_kind: u64
+) -> bool {
+    step_kind == STEP_ADD || step_kind == STEP_SUBTRACT || step_kind == STEP_WRAPPING_ADD || step_kind == STEP_WRAPPING_ADD_BACKWARD
+}
+
+// 1:1 with single-dispatch `correlated.rs::check_correlated_witness`.
+public machine check_correlated_witness_step(
+    outer_op: u64,
+    inner_op: u64,
+    types_and_right_match: bool,
+    endpoint_is_leaf: bool,
+    endpoint_is_carrier_min: bool,
+    endpoint_is_carrier_max: bool
+) -> u64 {
+    transition !types_and_right_match {
+        true -> STEP_NONE,
+        false -> {
+            transition outer_op == OP_EXACT_ADD && inner_op == OP_EXACT_SUBTRACT && endpoint_is_leaf {
+                true -> STEP_CORRELATED_ADD,
+                false -> {
+                    transition outer_op == OP_EXACT_SUBTRACT && inner_op == OP_EXACT_ADD {
+                        true -> {
+                            transition endpoint_is_carrier_min {
+                                true -> STEP_CORRELATED_SUBTRACT_LOWER,
+                                false -> {
+                                    transition endpoint_is_carrier_max {
+                                        true -> STEP_CORRELATED_SUBTRACT_UPPER,
+                                        false -> STEP_NONE
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            transition outer_op == OP_EXACT_MULTIPLY && inner_op == OP_EXACT_DIVIDE {
+                                true -> {
+                                    transition endpoint_is_carrier_min {
+                                        true -> STEP_CORRELATED_MULTIPLY_MIN,
+                                        false -> {
+                                            transition endpoint_is_carrier_max {
+                                                true -> STEP_CORRELATED_MULTIPLY_MAX,
+                                                false -> STEP_NONE
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> STEP_NONE
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine count_orientation_matches(
+    first_is_value: bool,
+    first_is_current: bool,
+    second_op: u64,
+    forward_matches: bool,
+    inverse_matches: bool
+) -> u64 {
+    transition !first_is_value {
+        true -> 0u64,
+        false -> {
+            transition second_op == OP_EXACT_ADD || second_op == OP_WRAPPING_ADD {
+                true -> {
+                    let f: u64 = select_u64(forward_matches, 1u64, 0u64) & 1u64;
+                    let inv: u64 = select_u64(first_is_current && inverse_matches, 1u64, 0u64) & 1u64;
+                    f + inv
+                },
+                false -> {
+                    transition second_op == OP_EXACT_SHIFT || second_op == OP_EXACT_SUBTRACT || second_op == OP_EXACT_MULTIPLY || second_op == OP_EXACT_DIVIDE
+                            || second_op == OP_BITWISE {
+                        true -> {
+                            select_u64(forward_matches, 1u64, 0u64) & 1u64
+                        },
+                        false -> 0u64
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine select_u64(
+    cond: bool,
+    when_true: u64,
+    when_false: u64
+) -> u64 {
+    transition cond {
+        true -> when_true,
+        false -> when_false
+    }
+}
+
+// 1:1 with `definitions.rs::match_definition_equality` orientation + variant dispatch.
+public machine classify_definition_dispatch(
+    left_is_value: bool,
+    left_is_current: bool,
+    right_op: u64,
+    lr_forward: bool,
+    lr_inverse: bool,
+    right_is_value: bool,
+    right_is_current: bool,
+    left_op: u64,
+    rl_forward: bool,
+    rl_inverse: bool
+) -> u64 {
+    let m1: u64 = count_orientation_matches(left_is_value, left_is_current, right_op, lr_forward, lr_inverse) & 3u64;
+    let m2: u64 = count_orientation_matches(right_is_value, right_is_current, left_op, rl_forward, rl_inverse) & 3u64;
+    let total: u64 = m1 + m2;
+    transition total == 0u64 {
+        true -> DISPATCH_SHAPE_MISMATCH,
+        false -> {
+            transition total == 1u64 {
+                true -> DISPATCH_OK,
+                false -> DISPATCH_AMBIGUOUS
+            }
+        }
+    }
+}
+
+machine check_order_loop(
+    def_indices: [u64; 8],
+    lit_present: [bool; 8],
+    lit_indices: [u64; 8],
+    count: u64,
+    idx: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition rem == 0u64 || idx >= count || idx >= 8u64 {
+        true -> ORDER_OK,
+        false -> {
+            let cur_def: u64 = def_indices[idx];
+            transition idx > 0u64 {
+                true -> {
+                    let prev_def: u64 = def_indices[idx - 1u64];
+                    transition prev_def >= cur_def {
+                        true -> ORDER_NON_CANONICAL,
+                        false -> {
+                            transition lit_present[idx] && lit_indices[idx] >= cur_def {
+                                true -> ORDER_LITERAL_NOT_PRIOR,
+                                false -> check_order_loop(def_indices, lit_present, lit_indices, count, idx + 1u64, rem - 1u64)
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition lit_present[idx] && lit_indices[idx] >= cur_def {
+                        true -> ORDER_LITERAL_NOT_PRIOR,
+                        false -> check_order_loop(def_indices, lit_present, lit_indices, count, idx + 1u64, rem - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with canonical definition order + prior literal axiom checks.
+public machine check_definition_chain_order(
+    def_indices: [u64; 8],
+    lit_present: [bool; 8],
+    lit_indices: [u64; 8],
+    def_count: u64,
+    lit_count: u64
+) -> u64 {
+    transition def_count != lit_count {
+        true -> ORDER_LITERAL_COUNT_MISMATCH,
+        false -> check_order_loop(def_indices, lit_present, lit_indices, def_count, 0u64, 8u64)
+    }
+}
+
+machine safe_add_bounded(
+    a: i64,
+    b: i64
+) -> i64 {
+    transition a >= -10000i64 && a <= 10000i64 && b >= -10000i64 && b <= 10000i64 {
+        true -> {
+            a + b
+        },
+        false -> 0i64
+    }
+}
+
+machine safe_sub_bounded(
+    a: i64,
+    b: i64
+) -> i64 {
+    transition a >= -10000i64 && a <= 10000i64 && b >= -10000i64 && b <= 10000i64 {
+        true -> {
+            a - b
+        },
+        false -> 0i64
+    }
+}
+
+machine safe_mul_bounded(
+    a: i64,
+    b: i64
+) -> i64 {
+    transition a >= -1000i64 && a <= 1000i64 && b >= -1000i64 && b <= 1000i64 {
+        true -> {
+            a * b
+        },
+        false -> 0i64
+    }
+}
+
+machine fold_chain_loop(
+    step_kinds: [u64; 8],
+    literals: [i64; 8],
+    count: u64,
+    idx: u64,
+    coeff: i64,
+    off: i64,
+    rem: u64
+) -> AffineFoldResult
+    terminates by rem
+{
+    transition rem == 0u64 || idx >= count || idx >= 8u64 {
+        true -> AffineFoldResult {
+                status: CHAIN_OK,
+                coefficient: coeff,
+                offset: off,
+                steps: idx
+            },
+        false -> {
+            let kind: u64 = step_kinds[idx];
+            let lit: i64 = literals[idx];
+            transition kind == STEP_ADD || kind == STEP_WRAPPING_ADD || kind == STEP_SATURATING_ADD {
+                true -> {
+                    transition off < -10000i64 || off > 10000i64 || lit < -10000i64 || lit > 10000i64 {
+                        true -> AffineFoldResult {
+                                status: CHAIN_OVERFLOW,
+                                coefficient: coeff,
+                                offset: off,
+                                steps: idx
+                            },
+                        false -> fold_chain_loop(step_kinds, literals, count, idx + 1u64, coeff, safe_add_bounded(off, lit), rem - 1u64)
+                    }
+                },
+                false -> {
+                    transition kind == STEP_SUBTRACT || kind == STEP_WRAPPING_ADD_BACKWARD {
+                        true -> {
+                            transition off < -10000i64 || off > 10000i64 || lit < -10000i64 || lit > 10000i64 {
+                                true -> AffineFoldResult {
+                                        status: CHAIN_OVERFLOW,
+                                        coefficient: coeff,
+                                        offset: off,
+                                        steps: idx
+                                    },
+                                false -> fold_chain_loop(step_kinds, literals, count, idx + 1u64, coeff, safe_sub_bounded(off, lit), rem - 1u64)
+                            }
+                        },
+                        false -> {
+                            transition kind == STEP_MULTIPLY {
+                                true -> {
+                                    transition coeff < -1000i64 || coeff > 1000i64 || off < -1000i64 || off > 1000i64 || lit < -1000i64 || lit > 1000i64 {
+                                        true -> AffineFoldResult {
+                                                status: CHAIN_OVERFLOW,
+                                                coefficient: coeff,
+                                                offset: off,
+                                                steps: idx
+                                            },
+                                        false ->
+                                            fold_chain_loop(
+                                                step_kinds,
+                                                literals,
+                                                count,
+                                                idx + 1u64,
+                                                safe_mul_bounded(coeff, lit),
+                                                safe_mul_bounded(off, lit),
+                                                rem - 1u64
+                                            )
+                                    }
+                                },
+                                false -> {
+                                    transition kind == STEP_DIVIDE || kind == STEP_REMAINDER {
+                                        true -> {
+                                            transition lit == 0i64 {
+                                                true -> AffineFoldResult {
+                                                        status: CHAIN_ZERO_DIV,
+                                                        coefficient: coeff,
+                                                        offset: off,
+                                                        steps: idx
+                                                    },
+                                                false -> fold_chain_loop(step_kinds, literals, count, idx + 1u64, coeff, off, rem - 1u64)
+                                            }
+                                        },
+                                        false -> {
+                                            transition kind == STEP_SHIFT_LEFT || kind == STEP_SHIFT_RIGHT {
+                                                true -> fold_chain_loop(step_kinds, literals, count, idx + 1u64, 1i64, 0i64, rem - 1u64),
+                                                false -> fold_chain_loop(step_kinds, literals, count, idx + 1u64, coeff, off, rem - 1u64)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with `(coefficient, offset)` chain fold across `witness_checking.rs` + `definitions.rs`.
+public machine evaluate_affine_chain(
+    step_kinds: [u64; 8],
+    literals: [i64; 8],
+    count: u64
+) -> AffineFoldResult {
+    fold_chain_loop(step_kinds, literals, count, 0u64, 1i64, 0i64, 8u64)
+}

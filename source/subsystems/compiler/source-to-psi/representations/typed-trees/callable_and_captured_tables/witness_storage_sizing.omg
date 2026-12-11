@@ -1,0 +1,833 @@
+/*
+    1:1 Omega port of `type_records/package_witness_size.rs`:
+    multi-argument bitmask witness sizing (`ArgumentSizingKey` inline 64-bit
+    unsized-argument mask + memoized nominal cache + active-cycle detection)
+    executed via a tail-recursive explicit work stack.
+*/
+
+public const WITNESS_TYPE_SLICE: u32 = 0u32;
+public const WITNESS_TYPE_REFERENCE: u32 = 1u32;
+public const WITNESS_TYPE_CALLABLE: u32 = 2u32;
+public const WITNESS_TYPE_UNIT: u32 = 3u32;
+public const WITNESS_TYPE_CONST_EXPRESSION: u32 = 4u32;
+public const WITNESS_TYPE_CONSTRAINED: u32 = 5u32;
+public const WITNESS_TYPE_FIXED_ARRAY: u32 = 6u32;
+public const WITNESS_TYPE_NAMED: u32 = 7u32;
+public const WITNESS_TYPE_GENERIC: u32 = 8u32;
+
+const FRAME_EVAL_TYPE: u32 = 0u32;
+const FRAME_CHECK_FIELDS: u32 = 1u32;
+const FRAME_EVAL_GENERIC_ARGUMENTS: u32 = 2u32;
+
+public data WitnessTypeNode [copy] {
+    node_kind: u32;
+    inner_type_index: u64;
+    symbol_id: u32;
+    arguments_start: u64;
+    arguments_count: u64;
+}
+
+public data WitnessFieldNode [copy] {
+    field_type_index: u64;
+    is_erased: bool;
+}
+
+public data WitnessDataDefinition [copy] {
+    symbol_id: u32;
+    parameters_start: u64;
+    parameters_count: u64;
+    fields_start: u64;
+    fields_count: u64;
+}
+
+public data SizingCacheEntry [copy] {
+    symbol_id: u32;
+    unsized_argument_bits: u64;
+    argument_count: u32;
+    is_unsized: bool;
+}
+
+public data SizingQueryOutcome [copy] {
+    is_unsized: bool;
+    cache_count: u64;
+}
+
+data SizingWorkFrame [copy] {
+    frame_kind: u32;
+    type_index: u64;
+    symbol_id: u32;
+    parameters_start: u64;
+    binding_count: u64;
+    unsized_bits: u64;
+    argument_count: u32;
+    range_start: u64;
+    range_count: u64;
+    range_offset: u64;
+    accumulated_bits: u64;
+}
+
+public machine empty_sizing_cache_entry(
+) -> SizingCacheEntry {
+    SizingCacheEntry {
+        symbol_id: 0u32,
+        unsized_argument_bits: 0u64,
+        argument_count: 0u32,
+        is_unsized: false
+    }
+}
+
+machine empty_work_frame(
+) -> SizingWorkFrame {
+    SizingWorkFrame {
+        frame_kind: FRAME_EVAL_TYPE,
+        type_index: 0u64,
+        symbol_id: 0u32,
+        parameters_start: 0u64,
+        binding_count: 0u64,
+        unsized_bits: 0u64,
+        argument_count: 0u32,
+        range_start: 0u64,
+        range_count: 0u64,
+        range_offset: 0u64,
+        accumulated_bits: 0u64
+    }
+}
+
+machine find_data_definition_loop(
+    definitions: @[WitnessDataDefinition],
+    symbol_id: u32,
+    definition_index: u64
+) -> u64
+    requires definition_index <= definitions.length
+    ensures result <= definitions.length
+    terminates by definitions.length - definition_index
+{
+    match definition_index == definitions.length {
+        true -> definitions.length,
+        false ->
+            match definitions[definition_index].symbol_id == symbol_id {
+                true -> definition_index,
+                false -> find_data_definition_loop(definitions, symbol_id, definition_index + 1u64)
+            }
+    }
+}
+
+machine find_cache_entry_loop(
+    cache_entries: @[SizingCacheEntry],
+    cache_count: u64,
+    symbol_id: u32,
+    unsized_argument_bits: u64,
+    argument_count: u32,
+    scan_index: u64
+) -> u64
+    requires scan_index <= cache_count
+    requires cache_count <= cache_entries.length
+    ensures result <= cache_count
+    terminates by cache_count - scan_index
+{
+    match scan_index == cache_count {
+        true -> cache_count,
+        false -> {
+            let entry: SizingCacheEntry = cache_entries[scan_index];
+            match entry.symbol_id == symbol_id && entry.unsized_argument_bits == unsized_argument_bits && entry.argument_count == argument_count {
+                true -> scan_index,
+                false -> find_cache_entry_loop(cache_entries, cache_count, symbol_id, unsized_argument_bits, argument_count, scan_index + 1u64)
+            }
+        }
+    }
+}
+
+machine active_symbols_contain_loop(
+    active_symbols: @[u32],
+    active_count: u64,
+    symbol_id: u32,
+    scan_index: u64
+) -> bool
+    requires scan_index <= active_count
+    requires active_count <= active_symbols.length
+    terminates by active_count - scan_index
+{
+    match scan_index == active_count {
+        true -> false,
+        false ->
+            match active_symbols[scan_index] == symbol_id {
+                true -> true,
+                false -> active_symbols_contain_loop(active_symbols, active_count, symbol_id, scan_index + 1u64)
+            }
+    }
+}
+
+machine find_bound_parameter_loop(
+    parameter_symbols: @[u32],
+    parameters_start: u64,
+    binding_count: u64,
+    symbol_id: u32,
+    binding_offset: u64
+) -> u64
+    requires binding_offset <= binding_count
+    ensures result <= binding_count
+    terminates by binding_count - binding_offset
+{
+    match binding_offset == binding_count {
+        true -> binding_count,
+        false ->
+            match parameters_start <= parameter_symbols.length && binding_offset < parameter_symbols.length - parameters_start {
+                false -> binding_count,
+                true ->
+                    match parameter_symbols[parameters_start + binding_offset] == symbol_id {
+                        true -> binding_offset,
+                        false -> find_bound_parameter_loop(parameter_symbols, parameters_start, binding_count, symbol_id, binding_offset + 1u64)
+                    }
+            }
+    }
+}
+
+machine peel_transparent_wrappers_loop(
+    type_nodes: @[WitnessTypeNode],
+    type_index: u64,
+    wrapper_fuel: u64
+) -> u64
+    requires type_index < type_nodes.length
+    ensures result < type_nodes.length
+    terminates by wrapper_fuel
+{
+    match wrapper_fuel == 0u64 {
+        true -> type_index,
+        false -> {
+            let node: WitnessTypeNode = type_nodes[type_index];
+            match node.node_kind == WITNESS_TYPE_CONSTRAINED || node.node_kind == WITNESS_TYPE_FIXED_ARRAY {
+                false -> type_index,
+                true ->
+                    match node.inner_type_index < type_nodes.length {
+                        true -> peel_transparent_wrappers_loop(type_nodes, node.inner_type_index, wrapper_fuel - 1u64),
+                        false -> type_index
+                    }
+            }
+        }
+    }
+}
+
+machine run_sizing_stack_loop(
+    type_nodes: @[WitnessTypeNode],
+    generic_arguments: @[u64],
+    definitions: @[WitnessDataDefinition],
+    parameter_symbols: @[u32],
+    fields: @[WitnessFieldNode],
+    active_symbols: @mutable [u32],
+    active_count: u64,
+    cache_entries: @mutable [SizingCacheEntry],
+    cache_count: u64,
+    work_frames: @mutable [SizingWorkFrame],
+    stack_depth: u64,
+    returning: bool,
+    returned_unsized: bool,
+    step_fuel: u64
+) -> SizingQueryOutcome
+    requires active_count <= active_symbols.length
+    requires cache_count <= cache_entries.length
+    requires stack_depth <= work_frames.length
+    ensures result.cache_count <= cache_entries.length
+    terminates by step_fuel
+{
+    match step_fuel == 0u64 || stack_depth == 0u64 {
+        true -> SizingQueryOutcome { is_unsized: returned_unsized, cache_count: cache_count },
+        false -> {
+            let top_index: u64 = stack_depth - 1u64;
+            let frame: SizingWorkFrame = work_frames[top_index];
+            match frame.frame_kind == FRAME_EVAL_TYPE {
+                true ->
+                    match frame.type_index >= type_nodes.length {
+                        true ->
+                            run_sizing_stack_loop(
+                                type_nodes,
+                                generic_arguments,
+                                definitions,
+                                parameter_symbols,
+                                fields,
+                                active_symbols,
+                                active_count,
+                                cache_entries,
+                                cache_count,
+                                work_frames,
+                                top_index,
+                                true,
+                                false,
+                                step_fuel - 1u64
+                            ),
+                        false -> {
+                            let peeled_index: u64 = peel_transparent_wrappers_loop(type_nodes, frame.type_index, 32u64);
+                            let node: WitnessTypeNode = type_nodes[peeled_index];
+                            match node.node_kind == WITNESS_TYPE_SLICE {
+                                true ->
+                                    run_sizing_stack_loop(
+                                        type_nodes,
+                                        generic_arguments,
+                                        definitions,
+                                        parameter_symbols,
+                                        fields,
+                                        active_symbols,
+                                        active_count,
+                                        cache_entries,
+                                        cache_count,
+                                        work_frames,
+                                        top_index,
+                                        true,
+                                        true,
+                                        step_fuel - 1u64
+                                    ),
+                                false ->
+                                    match node.node_kind == WITNESS_TYPE_NAMED {
+                                        true -> {
+                                            let bound_offset: u64 = find_bound_parameter_loop(
+                                                parameter_symbols,
+                                                frame.parameters_start,
+                                                frame.binding_count,
+                                                node.symbol_id,
+                                                0u64
+                                            );
+                                            match bound_offset < frame.binding_count && bound_offset < 64u64 {
+                                                true -> {
+                                                    let bound_unsized: bool = ((frame.unsized_bits >> bound_offset) & 1u64) != 0u64;
+                                                    run_sizing_stack_loop(
+                                                        type_nodes,
+                                                        generic_arguments,
+                                                        definitions,
+                                                        parameter_symbols,
+                                                        fields,
+                                                        active_symbols,
+                                                        active_count,
+                                                        cache_entries,
+                                                        cache_count,
+                                                        work_frames,
+                                                        top_index,
+                                                        true,
+                                                        bound_unsized,
+                                                        step_fuel - 1u64
+                                                    )
+                                                },
+                                                false -> {
+                                                    let definition_index: u64 = find_data_definition_loop(definitions, node.symbol_id, 0u64);
+                                                    match definition_index == definitions.length {
+                                                        true ->
+                                                            run_sizing_stack_loop(
+                                                                type_nodes,
+                                                                generic_arguments,
+                                                                definitions,
+                                                                parameter_symbols,
+                                                                fields,
+                                                                active_symbols,
+                                                                active_count,
+                                                                cache_entries,
+                                                                cache_count,
+                                                                work_frames,
+                                                                top_index,
+                                                                true,
+                                                                false,
+                                                                step_fuel - 1u64
+                                                            ),
+                                                        false -> {
+                                                            let cached_index: u64 = find_cache_entry_loop(
+                                                                cache_entries,
+                                                                cache_count,
+                                                                node.symbol_id,
+                                                                0u64,
+                                                                0u32,
+                                                                0u64
+                                                            );
+                                                            match cached_index < cache_count {
+                                                                true -> {
+                                                                    let cached_unsized: bool = cache_entries[cached_index].is_unsized;
+                                                                    run_sizing_stack_loop(
+                                                                        type_nodes,
+                                                                        generic_arguments,
+                                                                        definitions,
+                                                                        parameter_symbols,
+                                                                        fields,
+                                                                        active_symbols,
+                                                                        active_count,
+                                                                        cache_entries,
+                                                                        cache_count,
+                                                                        work_frames,
+                                                                        top_index,
+                                                                        true,
+                                                                        cached_unsized,
+                                                                        step_fuel - 1u64
+                                                                    )
+                                                                },
+                                                                false ->
+                                                                    match active_symbols_contain_loop(active_symbols, active_count, node.symbol_id, 0u64)
+                                                                            || active_count >= active_symbols.length {
+                                                                        true ->
+                                                                            run_sizing_stack_loop(
+                                                                                type_nodes,
+                                                                                generic_arguments,
+                                                                                definitions,
+                                                                                parameter_symbols,
+                                                                                fields,
+                                                                                active_symbols,
+                                                                                active_count,
+                                                                                cache_entries,
+                                                                                cache_count,
+                                                                                work_frames,
+                                                                                top_index,
+                                                                                true,
+                                                                                true,
+                                                                                step_fuel - 1u64
+                                                                            ),
+                                                                        false -> {
+                                                                            active_symbols[active_count] = node.symbol_id;
+                                                                            let definition: WitnessDataDefinition = definitions[definition_index];
+                                                                            work_frames[top_index] = SizingWorkFrame {
+                                                                                frame_kind: FRAME_CHECK_FIELDS,
+                                                                                type_index: 0u64,
+                                                                                symbol_id: node.symbol_id,
+                                                                                parameters_start: definition.parameters_start,
+                                                                                binding_count: 0u64,
+                                                                                unsized_bits: 0u64,
+                                                                                argument_count: 0u32,
+                                                                                range_start: definition.fields_start,
+                                                                                range_count: definition.fields_count,
+                                                                                range_offset: 0u64,
+                                                                                accumulated_bits: 0u64
+                                                                            };
+                                                                            run_sizing_stack_loop(
+                                                                                type_nodes,
+                                                                                generic_arguments,
+                                                                                definitions,
+                                                                                parameter_symbols,
+                                                                                fields,
+                                                                                active_symbols,
+                                                                                active_count + 1u64,
+                                                                                cache_entries,
+                                                                                cache_count,
+                                                                                work_frames,
+                                                                                stack_depth,
+                                                                                false,
+                                                                                false,
+                                                                                step_fuel - 1u64
+                                                                            )
+                                                                        }
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        false ->
+                                            match node.node_kind == WITNESS_TYPE_GENERIC {
+                                                false ->
+                                                    run_sizing_stack_loop(
+                                                        type_nodes,
+                                                        generic_arguments,
+                                                        definitions,
+                                                        parameter_symbols,
+                                                        fields,
+                                                        active_symbols,
+                                                        active_count,
+                                                        cache_entries,
+                                                        cache_count,
+                                                        work_frames,
+                                                        top_index,
+                                                        true,
+                                                        false,
+                                                        step_fuel - 1u64
+                                                    ),
+                                                true -> {
+                                                    work_frames[top_index] = SizingWorkFrame {
+                                                        frame_kind: FRAME_EVAL_GENERIC_ARGUMENTS,
+                                                        type_index: 0u64,
+                                                        symbol_id: node.symbol_id,
+                                                        parameters_start: frame.parameters_start,
+                                                        binding_count: frame.binding_count,
+                                                        unsized_bits: frame.unsized_bits,
+                                                        argument_count: match node.arguments_count <= 64u64 {
+                                                            true -> node.arguments_count as u32,
+                                                            false -> 64u32
+                                                        },
+                                                        range_start: node.arguments_start,
+                                                        range_count: node.arguments_count,
+                                                        range_offset: 0u64,
+                                                        accumulated_bits: 0u64
+                                                    };
+                                                    run_sizing_stack_loop(
+                                                        type_nodes,
+                                                        generic_arguments,
+                                                        definitions,
+                                                        parameter_symbols,
+                                                        fields,
+                                                        active_symbols,
+                                                        active_count,
+                                                        cache_entries,
+                                                        cache_count,
+                                                        work_frames,
+                                                        stack_depth,
+                                                        false,
+                                                        false,
+                                                        step_fuel - 1u64
+                                                    )
+                                                }
+                                            }
+                                    }
+                            }
+                        }
+                    },
+                false ->
+                    match frame.frame_kind == FRAME_EVAL_GENERIC_ARGUMENTS {
+                        true -> {
+                            let updated_bits: u64 = match returning && returned_unsized && frame.range_offset > 0u64 && frame.range_offset - 1u64 < 64u64 {
+                                true -> frame.accumulated_bits | (1u64 << (frame.range_offset - 1u64)),
+                                false -> frame.accumulated_bits
+                            };
+                            match frame.range_offset < frame.range_count && frame.range_start <= generic_arguments.length && frame.range_offset < generic_arguments.length - frame.range_start
+                                    && stack_depth < work_frames.length {
+                                true -> {
+                                    let arg_type_index: u64 = generic_arguments[frame.range_start + frame.range_offset];
+                                    work_frames[top_index] = SizingWorkFrame {
+                                        frame_kind: FRAME_EVAL_GENERIC_ARGUMENTS,
+                                        type_index: 0u64,
+                                        symbol_id: frame.symbol_id,
+                                        parameters_start: frame.parameters_start,
+                                        binding_count: frame.binding_count,
+                                        unsized_bits: frame.unsized_bits,
+                                        argument_count: frame.argument_count,
+                                        range_start: frame.range_start,
+                                        range_count: frame.range_count,
+                                        range_offset: frame.range_offset + 1u64,
+                                        accumulated_bits: updated_bits
+                                    };
+                                    work_frames[stack_depth] = SizingWorkFrame {
+                                        frame_kind: FRAME_EVAL_TYPE,
+                                        type_index: arg_type_index,
+                                        symbol_id: 0u32,
+                                        parameters_start: frame.parameters_start,
+                                        binding_count: frame.binding_count,
+                                        unsized_bits: frame.unsized_bits,
+                                        argument_count: 0u32,
+                                        range_start: 0u64,
+                                        range_count: 0u64,
+                                        range_offset: 0u64,
+                                        accumulated_bits: 0u64
+                                    };
+                                    run_sizing_stack_loop(
+                                        type_nodes,
+                                        generic_arguments,
+                                        definitions,
+                                        parameter_symbols,
+                                        fields,
+                                        active_symbols,
+                                        active_count,
+                                        cache_entries,
+                                        cache_count,
+                                        work_frames,
+                                        stack_depth + 1u64,
+                                        false,
+                                        false,
+                                        step_fuel - 1u64
+                                    )
+                                },
+                                false -> {
+                                    let definition_index: u64 = find_data_definition_loop(definitions, frame.symbol_id, 0u64);
+                                    match definition_index == definitions.length {
+                                        true ->
+                                            run_sizing_stack_loop(
+                                                type_nodes,
+                                                generic_arguments,
+                                                definitions,
+                                                parameter_symbols,
+                                                fields,
+                                                active_symbols,
+                                                active_count,
+                                                cache_entries,
+                                                cache_count,
+                                                work_frames,
+                                                top_index,
+                                                true,
+                                                false,
+                                                step_fuel - 1u64
+                                            ),
+                                        false -> {
+                                            let cached_index: u64 = find_cache_entry_loop(
+                                                cache_entries,
+                                                cache_count,
+                                                frame.symbol_id,
+                                                updated_bits,
+                                                frame.argument_count,
+                                                0u64
+                                            );
+                                            match cached_index < cache_count {
+                                                true -> {
+                                                    let cached_unsized: bool = cache_entries[cached_index].is_unsized;
+                                                    run_sizing_stack_loop(
+                                                        type_nodes,
+                                                        generic_arguments,
+                                                        definitions,
+                                                        parameter_symbols,
+                                                        fields,
+                                                        active_symbols,
+                                                        active_count,
+                                                        cache_entries,
+                                                        cache_count,
+                                                        work_frames,
+                                                        top_index,
+                                                        true,
+                                                        cached_unsized,
+                                                        step_fuel - 1u64
+                                                    )
+                                                },
+                                                false ->
+                                                    match active_symbols_contain_loop(active_symbols, active_count, frame.symbol_id, 0u64) || active_count >= active_symbols.length {
+                                                        true ->
+                                                            run_sizing_stack_loop(
+                                                                type_nodes,
+                                                                generic_arguments,
+                                                                definitions,
+                                                                parameter_symbols,
+                                                                fields,
+                                                                active_symbols,
+                                                                active_count,
+                                                                cache_entries,
+                                                                cache_count,
+                                                                work_frames,
+                                                                top_index,
+                                                                true,
+                                                                true,
+                                                                step_fuel - 1u64
+                                                            ),
+                                                        false -> {
+                                                            active_symbols[active_count] = frame.symbol_id;
+                                                            let definition: WitnessDataDefinition = definitions[definition_index];
+                                                            let argument_count_u64: u64 = frame.argument_count as u64;
+                                                            let binding_count: u64 = match definition.parameters_count < argument_count_u64 {
+                                                                true -> definition.parameters_count,
+                                                                false -> argument_count_u64
+                                                            };
+                                                            work_frames[top_index] = SizingWorkFrame {
+                                                                frame_kind: FRAME_CHECK_FIELDS,
+                                                                type_index: 0u64,
+                                                                symbol_id: frame.symbol_id,
+                                                                parameters_start: definition.parameters_start,
+                                                                binding_count: binding_count,
+                                                                unsized_bits: updated_bits,
+                                                                argument_count: frame.argument_count,
+                                                                range_start: definition.fields_start,
+                                                                range_count: definition.fields_count,
+                                                                range_offset: 0u64,
+                                                                accumulated_bits: 0u64
+                                                            };
+                                                            run_sizing_stack_loop(
+                                                                type_nodes,
+                                                                generic_arguments,
+                                                                definitions,
+                                                                parameter_symbols,
+                                                                fields,
+                                                                active_symbols,
+                                                                active_count + 1u64,
+                                                                cache_entries,
+                                                                cache_count,
+                                                                work_frames,
+                                                                stack_depth,
+                                                                false,
+                                                                false,
+                                                                step_fuel - 1u64
+                                                            )
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            let finished_unsized: bool = returning && returned_unsized;
+                            match !finished_unsized && frame.range_offset < frame.range_count && frame.range_start <= fields.length && frame.range_offset < fields.length - frame.range_start {
+                                false -> {
+                                    let next_active_count: u64 = match active_count > 0u64 {
+                                        true -> active_count - 1u64,
+                                        false -> 0u64
+                                    };
+                                    let next_cache_count: u64 = match cache_count < cache_entries.length {
+                                        true -> {
+                                            cache_entries[cache_count] = SizingCacheEntry {
+                                                symbol_id: frame.symbol_id,
+                                                unsized_argument_bits: frame.unsized_bits,
+                                                argument_count: frame.argument_count,
+                                                is_unsized: finished_unsized
+                                            };
+                                            cache_count + 1u64
+                                        },
+                                        false -> cache_count
+                                    };
+                                    run_sizing_stack_loop(
+                                        type_nodes,
+                                        generic_arguments,
+                                        definitions,
+                                        parameter_symbols,
+                                        fields,
+                                        active_symbols,
+                                        next_active_count,
+                                        cache_entries,
+                                        next_cache_count,
+                                        work_frames,
+                                        top_index,
+                                        true,
+                                        finished_unsized,
+                                        step_fuel - 1u64
+                                    )
+                                },
+                                true -> {
+                                    let field_node: WitnessFieldNode = fields[frame.range_start + frame.range_offset];
+                                    work_frames[top_index] = SizingWorkFrame {
+                                        frame_kind: FRAME_CHECK_FIELDS,
+                                        type_index: 0u64,
+                                        symbol_id: frame.symbol_id,
+                                        parameters_start: frame.parameters_start,
+                                        binding_count: frame.binding_count,
+                                        unsized_bits: frame.unsized_bits,
+                                        argument_count: frame.argument_count,
+                                        range_start: frame.range_start,
+                                        range_count: frame.range_count,
+                                        range_offset: frame.range_offset + 1u64,
+                                        accumulated_bits: 0u64
+                                    };
+                                    match field_node.is_erased {
+                                        true ->
+                                            run_sizing_stack_loop(
+                                                type_nodes,
+                                                generic_arguments,
+                                                definitions,
+                                                parameter_symbols,
+                                                fields,
+                                                active_symbols,
+                                                active_count,
+                                                cache_entries,
+                                                cache_count,
+                                                work_frames,
+                                                stack_depth,
+                                                false,
+                                                false,
+                                                step_fuel - 1u64
+                                            ),
+                                        false ->
+                                            match stack_depth < work_frames.length {
+                                                false ->
+                                                    run_sizing_stack_loop(
+                                                        type_nodes,
+                                                        generic_arguments,
+                                                        definitions,
+                                                        parameter_symbols,
+                                                        fields,
+                                                        active_symbols,
+                                                        active_count,
+                                                        cache_entries,
+                                                        cache_count,
+                                                        work_frames,
+                                                        top_index,
+                                                        true,
+                                                        true,
+                                                        step_fuel - 1u64
+                                                    ),
+                                                true -> {
+                                                    work_frames[stack_depth] = SizingWorkFrame {
+                                                        frame_kind: FRAME_EVAL_TYPE,
+                                                        type_index: field_node.field_type_index,
+                                                        symbol_id: 0u32,
+                                                        parameters_start: frame.parameters_start,
+                                                        binding_count: frame.binding_count,
+                                                        unsized_bits: frame.unsized_bits,
+                                                        argument_count: 0u32,
+                                                        range_start: 0u64,
+                                                        range_count: 0u64,
+                                                        range_offset: 0u64,
+                                                        accumulated_bits: 0u64
+                                                    };
+                                                    run_sizing_stack_loop(
+                                                        type_nodes,
+                                                        generic_arguments,
+                                                        definitions,
+                                                        parameter_symbols,
+                                                        fields,
+                                                        active_symbols,
+                                                        active_count,
+                                                        cache_entries,
+                                                        cache_count,
+                                                        work_frames,
+                                                        stack_depth + 1u64,
+                                                        false,
+                                                        false,
+                                                        step_fuel - 1u64
+                                                    )
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine package_witness_is_unsized(
+    type_nodes: @[WitnessTypeNode],
+    generic_arguments: @[u64],
+    definitions: @[WitnessDataDefinition],
+    parameter_symbols: @[u32],
+    fields: @[WitnessFieldNode],
+    active_symbols: @mutable [u32],
+    cache_entries: @mutable [SizingCacheEntry],
+    root_type_index: u64
+) -> SizingQueryOutcome
+    ensures result.cache_count <= cache_entries.length
+{
+    let initial_frame: SizingWorkFrame = empty_work_frame();
+    mutable work_frames: [SizingWorkFrame; 16] = [
+        initial_frame,
+        initial_frame,
+        initial_frame,
+        initial_frame,
+        initial_frame,
+        initial_frame,
+        initial_frame,
+        initial_frame,
+        initial_frame,
+        initial_frame,
+        initial_frame,
+        initial_frame,
+        initial_frame,
+        initial_frame,
+        initial_frame,
+        initial_frame
+    ];
+    work_frames[0u64] = SizingWorkFrame {
+        frame_kind: FRAME_EVAL_TYPE,
+        type_index: root_type_index,
+        symbol_id: 0u32,
+        parameters_start: 0u64,
+        binding_count: 0u64,
+        unsized_bits: 0u64,
+        argument_count: 0u32,
+        range_start: 0u64,
+        range_count: 0u64,
+        range_offset: 0u64,
+        accumulated_bits: 0u64
+    };
+    run_sizing_stack_loop(
+        type_nodes,
+        generic_arguments,
+        definitions,
+        parameter_symbols,
+        fields,
+        active_symbols,
+        0u64,
+        cache_entries,
+        0u64,
+        @mutable work_frames[..],
+        1u64,
+        false,
+        false,
+        256u64
+    )
+}

@@ -4,11 +4,29 @@
 use super::activation::{Bindings, Frame};
 use super::storage::{Location, Storage, Stored};
 use semantic_vocabulary::PlaceId;
-use std::borrow::Cow;
 use terminal_psi::{
-    OperationKind, RecordFieldInitializer, RecordFieldValue, StructuralCaseSuccessorEdge,
-    StructuralPathSegment as Segment, StructuralTypeShape, TerminalModule,
+    OperationKind, RecordFieldValue, StructuralCaseSuccessorEdge, StructuralPathSegment as Segment,
+    StructuralTypeShape, TerminalModule,
 };
+
+fn field_contents(
+    value: &RecordFieldValue,
+    bindings: &Bindings,
+    storage: &Storage,
+) -> Option<Stored> {
+    match value {
+        RecordFieldValue::Uninitialized => None,
+        RecordFieldValue::Scalar { value, .. } | RecordFieldValue::PendingScalar { value } => {
+            Some(bindings.contents(value))
+        }
+        RecordFieldValue::Structural(arg) => Some(
+            storage
+                .locate(bindings, arg.place, &arg.path)
+                .map(|location| storage.get(&location))
+                .unwrap_or_default(),
+        ),
+    }
+}
 
 pub(super) fn establish(
     shape: &StructuralTypeShape,
@@ -16,56 +34,61 @@ pub(super) fn establish(
     bindings: &Bindings,
     storage: &mut Storage,
 ) -> Option<Location> {
-    let (tag, fields): (_, Cow<'_, [RecordFieldInitializer]>) = match operation {
-        OperationKind::EstablishRecord { fields } => (None, Cow::Borrowed(fields)),
+    match operation {
+        OperationKind::EstablishRecord { fields } => {
+            let root = storage.allocate(Stored::Unknown);
+            let direct_fields = if fields.is_empty() {
+                &[][..]
+            } else {
+                shape.direct_fields()?
+            };
+            for field in fields {
+                let identity = terminal_psi::live_field_by_id(direct_fields, field.field)?.identity;
+                let location = storage.project(root.clone(), &[Segment::Field(identity)])?;
+                if let Some(contents) = field_contents(&field.value, bindings, storage) {
+                    storage.set(&location, contents);
+                }
+            }
+            Some(root)
+        }
         OperationKind::EstablishStructuralCase {
             result_case,
             fields,
-        } => (Some(*result_case), Cow::Borrowed(fields)),
+        } => {
+            let root = storage.allocate(Stored::variant(*result_case));
+            for (ordinal, field) in fields.iter().enumerate() {
+                let path = terminal_psi::structural_case_initializer_path(
+                    shape,
+                    *result_case,
+                    ordinal,
+                    field.field,
+                )?;
+                let location = storage.project(root.clone(), &path)?;
+                if let Some(contents) = field_contents(&field.value, bindings, storage) {
+                    storage.set(&location, contents);
+                }
+            }
+            Some(root)
+        }
         OperationKind::EstablishScalarCase {
             result_case,
             fields,
-        } => (
-            Some(*result_case),
-            Cow::Owned(
-                fields
-                    .iter()
-                    .map(|field| RecordFieldInitializer {
-                        field: field.field,
-                        value: RecordFieldValue::Scalar {
-                            value: field.value,
-                            range_obligation: field.range_obligation,
-                        },
-                    })
-                    .collect(),
-            ),
-        ),
-        _ => return None,
-    };
-    let root = storage.allocate(tag.map_or(Stored::Unknown, Stored::variant));
-    for (ordinal, field) in fields.iter().enumerate() {
-        let path = match tag {
-            Some(tag) => {
-                terminal_psi::structural_case_initializer_path(shape, tag, ordinal, field.field)?
+        } => {
+            let root = storage.allocate(Stored::variant(*result_case));
+            for (ordinal, field) in fields.iter().enumerate() {
+                let path = terminal_psi::structural_case_initializer_path(
+                    shape,
+                    *result_case,
+                    ordinal,
+                    field.field,
+                )?;
+                let location = storage.project(root.clone(), &path)?;
+                storage.set(&location, bindings.contents(&field.value));
             }
-            None => vec![Segment::Field(
-                terminal_psi::live_field_by_id(shape.direct_fields()?, field.field)?.identity,
-            )],
-        };
-        let location = storage.project(root.clone(), &path)?;
-        let contents = match &field.value {
-            RecordFieldValue::Uninitialized => continue,
-            RecordFieldValue::Scalar { value, .. } | RecordFieldValue::PendingScalar { value } => {
-                bindings.contents(value)
-            }
-            RecordFieldValue::Structural(arg) => storage
-                .locate(bindings, arg.place, &arg.path)
-                .map(|location| storage.get(&location))
-                .unwrap_or_default(),
-        };
-        storage.set(&location, contents);
+            Some(root)
+        }
+        _ => None,
     }
-    Some(root)
 }
 
 pub(super) enum Dispatch<'m> {
@@ -131,7 +154,11 @@ pub(super) fn dispatch<'m>(
         let selected = value.select_case(edge.case);
         storage.set(&location, selected);
     }
-    let mut payload_path = path.to_vec();
+    if edge.payload_fields.is_empty() {
+        return Some(Dispatch::Selected(edge, Vec::new()));
+    }
+    let mut payload_path = Vec::with_capacity(path.len() + 1);
+    payload_path.extend_from_slice(path);
     payload_path.push(Segment::Case(edge.case));
     let payload = storage.project(location, &[Segment::Case(edge.case)])?;
     let mut fields = Vec::with_capacity(edge.payload_fields.len());

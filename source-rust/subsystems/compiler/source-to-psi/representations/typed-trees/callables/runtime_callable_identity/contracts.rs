@@ -88,32 +88,34 @@ pub(super) fn conformances(
     signature: &StateSignature,
     context: &TypeIdentityContext<'_>,
 ) -> IdentityResult<String> {
+    if signature.conformance_bounds.is_empty() {
+        return Ok(record("conformances", std::iter::empty()));
+    }
     let mut bounds =
         signature
             .conformance_bounds
             .iter()
             .map(|bound| {
-                let mut parts = vec![
-                    name("binder", &symbol(program, bound.binder, context)?),
-                    name("trait", &symbol(program, bound.trait_symbol, context)?),
-                ];
+                let mut parts =
+                    Vec::with_capacity(2 + bound.lifetime_arguments.len() + bound.arguments.len());
+                parts.push(name("binder", &symbol(program, bound.binder, context)?));
+                parts.push(name(
+                    "trait",
+                    &symbol(program, bound.trait_symbol, context)?,
+                ));
                 parts.extend(bound.lifetime_arguments.iter().map(|lifetime| {
                     index("lifetime", context.lifetime(program, lifetime.as_str()))
                 }));
-                parts.extend(
-                    bound
-                        .arguments
-                        .iter()
-                        .map(|reference| {
-                            Ok(typed("argument", type_text(program, *reference, context)?))
-                        })
-                        .collect::<IdentityResult<Vec<_>>>()?,
-                );
+                for reference in &bound.arguments {
+                    parts.push(typed("argument", type_text(program, *reference, context)?));
+                }
                 Ok(record("conformance", parts))
             })
             .collect::<IdentityResult<Vec<_>>>()?;
-    bounds.sort();
-    bounds.dedup();
+    if bounds.len() > 1 {
+        bounds.sort();
+        bounds.dedup();
+    }
     Ok(record("conformances", bounds))
 }
 
@@ -122,6 +124,7 @@ pub(super) fn clauses(
     signature: &StateSignature,
     context: &TypeIdentityContext<'_>,
 ) -> IdentityResult<String> {
+    let raw_contracts = program.state_signature_contracts(signature);
     let mut projection = ContractIdentityContext {
         type_identity: |reference, _: &[(SymbolHandle, String)]| {
             Ok::<_, RuntimeCallableIdentityError>(
@@ -151,44 +154,43 @@ pub(super) fn clauses(
     // `->` does not have.
     let projected = contract_structure::declared_contracts_with(
         program,
-        program.state_signature_contracts(signature),
+        raw_contracts,
         context.binders,
         true,
         &mut projection,
     )?;
-    let mut clauses = projected
-        .into_iter()
-        .map(|clause| {
-            let mut parts = Vec::new();
-            let role = match clause.kind {
-                DeclaredContractKind::Requires => "requires",
-                DeclaredContractKind::Ensures => "ensures",
-                DeclaredContractKind::EnsuresForResultCase { data, case } => {
-                    parts.extend([name("data", &data), name("case", &case)]);
-                    "ensures-case"
-                }
-                DeclaredContractKind::Crashes(cause) => {
-                    parts.push(scalar(
-                        "cause",
-                        match cause {
-                            semantic_vocabulary::CrashCause::Trap => "trap",
-                            semantic_vocabulary::CrashCause::Abort => "abort",
-                        },
-                    ));
-                    "crashes"
-                }
-            };
-            parts.push(match clause.fact {
-                Some(fact) => encode_fact(program, fact)?,
-                None => scalar("guard", "unconditional"),
-            });
-            Ok(record(role, parts))
-        })
-        .collect::<IdentityResult<Vec<_>>>()?;
-    clauses.sort();
-    clauses.dedup();
-    let routes = program
-        .state_signature_contracts(signature)
+    let mut clauses = Vec::with_capacity(projected.len() + 1);
+    for clause in projected {
+        let mut parts = Vec::with_capacity(3);
+        let role = match clause.kind {
+            DeclaredContractKind::Requires => "requires",
+            DeclaredContractKind::Ensures => "ensures",
+            DeclaredContractKind::EnsuresForResultCase { data, case } => {
+                parts.extend([name("data", &data), name("case", &case)]);
+                "ensures-case"
+            }
+            DeclaredContractKind::Crashes(cause) => {
+                parts.push(scalar(
+                    "cause",
+                    match cause {
+                        semantic_vocabulary::CrashCause::Trap => "trap",
+                        semantic_vocabulary::CrashCause::Abort => "abort",
+                    },
+                ));
+                "crashes"
+            }
+        };
+        parts.push(match clause.fact {
+            Some(fact) => encode_fact(program, fact)?,
+            None => scalar("guard", "unconditional"),
+        });
+        clauses.push(record(role, parts));
+    }
+    if clauses.len() > 1 {
+        clauses.sort();
+        clauses.dedup();
+    }
+    let routes = raw_contracts
         .iter()
         .any(|contract| matches!(contract.kind, SignatureContractKind::Crashes { .. }));
     let crash_interface = match (signature.contract_axes.crashes, routes) {
@@ -255,7 +257,9 @@ fn encode_fact(program: &TypedTrees, fact: DeclaredContractFact) -> IdentityResu
             domain,
             arguments,
         } => {
-            let mut parts = vec![index("subject", value), name("domain", &domain)];
+            let mut parts = Vec::with_capacity(2 + arguments.len());
+            parts.push(index("subject", value));
+            parts.push(name("domain", &domain));
             for argument in arguments {
                 parts.push(typed(
                     "argument",
@@ -274,14 +278,12 @@ fn encode_fact(program: &TypedTrees, fact: DeclaredContractFact) -> IdentityResu
 }
 
 fn validate_proposition_operand_roles(
-    program: &TypedTrees,
-    declaration: &crate::source_state::proposition::PropositionDefinition,
+    formals: &arena::RootRows<'_, crate::source_state::proposition::PropositionBinder>,
     application: &PropositionApplication,
 ) -> IdentityResult<()> {
     use crate::source_state::proposition::{
         PropositionBinderArgumentKind as Actual, PropositionBinderKind as Formal,
     };
-    let formals = program.proposition_binders(declaration);
     if formals.len() != application.binder_arguments.len()
         || formals
             .iter()
@@ -316,44 +318,40 @@ pub(super) fn nominal_proposition_endpoint(
     let declaration = program
         .proposition_definition_by_symbol(application.proposition)
         .ok_or(RuntimeCallableIdentityError::UnresolvedContractFact)?;
-    validate_proposition_operand_roles(program, declaration, application)?;
-    let operands = application
-        .binder_arguments
-        .iter()
-        .map(|argument| StaticMachineArgument {
-            symbol: argument.symbol,
-            path: argument.path.clone(),
-            const_literal: argument.const_literal.clone(),
-            evidence_projection: argument.evidence_projection.clone(),
-            ..Default::default()
-        })
-        .collect::<Vec<_>>();
+    let formals = program.proposition_binders(declaration);
+    validate_proposition_operand_roles(&formals, application)?;
     let arguments = program
         .expression_table
         .expression_handles(application.arguments);
-    if program.proposition_binders(declaration).len() != operands.len()
-        || program.proposition_parameters(declaration).len() != arguments.len()
-    {
+    if program.proposition_parameters(declaration).len() != arguments.len() {
         return Err(RuntimeCallableIdentityError::UnresolvedContractFact);
     }
     Ok(NormalizedPropositionApplicationIdentity {
         declaration: declaration.symbol,
         name: declaration.name.as_str().to_owned(),
-        binder_arguments: program
-            .proposition_binders(declaration)
+        binder_arguments: formals
             .iter()
-            .zip(&operands)
-            .map(|(binder, operand)| NormalizedPropositionBinderArgument {
-                kind: match binder.kind {
-                    PropositionBinderKind::Type => PropositionBinderArgumentKind::Type,
-                    PropositionBinderKind::Const { .. } => PropositionBinderArgumentKind::Const,
-                    PropositionBinderKind::Machine => PropositionBinderArgumentKind::Machine,
-                },
-                identity: substitution::index_argument(
-                    program,
-                    IndexIdentityArgument::StaticArgument(operand),
-                    context,
-                ),
+            .zip(&application.binder_arguments)
+            .map(|(binder, argument)| {
+                let operand = StaticMachineArgument {
+                    symbol: argument.symbol,
+                    path: argument.path.clone(),
+                    const_literal: argument.const_literal.clone(),
+                    evidence_projection: argument.evidence_projection.clone(),
+                    ..Default::default()
+                };
+                NormalizedPropositionBinderArgument {
+                    kind: match binder.kind {
+                        PropositionBinderKind::Type => PropositionBinderArgumentKind::Type,
+                        PropositionBinderKind::Const { .. } => PropositionBinderArgumentKind::Const,
+                        PropositionBinderKind::Machine => PropositionBinderArgumentKind::Machine,
+                    },
+                    identity: substitution::index_argument(
+                        program,
+                        IndexIdentityArgument::StaticArgument(&operand),
+                        context,
+                    ),
+                }
             })
             .collect(),
         arguments: arguments
@@ -378,50 +376,19 @@ fn proposition(
     if !application.proposition.is_valid() || active.contains(&application.proposition) {
         return Err(RuntimeCallableIdentityError::UnresolvedContractFact);
     }
-    let operands = application
-        .binder_arguments
-        .iter()
-        .map(|argument| StaticMachineArgument {
-            symbol: argument.symbol,
-            path: argument.path.clone(),
-            const_literal: argument.const_literal.clone(),
-            evidence_projection: argument.evidence_projection.clone(),
-            ..Default::default()
-        })
-        .collect::<Vec<_>>();
     let arguments = program
         .expression_table
         .expression_handles(application.arguments);
-    let mut parts = vec![index(
-        "declaration",
-        substitution::index_argument(
-            program,
-            IndexIdentityArgument::Subject(application.proposition),
-            context,
-        ),
-    )];
-    parts.extend(operands.iter().map(|argument| {
-        index(
-            "static-argument",
-            substitution::index_argument(
-                program,
-                IndexIdentityArgument::StaticArgument(argument),
-                context,
-            ),
-        )
-    }));
-    parts.extend(arguments.iter().map(|argument| {
-        index(
-            "argument",
-            substitution::index_argument(
-                program,
-                IndexIdentityArgument::Expression(*argument),
-                context,
-            ),
-        )
-    }));
-    let Some(declaration) = program.proposition_definition_by_symbol(application.proposition)
-    else {
+    let record_kind = if let Some(declaration) =
+        program.proposition_definition_by_symbol(application.proposition)
+    {
+        let formals = program.proposition_binders(declaration);
+        validate_proposition_operand_roles(&formals, application)?;
+        if program.proposition_parameters(declaration).len() != arguments.len() {
+            return Err(RuntimeCallableIdentityError::UnresolvedContractFact);
+        }
+        "primitive-proposition"
+    } else {
         if program.symbols.get(application.proposition).kind
             != symbols::SymbolKind::PropositionParameter
         {
@@ -433,18 +400,49 @@ fn proposition(
         let TypeParameterKind::Proposition { contract } = &parameter.kind else {
             return Err(RuntimeCallableIdentityError::UnresolvedContractFact);
         };
-        if !operands.is_empty() || contract.parameters.len() != arguments.len() {
+        if !application.binder_arguments.is_empty() || contract.parameters.len() != arguments.len()
+        {
             return Err(RuntimeCallableIdentityError::UnresolvedContractFact);
         }
-        return Ok(record("proposition-parameter", parts));
+        "proposition-parameter"
     };
-    validate_proposition_operand_roles(program, declaration, application)?;
-    if program.proposition_binders(declaration).len() != operands.len()
-        || program.proposition_parameters(declaration).len() != arguments.len()
-    {
-        return Err(RuntimeCallableIdentityError::UnresolvedContractFact);
+    let mut parts = Vec::with_capacity(1 + application.binder_arguments.len() + arguments.len());
+    parts.push(index(
+        "declaration",
+        substitution::index_argument(
+            program,
+            IndexIdentityArgument::Subject(application.proposition),
+            context,
+        ),
+    ));
+    for argument in &application.binder_arguments {
+        let operand = StaticMachineArgument {
+            symbol: argument.symbol,
+            path: argument.path.clone(),
+            const_literal: argument.const_literal.clone(),
+            evidence_projection: argument.evidence_projection.clone(),
+            ..Default::default()
+        };
+        parts.push(index(
+            "static-argument",
+            substitution::index_argument(
+                program,
+                IndexIdentityArgument::StaticArgument(&operand),
+                context,
+            ),
+        ));
     }
-    Ok(record("primitive-proposition", parts))
+    parts.extend(arguments.iter().map(|argument| {
+        index(
+            "argument",
+            substitution::index_argument(
+                program,
+                IndexIdentityArgument::Expression(*argument),
+                context,
+            ),
+        )
+    }));
+    Ok(record(record_kind, parts))
 }
 
 pub(super) fn reach(
@@ -514,22 +512,21 @@ pub(super) fn reach(
             }
         }
     }
-    parts.sort();
-    parts.dedup();
-    parts.insert(
-        0,
-        scalar(
-            "ceiling",
-            if open {
-                "open"
-            } else if signature.service_reach_is_installation_bound || !visited.is_empty() {
-                "installation-bound"
-            } else {
-                "finite"
-            },
-        ),
+    if parts.len() > 1 {
+        parts.sort();
+        parts.dedup();
+    }
+    let ceiling = scalar(
+        "ceiling",
+        if open {
+            "open"
+        } else if signature.service_reach_is_installation_bound || !visited.is_empty() {
+            "installation-bound"
+        } else {
+            "finite"
+        },
     );
-    Ok(record("reach", parts))
+    Ok(record("reach", std::iter::once(ceiling).chain(parts)))
 }
 
 pub(super) fn invocations(
@@ -537,9 +534,12 @@ pub(super) fn invocations(
     signature: &StateSignature,
     context: &TypeIdentityContext<'_>,
 ) -> IdentityResult<String> {
+    let invokes = program.state_signature_invokes(signature);
+    if invokes.is_empty() {
+        return Ok(record("invokes", std::iter::empty()));
+    }
     let parameters = program.state_signature_parameters(signature);
-    let mut targets = program
-        .state_signature_invokes(signature)
+    let mut targets = invokes
         .iter()
         .map(|invocation| {
             Ok(match invocation.target {
@@ -570,8 +570,10 @@ pub(super) fn invocations(
             })
         })
         .collect::<IdentityResult<Vec<_>>>()?;
-    targets.sort();
-    targets.dedup();
+    if targets.len() > 1 {
+        targets.sort();
+        targets.dedup();
+    }
     Ok(record("invokes", targets))
 }
 
@@ -585,6 +587,9 @@ pub(super) fn termination(
     else {
         return Ok(scalar("termination", "none"));
     };
+    if premises.is_empty() {
+        return Ok(record("terminates", std::iter::empty()));
+    }
     let mut encoded = premises
         .iter()
         .map(|premise| {
@@ -598,25 +603,25 @@ pub(super) fn termination(
             if definitions.next().is_some() {
                 return Err(RuntimeCallableIdentityError::UnresolvedProgress);
             }
-            let mut parts = vec![
-                name("profile", &symbol(program, definition.symbol, context)?),
-                name("subject", &symbol(program, premise.subject.root, context)?),
-            ];
-            parts.extend(
-                premise
-                    .subject
-                    .projections
-                    .iter()
-                    .map(|projection| {
-                        Ok(name("projection", &symbol(program, *projection, context)?))
-                    })
-                    .collect::<IdentityResult<Vec<_>>>()?,
-            );
+            let mut parts = Vec::with_capacity(2 + premise.subject.projections.len());
+            parts.push(name(
+                "profile",
+                &symbol(program, definition.symbol, context)?,
+            ));
+            parts.push(name(
+                "subject",
+                &symbol(program, premise.subject.root, context)?,
+            ));
+            for projection in &premise.subject.projections {
+                parts.push(name("projection", &symbol(program, *projection, context)?));
+            }
             Ok(record("premise", parts))
         })
         .collect::<IdentityResult<Vec<_>>>()?;
-    encoded.sort();
-    encoded.dedup();
+    if encoded.len() > 1 {
+        encoded.sort();
+        encoded.dedup();
+    }
     Ok(record("terminates", encoded))
 }
 
@@ -625,6 +630,9 @@ pub(super) fn callbacks(
     signature: &StateSignature,
     context: &TypeIdentityContext<'_>,
 ) -> IdentityResult<String> {
+    if signature.native_callback_parameters.is_empty() {
+        return Ok(record("native-callbacks", std::iter::empty()));
+    }
     let binders = program.state_signature_type_parameters(signature);
     Ok(record(
         "native-callbacks",

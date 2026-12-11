@@ -1,6 +1,7 @@
 // Stage an automatic `build.omg` dependency replacement into a private candidate snapshot (`stage_build_dependency_edit`) without mutating the live project checkout.
 
 use std::path::Path;
+use std::sync::OnceLock;
 
 use crate::declarations::dependencies::edit::BuildFileReplacement;
 use build_consent::source_acquisition::local::staging::{
@@ -21,18 +22,28 @@ pub fn stage_build_dependency_edit(
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    let relative_path = SourceRelativePath::parse("build.omg")
-        .expect("the compiler build filename is a portable source path");
+    static BUILD_RELATIVE_PATH: OnceLock<SourceRelativePath> = OnceLock::new();
+    let relative_path = BUILD_RELATIVE_PATH.get_or_init(|| {
+        SourceRelativePath::parse("build.omg")
+            .expect("the compiler build filename is a portable source path")
+    });
     storage.verify_path_identity()?;
-    let entire = build_consent::source_acquisition::SourceCaptureRequest::entire_tree();
+    let entire;
+    let capture_request = match selected {
+        Some(request) => request,
+        None => {
+            entire = build_consent::source_acquisition::SourceCaptureRequest::entire_tree();
+            &entire
+        }
+    };
     let result = stage_selected_local_source_replacement_in_lane(
         root,
-        &relative_path,
+        relative_path,
         replacement.expected_sha256(),
         replacement.replacement_source().as_bytes(),
         storage.external_local_sources(),
         limits,
-        selected.unwrap_or(&entire),
+        capture_request,
     );
     storage.verify_path_identity()?;
     result

@@ -1,6 +1,7 @@
 //! Route source lookups through the immutable trees mounted for this acquisition.
 
 use super::{CapturedSourceNode, CapturedSourceTree};
+use std::borrow::Cow;
 use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -32,9 +33,13 @@ impl record_storage::Record for SourceFileSystem {
         for _ in 0..length {
             let root = PathBuf::read(input)?;
             let tree = Arc::<CapturedSourceTree>::read(input)?;
-            match captures.binary_search_by(|(existing, _)| existing.cmp(&root)) {
-                Ok(_) => return Err(input.error("duplicate map key")),
-                Err(slot) => captures.insert(slot, (root, tree)),
+            if captures.last().is_none_or(|(last, _)| last < &root) {
+                captures.push((root, tree));
+            } else {
+                match captures.binary_search_by(|(existing, _)| existing.cmp(&root)) {
+                    Ok(_) => return Err(input.error("duplicate map key")),
+                    Err(slot) => captures.insert(slot, (root, tree)),
+                }
             }
         }
         Ok(Self { captures })
@@ -113,16 +118,17 @@ impl SourceFileSystem {
     }
 
     pub fn add_capture(&mut self, root: PathBuf, tree: Arc<CapturedSourceTree>) -> io::Result<()> {
-        let canonical: PathBuf = root
-            .components()
-            .map(|component| component.as_os_str())
-            .collect();
         if !root.is_absolute()
+            || root.as_os_str().as_encoded_bytes().contains(&0)
             || root
                 .components()
                 .any(|component| matches!(component, Component::CurDir | Component::ParentDir))
-            || canonical.as_os_str() != root.as_os_str()
-            || root.as_os_str().as_encoded_bytes().contains(&0)
+            || root
+                .components()
+                .map(|component| component.as_os_str())
+                .collect::<PathBuf>()
+                .as_os_str()
+                != root.as_os_str()
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -161,7 +167,7 @@ impl SourceFileSystem {
                     root.join(resolved)
                 })
             }
-            SourcePath::Physical(path) => std::fs::canonicalize(path),
+            SourcePath::Physical(path) => std::fs::canonicalize(path.as_ref()),
         }
     }
 
@@ -200,10 +206,10 @@ impl SourceFileSystem {
         match self.route(path)? {
             SourcePath::Captured { tree, relative, .. } => tree.read_to_string(&relative),
             SourcePath::Physical(path) => {
-                let bytes = std::fs::read(&path)?;
+                let bytes = std::fs::read(path.as_ref())?;
                 super::read_accounting::record_source_file_read(
                     "frontend_load",
-                    &path,
+                    path.as_ref(),
                     bytes.len() as u64,
                 );
                 let text = std::str::from_utf8(&bytes).map_err(|_| {
@@ -251,21 +257,28 @@ impl SourceFileSystem {
         }
     }
 
-    fn route(&self, path: &Path) -> io::Result<SourcePath<'_>> {
+    fn route<'a>(&'a self, path: &'a Path) -> io::Result<SourcePath<'a>> {
         if self.captures.is_empty() {
-            return Ok(SourcePath::Physical(path.to_path_buf()));
+            return Ok(SourcePath::Physical(Cow::Borrowed(path)));
         }
-        let absolute = if path.is_absolute() {
-            path.to_path_buf()
+        if path.is_absolute()
+            && let Some(capture) = self.route_capture_borrowed(path)?
+        {
+            return Ok(capture);
+        }
+        let mut routed_path: Cow<'a, Path> = if path.is_absolute() {
+            Cow::Borrowed(path)
         } else {
-            std::env::current_dir()?.join(path)
+            Cow::Owned(std::env::current_dir()?.join(path))
         };
-        let mut routed_path = absolute;
-        for _ in 0..64 {
-            if let Some(capture) = self.route_capture(&routed_path)? {
+        let mut prefix = PathBuf::new();
+        for step in 0..64 {
+            if (step > 0 || !path.is_absolute())
+                && let Some(capture) = self.route_capture_owned(routed_path.as_ref())?
+            {
                 return Ok(capture);
             }
-            let mut prefix = PathBuf::new();
+            prefix.clear();
             let mut components = routed_path.components();
             let mut redirected = None;
             while let Some(component) = components.next() {
@@ -290,9 +303,9 @@ impl SourceFileSystem {
                 }
             }
             let Some(destination) = redirected else {
-                return Ok(SourcePath::Physical(path.to_path_buf()));
+                return Ok(SourcePath::Physical(Cow::Borrowed(path)));
             };
-            routed_path = destination;
+            routed_path = Cow::Owned(destination);
         }
         Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -307,14 +320,77 @@ impl SourceFileSystem {
     /// that `canonicalize` returns. A mount under one spelling must also own the
     /// other, or a lookup in the other spelling would miss the capture and read
     /// the live disk instead.
-    fn route_capture(&self, absolute: &Path) -> io::Result<Option<SourcePath<'_>>> {
-        if let Some(capture) = self.route_capture_spelling(absolute, None)? {
+    fn route_capture_borrowed<'a>(
+        &'a self,
+        absolute: &'a Path,
+    ) -> io::Result<Option<SourcePath<'a>>> {
+        let has_dot = absolute
+            .components()
+            .any(|component| matches!(component, Component::CurDir | Component::ParentDir));
+        if !has_dot {
+            if let Some(capture) = self.route_capture_ancestors_borrowed(absolute)? {
+                return Ok(Some(capture));
+            }
+        } else if let Some(capture) = self.route_capture_spelling(absolute, None)? {
             return Ok(Some(capture));
         }
         match alternate_prefix_spelling(absolute) {
             Some(prefix) => self.route_capture_spelling(absolute, Some(&prefix)),
             None => Ok(None),
         }
+    }
+
+    fn route_capture_owned(&self, absolute: &Path) -> io::Result<Option<SourcePath<'_>>> {
+        let has_dot = absolute
+            .components()
+            .any(|component| matches!(component, Component::CurDir | Component::ParentDir));
+        if !has_dot {
+            if let Some(capture) = self.route_capture_ancestors_owned(absolute)? {
+                return Ok(Some(capture));
+            }
+        } else if let Some(capture) = self.route_capture_spelling(absolute, None)? {
+            return Ok(Some(capture));
+        }
+        match alternate_prefix_spelling(absolute) {
+            Some(prefix) => self.route_capture_spelling(absolute, Some(&prefix)),
+            None => Ok(None),
+        }
+    }
+
+    fn route_capture_ancestors_borrowed<'a>(
+        &'a self,
+        absolute: &'a Path,
+    ) -> io::Result<Option<SourcePath<'a>>> {
+        for ancestor in absolute.ancestors() {
+            if let Some((root, tree)) = self.get_capture(ancestor) {
+                let relative = absolute
+                    .strip_prefix(root)
+                    .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+                return Ok(Some(SourcePath::Captured {
+                    root,
+                    tree,
+                    relative: Cow::Borrowed(relative),
+                }));
+            }
+        }
+        Ok(None)
+    }
+
+    fn route_capture_ancestors_owned(&self, absolute: &Path) -> io::Result<Option<SourcePath<'_>>> {
+        for ancestor in absolute.ancestors() {
+            if let Some((root, tree)) = self.get_capture(ancestor) {
+                let relative = absolute
+                    .strip_prefix(root)
+                    .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?
+                    .to_path_buf();
+                return Ok(Some(SourcePath::Captured {
+                    root,
+                    tree,
+                    relative: Cow::Owned(relative),
+                }));
+            }
+        }
+        Ok(None)
     }
 
     /// Walk `absolute` one component at a time, optionally spelling its prefix
@@ -357,7 +433,7 @@ impl SourceFileSystem {
         Ok(Some(SourcePath::Captured {
             root,
             tree,
-            relative,
+            relative: Cow::Owned(relative),
         }))
     }
 }
@@ -390,7 +466,7 @@ enum SourcePath<'a> {
     Captured {
         root: &'a Path,
         tree: &'a CapturedSourceTree,
-        relative: PathBuf,
+        relative: Cow<'a, Path>,
     },
-    Physical(PathBuf),
+    Physical(Cow<'a, Path>),
 }

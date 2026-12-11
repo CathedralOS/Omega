@@ -21,12 +21,12 @@ indexes without another check.
 ```omega
 data MemoryMap
 requires
-    embed(count) * embed(stride) <= embed(len),
+    embed(count) * embed(stride) <= embed(length),
     stride >= 40,
-    len <= 4096
+    length <= 4096
 {
-    buf: [u8; 4096];
-    len: u32;
+    buffer: [u8; 4096];
+    length: u32;
     stride: u32;
     count: u32;
 }
@@ -58,23 +58,23 @@ Use `const` parameters when sizes are known at compile time
 ([Chapter 13](chapter_13_generics.md)):
 
 ```omega
-data Matrix<const R: u64, const C: u64> { cells: [f64; R * C]; }
+data Matrix<const ROWS: u64, const COLUMNS: u64> { cells: [f64; ROWS * COLUMNS]; }
 ```
 
 For runtime dimensions, relate coordinates to extent in `requires`:
 
 ```omega
-machine pixel(pixels: @[u8], w: u32, h: u32, x: u32, y: u32) -> u8
-requires w in 1..=1024
-requires h in 1..=1024
-requires x < w && y < h
-requires pixels.length == w * h
+machine pixel(pixels: @[u8], width: u32, height: u32, column: u32, row: u32) -> u8
+requires width in 1..=1024
+requires height in 1..=1024
+requires column < width && row < height
+requires pixels.length == width * height
 {
-    pixels[y * w + x]
+    pixels[row * width + column]
 }
 ```
 
-The size bounds prevent `y * w + x` from overflowing `u32`, and the coordinate
+The size bounds prevent `row * width + column` from overflowing `u32`, and the coordinate
 bounds prove it lands inside `pixels`.
 
 ## Facts across calls
@@ -87,8 +87,8 @@ public machine set_time(entry: @mutable Entry, time: u64) {
     entry.at = time;
 }
 
-set_time(@mutable e, 5);
-use(e.owner); // Facts about e.owner survive the call.
+set_time(@mutable entry, 5);
+use(entry.owner); // Facts about entry.owner survive the call.
 ```
 
 For an opaque call (a boundary operation or callback), the compiler assumes any
@@ -100,27 +100,27 @@ field (`@mutable entry.at`) or adding `ensures entry.owner == old(entry.owner)`.
 Each step of a recursive loop re-establishes the next step's `requires`:
 
 ```omega
-machine clear(buf: @mutable [u8], rem: u64)
-requires rem <= buf.length
-terminates by rem
+machine clear(buffer: @mutable [u8], remaining: u64)
+requires remaining <= buffer.length
+terminates by remaining
 {
-    transition rem == 0 {
+    transition remaining == 0 {
         true -> {},
-        false -> step(buf, rem)
+        false -> step(buffer, remaining)
     }
 
-    machine step(buf: @mutable [u8], rem: u64)
-    requires rem > 0 && rem <= buf.length
-    terminates by rem
+    machine step(buffer: @mutable [u8], remaining: u64)
+    requires remaining > 0 && remaining <= buffer.length
+    terminates by remaining
     {
-        buf[rem - 1] = 0;
-        transition { _ -> clear(buf, rem - 1) }
+        buffer[remaining - 1] = 0;
+        transition { _ -> clear(buffer, remaining - 1) }
     }
 }
 ```
 
-Start with `clear(buf, buf.length)`. In `step`, `rem > 0` proves `rem - 1` is
-in bounds and re-establishes `rem <= buf.length` for the next step.
+Start with `clear(buffer, buffer.length)`. In `step`, `remaining > 0` proves `remaining - 1` is
+in bounds and re-establishes `remaining <= buffer.length` for the next step.
 
 ## Where next
 

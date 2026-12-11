@@ -65,26 +65,36 @@ impl Default for AuditArgs {
 
 fn parse_args(args: &[String]) -> Result<AuditArgs, String> {
     let mut parsed = AuditArgs::default();
-    let mut i = 0;
-    while i < args.len() {
-        match args[i].as_str() {
+    let mut argument_index = 0;
+    while argument_index < args.len() {
+        match args[argument_index].as_str() {
             "--base" => {
-                i += 1;
-                parsed.base = Some(args.get(i).cloned().ok_or("missing value for `--base`")?);
+                argument_index += 1;
+                parsed.base = Some(
+                    args.get(argument_index)
+                        .cloned()
+                        .ok_or("missing value for `--base`")?,
+                );
             }
             "--target" => {
-                i += 1;
-                parsed.target = args.get(i).cloned().ok_or("missing value for `--target`")?;
+                argument_index += 1;
+                parsed.target = args
+                    .get(argument_index)
+                    .cloned()
+                    .ok_or("missing value for `--target`")?;
             }
             "--out" => {
-                i += 1;
+                argument_index += 1;
                 parsed.out = Some(PathBuf::from(
-                    args.get(i).ok_or("missing value for `--out`")?,
+                    args.get(argument_index)
+                        .ok_or("missing value for `--out`")?,
                 ));
             }
             "--max-diff-lines" => {
-                i += 1;
-                let raw = args.get(i).ok_or("missing value for `--max-diff-lines`")?;
+                argument_index += 1;
+                let raw = args
+                    .get(argument_index)
+                    .ok_or("missing value for `--max-diff-lines`")?;
                 parsed.max_diff_lines = raw
                     .parse::<usize>()
                     .map_err(|_| format!("--max-diff-lines: `{raw}` is not a valid integer"))?;
@@ -93,7 +103,7 @@ fn parse_args(args: &[String]) -> Result<AuditArgs, String> {
             "--skip-gates" => parsed.skip_gates = true,
             other => return Err(format!("unknown argument `{other}`")),
         }
-        i += 1;
+        argument_index += 1;
     }
     Ok(parsed)
 }
@@ -217,19 +227,21 @@ fn scan_added_unsafe(root: Option<&Path>, unified_diff: &str) -> Vec<String> {
 
 fn has_unsafe_keyword(code: &str) -> bool {
     let bytes = code.as_bytes();
-    let kw = b"unsafe";
-    let mut i = 0usize;
-    while i + kw.len() <= bytes.len() {
-        if &bytes[i..i + kw.len()] == kw {
-            let before_ok =
-                i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
-            let after_byte = bytes.get(i + kw.len()).copied();
-            let after_ok = after_byte.is_none_or(|b| !(b.is_ascii_alphanumeric() || b == b'_'));
-            if before_ok && after_ok {
+    let unsafe_keyword = b"unsafe";
+    let mut byte_index = 0usize;
+    while byte_index + unsafe_keyword.len() <= bytes.len() {
+        if &bytes[byte_index..byte_index + unsafe_keyword.len()] == unsafe_keyword {
+            let has_leading_boundary = byte_index == 0
+                || !(bytes[byte_index - 1].is_ascii_alphanumeric()
+                    || bytes[byte_index - 1] == b'_');
+            let after_byte = bytes.get(byte_index + unsafe_keyword.len()).copied();
+            let has_trailing_boundary =
+                after_byte.is_none_or(|byte| !(byte.is_ascii_alphanumeric() || byte == b'_'));
+            if has_leading_boundary && has_trailing_boundary {
                 return true;
             }
         }
-        i += 1;
+        byte_index += 1;
     }
     false
 }

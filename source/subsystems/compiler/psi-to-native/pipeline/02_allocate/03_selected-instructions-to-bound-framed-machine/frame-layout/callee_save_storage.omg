@@ -1,0 +1,357 @@
+// Native Stage 03 callee-save storage derivation.
+// 1:1 port of `03_selected-instructions-to-bound-framed-machine/src/frame_planning/frame_layout/callee_save_storage.rs`.
+
+public const STORAGE_OK: u8 = 0u8;
+public const STORAGE_ERR_OVERFLOW: u8 = 1u8;
+public const STORAGE_ERR_UNKNOWN_UNIT: u8 = 2u8;
+public const STORAGE_ERR_CAPACITY: u8 = 3u8;
+
+public data StorageGroupSpec [copy] {
+    group_id: u16;
+    storage_view: u16;
+    unit_start: u64;
+    unit_end: u64;
+    size_bytes: u64;
+    alignment_bytes: u64;
+}
+
+public data CalleeSaveSlotOut [copy] {
+    slot_id: u16;
+    storage_group: u16;
+    storage_view: u16;
+    abstract_offset_bytes: u64;
+    size_bytes: u64;
+    alignment_bytes: u64;
+    modified_count: u64;
+}
+
+public data AlignResult [copy] {
+    ok: bool;
+    value: u64;
+}
+
+public data CalleeSaveStorageResult [copy] {
+    status: u8;
+    unknown_unit: u16;
+    slot_count: u64;
+    abstract_area_bytes: u64;
+    abstract_area_alignment: u64;
+}
+
+// Power-of-two align-up with checked arithmetic (matches `align_up_storage`).
+public machine align_up_storage(
+    value: u64,
+    alignment: u64
+) -> AlignResult {
+    match alignment == 0u64 {
+        true -> AlignResult { ok: false, value: 0u64 },
+        false -> {
+            let mask: u64 = alignment - 1u64;
+            match (alignment & mask) != 0u64 {
+                true -> AlignResult { ok: false, value: 0u64 },
+                false -> {
+                    match value <= 18446744073709551615u64 - mask {
+                        true -> {
+                            let rounded: u64 = (value + mask) & (18446744073709551615u64 ^ mask);
+                            AlignResult { ok: true, value: rounded }
+                        },
+                        false -> AlignResult { ok: false, value: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine derive_callee_save_storage(
+    modified_units: @[u16],
+    modified_count: u64,
+    groups: @[StorageGroupSpec],
+    group_count: u64,
+    group_units: @[u16],
+    out_slots: @mutable [CalleeSaveSlotOut]
+) -> CalleeSaveStorageResult
+    requires modified_count <= modified_units.length
+    requires group_count <= groups.length
+{
+    let step: DeriveStep = derive_groups_step(0u64, group_count, 0u64, 0u64, 1u64, 0u64, modified_units, modified_count, groups, group_units, out_slots);
+    match step.status != STORAGE_OK {
+        true ->
+            CalleeSaveStorageResult {
+                status: step.status,
+                unknown_unit: 0u16,
+                slot_count: step.slot_count,
+                abstract_area_bytes: step.extent,
+                abstract_area_alignment: step.max_align
+            },
+        false -> {
+            match step.covered_modified != modified_count {
+                true -> {
+                    let missing: u16 = find_uncovered_unit(0u64, modified_count, modified_units, groups, group_count, group_units);
+                    CalleeSaveStorageResult {
+                        status: STORAGE_ERR_UNKNOWN_UNIT,
+                        unknown_unit: missing,
+                        slot_count: step.slot_count,
+                        abstract_area_bytes: step.extent,
+                        abstract_area_alignment: step.max_align
+                    }
+                },
+                false ->
+                    CalleeSaveStorageResult {
+                        status: STORAGE_OK,
+                        unknown_unit: 0u16,
+                        slot_count: step.slot_count,
+                        abstract_area_bytes: step.extent,
+                        abstract_area_alignment: step.max_align
+                    }
+            }
+        }
+    }
+}
+
+data DeriveStep [copy] {
+    status: u8;
+    slot_count: u64;
+    extent: u64;
+    max_align: u64;
+    covered_modified: u64;
+}
+
+machine derive_groups_step(
+    idx: u64,
+    group_count: u64,
+    slot_count: u64,
+    extent: u64,
+    max_align: u64,
+    covered_modified: u64,
+    modified_units: @[u16],
+    modified_count: u64,
+    groups: @[StorageGroupSpec],
+    group_units: @[u16],
+    out_slots: @mutable [CalleeSaveSlotOut]
+) -> DeriveStep
+    requires idx <= group_count
+    requires group_count <= groups.length
+    requires modified_count <= modified_units.length
+    terminates by group_count - idx
+{
+    match idx >= group_count {
+        true -> DeriveStep {
+                status: STORAGE_OK,
+                slot_count: slot_count,
+                extent: extent,
+                max_align: max_align,
+                covered_modified: covered_modified
+            },
+        false -> {
+            let grp: StorageGroupSpec = groups[idx];
+            let hits: u64 = match grp.unit_start <= grp.unit_end && grp.unit_end <= group_units.length {
+                true -> count_modified_in_group(0u64, modified_count, 0u64, modified_units, group_units, grp.unit_start, grp.unit_end),
+                false -> 0u64
+            };
+            match hits == 0u64 {
+                true ->
+                    derive_groups_step(
+                        idx + 1u64,
+                        group_count,
+                        slot_count,
+                        extent,
+                        max_align,
+                        covered_modified,
+                        modified_units,
+                        modified_count,
+                        groups,
+                        group_units,
+                        out_slots
+                    ),
+                false -> {
+                    let aligned: AlignResult = align_up_storage(extent, grp.alignment_bytes);
+                    match !aligned.ok {
+                        true ->
+                            DeriveStep {
+                                status: STORAGE_ERR_OVERFLOW,
+                                slot_count: slot_count,
+                                extent: extent,
+                                max_align: max_align,
+                                covered_modified: covered_modified
+                            },
+                        false -> {
+                            match aligned.value > 18446744073709551615u64 - grp.size_bytes {
+                                true ->
+                                    DeriveStep {
+                                        status: STORAGE_ERR_OVERFLOW,
+                                        slot_count: slot_count,
+                                        extent: extent,
+                                        max_align: max_align,
+                                        covered_modified: covered_modified
+                                    },
+                                false -> {
+                                    let next_extent: u64 = aligned.value + grp.size_bytes;
+                                    let next_max_align: u64 = match grp.alignment_bytes > max_align {
+                                        true -> grp.alignment_bytes,
+                                        false -> max_align
+                                    };
+                                    match slot_count >= 65535u64 {
+                                        true ->
+                                            DeriveStep {
+                                                status: STORAGE_ERR_OVERFLOW,
+                                                slot_count: slot_count,
+                                                extent: next_extent,
+                                                max_align: next_max_align,
+                                                covered_modified: covered_modified
+                                            },
+                                        false -> {
+                                            match slot_count >= out_slots.length {
+                                                true ->
+                                                    DeriveStep {
+                                                        status: STORAGE_ERR_CAPACITY,
+                                                        slot_count: slot_count,
+                                                        extent: next_extent,
+                                                        max_align: next_max_align,
+                                                        covered_modified: covered_modified
+                                                    },
+                                                false -> {
+                                                    out_slots[slot_count] = CalleeSaveSlotOut {
+                                                        slot_id: slot_count as u16,
+                                                        storage_group: grp.group_id,
+                                                        storage_view: grp.storage_view,
+                                                        abstract_offset_bytes: aligned.value,
+                                                        size_bytes: grp.size_bytes,
+                                                        alignment_bytes: grp.alignment_bytes,
+                                                        modified_count: hits
+                                                    };
+                                                    let next_covered: u64 = match covered_modified <= 18446744073709551615u64 - hits {
+                                                        true -> {
+                                                            covered_modified + hits
+                                                        },
+                                                        false -> 18446744073709551615u64
+                                                    };
+                                                    derive_groups_step(
+                                                        idx + 1u64,
+                                                        group_count,
+                                                        slot_count + 1u64,
+                                                        next_extent,
+                                                        next_max_align,
+                                                        next_covered,
+                                                        modified_units,
+                                                        modified_count,
+                                                        groups,
+                                                        group_units,
+                                                        out_slots
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine count_modified_in_group(
+    idx: u64,
+    modified_count: u64,
+    acc: u64,
+    modified_units: @[u16],
+    group_units: @[u16],
+    u_start: u64,
+    u_end: u64
+) -> u64
+    requires idx <= modified_count
+    requires modified_count <= modified_units.length
+    requires u_start <= u_end
+    requires u_end <= group_units.length
+    terminates by modified_count - idx
+{
+    match idx >= modified_count {
+        true -> acc,
+        false -> {
+            let unit: u16 = modified_units[idx];
+            let next_acc: u64 = match slice_contains_u16(group_units, u_start, u_end, unit) && acc < modified_count {
+                true -> {
+                    acc + 1u64
+                },
+                false -> acc
+            };
+            count_modified_in_group(idx + 1u64, modified_count, next_acc, modified_units, group_units, u_start, u_end)
+        }
+    }
+}
+
+machine slice_contains_u16(
+    buf: @[u16],
+    idx: u64,
+    end: u64,
+    needle: u16
+) -> bool
+    requires idx <= end
+    requires end <= buf.length
+    terminates by end - idx
+{
+    match idx >= end {
+        true -> false,
+        false -> {
+            match buf[idx] == needle {
+                true -> true,
+                false -> slice_contains_u16(buf, idx + 1u64, end, needle)
+            }
+        }
+    }
+}
+
+machine find_uncovered_unit(
+    idx: u64,
+    modified_count: u64,
+    modified_units: @[u16],
+    groups: @[StorageGroupSpec],
+    group_count: u64,
+    group_units: @[u16]
+) -> u16
+    requires idx <= modified_count
+    requires modified_count <= modified_units.length
+    requires group_count <= groups.length
+    terminates by modified_count - idx
+{
+    match idx >= modified_count {
+        true -> 65535u16,
+        false -> {
+            let unit: u16 = modified_units[idx];
+            match unit_in_any_group(0u64, group_count, unit, groups, group_units) {
+                true -> find_uncovered_unit(idx + 1u64, modified_count, modified_units, groups, group_count, group_units),
+                false -> unit
+            }
+        }
+    }
+}
+
+machine unit_in_any_group(
+    idx: u64,
+    group_count: u64,
+    unit: u16,
+    groups: @[StorageGroupSpec],
+    group_units: @[u16]
+) -> bool
+    requires idx <= group_count
+    requires group_count <= groups.length
+    terminates by group_count - idx
+{
+    match idx >= group_count {
+        true -> false,
+        false -> {
+            let grp: StorageGroupSpec = groups[idx];
+            let found: bool = match grp.unit_start <= grp.unit_end && grp.unit_end <= group_units.length {
+                true -> slice_contains_u16(group_units, grp.unit_start, grp.unit_end, unit),
+                false -> false
+            };
+            match found {
+                true -> true,
+                false -> unit_in_any_group(idx + 1u64, group_count, unit, groups, group_units)
+            }
+        }
+    }
+}

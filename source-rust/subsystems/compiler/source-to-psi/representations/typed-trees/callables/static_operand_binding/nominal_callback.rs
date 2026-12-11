@@ -52,11 +52,15 @@ pub(super) fn require_nominal_selection(
         if scope.same_application(program, &required) {
             return Ok(true);
         }
+        let trait_params = program.trait_type_parameters(required.declaration);
+        if trait_params.is_empty() {
+            return Ok(false);
+        }
         // While an ordinary const machine runs, other declarations still
         // carry their written indices. A mismatch there becomes final only
         // after the indices in both applications have their values.
         for applied in [scope, &required] {
-            for parameter in program.trait_type_parameters(applied.declaration) {
+            for parameter in trait_params {
                 let argument = applied.parameter_argument(program, parameter.symbol);
                 if program
                     .type_reference_table
@@ -106,8 +110,9 @@ pub(super) fn require_nominal_selection(
             program.symbols.display_path(requirement, "::"),
         )));
     }
-    if program.symbols.get(chosen).kind == symbols::SymbolKind::MachineParameter {
-        let owner = program.symbols.get(chosen).parent;
+    let chosen_symbol = program.symbols.get(chosen);
+    if chosen_symbol.kind == symbols::SymbolKind::MachineParameter {
+        let owner = chosen_symbol.parent;
         let formals = program.declaration_type_parameters(owner);
         let formal = formals.iter().find(|formal| formal.symbol == chosen);
         let Some(TypeParameterKind::Machine {

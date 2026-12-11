@@ -67,10 +67,11 @@ impl crate::source_state::references::TypedReferences for OperandClosure<'_, '_>
             types::TypeReferenceNode::Generic { base_symbol, .. } => *base_symbol,
             _ => SymbolHandle::invalid(),
         };
-        if let Some(origin) = self
-            .program
-            .data_definition_by_symbol(symbol)
-            .and_then(|definition| definition.generic_instance)
+        if symbol.is_valid()
+            && let Some(origin) = self
+                .program
+                .data_definition_by_symbol(symbol)
+                .and_then(|definition| definition.generic_instance)
         {
             crate::source_state::references::visit_type_reference(self.program, self, origin);
         }
@@ -142,6 +143,9 @@ impl TypedTrees {
             usize,
         )>,
     ) -> Result<(), &'static str> {
+        if arguments.is_empty() {
+            return Ok(());
+        }
         let mut closure = OperandClosure {
             program: self,
             operands: ClosedOperands::default(),
@@ -166,6 +170,19 @@ impl TypedTrees {
             .iter()
             .filter(|symbol| symbol.is_valid())
             .any(|symbol| {
+                let info = self.symbols.get(*symbol);
+                if !matches!(
+                    info.kind,
+                    symbols::SymbolKind::TypeParameter
+                        | symbols::SymbolKind::MachineParameter
+                        | symbols::SymbolKind::ConformanceParameter
+                        | symbols::SymbolKind::PropositionParameter
+                        | symbols::SymbolKind::PropositionMachineParameter
+                        | symbols::SymbolKind::Local
+                        | symbols::SymbolKind::Parameter
+                ) {
+                    return false;
+                }
                 if allow_declared_binders
                     && self
                         .data_type_parameter_by_symbol(*symbol)
@@ -177,7 +194,7 @@ impl TypedTrees {
                             )
                         })
                 {
-                    let parent = self.symbols.get(*symbol).parent;
+                    let parent = info.parent;
                     let mut owner = lexical_owner;
                     while owner.is_valid() {
                         if parent == owner
@@ -190,16 +207,7 @@ impl TypedTrees {
                         owner = self.symbols.get(owner).parent;
                     }
                 }
-                matches!(
-                    self.symbols.get(*symbol).kind,
-                    symbols::SymbolKind::TypeParameter
-                        | symbols::SymbolKind::MachineParameter
-                        | symbols::SymbolKind::ConformanceParameter
-                        | symbols::SymbolKind::PropositionParameter
-                        | symbols::SymbolKind::PropositionMachineParameter
-                        | symbols::SymbolKind::Local
-                        | symbols::SymbolKind::Parameter
-                )
+                true
             })
         {
             return Err("open operands do not close a requirement instance");

@@ -2118,3 +2118,73 @@ fn packed_i16x8_mul_add_sub_and_widen_add_encode_and_validate() {
         });
     }
 }
+
+#[test]
+fn avx2_f32x8_min_max_and_converts_encode_validate_and_reject_bit_flips() {
+    let physical = crate::validated_x86_64_physical_register_model();
+    let v = |name: &str| physical.model().view_named(name).unwrap().id;
+    let cases: &[(Kind, Family, &[&str])] = &[
+        (
+            Kind::PackedMinF32x8Reg,
+            Family::PackedMinF32x8Reg,
+            &["ymm0", "ymm1", "ymm2"],
+        ),
+        (
+            Kind::PackedMinF32x8Reg,
+            Family::PackedMinF32x8Reg,
+            &["ymm1", "ymm0", "ymm9"],
+        ),
+        (
+            Kind::PackedMinF32x8Reg,
+            Family::PackedMinF32x8Reg,
+            &["ymm8", "ymm0", "ymm8"],
+        ),
+        (
+            Kind::PackedMaxF32x8Reg,
+            Family::PackedMaxF32x8Reg,
+            &["ymm4", "ymm5", "ymm6"],
+        ),
+        (
+            Kind::PackedMaxF32x8Reg,
+            Family::PackedMaxF32x8Reg,
+            &["ymm1", "ymm0", "ymm12"],
+        ),
+        (
+            Kind::PackedConvertF32x8ToI32x8SaturatingReg,
+            Family::PackedConvertF32x8ToI32x8SaturatingReg,
+            &["ymm0", "ymm4"],
+        ),
+        (
+            Kind::PackedConvertF32x8ToI32x8SaturatingReg,
+            Family::PackedConvertF32x8ToI32x8SaturatingReg,
+            &["ymm9", "ymm11"],
+        ),
+        (
+            Kind::PackedConvertI32x8ToF32x8Reg,
+            Family::PackedConvertI32x8ToF32x8Reg,
+            &["ymm2", "ymm3"],
+        ),
+        (
+            Kind::PackedConvertI32x8ToF32x8Reg,
+            Family::PackedConvertI32x8ToF32x8Reg,
+            &["ymm10", "ymm15"],
+        ),
+    ];
+
+    for &(kind, family, reg_names) in cases {
+        let ops: Vec<_> = reg_names.iter().map(|n| v(n)).collect();
+        let key = MachineAlternativeKey { family, variant: 0 };
+        let encoded = encode_x86_64_selected_form(physical, kind, key, &ops).unwrap();
+        assert_eq!(
+            validate_x86_64_selected_form_encoding(physical, kind, key, &ops, encoded.bytes())
+                .unwrap(),
+            encoded
+        );
+        assert_byte_fragility(encoded.bytes(), |b| {
+            validate_x86_64_selected_form_encoding(physical, kind, key, &ops, b).is_err()
+        });
+        assert_every_bit_flip_rejected(encoded.bytes(), |b| {
+            validate_x86_64_selected_form_encoding(physical, kind, key, &ops, b).is_err()
+        });
+    }
+}

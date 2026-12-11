@@ -79,16 +79,16 @@ fn fingerprint_stream(stream: &TokenStream<'_>) -> u64 {
 fn fingerprint_compact_stream(stream: &CompactTokenStream<'_>) -> u64 {
     let mut hasher = DefaultHasher::new();
     stream.len().hash(&mut hasher);
-    for i in 0..stream.len() {
-        let kind = stream.kind(i);
-        let span = stream.span(i);
+    for token_index in 0..stream.len() {
+        let kind = stream.kind(token_index);
+        let span = stream.span(token_index);
         format!("{kind:?}").hash(&mut hasher);
         span.start.hash(&mut hasher);
         span.end.hash(&mut hasher);
-        if let Some(bytes) = stream.literal_bytes(i) {
+        if let Some(bytes) = stream.literal_bytes(token_index) {
             bytes.hash(&mut hasher);
         } else {
-            stream.spelling(i).as_bytes().hash(&mut hasher);
+            stream.spelling(token_index).as_bytes().hash(&mut hasher);
         }
     }
     hasher.finish()
@@ -116,16 +116,19 @@ fn fingerprint_simd_compact_offsets(stream: &SimdCompactOffsets<'_>) -> u64 {
     let mut hasher = DefaultHasher::new();
     stream.len().hash(&mut hasher);
     let mut decoded = Vec::new();
-    for i in 0..stream.len() {
-        let kind = stream.kind(i);
-        let span = stream.span(i);
+    for token_index in 0..stream.len() {
+        let kind = stream.kind(token_index);
+        let span = stream.span(token_index);
         format!("{kind:?}").hash(&mut hasher);
         span.start.hash(&mut hasher);
         span.end.hash(&mut hasher);
-        if stream.decode_literal_bytes(i, &mut decoded).is_some() {
+        if stream
+            .decode_literal_bytes(token_index, &mut decoded)
+            .is_some()
+        {
             decoded.as_slice().hash(&mut hasher);
         } else {
-            stream.spelling(i).as_bytes().hash(&mut hasher);
+            stream.spelling(token_index).as_bytes().hash(&mut hasher);
         }
     }
     hasher.finish()
@@ -143,17 +146,17 @@ fn assert_bitmask_matches_scalar(
     );
     let mut cursor = index.cursor();
     let mut decoded = Vec::new();
-    for (i, token) in scalar.iter().enumerate() {
-        let (kind, span) = cursor
-            .next_token()
-            .unwrap_or_else(|| panic!("bitmask cursor ended early at token {i} on {context}"));
+    for (token_index, token) in scalar.iter().enumerate() {
+        let (kind, span) = cursor.next_token().unwrap_or_else(|| {
+            panic!("bitmask cursor ended early at token {token_index} on {context}")
+        });
         assert_eq!(
             kind, token.kind,
-            "bitmask vs scalar kind mismatch at token {i} on {context}"
+            "bitmask vs scalar kind mismatch at token {token_index} on {context}"
         );
         assert_eq!(
             span, token.span,
-            "bitmask vs scalar span mismatch at token {i} on {context}"
+            "bitmask vs scalar span mismatch at token {token_index} on {context}"
         );
         let expected_bytes = scalar.literal_bytes(token);
         let actual_bytes = cursor
@@ -162,7 +165,7 @@ fn assert_bitmask_matches_scalar(
         assert_eq!(
             actual_bytes,
             expected_bytes.as_deref(),
-            "bitmask vs scalar literal_bytes mismatch at token {i} on {context}"
+            "bitmask vs scalar literal_bytes mismatch at token {token_index} on {context}"
         );
     }
     assert!(
@@ -182,25 +185,25 @@ fn assert_simd_compact_matches_scalar(
         "simd_compact vs scalar token count mismatch on {context}"
     );
     let mut decoded = Vec::new();
-    for (i, token) in scalar.iter().enumerate() {
+    for (token_index, token) in scalar.iter().enumerate() {
         assert_eq!(
-            offsets.span(i),
+            offsets.span(token_index),
             token.span,
-            "simd_compact vs scalar span mismatch at token {i} on {context}"
+            "simd_compact vs scalar span mismatch at token {token_index} on {context}"
         );
         assert_eq!(
-            offsets.kind(i),
+            offsets.kind(token_index),
             token.kind,
-            "simd_compact vs scalar kind mismatch at token {i} on {context}"
+            "simd_compact vs scalar kind mismatch at token {token_index} on {context}"
         );
         let expected_bytes = scalar.literal_bytes(token);
         let actual_bytes = offsets
-            .decode_literal_bytes(i, &mut decoded)
+            .decode_literal_bytes(token_index, &mut decoded)
             .map(|()| decoded.as_slice());
         assert_eq!(
             actual_bytes,
             expected_bytes.as_deref(),
-            "simd_compact vs scalar literal_bytes mismatch at token {i} on {context}"
+            "simd_compact vs scalar literal_bytes mismatch at token {token_index} on {context}"
         );
     }
 }
@@ -215,22 +218,22 @@ fn assert_compact_matches_scalar(
         scalar.len(),
         "compact vs scalar token count mismatch on {context}"
     );
-    for (i, token) in scalar.iter().enumerate() {
+    for (token_index, token) in scalar.iter().enumerate() {
         assert_eq!(
-            compact.kind(i),
+            compact.kind(token_index),
             token.kind,
-            "compact vs scalar kind mismatch at token {i} on {context}"
+            "compact vs scalar kind mismatch at token {token_index} on {context}"
         );
         assert_eq!(
-            compact.span(i),
+            compact.span(token_index),
             token.span,
-            "compact vs scalar span mismatch at token {i} on {context}"
+            "compact vs scalar span mismatch at token {token_index} on {context}"
         );
         let expected_bytes = scalar.literal_bytes(token);
         assert_eq!(
-            compact.literal_bytes(i),
+            compact.literal_bytes(token_index),
             expected_bytes.as_deref(),
-            "compact vs scalar literal_bytes mismatch at token {i} on {context}"
+            "compact vs scalar literal_bytes mismatch at token {token_index} on {context}"
         );
     }
 }
@@ -297,33 +300,42 @@ fn wave4_bitmask_and_simd_compact_match_scalar_oracle_on_real_omega_sources() {
     let mut scratch_scalar = TokenScratch::default();
     let mut checked_tokens = 0usize;
 
-    for (idx, ((&src, bm_par), off_par)) in refs
+    for (source_index, ((&source_text, parallel_bitmask), parallel_offsets)) in refs
         .iter()
         .zip(bitmask_par.iter())
         .zip(offsets_par.iter())
         .enumerate()
     {
-        let scalar = lex_unit_scalar_oracle(src, &mut scratch_scalar)
+        let scalar = lex_unit_scalar_oracle(source_text, &mut scratch_scalar)
             .expect("valid corpus file must lex with scalar oracle");
-        let bm_1t = index_unit_bitmask_reusing(src, &mut scratch_bitmask)
+        let serial_bitmask = index_unit_bitmask_reusing(source_text, &mut scratch_bitmask)
             .expect("1T bitmask index must succeed");
-        let off_1t = lex_unit_simd_compact_offsets_reusing(src, &mut scratch_offsets)
-            .expect("1T simd compact offsets must succeed");
+        let serial_offsets =
+            lex_unit_simd_compact_offsets_reusing(source_text, &mut scratch_offsets)
+                .expect("1T simd compact offsets must succeed");
 
         assert_eq!(
-            bm_1t, *bm_par,
-            "1T vs parallel bitmask mismatch on file {idx}"
+            serial_bitmask, *parallel_bitmask,
+            "1T vs parallel bitmask mismatch on file {source_index}"
         );
         assert_eq!(
-            off_1t, *off_par,
-            "1T vs parallel simd_compact mismatch on file {idx}"
+            serial_offsets, *parallel_offsets,
+            "1T vs parallel simd_compact mismatch on file {source_index}"
         );
-        assert_bitmask_matches_scalar(&bm_1t, &scalar, &format!("corpus file {idx}"));
-        assert_simd_compact_matches_scalar(&off_1t, &scalar, &format!("corpus file {idx}"));
+        assert_bitmask_matches_scalar(
+            &serial_bitmask,
+            &scalar,
+            &format!("corpus file {source_index}"),
+        );
+        assert_simd_compact_matches_scalar(
+            &serial_offsets,
+            &scalar,
+            &format!("corpus file {source_index}"),
+        );
 
         checked_tokens += scalar.len();
-        bm_1t.recycle(&mut scratch_bitmask);
-        off_1t.recycle(&mut scratch_offsets);
+        serial_bitmask.recycle(&mut scratch_bitmask);
+        serial_offsets.recycle(&mut scratch_offsets);
         scalar.recycle(&mut scratch_scalar);
     }
     assert!(checked_tokens > 0);

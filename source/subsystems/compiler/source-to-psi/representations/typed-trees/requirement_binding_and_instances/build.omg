@@ -1,0 +1,8 @@
+use requirement_binding_and_instances_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_requirement_binding_and_instances" };
+    _ = builder.tests.group::<|tests|::RequirementBindingAndInstancesTests::run>();
+}

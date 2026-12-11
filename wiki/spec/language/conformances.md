@@ -36,8 +36,8 @@ all behavior and safety obligations of their requirements.
 ## Declaration and selection
 
 ```omega
-public trait Incrementable<T> {
-    machine increment(counter: @mutable T);
+public trait Incrementable<Value> {
+    machine increment(counter: @mutable Value);
 }
 
 public data Counter { value: i32; }
@@ -199,8 +199,8 @@ their declaration syntax.
 
 ```omega
 const WireCodec: Codec<Message> = Codec {
-    encode: (|lib_a|::encode satisfies Codec<Message>::encode),
-    decode: (|lib_b|::decode satisfies Codec<Message>::decode),
+    encode: (|wire_encoder|::encode satisfies Codec<Message>::encode),
+    decode: (|wire_decoder|::decode satisfies Codec<Message>::decode),
 };
 ```
 
@@ -266,8 +266,8 @@ relevant field values, uniformly for empty and generic implementations. Neither
 a constructor's name nor an unused constructor argument adds identity or grants
 authority. For an empty `Tag`, `Choice<0>` and `Choice<8>` constructing `Tag`
 produce the same value—including as static arguments—and two differently named
-empty `Tag` constructors also produce the same value. If `Choice<N>` constructs
-`Tag<N>` instead, the schema arguments distinguish `Tag<0>` from `Tag<8>` even
+empty `Tag` constructors also produce the same value. If `Choice<INDEX>` constructs
+`Tag<INDEX>` instead, the schema arguments distinguish `Tag<0>` from `Tag<8>` even
 with no fields. This never erases data-type indices, selected machine
 applications, or carried lifetime and custody obligations.
 
@@ -297,7 +297,7 @@ and constraints, which must be repaired under ordinary invariant-window rules
 before the record is used again. Projecting one callable never exports
 guarantees that depend on other fields. Ordinary fields add no implicit receiver
 or captured environment—calls still pass all state explicitly. One schema serves
-both static and runtime use: a static schema parameter, `const Order: Ranked<T>`,
+both static and runtime use: a static schema parameter, `const Order: Ranked<Element>`,
 exposes exact selections for specialization, while a runtime value holds
 callable descriptors under their checked envelopes. A record holding an open
 generic callable family cannot materialize at runtime until that family closes.
@@ -339,15 +339,15 @@ just like any other implementation:
 ```omega
 boundary trait TimeObservation {}
 
-trait ClockOps<S> {
-    machine now(state: @mutable S) -> u64
+trait ClockOps<State> {
+    machine now(state: @mutable State) -> u64
         reaches TimeObservation;
 }
 
 boundary trait WallClock: ClockOps<NoState> {}
 
-machine stamp<S, const C: ClockOps<S>>(clock: @mutable S, entry: @mutable Entry) {
-    entry.at = C::now(clock);
+machine stamp<State, const Clock: ClockOps<State>>(clock: @mutable State, entry: @mutable Entry) {
+    entry.at = Clock::now(clock);
 }
 
 stamp::<NoState, WallClock>(@mutable none, @mutable entry);
@@ -355,7 +355,7 @@ stamp::<NoState, WallClock>(@mutable none, @mutable entry);
 const RealClock: ClockOps<NoState> = WallClock;       // the same value, named
 stamp::<NoState, RealClock>(@mutable none, @mutable entry);
 
-stamp::<SimClock, Simulated>(@mutable sim, @mutable entry);     // an ordinary implementation
+stamp::<SimulatedClock, Simulated>(@mutable simulated_clock, @mutable entry);     // an ordinary implementation
 ```
 
 **Which parent.** The view projects an exact ordinary-parent application that
@@ -518,7 +518,7 @@ explicitly creates the binding. Exactly three forms do this:
 | --- | --- |
 | A declared edge, `machine issue(...) satisfies Issues::issue { ... }`, or an inline member of a `satisfies` block | Checked as a conformer of that requirement, under the invocation context the requirement supplies. |
 | A selection row, `Trait::member = Existing::machine;` | Not rechecked. Attaches a route to a machine already valid on its own. |
-| A binding expression, `(clear satisfies A::clear)` | Same as a row; evaluates to the bound selection value. |
+| A binding expression, `(clear satisfies First::clear)` | Same as a row; evaluates to the bound selection value. |
 
 Fields, generic arguments, results, and assignments accept an existing binding,
 but an expected type never creates one.
@@ -526,18 +526,18 @@ but an expected type never creates one.
 ```omega
 machine clear(item: @mutable u32) { $item = 0; }
 
-const clear_a = (clear satisfies A::clear);
-const clear_b = (clear satisfies B::clear);
+const clear_first = (clear satisfies First::clear);
+const clear_second = (clear satisfies Second::clear);
 
-clear(@mutable x);        // direct
-clear_a(@mutable x);      // through A::clear
-clear_b(@mutable x);      // through B::clear
+clear(@mutable counter);        // direct
+clear_first(@mutable counter);  // through First::clear
+clear_second(@mutable counter); // through Second::clear
 
-machine run<const F: A::clear>(item: @mutable u32) { F(item); }
+machine run<const Action: First::clear>(item: @mutable u32) { Action(item); }
 
-run::<clear_a>(@mutable x);                    // accepted
-run::<(clear satisfies A::clear)>(@mutable x); // accepted
-run::<clear>(@mutable x);                      // rejected: `clear` is not bound
+run::<clear_first>(@mutable counter);                    // accepted
+run::<(clear satisfies First::clear)>(@mutable counter); // accepted
+run::<clear>(@mutable counter);                          // rejected: `clear` is not bound
 ```
 
 **What a binding checks.** The requirement application must resolve
@@ -590,7 +590,7 @@ declaring that edge rejects at its own declaration; binding it later cannot fix
 it.
 
 **No establishment by binding.** Binding attaches no domain to a result. A
-checked conformer issues a domain by writing `+D` in its declared conformer body
+checked conformer issues a domain by writing `+Domain` in its declared conformer body
 under [domain casts](domains.md#domain-casts). A machine bound via a row or
 expression satisfies an issuing requirement only by returning evidence it
 already holds. Signature-only establishment belongs strictly to boundary supply,
@@ -644,7 +644,7 @@ Compiler-synthesized core conformances expand to ordinary checked machine
 bodies, and an explicit member overrides synthesis. User traits never gain
 compiler synthesis from their name or an empty block.
 
-`Equatable<T>` defines equality machines over explicit `T` arguments, supplied
+`Equatable<Value>` defines equality machines over explicit `Value` arguments, supplied
 by a named implementation. The sealed core operator route chooses at most one
 operator-facing implementation for an operand signature—that is operator
 selection, not a conformance owned by the operand's data. An explicit concrete
@@ -658,7 +658,7 @@ code and propositions. Mathematical identity is written as
 [core identity](../proofs/contracts.md#data-identity-in-facts). Two independent
 checked bridge laws link a chosen comparison to mathematical identity; both
 [evidence traits](../proofs/contracts.md#equality-bridges-and-comparison-facts)
-inherit the comparison from `Equatable<T>` and add a theorem about it. The
+inherit the comparison from `Equatable<Value>` and add a theorem about it. The
 evidence must bind the exact comparison row selected at the use, including its
 generic application—naming another conformance for the same carrier does not
 connect their equality operations.

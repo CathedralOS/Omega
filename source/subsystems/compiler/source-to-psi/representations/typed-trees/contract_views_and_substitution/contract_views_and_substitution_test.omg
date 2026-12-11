@@ -1,0 +1,114 @@
+use contract_views_retention.omg as cvr;
+use callable_substitution_guards.omg as csg;
+
+public trait ContractViewsAndSubstitutionTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_live_trait_contract_retention_bsearch()
+    satisfies ContractViewsAndSubstitutionTests::run
+    crashes? Trap
+{
+    mutable live: [|cvr|::LiveContractKey; 4] = [
+        |cvr|::LiveContractKey { declaration: 20u64, application: 2u64 },
+        |cvr|::LiveContractKey { declaration: 10u64, application: 1u64 },
+        |cvr|::LiveContractKey { declaration: 20u64, application: 2u64 },
+        |cvr|::LiveContractKey { declaration: 10u64, application: 5u64 }
+    ];
+    let live_count: u64 = |cvr|::canonicalize_live_keys(@mutable live[..], 4u64);
+    require_true(live_count == 3u64);
+    require_true(live[0u64].declaration == 10u64 && live[0u64].application == 1u64);
+    require_true(live[1u64].declaration == 10u64 && live[1u64].application == 5u64);
+    require_true(live[2u64].declaration == 20u64 && live[2u64].application == 2u64);
+
+    let rows: [|cvr|::AppliedContractRow; 4] = [
+        |cvr|::AppliedContractRow {
+            handle: 1u64,
+            owner_kind: |cvr|::OWNER_TRAIT,
+            declaration: 10u64,
+            application: 5u64,
+            lexical_owner_live: true
+        },
+        |cvr|::AppliedContractRow {
+            handle: 2u64,
+            owner_kind: |cvr|::OWNER_TRAIT,
+            declaration: 10u64,
+            application: 9u64,
+            lexical_owner_live: true
+        },
+        |cvr|::AppliedContractRow {
+            handle: 3u64,
+            owner_kind: |cvr|::OWNER_REQ_INVOCATION,
+            declaration: 99u64,
+            application: 99u64,
+            lexical_owner_live: false
+        },
+        |cvr|::AppliedContractRow {
+            handle: 4u64,
+            owner_kind: |cvr|::OWNER_TRAIT,
+            declaration: 20u64,
+            application: 3u64,
+            lexical_owner_live: true
+        }
+    ];
+    mutable dead: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let dead_count: u64 = |cvr|::collect_dead_trait_rows_loop(@rows[..], 4u64, @live[..], 3u64, @mutable dead[..], 4u64, 0u64, 0u64);
+    require_true(dead_count == 2u64);
+    require_true(dead[0u64] == 2u64);
+    require_true(dead[1u64] == 4u64);
+    require_true(|cvr|::owner_is_live(rows[0u64]));
+    require_true(!|cvr|::owner_is_live(rows[2u64]));
+}
+
+public machine test_nominal_cycle_and_substitution_fast_paths()
+    satisfies ContractViewsAndSubstitutionTests::run
+    crashes? Trap
+{
+    let active: [|csg|::ActiveRequirementPair; 2] = [
+        |csg|::ActiveRequirementPair { trait_symbol: 10u64, requirement_symbol: 100u64 },
+        |csg|::ActiveRequirementPair { trait_symbol: 20u64, requirement_symbol: 200u64 }
+    ];
+    require_true(|csg|::check_nominal_application_entry(true, 2u64, 2u64, true, @active[..], 2u64, 20u64, 200u64) == |csg|::NOMINAL_ERR_CYCLE);
+    require_true(|csg|::check_nominal_application_entry(true, 2u64, 1u64, true, @active[..], 2u64, 20u64, 200u64) == |csg|::NOMINAL_SKIPPED);
+    require_true(|csg|::check_nominal_application_entry(true, 2u64, 2u64, true, @active[..], 2u64, 30u64, 300u64) == |csg|::NOMINAL_OK);
+
+    let remappings: [|csg|::LifetimeRemappingEntry; 2] = [
+        |csg|::LifetimeRemappingEntry {
+            src_decl: 5u64,
+            src_ordinal: 0u64,
+            dst_decl: 50u64,
+            dst_ordinal: 1u64
+        },
+        |csg|::LifetimeRemappingEntry {
+            src_decl: 5u64,
+            src_ordinal: 0u64,
+            dst_decl: 60u64,
+            dst_ordinal: 2u64
+        }
+    ];
+    let hit: |csg|::ResolvedLifetimeChoice = |csg|::find_region_remapping_rev_loop(@remappings[..], 2u64, 5u64, 0u64);
+    require_true(hit.matched && hit.origin == |csg|::LT_ORIGIN_RIGID && hit.declaration == 60u64 && hit.ordinal == 2u64);
+
+    let miss: |csg|::ResolvedLifetimeChoice = |csg|::find_region_remapping_rev_loop(@remappings[..], 2u64, 9u64, 0u64);
+    require_true(!miss.matched);
+
+    require_true(|csg|::check_refinement_postconditions_entry(2u64, 1u64, 0u64, 0u64, 0u64, 0u64, 0u64) == |csg|::REFINEMENT_ERR_TELESCOPE);
+    require_true(|csg|::check_refinement_postconditions_entry(2u64, 2u64, 1u64, 1u64, 0u64, 0u64, 0u64) == |csg|::REFINEMENT_SKIPPED_EMPTY);
+    require_true(|csg|::check_refinement_postconditions_entry(2u64, 2u64, 1u64, 1u64, 0u64, 0u64, 3u64) == |csg|::REFINEMENT_OK);
+}

@@ -137,6 +137,43 @@ machine test_index_exact_file_imports_and_refusals(
     ok_p && ok_paths && ok_bi && ok_dup && ok_mod
 }
 
+// Identical trait names in other files cannot replace the selected declaration.
+public machine test_satisfaction_file_owner(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena) -> bool
+    terminates?
+{
+    let src: @[u8] = "group.omgother.omgmain.omgpublic trait Group { machine run(); }public trait Group { machine other(); }use group.omg as selected; machine example() satisfies |selected|::Group::run {}use other.omg as selected; machine example() satisfies |selected|::Group::other {}use other.omg as selected; machine example() satisfies |selected|::Group::run {}use other.omg as selected; machine example() satisfies |absent|::Group::run {}";
+    trial(src, 102, 80, 1, ts, prog)
+        && trial(src, 182, 82, 2, ts, prog)
+        && trial(src, 264, 80, 0, ts, prog)
+        && trial(src, 344, 78, 0, ts, prog)
+
+    machine trial(src: @[u8], machine_start: u64, machine_len: u64, owner_file: u64,
+                  ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena) -> bool
+        terminates?
+    {
+        |arena|::reset_program(prog);
+        let supplies: bool = |index|::scan_file_in_pkg_deferred(src, 1, 0, 0, 9, 26, 37, ts, prog)
+            && |index|::scan_file_in_pkg_deferred(src, 1, 0, 9, 9, 63, 39, ts, prog);
+        let parsed: bool = supplies && |index|::scan_file_in_pkg_deferred(src, 1, 0, 18, 8, machine_start, machine_len, ts, prog);
+        let checked: bool = parsed && |index|::finalize_project_refs(src, prog);
+        // In all four source windows the file selector begins at byte 55.
+        transition {
+            !parsed -> false,
+            owner_file == 0 -> !checked && !prog.ok && prog.err_pos >= machine_start && prog.err_pos - machine_start == 55,
+            checked && prog.ok && prog.decl_count > 0 && prog.decl_count < |arena|::MAX_DECLS -> selected_requirement(prog, prog.decls[prog.decl_count].const_val, owner_file),
+            _ -> false
+        }
+    }
+    machine selected_requirement(prog: @|pops|::ProgramArena, requirement: u64, owner_file: u64) -> bool
+        terminates?
+    {
+        transition requirement > 0 && requirement <= prog.decl_count && requirement < |arena|::MAX_DECLS {
+            true -> { prog.decls[requirement].file_id == owner_file && prog.decls[requirement].kind == |arena|::DECL_MACHINE },
+            _ -> false
+        }
+    }
+}
+
 machine test_index_named_callable_aliases_and_inline_refusals(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena
@@ -725,6 +762,7 @@ machine index_exact_file_imports_and_refusals(
     terminates?
 {
     require_true(test_index_exact_file_imports_and_refusals(ts, prog));
+    require_true(test_satisfaction_file_owner(ts, prog));
 }
 
 machine index_named_callable_aliases_and_inline_refusals(
@@ -835,4 +873,52 @@ machine index_wave2a_ingest_and_termination(
     terminates?
 {
     require_true(test_wave2a_ingest_and_termination(ts, prog));
+}
+
+machine index_applied_record_field_geometry(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: @[u8] = "data Heap<T> { items: [T; 16]; length: u64; } data State { small: Heap<u32>; guard: u64; large: Heap<u64>; tail: u64; }";
+    require_true(|index|::scan_file(source, ts, prog));
+    let declarations: u64 = prog.decl_count;
+    let members: u64 = prog.member_count;
+    let types: u64 = prog.type_count;
+    let small: u16 = prog.members[3].type_id;
+    let large: u16 = prog.members[5].type_id;
+    require_true(small != 0 && large != 0 && small != large && prog.decls[2].byte_size == 224);
+    require_true(prog.members[3].byte_offset == 0 && prog.members[4].byte_offset == 72 && prog.members[5].byte_offset == 80 && prog.members[6].byte_offset == 216);
+
+    require_true(|index|::resolve_layouts(source, prog));
+    require_true(prog.decl_count == declarations && prog.member_count == members && prog.type_count == types);
+    require_true(prog.members[3].type_id == small && prog.members[5].type_id == large);
+
+    let next_source: @[u8] = "data Cell<T> { value: T; } data State { cell: Cell<u8>; }";
+    require_true(|index|::scan_file(next_source, ts, prog));
+    require_true(prog.decls[2].byte_size == 1 && prog.applied_data_layout_count == 1);
+}
+
+machine index_retries_unresolved_applied_field(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: @[u8] = "data Heap<T> { items: [U; 16]; length: u64; } data State { small: Heap<u32>; guard: u64; large: Heap<u64>; tail: u64; }";
+    let repaired: @[u8] = "data Heap<T> { items: [T; 16]; length: u64; } data State { small: Heap<u32>; guard: u64; large: Heap<u64>; tail: u64; }";
+    |arena|::reset_program(prog);
+    require_true(|index|::scan_file_in_pkg_deferred(source, |arena|::PKG_ROOT, 0, 0, 0, 0, source.length, ts, prog));
+    let types: u64 = prog.type_count;
+    require_true(prog.decl_count == 2 && prog.member_count == 6 && prog.applied_data_layout_count == 0);
+    require_true(|index|::resolve_batch_layouts(source, prog));
+    require_true(prog.decl_count == 2 && prog.member_count == 6 && prog.type_count == types);
+    require_true(!|index|::resolve_layouts(source, prog));
+    require_true(|index|::resolve_layouts(repaired, prog));
+    require_true(prog.decls[2].byte_size == 224 && prog.applied_data_layout_count == 2);
 }

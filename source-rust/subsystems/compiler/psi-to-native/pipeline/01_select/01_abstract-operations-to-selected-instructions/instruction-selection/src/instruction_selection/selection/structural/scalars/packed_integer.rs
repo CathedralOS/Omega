@@ -729,7 +729,19 @@ pub(crate) fn emit(
                 | PackedIntegerBinaryOperation::UnpackLowBytesInLanesU8x32
                 | PackedIntegerBinaryOperation::UnpackHighBytesInLanesU8x32
                 | PackedIntegerBinaryOperation::UnpackLowWordsInLanesU8x32
-                | PackedIntegerBinaryOperation::UnpackHighWordsInLanesU8x32 => {
+                | PackedIntegerBinaryOperation::UnpackHighWordsInLanesU8x32
+                | PackedIntegerBinaryOperation::MinI32x8
+                | PackedIntegerBinaryOperation::MaxI32x8
+                | PackedIntegerBinaryOperation::BitAndI32x8
+                | PackedIntegerBinaryOperation::BitOrI32x8
+                | PackedIntegerBinaryOperation::PermuteVarI32x8
+                | PackedIntegerBinaryOperation::MinI16x16
+                | PackedIntegerBinaryOperation::MaxI16x16
+                | PackedIntegerBinaryOperation::BitOrI16x16
+                | PackedIntegerBinaryOperation::CmpGtI16x16
+                | PackedIntegerBinaryOperation::BitAndI16x16
+                | PackedIntegerBinaryOperation::BitAndNotI16x16
+                | PackedIntegerBinaryOperation::AbsDiffI16x16 => {
                     unreachable!("handled by emit_int256")
                 }
             };
@@ -1146,7 +1158,11 @@ pub(crate) fn emit(
                 | PackedIntegerUnaryOperation::WidenLowInLanesU8x32ToI16x16
                 | PackedIntegerUnaryOperation::WidenHighInLanesU8x32ToI16x16
                 | PackedIntegerUnaryOperation::LowHalfU8x32
-                | PackedIntegerUnaryOperation::HighHalfU8x32 => {
+                | PackedIntegerUnaryOperation::HighHalfU8x32
+                | PackedIntegerUnaryOperation::ShiftRightLogicalI32x8 { .. }
+                | PackedIntegerUnaryOperation::BitcastI32x8ToU8x32
+                | PackedIntegerUnaryOperation::ShiftLeftI16x16 { .. }
+                | PackedIntegerUnaryOperation::BitcastI16x16ToU8x32 => {
                     unreachable!("handled by emit_int256")
                 }
             };
@@ -1335,7 +1351,9 @@ pub(crate) fn emit(
                 ),
                 semantic_vocabulary::PackedFloatBinaryOperation::AddF32x8
                 | semantic_vocabulary::PackedFloatBinaryOperation::SubF32x8
-                | semantic_vocabulary::PackedFloatBinaryOperation::MulF32x8 => {
+                | semantic_vocabulary::PackedFloatBinaryOperation::MulF32x8
+                | semantic_vocabulary::PackedFloatBinaryOperation::MinF32x8
+                | semantic_vocabulary::PackedFloatBinaryOperation::MaxF32x8 => {
                     unreachable!("handled by emit_f32x8")
                 }
             };
@@ -1399,6 +1417,10 @@ pub(crate) fn emit(
                         .packed_convert_i32x4_to_f32x4
                         .ok_or_else(invalid)?,
                 ),
+                semantic_vocabulary::PackedFloatUnaryOperation::ConvertF16x8ToF32x8
+                | semantic_vocabulary::PackedFloatUnaryOperation::ConvertF32x8ToF16x8 => {
+                    unreachable!("handled by emit_int256")
+                }
                 semantic_vocabulary::PackedFloatUnaryOperation::ConvertF16x4ToF32x4 => (
                     SelectedInstructionKind::PackedConvertF16x4ToF32x4Reg,
                     builder
@@ -1474,7 +1496,9 @@ pub(crate) fn emit(
                         .ok_or_else(invalid)?,
                 ),
                 semantic_vocabulary::PackedFloatUnaryOperation::SplatF32x8
-                | semantic_vocabulary::PackedFloatUnaryOperation::HsumF32x8 => {
+                | semantic_vocabulary::PackedFloatUnaryOperation::HsumF32x8
+                | semantic_vocabulary::PackedFloatUnaryOperation::ConvertF32x8ToI32x8Saturating
+                | semantic_vocabulary::PackedFloatUnaryOperation::ConvertI32x8ToF32x8 => {
                     unreachable!("handled by emit_f32x8")
                 }
             };
@@ -1556,6 +1580,10 @@ pub(crate) fn emit(
                         .ok_or_else(invalid)?,
                     vec![(a, 16), (b, 16), (c, 16)],
                 ),
+                semantic_vocabulary::PackedIntegerTernaryOperation::SdotAddI8x32ToI32x8
+                | semantic_vocabulary::PackedIntegerTernaryOperation::UsdotAddU8I8x32ToI32x8 => {
+                    unreachable!("handled by emit_int256")
+                }
                 semantic_vocabulary::PackedIntegerTernaryOperation::UsdotAddU8I8x16ToI32x4 => (
                     SelectedInstructionKind::PackedUsdotAddU8I8x16ToI32x4,
                     builder

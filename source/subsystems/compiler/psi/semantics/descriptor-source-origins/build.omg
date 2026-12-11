@@ -1,0 +1,8 @@
+use descriptor_source_origins_test.omg as dsotest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "descriptor_source_origins" };
+    _ = builder.tests.group::<|dsotest|::DescriptorSourceOriginsTests::run>();
+}

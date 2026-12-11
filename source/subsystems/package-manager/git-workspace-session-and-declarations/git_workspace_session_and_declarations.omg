@@ -1,0 +1,314 @@
+// Staged Git workspace session, declaration budget validation, roster
+// membership checks, and in-memory catalog inventory filtering, ported 1:1 from
+// `source-rust/subsystems/package-manager/source-acquisition/git/{workspace/mod.rs,resolution/workspace_member/declarations.rs,resolution/tree_session/{tree_session.rs,inventory.rs}}`.
+
+public const STATUS_OK: u64 = 0u64;
+public const ERR_BOUNDARY_INVALID: u64 = 1u64;
+public const ERR_TOO_MANY_FILES: u64 = 2u64;
+public const ERR_TOO_MANY_BYTES: u64 = 3u64;
+public const ERR_DUPLICATE_MEMBER: u64 = 4u64;
+public const ERR_NOT_REGULAR_FILE: u64 = 5u64;
+public const ERR_MEMBER_ABSENT: u64 = 6u64;
+
+public const ENTRY_KIND_TREE: u64 = 1u64;
+public const ENTRY_KIND_FILE: u64 = 2u64;
+public const ENTRY_KIND_SYMLINK: u64 = 3u64;
+
+// Component tags for LocalPackage capture policy filtering.
+public const SEG_ORDINARY: u64 = 0u64;
+public const SEG_DOT_GIT: u64 = 1u64;
+public const SEG_BUILD_OUTPUT_OR_CONTROL: u64 = 2u64;
+
+public data LocalSourceLimits [copy] {
+    max_entries: u64;
+    max_bytes: u64;
+    max_depth: u64;
+}
+
+public data GitWorkspaceDeclarationLimits [copy] {
+    maximum_members: u64;
+    maximum_declaration_bytes: u64;
+    maximum_total_declaration_bytes: u64;
+}
+
+public data DeclarationEntry [copy] {
+    member_id: u64;
+    kind: u64;
+    size: u64;
+}
+
+public data MemberBudgetOutcome [copy] {
+    status: u64;
+    effective_max_members: u64;
+    effective_max_decl_bytes: u64;
+    remaining_total_bytes: u64;
+    accepted_count: u64;
+}
+
+public data InventoryEntry [copy] {
+    kind: u64;
+    root_seg: u64;
+    child_seg: u64;
+    leaf_seg: u64;
+    byte_len: u64;
+}
+
+public data InventorySummary [copy] {
+    kept_entries: u64;
+    file_count: u64;
+    byte_count: u64;
+    has_symlink: bool;
+}
+
+machine min_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (a <= b) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine select_u64(
+    cond: bool,
+    when_true: u64,
+    when_false: u64
+) -> u64 {
+    transition (cond) {
+        true -> when_true,
+        false -> when_false
+    }
+}
+
+// Mirrors `declarations.rs::validate_workspace_declaration_limits`.
+public machine validate_workspace_declaration_limits(
+    source_limits: LocalSourceLimits,
+    decl_limits: GitWorkspaceDeclarationLimits
+) -> u64 {
+    let invalid: bool = source_limits.max_entries == 0u64 || source_limits.max_bytes == 0u64 || decl_limits.maximum_members == 0u64 || decl_limits.maximum_declaration_bytes == 0u64
+        || decl_limits.maximum_total_declaration_bytes < decl_limits.maximum_declaration_bytes;
+    transition (invalid) {
+        true -> ERR_BOUNDARY_INVALID,
+        false -> STATUS_OK
+    }
+}
+
+machine has_duplicate_member_loop(
+    members: @[DeclarationEntry; 8],
+    count: u64,
+    idx: u64,
+    target_id: u64,
+    rem: u64
+) -> bool
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= count || idx >= 8u64) {
+        true -> false,
+        false -> {
+            let entry: DeclarationEntry = members[idx];
+            transition (entry.member_id == target_id) {
+                true -> true,
+                false -> has_duplicate_member_loop(members, count, idx + 1u64, target_id, rem - 1u64)
+            }
+        }
+    }
+}
+
+machine validate_members_loop(
+    members: @[DeclarationEntry; 8],
+    count: u64,
+    idx: u64,
+    max_decl_bytes: u64,
+    remaining_bytes: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= count || idx >= 8u64) {
+        true -> STATUS_OK,
+        false -> {
+            let entry: DeclarationEntry = members[idx];
+            let dup: bool = has_duplicate_member_loop(members, idx, 0u64, entry.member_id, idx);
+            transition (dup) {
+                true -> ERR_DUPLICATE_MEMBER,
+                false -> {
+                    transition (entry.kind != ENTRY_KIND_FILE) {
+                        true -> ERR_NOT_REGULAR_FILE,
+                        false -> {
+                            transition (entry.size > max_decl_bytes || entry.size > remaining_bytes) {
+                                true -> ERR_TOO_MANY_BYTES,
+                                false -> validate_members_loop(members, count, idx + 1u64, max_decl_bytes, remaining_bytes - entry.size, rem - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `declarations.rs::open_members` budget, uniqueness, and file-kind checks.
+public machine validate_member_declarations(
+    source_limits: LocalSourceLimits,
+    decl_limits: GitWorkspaceDeclarationLimits,
+    root_bytes: u64,
+    members: @[DeclarationEntry; 8],
+    member_count: u64
+) -> MemberBudgetOutcome {
+    let limit_status: u64 = validate_workspace_declaration_limits(source_limits, decl_limits);
+    transition (limit_status != STATUS_OK) {
+        true ->
+            MemberBudgetOutcome {
+                status: limit_status,
+                effective_max_members: 0u64,
+                effective_max_decl_bytes: 0u64,
+                remaining_total_bytes: 0u64,
+                accepted_count: 0u64
+            },
+        false -> {
+            let max_members: u64 = min_u64(decl_limits.maximum_members, source_limits.max_entries);
+            let max_decl_bytes: u64 = min_u64(decl_limits.maximum_declaration_bytes, source_limits.max_bytes);
+            let max_total_bytes: u64 = min_u64(decl_limits.maximum_total_declaration_bytes, source_limits.max_bytes);
+            transition (member_count > max_members) {
+                true ->
+                    MemberBudgetOutcome {
+                        status: ERR_TOO_MANY_FILES,
+                        effective_max_members: max_members,
+                        effective_max_decl_bytes: max_decl_bytes,
+                        remaining_total_bytes: 0u64,
+                        accepted_count: 0u64
+                    },
+                false -> {
+                    transition (root_bytes > max_total_bytes) {
+                        true ->
+                            MemberBudgetOutcome {
+                                status: ERR_TOO_MANY_BYTES,
+                                effective_max_members: max_members,
+                                effective_max_decl_bytes: max_decl_bytes,
+                                remaining_total_bytes: 0u64,
+                                accepted_count: 0u64
+                            },
+                        false -> {
+                            let remaining: u64 = max_total_bytes - root_bytes;
+                            let capped: u64 = min_u64(member_count, 8u64);
+                            let check: u64 = validate_members_loop(members, capped, 0u64, max_decl_bytes, remaining, capped);
+                            transition (check != STATUS_OK) {
+                                true ->
+                                    MemberBudgetOutcome {
+                                        status: check,
+                                        effective_max_members: max_members,
+                                        effective_max_decl_bytes: max_decl_bytes,
+                                        remaining_total_bytes: remaining,
+                                        accepted_count: 0u64
+                                    },
+                                false ->
+                                    MemberBudgetOutcome {
+                                        status: STATUS_OK,
+                                        effective_max_members: max_members,
+                                        effective_max_decl_bytes: max_decl_bytes,
+                                        remaining_total_bytes: remaining,
+                                        accepted_count: capped
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine roster_contains_loop(
+    roster: @[u64; 8],
+    count: u64,
+    idx: u64,
+    selected_member: u64,
+    rem: u64
+) -> bool
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= count || idx >= 8u64) {
+        true -> false,
+        false -> {
+            transition (roster[idx] == selected_member) {
+                true -> true,
+                false -> roster_contains_loop(roster, count, idx + 1u64, selected_member, rem - 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `tree_session.rs::GitWorkspaceCatalog::materialize` roster check.
+public machine verify_selected_member_in_roster(
+    roster: @[u64; 8],
+    count: u64,
+    selected_member: u64
+) -> u64 {
+    let capped: u64 = min_u64(count, 8u64);
+    let present: bool = roster_contains_loop(roster, capped, 0u64, selected_member, capped);
+    transition (present) {
+        true -> STATUS_OK,
+        false -> ERR_MEMBER_ABSENT
+    }
+}
+
+// Single-pass forward component exclusion matching `excluded_from_capture(LocalPackage, ...)`:
+// root segment excludes `.git` and root build-output/control files; nested
+// segments exclude only `.git`.
+public machine entry_excluded_by_local_package_policy(
+    entry: InventoryEntry
+) -> bool {
+    let root_excluded: bool = entry.root_seg == SEG_DOT_GIT || entry.root_seg == SEG_BUILD_OUTPUT_OR_CONTROL;
+    let nested_excluded: bool = entry.child_seg == SEG_DOT_GIT || entry.leaf_seg == SEG_DOT_GIT;
+    root_excluded || nested_excluded
+}
+
+machine summarize_inventory_loop(
+    entries: @[InventoryEntry; 8],
+    count: u64,
+    idx: u64,
+    kept: u64,
+    files: u64,
+    bytes: u64,
+    has_symlink: bool,
+    rem: u64
+) -> InventorySummary
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= count || idx >= 8u64) {
+        true -> InventorySummary {
+                kept_entries: kept,
+                file_count: files,
+                byte_count: bytes,
+                has_symlink: has_symlink
+            },
+        false -> {
+            let entry: InventoryEntry = entries[idx];
+            let excluded: bool = entry_excluded_by_local_package_policy(entry);
+            transition (excluded) {
+                true -> summarize_inventory_loop(entries, count, idx + 1u64, kept, files, bytes, has_symlink, rem - 1u64),
+                false -> {
+                    let is_file: bool = entry.kind == ENTRY_KIND_FILE;
+                    let is_symlink: bool = entry.kind == ENTRY_KIND_SYMLINK;
+                    let file_inc: u64 = select_u64(is_file || is_symlink, 1u64, 0u64) & 1u64;
+                    let next_files: u64 = (files & 15u64) + file_inc;
+                    let add_bytes: u64 = select_u64(is_file, entry.byte_len & 1048575u64, 0u64) & 1048575u64;
+                    let next_bytes: u64 = (bytes & 1073741823u64) + add_bytes;
+                    summarize_inventory_loop(entries, count, idx + 1u64, (kept & 15u64) + 1u64, next_files, next_bytes, has_symlink || is_symlink, rem - 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `inventory.rs::GitWorkspaceSession::capture_inventory` filtering,
+// file/byte accounting, and symlink-presence tracking for conditional
+// canonicalization.
+public machine summarize_catalog_inventory(
+    entries: @[InventoryEntry; 8],
+    count: u64
+) -> InventorySummary {
+    let capped: u64 = min_u64(count, 8u64);
+    summarize_inventory_loop(entries, capped, 0u64, 0u64, 0u64, 0u64, false, capped)
+}

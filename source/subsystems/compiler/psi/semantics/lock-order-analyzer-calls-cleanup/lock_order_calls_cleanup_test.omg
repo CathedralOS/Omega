@@ -1,0 +1,82 @@
+use lock_order_calls_cleanup.omg as lcc;
+
+public trait LockOrderCallsCleanupTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_async_mutations_and_special_boundaries()
+    satisfies LockOrderCallsCleanupTests::run
+    crashes? Trap
+    terminates?
+{
+    // Guaranteed writes promote even an empty blocked_on wait set to unconditional.
+    assert_true(|lcc|::classify_async_callback_mutation(true, true, false) == |lcc|::MUTATION_ADMIT_UNCONDITIONAL);
+    assert_true(|lcc|::classify_async_callback_mutation(false, false, false) == |lcc|::MUTATION_ADMIT_UNCONDITIONAL);
+    assert_true(|lcc|::classify_async_callback_mutation(false, true, true) == |lcc|::MUTATION_ADMIT_GATED);
+    assert_true(|lcc|::classify_async_callback_mutation(false, true, false) == |lcc|::MUTATION_REJECT);
+
+    let prep_ok: |lcc|::BoundaryStepPlan = |lcc|::classify_special_boundary(true, false, |lcc|::BOUNDARY_EXEC_OTHER);
+    assert_true(prep_ok.action == |lcc|::BOUNDARY_ACTION_PREPARE_WORKER && prep_ok.worker_guaranteed);
+
+    let prep_after_wait: |lcc|::BoundaryStepPlan = |lcc|::classify_special_boundary(true, true, |lcc|::BOUNDARY_EXEC_OTHER);
+    assert_true(prep_after_wait.action == |lcc|::BOUNDARY_ACTION_PREPARE_WORKER && !prep_after_wait.worker_guaranteed);
+
+    let int_ctx: |lcc|::BoundaryStepPlan = |lcc|::classify_special_boundary(false, false, |lcc|::BOUNDARY_EXEC_STATIC_INT_CONTEXT);
+    assert_true(int_ctx.action == |lcc|::BOUNDARY_ACTION_BIND_INT_CONTEXT);
+
+    let int_arr: |lcc|::BoundaryStepPlan = |lcc|::classify_special_boundary(false, false, |lcc|::BOUNDARY_EXEC_STATIC_INT_ARRIVAL);
+    assert_true(int_arr.action == |lcc|::BOUNDARY_ACTION_NOOP_ARRIVAL_FRAME);
+}
+
+public machine test_recursion_and_unresolved_boundaries()
+    satisfies LockOrderCallsCleanupTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|lcc|::classify_recursive_call_fallback(true, true, true, false, false, false, false) == |lcc|::RECURSION_PURE_TERMINATING);
+    assert_true(|lcc|::classify_recursive_call_fallback(true, true, false, true, true, true, true) == |lcc|::RECURSION_SHARED_FORMAL_WAIT);
+    assert_true(|lcc|::classify_recursive_call_fallback(true, false, true, false, true, true, true) == |lcc|::RECURSION_UNKNOWN_CALL);
+
+    // Pure normal-return boundary with no structural args or services is inert.
+    let inert: |lcc|::UnresolvedBoundaryEffect = |lcc|::classify_unresolved_boundary(true, false, true, true, true, true, true, true, true, true);
+    assert_true(inert.is_inert && !inert.marks_opaque && !inert.unmasks_held && !inert.may_diverge && !inert.may_crash);
+
+    // Non-inert boundary with held locks marks opaque, unmasks held, and propagates divergence/crash.
+    let opaque: |lcc|::UnresolvedBoundaryEffect = |lcc|::classify_unresolved_boundary(true, false, true, false, true, true, false, true, false, true);
+    assert_true(!opaque.is_inert && opaque.marks_opaque && opaque.unmasks_held && opaque.may_diverge && opaque.may_crash);
+}
+
+public machine test_cleanup_action_planning()
+    satisfies LockOrderCallsCleanupTests::run
+    crashes? Trap
+    terminates?
+{
+    // Unbound place with summary that touches locks marks unresolved and unmasks held if enabling interrupts.
+    let no_bind: |lcc|::CleanupStepOutcome = |lcc|::plan_cleanup_action(false, false, false, false, true, false, true, true, false, true);
+    assert_true(no_bind.mode == |lcc|::CLEANUP_MODE_NO_BINDING && no_bind.marks_unresolved && no_bind.unmasks_held && !no_bind.this_may_fail);
+
+    // Guard match downgrades writes when an earlier cleanup action may fail.
+    let guard_after_fail: |lcc|::CleanupStepOutcome = |lcc|::plan_cleanup_action(true, false, true, true, false, false, false, false, false, false);
+    assert_true(guard_after_fail.mode == |lcc|::CLEANUP_MODE_GUARD_MATCH && guard_after_fail.downgrades_writes && !guard_after_fail.this_may_fail);
+
+    // Missing destructor summary marks failure and unmasks held locks.
+    let missing: |lcc|::CleanupStepOutcome = |lcc|::plan_cleanup_action(false, false, true, false, false, false, false, false, false, true);
+    assert_true(missing.mode == |lcc|::CLEANUP_MODE_UNKNOWN_DESTRUCTOR && missing.this_may_fail && missing.unmasks_held);
+}

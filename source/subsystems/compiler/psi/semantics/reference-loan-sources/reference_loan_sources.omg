@@ -1,0 +1,504 @@
+// 1:1 Omega port of `references/reference_completion/loan_sources.rs`:
+// - `BorrowedLoanSource` & `BorrowedLoanSources::{single, returned_loans}`
+// - `borrowed_loan_sources_with_resolve` candidate lifetime classification
+//   (checking `authorized`/`surviving` at `at` before scanning `authorized.values()`)
+// - `provider_loan_access_indexed` single-pass origin classification & exclusive grant check
+// - `stored_output_replaces_its_anchor`
+// - `incoming_view_query_indexed` origin agreement & short-circuiting inline check
+// - `borrowed_contents_loan_sources` multi-target storage/incoming classification
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED_BORROW: u8 = 1u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
+public const ACCESS_WRITE_ONLY_BORROW: u8 = 3u8;
+
+public const LOAN_SRC_OWNER: u8 = 0u8;
+public const LOAN_SRC_INCOMING: u8 = 1u8;
+public const LOAN_SRC_LOAN: u8 = 2u8;
+public const LOAN_SRC_PROVIDER: u8 = 3u8;
+
+public const SOURCES_SINGLE: u8 = 0u8;
+public const SOURCES_INCOMING_FAMILY: u8 = 1u8;
+public const SOURCES_SELECTED: u8 = 2u8;
+
+public const CAND_NONE: u8 = 0u8;
+public const CAND_SINGLE_LOAN: u8 = 1u8;
+public const CAND_RETURNED_CHOICE: u8 = 2u8;
+public const CAND_AMBIGUOUS: u8 = 3u8;
+public const CAND_JOINED: u8 = 4u8;
+public const CAND_UNRESOLVED_SURVIVING: u8 = 5u8;
+
+public const PROV_BATCH_NOT_ALL_PROVIDER: u8 = 0u8;
+public const PROV_BATCH_OK: u8 = 1u8;
+public const PROV_BATCH_ERR_EMPTY_INVOCATIONS: u8 = 2u8;
+public const PROV_BATCH_ERR_INDIRECT_OR_NONEMPTY: u8 = 3u8;
+
+public const VIEW_ORIG_ARGUMENT: u8 = 0u8;
+public const VIEW_ORIG_OWNER_BACKING: u8 = 1u8;
+public const VIEW_ORIG_INCOMING_SLOT: u8 = 2u8;
+public const VIEW_ORIG_INCOMING_CONTENTS: u8 = 3u8;
+public const VIEW_ORIG_OTHER: u8 = 4u8;
+
+public const VIEW_QUERY_OK: u8 = 0u8;
+public const VIEW_QUERY_ERR_UNIDENTIFIED: u8 = 1u8;
+public const VIEW_QUERY_ERR_CONFLICTING_SOURCES: u8 = 2u8;
+
+public const TARGET_STORAGE_OPEN: u8 = 0u8;
+public const TARGET_STORAGE_COMPLETED: u8 = 1u8;
+public const TARGET_INCOMING: u8 = 2u8;
+
+public const CONTENTS_RES_SINGLE: u8 = 0u8;
+public const CONTENTS_RES_ELEMENTS_CHOICE: u8 = 1u8;
+public const CONTENTS_RES_INCOMING_FALLBACK: u8 = 2u8;
+public const CONTENTS_RES_ERR_AMBIGUOUS: u8 = 3u8;
+public const CONTENTS_RES_ERR_INCOMPLETE: u8 = 4u8;
+
+public data CandidateLifetimeRow [copy] {
+    obligation_id: u32;
+    authorized_at: bool;
+    surviving_at: bool;
+    live_at: bool;
+    all_authorized_empty: bool;
+}
+
+public data CandidateScanResult [copy] {
+    kind: u8;
+    loan_id: u32;
+    count: u64;
+}
+
+machine scan_candidates_loop(
+    rows: @[CandidateLifetimeRow],
+    idx: u64,
+    has_parent: bool,
+    parent_id: u32,
+    alt_count: u64,
+    joined_count: u64
+) -> CandidateScanResult
+    requires idx <= rows.length
+    requires alt_count <= idx
+    requires joined_count <= idx
+    terminates by rows.length - idx
+{
+    match idx < rows.length {
+        false -> {
+            match alt_count > 0u64 {
+                true -> {
+                    match joined_count == 0u64 {
+                        true -> CandidateScanResult { kind: CAND_RETURNED_CHOICE, loan_id: 0u32, count: alt_count },
+                        false -> CandidateScanResult { kind: CAND_AMBIGUOUS, loan_id: 0u32, count: alt_count }
+                    }
+                },
+                false -> {
+                    match joined_count > 0u64 {
+                        true -> {
+                            match has_parent {
+                                true -> CandidateScanResult { kind: CAND_UNRESOLVED_SURVIVING, loan_id: 0u32, count: 0u64 },
+                                false -> CandidateScanResult { kind: CAND_JOINED, loan_id: 0u32, count: joined_count }
+                            }
+                        },
+                        false -> {
+                            match has_parent {
+                                true -> CandidateScanResult { kind: CAND_SINGLE_LOAN, loan_id: parent_id, count: 1u64 },
+                                false -> CandidateScanResult { kind: CAND_NONE, loan_id: 0u32, count: 0u64 }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        true -> {
+            let row: CandidateLifetimeRow = rows[idx];
+            // Check authorized_at first: if authorized_at is true, authorized cannot be all-empty.
+            match row.authorized_at {
+                true -> {
+                    match has_parent {
+                        true -> {
+                            let next_alt: u64 = match alt_count == 0u64 {
+                                true -> 2u64,
+                                false -> alt_count + 1u64
+                            };
+                            // Note: alt_count <= idx + 1 holds since has_parent implies idx >= 1.
+                            match next_alt <= idx + 1u64 {
+                                true -> scan_candidates_loop(rows, idx + 1u64, true, parent_id, next_alt, joined_count),
+                                false -> CandidateScanResult { kind: CAND_AMBIGUOUS, loan_id: 0u32, count: alt_count }
+                            }
+                        },
+                        false -> scan_candidates_loop(rows, idx + 1u64, true, row.obligation_id, alt_count, joined_count)
+                    }
+                },
+                false -> {
+                    // Only inspect all_authorized_empty when surviving_at && !authorized_at.
+                    match row.surviving_at {
+                        false -> scan_candidates_loop(rows, idx + 1u64, has_parent, parent_id, alt_count, joined_count),
+                        true -> {
+                            match row.all_authorized_empty {
+                                true -> scan_candidates_loop(rows, idx + 1u64, has_parent, parent_id, alt_count, joined_count),
+                                false -> {
+                                    match row.live_at {
+                                        false -> CandidateScanResult { kind: CAND_UNRESOLVED_SURVIVING, loan_id: 0u32, count: 0u64 },
+                                        true -> scan_candidates_loop(rows, idx + 1u64, has_parent, parent_id, alt_count, joined_count + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of the candidate classification loop in `borrowed_loan_sources_with_resolve`.
+public machine classify_candidate_lifetimes(
+    rows: @[CandidateLifetimeRow]
+) -> CandidateScanResult {
+    scan_candidates_loop(rows, 0u64, false, 0u32, 0u64, 0u64)
+}
+
+public data ProviderOriginRow [copy] {
+    is_provider: bool;
+    has_invocations: bool;
+    projection_indirect: bool;
+    projection_path_empty: bool;
+}
+
+machine classify_provider_batch_loop(
+    origins: @[ProviderOriginRow],
+    idx: u64,
+    any_empty_inv: bool,
+    any_bad_proj: bool
+) -> u8
+    requires idx <= origins.length
+    terminates by origins.length - idx
+{
+    match idx < origins.length {
+        false -> {
+            match any_empty_inv {
+                true -> PROV_BATCH_ERR_EMPTY_INVOCATIONS,
+                false -> {
+                    match any_bad_proj {
+                        true -> PROV_BATCH_ERR_INDIRECT_OR_NONEMPTY,
+                        false -> PROV_BATCH_OK
+                    }
+                }
+            }
+        },
+        true -> {
+            let row: ProviderOriginRow = origins[idx];
+            match row.is_provider {
+                false -> PROV_BATCH_NOT_ALL_PROVIDER,
+                true -> {
+                    let next_empty: bool = any_empty_inv || !row.has_invocations;
+                    let next_bad: bool = any_bad_proj || row.projection_indirect || !row.projection_path_empty;
+                    classify_provider_batch_loop(origins, idx + 1u64, next_empty, next_bad)
+                }
+            }
+        }
+    }
+}
+
+// Single-pass port of `provider_loan_access_indexed` origin batch validation,
+// preserving exact precedence: non-provider -> None, else empty invocations -> Err, else bad projection -> Err.
+public machine classify_provider_origin_batch(
+    origins: @[ProviderOriginRow]
+) -> u8 {
+    match origins.length == 0u64 {
+        true -> PROV_BATCH_NOT_ALL_PROVIDER,
+        false -> classify_provider_batch_loop(origins, 0u64, false, false)
+    }
+}
+
+public data StoredAnchorSpec [copy] {
+    output_exists: bool;
+    output_access: u8;
+    destination_param: u32;
+    output_path_hash: u64;
+    dep_count: u64;
+    dep_is_stored: bool;
+    dep_argument_index: u32;
+    dep_path_hash: u64;
+}
+
+// 1:1 port of `stored_output_replaces_its_anchor`.
+public machine stored_output_replaces_its_anchor(
+    spec: StoredAnchorSpec
+) -> bool {
+    spec.output_exists && spec.output_access == ACCESS_MUTABLE_BORROW && spec.dep_count == 1u64 && spec.dep_is_stored && spec.dep_argument_index == spec.destination_param
+        && spec.dep_path_hash == spec.output_path_hash
+}
+
+public machine access_admits_referent(
+    requested: u8,
+    granted: u8
+) -> bool {
+    match requested {
+        1u8 -> granted == ACCESS_SHARED_BORROW || granted == ACCESS_MUTABLE_BORROW,
+        2u8 -> granted == ACCESS_MUTABLE_BORROW,
+        3u8 -> granted == ACCESS_MUTABLE_BORROW || granted == ACCESS_WRITE_ONLY_BORROW,
+        _ -> false
+    }
+}
+
+public data ExclusiveProviderOriginSpec [copy] {
+    is_stored_output: bool;
+    stored_anchor: StoredAnchorSpec;
+    result_path_empty: bool;
+    is_access_view: bool;
+    all_debts_shared: bool;
+    all_debts_shared_or_admitted: bool;
+    boundary_has_post_guarantees: bool;
+    granted_access: u8;
+}
+
+// 1:1 port of the exclusive-access provider origin gate in `provider_loan_access_indexed`.
+public machine check_exclusive_provider_origin(
+    access: u8,
+    spec: ExclusiveProviderOriginSpec
+) -> bool {
+    match spec.is_stored_output {
+        true -> access == ACCESS_MUTABLE_BORROW && stored_output_replaces_its_anchor(spec.stored_anchor),
+        false -> {
+            let reborrows_writable: bool = spec.result_path_empty && !spec.boundary_has_post_guarantees && spec.all_debts_shared_or_admitted;
+            let allowed_shape: bool = spec.is_access_view || spec.all_debts_shared || reborrows_writable;
+            allowed_shape && access_admits_referent(access, spec.granted_access)
+        }
+    }
+}
+
+public data IncomingViewOriginRow [copy] {
+    kind: u8;
+    query_key: u64;
+    projection_valid: bool;
+    exact_location: bool;
+    steps_inline_valid: bool;
+    owner_is_linear_borrowing_opaque: bool;
+    has_borrowed_descriptor_shape: bool;
+    has_prefix_borrowed_shape: bool;
+}
+
+public data IncomingViewQueryResult [copy] {
+    status: u8;
+    query_key: u64;
+}
+
+machine incoming_view_query_loop(
+    origins: @[IncomingViewOriginRow],
+    idx: u64,
+    has_original: bool,
+    original_key: u64
+) -> IncomingViewQueryResult
+    requires idx <= origins.length
+    terminates by origins.length - idx
+{
+    match idx < origins.length {
+        false -> {
+            match has_original {
+                true -> IncomingViewQueryResult { status: VIEW_QUERY_OK, query_key: original_key },
+                false -> IncomingViewQueryResult { status: VIEW_QUERY_ERR_UNIDENTIFIED, query_key: 0u64 }
+            }
+        },
+        true -> {
+            let row: IncomingViewOriginRow = origins[idx];
+            let recognized: bool = (row.kind == VIEW_ORIG_ARGUMENT || row.kind == VIEW_ORIG_OWNER_BACKING || row.kind == VIEW_ORIG_INCOMING_SLOT
+                || row.kind == VIEW_ORIG_INCOMING_CONTENTS) && row.projection_valid;
+            match recognized {
+                false -> IncomingViewQueryResult { status: VIEW_QUERY_ERR_UNIDENTIFIED, query_key: 0u64 },
+                true -> {
+                    // Short-circuit inline check before checking descriptor shapes.
+                    match row.steps_inline_valid {
+                        false -> IncomingViewQueryResult { status: VIEW_QUERY_ERR_UNIDENTIFIED, query_key: 0u64 },
+                        true -> {
+                            let allows_ref_steps: bool = row.kind == VIEW_ORIG_INCOMING_SLOT || row.kind == VIEW_ORIG_INCOMING_CONTENTS;
+                            let shape_valid: bool = match row.exact_location {
+                                true -> {
+                                    match row.kind == VIEW_ORIG_OWNER_BACKING {
+                                        true -> row.owner_is_linear_borrowing_opaque,
+                                        false -> row.has_borrowed_descriptor_shape
+                                    }
+                                },
+                                false -> row.has_borrowed_descriptor_shape || (allows_ref_steps && row.has_prefix_borrowed_shape)
+                            };
+                            match shape_valid {
+                                false -> IncomingViewQueryResult { status: VIEW_QUERY_ERR_UNIDENTIFIED, query_key: 0u64 },
+                                true -> {
+                                    match has_original && original_key != row.query_key {
+                                        true -> IncomingViewQueryResult { status: VIEW_QUERY_ERR_CONFLICTING_SOURCES, query_key: 0u64 },
+                                        false -> incoming_view_query_loop(origins, idx + 1u64, true, row.query_key)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `incoming_view_query_indexed`.
+public machine incoming_view_query_validate(
+    origins: @[IncomingViewOriginRow]
+) -> IncomingViewQueryResult {
+    incoming_view_query_loop(origins, 0u64, false, 0u64)
+}
+
+public data SingleLoanSourceResult [copy] {
+    ok: bool;
+    source_kind: u8;
+    loan_id: u32;
+}
+
+// 1:1 port of `BorrowedLoanSources::single`.
+public machine borrowed_loan_sources_single(
+    sources_kind: u8,
+    single_kind: u8,
+    single_loan_id: u32,
+    incoming_family_len: u64
+) -> SingleLoanSourceResult {
+    match sources_kind {
+        0u8 -> SingleLoanSourceResult { ok: true, source_kind: single_kind, loan_id: single_loan_id },
+        1u8 -> {
+            match incoming_family_len == 1u64 {
+                true -> SingleLoanSourceResult { ok: true, source_kind: LOAN_SRC_INCOMING, loan_id: 0u32 },
+                false -> SingleLoanSourceResult { ok: false, source_kind: 0u8, loan_id: 0u32 }
+            }
+        },
+        _ -> SingleLoanSourceResult { ok: false, source_kind: 0u8, loan_id: 0u32 }
+    }
+}
+
+public data ContentsTargetRow [copy] {
+    target_kind: u8;
+    resolved_source_kind: u8;
+    resolved_loan_id: u32;
+}
+
+public data ContentsClassification [copy] {
+    status: u8;
+    agreed_source_kind: u8;
+    agreed_loan_id: u32;
+    element_loan_count: u64;
+}
+
+machine scan_open_storage_targets_loop(
+    targets: @[ContentsTargetRow],
+    idx: u64,
+    has_agreed: bool,
+    agreed_kind: u8,
+    agreed_loan: u32,
+    loan_count: u64,
+    ambiguous: bool
+) -> ContentsClassification
+    requires idx <= targets.length
+    requires loan_count <= idx
+    terminates by targets.length - idx
+{
+    match idx < targets.length {
+        false -> {
+            match ambiguous {
+                true -> {
+                    match loan_count == targets.length {
+                        true ->
+                            ContentsClassification {
+                                status: CONTENTS_RES_ELEMENTS_CHOICE,
+                                agreed_source_kind: LOAN_SRC_LOAN,
+                                agreed_loan_id: 0u32,
+                                element_loan_count: loan_count
+                            },
+                        false ->
+                            ContentsClassification {
+                                status: CONTENTS_RES_ERR_AMBIGUOUS,
+                                agreed_source_kind: 0u8,
+                                agreed_loan_id: 0u32,
+                                element_loan_count: 0u64
+                            }
+                    }
+                },
+                false -> {
+                    match has_agreed {
+                        true ->
+                            ContentsClassification {
+                                status: CONTENTS_RES_SINGLE,
+                                agreed_source_kind: agreed_kind,
+                                agreed_loan_id: agreed_loan,
+                                element_loan_count: loan_count
+                            },
+                        false ->
+                            ContentsClassification {
+                                status: CONTENTS_RES_ERR_INCOMPLETE,
+                                agreed_source_kind: 0u8,
+                                agreed_loan_id: 0u32,
+                                element_loan_count: 0u64
+                            }
+                    }
+                }
+            }
+        },
+        true -> {
+            let row: ContentsTargetRow = targets[idx];
+            let next_loans: u64 = match row.resolved_source_kind == LOAN_SRC_LOAN {
+                true -> loan_count + 1u64,
+                false -> loan_count
+            };
+            let differs: bool = has_agreed && (agreed_kind != row.resolved_source_kind || (row.resolved_source_kind == LOAN_SRC_LOAN && agreed_loan != row.resolved_loan_id));
+            scan_open_storage_targets_loop(targets, idx + 1u64, true, row.resolved_source_kind, row.resolved_loan_id, next_loans, ambiguous || differs)
+        }
+    }
+}
+
+machine all_targets_have_kind_loop(
+    targets: @[ContentsTargetRow],
+    expected_kind: u8,
+    idx: u64
+) -> bool
+    requires idx <= targets.length
+    terminates by targets.length - idx
+{
+    match idx < targets.length {
+        false -> true,
+        true -> {
+            match targets[idx].target_kind == expected_kind {
+                false -> false,
+                true -> all_targets_have_kind_loop(targets, expected_kind, idx + 1u64)
+            }
+        }
+    }
+}
+
+// 1:1 port of `borrowed_contents_loan_sources` target-set classification.
+public machine classify_contents_targets(
+    targets: @[ContentsTargetRow]
+) -> ContentsClassification {
+    match targets.length == 0u64 {
+        true -> ContentsClassification {
+                status: CONTENTS_RES_ERR_INCOMPLETE,
+                agreed_source_kind: 0u8,
+                agreed_loan_id: 0u32,
+                element_loan_count: 0u64
+            },
+        false -> {
+            match all_targets_have_kind_loop(targets, TARGET_STORAGE_OPEN, 0u64) {
+                true -> scan_open_storage_targets_loop(targets, 0u64, false, 0u8, 0u32, 0u64, false),
+                false -> {
+                    match all_targets_have_kind_loop(targets, TARGET_INCOMING, 0u64) {
+                        true ->
+                            ContentsClassification {
+                                status: CONTENTS_RES_INCOMING_FALLBACK,
+                                agreed_source_kind: 0u8,
+                                agreed_loan_id: 0u32,
+                                element_loan_count: 0u64
+                            },
+                        false ->
+                            ContentsClassification {
+                                status: CONTENTS_RES_ERR_INCOMPLETE,
+                                agreed_source_kind: 0u8,
+                                agreed_loan_id: 0u32,
+                                element_loan_count: 0u64
+                            }
+                    }
+                }
+            }
+        }
+    }
+}

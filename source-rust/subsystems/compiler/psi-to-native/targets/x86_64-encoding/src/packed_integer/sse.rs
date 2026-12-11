@@ -3,19 +3,19 @@ use super::Instruction;
 impl Instruction {
     /// Append one instruction. Invalid register numbers or immediates leave the output intact.
     pub fn encode(self, output: &mut Vec<u8>) -> Option<()> {
-        let (buf, len) = self.encode_fixed()?;
-        output.extend_from_slice(&buf[..usize::from(len)]);
+        let (instruction_bytes, encoded_byte_count) = self.encode_fixed()?;
+        output.extend_from_slice(&instruction_bytes[..usize::from(encoded_byte_count)]);
         Some(())
     }
 
     /// Encode one instruction into a fixed 15-byte stack buffer and byte length.
     pub const fn encode_fixed(self) -> Option<([u8; 15], u8)> {
         if matches!(self, Self::Vzeroupper) {
-            let mut buf = [0_u8; 15];
-            buf[0] = 0xc5;
-            buf[1] = 0xf8;
-            buf[2] = 0x77;
-            return Some((buf, 3));
+            let mut instruction_bytes = [0_u8; 15];
+            instruction_bytes[0] = 0xc5;
+            instruction_bytes[1] = 0xf8;
+            instruction_bytes[2] = 0x77;
+            return Some((instruction_bytes, 3));
         }
         if let Self::MovabsGprImm64 {
             destination_gpr,
@@ -26,7 +26,7 @@ impl Instruction {
                 return None;
             }
             let [b0, b1, b2, b3, b4, b5, b6, b7] = immediate.to_le_bytes();
-            let buf = [
+            let instruction_bytes = [
                 0x48 | (destination_gpr >> 3),
                 0xb8 | (destination_gpr & 7),
                 b0,
@@ -43,7 +43,7 @@ impl Instruction {
                 0,
                 0,
             ];
-            return Some((buf, 10));
+            return Some((instruction_bytes, 10));
         }
         if let Some(vex) = self.vex_spec() {
             return Self::encode_vex_fixed(vex);
@@ -52,30 +52,31 @@ impl Instruction {
             if base >= 16 || source_gpr >= 16 {
                 return None;
             }
-            let mut buf = [0_u8; 15];
-            let mut len: usize = 0;
+            let mut instruction_bytes = [0_u8; 15];
+            let mut encoded_byte_count: usize = 0;
             let rex = 0x40 | ((source_gpr >> 3) << 2) | (base >> 3);
             if rex != 0x40 {
-                buf[len] = rex;
-                len += 1;
+                instruction_bytes[encoded_byte_count] = rex;
+                encoded_byte_count += 1;
             }
             let low_rm = base & 7;
             let mode = if low_rm == 5 { 1_u8 } else { 0_u8 };
-            buf[len] = 0x89;
-            buf[len + 1] = (mode << 6) | ((source_gpr & 7) << 3) | low_rm;
-            len += 2;
+            instruction_bytes[encoded_byte_count] = 0x89;
+            instruction_bytes[encoded_byte_count + 1] =
+                (mode << 6) | ((source_gpr & 7) << 3) | low_rm;
+            encoded_byte_count += 2;
             match low_rm {
                 4 => {
-                    buf[len] = 0x24;
-                    len += 1;
+                    instruction_bytes[encoded_byte_count] = 0x24;
+                    encoded_byte_count += 1;
                 }
                 5 => {
-                    buf[len] = 0;
-                    len += 1;
+                    instruction_bytes[encoded_byte_count] = 0;
+                    encoded_byte_count += 1;
                 }
                 _ => {}
             }
-            return Some((buf, len as u8));
+            return Some((instruction_bytes, encoded_byte_count as u8));
         }
         if let Self::AbsWordsSigned {
             destination_xmm,
@@ -144,21 +145,22 @@ impl Instruction {
                 Self::MaxDoublewordsUnsigned { .. } => 0x3f,
                 _ => unreachable!(),
             };
-            let mut buf = [0_u8; 15];
-            let mut len: usize = 0;
-            buf[len] = 0x66;
-            len += 1;
+            let mut instruction_bytes = [0_u8; 15];
+            let mut encoded_byte_count: usize = 0;
+            instruction_bytes[encoded_byte_count] = 0x66;
+            encoded_byte_count += 1;
             let rex = 0x40 | ((destination_xmm >> 3) << 2) | (source_xmm >> 3);
             if rex != 0x40 {
-                buf[len] = rex;
-                len += 1;
+                instruction_bytes[encoded_byte_count] = rex;
+                encoded_byte_count += 1;
             }
-            buf[len] = 0x0f;
-            buf[len + 1] = 0x38;
-            buf[len + 2] = op3;
-            buf[len + 3] = 0xc0 | ((destination_xmm & 7) << 3) | (source_xmm & 7);
-            len += 4;
-            return Some((buf, len as u8));
+            instruction_bytes[encoded_byte_count] = 0x0f;
+            instruction_bytes[encoded_byte_count + 1] = 0x38;
+            instruction_bytes[encoded_byte_count + 2] = op3;
+            instruction_bytes[encoded_byte_count + 3] =
+                0xc0 | ((destination_xmm & 7) << 3) | (source_xmm & 7);
+            encoded_byte_count += 4;
+            return Some((instruction_bytes, encoded_byte_count as u8));
         }
         let (prefix, opcode, reg, rm, register_operand, immediate) = match self {
             Self::LoadUnaligned {
@@ -421,14 +423,14 @@ impl Instruction {
         if reg >= 16 || rm >= 16 {
             return None;
         }
-        let mut buf = [0_u8; 15];
-        let mut len: usize = 0;
-        buf[len] = prefix;
-        len += 1;
+        let mut instruction_bytes = [0_u8; 15];
+        let mut encoded_byte_count: usize = 0;
+        instruction_bytes[encoded_byte_count] = prefix;
+        encoded_byte_count += 1;
         let rex = 0x40 | ((reg >> 3) << 2) | (rm >> 3);
         if rex != 0x40 {
-            buf[len] = rex;
-            len += 1;
+            instruction_bytes[encoded_byte_count] = rex;
+            encoded_byte_count += 1;
         }
         let low_rm = rm & 7;
         // In memory operands RSP/R12 need a SIB and RBP/R13 need a displacement.
@@ -439,28 +441,28 @@ impl Instruction {
         } else {
             0
         };
-        buf[len] = 0x0f;
-        buf[len + 1] = opcode;
-        buf[len + 2] = (mode << 6) | ((reg & 7) << 3) | low_rm;
-        len += 3;
+        instruction_bytes[encoded_byte_count] = 0x0f;
+        instruction_bytes[encoded_byte_count + 1] = opcode;
+        instruction_bytes[encoded_byte_count + 2] = (mode << 6) | ((reg & 7) << 3) | low_rm;
+        encoded_byte_count += 3;
         if !register_operand {
             match low_rm {
                 4 => {
-                    buf[len] = 0x24;
-                    len += 1;
+                    instruction_bytes[encoded_byte_count] = 0x24;
+                    encoded_byte_count += 1;
                 }
                 5 => {
-                    buf[len] = 0;
-                    len += 1;
+                    instruction_bytes[encoded_byte_count] = 0;
+                    encoded_byte_count += 1;
                 }
                 _ => {}
             }
         }
         if let Some(imm) = immediate {
-            buf[len] = imm;
-            len += 1;
+            instruction_bytes[encoded_byte_count] = imm;
+            encoded_byte_count += 1;
         }
-        Some((buf, len as u8))
+        Some((instruction_bytes, encoded_byte_count as u8))
     }
 
     /// Decode the canonical selected form and return the bytes left after it.

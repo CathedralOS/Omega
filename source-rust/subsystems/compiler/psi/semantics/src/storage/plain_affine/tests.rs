@@ -2458,13 +2458,12 @@ fn reconvergence_scopes_keep_reverse_declaration_order_across_regions() {
     fields[1].identity = Identity(2);
     third.identity = Identity(5);
     fields.push(third);
-    let moved = [vec![Path::Field(Identity(9)), Path::Field(Identity(3))]]
-        .into_iter()
-        .collect();
-    let scopes = [9, 2, 5]
+    let moved = vec![vec![Path::Field(Identity(9)), Path::Field(Identity(3))]];
+    let mut scopes: Vec<_> = [9, 2, 5]
         .map(|identity| vec![Path::Field(Identity(identity))])
         .into_iter()
         .collect();
+    scopes.sort_unstable();
     let root = StructuralTypeId::new(1).unwrap();
     let residuals =
         crate::partial_affine_residuals_in_regions(&types, root, &moved, &scopes, 3).unwrap();
@@ -2480,7 +2479,7 @@ fn reconvergence_scopes_keep_reverse_declaration_order_across_regions() {
         ]
     );
     assert!(crate::partial_affine_residuals_in_regions(&types, root, &moved, &scopes, 2).is_none());
-    let sibling = [vec![Path::Field(Identity(2))]].into_iter().collect();
+    let sibling = vec![vec![Path::Field(Identity(2))]];
     assert_eq!(
         crate::partial_affine_residuals_in_regions(&types, root, &moved, &sibling, 1).unwrap(),
         [(
@@ -2502,10 +2501,8 @@ fn a_scoped_array_partition_does_not_enumerate_untouched_elements() {
         length: ArrayExtent::Literal(u64::MAX),
     };
     let root = StructuralTypeId::new(1).unwrap();
-    let moved = [vec![Path::FixedIndex(1), Path::Field(Identity(3))]]
-        .into_iter()
-        .collect();
-    let selected = [vec![Path::FixedIndex(1)]].into_iter().collect();
+    let moved = vec![vec![Path::FixedIndex(1), Path::Field(Identity(3))]];
+    let selected = vec![vec![Path::FixedIndex(1)]];
     assert_eq!(
         crate::partial_affine_residuals_in_regions(&types, root, &moved, &selected, 1).unwrap(),
         [(
@@ -2513,7 +2510,7 @@ fn a_scoped_array_partition_does_not_enumerate_untouched_elements() {
             StructuralTypeId::new(3).unwrap()
         ),]
     );
-    let whole = [Vec::new()].into_iter().collect();
+    let whole = vec![Vec::new()];
     assert!(crate::partial_affine_residuals_in_regions(&types, root, &moved, &whole, 1).is_none());
 }
 
@@ -2534,7 +2531,6 @@ fn rebuilt_children_cannot_be_erased_as_an_absent_ancestor() {
 #[test]
 fn a_common_field_scope_does_not_require_or_invent_payload_membership() {
     use semantic_vocabulary::StructuralCaseId;
-    use std::collections::BTreeSet;
     use terminal_psi::{
         StructuralCaseDeclaration, StructuralPathSegment as Path, StructuralTypeShape,
         TerminalIdentityIndex as Identity,
@@ -2562,8 +2558,8 @@ fn a_common_field_scope_does_not_require_or_invent_payload_membership() {
         ],
     };
     let root = StructuralTypeId::new(1).unwrap();
-    let common = [vec![Path::Field(Identity(1))]].into_iter().collect();
-    let missing = BTreeSet::new();
+    let common = vec![vec![Path::Field(Identity(1))]];
+    let missing: Vec<Vec<Path>> = Vec::new();
     assert_eq!(
         crate::partial_affine_residuals_in_regions(&types, root, &missing, &common, 1).unwrap(),
         [(
@@ -2571,23 +2567,19 @@ fn a_common_field_scope_does_not_require_or_invent_payload_membership() {
             StructuralTypeId::new(2).unwrap()
         ),]
     );
-    let payload = [vec![
+    let payload = vec![vec![
         Path::Case(StructuralCaseId::new(1).unwrap()),
         Path::Field(Identity(2)),
-    ]]
-    .into_iter()
-    .collect();
+    ]];
     assert!(
         crate::partial_affine_residuals_in_regions(&types, root, &missing, &payload, 1).is_none(),
         "a receiving scope does not establish its payload case"
     );
-    let moved = [vec![
+    let moved = vec![vec![
         Path::Case(StructuralCaseId::new(1).unwrap()),
         Path::Field(Identity(2)),
         Path::Field(Identity(3)),
-    ]]
-    .into_iter()
-    .collect();
+    ]];
     assert_eq!(
         crate::partial_affine_residuals_in_regions(&types, root, &moved, &payload, 1).unwrap(),
         [(
@@ -2624,10 +2616,8 @@ fn scoped_cleanup_does_not_inspect_an_unrequested_erased_field() {
         inline_carrier: None,
     });
     let root = StructuralTypeId::new(1).unwrap();
-    let moved = [vec![Path::Field(Identity(1)), Path::Field(Identity(3))]]
-        .into_iter()
-        .collect();
-    let selected = [vec![Path::Field(Identity(1))]].into_iter().collect();
+    let moved = vec![vec![Path::Field(Identity(1)), Path::Field(Identity(3))]];
+    let selected = vec![vec![Path::Field(Identity(1))]];
     assert_eq!(
         crate::partial_affine_residuals_in_regions(&types, root, &moved, &selected, 1)
             .expect("an unrelated erased field is outside the cleanup scope"),
@@ -2636,12 +2626,12 @@ fn scoped_cleanup_does_not_inspect_an_unrequested_erased_field() {
             StructuralTypeId::new(3).unwrap()
         ),]
     );
-    let erased = [vec![Path::Field(Identity(50))]].into_iter().collect();
+    let erased = vec![vec![Path::Field(Identity(50))]];
     assert!(
         crate::partial_affine_residuals_in_regions(&types, root, &moved, &erased, 1).is_none(),
         "scoping cannot create runtime custody for an erased field"
     );
-    let whole = [Vec::new()].into_iter().collect();
+    let whole = vec![Vec::new()];
     assert!(crate::partial_affine_residuals_in_regions(&types, root, &moved, &whole, 3).is_none());
     assert!(
         crate::partial_affine_residuals(&types, root, &moved, 3).is_none(),

@@ -181,7 +181,7 @@ ID, or a field storing names, printed expressions, path strings or formatted
 handles. Text belongs only in `Refusal::detail`. If a lane seems to need one,
 stop and report why.
 
-Every checking step returns `Checked<T>`: a row or a `Refusal` with a closed
+Every checking step returns `Checked<Value>`: a row or a `Refusal` with a closed
 `RefusalReason`, the machine and the lowered `Construct`. Steps cannot return
 "nothing", and unhandled constructs must refuse as `Unsupported`, never accept
 by default.

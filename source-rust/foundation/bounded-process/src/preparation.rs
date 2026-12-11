@@ -306,7 +306,7 @@ impl BoundedProcessPrepared {
         let env_entries = self
             .command
             .get_envs()
-            .map(|(k, v)| (k.to_os_string(), v.map(|val| val.to_os_string())))
+            .map(|(name, value)| (name.to_os_string(), value.map(|value| value.to_os_string())))
             .collect::<Vec<_>>();
 
         LinuxLaunchSpec::build(

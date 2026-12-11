@@ -741,12 +741,12 @@ independently of establishing a value.": the clause's verdict is
 `Discharged::Window`, which rejects nothing by itself, and the declaration
 opens an initial-establishment window for that clause on the place
 ([Invariant windows](#invariant-windows)). A store that proves the clause
-closes it, so `mutable g: Both; g.a = 3; g.b = 2; take(g)` is accepted when
+closes it, so `mutable pair: Both; pair.first = 3; pair.second = 2; take(pair)` is accepted when
 each store proves its field's clause. A use that observes a leaf the
 declaration zeroed while some clause's window is still open is
 `Unestablished`, with the declaration named beside it
-(`UnestablishedUse::declared`): `mutable g: Both; g.a = 3; take(g)` is
-refused at `take(g)`, because `g.b` is still the zero `1 <= b` fails on. A
+(`UnestablishedUse::declared`): `mutable pair: Both; pair.first = 3; take(pair)` is
+refused at `take(pair)`, because `pair.second` is still the zero `1 <= second` fails on. A
 read of a leaf a store wrote observes that store, not zeroed storage, and is
 established as before.
 
@@ -761,7 +761,7 @@ defaults. Ordinary nested literals prove their own clauses when constructed.
 
 A scalar local declared without an initializer is zero-constructed by the
 same rule: elaboration logs the zero constant on its home at
-`EstablishPrimitiveLocal`, so `mutable x: u32; f(x)` reads a value that is
+`EstablishPrimitiveLocal`, so `mutable count: u32; consume(count)` reads a value that is
 provably zero. Every scalar type this route
 serves (`i8`..`u64`, `bool`) admits zero, and a qualified or ranged scalar
 type is refused by the reader as `type constrained`, so a scalar home owes
@@ -2020,21 +2020,21 @@ Limits:
   of the parameter changes that order inside one clause, the generic clause
   is not recognized as the specialization's and nothing is carried.
 - Only an integer carrier, only `const` binders, and only parameters of
-  the machine itself: a value parameter used in a type (`@[u8; N]`) waits
+  the machine itself: a value parameter used in a type (`@[u8; COUNT]`) waits
   for arrays.
 
 ### Type parameters
 
-A body over an opaque `T` is proved once for every type, and the machine
+A body over an opaque `Item` is proved once for every type, and the machine
 stage 04 generates for `<u8>` takes those proofs unchanged. The example:
 
 ```omega
-machine forward<T>(item: T, limit: u32) -> u32
+machine forward<Item>(item: Item, limit: u32) -> u32
 requires limit <= 10 ensures result <= 10
 { limit }
-machine relay<T>(item: T, limit: u32) -> u32
+machine relay<Item>(item: Item, limit: u32) -> u32
 requires limit <= 10 ensures result <= 11
-{ forward::<T>(item, limit) + 1 }
+{ forward::<Item>(item, limit) + 1 }
 ```
 
 **A value of a rigid type.** In the generic check form `item` is a value:
@@ -2048,9 +2048,9 @@ proposes a sort beside `ScalarType`; `ScalarType` is matched at 263 places
 across the compiler and its back ends, so the sort lives in the check
 tables, which only this route reads.
 
-**Checking an applied helper.** The checker includes `forward<T>`'s
-body when it checks `relay<T>`. Each declaration also gets its own check
-without choosing a concrete `T`. The caller must prove the helper's
+**Checking an applied helper.** The checker includes `forward<Item>`'s
+body when it checks `relay<Item>`. Each declaration also gets its own check
+without choosing a concrete `Item`. The caller must prove the helper's
 requirements, and the helper must prove its return promise
 (`examine_generic_forms`, [verdict.rs](src/verdict/verdict.rs)).
 
@@ -2061,7 +2061,7 @@ with the corresponding checked conformance.
 
 **No proposition names a rigid value.** Under
 [generics.md](../../../../../../wiki/spec/language/generics.md#requirements-and-conformance-evidence)
-a body can move, pass and return a value of an opaque `T`; no operator or
+a body can move, pass and return a value of an opaque `Item`; no operator or
 comparison selects on it, and the reader refuses one applied to it, because
 a rigid type is neither a scalar nor a record. So no goal and no knowledge
 row of a well-typed body names such a value. That is enforced, not assumed:
@@ -2072,7 +2072,7 @@ values. The design's rule that a kernel rule over a rigid value needs an
 holds at every type (equality transport, say) is where that premise is
 added.
 
-**A value of `T` is used at most once.** A type parameter not declared
+**A value of `Item` is used at most once.** A type parameter not declared
 `[copy]` is affine
 ([ownership.md](../../../../../../wiki/spec/language/ownership.md#property-declarations):
 "every use of `T` receives the property fixed by `T`'s declaration"). The
@@ -2082,8 +2082,8 @@ whose values must be used exactly once. An unused value is discarded, which
 is legal for an affine type; its cleanup is the specialization's.
 
 **A call of another generic machine at the body's own type.**
-`forward::<T>(item, limit)` is held, in `relay`'s generic form, to `forward`'s
-contract at `T`: a machine with that signature and contract and no body
+`forward::<Item>(item, limit)` is held, in `relay`'s generic form, to `forward`'s
+contract at `Item`: a machine with that signature and contract and no body
 (`Elaboration::applications`). `forward`'s own body is checked once as the
 entry of its own generic form. In `relay<u8>` the call names the machine
 generated from `forward` for `u8`, whose contract is the same clauses, so a
@@ -2110,36 +2110,36 @@ kernel decides each against the specialization's own goal and hypotheses.
 | `a_body_over_a_type_parameter_is_checked_once_and_carried_to_two_types` | three proofs of `relay`, found once, accepted in `relay<i32>` and `relay<bool>`, no prover started |
 | `a_bound_the_callee_does_not_give_is_refused_for_every_type` | `ensures result <= 10` refused generically; nothing to carry, no search |
 | `nothing_is_proved_from_the_type_a_rigid_value_is_declared_with` | a clause over the item at its stand-in type is no hypothesis and no goal: every obligation it would touch is refused as outside the route |
-| `one_type_parameter_is_one_type_in_a_specialization` | a machine whose two `T` values have different types takes no proof |
+| `one_type_parameter_is_one_type_in_a_specialization` | a machine whose two `Item` values have different types takes no proof |
 
 Limits:
 
-- **Only where `T` is a scalar type.** A specialization at a data type
-  holds its `T` values in places, not values, so it does not correspond to
+- **Only where `Item` is a scalar type.** A specialization at a data type
+  holds its `Item` values in places, not values, so it does not correspond to
   the generic form and takes no proof. That needs a rigid place type.
-- **No operation has a rigid result.** A call that returns a `T`, a local
-  of type `T` and a field of type `T` are refused by the reader. A formal
+- **No operation has a rigid result.** A call that returns an `Item`, a local
+  of type `Item` and a field of type `Item` are refused by the reader. A formal
   may be returned.
 - **`[copy]` is read; cleanup is not stated.** The generic form says
   nothing of the cleanup an unused affine value owes; the route states no
   cleanup for any value yet.
-- **Contracts cannot mention a `T` value.** A requirement such as
-  `premise::<T>(kept)` is a proposition over a call term, which this subset
+- **Contracts cannot mention an `Item` value.** A requirement such as
+  `premise::<Item>(kept)` is a proposition over a call term, which this subset
   does not read.
 
 ### Finite families
 
 A machine whose one type parameter is listed by a `requires` clause, `requires
-T == u8 || T == u16`, is checked once per listed type, with `T` fixed to that
+Target == u8 || Target == u16`, is checked once per listed type, with `Target` fixed to that
 type. generics.md, "Static type equality": "Checking the body once per listed
 alternative, each with `T` fixed to that type, satisfies this rule for a
 finite family; the list is closed, so those checks cover every admissible
 use." Each check is an ordinary closed check of the body
 (`prepared_typed_trees_to_lowered_program::elaborate_alternatives`): the family's `requires` is
-decided true and states nothing, a branch on `T == u8` is decided and its
+decided true and states nothing, a branch on `Target == u8` is decided and its
 other arm is never read, and a contract clause is read left to right with
 each type equation guarding the conjuncts after it, so in the `u16` check
-the disjunct `T == u8 && result == 7u8` contributes nothing and
+the disjunct `Target == u8 && result == 7u8` contributes nothing and
 `result == 7u8` is never typed. A disjunct whose type equation is false is
 treated as false there; a clause that type equations decide false outright
 is refused.
@@ -2152,14 +2152,14 @@ decides each carried proof evidence against the generated machine's own goals.
 An obligation an alternative's check refuses rejects the body whether or not
 any caller uses that alternative.
 
-The pair is `run/generics/finite_family_contract`, where `pick<T>` promises
-`(T == u8 && result == 7u8) || (T == u16 && result == 9u16)` and both
+The pair is `run/generics/finite_family_contract`, where `pick<Target>` promises
+`(Target == u8 && result == 7u8) || (Target == u16 && result == 9u16)` and both
 alternatives are proved and carried, and
 `fail/generics/finite_family_contract_wrong_alternative`, which differs only
 in what `pick` returns at `u16`: that alternative is refused, and
 `pick<u16>` has nothing to carry. The design's witness,
 `pass/contracts/generic_effective_result_comparison_exit`, lowers per
-alternative and corresponds, and proves nothing: `threshold<T>` owns no
+alternative and corresponds, and proves nothing: `threshold<Target>` owns no
 contract clause beyond its family. Compiler test `lowered_route_generics`
 pins all three.
 

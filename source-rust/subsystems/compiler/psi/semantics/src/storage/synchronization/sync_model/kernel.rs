@@ -83,36 +83,44 @@ pub(in crate::storage::synchronization) fn check_lock_order_acyclic<R: Ord + Con
     nodes.sort_unstable();
     nodes.dedup();
 
+    let node_count = nodes.len();
     let node_index = |r: &R| nodes.binary_search(&r).expect("node indexed");
-    let mut offsets = vec![0usize; nodes.len() + 1];
+    // Precompute symmetric conflict adjacency once per unique pair `(i < j)`
+    // instead of evaluating `conflicts_with` twice per `(edge, node)` pair.
+    let mut conflicts: Vec<Vec<usize>> = (0..node_count).map(|i| vec![i]).collect();
+    for i in 0..node_count {
+        for j in (i + 1)..node_count {
+            if nodes[i].conflicts_with(nodes[j]) {
+                conflicts[i].push(j);
+                conflicts[j].push(i);
+            }
+        }
+    }
+
+    let mut edge_uv: Vec<(usize, usize)> = Vec::with_capacity(edges.len());
+    let mut offsets = vec![0usize; node_count + 1];
     let mut total_edges = 0usize;
     for edge in edges {
         let u = node_index(&edge.before);
         let v = node_index(&edge.after);
-        for (w, node) in nodes.iter().enumerate() {
-            if w == v || nodes[v].conflicts_with(node) {
-                offsets[u + 1] += 1;
-                total_edges += 1;
-            }
-        }
+        edge_uv.push((u, v));
+        let fanout = conflicts[v].len();
+        offsets[u + 1] += fanout;
+        total_edges += fanout;
     }
-    for i in 0..nodes.len() {
+    for i in 0..node_count {
         offsets[i + 1] += offsets[i];
     }
-    let mut cursor = offsets[..nodes.len()].to_vec();
+    let mut cursor = offsets[..node_count].to_vec();
     let mut targets = Vec::with_capacity(total_edges);
     if total_edges > 0 {
         let first_site = (0usize, edges[0].machine, edges[0].operation);
         targets.resize(total_edges, first_site);
     }
-    for edge in edges {
-        let u = node_index(&edge.before);
-        let v = node_index(&edge.after);
-        for (w, node) in nodes.iter().enumerate() {
-            if w == v || nodes[v].conflicts_with(node) {
-                targets[cursor[u]] = (w, edge.machine, edge.operation);
-                cursor[u] += 1;
-            }
+    for (edge, &(u, v)) in edges.iter().zip(&edge_uv) {
+        for &w in &conflicts[v] {
+            targets[cursor[u]] = (w, edge.machine, edge.operation);
+            cursor[u] += 1;
         }
     }
 
@@ -182,6 +190,9 @@ pub(in crate::storage::synchronization) fn check_wait_discharge(
     initial_writes: &[(LockResource, WriteEffect)],
     participants: &[WaitParticipant],
 ) -> Option<PrivateWaitFailure> {
+    if participants.is_empty() {
+        return None;
+    }
     let mut active_writes: Vec<(LockResource, WriteEffect)> = initial_writes.to_vec();
     let mut unblocked = vec![false; participants.len()];
 
@@ -210,7 +221,10 @@ pub(in crate::storage::synchronization) fn check_wait_discharge(
         }
     }
 
-    for participant in participants {
+    for (idx, participant) in participants.iter().enumerate() {
+        if unblocked[idx] {
+            continue;
+        }
         for wait in &participant.waits {
             let satisfied = active_writes.iter().any(|(q, eff)| {
                 lock_resource_must_equal(&wait.resource, q) && eff.implies(wait.predicate)
@@ -274,8 +288,10 @@ pub(in crate::storage::synchronization) fn check_protocol_composition(
     enabled.sort_unstable();
     enabled.dedup();
 
-    let mut available: Vec<(PoolId, usize)> = pools.iter().map(|p| (p.id, p.capacity)).collect();
-    available.sort_unstable_by_key(|(id, _)| *id);
+    let mut pool_caps: Vec<(PoolId, usize)> = pools.iter().map(|p| (p.id, p.capacity)).collect();
+    pool_caps.sort_unstable_by_key(|(id, _)| *id);
+    pool_caps.dedup_by_key(|(id, _)| *id);
+    let mut available: Vec<(PoolId, usize)> = pool_caps.clone();
 
     let mut pc = vec![0usize; participants.len()];
 
@@ -401,7 +417,18 @@ pub(in crate::storage::synchronization) fn check_protocol_composition(
     if let Some(failure) = first_capacity.or(first_circular).or(first_unknown) {
         return Some(failure);
     }
-    check_capacity_interleaving(pools, participants)
+    check_capacity_interleaving_sorted(&pool_caps, participants)
+}
+
+#[cfg(test)]
+fn check_capacity_interleaving(
+    pools: &[CapacityPool],
+    participants: &[ParticipantProtocol],
+) -> Option<PrivateWaitFailure> {
+    let mut pool_caps: Vec<(PoolId, usize)> = pools.iter().map(|p| (p.id, p.capacity)).collect();
+    pool_caps.sort_unstable_by_key(|(id, _)| *id);
+    pool_caps.dedup_by_key(|(id, _)| *id);
+    check_capacity_interleaving_sorted(&pool_caps, participants)
 }
 
 /// Detect non-monotonic interleaving deadlocks over finite capacity pools:
@@ -409,29 +436,27 @@ pub(in crate::storage::synchronization) fn check_protocol_composition(
 ///    checked via `check_lock_order_acyclic`.
 /// 2. Same-pool multi-permit contention where simultaneous holds leave fewer
 ///    permits than the smallest pending re-acquisition.
-fn check_capacity_interleaving(
-    pools: &[CapacityPool],
+fn check_capacity_interleaving_sorted(
+    pool_caps: &[(PoolId, usize)],
     participants: &[ParticipantProtocol],
 ) -> Option<PrivateWaitFailure> {
-    if pools.is_empty() || participants.is_empty() {
+    if pool_caps.is_empty() || participants.is_empty() {
         return None;
     }
-    let mut pool_ids: Vec<PoolId> = pools.iter().map(|p| p.id).collect();
-    pool_ids.sort_unstable();
-    pool_ids.dedup();
-    let pool_index = |id: PoolId| pool_ids.binary_search(&id).ok();
+    let pool_index = |id: PoolId| pool_caps.binary_search_by_key(&id, |&(pid, _)| pid).ok();
 
     let mut cross_pool_edges: Vec<LockOrderEdge<PoolId>> = Vec::new();
     // Per pool: `(total_held, min_req, first_site)`.
     let mut pool_nested: Vec<(usize, usize, Option<(MachineId, OperationId)>)> =
-        vec![(0usize, usize::MAX, None); pool_ids.len()];
-    let mut held = vec![0usize; pool_ids.len()];
+        vec![(0usize, usize::MAX, None); pool_caps.len()];
+    let mut held = vec![0usize; pool_caps.len()];
     let mut max_nested: Vec<Option<(usize, usize, MachineId, OperationId)>> =
-        vec![None; pool_ids.len()];
+        vec![None; pool_caps.len()];
 
     for participant in participants {
         held.fill(0);
         max_nested.fill(None);
+        let mut held_pools = 0usize;
         for step in &participant.steps {
             match step {
                 ProtocolStep::AcquireCapacity {
@@ -443,14 +468,16 @@ fn check_capacity_interleaving(
                     let Some(dst) = pool_index(*pool) else {
                         continue;
                     };
-                    for (src, &count) in held.iter().enumerate() {
-                        if count > 0 && src != dst {
-                            cross_pool_edges.push(LockOrderEdge {
-                                before: pool_ids[src],
-                                after: pool_ids[dst],
-                                machine: *machine,
-                                operation: *operation,
-                            });
+                    if held_pools > usize::from(held[dst] > 0) {
+                        for (src, &count) in held.iter().enumerate() {
+                            if count > 0 && src != dst {
+                                cross_pool_edges.push(LockOrderEdge {
+                                    before: pool_caps[src].0,
+                                    after: pool_caps[dst].0,
+                                    machine: *machine,
+                                    operation: *operation,
+                                });
+                            }
                         }
                     }
                     if held[dst] > 0 {
@@ -465,12 +492,18 @@ fn check_capacity_interleaving(
                             }
                             Some(_) => {}
                         }
+                    } else {
+                        held_pools += 1;
                     }
                     held[dst] = held[dst].saturating_add(*permits);
                 }
                 ProtocolStep::ReleaseCapacity { pool, permits } => {
                     if let Some(idx) = pool_index(*pool) {
+                        let was_held = held[idx] > 0;
                         held[idx] = held[idx].saturating_sub(*permits);
+                        if was_held && held[idx] == 0 {
+                            held_pools -= 1;
+                        }
                     }
                 }
                 _ => {}
@@ -496,10 +529,7 @@ fn check_capacity_interleaving(
         let Some((machine, operation)) = first_site else {
             continue;
         };
-        let capacity = pools
-            .iter()
-            .find(|p| p.id == pool_ids[p_idx])
-            .map_or(0, |p| p.capacity);
+        let capacity = pool_caps[p_idx].1;
         if total_held.saturating_add(min_req) > capacity {
             return Some(PrivateWaitFailure {
                 machine,

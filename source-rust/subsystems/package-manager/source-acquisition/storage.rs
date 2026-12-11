@@ -31,6 +31,11 @@ impl RetainedStorageRoot {
         let mut directory =
             open_absolute_directory_nofollow(&canonical_base).at(&canonical_base)?;
         let mut root = canonical_base;
+        let extra_len: usize = STORAGE_COMPONENTS
+            .iter()
+            .map(|component| component.len() + 1)
+            .sum();
+        root.reserve(extra_len);
 
         for component in STORAGE_COMPONENTS {
             root.push(component);
@@ -186,14 +191,21 @@ fn platform_default_user_cache_base() -> Result<PathBuf, SourceResolveError> {
 
 #[cfg(target_os = "macos")]
 fn platform_default_user_cache_base() -> Result<PathBuf, SourceResolveError> {
-    absolute_environment_path("HOME").map(|home| home.join("Library").join("Caches"))
+    absolute_environment_path("HOME").map(|mut home| {
+        home.push("Library");
+        home.push("Caches");
+        home
+    })
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
 fn platform_default_user_cache_base() -> Result<PathBuf, SourceResolveError> {
     match std::env::var_os("XDG_CACHE_HOME") {
         Some(value) => absolute_path_from_environment("XDG_CACHE_HOME", value),
-        None => absolute_environment_path("HOME").map(|home| home.join(".cache")),
+        None => absolute_environment_path("HOME").map(|mut home| {
+            home.push(".cache");
+            home
+        }),
     }
 }
 

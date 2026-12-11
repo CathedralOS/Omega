@@ -1,0 +1,366 @@
+// Tests for Stage 06 `effects/` ports: GS.base regime tracking, FX control
+// restoration, operational must-effect dataflow, and service-reach validation.
+
+use gs_regime.omg as gs;
+use fx_control.omg as fx;
+use operational.omg as op;
+
+public trait Stage06EffectsCheckTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_gs_regime_syscall_swapgs_diamond_and_violations()
+    satisfies Stage06EffectsCheckTests::run
+    crashes? Trap
+    terminates?
+{
+    // SYSCALL hardware entry (enters_with_user_gs = true):
+    //   block 0: swapgs (User -> Kernel), ordinary call (ok!), branch -> {1, 2}
+    //   block 1: swapgs (Kernel -> User), sysretq (ok!)
+    //   block 2: swapgs (Kernel -> User), sysretq (ok!)
+    let ops: [|gs|::GsOp; 4] = [
+        |gs|::GsOp { kind: 1u8, op_id: 10u32 },
+        |gs|::GsOp { kind: 3u8, op_id: 11u32 },
+        |gs|::GsOp { kind: 1u8, op_id: 12u32 },
+        |gs|::GsOp { kind: 1u8, op_id: 13u32 }
+    ];
+    let succs: [u32; 2] = [1u32, 2u32];
+    mutable blocks: [|gs|::GsBlock; 3] = [
+        |gs|::GsBlock {
+            op_start: 0u32,
+            op_end: 2u32,
+            term_kind: 4u8,
+            edge_id: 1u32,
+            succ_start: 0u32,
+            succ_end: 2u32
+        },
+        |gs|::GsBlock {
+            op_start: 2u32,
+            op_end: 3u32,
+            term_kind: 1u8,
+            edge_id: 2u32,
+            succ_start: 0u32,
+            succ_end: 0u32
+        },
+        |gs|::GsBlock {
+            op_start: 3u32,
+            op_end: 4u32,
+            term_kind: 1u8,
+            edge_id: 3u32,
+            succ_start: 0u32,
+            succ_end: 0u32
+        }
+    ];
+    mutable states: [u8; 3] = [0u8, 0u8, 0u8];
+    mutable worklist: [u32; 16] = [
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32
+    ];
+
+    let ok_res: |gs|::GsCheckResult = |gs|::validate_gs_regime(3u64, 0u64, true, @blocks[..], @ops[..], @succs[..], @mutable states[..], @mutable worklist[..]);
+    require_true(ok_res.error_code == 0u8);
+
+    // Forget swapgs before sysretq in block 2 -> GS_ERR_KERNEL_AT_SYSRET (6) at edge 3.
+    blocks[2u64] = |gs|::GsBlock {
+        op_start: 4u32,
+        op_end: 4u32,
+        term_kind: 1u8,
+        edge_id: 3u32,
+        succ_start: 0u32,
+        succ_end: 0u32
+    };
+    let sysret_err: |gs|::GsCheckResult = |gs|::validate_gs_regime(
+        3u64,
+        0u64,
+        true,
+        @blocks[..],
+        @ops[..],
+        @succs[..],
+        @mutable states[..],
+        @mutable worklist[..]
+    );
+    require_true(sysret_err.error_code == 6u8 && sysret_err.site_id == 3u32);
+
+    // Conflicting diamond join into ordinary return at block 2:
+    //   block 0 (Kernel) -> {1, 2}
+    //   block 1: swapgs (User) -> 2
+    //   block 2: Return (edge 99) sees both Kernel and User -> Conflict (4)!
+    let ops2: [|gs|::GsOp; 1] = [|gs|::GsOp { kind: 1u8, op_id: 20u32 }];
+    let succs2: [u32; 3] = [1u32, 2u32, 2u32];
+    let blocks2: [|gs|::GsBlock; 3] = [
+        |gs|::GsBlock {
+            op_start: 0u32,
+            op_end: 0u32,
+            term_kind: 4u8,
+            edge_id: 1u32,
+            succ_start: 0u32,
+            succ_end: 2u32
+        },
+        |gs|::GsBlock {
+            op_start: 0u32,
+            op_end: 1u32,
+            term_kind: 4u8,
+            edge_id: 2u32,
+            succ_start: 2u32,
+            succ_end: 3u32
+        },
+        |gs|::GsBlock {
+            op_start: 0u32,
+            op_end: 0u32,
+            term_kind: 0u8,
+            edge_id: 99u32,
+            succ_start: 0u32,
+            succ_end: 0u32
+        }
+    ];
+    let conflict_err: |gs|::GsCheckResult = |gs|::validate_gs_regime(
+        3u64,
+        0u64,
+        false,
+        @blocks2[..],
+        @ops2[..],
+        @succs2[..],
+        @mutable states[..],
+        @mutable worklist[..]
+    );
+    require_true(conflict_err.error_code == 4u8 && conflict_err.site_id == 99u32);
+}
+
+public machine test_fx_control_save_restore_invalidation_and_join()
+    satisfies Stage06EffectsCheckTests::run
+    crashes? Trap
+    terminates?
+{
+    // Scenario 1 (valid):
+    //   op 0: fxsave64 to exclusive slot 2 (root mask 4) while Canonical -> marks bit 2
+    //   op 1: fxrstor64 from arbitrary untrusted slot 5 -> control becomes Arbitrary(op 101)
+    //   op 2: fxrstor64 from unmodified canonical slot 2 -> control restored to Canonical!
+    //   op 3: float/call op -> accepted!
+    mutable ops: [|fx|::FxOp; 4] = [
+        |fx|::FxOp {
+            kind: 1u8,
+            op_id: 100u32,
+            image_slot: 2u32,
+            root_mask: 4u64,
+            is_exclusive_static: true
+        },
+        |fx|::FxOp {
+            kind: 2u8,
+            op_id: 101u32,
+            image_slot: 5u32,
+            root_mask: 32u64,
+            is_exclusive_static: false
+        },
+        |fx|::FxOp {
+            kind: 2u8,
+            op_id: 102u32,
+            image_slot: 2u32,
+            root_mask: 4u64,
+            is_exclusive_static: true
+        },
+        |fx|::FxOp {
+            kind: 4u8,
+            op_id: 103u32,
+            image_slot: 0u32,
+            root_mask: 0u64,
+            is_exclusive_static: false
+        }
+    ];
+    let blocks: [|fx|::FxBlock; 1] = [|fx|::FxBlock { op_start: 0u32, op_end: 4u32, term_kind: 0u8, edge_id: 50u32, succ_start: 0u32, succ_end: 0u32 }];
+    let succs: [u32; 1] = [0u32];
+    let ef: |fx|::FxState = |fx|::empty_fx_state();
+    mutable states: [|fx|::FxState; 2] = [ef, ef];
+    mutable worklist: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+
+    let r1: |fx|::FxCheckResult = |fx|::validate_fx_control(1u64, 0u64, @blocks[..], @ops[..], @succs[..], @mutable states[..], @mutable worklist[..]);
+    require_true(r1.error_code == 0u8);
+
+    // Scenario 2 (invalidated image): overwrite root 4 before restoring slot 2 ->
+    // fxrstor64 at op 102 leaves Arbitrary(102), and op 103 (float/call) refuses!
+    let ops_mut: [|fx|::FxOp; 5] = [
+        |fx|::FxOp {
+            kind: 1u8,
+            op_id: 100u32,
+            image_slot: 2u32,
+            root_mask: 4u64,
+            is_exclusive_static: true
+        },
+        |fx|::FxOp {
+            kind: 3u8,
+            op_id: 104u32,
+            image_slot: 0u32,
+            root_mask: 4u64,
+            is_exclusive_static: false
+        },
+        |fx|::FxOp {
+            kind: 2u8,
+            op_id: 101u32,
+            image_slot: 5u32,
+            root_mask: 32u64,
+            is_exclusive_static: false
+        },
+        |fx|::FxOp {
+            kind: 2u8,
+            op_id: 102u32,
+            image_slot: 2u32,
+            root_mask: 4u64,
+            is_exclusive_static: true
+        },
+        |fx|::FxOp {
+            kind: 4u8,
+            op_id: 103u32,
+            image_slot: 0u32,
+            root_mask: 0u64,
+            is_exclusive_static: false
+        }
+    ];
+    let blocks_mut: [|fx|::FxBlock; 1] = [|fx|::FxBlock { op_start: 0u32, op_end: 5u32, term_kind: 0u8, edge_id: 50u32, succ_start: 0u32, succ_end: 0u32 }];
+    let r2: |fx|::FxCheckResult = |fx|::validate_fx_control(1u64, 0u64, @blocks_mut[..], @ops_mut[..], @succs[..], @mutable states[..], @mutable worklist[..]);
+    require_true(r2.error_code == 1u8 && r2.site_id == 103u32 && r2.source_fxrstor_op == 102u32);
+}
+
+public machine test_operational_reachable_return_and_must_effect_dataflow()
+    satisfies Stage06EffectsCheckTests::run
+    crashes? Trap
+    terminates?
+{
+    // Diamond CFG (4 blocks):
+    //   0: body_must = MUST_SUSPEND (1), branches to {1, 2}
+    //   1: body_must = MUST_BLOCK (2), jumps to 3
+    //   2: body_must = 0, jumps to 3
+    //   3: Return (body_must = 0)
+    // Every path to return 3 suspends (bit 0), only one path blocks -> must_mask == 1!
+    let blocks: [|op|::OpEffectBlock; 4] = [
+        |op|::OpEffectBlock {
+            is_return: false,
+            body_must_mask: 1u8,
+            edge_must_mask: 0u8,
+            succ_start: 0u32,
+            succ_end: 2u32
+        },
+        |op|::OpEffectBlock {
+            is_return: false,
+            body_must_mask: 2u8,
+            edge_must_mask: 0u8,
+            succ_start: 2u32,
+            succ_end: 3u32
+        },
+        |op|::OpEffectBlock {
+            is_return: false,
+            body_must_mask: 0u8,
+            edge_must_mask: 0u8,
+            succ_start: 3u32,
+            succ_end: 4u32
+        },
+        |op|::OpEffectBlock {
+            is_return: true,
+            body_must_mask: 0u8,
+            edge_must_mask: 0u8,
+            succ_start: 0u32,
+            succ_end: 0u32
+        }
+    ];
+    let succs: [u32; 4] = [1u32, 2u32, 3u32, 3u32];
+    mutable reachable: [bool; 4] = [false, false, false, false];
+    mutable stack: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable in_must: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+
+    require_true(|op|::has_reachable_normal_return(4u64, 0u64, @blocks[..], @succs[..], @mutable reachable[..], @mutable stack[..]));
+    let m1: u8 = |op|::compute_machine_must(4u64, 0u64, @blocks[..], @succs[..], @mutable reachable[..], @mutable in_must[..]);
+    require_true(m1 == 1u8);
+
+    // If block 2 also blocks (body_must = 2), then BOTH suspend & block are guaranteed (mask = 3)!
+    let blocks2: [|op|::OpEffectBlock; 4] = [
+        |op|::OpEffectBlock {
+            is_return: false,
+            body_must_mask: 1u8,
+            edge_must_mask: 0u8,
+            succ_start: 0u32,
+            succ_end: 2u32
+        },
+        |op|::OpEffectBlock {
+            is_return: false,
+            body_must_mask: 2u8,
+            edge_must_mask: 0u8,
+            succ_start: 2u32,
+            succ_end: 3u32
+        },
+        |op|::OpEffectBlock {
+            is_return: false,
+            body_must_mask: 2u8,
+            edge_must_mask: 0u8,
+            succ_start: 3u32,
+            succ_end: 4u32
+        },
+        |op|::OpEffectBlock {
+            is_return: true,
+            body_must_mask: 0u8,
+            edge_must_mask: 0u8,
+            succ_start: 0u32,
+            succ_end: 0u32
+        }
+    ];
+    let m2: u8 = |op|::compute_machine_must(4u64, 0u64, @blocks2[..], @succs[..], @mutable reachable[..], @mutable in_must[..]);
+    require_true(m2 == 3u8);
+}
+
+public machine test_service_reach_well_formedness_and_parent_closure()
+    satisfies Stage06EffectsCheckTests::run
+    crashes? Trap
+    terminates?
+{
+    // Services: 10 (no parents), 20 (parent 10), 30 (parents 10, 20)
+    let decls: [|op|::ServiceDeclRow; 3] = [
+        |op|::ServiceDeclRow { service_id: 10u64, parent_start: 0u32, parent_end: 0u32 },
+        |op|::ServiceDeclRow { service_id: 20u64, parent_start: 0u32, parent_end: 1u32 },
+        |op|::ServiceDeclRow { service_id: 30u64, parent_start: 1u32, parent_end: 3u32 }
+    ];
+    let parents: [u64; 3] = [10u64, 10u64, 20u64];
+
+    let good: [u64; 3] = [10u64, 20u64, 30u64];
+    require_true(|op|::validate_service_row(@good[..], 3u64, @decls[..], 3u64, @parents[..], true) == 0u8);
+
+    // Duplicate/unsorted -> REACH_ERR_NOT_INCREASING (1)
+    let bad_order: [u64; 2] = [20u64, 10u64];
+    require_true(|op|::validate_service_row(@bad_order[..], 2u64, @decls[..], 3u64, @parents[..], true) == 1u8);
+
+    // Undeclared service 99 -> REACH_ERR_UNDECLARED (2)
+    let bad_decl: [u64; 2] = [10u64, 99u64];
+    require_true(|op|::validate_service_row(@bad_decl[..], 2u64, @decls[..], 3u64, @parents[..], true) == 2u8);
+
+    // Omitting parent 20 for service 30 -> REACH_ERR_OMITS_PARENT (3) when check_parents=true, OK when false.
+    let bad_parent: [u64; 2] = [10u64, 30u64];
+    require_true(|op|::validate_service_row(@bad_parent[..], 2u64, @decls[..], 3u64, @parents[..], true) == 3u8);
+    require_true(|op|::validate_service_row(@bad_parent[..], 2u64, @decls[..], 3u64, @parents[..], false) == 0u8);
+}

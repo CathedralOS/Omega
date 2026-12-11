@@ -17,8 +17,12 @@ public machine encode_psi_module(
     terminates?
 {
     |pw_cod|::reset_psi_buffer(out);
-    transition prog.ok && m.ok && m.machine_count < |pw_cod|::PSI_MAX_MACHINES {
-        true -> write_hdr(prog, m, out),
+    transition {
+        m.build_invocation -> {
+            out.err_code = |pw_cod|::PSI_ERR_INVOCATION_ONLY;
+            false
+        },
+        prog.ok && m.ok && m.machine_count < |pw_cod|::PSI_MAX_MACHINES -> write_hdr(prog, m, out),
         _ -> fail_enc(out)
     }
     machine write_type_catalog(
@@ -1650,7 +1654,7 @@ public machine run_psi_module(
     |pw_cod|::reset_shapes(st, 0);
     st.work_budget = budget;
     st.steps = 0;
-    transition m.ok && m.entry_machine_id > 0 {
+    transition m.ok && !m.build_invocation && m.entry_machine_id > 0 {
         true -> start_entry(m, budget, st),
         _ -> |pw_cod|::PsiExecResult {
                 outcome: |pw_cod|::PSI_OUTCOME_FAULTED,
@@ -2207,7 +2211,7 @@ public machine run_psi_build_module(
     |pw_cod|::reset_shapes(st, 0);
     st.work_budget = budget;
     st.steps = 0;
-    transition m.ok && m.entry_machine_id > 0 && ticket != 0 {
+    transition m.ok && !m.build_invocation && m.entry_machine_id > 0 && ticket != 0 {
         true -> start_entry(m, budget, ticket, st, host),
         _ -> fail_start(host)
     }
@@ -2432,6 +2436,44 @@ public machine psi_exec_step_or_host(
 ) -> |pw_cod|::PsiHostStep
     terminates?
 {
+    transition m.build_invocation {
+        true -> |pw_cod|::PsiHostStep {
+                status: |pw_cod|::PSI_OUTCOME_FAULTED,
+                frame: 0,
+                oidx: 0,
+                cid: 0,
+                exit_code: 0
+            },
+        _ -> step_external_call(m, st)
+    }
+}
+
+// Return only source-bound requests for this in-process invocation. Application
+// service numbers are not Build request identities.
+public machine psi_exec_step_for_build(
+    m: @|pw_cod|::PsiModule,
+    st: @mutable |pw_cod|::PsiExecState
+) -> |pw_cod|::PsiHostStep
+    terminates?
+{
+    transition m.build_invocation && m.ok {
+        true -> step_external_call(m, st),
+        _ -> |pw_cod|::PsiHostStep {
+                status: |pw_cod|::PSI_OUTCOME_FAULTED,
+                frame: 0,
+                oidx: 0,
+                cid: 0,
+                exit_code: 0
+            }
+    }
+}
+
+machine step_external_call(
+    m: @|pw_cod|::PsiModule,
+    st: @mutable |pw_cod|::PsiExecState
+) -> |pw_cod|::PsiHostStep
+    terminates?
+{
     let cur_steps: u64 = st.steps;
     transition {
         st.frame_depth == 0 -> |pw_cod|::PsiHostStep {
@@ -2470,7 +2512,7 @@ public machine psi_exec_step_or_host(
         let f: u64 = st.frame_depth - 1;
         let bslot: u64 = st.frame_blk[f];
         let pc: u64 = st.frame_pc[f];
-        transition bslot < |pw_cod|::PSI_MAX_BLKS {
+        let step: |pw_cod|::PsiHostStep = match bslot < |pw_cod|::PSI_MAX_BLKS {
             true -> chk_op(m, st, f, bslot, pc),
             _ -> |pw_cod|::PsiHostStep {
                     status: |pw_cod|::PSI_OUTCOME_FAULTED,
@@ -2479,7 +2521,16 @@ public machine psi_exec_step_or_host(
                     oidx: 0,
                     cid: 0
                 }
-        }
+        };
+        // Polling a pending Build effect leaves the VM unchanged until completion.
+        match step.status == |pw_cod|::PSI_STEP_BUILD_REQUEST {
+            true -> {
+                st.steps = cur_steps;
+            },
+            _ -> {
+            }
+        };
+        step
     }
     machine chk_op(
         m: @|pw_cod|::PsiModule,
@@ -2512,8 +2563,25 @@ public machine psi_exec_step_or_host(
         let is_call: bool = tag == |pw_cod|::P_OP_CALL || tag == |pw_cod|::P_OP_CALL_UNIT || tag == |pw_cod|::P_OP_BOUND_CALL;
         let is_service: bool = (cid >= |pw_cod|::HOST_SVC_MIN && cid <= |pw_cod|::HOST_SVC_MAX) || cid == |pw_cod|::HOST_SVC_FOREIGN_LLDIV || cid == |pw_cod|::HOST_SVC_FOREIGN_MEMSET;
         transition {
-            tag == |pw_cod|::P_OP_IO_CALL -> yield_host(st, f, oidx, |pw_cod|::HOST_SVC_IO_CALL),
-            is_call && is_service -> yield_host(st, f, oidx, cid),
+            // Keep the instruction pending until the Build host accepts its operands and result.
+            m.build_invocation && is_call && m.op_build_request[oidx] != 0 ->
+                |pw_cod|::PsiHostStep {
+                    status: |pw_cod|::PSI_STEP_BUILD_REQUEST,
+                    exit_code: 0,
+                    frame: f,
+                    oidx: oidx,
+                    cid: m.op_source_boundary[oidx] as u64
+                },
+            m.build_invocation && (tag == |pw_cod|::P_OP_IO_CALL || (is_call && m.op_source_boundary[oidx] != 0 && m.op_source_boundary[oidx] as u64 == cid)) ->
+                |pw_cod|::PsiHostStep {
+                    status: |pw_cod|::PSI_OUTCOME_FAULTED,
+                    frame: f,
+                    oidx: oidx,
+                    cid: cid,
+                    exit_code: 0
+                },
+            !m.build_invocation && tag == |pw_cod|::P_OP_IO_CALL -> yield_host(st, f, oidx, |pw_cod|::HOST_SVC_IO_CALL),
+            !m.build_invocation && is_call && is_service -> yield_host(st, f, oidx, cid),
             _ -> run_plain(m, st, f)
         }
     }

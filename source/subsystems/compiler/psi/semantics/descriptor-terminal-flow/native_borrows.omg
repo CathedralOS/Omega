@@ -1,0 +1,221 @@
+/*
+    1:1 Omega port of `native_borrows.rs`:
+    captured storage source classification (`StorageAddress`, `DescriptorPayload`,
+    `AccessInterpretation`, `ByteWindow`), fixed-array window recast rule,
+    byte-window suffix validation, and native-address borrow enclosing-storage
+    & formation-origin decisions.
+*/
+
+public const SEGMENT_FIELD: u32 = 0u32;
+public const SEGMENT_FIXED_INDEX: u32 = 1u32;
+public const SEGMENT_FIXED_RANGE: u32 = 2u32;
+public const SEGMENT_RUNTIME_INDEX: u32 = 3u32;
+
+public const BACKING_NONE: u32 = 0u32;
+public const BACKING_STORAGE_ADDRESS: u32 = 1u32;
+public const BACKING_DESCRIPTOR_PAYLOAD: u32 = 2u32;
+public const BACKING_ACCESS_INTERPRETATION: u32 = 3u32;
+public const BACKING_BYTE_WINDOW: u32 = 4u32;
+
+public data PrefixShapeFacts [copy] {
+    is_fixed_array: bool;
+    is_byte_sequence: bool;
+    is_plain_owned: bool;
+    is_descriptor: bool;
+    is_access_projection: bool;
+    has_runtime_path_tip: bool;
+    has_primitive_projection: bool;
+}
+
+public data CaptureClassification [copy] {
+    valid: bool;
+    prefix_length: u64;
+    has_projection: bool;
+    backing: u32;
+}
+
+public data ObservedAddressSource [copy] {
+    has_pointee: bool;
+    pointee_type_id: u32;
+    has_projection: bool;
+}
+
+public data NativeBorrowDecision [copy] {
+    valid: bool;
+    records_native_borrow: bool;
+    needs_native_formation_origin: bool;
+    enclosing_source_count: u64;
+}
+
+machine find_first_runtime_index_loop(
+    path_segments: @[u32],
+    segment_index: u64
+) -> u64
+    requires segment_index <= path_segments.length
+    ensures result <= path_segments.length
+    terminates by path_segments.length - segment_index
+{
+    match segment_index == path_segments.length {
+        true -> path_segments.length,
+        false ->
+            match path_segments[segment_index] == SEGMENT_RUNTIME_INDEX {
+                true -> segment_index,
+                false -> find_first_runtime_index_loop(path_segments, segment_index + 1u64)
+            }
+    }
+}
+
+machine byte_window_suffix_valid_loop(
+    path_segments: @[u32],
+    segment_index: u64
+) -> bool
+    requires segment_index <= path_segments.length
+    terminates by path_segments.length - segment_index
+{
+    match segment_index == path_segments.length {
+        true -> true,
+        false -> {
+            let segment_kind: u32 = path_segments[segment_index];
+            match segment_kind == SEGMENT_RUNTIME_INDEX || segment_kind == SEGMENT_FIXED_INDEX {
+                true -> byte_window_suffix_valid_loop(path_segments, segment_index + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+public machine classify_captured_storage_source(
+    path_segments: @[u32],
+    prefix_facts: PrefixShapeFacts
+) -> CaptureClassification {
+    let prefix_length: u64 = find_first_runtime_index_loop(path_segments, 0u64);
+    match prefix_length == path_segments.length {
+        true ->
+            match path_segments.length > 0u64 && path_segments[path_segments.length - 1u64] == SEGMENT_FIXED_RANGE {
+                true ->
+                    match prefix_facts.is_plain_owned && prefix_facts.is_fixed_array {
+                        true ->
+                            CaptureClassification {
+                                valid: true,
+                                prefix_length: path_segments.length - 1u64,
+                                has_projection: true,
+                                backing: BACKING_STORAGE_ADDRESS
+                            },
+                        false -> CaptureClassification {
+                                valid: false,
+                                prefix_length: 0u64,
+                                has_projection: false,
+                                backing: BACKING_NONE
+                            }
+                    },
+                false -> CaptureClassification {
+                        valid: true,
+                        prefix_length: prefix_length,
+                        has_projection: false,
+                        backing: BACKING_STORAGE_ADDRESS
+                    }
+            },
+        false -> {
+            let backing: u32 = match prefix_facts.is_byte_sequence {
+                true -> BACKING_BYTE_WINDOW,
+                false ->
+                    match prefix_facts.is_plain_owned {
+                        true -> BACKING_STORAGE_ADDRESS,
+                        false ->
+                            match prefix_facts.is_descriptor {
+                                true -> BACKING_DESCRIPTOR_PAYLOAD,
+                                false ->
+                                    match prefix_facts.is_access_projection {
+                                        true -> BACKING_ACCESS_INTERPRETATION,
+                                        false -> BACKING_NONE
+                                    }
+                            }
+                    }
+            };
+            match backing == BACKING_NONE {
+                true -> CaptureClassification {
+                        valid: false,
+                        prefix_length: 0u64,
+                        has_projection: false,
+                        backing: BACKING_NONE
+                    },
+                false -> {
+                    let suffix_allowed: bool = match backing == BACKING_BYTE_WINDOW {
+                        true -> byte_window_suffix_valid_loop(path_segments, prefix_length),
+                        false -> true
+                    };
+                    match suffix_allowed && (prefix_facts.has_runtime_path_tip || prefix_facts.has_primitive_projection) {
+                        true -> CaptureClassification {
+                                valid: true,
+                                prefix_length: prefix_length,
+                                has_projection: true,
+                                backing: backing
+                            },
+                        false -> CaptureClassification {
+                                valid: false,
+                                prefix_length: 0u64,
+                                has_projection: false,
+                                backing: BACKING_NONE
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine count_enclosing_observations_loop(
+    sources: @[ObservedAddressSource],
+    exact: bool,
+    referent_type_id: u32,
+    source_index: u64,
+    enclosing_count: u64
+) -> u64
+    requires source_index <= sources.length
+    requires enclosing_count <= source_index
+    ensures result <= sources.length
+    terminates by sources.length - source_index
+{
+    match source_index < sources.length {
+        false -> enclosing_count,
+        true -> {
+            let observed: ObservedAddressSource = sources[source_index];
+            let is_enclosing: bool = !exact || !observed.has_pointee || observed.pointee_type_id != referent_type_id;
+            let next_count: u64 = match is_enclosing && enclosing_count < sources.length {
+                true -> enclosing_count + 1u64,
+                false -> enclosing_count
+            };
+            count_enclosing_observations_loop(sources, exact, referent_type_id, source_index + 1u64, next_count)
+        }
+    }
+}
+
+public machine evaluate_native_address_borrow(
+    result_is_reference: bool,
+    referent_type_id: u32,
+    sources: @[ObservedAddressSource],
+    exact: bool,
+    parameter_count: u64,
+    opaque: bool
+) -> NativeBorrowDecision {
+    match !result_is_reference {
+        true -> NativeBorrowDecision {
+                valid: false,
+                records_native_borrow: false,
+                needs_native_formation_origin: false,
+                enclosing_source_count: 0u64
+            },
+        false -> {
+            let known: bool = sources.length > 0u64;
+            let enclosing_count: u64 = count_enclosing_observations_loop(sources, exact, referent_type_id, 0u64, 0u64);
+            let needs_native_formation: bool = enclosing_count > 0u64;
+            let needs_origin: bool = !known || opaque || needs_native_formation || parameter_count > 0u64;
+            NativeBorrowDecision {
+                valid: true,
+                records_native_borrow: known,
+                needs_native_formation_origin: needs_origin,
+                enclosing_source_count: enclosing_count
+            }
+        }
+    }
+}

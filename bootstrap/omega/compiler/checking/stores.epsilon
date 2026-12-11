@@ -57,7 +57,39 @@ machine OmegaScalarCompiler::check_declared_local(
         OmegaLocalBindingRole::Declared -> return self.check_typed_local(source, index, state_index, statement_offset, slot, local)
         OmegaLocalBindingRole::Subject{pattern} -> return self.check_pattern_subject(source, index, state_index, statement_offset, slot, pattern)
         OmegaLocalBindingRole::Field{subject, pattern_field} -> return self.check_pattern_local(source, state_index, statement_offset, slot, pattern_field)
+        OmegaLocalBindingRole::MatchSubject{subject} -> return self.check_match_subject_local(source, state_index, statement_offset, slot, local, subject)
     }
+}
+
+machine OmegaScalarCompiler::check_match_subject_local(
+    @mutable self, source: @[u8], state_index: i32, statement_offset: i32,
+    local_index: i32, local: OmegaLocalDataStatementSyntax, subject: i32
+) -> i32 {
+    let kind: i32 = self.cell_types[49152 + subject];
+    transition (kind > 0) && ((omega_unsigned_width(kind) > 0) || (omega_signed_width(kind) > 0)) {
+        true -> local_name(kind)
+        _ -> unsupported(local.start)
+    }
+    machine local_name(kind: i32) {
+        transition self.value_cell(source, state_index, statement_offset,
+            local.name.start, local.name.end) < 0 {
+            true -> local_scope(kind)
+            _ -> rejected(10, local.name.start)
+        }
+    }
+    machine local_scope(kind: i32) {
+        transition self.resolve_machine(source, local.name.start, local.name.end) < 0 {
+            true -> local_storage(kind)
+            _ -> unsupported(local.name.start)
+        }
+    }
+    machine local_storage(kind: i32) {
+        self.local_befores[local_index] = statement_offset;
+        self.record_local_guard(local_index);
+        return self.require_cell(source, state_index, 16384 + local_index, kind);
+    }
+    machine unsupported(at: i32) { self.record_incomplete(4, at); return 0; }
+    machine rejected(code: i32, at: i32) { self.record_reject(code, 4, at); return 0; }
 }
 
 machine OmegaScalarCompiler::check_typed_local(

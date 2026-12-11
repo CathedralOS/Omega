@@ -39,12 +39,12 @@ bound holds.
 
 ## Carrier invariants
 
-An explicitly declared owned variable-fill carrier, such as `FixedVec<T, N>`,
+An explicitly declared owned variable-fill carrier, such as `FixedVec<Element, CAPACITY>`,
 has exact capacity and live length. Zero-initialization sets live length to
 zero. A borrowed slice exposes only the live initialized prefix, never unused
 capacity. Domain qualification may constrain elements or content but never
-creates variable-fill geometry: `[T; N] in D` stays a fixed array of exactly
-`N` elements. Every length-changing mutation, assignment, call, return, case
+creates variable-fill geometry: `[Element; COUNT] in Domain` stays a fixed array of exactly
+`COUNT` elements. Every length-changing mutation, assignment, call, return, case
 payload, and control-flow edge must preserve:
 
 - live length within capacity matching the initialized prefix;

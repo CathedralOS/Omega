@@ -183,8 +183,12 @@ handle. Every helper body is checked. Only executed calls contribute a
 selection, and each target retains its own provider. The file's own imports resolve each designated Product operand.
 During Build lookup, Product machine headers retain their parameters, return
 types and source spans. Free machine bodies occupy one brace-delimited span.
-Provider implementations retain the bodies used to check their forwarding
-contracts. Product compilation checks the deferred bodies before publication.
+Provider implementations retain their checked signatures and forwarding bodies.
+During Build replay, a ProcessExit implementation whose body needs another
+backend keeps its source location. Selecting it for Alpha reports Incomplete
+at that body. A separate target can select it while Alpha uses the checked
+native forwarder. Product compilation checks its demanded bodies before
+publication.
 [Build designators](../../../wiki/spec/build/declarations.md)
 
 An incomplete activation stops before code publication. A completed pure
@@ -211,8 +215,19 @@ a `BuildProduct::Package`, and may select providers for its targets. Conflicting
 selections for the same service and target refuse the deployment. A captured
 core package supplies its empty default Build. Dependency Packages may register
 their own transitive `Path` and `Bundled` dependencies and per-edge service
-ceilings; cycles and unreachable non-core packages refuse before Product
-compilation. To prepare this embedding, pass the snapshot, immutable commit,
+ceilings. Cycles and unreachable non-core packages refuse before Product
+compilation.
+
+A reached `Build::service` for a file supplied to the Build retains its
+checked declaration. For an external file outside that Build scope, it
+retains the requesting package, file import and authored service operand.
+After every package registration is authenticated, Product compilation checks
+the imported file for one visible, non-generic boundary trait. This applies
+to a reached descriptor even when the Build never installs it on an edge.
+A descriptor in an uncalled helper issues no Product request. An installed
+ceiling uses the service from its requester's own Product graph.
+
+To prepare this embedding, pass the snapshot, immutable commit,
 request, output path and package roots in ordinal order to the origin verifier
 with `--embedding FILE`. The hosted command uses `omega` on `PATH` to build
 its version-two source-row reader. Use `--omega PATH` to choose the compiler
@@ -993,8 +1008,8 @@ argument evaluation. The storage test forwards the final two bytes of the
 construction input and reads the last byte through a nested call.
 [Shared slice checking](checking/shared_slices.epsilon) · [Alpha slice emission](alpha/shared_slices.epsilon)
 
-For a shared fixed-array parameter `block: @[T; N]`, `block as @[T]`
-yields a descriptor spanning the same `N` elements. An explicit borrow of an
+For a shared fixed-array parameter `block: @[Element; COUNT]`, `block as @[Element]`
+yields a descriptor spanning the same `COUNT` elements. An explicit borrow of an
 owned array place can form the same view. Both use the checked range's backing,
 element stride, loan and return provenance. The parser retains other reference
 cast targets for later checking. General layout reinterpretation and mutable
@@ -1022,11 +1037,11 @@ copyable record and a proof that the index is within the live element count.
 The resulting record can outlive a later write to the source array.
 [Record slice tests](../../../tests/fixtures/bootstrap/compiler_cases/record_slices)
 
-An exclusive parameter `view: @mutable [T]` can receive a writable array
+An exclusive parameter `view: @mutable [Element]` can receive a writable array
 range or a reborrow of another exclusive descriptor. The caller holds the
 backing loan while it evaluates the other arguments. A callee can forward
-the descriptor to a shared reader or assign `view[i] = value` after proving
-`i < view.length`. Copyable records use their complete layout and packed
+the descriptor to a shared reader or assign `view[index] = value` after proving
+`index < view.length`. Copyable records use their complete layout and packed
 bytes retain their neighbors. Two explicit constant endpoints give the
 narrowed descriptor a known length, including zero for an empty range.
 [Exclusive slice tests](../../../tests/fixtures/bootstrap/compiler_cases/exclusive_slices)
@@ -1069,7 +1084,7 @@ Index bounds come from literals, immutable snapshots, declared scalar-field
 upper bounds, or explicit checked machine entry requirements. The requirement
 profile supports `true`, conjunction, and unsigned formal or projected-field
 bounds against a literal using `<`, `<=`, `>` and `>=`. An exact unsigned addition by a literal translates both endpoints. For
-example, a checked `i + 3` is at least three, and `i < 100` also bounds the
+example, a checked `index + 3` is at least three, and `index < 100` also bounds the
 result by 102. The caller must first establish that the addition fits its carrier.
 [Record-field order contracts](../../../tests/fixtures/bootstrap/compiler_cases/record_order)
 can compare an unsigned parameter with a field of a shared record parameter.
@@ -1255,7 +1270,7 @@ a constructor and one argument, so `Pair<u8, List<@[u16]>>` retains the
 argument order and the reference to the inner slice. A numeric or Boolean
 literal argument points to its expression node. In `Lanes<f32, 4>` the first
 argument is a type, and the second retains the integer spelling and suffix.
-Cast targets use the same named-type grammar. Parentheses in `(x as u32) < y`
+Cast targets use the same named-type grammar. Parentheses in `(value as u32) < limit`
 separate the cast from the comparison. A leading lifetime list
 belongs to its named constructor. Both closers in `>>` keep their own positions
 in type syntax. Generic layout and substitution still require resolution.
@@ -1277,7 +1292,7 @@ type receiver. Scalar lowering reports incomplete at the call until it can
 resolve that applied requirement.
 
 A qualified type owns its carrier and the domain terms selected by the author,
-in order. In `Extent in Granted & Resident<P, Source>` the second term retains
+in order. In `Extent in Granted & Resident<Provider, Source>` the second term retains
 both static arguments. Scalar and array checking select a built-in numeric
 policy only when it is the entire qualification and has no arguments.
 
@@ -1295,7 +1310,7 @@ transition condition. The [operand parser](parser/type_operands.epsilon)
 tries the ordinary type grammar on a snapshot. If the surrounding expression
 requires a comparison instead, it keeps the original expression and tables.
 
-A fixed-array type in an expression, such as `Kind == [Element; N]`, points
+A fixed-array type in an expression, such as `Kind == [Element; COUNT]`, points
 into the same type-reference tree as a field annotation. Each reference prefix
 owns its access and lifetime. In `@'a mutable @'b [u8]`, the outer reference
 can replace the inner view, and the inner view gives shared access to the bytes.
@@ -1303,7 +1318,7 @@ Compilation still requires a checked specialization before using a type operand.
 
 A data declaration or alias retains lifetime, type and typed constant
 parameters in the same ordered table used by machine signatures. In
-`Lanes<T, const N: u64>`, the array field `[T; N]` retains the element type
+`Lanes<Element, const COUNT: u64>`, the array field `[Element; COUNT]` retains the element type
 and extent name in its declaring scope. Specialization is still required
 before layout or execution. A data declaration can forward lifetimes through
 a named field type. In `source/library/system/calling.omg`, the `Rejected` case of
@@ -1356,7 +1371,7 @@ declarations own separate parameter ranges and may reuse a name. A duplicate
 within a list and the retired `Policy satisfies CallingPolicy` binder are syntax
 errors. Executable construction reports incomplete at a machine's first
 static binder until it can check and instantiate its arguments.
-A conformance such as `CAbiPolicy<T> satisfies |layout|::FixedLayout<T>`
+A conformance such as `CAbiPolicy<Record> satisfies |layout|::FixedLayout<Record>`
 owns its parameter range. A `public machine` inside its body belongs to that
 conformance. Selecting a service provider requires a concrete implementation.
 An unapplied family is refused even when its target service has no parameters.
@@ -1596,7 +1611,7 @@ terminal/value/self targets, continuations, and `match` remain implementation-
 incomplete. Richer expressions and statements likewise stop the root as
 incomplete, and no body is skipped as opaque text.
 Local-data statements retain `let name: Type` and `mutable name: Type` in a
-dedicated row, along with any initializer. `mutable` is contextual, so `let mutable: T;` still binds an
+dedicated row, along with any initializer. `mutable` is contextual, so `let mutable: Value;` still binds an
 immutable local named `mutable`. Locals share the borrow-capable type engine and the
 same bounded expression reducer as assignments, including repeatable postfix
 indexing with path or decimal indexes and the same canonical range shapes;
@@ -1609,8 +1624,8 @@ reuse the same reducer.
 Casts reuse the expression and type engines for assignments, locals and
 both kinds of call argument. A carrier target retains its type handle.
 Each explicit domain addition, removal or retention keeps its domain span. In
-`value as T +D` the added-domain row owns the completed carrier expression.
-The carrier span ends at `T` and the outer span ends at `D`. A bare sign
+`value as BaseType +Domain` the added-domain row owns the completed carrier expression.
+The carrier span ends at `BaseType` and the outer span ends at `Domain`. A bare sign
 following a cast starts a domain entry. Parentheses permit arithmetic on its
 result. A single `as` accounts for all its entries together. The scalar
 compiler checks the input and output arithmetic policies before evaluating
@@ -1638,7 +1653,7 @@ names its entry with the final authored declaration-path member. Machine and
 termination-witness paths share the general path-member arena. A machine
 snapshots its declaration path before reading parameter types and clauses. A trailing
 parameter comma rejects as malformed. Constrained slice elements and the
-`Slice<T>` spelling, return types placed after clauses, other generics, remaining
+`Slice<Element>` spelling, return types placed after clauses, other generics, remaining
 machine-clause forms beyond the supported contracts, and `boundary` forms; target
 declarations and public target-scoped combinations, other public roots,
 other bodyless declarations, and other body forms
@@ -1719,7 +1734,7 @@ written as `@[@[u8]]`.
 Compact kind/index ledgers reach the use/data/machine rows and field/case child
 spans instead of duplicating coordinates. The checker reports incomplete for indexed or intersected
 domains, combined or exclusive constraints, and expression-bound constraints.
-Other pending forms include constrained slice elements, the `Slice<T>`
+Other pending forms include constrained slice elements, the `Slice<Element>`
 spelling, rich array elements and lengths, numbered identities and field
 relevance.
 
@@ -1947,33 +1962,33 @@ Both full-product observations end with the refusal coordinate.
 ### Same-carrier cast comparison
 
 The carrier-cast rule says, “The operand of a carrier cast must carry no
-domain.” It defines `plain as T +D` as `(plain as T) as +D`. The bootstrap
+domain.” It defines `plain as BaseType +Domain` as `(plain as BaseType) as +Domain`. The bootstrap
 producer below follows this rule for arithmetic policy domains as well.
 [Carrier casts](../../../wiki/spec/language/domains.md#carrier-casts)
 
 The input below selects `main`. For each row in the table, replace the body
 of `mark` with the listed expression and use the listed type for both its
-return and `x`.
+return and `marked`.
 
 ```omega
-machine mark(n:u32 in Trapping)->u32 in Trapping {(n as u32) as +Trapping}
-machine main()->u8 {
-    let x:u32 in Trapping=mark(3 as +Trapping);
-    transition x==3 {true->pass(), _->miss()}
-    machine pass()->u8 {42}
-    machine miss()->u8 {1}
+machine mark(value: u32 in Trapping) -> u32 in Trapping { (value as u32) as +Trapping }
+machine main() -> u8 {
+    let marked: u32 in Trapping = mark(3 as +Trapping);
+    transition marked == 3 { true -> pass(), _ -> miss() }
+    machine pass() -> u8 { 42 }
+    machine miss() -> u8 { 1 }
 }
 ```
 
-| Body of `mark` | Return type and `x` | Bootstrap | Rust |
+| Body of `mark` | Return type and `marked` | Bootstrap | Rust |
 | --- | --- | --- | --- |
-| `(n as u32) as +Trapping` | `u32 in Trapping` | Reject | 42 |
-| `n as u32 +Trapping` | `u32 in Trapping` | Reject | Reject |
-| `n as u32` | `u32` | Reject | 42 |
-| `(n as u32) as -Trapping` | `u32` | Reject | Reject, absent domain |
-| `n as -Trapping` | `u32` | 42 | 42 |
-| `(n as -Trapping) as u32 +Trapping` | `u32 in Trapping` | 42 | 42 |
-| `n as +Trapping` | `u32 in Trapping` | Reject | Reject, repeated domain |
+| `(value as u32) as +Trapping` | `u32 in Trapping` | Reject | 42 |
+| `value as u32 +Trapping` | `u32 in Trapping` | Reject | Reject |
+| `value as u32` | `u32` | Reject | 42 |
+| `(value as u32) as -Trapping` | `u32` | Reject | Reject, absent domain |
+| `value as -Trapping` | `u32` | 42 | 42 |
+| `(value as -Trapping) as u32 +Trapping` | `u32 in Trapping` | 42 | 42 |
+| `value as +Trapping` | `u32 in Trapping` | Reject | Reject, repeated domain |
 
 The bootstrap producer was 839,302 Epsilon bytes, SHA-256
 `e30d71de073d6933f0e4a9ac3b6b530284443e50f06098ad7f4e4d29d4cfb601`.
@@ -1993,7 +2008,7 @@ identical scalar carrier and produces the plain target qualification.
 Its `operations/lowering/src/read/casts.rs` Git blob
 `dc22719ef09bb175c5e1fa7c8745984c65e926d5` also appears in
 `87e11d9cecd7`. The native observations above used the earlier binary.
-The same Rust ELF also compiled the retired `n as u32 in Trapping` spelling
+The same Rust ELF also compiled the retired `value as u32 in Trapping` spelling
 for a plain `u32` operand and produced exit 42. The bootstrap parser returns
 `Incomplete` at that spelling.
 
@@ -2077,8 +2092,8 @@ supports scalar carriers (`bool`, `u8`, `u32`, `i32` including `-2147483648`
 and `-0`, and full 64-bit `u64` literals), constant-to-constant references
 across module and package boundaries, checked arithmetic (`+`, `-`, `*` with
 overflow/underflow rejection) and boolean operators (`!`, `&&`, `||`), and
-uses evaluated constants in expressions, fixed-array lengths (`[T; CAP]` and
-`[T; |alias|::CAP]`), data field bounds, machine `requires` bounds, and
+uses evaluated constants in expressions, fixed-array lengths (`[Element; CAPACITY]` and
+`[Element; |alias|::CAPACITY]`), data field bounds, machine `requires` bounds, and
 `transition` guards while respecting local/parameter shadowing, visibility,
 collision, and cycle checks. A record or sum can own a scalar constant in
 its declaring file. `Size::VALUE` and `Cost::VALUE` have distinct declaration

@@ -12,13 +12,13 @@ omega --emit-psi <file.psi> [--max-psi-output-bytes <bytes>] <root.omg>
 omega --trusted-artifact <manifest-id> [--max-psi-input-bytes <bytes>] <program.psi>
 omega --check [--floor-only] [--verify] [--validator <ExactName>]... [--every-validator] [<root.omg>]
 omega build [--allow Network] [--network-peer <ip:port> [--network-max-datagram <bytes>]] [--allow ProgramLaunch] [--program <logical-path> <executable> [--program-read <path>]... [--program-write <path>]... [--program-timeout <milliseconds>]]... [--compare-tests] <root.omg>
-omega run [--target <name>] [--run-allow ProgramLaunch] [--run-program <logical-path> <executable> [--run-program-read <path>]... [--run-program-write <path>]... [--run-program-timeout <milliseconds>]]... <root.omg> [-- <guest-arg>...]
-omega run [--target <name>] [--max-psi-input-bytes <bytes>] [--run-allow ProgramLaunch] [--run-program <logical-path> <executable> [--run-program-read <path>]... [--run-program-write <path>]... [--run-program-timeout <milliseconds>]]... <program.psi> [-- <guest-arg>...]
+omega run [--target <name>] [--run-allow ProgramLaunch] [--run-program <logical-path> <executable> [--run-program-read <path>]... [--run-program-write <path>]... [--run-program-timeout <milliseconds>]]... <root.omg> [-- <guest-argument>...]
+omega run [--target <name>] [--max-psi-input-bytes <bytes>] [--run-allow ProgramLaunch] [--run-program <logical-path> <executable> [--run-program-read <path>]... [--run-program-write <path>]... [--run-program-timeout <milliseconds>]]... <program.psi> [-- <guest-argument>...]
 omega source parse [--] <file>
 omega source format [--check] [--] <path>...
-omega source rewrite <ExactRule>... [--check] <root.omg>
-omega packages audit --kind <local|git> <locator> [--rev <rev>]
-omega packages audit [--project <dir>] [--target <name>]... [--details] ...
+omega source rewrite <ExactRule>... [--target <name>] [--check] <root.omg>
+omega packages audit --kind <local|git> <locator> [--rev <revision>]
+omega packages audit [--project <directory>] [--target <name>]... [--details] ...
 omega packages install <source> ...
 omega packages update [package-or-alias...] ...
 omega psi inspect --machine <qualified> [--target <name>] [--output <file>] <root.omg>
@@ -80,7 +80,7 @@ A writable mapping lets Build code write ordinary files. The driver publishes th
 
 ## Runtime directory mappings
 
-For both `omega run app.omg` and `omega run app.psi`, the default Product filesystem maps the caller's working directory read/write at guest `/`, regardless of where the input file lives. Running `omega run /tools/formatter.psi` from `/work/report` lets the formatter read and edit files under `/work/report`.
+For both `omega run program.omg` and `omega run program.psi`, the default Product filesystem maps the caller's working directory read/write at guest `/`, regardless of where the input file lives. Running `omega run /tools/formatter.psi` from `/work/report` lets the formatter read and edit files under `/work/report`.
 
 Passing any explicit run directory mapping replaces that default mount. For instance, `--run-directories-readonly ./docs::/input` gives the Product a read-only view of `./docs` at `/input` and hides the rest of the working directory. Each repeatable option takes one `host-directory::/guest-directory` mapping; the host path may be absolute or relative to the caller's working directory, and the guest sees the right-hand path.
 
@@ -93,7 +93,7 @@ omega run \
 
 Here the parser opens `/input/query.txt` using the guest path written in source. The first mapping allows reading that file and listing `/input`; the second also allows creating, editing, renaming, and deleting files under `/out`, subject to host permissions and the program's admitted operations. The host filesystem governs disk space and entry limits on writable mappings, even during contained runs; Omega adds no per-run disk quota.
 
-A run can combine mappings with different access modes. Live networking and program launch stay off by default and require explicit Product grants from the caller. Pass `--run-allow ProgramLaunch` with one or more `--run-program <logical-path> <executable>` bindings (and optional `--run-program-read <path>`, `--run-program-write <path>`, and `--run-program-timeout <milliseconds>` following each binding) to authorize `ProgramLauncher` for the runtime Product on both `omega run app.omg` and `omega run app.psi`. Each binding follows the same path validation, executable pinning, direct-launch confinement, and timeout rules as Build grants ([Program launch](program_launch.md#runtime-product-launches)). Build and runtime grants stay strictly isolated: `--run-allow ProgramLaunch` and `--run-program*` apply only to the runtime Product and never to `build.omg`, and a Build's `--allow ProgramLaunch` grants never carry over into the runtime Product.
+A run can combine mappings with different access modes. Live networking and program launch stay off by default and require explicit Product grants from the caller. Pass `--run-allow ProgramLaunch` with one or more `--run-program <logical-path> <executable>` bindings (and optional `--run-program-read <path>`, `--run-program-write <path>`, and `--run-program-timeout <milliseconds>` following each binding) to authorize `ProgramLauncher` for the runtime Product on both `omega run program.omg` and `omega run program.psi`. Each binding follows the same path validation, executable pinning, direct-launch confinement, and timeout rules as Build grants ([Program launch](program_launch.md#runtime-product-launches)). Build and runtime grants stay strictly isolated: `--run-allow ProgramLaunch` and `--run-program*` apply only to the runtime Product and never to `build.omg`, and a Build's `--allow ProgramLaunch` grants never carry over into the runtime Product.
 
 The driver attaches run mappings only when the Product enters the interpreter; a preparing Build, its dependencies, and its successors receive no access from them. All reads and writes stay confined to the granted roots, even across symlinks and concurrent path changes, and a missing file in a mapped directory never falls through to a wider host filesystem.
 
@@ -135,9 +135,16 @@ Pass `omega run --psi-work-budget <positive-u64>` to bound the interpreter's wor
 
 ## Source rewriting
 
-`omega source rewrite <ExactRule>... <root.omg>` applies only the exact named rules (at least one required) and rejects unknown names. Omega has no implicit style tiers, automatic rule bundles, or silent rewrites during compilation. The rule registry defines each rule's applicability and preservation argument—rechecking alone proves validity, not behavioral equivalence.
+`omega source rewrite <ExactRule>... [--target <name>] [--check] <root.omg>` applies only the exact named rules (at least one required) and rejects unknown names. Omega has no implicit style tiers, automatic rule bundles, or silent rewrites during compilation. The rule registry defines each rule's applicability and preservation argument—rechecking alone proves validity, not behavioral equivalence.
 
-The `redundant-call-markers` rule covers `suspend` and `block`. It resolves calls under the [acknowledgement contract](../language/effects.md#call-site-acknowledgements) and deletes a marker only when its axis is absent from that occurrence's checked envelope. Generic bodies use their callback upper bounds, so a currently synchronous instantiation never strips a marker the generic needs; unknown selections keep conservative requirements. The rewrite preserves the other marker, call syntax, obligations, and runtime behavior.
+Registered exact rules:
+
+- `redundant-call-markers`: covers `suspends`/`suspends?` and `blocks`/`blocks?` call-site acknowledgements under the [acknowledgement contract](../language/effects.md#call-site-acknowledgements) and deletes a marker only when its axis is absent from that occurrence's checked envelope. Generic bodies use their callback upper bounds, so a currently synchronous instantiation never strips a marker the generic needs; unknown selections keep conservative requirements. The rewrite preserves the other marker, call syntax, obligations, and runtime behavior.
+- `redundant-terminates`: removes unnecessary `terminates?` clauses on private checked machine bodies when the body is acyclic (no CFG or call-graph cycle, no inline assembly, and no unresolved termination premises) and every callee and callback binder guarantees termination.
+- `redundant-effect-clauses`: removes unnecessary `?` opt-out clauses (`crashes?`, `blocks?`, `suspends?`) on private checked machine bodies when the checked envelope proves that axis or crash cause cannot occur. Bare guaranteed clauses (`crashes`, `blocks`, `suspends`) and `reaches` ceilings are never stripped.
+- `redundant-invokes`: removes unnecessary `invokes <handler>` clauses on private checked machine bodies when `<handler>` is never synchronously invoked on any path.
+
+All machine-clause rules apply strictly to private checked bodies (`!public`, non-`boundary`, non-`asm`, non-conformance, body present) within the requested writable source root—never public exports, trait requirements, conformances, or dependency stores.
 
 Analysis uses the source's declared checking context and required selections, not an optimizer's guess or one convenient run. Edits stay within the requested writable source set—never dependency stores. The rewriter tracks exact source versions and token spans, preserves comments and untouched text, rejects ambiguous or conflicting edits, and checks for intervening file changes before committing so it never overwrites concurrent edits.
 

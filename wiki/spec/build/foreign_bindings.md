@@ -12,7 +12,7 @@ The owning package's Build binds an exact product requirement directly to a
 typed native locator:
 
 ```omega
-Build::bind_native::<WindowsAudioPlaybackIo::c_play_sound>(
+Build::bind_native::<WindowsAudioPlaybackIo::play_sound>(
 	builder,
 	windows_x86_64,
 	ForeignBinding::DllImport {
@@ -92,7 +92,7 @@ reject.
 Those two cases are the entire sum. Function-table bindings use the separate
 `FunctionFieldBinding` operand below rather than a `VtableField` case, numeric
 slot, or encoded field name. No `PointerFieldBinding` locator is added: turning
-an embedded foreign data-pointer field into a checked `@T` view uses
+an embedded foreign data-pointer field into a checked `@Value` view uses
 [freestanding table views](foreign_storage.md#freestanding-table-views)
 (`Extent in Granted` plus `|access|::view_extent`) instead of a new binding
 kind.
@@ -146,7 +146,7 @@ signature/schema identity without importing or running product code in Build.
 The formal must belong to the bound requirement application and may appear at
 any position (never inferred from type or first-parameter convention). The field
 must be a live, non-atomic `address` field of the borrowed table application;
-for `LayoutStorage<T, Policy>`, it names a semantic field of `T`, with target
+for `LayoutStorage<Value, Policy>`, it names a semantic field of `Value`, with target
 and representation fixing its physical offset under
 [representation applications](../layouts/plans.md#representation-applications).
 Wrong owners, applications, revisions, field kinds, and inaccessible selectors
@@ -392,7 +392,7 @@ attributes or environment variables. Packages still bind no executable roots
 
 Build records target-keyed foreign exports with `Build::export_native`,
 mirroring `Build::bind_native`: an exact designated product reference on the
-Omega side and a closed typed locator carrying exact `[u8; N]` wire names on the
+Omega side and a closed typed locator carrying exact `[u8; LENGTH]` wire names on the
 foreign side (never bare strings or mangled names):
 
 | ForeignExport case | Coordinates |
@@ -420,8 +420,8 @@ callable in a borrowed table names in its inbound contract which field
 implements which boundary requirement, and the foreign caller must supply a
 conforming table ([function-table bindings](#function-table-bindings)).
 
-Exported immutable data uses ordinary immutable `CLayout<T>` or
-`LayoutStorage<T, Policy>` declarations
+Exported immutable data uses ordinary immutable `CLayout<Value>` or
+`LayoutStorage<Value, Policy>` declarations
 ([layout plans](../layouts/plans.md#representation-applications)) rather than a
 `static` keyword. The compiler evaluates the declaration once, places its bytes
 in the target read-only/relro section by default (`.rdata` on PE,

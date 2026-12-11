@@ -205,33 +205,50 @@ fn append_callback_group_bytes(
     bytes: &mut Vec<u8>,
     destination: &Aarch64CallbackMaterializationDestination,
 ) -> Option<()> {
-    let reg = match destination {
-        Aarch64CallbackMaterializationDestination::Register(r) => *r,
+    let materialization_register = match destination {
+        Aarch64CallbackMaterializationDestination::Register(destination_register) => {
+            *destination_register
+        }
         Aarch64CallbackMaterializationDestination::RecordField { .. } => {
             calling_conventions::MachineRegister::Aarch64X(16)
         }
     };
-    let calling_conventions::MachineRegister::Aarch64X(idx) = reg else {
+    let calling_conventions::MachineRegister::Aarch64X(materialization_register_index) =
+        materialization_register
+    else {
         return None;
     };
-    if idx > 30 {
+    if materialization_register_index > 30 {
         return None;
     }
-    push_encoded(bytes, (0x9000_0000_u32 | u32::from(idx)).to_le_bytes());
-    push_encoded(bytes, enc::rri12(0x9100_0000, idx, idx, 0).to_le_bytes());
+    push_encoded(
+        bytes,
+        (0x9000_0000_u32 | u32::from(materialization_register_index)).to_le_bytes(),
+    );
+    push_encoded(
+        bytes,
+        enc::rri12(
+            0x9100_0000,
+            materialization_register_index,
+            materialization_register_index,
+            0,
+        )
+        .to_le_bytes(),
+    );
     if let Aarch64CallbackMaterializationDestination::RecordField {
         root_register,
         placements,
     } = destination
     {
-        let calling_conventions::MachineRegister::Aarch64X(root) = *root_register else {
+        let calling_conventions::MachineRegister::Aarch64X(root_register_index) = *root_register
+        else {
             return None;
         };
         if placements.as_slice().is_empty() {
             return None;
         }
-        for &p in placements.as_slice() {
-            callback_field::append_fragment(bytes, 16, root, 15, 17, p)?;
+        for &placement in placements.as_slice() {
+            callback_field::append_fragment(bytes, 16, root_register_index, 15, 17, placement)?;
         }
     }
     Some(())

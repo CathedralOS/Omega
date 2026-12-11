@@ -1,0 +1,168 @@
+//! Durable transactional file commit with concurrent-edit detection and
+//! rollback recovery for `omega source rewrite`.
+
+use std::fs::{self, File};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+const RECOVERY_DIR_NAME: &str = ".omega-rewrite-recovery";
+const MANIFEST_NAME: &str = "manifest.txt";
+
+/// One file participating in a logical rewrite commit.
+#[derive(Debug, Clone)]
+pub struct FileRewriteCommit {
+    pub path: PathBuf,
+    pub original_bytes: Vec<u8>,
+    pub updated_text: String,
+}
+
+/// Check whether an unfinished rewrite recovery journal exists under `root_dir`.
+///
+/// Per `wiki/spec/build/command_line.md#source-rewriting`, recovery must finish
+/// or roll back before another rewrite can proceed.
+pub fn pending_recovery_journal(root_dir: &Path) -> Option<PathBuf> {
+    let dir = root_dir.join(RECOVERY_DIR_NAME);
+    dir.exists().then_some(dir)
+}
+
+/// Roll back an interrupted rewrite transaction from its durable journal,
+/// restoring every original file and removing the recovery directory.
+pub fn rollback_recovery_journal(root_dir: &Path) -> Result<usize, String> {
+    let dir = root_dir.join(RECOVERY_DIR_NAME);
+    if !dir.exists() {
+        return Ok(0);
+    }
+    let manifest_path = dir.join(MANIFEST_NAME);
+    let manifest = fs::read_to_string(&manifest_path).map_err(|error| {
+        format!(
+            "cannot read rewrite recovery manifest {}: {error}",
+            manifest_path.display()
+        )
+    })?;
+    let mut restored = 0usize;
+    for line in manifest.lines() {
+        if line.is_empty() {
+            continue;
+        }
+        let Some((backup_name, target_path)) = line.split_once('\t') else {
+            return Err(format!(
+                "corrupted rewrite recovery manifest entry in {}",
+                manifest_path.display()
+            ));
+        };
+        let backup = dir.join(backup_name);
+        let original = fs::read(&backup).map_err(|error| {
+            format!(
+                "cannot read rewrite recovery backup {}: {error}",
+                backup.display()
+            )
+        })?;
+        write_and_sync(Path::new(target_path), &original)?;
+        restored += 1;
+    }
+    fs::remove_dir_all(&dir).map_err(|error| {
+        format!(
+            "cannot remove completed rewrite recovery directory {}: {error}",
+            dir.display()
+        )
+    })?;
+    Ok(restored)
+}
+
+/// Commit a set of validated file rewrites as one logical transaction:
+/// 1. Refuses if a previous unfinished recovery journal exists under `root_dir`.
+/// 2. Re-reads every target file and verifies it still matches `original_bytes`
+///    exactly (refusing concurrent edits).
+/// 3. Persists synced backup copies + manifest under `<root_dir>/.omega-rewrite-recovery/`.
+/// 4. Writes and syncs every updated file; if any write fails, restores every
+///    original file from the backup journal before returning the error.
+/// 5. Removes the recovery directory once all writes succeed.
+pub fn commit_file_edits(root_dir: &Path, commits: &[FileRewriteCommit]) -> Result<(), String> {
+    if commits.is_empty() {
+        return Ok(());
+    }
+    if let Some(journal) = pending_recovery_journal(root_dir) {
+        return Err(format!(
+            "unfinished rewrite recovery journal exists at {}; recover or roll back before running another rewrite",
+            journal.display()
+        ));
+    }
+
+    // Check every file for intervening concurrent edits before touching disk.
+    for file_edit in commits {
+        let current = fs::read(&file_edit.path).map_err(|error| {
+            format!(
+                "cannot verify current contents of {} before rewrite commit: {error}",
+                file_edit.path.display()
+            )
+        })?;
+        if current != file_edit.original_bytes {
+            return Err(format!(
+                "concurrent edit detected in {}; refusing to overwrite modified file",
+                file_edit.path.display()
+            ));
+        }
+    }
+
+    let journal_dir = root_dir.join(RECOVERY_DIR_NAME);
+    fs::create_dir(&journal_dir).map_err(|error| {
+        format!(
+            "cannot create rewrite recovery journal {}: {error}",
+            journal_dir.display()
+        )
+    })?;
+
+    // Persist backups and manifest durably before modifying any original file.
+    let mut manifest = String::new();
+    for (backup_index, file_edit) in commits.iter().enumerate() {
+        let backup_name = format!("backup_{backup_index:06}.orig");
+        let backup_path = journal_dir.join(&backup_name);
+        if let Err(error) = write_and_sync(&backup_path, &file_edit.original_bytes) {
+            let _ = fs::remove_dir_all(&journal_dir);
+            return Err(error);
+        }
+        manifest.push_str(&backup_name);
+        manifest.push('\t');
+        manifest.push_str(&file_edit.path.to_string_lossy());
+        manifest.push('\n');
+    }
+    if let Err(error) = write_and_sync(&journal_dir.join(MANIFEST_NAME), manifest.as_bytes()) {
+        let _ = fs::remove_dir_all(&journal_dir);
+        return Err(error);
+    }
+
+    // Apply all edits; roll back every original on any write failure.
+    for file_edit in commits {
+        if let Err(write_error) = write_and_sync(&file_edit.path, file_edit.updated_text.as_bytes())
+        {
+            let rollback_result = rollback_recovery_journal(root_dir);
+            return match rollback_result {
+                Ok(_) => Err(format!(
+                    "rewrite commit failed and all original files were restored: {write_error}"
+                )),
+                Err(rollback_error) => Err(format!(
+                    "rewrite commit failed ({write_error}) and rollback failed ({rollback_error}); recovery journal retained at {}",
+                    journal_dir.display()
+                )),
+            };
+        }
+    }
+
+    fs::remove_dir_all(&journal_dir).map_err(|error| {
+        format!(
+            "rewrites succeeded, but cleanup of recovery journal {} failed: {error}",
+            journal_dir.display()
+        )
+    })?;
+    Ok(())
+}
+
+fn write_and_sync(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let mut file = File::create(path)
+        .map_err(|error| format!("cannot open {} for writing: {error}", path.display()))?;
+    file.write_all(bytes)
+        .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
+    file.sync_all()
+        .map_err(|error| format!("cannot sync {}: {error}", path.display()))?;
+    Ok(())
+}

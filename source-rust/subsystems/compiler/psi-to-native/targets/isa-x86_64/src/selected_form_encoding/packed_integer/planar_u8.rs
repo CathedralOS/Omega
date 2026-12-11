@@ -54,7 +54,7 @@ fn deinterleave3_channels(
     insns: &mut Vec<Insn>,
     [p0, p1, p2]: [u8; 3],
     [o0, o1, o2]: [u8; 3],
-    tmp: u8,
+    scratch_xmm: u8,
 ) {
     // Channel 0: p0[0..6], p1[11..16], p2[6..11]
     insns.extend([
@@ -69,34 +69,34 @@ fn deinterleave3_channels(
             count: 10,
         },
         Insn::VpsrldqImm {
-            destination_xmm: tmp,
+            destination_xmm: scratch_xmm,
             source_xmm: p1,
             count: 11,
         },
         Insn::VpslldqImm {
-            destination_xmm: tmp,
-            source_xmm: tmp,
+            destination_xmm: scratch_xmm,
+            source_xmm: scratch_xmm,
             count: 6,
         },
         Insn::Vpor {
             destination_xmm: o0,
             left_xmm: o0,
-            right_xmm: tmp,
+            right_xmm: scratch_xmm,
         },
         Insn::VpsrldqImm {
-            destination_xmm: tmp,
+            destination_xmm: scratch_xmm,
             source_xmm: p2,
             count: 6,
         },
         Insn::VpslldqImm {
-            destination_xmm: tmp,
-            source_xmm: tmp,
+            destination_xmm: scratch_xmm,
+            source_xmm: scratch_xmm,
             count: 11,
         },
         Insn::Vpor {
             destination_xmm: o0,
             left_xmm: o0,
-            right_xmm: tmp,
+            right_xmm: scratch_xmm,
         },
     ]);
     // Channel 1: p0[6..11], p1[0..6], p2[11..16]
@@ -112,34 +112,34 @@ fn deinterleave3_channels(
             count: 11,
         },
         Insn::VpslldqImm {
-            destination_xmm: tmp,
+            destination_xmm: scratch_xmm,
             source_xmm: p1,
             count: 10,
         },
         Insn::VpsrldqImm {
-            destination_xmm: tmp,
-            source_xmm: tmp,
+            destination_xmm: scratch_xmm,
+            source_xmm: scratch_xmm,
             count: 5,
         },
         Insn::Vpor {
             destination_xmm: o1,
             left_xmm: o1,
-            right_xmm: tmp,
+            right_xmm: scratch_xmm,
         },
         Insn::VpsrldqImm {
-            destination_xmm: tmp,
+            destination_xmm: scratch_xmm,
             source_xmm: p2,
             count: 11,
         },
         Insn::VpslldqImm {
-            destination_xmm: tmp,
-            source_xmm: tmp,
+            destination_xmm: scratch_xmm,
+            source_xmm: scratch_xmm,
             count: 11,
         },
         Insn::Vpor {
             destination_xmm: o1,
             left_xmm: o1,
-            right_xmm: tmp,
+            right_xmm: scratch_xmm,
         },
     ]);
     // Channel 2: p0[11..16], p1[6..11], p2[0..6]
@@ -152,34 +152,34 @@ fn deinterleave3_channels(
             count: 11,
         },
         Insn::VpslldqImm {
-            destination_xmm: tmp,
+            destination_xmm: scratch_xmm,
             source_xmm: p1,
             count: 5,
         },
         Insn::VpsrldqImm {
-            destination_xmm: tmp,
-            source_xmm: tmp,
+            destination_xmm: scratch_xmm,
+            source_xmm: scratch_xmm,
             count: 11,
         },
         Insn::VpslldqImm {
-            destination_xmm: tmp,
-            source_xmm: tmp,
+            destination_xmm: scratch_xmm,
+            source_xmm: scratch_xmm,
             count: 5,
         },
         Insn::Vpor {
             destination_xmm: o2,
             left_xmm: o2,
-            right_xmm: tmp,
+            right_xmm: scratch_xmm,
         },
         Insn::VpslldqImm {
-            destination_xmm: tmp,
+            destination_xmm: scratch_xmm,
             source_xmm: p2,
             count: 10,
         },
         Insn::Vpor {
             destination_xmm: o2,
             left_xmm: o2,
-            right_xmm: tmp,
+            right_xmm: scratch_xmm,
         },
     ]);
 }
@@ -188,9 +188,9 @@ fn interleave3_chunk(
     insns: &mut Vec<Insn>,
     [first, middle, last]: [u8; 3],
     [first_start, middle_start, last_start]: [u8; 3],
-    unshuf: u8,
-    acc: u8,
-    tmp: u8,
+    interleave_mask_xmm: u8,
+    accumulator_xmm: u8,
+    scratch_xmm: u8,
 ) {
     // The shuffle expects six bytes from the first channel, then five
     // from each of the other two. Start with the last slice at byte zero
@@ -198,34 +198,34 @@ fn interleave3_chunk(
     let mut tail = last;
     if last_start != 0 {
         insns.push(Insn::VpsrldqImm {
-            destination_xmm: acc,
+            destination_xmm: accumulator_xmm,
             source_xmm: last,
             count: last_start,
         });
-        tail = acc;
+        tail = accumulator_xmm;
     }
     for (source, start, suffix) in [(middle, middle_start, 11), (first, first_start, 10)] {
         let mut head = source;
         if start != suffix {
             insns.push(Insn::VpslldqImm {
-                destination_xmm: tmp,
+                destination_xmm: scratch_xmm,
                 source_xmm: source,
                 count: suffix - start,
             });
-            head = tmp;
+            head = scratch_xmm;
         }
         insns.push(Insn::Vpalignr {
-            destination_xmm: acc,
+            destination_xmm: accumulator_xmm,
             left_xmm: tail,
             right_xmm: head,
             count: suffix,
         });
-        tail = acc;
+        tail = accumulator_xmm;
     }
     insns.push(Insn::Vpshufb {
-        destination_xmm: acc,
-        left_xmm: acc,
-        right_xmm: unshuf,
+        destination_xmm: accumulator_xmm,
+        left_xmm: accumulator_xmm,
+        right_xmm: interleave_mask_xmm,
     });
 }
 
@@ -392,7 +392,7 @@ pub(super) fn spec(
             let p0 = scratches.next().expect("five scratches");
             let p1 = scratches.next().expect("five scratches");
             let p2 = scratches.next().expect("five scratches");
-            let tmp = scratches.next().expect("five scratches");
+            let scratch_xmm = scratches.next().expect("five scratches");
             let mut insns = Vec::with_capacity(34);
             // Load from `base` before loading the shuffle constant through `rax`,
             // because the allocator may place `base` in `rax`.
@@ -417,7 +417,7 @@ pub(super) fn spec(
                     right_xmm: shuf,
                 });
             }
-            deinterleave3_channels(&mut insns, [p0, p1, p2], outs, tmp);
+            deinterleave3_channels(&mut insns, [p0, p1, p2], outs, scratch_xmm);
             Ok(PackedSpec {
                 instructions: insns,
                 reads: vec![base_id],
@@ -491,35 +491,56 @@ pub(super) fn spec(
                 resolve_xmm(physical, b_id)?,
             ];
             let mut scratches = (0_u8..6).filter(|reg| ![r, g, b].contains(reg));
-            let unshuf = scratches.next().expect("six minus three leaves three");
-            let acc = scratches.next().expect("three scratches");
-            let tmp = scratches.next().expect("three scratches");
+            let interleave_mask_xmm = scratches.next().expect("six minus three leaves three");
+            let accumulator_xmm = scratches.next().expect("three scratches");
+            let scratch_xmm = scratches.next().expect("three scratches");
             let scratch_gpr = if base == 0 { 10 } else { 0 };
             let mut insns = Vec::with_capacity(22);
             load_xmm_const_via_gpr(
                 &mut insns,
                 scratch_gpr,
-                unshuf,
+                interleave_mask_xmm,
                 INTERLEAVE3_UNSHUF_LO,
                 INTERLEAVE3_UNSHUF_HI,
             );
-            interleave3_chunk(&mut insns, [r, g, b], [0, 0, 0], unshuf, acc, tmp);
+            interleave3_chunk(
+                &mut insns,
+                [r, g, b],
+                [0, 0, 0],
+                interleave_mask_xmm,
+                accumulator_xmm,
+                scratch_xmm,
+            );
             insns.push(Insn::VmovdquStore {
                 base,
                 disp: 0,
-                source_xmm: acc,
+                source_xmm: accumulator_xmm,
             });
-            interleave3_chunk(&mut insns, [g, b, r], [5, 5, 6], unshuf, acc, tmp);
+            interleave3_chunk(
+                &mut insns,
+                [g, b, r],
+                [5, 5, 6],
+                interleave_mask_xmm,
+                accumulator_xmm,
+                scratch_xmm,
+            );
             insns.push(Insn::VmovdquStore {
                 base,
                 disp: 16,
-                source_xmm: acc,
+                source_xmm: accumulator_xmm,
             });
-            interleave3_chunk(&mut insns, [b, r, g], [10, 11, 11], unshuf, acc, tmp);
+            interleave3_chunk(
+                &mut insns,
+                [b, r, g],
+                [10, 11, 11],
+                interleave_mask_xmm,
+                accumulator_xmm,
+                scratch_xmm,
+            );
             insns.push(Insn::VmovdquStore {
                 base,
                 disp: 32,
-                source_xmm: acc,
+                source_xmm: accumulator_xmm,
             });
             Ok(PackedSpec {
                 instructions: insns,

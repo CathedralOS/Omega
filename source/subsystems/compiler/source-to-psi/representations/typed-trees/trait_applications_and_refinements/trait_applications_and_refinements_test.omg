@@ -1,0 +1,200 @@
+use enclosing_and_evidence.omg as ee;
+use refinement_views.omg as rv;
+
+public trait TraitApplicationsAndRefinementsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_enclosing_and_evidence()
+    satisfies TraitApplicationsAndRefinementsTests::run
+    crashes? Trap
+{
+    // 0: Named(def 0, non-generic), 1: Named(def 1 -> generic_instance 2), 2: Generic(def 2, 1 arg)
+    let type_refs: [|ee|::TypeRefRow; 3] = [
+        |ee|::TypeRefRow {
+            kind: |ee|::TYPE_NAMED,
+            symbol_idx: 0u64,
+            arg_count: 0u64,
+            lifetime_count: 0u64
+        },
+        |ee|::TypeRefRow {
+            kind: |ee|::TYPE_NAMED,
+            symbol_idx: 1u64,
+            arg_count: 0u64,
+            lifetime_count: 0u64
+        },
+        |ee|::TypeRefRow {
+            kind: |ee|::TYPE_GENERIC,
+            symbol_idx: 2u64,
+            arg_count: 1u64,
+            lifetime_count: 0u64
+        }
+    ];
+    let data_defs: [|ee|::DataDefRow; 3] = [
+        |ee|::DataDefRow {
+            symbol_idx: 0u64,
+            has_generic_instance: false,
+            generic_instance_ref: 0u64,
+            param_count: 0u64,
+            lifetime_param_count: 0u64
+        },
+        |ee|::DataDefRow {
+            symbol_idx: 1u64,
+            has_generic_instance: true,
+            generic_instance_ref: 2u64,
+            param_count: 0u64,
+            lifetime_param_count: 0u64
+        },
+        |ee|::DataDefRow {
+            symbol_idx: 2u64,
+            has_generic_instance: false,
+            generic_instance_ref: 0u64,
+            param_count: 1u64,
+            lifetime_param_count: 0u64
+        }
+    ];
+
+    // Non-generic Named data type takes 1 definition lookup (no redundant second lookup).
+    let r0: |ee|::DataAppResult = |ee|::resolve_data_application(@type_refs[..], @data_defs[..], 0u64);
+    require_true(r0.found && r0.def_idx == 0u64 && r0.def_lookups == 1u64);
+
+    // Instantiated Named data type follows generic_instance to def 2 with 1 arg.
+    let r1: |ee|::DataAppResult = |ee|::resolve_data_application(@type_refs[..], @data_defs[..], 1u64);
+    require_true(r1.found && r1.def_idx == 2u64 && r1.arg_count == 1u64 && r1.def_lookups == 2u64);
+
+    // Streaming evidence child scan finds target ordinal and rejects non-State child.
+    let syms: [|ee|::SymbolNode; 5] = [
+        |ee|::SymbolNode { kind: |ee|::SYM_OTHER, parent: 0u64 },
+        |ee|::SymbolNode { kind: |ee|::SYM_CONFORMANCE_PARAM, parent: 0u64 },
+        |ee|::SymbolNode { kind: |ee|::SYM_STATE, parent: 1u64 },
+        |ee|::SymbolNode { kind: |ee|::SYM_STATE, parent: 1u64 },
+        |ee|::SymbolNode { kind: |ee|::SYM_TYPE_PARAM, parent: 2u64 }
+    ];
+    let good_children: [u64; 2] = [2u64, 3u64];
+    let c_ok: |ee|::EvidenceChildResult = |ee|::resolve_evidence_child_ordinal(@syms[..], @good_children[..], 2u64, 3u64);
+    require_true(c_ok.status == |ee|::EV_OK && c_ok.ordinal == 1u64);
+
+    let bad_children: [u64; 2] = [2u64, 4u64];
+    let c_bad: |ee|::EvidenceChildResult = |ee|::resolve_evidence_child_ordinal(@syms[..], @bad_children[..], 2u64, 2u64);
+    require_true(c_bad.status == |ee|::EV_ERR_NAMESPACE_MISMATCH);
+
+    // Single-pass unique bound lookup.
+    let unique_bounds: [u64; 2] = [9u64, 1u64];
+    let b_ok: |ee|::EvidenceChildResult = |ee|::find_unique_receiver_bound(@syms[..], @unique_bounds[..], 1u64);
+    require_true(b_ok.status == |ee|::EV_OK && b_ok.ordinal == 1u64);
+
+    let dup_bounds: [u64; 2] = [1u64, 1u64];
+    let b_dup: |ee|::EvidenceChildResult = |ee|::find_unique_receiver_bound(@syms[..], @dup_bounds[..], 1u64);
+    require_true(b_dup.status == |ee|::EV_ERR_MULTIPLE_BOUNDS);
+
+    // Lexical inheritance fast path (owner == declared_owner) and multi-hop climb.
+    require_true(|ee|::check_lexical_inheritance_path(@syms[..], 2u64, 2u64) == |ee|::EV_OK);
+    require_true(|ee|::check_lexical_inheritance_path(@syms[..], 4u64, 0u64) == |ee|::EV_OK);
+    require_true(|ee|::check_lexical_inheritance_path(@syms[..], 1u64, 4u64) == |ee|::EV_ERR_NO_LEXICAL_PATH);
+}
+
+public machine test_refinement_views_and_ceilings()
+    satisfies TraitApplicationsAndRefinementsTests::run
+    crashes? Trap
+{
+    // Operational bounds narrowing: explicit non-suspending clause clears suspends.
+    let start: |rv|::OperationalState = |rv|::OperationalState {
+        suspends: true,
+        suspend_modality: |rv|::MODALITY_MAYBE,
+        blocks: true,
+        block_modality: |rv|::MODALITY_MAYBE
+    };
+    let clause_no_suspend: |rv|::RefinementClause = |rv|::RefinementClause {
+        has_target_req: true,
+        target_req_id: 10u64,
+        has_suspends_clause: true,
+        allows_suspend: false,
+        has_blocks_clause: false,
+        allows_block: true
+    };
+    let narrowed: |rv|::OperationalState = |rv|::apply_operational_bounds(start, clause_no_suspend);
+    require_true(!narrowed.suspends && narrowed.suspend_modality == |rv|::MODALITY_NEVER);
+    require_true(narrowed.blocks && narrowed.block_modality == |rv|::MODALITY_MAYBE);
+
+    // Fast path when no frame refines: owner stays self_declaration_id and prefix count = 0.
+    let plain_frames: [|rv|::RegionFrame; 2] = [
+        |rv|::RegionFrame {
+            declaration_id: 100u64,
+            has_refines: false,
+            clause_start: 0u64,
+            clause_len: 0u64
+        },
+        |rv|::RegionFrame {
+            declaration_id: 101u64,
+            has_refines: true,
+            clause_start: 0u64,
+            clause_len: 0u64
+        }
+    ];
+    let p_none: |rv|::ContractKeyProbe = |rv|::probe_callable_contract_key(200u64, @plain_frames[..]);
+    require_true(p_none.owner_declaration_id == 200u64 && p_none.refining_prefix_count == 0u64);
+
+    // Refining frame takes ownership and matches applicable clauses.
+    let clauses: [|rv|::RefinementClause; 2] = [
+        clause_no_suspend,
+        |rv|::RefinementClause {
+            has_target_req: false,
+            target_req_id: 0u64,
+            has_suspends_clause: false,
+            allows_suspend: true,
+            has_blocks_clause: true,
+            allows_block: false
+        }
+    ];
+    let ref_frames: [|rv|::RegionFrame; 2] = [
+        |rv|::RegionFrame {
+            declaration_id: 300u64,
+            has_refines: true,
+            clause_start: 0u64,
+            clause_len: 2u64
+        },
+        |rv|::RegionFrame {
+            declaration_id: 301u64,
+            has_refines: false,
+            clause_start: 0u64,
+            clause_len: 0u64
+        }
+    ];
+    let p_some: |rv|::ContractKeyProbe = |rv|::probe_callable_contract_key(200u64, @ref_frames[..]);
+    require_true(p_some.owner_declaration_id == 300u64 && p_some.refining_prefix_count == 1u64);
+    require_true(|rv|::count_applicable_refinement_clauses(@ref_frames[..], @clauses[..], 10u64) == 2u64);
+    require_true(|rv|::count_applicable_refinement_clauses(@ref_frames[..], @clauses[..], 99u64) == 1u64);
+
+    // Refined service ceiling subset + empty narrowed fast path + intersection.
+    let wider: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
+    let empty_narrow: [u64; 0] = [];
+    require_true(|rv|::refined_services_within_ceiling(@empty_narrow[..], @wider[..]));
+
+    let ok_narrow: [u64; 2] = [10u64, 30u64];
+    require_true(|rv|::refined_services_within_ceiling(@ok_narrow[..], @wider[..]));
+
+    let bad_narrow: [u64; 2] = [10u64, 25u64];
+    require_true(!|rv|::refined_services_within_ceiling(@bad_narrow[..], @wider[..]));
+
+    let current: [u64; 3] = [10u64, 20u64, 40u64];
+    let narrow_sorted: [u64; 2] = [20u64, 40u64];
+    mutable out: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let out_len: u64 = |rv|::intersect_service_reach_rows(@current[..], @narrow_sorted[..], @mutable out[..]);
+    require_true(out_len == 2u64 && out[0u64] == 20u64 && out[1u64] == 40u64);
+}

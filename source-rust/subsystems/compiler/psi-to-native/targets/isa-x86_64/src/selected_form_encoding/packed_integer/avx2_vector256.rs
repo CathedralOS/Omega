@@ -75,7 +75,15 @@ pub(super) fn handles(kind: Kind) -> bool {
             | Kind::PackedSubF32x8Reg
             | Kind::PackedMulF32x8Reg
             | Kind::PackedFmaF32x8Reg
+            | Kind::PackedSdotAddI8x32ToI32x8Reg
+            | Kind::PackedUsdotAddU8I8x32ToI32x8Reg
+            | Kind::PackedConvertF16x8ToF32x8Reg
+            | Kind::PackedConvertF32x8ToF16x8Reg
             | Kind::PackedHsumF32x8ToF32Reg
+            | Kind::PackedMinF32x8Reg
+            | Kind::PackedMaxF32x8Reg
+            | Kind::PackedConvertF32x8ToI32x8SaturatingReg
+            | Kind::PackedConvertI32x8ToF32x8Reg
             | Kind::PackedAddI16x16Reg
             | Kind::PackedSubI16x16Reg
             | Kind::PackedMulI16x16Reg
@@ -88,6 +96,16 @@ pub(super) fn handles(kind: Kind) -> bool {
             | Kind::PackedNarrowI16x16ToU8x32Reg
             | Kind::PackedSraI16x16Reg { .. }
             | Kind::PackedSraI32x8Reg { .. }
+            | Kind::PackedMinI32x8Reg
+            | Kind::PackedMaxI32x8Reg
+            | Kind::PackedSrlI32x8Reg { .. }
+            | Kind::PackedPermuteVarI32x8Reg
+            | Kind::PackedMinI16x16Reg
+            | Kind::PackedMaxI16x16Reg
+            | Kind::PackedSllI16x16Reg { .. }
+            | Kind::PackedCmpGtI16x16Reg
+            | Kind::PackedAndNotU8x32Reg
+            | Kind::PackedAbsDiffI16x16Reg
             | Kind::PackedWidenU8x16ToI16x16Reg
             | Kind::PackedWidenI16x8ToI32x8Reg
             | Kind::PackedWidenU8x8ToI32x8Reg
@@ -398,6 +416,13 @@ fn spec(
         | Kind::PackedAddI32x8Reg
         | Kind::PackedSubI32x8Reg
         | Kind::PackedMulI32x8Reg
+        | Kind::PackedMinI32x8Reg
+        | Kind::PackedMaxI32x8Reg
+        | Kind::PackedPermuteVarI32x8Reg
+        | Kind::PackedMinI16x16Reg
+        | Kind::PackedMaxI16x16Reg
+        | Kind::PackedCmpGtI16x16Reg
+        | Kind::PackedAndNotU8x32Reg
         | Kind::PackedAddU8x32Reg
         | Kind::PackedSubU8x32Reg
         | Kind::PackedXorU8x32Reg
@@ -428,6 +453,13 @@ fn spec(
                 Kind::PackedAddI32x8Reg => Family::PackedAddI32x8Reg,
                 Kind::PackedSubI32x8Reg => Family::PackedSubI32x8Reg,
                 Kind::PackedMulI32x8Reg => Family::PackedMulI32x8Reg,
+                Kind::PackedMinI32x8Reg => Family::PackedMinI32x8Reg,
+                Kind::PackedMaxI32x8Reg => Family::PackedMaxI32x8Reg,
+                Kind::PackedPermuteVarI32x8Reg => Family::PackedPermuteVarI32x8Reg,
+                Kind::PackedMinI16x16Reg => Family::PackedMinI16x16Reg,
+                Kind::PackedMaxI16x16Reg => Family::PackedMaxI16x16Reg,
+                Kind::PackedCmpGtI16x16Reg => Family::PackedCmpGtI16x16Reg,
+                Kind::PackedAndNotU8x32Reg => Family::PackedAndNotU8x32Reg,
                 Kind::PackedAddU8x32Reg => Family::PackedAddU8x32Reg,
                 Kind::PackedSubU8x32Reg => Family::PackedSubU8x32Reg,
                 Kind::PackedXorU8x32Reg => Family::PackedXorU8x32Reg,
@@ -515,6 +547,41 @@ fn spec(
                     right_ymm,
                 },
                 Kind::PackedMulI32x8Reg => Insn::VpmulldYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                },
+                Kind::PackedMinI32x8Reg => Insn::VpminsdYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                },
+                Kind::PackedMaxI32x8Reg => Insn::VpmaxsdYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                },
+                Kind::PackedPermuteVarI32x8Reg => Insn::VpermdYmm {
+                    destination_ymm,
+                    indices_ymm: right_ymm,
+                    values_ymm: left_ymm,
+                },
+                Kind::PackedMinI16x16Reg => Insn::VpminswYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                },
+                Kind::PackedMaxI16x16Reg => Insn::VpmaxswYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                },
+                Kind::PackedCmpGtI16x16Reg => Insn::VpcmpgtwYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                },
+                Kind::PackedAndNotU8x32Reg => Insn::VpandnYmm {
                     destination_ymm,
                     left_ymm,
                     right_ymm,
@@ -624,8 +691,64 @@ fn spec(
                 vec![2],
             ))
         }
+        Kind::PackedAbsDiffI16x16Reg => {
+            check_alt(physical, alternative, Family::PackedAbsDiffI16x16Reg)?;
+            let &[lhs_id, rhs_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let left_ymm = resolve_ymm(physical, lhs_id)?;
+            let right_ymm = resolve_ymm(physical, rhs_id)?;
+            let destination_ymm = resolve_ymm(physical, dst_id)?;
+            let scratch = (0..4)
+                .find(|&candidate| {
+                    candidate != left_ymm && candidate != right_ymm && candidate != destination_ymm
+                })
+                .expect("four candidates minus at most three operands");
+            // Compute max(l, r) - min(l, r) wrapping mod 2^16, which equals
+            // |l - r| mod 2^16 for every signed i16 pair. Compute max into
+            // `scratch` first so `destination_ymm` may alias either input.
+            let insns = vec![
+                Insn::VpmaxswYmm {
+                    destination_ymm: scratch,
+                    left_ymm,
+                    right_ymm,
+                },
+                Insn::VpminswYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                },
+                Insn::VpsubwYmm {
+                    destination_ymm,
+                    left_ymm: scratch,
+                    right_ymm: destination_ymm,
+                },
+            ];
+            let mut clobbers = Vec::with_capacity(8);
+            for name in ["ymm0", "ymm1", "ymm2", "ymm3"] {
+                let view = physical
+                    .model()
+                    .view_named(name)
+                    .ok_or(Error::NonCanonicalPhysicalModel)?;
+                clobbers.extend(view.units.iter().copied());
+            }
+            Ok(Vector256Spec {
+                instructions: insns,
+                reads: vec![lhs_id, rhs_id],
+                writes: vec![dst_id],
+                ext_reads: vec![0, 1],
+                ext_writes: vec![2],
+                clobbers: register_model::sorted_units(clobbers),
+                memory: MemEff::NoneV1,
+                trap: Trap::NeverV1,
+            })
+        }
         Kind::PackedMulHighRoundScaleI16x16Reg => {
-            check_alt(physical, alternative, Family::PackedMulHighRoundScaleI16x16Reg)?;
+            check_alt(
+                physical,
+                alternative,
+                Family::PackedMulHighRoundScaleI16x16Reg,
+            )?;
             let &[lhs_id, rhs_id, dst_id] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
@@ -725,10 +848,15 @@ fn spec(
                 vec![2],
             ))
         }
-        Kind::PackedSraI16x16Reg { count } | Kind::PackedSraI32x8Reg { count } => {
+        Kind::PackedSraI16x16Reg { count }
+        | Kind::PackedSllI16x16Reg { count }
+        | Kind::PackedSraI32x8Reg { count }
+        | Kind::PackedSrlI32x8Reg { count } => {
             let family = match kind {
                 Kind::PackedSraI16x16Reg { .. } => Family::PackedSraI16x16Reg,
+                Kind::PackedSllI16x16Reg { .. } => Family::PackedSllI16x16Reg,
                 Kind::PackedSraI32x8Reg { .. } => Family::PackedSraI32x8Reg,
+                Kind::PackedSrlI32x8Reg { .. } => Family::PackedSrlI32x8Reg,
                 _ => unreachable!(),
             };
             check_alt(physical, alternative, family)?;
@@ -743,7 +871,17 @@ fn spec(
                     source_ymm,
                     count,
                 },
+                Kind::PackedSllI16x16Reg { .. } => Insn::VpsllwImmYmm {
+                    destination_ymm,
+                    source_ymm,
+                    count,
+                },
                 Kind::PackedSraI32x8Reg { .. } => Insn::VpsradImmYmm {
+                    destination_ymm,
+                    source_ymm,
+                    count,
+                },
+                Kind::PackedSrlI32x8Reg { .. } => Insn::VpsrldImmYmm {
                     destination_ymm,
                     source_ymm,
                     count,
@@ -796,6 +934,122 @@ fn spec(
                 vec![1],
             ))
         }
+        Kind::PackedSdotAddI8x32ToI32x8Reg | Kind::PackedUsdotAddU8I8x32ToI32x8Reg => {
+            let signed = kind == Kind::PackedSdotAddI8x32ToI32x8Reg;
+            let family = if signed {
+                Family::PackedSdotAddI8x32ToI32x8Reg
+            } else {
+                Family::PackedUsdotAddU8I8x32ToI32x8Reg
+            };
+            check_alt(physical, alternative, family)?;
+            let &[a_id, b_id, acc_id, dst_id, low_id, high_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let a = resolve_ymm(physical, a_id)?;
+            let b = resolve_ymm(physical, b_id)?;
+            let acc = resolve_ymm(physical, acc_id)?;
+            let d = resolve_ymm(physical, dst_id)?;
+            let low = resolve_ymm(physical, low_id)?;
+            let high = resolve_ymm(physical, high_id)?;
+            // Each adjacent pair fits i16, even 2 * 128 * -128. The high-bit
+            // contribution is negative only when the left input is signed.
+            let mut insns = vec![
+                Insn::VpcmpeqwYmm {
+                    destination_ymm: d,
+                    left_ymm: d,
+                    right_ymm: d,
+                },
+                Insn::VpsrlwImmYmm {
+                    destination_ymm: low,
+                    source_ymm: d,
+                    count: 9,
+                },
+                Insn::VpackuswbYmm {
+                    destination_ymm: low,
+                    left_ymm: low,
+                    right_ymm: low,
+                },
+                Insn::VpandYmm {
+                    destination_ymm: low,
+                    left_ymm: a,
+                    right_ymm: low,
+                },
+                Insn::VpxorYmm {
+                    destination_ymm: high,
+                    left_ymm: a,
+                    right_ymm: low,
+                },
+                Insn::VpmaddubswYmm {
+                    destination_ymm: low,
+                    left_ymm: low,
+                    right_ymm: b,
+                },
+                Insn::VpmaddubswYmm {
+                    destination_ymm: high,
+                    left_ymm: high,
+                    right_ymm: b,
+                },
+                Insn::VpsrlwImmYmm {
+                    destination_ymm: d,
+                    source_ymm: d,
+                    count: 15,
+                },
+                Insn::VpmaddwdYmm {
+                    destination_ymm: low,
+                    left_ymm: low,
+                    right_ymm: d,
+                },
+                Insn::VpmaddwdYmm {
+                    destination_ymm: high,
+                    left_ymm: high,
+                    right_ymm: d,
+                },
+            ];
+            insns.push(if signed {
+                Insn::VpsubdYmm {
+                    destination_ymm: low,
+                    left_ymm: low,
+                    right_ymm: high,
+                }
+            } else {
+                Insn::VpadddYmm {
+                    destination_ymm: low,
+                    left_ymm: low,
+                    right_ymm: high,
+                }
+            });
+            insns.push(Insn::VpadddYmm {
+                destination_ymm: d,
+                left_ymm: acc,
+                right_ymm: low,
+            });
+            Ok(pure(
+                insns,
+                vec![a_id, b_id, acc_id],
+                vec![dst_id, low_id, high_id],
+                vec![0, 1, 2],
+                vec![3, 4, 5],
+            ))
+        }
+        Kind::PackedConvertF16x8ToF32x8Reg | Kind::PackedConvertF32x8ToF16x8Reg => {
+            let &[src, dst] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let insn = if kind == Kind::PackedConvertF16x8ToF32x8Reg {
+                check_alt(physical, alternative, Family::PackedConvertF16x8ToF32x8Reg)?;
+                Insn::Vcvtph2psYmm {
+                    destination_ymm: resolve_ymm(physical, dst)?,
+                    source_xmm: resolve_xmm(physical, src)?,
+                }
+            } else {
+                check_alt(physical, alternative, Family::PackedConvertF32x8ToF16x8Reg)?;
+                Insn::Vcvtps2phYmm {
+                    destination_xmm: resolve_xmm(physical, dst)?,
+                    source_ymm: resolve_ymm(physical, src)?,
+                }
+            };
+            Ok(pure(vec![insn], vec![src], vec![dst], vec![0], vec![1]))
+        }
         Kind::PackedFmaF32x8Reg => {
             check_alt(physical, alternative, Family::PackedFmaF32x8Reg)?;
             let &[acc_id, a_id, b_id, dst_id] = operands else {
@@ -843,6 +1097,287 @@ fn spec(
                 vec![0, 1, 2],
                 vec![3],
             ))
+        }
+        Kind::PackedConvertI32x8ToF32x8Reg => {
+            check_alt(physical, alternative, Family::PackedConvertI32x8ToF32x8Reg)?;
+            let &[src_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let source_ymm = resolve_ymm(physical, src_id)?;
+            let destination_ymm = resolve_ymm(physical, dst_id)?;
+            Ok(pure(
+                vec![Insn::Vcvtdq2psYmm {
+                    destination_ymm,
+                    source_ymm,
+                }],
+                vec![src_id],
+                vec![dst_id],
+                vec![0],
+                vec![1],
+            ))
+        }
+        Kind::PackedConvertF32x8ToI32x8SaturatingReg => {
+            check_alt(
+                physical,
+                alternative,
+                Family::PackedConvertF32x8ToI32x8SaturatingReg,
+            )?;
+            let &[src_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let s = resolve_ymm(physical, src_id)?;
+            let d = resolve_ymm(physical, dst_id)?;
+            let mut insns = Vec::with_capacity(12);
+            if s != 0 {
+                insns.push(Insn::VmovapsYmmReg {
+                    destination_ymm: 0,
+                    source_ymm: s,
+                });
+            }
+            insns.extend([
+                Insn::Vcvttps2dqYmm {
+                    destination_ymm: 1,
+                    source_ymm: 0,
+                },
+                Insn::VcmppsYmm {
+                    destination_ymm: 2,
+                    left_ymm: 0,
+                    right_ymm: 0,
+                    predicate: 0,
+                },
+                Insn::VpandYmm {
+                    destination_ymm: 1,
+                    left_ymm: 1,
+                    right_ymm: 2,
+                },
+                // 0x4f00_0000 (2^31 as f32) = 0x7f00_0000 - 0x3000_0000.
+                Insn::VpcmpeqdYmm {
+                    destination_ymm: 2,
+                    left_ymm: 2,
+                    right_ymm: 2,
+                },
+                Insn::VpsrldImmYmm {
+                    destination_ymm: 3,
+                    source_ymm: 2,
+                    count: 30,
+                },
+                Insn::VpslldImmYmm {
+                    destination_ymm: 3,
+                    source_ymm: 3,
+                    count: 28,
+                },
+                Insn::VpsrldImmYmm {
+                    destination_ymm: 2,
+                    source_ymm: 2,
+                    count: 25,
+                },
+                Insn::VpslldImmYmm {
+                    destination_ymm: 2,
+                    source_ymm: 2,
+                    count: 24,
+                },
+                Insn::VpsubdYmm {
+                    destination_ymm: 2,
+                    left_ymm: 2,
+                    right_ymm: 3,
+                },
+                Insn::VcmppsYmm {
+                    destination_ymm: 2,
+                    left_ymm: 2,
+                    right_ymm: 0,
+                    predicate: 2,
+                },
+                Insn::VpxorYmm {
+                    destination_ymm: d,
+                    left_ymm: 1,
+                    right_ymm: 2,
+                },
+            ]);
+            let mut clobbers = Vec::with_capacity(8);
+            for name in ["ymm0", "ymm1", "ymm2", "ymm3"] {
+                let view = physical
+                    .model()
+                    .view_named(name)
+                    .ok_or(Error::NonCanonicalPhysicalModel)?;
+                clobbers.extend(view.units.iter().copied());
+            }
+            Ok(Vector256Spec {
+                instructions: insns,
+                reads: vec![src_id],
+                writes: vec![dst_id],
+                ext_reads: vec![0],
+                ext_writes: vec![1],
+                clobbers: register_model::sorted_units(clobbers),
+                memory: MemEff::NoneV1,
+                trap: Trap::NeverV1,
+            })
+        }
+        Kind::PackedMinF32x8Reg | Kind::PackedMaxF32x8Reg => {
+            let (family, is_max) = match kind {
+                Kind::PackedMinF32x8Reg => (Family::PackedMinF32x8Reg, false),
+                Kind::PackedMaxF32x8Reg => (Family::PackedMaxF32x8Reg, true),
+                _ => unreachable!(),
+            };
+            check_alt(physical, alternative, family)?;
+            let &[lhs_id, rhs_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let l = resolve_ymm(physical, lhs_id)?;
+            let r = resolve_ymm(physical, rhs_id)?;
+            let d = resolve_ymm(physical, dst_id)?;
+            let mut insns = Vec::with_capacity(13);
+            if l == 1 && r == 0 {
+                insns.push(Insn::VmovapsYmmReg {
+                    destination_ymm: 2,
+                    source_ymm: 0,
+                });
+                insns.push(Insn::VmovapsYmmReg {
+                    destination_ymm: 0,
+                    source_ymm: 1,
+                });
+                insns.push(Insn::VmovapsYmmReg {
+                    destination_ymm: 1,
+                    source_ymm: 2,
+                });
+            } else if r == 0 {
+                insns.push(Insn::VmovapsYmmReg {
+                    destination_ymm: 1,
+                    source_ymm: 0,
+                });
+                if l != 0 {
+                    insns.push(Insn::VmovapsYmmReg {
+                        destination_ymm: 0,
+                        source_ymm: l,
+                    });
+                }
+            } else {
+                if l != 0 {
+                    insns.push(Insn::VmovapsYmmReg {
+                        destination_ymm: 0,
+                        source_ymm: l,
+                    });
+                }
+                if r != 1 {
+                    insns.push(Insn::VmovapsYmmReg {
+                        destination_ymm: 1,
+                        source_ymm: r,
+                    });
+                }
+            }
+            let mk_mm = |dst, left, right| {
+                if is_max {
+                    Insn::VmaxpsYmm {
+                        destination_ymm: dst,
+                        left_ymm: left,
+                        right_ymm: right,
+                    }
+                } else {
+                    Insn::VminpsYmm {
+                        destination_ymm: dst,
+                        left_ymm: left,
+                        right_ymm: right,
+                    }
+                }
+            };
+            let mk_eq = |dst, left, right| Insn::VcmppsYmm {
+                destination_ymm: dst,
+                left_ymm: left,
+                right_ymm: right,
+                predicate: 0,
+            };
+            if !is_max {
+                insns.extend([
+                    mk_mm(2, 0, 1),
+                    mk_mm(3, 1, 0),
+                    mk_eq(0, 2, 2),
+                    mk_eq(1, 3, 3),
+                    Insn::VpandYmm {
+                        destination_ymm: 3,
+                        left_ymm: 3,
+                        right_ymm: 1,
+                    },
+                    Insn::VporYmm {
+                        destination_ymm: 1,
+                        left_ymm: 1,
+                        right_ymm: 0,
+                    },
+                    Insn::VpandnYmm {
+                        destination_ymm: 1,
+                        left_ymm: 1,
+                        right_ymm: 2,
+                    },
+                    Insn::VpandYmm {
+                        destination_ymm: 2,
+                        left_ymm: 2,
+                        right_ymm: 0,
+                    },
+                    Insn::VporYmm {
+                        destination_ymm: 2,
+                        left_ymm: 2,
+                        right_ymm: 3,
+                    },
+                    Insn::VporYmm {
+                        destination_ymm: d,
+                        left_ymm: 2,
+                        right_ymm: 1,
+                    },
+                ]);
+            } else {
+                insns.extend([
+                    mk_mm(2, 0, 1),
+                    mk_mm(3, 1, 0),
+                    mk_eq(0, 2, 2),
+                    mk_eq(1, 3, 3),
+                    Insn::VpandnYmm {
+                        destination_ymm: 0,
+                        left_ymm: 0,
+                        right_ymm: 3,
+                    },
+                    Insn::VpandYmm {
+                        destination_ymm: 3,
+                        left_ymm: 3,
+                        right_ymm: 2,
+                    },
+                    Insn::VporYmm {
+                        destination_ymm: 3,
+                        left_ymm: 3,
+                        right_ymm: 0,
+                    },
+                    Insn::VpandYmm {
+                        destination_ymm: 3,
+                        left_ymm: 3,
+                        right_ymm: 1,
+                    },
+                    Insn::VpandnYmm {
+                        destination_ymm: 2,
+                        left_ymm: 1,
+                        right_ymm: 2,
+                    },
+                    Insn::VporYmm {
+                        destination_ymm: d,
+                        left_ymm: 3,
+                        right_ymm: 2,
+                    },
+                ]);
+            }
+            let mut clobbers = Vec::with_capacity(8);
+            for name in ["ymm0", "ymm1", "ymm2", "ymm3"] {
+                let view = physical
+                    .model()
+                    .view_named(name)
+                    .ok_or(Error::NonCanonicalPhysicalModel)?;
+                clobbers.extend(view.units.iter().copied());
+            }
+            Ok(Vector256Spec {
+                instructions: insns,
+                reads: vec![lhs_id, rhs_id],
+                writes: vec![dst_id],
+                ext_reads: vec![0, 1],
+                ext_writes: vec![2],
+                clobbers: register_model::sorted_units(clobbers),
+                memory: MemEff::NoneV1,
+                trap: Trap::NeverV1,
+            })
         }
         Kind::PackedHsumF32x8ToF32Reg => {
             check_alt(physical, alternative, Family::PackedHsumF32x8ToF32Reg)?;

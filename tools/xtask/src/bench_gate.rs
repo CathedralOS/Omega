@@ -120,31 +120,41 @@ pub(super) fn parse_host_json(
     text: &str,
     profile_id: &str,
 ) -> Result<BTreeMap<String, WorkloadMetric>, String> {
-    let doc: Value = serde_json::from_str(text).map_err(|e| format!("parse JSON: {e}"))?;
-    let profiles = doc
+    let host_document: Value =
+        serde_json::from_str(text).map_err(|e| format!("parse JSON: {e}"))?;
+    let profiles = host_document
         .get("profiles")
         .and_then(Value::as_array)
         .ok_or("host JSON missing `profiles` array")?;
     let profile = profiles
         .iter()
-        .find(|p| p.get("id").and_then(Value::as_str) == Some(profile_id))
+        .find(|profile_entry| profile_entry.get("id").and_then(Value::as_str) == Some(profile_id))
         .ok_or_else(|| format!("host JSON has no profile with id `{profile_id}`"))?;
     let workloads = profile
         .get("compile")
-        .and_then(|c| c.get("workloads"))
+        .and_then(|compile_section| compile_section.get("workloads"))
         .and_then(Value::as_array)
         .ok_or_else(|| format!("profile `{profile_id}` missing `compile.workloads` array"))?;
 
-    let mut rows = BTreeMap::new();
-    for w in workloads {
-        let name = w
+    let mut workload_metrics = BTreeMap::new();
+    for workload_entry in workloads {
+        let name = workload_entry
             .get("name")
             .and_then(Value::as_str)
             .ok_or("workload entry missing string `name`")?;
-        let status = w.get("status").and_then(Value::as_str).unwrap_or("FAIL");
-        let wall_ms = w.get("wall_ms").and_then(Value::as_f64).unwrap_or(0.0);
-        let rss_mib = w.get("rss_mib").and_then(Value::as_f64).unwrap_or(0.0);
-        rows.insert(
+        let status = workload_entry
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or("FAIL");
+        let wall_ms = workload_entry
+            .get("wall_ms")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0);
+        let rss_mib = workload_entry
+            .get("rss_mib")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0);
+        workload_metrics.insert(
             name.to_owned(),
             WorkloadMetric {
                 status: status.to_owned(),
@@ -153,10 +163,10 @@ pub(super) fn parse_host_json(
             },
         );
     }
-    if rows.is_empty() {
+    if workload_metrics.is_empty() {
         return Err(format!("profile `{profile_id}` has no compile workloads"));
     }
-    Ok(rows)
+    Ok(workload_metrics)
 }
 
 pub(super) fn load_metrics(
@@ -173,17 +183,17 @@ pub(super) fn load_metrics(
     }
 }
 
-fn pct_delta(base: f64, cand: f64) -> Option<f64> {
-    if base > 0.0 && base.is_finite() && cand.is_finite() {
-        Some((cand - base) / base * 100.0)
+fn pct_delta(baseline: f64, candidate: f64) -> Option<f64> {
+    if baseline > 0.0 && baseline.is_finite() && candidate.is_finite() {
+        Some((candidate - baseline) / baseline * 100.0)
     } else {
         None
     }
 }
 
-fn format_pct(val: Option<f64>) -> String {
-    match val {
-        Some(p) => format!("{p:+.1}%"),
+fn format_pct(percentage: Option<f64>) -> String {
+    match percentage {
+        Some(value) => format!("{value:+.1}%"),
         None => "n/a".to_owned(),
     }
 }

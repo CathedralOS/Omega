@@ -6,6 +6,7 @@ Omega parsing, import rewriting, interpretation or code generation. Build
 acquisition/provider admission is outside this separately supplied source set.
 """
 import argparse
+import ast
 import hashlib
 import json
 import os
@@ -73,9 +74,33 @@ def construction_aliases(snapshot, revision):
     return aliases
 
 
+def hosted_graph(snapshot, revision):
+    if revision is None:
+        return CLI_PACKAGES, CLI_DEPENDENCIES
+    # Historical hosted deployments declared their explicit graph in this
+    # adapter. Read only its two literals from the same Git revision as the
+    # source blobs. Code from that revision never runs in the observer.
+    path = 'tests/bootstrap/independent/construct.py'
+    raw = deployment_origins.snapshot_file(snapshot, revision, path)
+    if raw is None:
+        raise ValueError('deployment revision has no explicit hosted graph')
+    graph = {}
+    for statement in ast.parse(raw, filename=path).body:
+        if not isinstance(statement, ast.Assign) or len(statement.targets) != 1:
+            continue
+        target = statement.targets[0]
+        if isinstance(target, ast.Name) and target.id in ('CLI_PACKAGES', 'CLI_DEPENDENCIES'):
+            if target.id in graph:
+                raise ValueError(f'duplicate historical graph input {target.id}')
+            graph[target.id] = ast.literal_eval(statement.value)
+    if set(graph) != {'CLI_PACKAGES', 'CLI_DEPENDENCIES'}:
+        raise ValueError('deployment revision has no complete literal hosted graph')
+    return graph['CLI_PACKAGES'], graph['CLI_DEPENDENCIES']
+
+
 def package_graph(product_cli, *, snapshot=ROOT, revision=None):
     if product_cli:
-        packages, dependencies = CLI_PACKAGES, CLI_DEPENDENCIES
+        packages, dependencies = hosted_graph(snapshot, revision)
     else:
         aliases = construction_aliases(snapshot, revision)
         packages = [row for row in CONSTRUCTION_PACKAGES

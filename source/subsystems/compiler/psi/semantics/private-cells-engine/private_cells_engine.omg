@@ -1,0 +1,348 @@
+// 1:1 Omega port of `storage/synchronization/private_cells/private_cells.rs`:
+// - `should_skip_private_wait_check`, `initial_serial_mode`
+// - `allow_callee_recursion`, `normalize_blocked_cause`, `is_terminating_terminator`
+// - `machine_reaches_async_registrar` (iterative DFS with visited & registrar bitsets)
+// - `intersect_async_shared` (`definite_async_callback_params` common set)
+// - `extract_ensured_unsigned_bounds` & `refine_unsigned_bound` (`ensured_unsigned_bounds`)
+
+public const SCOPE_EXECUTABLE: u8 = 0u8;
+public const SCOPE_OPEN_INTERFACE: u8 = 1u8;
+
+public const FAIL_DEADLOCK: u8 = 0u8;
+public const FAIL_UNPROVED: u8 = 1u8;
+public const FAIL_UNPROVED_IMPORT: u8 = 2u8;
+
+public const TERM_CRASH: u8 = 0u8;
+public const TERM_ELIMINATE_EMPTY: u8 = 1u8;
+public const TERM_PROCESS_EXIT: u8 = 2u8;
+public const TERM_OTHER: u8 = 3u8;
+
+public const CLAUSE_EQUAL: u8 = 0u8;
+public const CLAUSE_LESS_THAN_CONST: u8 = 1u8;
+public const CLAUSE_CONST_LESS_THAN: u8 = 2u8;
+public const CLAUSE_LESS_OR_EQUAL_CONST: u8 = 3u8;
+public const CLAUSE_CONST_LESS_OR_EQUAL: u8 = 4u8;
+public const CLAUSE_OTHER: u8 = 5u8;
+
+public const BOUND_NONE: u8 = 0u8;
+public const BOUND_OBSERVATION: u8 = 1u8;
+public const BOUND_UNSIGNED: u8 = 2u8;
+public const BOUND_OTHER: u8 = 3u8;
+
+public const MAX_BOUNDED_RECURSION_DEPTH: u64 = 256u64;
+public const U64_MAX: u64 = 18446744073709551615u64;
+
+public data BoundClauseSpec [copy] {
+    kind: u8;
+    constant_val: u64;
+}
+
+public data UnsignedRange [copy] {
+    valid: bool;
+    min: u64;
+    max: u64;
+}
+
+public data CallEdgeSpec [copy] {
+    caller_idx: u64;
+    callee_idx: u64;
+}
+
+public machine should_skip_private_wait_check(
+    imported_obligations: bool,
+    has_atomic_storage: bool,
+    may_any_spin: bool,
+    has_interrupts: bool
+) -> bool {
+    !imported_obligations && !(has_atomic_storage && may_any_spin) && !has_interrupts
+}
+
+public machine initial_serial_mode(
+    scope: u8,
+    is_paused: bool,
+    has_interrupts: bool,
+    has_task_runtime_demand: bool
+) -> bool {
+    scope == SCOPE_EXECUTABLE && !is_paused && !has_interrupts && !has_task_runtime_demand
+}
+
+public machine normalize_blocked_cause(
+    certain: bool,
+    cause: u8
+) -> u8 {
+    match !certain && cause == FAIL_DEADLOCK {
+        true -> FAIL_UNPROVED,
+        false -> cause
+    }
+}
+
+public machine is_terminating_terminator(
+    term_kind: u8,
+    from_readiness: bool
+) -> bool {
+    match term_kind {
+        0u8 -> true,
+        1u8 -> true,
+        2u8 -> from_readiness,
+        _ -> false
+    }
+}
+
+machine stack_contains_machine_loop(
+    active_machines: @[u64],
+    callee: u64,
+    idx: u64
+) -> bool
+    requires idx <= active_machines.length
+    terminates by active_machines.length - idx
+{
+    match idx < active_machines.length {
+        false -> false,
+        true ->
+            match active_machines[idx] == callee {
+                true -> true,
+                false -> stack_contains_machine_loop(active_machines, callee, idx + 1u64)
+            }
+    }
+}
+
+public machine allow_callee_entry(
+    active_machines: @[u64],
+    callee: u64,
+    callee_terminates: bool
+) -> bool {
+    let allow_bounded: bool = callee_terminates && active_machines.length < MAX_BOUNDED_RECURSION_DEPTH;
+    match allow_bounded {
+        true -> true,
+        false -> !stack_contains_machine_loop(active_machines, callee, 0u64)
+    }
+}
+
+machine push_callees_loop(
+    edges: @[CallEdgeSpec],
+    caller: u64,
+    edge_idx: u64,
+    visited: @[bool],
+    worklist: @mutable [u64],
+    wl_len: u64
+) -> u64
+    requires edge_idx <= edges.length
+    requires wl_len <= worklist.length
+    ensures result <= worklist.length
+    terminates by edges.length - edge_idx
+{
+    match edge_idx < edges.length {
+        false -> wl_len,
+        true -> {
+            let e: CallEdgeSpec = edges[edge_idx];
+            match e.caller_idx == caller && e.callee_idx < visited.length {
+                true ->
+                    match !visited[e.callee_idx] && wl_len < worklist.length {
+                        true -> {
+                            worklist[wl_len] = e.callee_idx;
+                            push_callees_loop(edges, caller, edge_idx + 1u64, visited, worklist, wl_len + 1u64)
+                        },
+                        false -> push_callees_loop(edges, caller, edge_idx + 1u64, visited, worklist, wl_len)
+                    },
+                false -> push_callees_loop(edges, caller, edge_idx + 1u64, visited, worklist, wl_len)
+            }
+        }
+    }
+}
+
+machine registrar_dfs_loop(
+    edges: @[CallEdgeSpec],
+    is_registrar: @[bool],
+    visited: @mutable [bool],
+    worklist: @mutable [u64],
+    wl_len: u64,
+    budget: u64
+) -> bool
+    requires wl_len <= worklist.length
+    terminates by budget
+{
+    match budget == 0u64 || wl_len == 0u64 {
+        true -> false,
+        false -> {
+            let next_len: u64 = wl_len - 1u64;
+            let cur: u64 = worklist[next_len];
+            match cur < visited.length && cur < is_registrar.length {
+                false -> registrar_dfs_loop(edges, is_registrar, visited, worklist, next_len, budget - 1u64),
+                true ->
+                    match visited[cur] {
+                        true -> registrar_dfs_loop(edges, is_registrar, visited, worklist, next_len, budget - 1u64),
+                        false -> {
+                            visited[cur] = true;
+                            match is_registrar[cur] {
+                                true -> true,
+                                false -> {
+                                    let pushed_len: u64 = push_callees_loop(edges, cur, 0u64, @visited[..], worklist, next_len);
+                                    registrar_dfs_loop(edges, is_registrar, visited, worklist, pushed_len, budget - 1u64)
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine machine_reaches_async_registrar(
+    entry_idx: u64,
+    edges: @[CallEdgeSpec],
+    is_registrar: @[bool],
+    visited: @mutable [bool],
+    worklist: @mutable [u64]
+) -> bool {
+    match worklist.length > 0u64 && entry_idx < visited.length && entry_idx < is_registrar.length {
+        false -> false,
+        true -> {
+            worklist[0u64] = entry_idx;
+            registrar_dfs_loop(edges, is_registrar, visited, worklist, 1u64, 64u64)
+        }
+    }
+}
+
+machine contains_u64_loop(
+    slice: @[u64],
+    needle: u64,
+    idx: u64
+) -> bool
+    requires idx <= slice.length
+    terminates by slice.length - idx
+{
+    match idx < slice.length {
+        false -> false,
+        true ->
+            match slice[idx] == needle {
+                true -> true,
+                false -> contains_u64_loop(slice, needle, idx + 1u64)
+            }
+    }
+}
+
+machine intersect_loop(
+    common: @mutable [u64],
+    common_len: u64,
+    other: @[u64],
+    read_idx: u64,
+    write_idx: u64
+) -> u64
+    requires common_len <= common.length
+    requires read_idx <= common_len
+    requires write_idx <= read_idx
+    terminates by common_len - read_idx
+{
+    match read_idx < common_len {
+        false -> write_idx,
+        true -> {
+            let id: u64 = common[read_idx];
+            match contains_u64_loop(other, id, 0u64) {
+                true -> {
+                    common[write_idx] = id;
+                    intersect_loop(common, common_len, other, read_idx + 1u64, write_idx + 1u64)
+                },
+                false -> intersect_loop(common, common_len, other, read_idx + 1u64, write_idx)
+            }
+        }
+    }
+}
+
+public machine intersect_async_shared(
+    common: @mutable [u64],
+    common_len: u64,
+    other: @[u64]
+) -> u64
+    requires common_len <= common.length
+{
+    intersect_loop(common, common_len, other, 0u64, 0u64)
+}
+
+machine max_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    match a >= b {
+        true -> a,
+        false -> b
+    }
+}
+
+machine min_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    match a <= b {
+        true -> a,
+        false -> b
+    }
+}
+
+machine extract_bounds_loop(
+    clauses: @[BoundClauseSpec],
+    idx: u64,
+    cur_min: u64,
+    cur_max: u64
+) -> UnsignedRange
+    requires idx <= clauses.length
+    terminates by clauses.length - idx
+{
+    match idx < clauses.length {
+        false -> UnsignedRange {
+                valid: cur_min > 0u64 || cur_max < U64_MAX,
+                min: cur_min,
+                max: cur_max
+            },
+        true -> {
+            let c: BoundClauseSpec = clauses[idx];
+            match c.kind {
+                0u8 -> extract_bounds_loop(clauses, idx + 1u64, max_u64(cur_min, c.constant_val), min_u64(cur_max, c.constant_val)),
+                1u8 ->
+                    match c.constant_val > 0u64 {
+                        true -> extract_bounds_loop(clauses, idx + 1u64, cur_min, min_u64(cur_max, c.constant_val - 1u64)),
+                        false -> extract_bounds_loop(clauses, idx + 1u64, cur_min, cur_max)
+                    },
+                2u8 ->
+                    match c.constant_val < U64_MAX {
+                        true -> extract_bounds_loop(clauses, idx + 1u64, max_u64(cur_min, c.constant_val + 1u64), cur_max),
+                        false -> extract_bounds_loop(clauses, idx + 1u64, cur_min, cur_max)
+                    },
+                3u8 -> extract_bounds_loop(clauses, idx + 1u64, cur_min, min_u64(cur_max, c.constant_val)),
+                4u8 -> extract_bounds_loop(clauses, idx + 1u64, max_u64(cur_min, c.constant_val), cur_max),
+                _ -> extract_bounds_loop(clauses, idx + 1u64, cur_min, cur_max)
+            }
+        }
+    }
+}
+
+public machine extract_ensured_unsigned_bounds(
+    result_is_u64: bool,
+    clauses: @[BoundClauseSpec]
+) -> UnsignedRange {
+    match result_is_u64 && clauses.length > 0u64 {
+        false -> UnsignedRange { valid: false, min: 0u64, max: U64_MAX },
+        true -> extract_bounds_loop(clauses, 0u64, 0u64, U64_MAX)
+    }
+}
+
+public machine refine_unsigned_bound(
+    existing_kind: u8,
+    prev_min: u64,
+    prev_max: u64,
+    ensured: UnsignedRange
+) -> UnsignedRange {
+    match ensured.valid && ensured.min <= ensured.max {
+        false -> UnsignedRange { valid: false, min: 0u64, max: 0u64 },
+        true ->
+            match existing_kind {
+                2u8 -> {
+                    let lo: u64 = max_u64(prev_min, ensured.min);
+                    let hi: u64 = min_u64(prev_max, ensured.max);
+                    UnsignedRange { valid: lo <= hi, min: lo, max: hi }
+                },
+                1u8 -> UnsignedRange { valid: true, min: ensured.min, max: ensured.max },
+                0u8 -> UnsignedRange { valid: true, min: ensured.min, max: ensured.max },
+                _ -> UnsignedRange { valid: false, min: 0u64, max: 0u64 }
+            }
+    }
+}

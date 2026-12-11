@@ -114,6 +114,6 @@ WebAssembly targets use three compiler-owned boundary calling policies and two l
 
 Placement follows the selected policy:
 
-- **Scalars (`Wasm32Core` and `Wasm64Core`):** Integers up to 32 bits pass as Wasm `i32`; 64-bit integers pass as `i64`; `f32` and `f64` pass as Wasm `f32` and `f64`; admitted `v128` vectors pass as `v128`; `address` and `Ptr<T>` pass as `i32` under `Wasm32Linear` and `i64` under `Wasm64Linear`.
+- **Scalars (`Wasm32Core` and `Wasm64Core`):** Integers up to 32 bits pass as Wasm `i32`; 64-bit integers pass as `i64`; `f32` and `f64` pass as Wasm `f32` and `f64`; admitted `v128` vectors pass as `v128`; `address` and `Ptr<Value>` pass as `i32` under `Wasm32Linear` and `i64` under `Wasm64Linear`.
 - **Aggregates (`Wasm32Core` and `Wasm64Core`):** Fixed-layout aggregates pass either as explicit flattened core operands/results when permitted by the policy or indirectly via a linear-memory pointer (`i32` or `i64`) backed by caller or shadow-stack storage with checked alignment and borrow/copy custody.
-- **Canonical ABI (`WasmCanonicalAbi`):** Component imports and exports on `wasm32_wasi_p2` lift and lower strings, lists/slices, records, variants, and resource handles under the Component Model Canonical ABI, representing guest buffers in linear memory as `(ptr: i32, len: i32)` pairs allocated through `cabi_realloc` for inbound lifting/lowering.
+- **Canonical ABI (`WasmCanonicalAbi`):** Component imports and exports on `wasm32_wasi_p2` lift and lower strings, lists/slices, records, variants, and resource handles under the Component Model Canonical ABI, representing guest buffers in linear memory as `(pointer: i32, length: i32)` pairs allocated through `cabi_realloc` for inbound lifting/lowering.

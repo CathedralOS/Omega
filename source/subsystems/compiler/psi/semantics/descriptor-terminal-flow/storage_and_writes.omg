@@ -1,0 +1,233 @@
+/*
+psi/semantics/descriptor-terminal-flow/storage_and_writes.omg:
+1:1 Omega port of owned carrier consumption, storage-use escape/local-home
+classification, payload query shape rewriting, and call-argument payload
+invalidation rules from
+`source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/terminal_flow/storage_and_writes.rs`.
+*/
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED_BORROW: u8 = 1u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
+
+public const MULTIPLICITY_UNRESTRICTED: u8 = 0u8;
+public const MULTIPLICITY_AFFINE: u8 = 1u8;
+public const MULTIPLICITY_LINEAR: u8 = 2u8;
+
+public const SHARED_MUTATION_NONE: u8 = 0u8;
+public const SHARED_MUTATION_BOUNDED: u8 = 1u8;
+public const SHARED_MUTATION_UNBOUNDED: u8 = 2u8;
+
+public const OP_OTHER: u8 = 0u8;
+public const OP_STORAGE_ADDRESS: u8 = 1u8;
+public const OP_STORE_STRUCTURAL_FIELD: u8 = 2u8;
+public const OP_MOVE_STRUCTURAL_VALUE: u8 = 3u8;
+public const OP_PRIMITIVE_SCALAR_READ: u8 = 4u8;
+public const OP_STRUCTURAL_LEAF_COPY: u8 = 5u8;
+
+public const PAYLOAD_QUERY_REFUSED: u8 = 0u8;
+public const PAYLOAD_QUERY_KEEP_FULL: u8 = 1u8;
+public const PAYLOAD_QUERY_FOLD_ARRAY_PREFIX: u8 = 2u8;
+public const PAYLOAD_QUERY_APPEND_ANY_ELEMENT: u8 = 3u8;
+
+public const INVALIDATION_SKIP: u8 = 0u8;
+public const INVALIDATION_QUERY: u8 = 1u8;
+public const INVALIDATION_OPAQUE: u8 = 2u8;
+
+public data CallArgumentConsumeSpec [copy] {
+    argument_access: u8;
+    parameter_access: u8;
+    parameter_multiplicity: u8;
+    parameter_contains_reference: bool;
+}
+
+public data CallConsumptionOutcome [copy] {
+    arity_valid: bool;
+    consumed_count: u64;
+}
+
+public data StorageUseFlowDecision [copy] {
+    exposes_projection_to_private_tags: bool;
+    observes_local_home: bool;
+    may_escape: bool;
+}
+
+public data PayloadQueryDecision [copy] {
+    action: u8;
+    prefix_length: u64;
+}
+
+// Owned access also presents unrestricted copies, except that an owned
+// reference-containing carrier still transfers its tracked permission custody
+// at a call (1:1 port of `consume_call`).
+public machine call_argument_consumes_carrier(
+    spec: CallArgumentConsumeSpec
+) -> bool
+    reaches none
+{
+    spec.argument_access == ACCESS_OWNED && spec.parameter_access == ACCESS_OWNED && (spec.parameter_multiplicity != MULTIPLICITY_UNRESTRICTED
+        || spec.parameter_contains_reference)
+}
+
+machine collect_consumed_call_arguments_loop(
+    specs: @[CallArgumentConsumeSpec],
+    argument_index: u64,
+    consumed_indices: @mutable [u64],
+    consumed_count: u64
+) -> u64
+    requires argument_index <= specs.length && consumed_count <= consumed_indices.length
+    ensures result <= consumed_indices.length
+    reaches none
+    terminates by specs.length - argument_index
+{
+    match argument_index < specs.length {
+        true -> {
+            match call_argument_consumes_carrier(specs[argument_index]) {
+                true -> {
+                    match consumed_count < consumed_indices.length {
+                        true -> {
+                            consumed_indices[consumed_count] = argument_index;
+                            collect_consumed_call_arguments_loop(specs, argument_index + 1u64, consumed_indices, consumed_count + 1u64)
+                        },
+                        _ -> consumed_count
+                    }
+                },
+                _ -> collect_consumed_call_arguments_loop(specs, argument_index + 1u64, consumed_indices, consumed_count)
+            }
+        },
+        _ -> consumed_count
+    }
+}
+
+public machine consume_call_arguments(
+    specs: @[CallArgumentConsumeSpec],
+    parameter_count: u64,
+    consumed_indices: @mutable [u64]
+) -> CallConsumptionOutcome
+    ensures result.consumed_count <= consumed_indices.length
+    reaches none
+{
+    match specs.length == parameter_count {
+        true -> {
+            let consumed_count: u64 = collect_consumed_call_arguments_loop(specs, 0u64, consumed_indices, 0u64);
+            CallConsumptionOutcome { arity_valid: true, consumed_count: consumed_count }
+        },
+        _ -> CallConsumptionOutcome { arity_valid: false, consumed_count: 0u64 }
+    }
+}
+
+// Classify one storage use in `record_storage_uses`:
+// - `StorageAddress` withholds the selected projection from `private_tags`.
+// - Initializing a local (`StoreStructuralField` where destination == root && value != root),
+//   owned move of root, or `PrimitiveScalarRead` do not expose an inline local home.
+// - Unresolved selections conservatively set `may_escape` unless the operation is
+//   `StructuralLeafCopy` or a known primitive-typed projection.
+public machine classify_storage_use_flow(
+    operation_kind: u8,
+    has_selected_location: bool,
+    has_memory_access: bool,
+    is_primitive_projection: bool,
+    destination_is_root: bool,
+    value_is_root: bool,
+    source_is_root_owned: bool
+) -> StorageUseFlowDecision
+    reaches none
+{
+    let exposes_projection: bool = operation_kind != OP_STORAGE_ADDRESS && has_selected_location;
+    let value_only: bool = (operation_kind == OP_STORE_STRUCTURAL_FIELD && destination_is_root && !value_is_root) || (operation_kind == OP_MOVE_STRUCTURAL_VALUE
+        && source_is_root_owned) || operation_kind == OP_PRIMITIVE_SCALAR_READ;
+    let primitive: bool = has_memory_access && is_primitive_projection;
+    let may_escape: bool = !has_selected_location && operation_kind != OP_STRUCTURAL_LEAF_COPY && !primitive;
+    StorageUseFlowDecision {
+        exposes_projection_to_private_tags: exposes_projection,
+        observes_local_home: !value_only,
+        may_escape: may_escape
+    }
+}
+
+machine tail_contains_non_inline_loop(
+    inline_steps: @[bool],
+    step_index: u64
+) -> bool
+    requires step_index <= inline_steps.length
+    reaches none
+    terminates by inline_steps.length - step_index
+{
+    match step_index < inline_steps.length {
+        true -> {
+            match !inline_steps[step_index] {
+                true -> true,
+                _ -> tail_contains_non_inline_loop(inline_steps, step_index + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+// Classify payload query rewriting for writes (1:1 port of `FlowAdapter::payload_query`).
+public machine classify_payload_query_shape(
+    has_runtime_index: bool,
+    first_runtime_index: u64,
+    runtime_prefix_is_fixed_array: bool,
+    has_inline_steps: bool,
+    inline_steps: @[bool],
+    has_final_field: bool,
+    selected_is_element_view: bool,
+    selected_is_byte_sequence_descriptor: bool
+) -> PayloadQueryDecision
+    reaches none
+{
+    match has_runtime_index && runtime_prefix_is_fixed_array {
+        true -> {
+            let escapes_array: bool = match !has_inline_steps || first_runtime_index > inline_steps.length {
+                true -> true,
+                _ -> tail_contains_non_inline_loop(inline_steps, first_runtime_index)
+            };
+            match escapes_array {
+                true -> PayloadQueryDecision { action: PAYLOAD_QUERY_KEEP_FULL, prefix_length: 0u64 },
+                _ -> PayloadQueryDecision {
+                        action: PAYLOAD_QUERY_FOLD_ARRAY_PREFIX,
+                        prefix_length: first_runtime_index
+                    }
+            }
+        },
+        _ -> {
+            match !has_final_field {
+                true -> {
+                    match selected_is_element_view {
+                        true -> PayloadQueryDecision {
+                                action: PAYLOAD_QUERY_APPEND_ANY_ELEMENT,
+                                prefix_length: 0u64
+                            },
+                        _ -> {
+                            match selected_is_byte_sequence_descriptor {
+                                true -> PayloadQueryDecision { action: PAYLOAD_QUERY_REFUSED, prefix_length: 0u64 },
+                                _ -> PayloadQueryDecision { action: PAYLOAD_QUERY_KEEP_FULL, prefix_length: 0u64 }
+                            }
+                        }
+                    }
+                },
+                _ -> PayloadQueryDecision { action: PAYLOAD_QUERY_KEEP_FULL, prefix_length: 0u64 }
+            }
+        }
+    }
+}
+
+// Classify a call argument's payload invalidation frame (1:1 port of
+// `record_payload_invalidations` for `call_structural_argument_variants!`).
+public machine classify_call_argument_invalidation(
+    argument_access: u8,
+    shared_mutation_kind: u8
+) -> u8
+    reaches none
+{
+    match shared_mutation_kind == SHARED_MUTATION_UNBOUNDED {
+        true -> INVALIDATION_OPAQUE,
+        _ -> {
+            match argument_access == ACCESS_SHARED_BORROW && shared_mutation_kind == SHARED_MUTATION_NONE {
+                true -> INVALIDATION_SKIP,
+                _ -> INVALIDATION_QUERY
+            }
+        }
+    }
+}

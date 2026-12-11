@@ -1,0 +1,152 @@
+use workspace_acquisition_and_transaction.omg as wat;
+
+public trait WorkspaceAcquisitionAndTransactionTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+    terminates?
+{
+    transition (actual == expected) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_single_pass_workspace_member_projection()
+    satisfies WorkspaceAcquisitionAndTransactionTests::run
+    crashes? Trap
+    terminates?
+{
+    let blank: |wat|::CapturedTreeRow = |wat|::CapturedTreeRow {
+        parent_dir_id: 0u64,
+        self_dir_id: 0u64,
+        node_kind: 0u64,
+        byte_len: 0u64
+    };
+    let rows: [|wat|::CapturedTreeRow; 8] = [
+        |wat|::CapturedTreeRow {
+            parent_dir_id: 0u64,
+            self_dir_id: 1u64,
+            node_kind: |wat|::NODE_DIR,
+            byte_len: 0u64
+        },
+        |wat|::CapturedTreeRow {
+            parent_dir_id: 1u64,
+            self_dir_id: 0u64,
+            node_kind: |wat|::NODE_FILE,
+            byte_len: 120u64
+        },
+        |wat|::CapturedTreeRow {
+            parent_dir_id: 1u64,
+            self_dir_id: 0u64,
+            node_kind: |wat|::NODE_FILE,
+            byte_len: 80u64
+        },
+        |wat|::CapturedTreeRow {
+            parent_dir_id: 0u64,
+            self_dir_id: 2u64,
+            node_kind: |wat|::NODE_FILE,
+            byte_len: 500u64
+        },
+        blank,
+        blank,
+        blank,
+        blank
+    ];
+
+    // Valid member directory 1 projected in 1 scan
+    let ok: |wat|::MemberProjectionResult = |wat|::project_workspace_member_single_pass(@rows, 4u64, 1u64, 1u64, 50u64, 10u64, 500u64);
+    assert_eq_u64(ok.status, |wat|::PROJ_OK);
+    assert_eq_u64(ok.projected_count, 2u64);
+    assert_eq_u64(ok.total_entries, 3u64);
+    assert_eq_u64(ok.total_bytes, 250u64);
+    assert_eq_u64(ok.tree_scans, 1u64);
+
+    // Non-directory member 2 rejected with NOT_AUTHENTICATED_DIR even if cap is 0
+    let not_dir: |wat|::MemberProjectionResult = |wat|::project_workspace_member_single_pass(@rows, 4u64, 2u64, 0u64, 0u64, 0u64, 0u64);
+    assert_eq_u64(not_dir.status, |wat|::PROJ_ERR_NOT_AUTHENTICATED_DIR);
+
+    // Ceiling exceeded on bytes
+    let too_big: |wat|::MemberProjectionResult = |wat|::project_workspace_member_single_pass(@rows, 4u64, 1u64, 0u64, 400u64, 10u64, 500u64);
+    assert_eq_u64(too_big.status, |wat|::PROJ_ERR_CEILING_EXCEEDED);
+}
+
+public machine test_workspace_roster_and_declaration_kind_validation()
+    satisfies WorkspaceAcquisitionAndTransactionTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_eq_u64(|wat|::validate_workspace_roster_alignment(3u64, 3u64, true, true), |wat|::ROSTER_OK);
+    assert_eq_u64(|wat|::validate_workspace_roster_alignment(3u64, 2u64, true, true), |wat|::ROSTER_ERR_MISMATCH);
+    assert_eq_u64(|wat|::validate_workspace_roster_alignment(3u64, 3u64, false, true), |wat|::ROSTER_ERR_MISMATCH);
+    assert_eq_u64(|wat|::validate_workspace_roster_alignment(3u64, 3u64, true, false), |wat|::ROSTER_ERR_NO_NAMED_SELECTION);
+
+    assert_true(|wat|::validate_workspace_member_declaration_kind(|wat|::DECL_PACKAGE));
+    assert_true(|wat|::validate_workspace_member_declaration_kind(|wat|::DECL_APPLICATION));
+    assert_true(|wat|::validate_workspace_member_declaration_kind(|wat|::DECL_SHARED_LIBRARY));
+    assert_true(!|wat|::validate_workspace_member_declaration_kind(|wat|::DECL_WORKSPACE));
+}
+
+public machine test_transaction_forward_recovery_and_inspection_open()
+    satisfies WorkspaceAcquisitionAndTransactionTests::run
+    crashes? Trap
+    terminates?
+{
+    // Initial publish: build exists (1->2), lock absent (0->3)
+    let init: |wat|::ApplyPlan = |wat|::plan_transaction_apply(true, 1u64, 0u64, 1u64, 2u64, 0u64, 3u64);
+    assert_eq_u64(init.status, |wat|::APPLY_OK);
+    assert_eq_u64(init.build_action, |wat|::REPLACE_OVERWRITE);
+    assert_eq_u64(init.lock_action, |wat|::REPLACE_WRITE_NEW);
+    assert_true(init.removes_proposal);
+
+    // Mid-crash recovery: build already at 2, lock still absent 0 -> skips build, writes lock
+    let mid: |wat|::ApplyPlan = |wat|::plan_transaction_apply(true, 2u64, 0u64, 1u64, 2u64, 0u64, 3u64);
+    assert_eq_u64(mid.status, |wat|::APPLY_OK);
+    assert_eq_u64(mid.build_action, |wat|::REPLACE_ALREADY_APPLIED);
+    assert_eq_u64(mid.lock_action, |wat|::REPLACE_WRITE_NEW);
+
+    // Post-proposal-removal recovery: both files MUST already be at after state
+    let post_ok: |wat|::ApplyPlan = |wat|::plan_transaction_apply(false, 2u64, 3u64, 1u64, 2u64, 0u64, 3u64);
+    assert_eq_u64(post_ok.status, |wat|::APPLY_OK);
+    assert_eq_u64(post_ok.build_action, |wat|::REPLACE_ALREADY_APPLIED);
+    assert_eq_u64(post_ok.lock_action, |wat|::REPLACE_ALREADY_APPLIED);
+    assert_true(!post_ok.removes_proposal);
+
+    let post_bad: |wat|::ApplyPlan = |wat|::plan_transaction_apply(false, 2u64, 0u64, 1u64, 2u64, 0u64, 3u64);
+    assert_eq_u64(post_bad.status, |wat|::APPLY_ERR_CONCURRENT_EDIT);
+
+    // Unexpected third-party edit rejected
+    let third_party: |wat|::ApplyPlan = |wat|::plan_transaction_apply(true, 99u64, 0u64, 1u64, 2u64, 0u64, 3u64);
+    assert_eq_u64(third_party.status, |wat|::APPLY_ERR_CONCURRENT_EDIT);
+
+    // Inspection open modes
+    assert_eq_u64(|wat|::plan_inspection_open(false, false, false), |wat|::INSPECT_READ_ONLY);
+    assert_eq_u64(|wat|::plan_inspection_open(true, false, true), |wat|::INSPECT_LOCKED);
+    assert_eq_u64(|wat|::plan_inspection_open(true, false, false), |wat|::INSPECT_ERR_BUSY);
+    assert_eq_u64(|wat|::plan_inspection_open(true, true, true), |wat|::INSPECT_ERR_IO);
+}

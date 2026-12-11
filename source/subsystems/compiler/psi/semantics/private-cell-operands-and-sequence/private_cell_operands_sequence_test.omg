@@ -1,0 +1,120 @@
+use private_cell_operands_sequence.omg as pcos;
+
+public trait PrivateCellOperandsSequenceTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_operand_resolution_and_branch_folding()
+    satisfies PrivateCellOperandsSequenceTests::run
+    crashes? Trap
+    terminates?
+{
+    let empty_choices: [|pcos|::ChoiceBinding; 0] = [];
+    let alt_ready: |pcos|::StoredBindingSpec = |pcos|::StoredBindingSpec {
+        present: true,
+        kind: |pcos|::STORED_ALTERNATIVES,
+        scalar_type: 1u8,
+        value_bits: 0u64,
+        pending_provider: false
+    };
+    let alt_pending: |pcos|::StoredBindingSpec = |pcos|::StoredBindingSpec {
+        present: true,
+        kind: |pcos|::STORED_ALTERNATIVES,
+        scalar_type: 1u8,
+        value_bits: 0u64,
+        pending_provider: true
+    };
+    let scalar_val: |pcos|::StoredBindingSpec = |pcos|::StoredBindingSpec {
+        present: true,
+        kind: |pcos|::STORED_SCALAR,
+        scalar_type: 1u8,
+        value_bits: 99u64,
+        pending_provider: false
+    };
+
+    // Unbranched known scalar resolves directly with no fork needed.
+    let r1: |pcos|::ResolveOperandResult = |pcos|::resolve_operand(@empty_choices[..], scalar_val, false, 7u32, 1u8);
+    assert_true(r1.found && r1.value_bits == 99u64 && !r1.needed_set);
+
+    // Non-pending alternatives record needed (id, type); pending provider does not.
+    let r2: |pcos|::ResolveOperandResult = |pcos|::resolve_operand(@empty_choices[..], alt_ready, false, 7u32, 1u8);
+    assert_true(!r2.found && r2.needed_set && r2.needed_id == 7u32 && r2.needed_type == 1u8);
+
+    let r3: |pcos|::ResolveOperandResult = |pcos|::resolve_operand(@empty_choices[..], alt_pending, false, 7u32, 1u8);
+    assert_true(!r3.found && !r3.needed_set);
+
+    // Choice binding overrides stored alternatives when scalar_type matches.
+    let choices: [|pcos|::ChoiceBinding; 1] = [|pcos|::ChoiceBinding { value_id: 7u32, scalar_type: 1u8, value_bits: 123u64 }];
+    let r4: |pcos|::ResolveOperandResult = |pcos|::resolve_operand(@choices[..], alt_ready, false, 7u32, 1u8);
+    assert_true(r4.found && r4.value_bits == 123u64);
+
+    // Read-only branch proving OK does NOT fork even when an unused operand set `needed`.
+    let f_ro_ok: |pcos|::EvalFoldState = |pcos|::fold_operand_branch_step(true, true, |pcos|::OUTCOME_OK, false, false);
+    assert_true(f_ro_ok.action == |pcos|::EVAL_OK && f_ro_ok.has_returned);
+
+    // Mutating branch with `needed` MUST fork even if outcome is OK.
+    let f_rw_fork: |pcos|::EvalFoldState = |pcos|::fold_operand_branch_step(false, true, |pcos|::OUTCOME_OK, false, false);
+    assert_true(f_rw_fork.action == |pcos|::EVAL_FORK);
+
+    // Mixing returned + deadlock across branches becomes UNPROVED.
+    let f_mixed: |pcos|::EvalFoldState = |pcos|::fold_operand_branch_step(true, false, |pcos|::OUTCOME_DEADLOCK, true, false);
+    assert_true(f_mixed.action == |pcos|::EVAL_UNPROVED);
+
+    // Update word mode classification.
+    assert_true(|pcos|::classify_update_word_mode(true, false) == |pcos|::UPDATE_FAST_PATH);
+    assert_true(|pcos|::classify_update_word_mode(false, true) == |pcos|::UPDATE_REPLAY_OK);
+    assert_true(|pcos|::classify_update_word_mode(false, false) == |pcos|::UPDATE_FALLBACK_UNKNOWN);
+}
+
+public machine test_sequence_budget_guards_and_returns()
+    satisfies PrivateCellOperandsSequenceTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|pcos|::sequence_exploration_limit(4u64, 3u64) == 10u64);
+    assert_true(|pcos|::sequence_exploration_limit(2u64, 7u64) == 14u64);
+
+    // Owned guard cleanup consumes once on exact cleanup_machine match; double consume fails.
+    mutable guards: [|pcos|::GuardSlot; 2] = [
+        |pcos|::GuardSlot { active: true, cleanup_machine: 50u32, write_count: 2u64 },
+        |pcos|::GuardSlot { active: true, cleanup_machine: 60u32, write_count: 1u64 }
+    ];
+    let bad_mach: |pcos|::GuardCleanupResult = |pcos|::consume_owned_guard_cleanup(@mutable guards[..], 0u64, 99u32);
+    assert_true(!bad_mach.ok);
+
+    let ok_consume: |pcos|::GuardCleanupResult = |pcos|::consume_owned_guard_cleanup(@mutable guards[..], 0u64, 50u32);
+    assert_true(ok_consume.ok && ok_consume.emitted_writes == 2u64);
+
+    let second_consume: |pcos|::GuardCleanupResult = |pcos|::consume_owned_guard_cleanup(@mutable guards[..], 0u64, 50u32);
+    assert_true(!second_consume.ok);
+
+    // Return scalar classification: non-pending Observation -> RET_OBSERVATION; pending -> RET_NONE.
+    let ret_obs: |pcos|::ReturnScalarResult = |pcos|::classify_sequence_return_scalar(|pcos|::FACT_OBSERVATION, false, 3u64, false);
+    assert_true(ret_obs.kind == |pcos|::RET_OBSERVATION && ret_obs.ordinal == 3u64);
+
+    let ret_pend: |pcos|::ReturnScalarResult = |pcos|::classify_sequence_return_scalar(|pcos|::FACT_OBSERVATION, true, 3u64, false);
+    assert_true(ret_pend.kind == |pcos|::RET_NONE);
+
+    let ret_lit: |pcos|::ReturnScalarResult = |pcos|::classify_sequence_return_scalar(|pcos|::FACT_LITERAL, false, 0u64, false);
+    assert_true(ret_lit.kind == |pcos|::RET_OPERAND);
+
+    let ret_bounded: |pcos|::ReturnScalarResult = |pcos|::classify_sequence_return_scalar(|pcos|::FACT_BOUNDED_UNSIGNED, false, 0u64, false);
+    assert_true(ret_bounded.kind == |pcos|::RET_NONE);
+}

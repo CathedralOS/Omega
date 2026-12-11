@@ -1,0 +1,57 @@
+// Observe the Product rows retained by the ordinary group operation in the
+// root Build selected by the real preparing stage.
+machine Main::observe_root_group_join(@mutable self, source: @[u8], prepared: i32, row: ConstructionBuildSource) -> i32 {
+    transition (prepared == 1) && (row.supplier == self.compiler.parser.sources.units[self.entry_unit].package) {
+        true -> root()
+        _ -> self.console.exit_process(11)
+    }
+    machine root() {
+        self.compiler.build.product_subject_package = row.supplier;
+        self.compiler.build.join_test_operands = 1;
+        self.observe_authored_body(source, row, 1);
+        transition true { true -> groups(0) }
+    }
+    machine groups(index: i32) {
+        transition index < self.compiler.build.test_group_count {
+            true -> definition(index, self.compiler.build.test_groups[index])
+            _ -> self.console.exit_process(42)
+        }
+    }
+    machine definition(index: i32, event: GroundTestGroupRequest) {
+        transition (event.requirement_signature >= 0) && (event.requirement_signature < self.compiler.parser.callable_signature_count) {
+            true -> traits(index, event, 0)
+            _ -> self.console.exit_process(21)
+        }
+    }
+    machine traits(index: i32, event: GroundTestGroupRequest, trait_id: i32) {
+        transition trait_id < self.compiler.parser.ordinary_trait_count {
+            true -> owner(index, event, trait_id, self.compiler.parser.ordinary_traits[trait_id])
+            _ -> self.console.exit_process(22)
+        }
+    }
+    machine owner(index: i32, event: GroundTestGroupRequest, trait_id: i32, item: OmegaTraitSyntax) {
+        transition (event.requirement_signature >= item.first_requirement) &&
+            (event.requirement_signature < item.first_requirement + item.requirement_count) {
+            true -> publish(index, event, item.name, self.compiler.parser.callable_signatures[event.requirement_signature].name)
+            _ -> traits(index, event, trait_id + 1)
+        }
+    }
+    machine publish(index: i32, event: GroundTestGroupRequest, owner: OmegaRelativeSpan, requirement: OmegaRelativeSpan) {
+        self.observe_word(event.site.start);
+        self.observe_word(event.site.end);
+        self.observe_word(owner.start);
+        self.observe_word(owner.end);
+        self.observe_word(requirement.start);
+        self.observe_word(requirement.end);
+        transition event.adapter_machine >= 0 {
+            true -> adapter(index, self.compiler.parser.members[self.compiler.parser.machine_items[event.adapter_machine].first_path_member])
+            _ -> absent(index)
+        }
+    }
+    machine adapter(index: i32, name: OmegaRelativeSpan) {
+        self.observe_word(name.start);
+        self.observe_word(name.end);
+        transition true { true -> groups(index + 1) }
+    }
+    machine absent(index: i32) { self.observe_word(0); self.observe_word(0); transition true { true -> groups(index + 1) } }
+}

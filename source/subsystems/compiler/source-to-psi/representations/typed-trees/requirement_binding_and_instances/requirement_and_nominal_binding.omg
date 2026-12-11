@@ -1,0 +1,111 @@
+/*
+    Pure-Omega port of typed-trees `callables/static_operand_binding/requirement.rs`
+    and `nominal_callback.rs`:
+    - deferred-allocation guard checks in `prepare_requirement_in_scope`
+    - zero-param fast path and unevaluated-const deferral in `require_nominal_selection`.
+*/
+
+public const REQ_READY: u8 = 0u8;
+public const REQ_SKIP_KEEP_DECLARED: u8 = 1u8;
+public const REQ_SKIP_UNOWNED_OPERANDS: u8 = 2u8;
+public const REQ_ERR_TRAIT_MISMATCH: u8 = 3u8;
+public const REQ_ERR_LIFETIMES_PRESENT: u8 = 4u8;
+public const REQ_ERR_ARITY_MISMATCH: u8 = 5u8;
+public const REQ_ERR_REGISTRATION_MISMATCH: u8 = 6u8;
+
+public const NOM_NO_MATCH: u8 = 0u8;
+public const NOM_MATCH: u8 = 1u8;
+public const NOM_UNSERVED_CONST: u8 = 2u8;
+
+public data RequirementPrepInput [copy] {
+    scope_matches_owner: bool;
+    param_count: u64;
+    arg_count: u64;
+    keeps_declared_signatures: bool;
+    app_lifetime_count: u64;
+    registration_op_matches_target: bool;
+    trait_operands_owned: bool;
+}
+
+public data RequirementPrepOutcome [copy] {
+    status: u8;
+    needs_param_clone: bool;
+}
+
+/*
+    Mirrors optimized `prepare_requirement_in_scope`:
+    runs all cheap guards before cloning `state_signature_type_parameters`,
+    setting `needs_param_clone = true` only when `status == REQ_READY` and `param_count > 0`.
+*/
+public machine evaluate_requirement_prep_guards(
+    input: RequirementPrepInput
+) -> RequirementPrepOutcome {
+    match input.scope_matches_owner {
+        false -> RequirementPrepOutcome { status: REQ_ERR_TRAIT_MISMATCH, needs_param_clone: false },
+        true ->
+            match input.param_count == 0u64 && input.keeps_declared_signatures {
+                true -> RequirementPrepOutcome { status: REQ_SKIP_KEEP_DECLARED, needs_param_clone: false },
+                false ->
+                    match input.app_lifetime_count != 0u64 {
+                        true -> RequirementPrepOutcome { status: REQ_ERR_LIFETIMES_PRESENT, needs_param_clone: false },
+                        false ->
+                            match input.param_count != input.arg_count {
+                                true -> RequirementPrepOutcome { status: REQ_ERR_ARITY_MISMATCH, needs_param_clone: false },
+                                false ->
+                                    match input.registration_op_matches_target {
+                                        false -> RequirementPrepOutcome {
+                                                status: REQ_ERR_REGISTRATION_MISMATCH,
+                                                needs_param_clone: false
+                                            },
+                                        true ->
+                                            match input.trait_operands_owned {
+                                                false -> RequirementPrepOutcome { status: REQ_SKIP_UNOWNED_OPERANDS, needs_param_clone: false },
+                                                true -> RequirementPrepOutcome {
+                                                        status: REQ_READY,
+                                                        needs_param_clone: input.param_count > 0u64
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public data NominalScopeMatchResult [copy] {
+    outcome: u8;
+    inspected_const_args: bool;
+}
+
+/*
+    Mirrors optimized `matches` closure in `nominal_callback.rs`:
+    - declaration mismatch -> immediate NOM_NO_MATCH
+    - same_application -> immediate NOM_MATCH
+    - zero trait parameters -> immediate NOM_NO_MATCH without inspecting arguments
+    - otherwise returns NOM_UNSERVED_CONST if either application has an unevaluated const arg.
+*/
+public machine match_nominal_callback_scope(
+    scope_trait_sym: u64,
+    required_trait_sym: u64,
+    same_application: bool,
+    trait_param_count: u64,
+    scope_has_unevaluated_const: bool,
+    required_has_unevaluated_const: bool
+) -> NominalScopeMatchResult {
+    match scope_trait_sym == required_trait_sym {
+        false -> NominalScopeMatchResult { outcome: NOM_NO_MATCH, inspected_const_args: false },
+        true ->
+            match same_application {
+                true -> NominalScopeMatchResult { outcome: NOM_MATCH, inspected_const_args: false },
+                false ->
+                    match trait_param_count == 0u64 {
+                        true -> NominalScopeMatchResult { outcome: NOM_NO_MATCH, inspected_const_args: false },
+                        false ->
+                            match scope_has_unevaluated_const || required_has_unevaluated_const {
+                                true -> NominalScopeMatchResult { outcome: NOM_UNSERVED_CONST, inspected_const_args: true },
+                                false -> NominalScopeMatchResult { outcome: NOM_NO_MATCH, inspected_const_args: true }
+                            }
+                    }
+            }
+    }
+}

@@ -57,11 +57,15 @@ pub fn visit_build_selection_occurrences<'a>(
     for machine in machines {
         census.machine = machine.symbol;
         for state in program.machine_states(machine) {
+            let statements = program.statement_table.statements(state.statement_nodes);
+            if statements.is_empty() {
+                continue;
+            }
             census.state = state.symbol;
             for (handle, _) in census.visited.drain(..) {
                 census.heads[handle.arena_index() as usize] = 0;
             }
-            for statement in program.statement_table.statements(state.statement_nodes) {
+            for statement in statements {
                 program.tables.visit_expression_roots(statement, |_, root| {
                     crate::source_state::references::visit_expression(program, &mut census, root);
                 });

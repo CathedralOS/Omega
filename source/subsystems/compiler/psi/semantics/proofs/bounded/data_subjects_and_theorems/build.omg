@@ -1,0 +1,8 @@
+use data_subjects_and_theorems_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "bounded_data_subjects_and_theorems" };
+    _ = builder.tests.group::<|tests|::BoundedDataSubjectsAndTheoremsTests::run>();
+}

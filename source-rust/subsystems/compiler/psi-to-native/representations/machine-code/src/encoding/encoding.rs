@@ -324,10 +324,15 @@ enum FootprintBucket {
 
 impl FootprintBucket {
     #[inline]
-    fn find(&self, mut pred: impl FnMut(usize) -> bool) -> Option<usize> {
+    fn find(&self, mut matches_row: impl FnMut(usize) -> bool) -> Option<usize> {
         match self {
-            Self::Single(idx) => pred(*idx).then_some(*idx),
-            Self::Many(indices) => indices.iter().copied().find(|&idx| pred(idx)),
+            Self::Single(footprint_row_index) => {
+                matches_row(*footprint_row_index).then_some(*footprint_row_index)
+            }
+            Self::Many(indices) => indices
+                .iter()
+                .copied()
+                .find(|&footprint_row_index| matches_row(footprint_row_index)),
         }
     }
 
@@ -404,9 +409,9 @@ impl SharedFootprints {
         match self.probe_slot(&digest) {
             Ok(slot) => {
                 let bucket = &mut self.interned[slot].as_mut().expect("occupied slot").1;
-                if let Some(existing) = bucket.find(|idx| {
-                    Arc::ptr_eq(&self.rows[idx], &footprint)
-                        || self.rows[idx].as_ref() == footprint.as_ref()
+                if let Some(existing) = bucket.find(|footprint_row_index| {
+                    Arc::ptr_eq(&self.rows[footprint_row_index], &footprint)
+                        || self.rows[footprint_row_index].as_ref() == footprint.as_ref()
                 }) {
                     return existing;
                 }
@@ -434,7 +439,9 @@ impl SharedFootprints {
         match self.probe_slot(&digest) {
             Ok(slot) => {
                 let bucket = &mut self.interned[slot].as_mut().expect("occupied slot").1;
-                if let Some(existing) = bucket.find(|idx| self.rows[idx].as_ref() == &footprint) {
+                if let Some(existing) = bucket.find(|footprint_row_index| {
+                    self.rows[footprint_row_index].as_ref() == &footprint
+                }) {
                     return existing;
                 }
                 let index = self.rows.len();

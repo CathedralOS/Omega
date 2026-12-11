@@ -9,14 +9,14 @@
 
 ### 1.1 `trait` Declarations (Data and Code Are Independent)
 - **Spec:** `wiki/spec/language/conformances.md#data-and-code-are-independent`, `#declaration-and-selection`, `#implementations-are-operation-records`, `#complete-row-identity`.
-- **No `self`, `Self`, or methods on data:** Data declares storage; traits declare named machine requirements over explicit type and const parameters (`trait Ranked<T> { ... }`). Data never satisfies traits.
+- **No `self`, `Self`, or methods on data:** Data declares storage; traits declare named machine requirements over explicit type and const parameters (`trait Ranked<Element> { ... }`). Data never satisfies traits.
 - **Syntax:**
   ```omega
-  public trait Ranked<T> [: Parent<T>] {
-      requires OtherParent<T>;                 // Normalizes identically to `: OtherParent<T>`
-      machine before(a: @T, b: @T) -> bool;    // Required op (bodyless, ends with `;`)
-      machine after(a: @T, b: @T) -> bool {    // Optional default body
-          Ranked::before(b, a)
+  public trait Ranked<Element> [: Parent<Element>] {
+      requires OtherParent<Element>;                 // Normalizes identically to `: OtherParent<Element>`
+      machine before(left: @Element, right: @Element) -> bool; // Required operation (bodyless, ends with `;`)
+      machine after(left: @Element, right: @Element) -> bool { // Optional default body
+          Ranked::before(right, left)
       }
   }
   ```
@@ -28,28 +28,28 @@
 - **Named conformance:** No `impl Trait for Type`. Multiple named implementations for the same type coexist because callers choose explicitly, with no implicit lookup:
   ```omega
   public PowerOrder satisfies Ranked<Card> {
-      machine before(a: @Card, b: @Card) -> bool { a.power < b.power }
+      machine before(left: @Card, right: @Card) -> bool { left.power < right.power }
   }
   WireCodec satisfies Codec<Message> {
-      Codec::encode = |lib_a|::encode;         // Selection row: reuses existing machine, no wrapper
-      Codec::decode = |lib_b|::decode;
+      Codec::encode = |encoder_library|::encode;     // Selection row: reuses existing machine, no wrapper
+      Codec::decode = |decoder_library|::decode;
   }
   ```
-- **Generic conformances** declare their own generic parameters (`public PairOrder<A, B> satisfies Ranked<Pair<A, B>> { ... }`).
-- **Exact requirement edge:** `machine foo(...) satisfies Trait<...>::op { ... }` binds a standalone machine to one requirement (at most one per machine).
+- **Generic conformances** declare their own generic parameters (`public PairOrder<First, Second> satisfies Ranked<Pair<First, Second>> { ... }`).
+- **Exact requirement edge:** `machine handler(...) satisfies Trait<...>::operation { ... }` binds a standalone machine to one requirement (at most one per machine).
 - **Checking rules:**
-  1. **Complete coverage:** Supply every required op from the trait and inherited parents **exactly once** (inline body, selection row, or trait default). Pass 1 rejects missing ops without defaults (`CHK_TRAIT_MISSING_OP`) and duplicates (`CHK_TRAIT_DUPLICATE_OP`).
+  1. **Complete coverage:** Supply every required operation from the trait and inherited parents **exactly once** (inline body, selection row, or trait default). Pass 1 rejects missing operations without defaults (`CHK_TRAIT_MISSING_OP`) and duplicates (`CHK_TRAIT_DUPLICATE_OP`).
   2. **Signature and contract checks:** Each implementation must match parameter count, normalized parameter `TypeId`s, and return `TypeId` (`CHK_TRAIT_SIG_MISMATCH`), with preconditions no stronger and postconditions at least as strong (`CHK_TRAIT_CONTRACT_MISMATCH`).
-  3. **No implicit binding:** Plain machines bind to `Trait::op` only via a `satisfies` block, selection row, or `(m satisfies Trait::op)` (`conformances.md#binding-a-machine-to-a-requirement`).
+  3. **No implicit binding:** Plain machines bind to `Trait::operation` only via a `satisfies` block, selection row, or `(target_machine satisfies Trait::operation)` (`conformances.md#binding-a-machine-to-a-requirement`).
 
-### 1.3 Static Trait Dispatch via M6's `const Impl: Trait<T>`
+### 1.3 Static Trait Dispatch via M6's `const Impl: Trait<Element>`
 - **Spec:** `wiki/spec/language/generics.md#typed-static-parameters`, `#static-calls`, `#generic-machine-requirements`.
-- Generic machines take trait implementations as typed `const` parameters and call operations via `Impl::op(...)`:
+- Generic machines take trait implementations as typed `const` parameters and call operations via `Impl::operation(...)`:
   ```omega
-  machine comes_first<T, const Order: Ranked<T>>(a: @T, b: @T) -> bool {
-      Order::before(a, b)
+  machine comes_first<Element, const Order: Ranked<Element>>(left: @Element, right: @Element) -> bool {
+      Order::before(left, right)
   }
-  let ok: bool = comes_first::<Card, PowerOrder>(@left, @right);
+  let ordered: bool = comes_first::<Card, PowerOrder>(@left, @right);
   ```
 - **No dynamic dispatch:** Monomorphization specializes `comes_first` for `Order = PowerOrder` and lowers `Order::before(...)` to a static `OP_CALL` to `PowerOrder::before`—no vtables, fat pointers, or hidden receivers.
 
@@ -59,13 +59,13 @@
   ```omega
   public boundary trait TimeObservation {}                  // Memberless service identity
   public boundary trait Console {
-      machine write_byte(b: u8) reaches StandardOutput crashes none;
+      machine write_byte(byte: u8) reaches StandardOutput crashes none;
   }
   public boundary trait WallClock: ClockOps<NoState> {}     // Inherits ordinary trait
   ```
   Every `boundary trait` requirement **must** declare explicit `reaches` and `crashes` clauses; Pass 1 rejects open contracts (`CHK_BOUNDARY_OPEN_CONTRACT`).
-- **Calling `R::op(...)`:** Callers invoke boundary ops by static path (`Console::write_byte(x)`, `Sensor::<17u64>::read()`), with no hidden handle.
-- **Boundary slot as static implementation:** With `boundary trait WallClock: ClockOps<NoState> {}`, pass `WallClock` for `const C: ClockOps<NoState>` (`stamp::<NoState, WallClock>(...)`); calls keep the boundary route and published contract (`conformances.md#boundary-slots-as-static-implementations`).
+- **Calling `Requirement::operation(...)`:** Callers invoke boundary operations by static path (`Console::write_byte(byte)`, `Sensor::<17u64>::read()`), with no hidden handle.
+- **Boundary slot as static implementation:** With `boundary trait WallClock: ClockOps<NoState> {}`, pass `WallClock` for `const Clock: ClockOps<NoState>` (`stamp::<NoState, WallClock>(...)`); calls keep the boundary route and published contract (`conformances.md#boundary-slots-as-static-implementations`).
 - **Provider binding and `ProgramEntry`:**
   - Providers are ordinary named conformances (`public LinuxConsole satisfies Console { ... }`, `public TestConsole satisfies Console { ... }`). Target-prefixed machines are retired (`provider_selection.md#build-owned-target-selection`).
   - `build.omg` / driver registers target bindings via `Build::select_provider::<Slot, Provider>(builder[, target])`, OS leaves via `Build::bind_native::<Req>(builder, target, locator)`, and entry points via `Build::bind(builder, Target::ProgramEntry, entry_machine)` (`entry_roots.md#source-selection-is-not-invocation`).

@@ -1,5 +1,21 @@
-// Build keeps canonical declaration coordinates. Product checking resolves
-// them against its own declaration rows before checking the selected entry.
+// Build-supplied service declarations have coordinates. An external service
+// descriptor keeps its authored import until the requester's Product graph has
+// been authenticated. Every reached descriptor is checked, including one whose
+// value was never registered. Only a registration contributes an edge ceiling.
+data GroundServiceReference {
+    case Unexecuted;
+    case Checked(coordinate: i32);
+    case Deferred(formation: i32);
+}
+data DeferredProductService {
+    site: OmegaRelativeSpan;
+    member: OmegaRelativeSpan;
+    package_alias: OmegaRelativeSpan;
+    file: OmegaRelativeSpan;
+    requester: i32;
+    unit: i32;
+    declaration: i32;
+}
 data GroundServiceRange {
     first: i32;
     count: i32;
@@ -7,36 +23,74 @@ data GroundServiceRange {
 data ConstructionDependencyReach {
     active: i32;
     ceilings: [GroundServiceRange; 256];
-    sites: [i32; 16384];
+    sites: [GroundServiceReference; 16384];
+    formations: [DeferredProductService; 16384];
+    formation_count: i32;
+    invalid_formation: i32;
     service_count: i32;
     services: [i32; 16384];
     reachable: [i32; 16384];
 }
 
-machine OmegaScalarCompiler::prepare_dependency_reach(@mutable self) -> i32 {
-    transition true { true -> service(0) }
+machine OmegaScalarCompiler::prepare_dependency_reach(@mutable self, source: @[u8]) -> i32 {
+    transition true { true -> formation(0) }
+    machine formation(index: i32) {
+        transition index < self.dependency_reach.formation_count {
+            true -> lookup(index, self.dependency_reach.formations[index])
+            _ -> service(0)
+        }
+    }
+    machine lookup(index: i32, item: DeferredProductService) {
+        let declaration: i32 = self.matching_declaration(source, item.unit, item.unit, item.member.start,
+            item.member.end, OmegaDeclarationKind::Service, -1, -1);
+        transition (declaration >= 0) && (self.declaration_public(OmegaDeclarationKind::Service, declaration) == 1) {
+            true -> shape(index, declaration, item.site.start)
+            _ -> invalid(item.site.start)
+        }
+    }
+    machine shape(index: i32, declaration: i32, site: i32) {
+        transition self.construction.active {
+            1 -> monomorphic(index, declaration, site, self.construction.service_parameter_counts[declaration])
+            _ -> monomorphic(index, declaration, site, self.parser.boundary_traits[declaration].static_parameter_count)
+        }
+    }
+    machine monomorphic(index: i32, declaration: i32, site: i32, parameters: i32) {
+        transition parameters == 0 { true -> retain(index, declaration) _ -> unavailable(site) }
+    }
+    machine retain(index: i32, declaration: i32) {
+        self.dependency_reach.formations[index].declaration = declaration;
+        transition true { true -> formation(index + 1) }
+    }
     machine service(index: i32) {
         transition index < self.dependency_reach.service_count {
-            true -> find(index, 0)
+            true -> reference(index, self.dependency_reach.sites[index])
             _ -> clear(0)
         }
     }
-    machine find(index: i32, candidate: i32) {
-        transition candidate < self.parser.boundary_trait_count {
-            true -> declaration(index, candidate, self.declaration_name(OmegaDeclarationKind::Service, candidate))
-            _ -> unavailable(self.dependency_reach.sites[index])
+    machine reference(index: i32, item: GroundServiceReference) {
+        transition item {
+            GroundServiceReference::Unexecuted -> unavailable(0)
+            GroundServiceReference::Checked{coordinate} -> find(index, coordinate, 0)
+            GroundServiceReference::Deferred{formation} -> resolved(index, self.dependency_reach.formations[formation].declaration)
         }
     }
-    machine declaration(index: i32, candidate: i32, name: OmegaRelativeSpan) {
-        transition name.start == self.dependency_reach.sites[index] {
+    machine find(index: i32, coordinate: i32, candidate: i32) {
+        transition candidate < self.parser.boundary_trait_count {
+            true -> declaration(index, coordinate, candidate, self.declaration_name(OmegaDeclarationKind::Service, candidate))
+            _ -> unavailable(coordinate)
+        }
+    }
+    machine declaration(index: i32, coordinate: i32, candidate: i32, name: OmegaRelativeSpan) {
+        transition name.start == coordinate {
             true -> resolved(index, candidate)
-            _ -> find(index, candidate + 1)
+            _ -> find(index, coordinate, candidate + 1)
         }
     }
     machine resolved(index: i32, candidate: i32) {
         self.dependency_reach.services[index] = candidate;
         transition true { true -> service(index + 1) }
     }
+    machine invalid(site: i32) { self.record_reject(-1, 4, site); return 0; }
     machine unavailable(site: i32) { self.record_incomplete(4, site); return 0; }
     machine clear(state: i32) {
         transition state < self.program_state_count() { true -> reset(state) _ -> entry() }
@@ -118,4 +172,26 @@ machine OmegaScalarCompiler::state_package(@mutable self, state: i32) -> i32 {
         _ -> unit(self.parser.sources.unit_at(self.parser.machine_items[self.state_owners[state]].start))
     }
     machine unit(index: i32) { transition index >= 0 { true -> return self.parser.sources.units[index].package _ -> return -1 } }
+}
+
+// All requester-local registrations have matched the approved Product graph.
+// Demand each deferred descriptor's exact imported file before Product syntax
+// is checked, even when its reached formation never issued a registration.
+machine OmegaScalarCompiler::admit_product_service_files(@mutable self, source: @[u8]) -> i32 {
+    transition true { true -> formed(0) }
+    machine formed(index: i32) {
+        transition index < self.dependency_reach.formation_count {
+            true -> file(index, self.dependency_reach.formations[index])
+            _ -> return 1
+        }
+    }
+    machine file(index: i32, item: DeferredProductService) {
+        let unit: i32 = self.dependency_file(source, item.requester, item.package_alias, item.file);
+        transition unit >= 0 { true -> retain(index, unit) _ -> missing(item.site.start) }
+    }
+    machine retain(index: i32, unit: i32) {
+        self.dependency_reach.formations[index].unit = unit;
+        transition true { true -> formed(index + 1) }
+    }
+    machine missing(site: i32) { self.dependency_reach.invalid_formation = site; return 0; }
 }

@@ -1,0 +1,8 @@
+use region_scopes_and_projection_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_region_scopes_and_projection" };
+    _ = builder.tests.group::<|tests|::RegionScopesAndProjectionTests::run>();
+}

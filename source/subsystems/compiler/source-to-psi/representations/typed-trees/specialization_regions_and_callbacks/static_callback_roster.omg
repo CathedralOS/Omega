@@ -1,0 +1,209 @@
+public const BINDING_KIND_TYPE: u8 = 0u8;
+public const BINDING_KIND_CONST: u8 = 1u8;
+public const BINDING_KIND_MACHINE: u8 = 2u8;
+
+public const CB_OK: u8 = 0u8;
+public const CB_NO_CALLBACKS: u8 = 1u8;
+public const CB_TUPLE_MISMATCH: u8 = 2u8;
+public const CB_ROSTER_MISMATCH: u8 = 3u8;
+public const CB_SHARED_CONTEXT_MISMATCH: u8 = 4u8;
+
+public data StaticBindingEntry [copy] {
+    parameter: u64;
+    kind: u8;
+    target: u64;
+}
+
+public data PreparedCallbackRow [copy] {
+    parameter: u64;
+    application: u64;
+    lexical_owner: u64;
+    snapshot_id: u64;
+    lifetimes_id: u64;
+    source_matches: bool;
+}
+
+public data CallbackRosterCheck [copy] {
+    status: u8;
+    callback_count: u64;
+}
+
+public machine has_machine_binding_loop(
+    bindings: @[StaticBindingEntry],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= bindings.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> false,
+        false ->
+            match bindings[idx].kind == BINDING_KIND_MACHINE {
+                true -> true,
+                false -> has_machine_binding_loop(bindings, count, idx + 1u64)
+            }
+    }
+}
+
+public machine binder_tuple_matches_loop(
+    formal_params: @[u64],
+    bindings: @[StaticBindingEntry],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= formal_params.length
+    requires count <= bindings.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> true,
+        false ->
+            match formal_params[idx] == bindings[idx].parameter {
+                true -> binder_tuple_matches_loop(formal_params, bindings, count, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+public machine extract_machine_params_loop(
+    bindings: @[StaticBindingEntry],
+    binding_count: u64,
+    out_params: @mutable [u64],
+    out_cap: u64,
+    idx: u64,
+    written: u64
+) -> u64
+    requires binding_count <= bindings.length
+    requires out_cap <= out_params.length
+    requires idx <= binding_count
+    requires written <= out_cap
+    terminates by binding_count - idx
+{
+    match idx == binding_count {
+        true -> written,
+        false ->
+            match bindings[idx].kind == BINDING_KIND_MACHINE {
+                false -> extract_machine_params_loop(bindings, binding_count, out_params, out_cap, idx + 1u64, written),
+                true ->
+                    match written < out_cap {
+                        true -> {
+                            out_params[written] = bindings[idx].parameter;
+                            extract_machine_params_loop(bindings, binding_count, out_params, out_cap, idx + 1u64, written + 1u64)
+                        },
+                        false -> written
+                    }
+            }
+    }
+}
+
+public machine verify_callback_roster_loop(
+    expected_params: @[u64],
+    rows: @[PreparedCallbackRow],
+    count: u64,
+    application: u64,
+    idx: u64,
+    has_shared: bool,
+    shared_owner: u64,
+    shared_snapshot: u64,
+    shared_lifetimes: u64
+) -> u8
+    requires count <= expected_params.length
+    requires count <= rows.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> CB_OK,
+        false -> {
+            let row: PreparedCallbackRow = rows[idx];
+            let basic_ok: bool = row.parameter == expected_params[idx] && row.application == application && row.source_matches;
+            match basic_ok {
+                false -> CB_ROSTER_MISMATCH,
+                true ->
+                    match has_shared {
+                        false ->
+                            verify_callback_roster_loop(
+                                expected_params,
+                                rows,
+                                count,
+                                application,
+                                idx + 1u64,
+                                true,
+                                row.lexical_owner,
+                                row.snapshot_id,
+                                row.lifetimes_id
+                            ),
+                        true ->
+                            match row.lexical_owner == shared_owner && row.snapshot_id == shared_snapshot && row.lifetimes_id == shared_lifetimes {
+                                false -> CB_SHARED_CONTEXT_MISMATCH,
+                                true ->
+                                    verify_callback_roster_loop(
+                                        expected_params,
+                                        rows,
+                                        count,
+                                        application,
+                                        idx + 1u64,
+                                        true,
+                                        shared_owner,
+                                        shared_snapshot,
+                                        shared_lifetimes
+                                    )
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_callback_preparation(
+    formal_params: @[u64],
+    formal_count: u64,
+    bindings: @[StaticBindingEntry],
+    binding_count: u64,
+    argument_count: u64,
+    application: u64,
+    prepared_rows: @[PreparedCallbackRow],
+    prepared_count: u64,
+    scratch_params: @mutable [u64],
+    scratch_cap: u64
+) -> CallbackRosterCheck
+    requires formal_count <= formal_params.length
+    requires binding_count <= bindings.length
+    requires prepared_count <= prepared_rows.length
+    requires scratch_cap <= scratch_params.length
+{
+    match has_machine_binding_loop(bindings, binding_count, 0u64) {
+        false -> CallbackRosterCheck { status: CB_NO_CALLBACKS, callback_count: 0u64 },
+        true ->
+            match formal_count == binding_count && argument_count == binding_count {
+                false -> CallbackRosterCheck { status: CB_TUPLE_MISMATCH, callback_count: 0u64 },
+                true ->
+                    match binder_tuple_matches_loop(formal_params, bindings, binding_count, 0u64) {
+                        false -> CallbackRosterCheck { status: CB_TUPLE_MISMATCH, callback_count: 0u64 },
+                        true -> {
+                            let cb_count: u64 = extract_machine_params_loop(bindings, binding_count, scratch_params, scratch_cap, 0u64, 0u64);
+                            match cb_count == prepared_count && cb_count <= scratch_cap {
+                                false -> CallbackRosterCheck { status: CB_ROSTER_MISMATCH, callback_count: cb_count },
+                                true -> {
+                                    let roster_status: u8 = verify_callback_roster_loop(
+                                        @scratch_params[..],
+                                        prepared_rows,
+                                        cb_count,
+                                        application,
+                                        0u64,
+                                        false,
+                                        0u64,
+                                        0u64,
+                                        0u64
+                                    );
+                                    CallbackRosterCheck { status: roster_status, callback_count: cb_count }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}

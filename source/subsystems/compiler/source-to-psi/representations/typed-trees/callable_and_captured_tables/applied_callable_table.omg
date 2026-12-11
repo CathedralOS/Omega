@@ -1,0 +1,474 @@
+/*
+    1:1 Omega port of `callables/callable_applications/storage/application_rows.rs`:
+    `AppliedCallableTable` intrusive invocation-group linked lists preserving
+    `arena_index` order across insertion, replacement, and retirement, plus
+    flat open-addressed requirement-instance and template lookup tables.
+*/
+
+public const PURPOSE_MACHINE_SELECTION: u32 = 0u32;
+public const PURPOSE_REQUIREMENT: u32 = 1u32;
+public const PURPOSE_STATIC_CALLBACK: u32 = 2u32;
+public const INVALID_SLOT: u32 = 0u32;
+public const MAX_CHAIN_STEPS: u64 = 1024u64;
+
+public data RowHandle [copy] {
+    arena_index: u32;
+    generation: u32;
+}
+
+public data InvocationPurpose [copy] {
+    purpose_kind: u32;
+    lexical_owner: RowHandle;
+}
+
+public data InvocationGroup [copy] {
+    alive: bool;
+    invocation: RowHandle;
+    purpose: InvocationPurpose;
+    next_group: u32;
+    first_row: RowHandle;
+    last_row: RowHandle;
+}
+
+public data RowLink [copy] {
+    row: RowHandle;
+    next_row: RowHandle;
+}
+
+public data PublishRowOutcome [copy] {
+    published: bool;
+    group_count: u64;
+}
+
+public machine invalid_row_handle(
+) -> RowHandle {
+    RowHandle { arena_index: 0u32, generation: 0u32 }
+}
+
+public machine is_valid_row_handle(
+    handle: RowHandle
+) -> bool {
+    handle.arena_index != 0u32
+}
+
+public machine row_handles_equal(
+    left_handle: RowHandle,
+    right_handle: RowHandle
+) -> bool {
+    left_handle.arena_index == right_handle.arena_index && left_handle.generation == right_handle.generation
+}
+
+public machine empty_invocation_group(
+) -> InvocationGroup {
+    InvocationGroup {
+        alive: false,
+        invocation: invalid_row_handle(),
+        purpose: InvocationPurpose {
+            purpose_kind: PURPOSE_MACHINE_SELECTION,
+            lexical_owner: invalid_row_handle()
+        },
+        next_group: INVALID_SLOT,
+        first_row: invalid_row_handle(),
+        last_row: invalid_row_handle()
+    }
+}
+
+public machine empty_row_link(
+) -> RowLink {
+    RowLink { row: invalid_row_handle(), next_row: invalid_row_handle() }
+}
+
+machine purposes_equal(
+    left_purpose: InvocationPurpose,
+    right_purpose: InvocationPurpose
+) -> bool {
+    left_purpose.purpose_kind == right_purpose.purpose_kind && row_handles_equal(left_purpose.lexical_owner, right_purpose.lexical_owner)
+}
+
+machine find_group_in_chain_loop(
+    invocation_groups: @[InvocationGroup],
+    current_group: u32,
+    invocation: RowHandle,
+    purpose: InvocationPurpose,
+    remaining_steps: u64
+) -> u32
+    terminates by remaining_steps
+{
+    match remaining_steps == 0u64 || current_group == INVALID_SLOT {
+        true -> INVALID_SLOT,
+        false -> {
+            let group_slot: u64 = current_group as u64;
+            match group_slot < invocation_groups.length {
+                false -> INVALID_SLOT,
+                true -> {
+                    let group: InvocationGroup = invocation_groups[group_slot];
+                    match group.alive && row_handles_equal(group.invocation, invocation) && purposes_equal(group.purpose, purpose) {
+                        true -> current_group,
+                        false -> find_group_in_chain_loop(invocation_groups, group.next_group, invocation, purpose, remaining_steps - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine find_invocation_group(
+    invocation_heads: @[u32],
+    invocation_groups: @[InvocationGroup],
+    invocation: RowHandle,
+    purpose: InvocationPurpose
+) -> u32 {
+    let head_slot: u64 = invocation.arena_index as u64;
+    match head_slot < invocation_heads.length {
+        false -> INVALID_SLOT,
+        true -> find_group_in_chain_loop(invocation_groups, invocation_heads[head_slot], invocation, purpose, MAX_CHAIN_STEPS)
+    }
+}
+
+machine find_free_group_slot_loop(
+    invocation_groups: @[InvocationGroup],
+    scan_slot: u64
+) -> u32
+    requires scan_slot <= invocation_groups.length
+    terminates by invocation_groups.length - scan_slot
+{
+    match scan_slot == invocation_groups.length {
+        true -> INVALID_SLOT,
+        false ->
+            match !invocation_groups[scan_slot].alive && scan_slot > 0u64 && scan_slot <= 4294967295u64 {
+                true -> scan_slot as u32,
+                false -> find_free_group_slot_loop(invocation_groups, scan_slot + 1u64)
+            }
+    }
+}
+
+machine insert_into_sorted_row_chain_loop(
+    row_links: @mutable [RowLink],
+    previous_row: RowHandle,
+    current_row: RowHandle,
+    inserted_row: RowHandle,
+    remaining_steps: u64
+) -> RowHandle
+    terminates by remaining_steps
+{
+    match remaining_steps == 0u64 || !is_valid_row_handle(current_row) || current_row.arena_index >= inserted_row.arena_index {
+        true -> {
+            let inserted_slot: u64 = inserted_row.arena_index as u64;
+            match inserted_slot < row_links.length {
+                true -> {
+                    row_links[inserted_slot] = RowLink { row: inserted_row, next_row: current_row };
+                },
+                false -> {
+                }
+            };
+            match is_valid_row_handle(previous_row) {
+                true -> {
+                    let previous_slot: u64 = previous_row.arena_index as u64;
+                    match previous_slot < row_links.length {
+                        true -> {
+                            row_links[previous_slot] = RowLink { row: previous_row, next_row: inserted_row };
+                        },
+                        false -> {
+                        }
+                    };
+                    previous_row
+                },
+                false -> invalid_row_handle()
+            }
+        },
+        false -> {
+            let current_slot: u64 = current_row.arena_index as u64;
+            match current_slot < row_links.length {
+                false -> previous_row,
+                true -> {
+                    let successor_row: RowHandle = row_links[current_slot].next_row;
+                    insert_into_sorted_row_chain_loop(row_links, current_row, successor_row, inserted_row, remaining_steps - 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine publish_invocation_row(
+    invocation_heads: @mutable [u32],
+    invocation_groups: @mutable [InvocationGroup],
+    row_links: @mutable [RowLink],
+    group_count: u64,
+    invocation: RowHandle,
+    purpose: InvocationPurpose,
+    row: RowHandle
+) -> PublishRowOutcome {
+    let head_slot: u64 = invocation.arena_index as u64;
+    let row_slot: u64 = row.arena_index as u64;
+    match head_slot >= invocation_heads.length || row_slot >= row_links.length || !is_valid_row_handle(row) {
+        true -> PublishRowOutcome { published: false, group_count: group_count },
+        false -> {
+            let existing_group: u32 = find_group_in_chain_loop(invocation_groups, invocation_heads[head_slot], invocation, purpose, MAX_CHAIN_STEPS);
+            let target_group: u32 = match existing_group != INVALID_SLOT {
+                true -> existing_group,
+                false -> find_free_group_slot_loop(invocation_groups, 0u64)
+            };
+            let target_group_slot: u64 = target_group as u64;
+            match target_group == INVALID_SLOT || target_group_slot >= invocation_groups.length {
+                true -> PublishRowOutcome { published: false, group_count: group_count },
+                false -> {
+                    let next_group_count: u64 = match existing_group == INVALID_SLOT {
+                        true -> {
+                            invocation_groups[target_group_slot] = InvocationGroup {
+                                alive: true,
+                                invocation: invocation,
+                                purpose: purpose,
+                                next_group: invocation_heads[head_slot],
+                                first_row: invalid_row_handle(),
+                                last_row: invalid_row_handle()
+                            };
+                            invocation_heads[head_slot] = target_group;
+                            match group_count < 4294967295u64 {
+                                true -> group_count + 1u64,
+                                false -> group_count
+                            }
+                        },
+                        false -> group_count
+                    };
+                    row_links[row_slot] = RowLink { row: row, next_row: invalid_row_handle() };
+                    let group_before: InvocationGroup = invocation_groups[target_group_slot];
+                    let tail_row: RowHandle = group_before.last_row;
+                    match !is_valid_row_handle(tail_row) {
+                        true -> {
+                            invocation_groups[target_group_slot] = InvocationGroup {
+                                alive: true,
+                                invocation: group_before.invocation,
+                                purpose: group_before.purpose,
+                                next_group: group_before.next_group,
+                                first_row: row,
+                                last_row: row
+                            };
+                        },
+                        false ->
+                            match tail_row.arena_index < row.arena_index {
+                                true -> {
+                                    let tail_slot: u64 = tail_row.arena_index as u64;
+                                    row_links[tail_slot] = RowLink { row: tail_row, next_row: row };
+                                    invocation_groups[target_group_slot] = InvocationGroup {
+                                        alive: true,
+                                        invocation: group_before.invocation,
+                                        purpose: group_before.purpose,
+                                        next_group: group_before.next_group,
+                                        first_row: group_before.first_row,
+                                        last_row: row
+                                    };
+                                },
+                                false -> {
+                                    let linked_previous: RowHandle = insert_into_sorted_row_chain_loop(
+                                        row_links,
+                                        invalid_row_handle(),
+                                        group_before.first_row,
+                                        row,
+                                        MAX_CHAIN_STEPS
+                                    );
+                                    match !is_valid_row_handle(linked_previous) {
+                                        true -> {
+                                            invocation_groups[target_group_slot] = InvocationGroup {
+                                                alive: true,
+                                                invocation: group_before.invocation,
+                                                purpose: group_before.purpose,
+                                                next_group: group_before.next_group,
+                                                first_row: row,
+                                                last_row: group_before.last_row
+                                            };
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                }
+                            }
+                    };
+                    PublishRowOutcome { published: true, group_count: next_group_count }
+                }
+            }
+        }
+    }
+}
+
+machine find_previous_row_loop(
+    row_links: @[RowLink],
+    previous_row: RowHandle,
+    current_row: RowHandle,
+    target_row: RowHandle,
+    remaining_steps: u64
+) -> RowHandle
+    terminates by remaining_steps
+{
+    match remaining_steps == 0u64 || !is_valid_row_handle(current_row) || row_handles_equal(current_row, target_row) {
+        true -> previous_row,
+        false -> {
+            let current_slot: u64 = current_row.arena_index as u64;
+            match current_slot < row_links.length {
+                false -> previous_row,
+                true -> find_previous_row_loop(row_links, current_row, row_links[current_slot].next_row, target_row, remaining_steps - 1u64)
+            }
+        }
+    }
+}
+
+machine find_previous_group_loop(
+    invocation_groups: @[InvocationGroup],
+    prior_group: u32,
+    current_group: u32,
+    target_group: u32,
+    remaining_steps: u64
+) -> u32
+    terminates by remaining_steps
+{
+    match remaining_steps == 0u64 || current_group == INVALID_SLOT || current_group == target_group {
+        true -> prior_group,
+        false -> {
+            let current_slot: u64 = current_group as u64;
+            match current_slot < invocation_groups.length {
+                false -> prior_group,
+                true ->
+                    find_previous_group_loop(invocation_groups, current_group, invocation_groups[current_slot].next_group, target_group, remaining_steps - 1u64)
+            }
+        }
+    }
+}
+
+public machine remove_invocation_row(
+    invocation_heads: @mutable [u32],
+    invocation_groups: @mutable [InvocationGroup],
+    row_links: @mutable [RowLink],
+    group_count: u64,
+    invocation: RowHandle,
+    purpose: InvocationPurpose,
+    row: RowHandle
+) -> u64 {
+    let head_slot: u64 = invocation.arena_index as u64;
+    let row_slot: u64 = row.arena_index as u64;
+    match head_slot >= invocation_heads.length || row_slot >= row_links.length || !is_valid_row_handle(row) {
+        true -> group_count,
+        false -> {
+            let target_group: u32 = find_group_in_chain_loop(invocation_groups, invocation_heads[head_slot], invocation, purpose, MAX_CHAIN_STEPS);
+            let target_group_slot: u64 = target_group as u64;
+            match target_group == INVALID_SLOT || target_group_slot >= invocation_groups.length {
+                true -> group_count,
+                false -> {
+                    let group_before: InvocationGroup = invocation_groups[target_group_slot];
+                    let previous_row: RowHandle = find_previous_row_loop(row_links, invalid_row_handle(), group_before.first_row, row, MAX_CHAIN_STEPS);
+                    let successor_row: RowHandle = row_links[row_slot].next_row;
+                    let next_first_row: RowHandle = match is_valid_row_handle(previous_row) {
+                        true -> {
+                            let previous_slot: u64 = previous_row.arena_index as u64;
+                            match previous_slot < row_links.length {
+                                true -> {
+                                    row_links[previous_slot] = RowLink { row: previous_row, next_row: successor_row };
+                                },
+                                false -> {
+                                }
+                            };
+                            group_before.first_row
+                        },
+                        false -> successor_row
+                    };
+                    let next_last_row: RowHandle = match row_handles_equal(group_before.last_row, row) {
+                        true -> previous_row,
+                        false -> group_before.last_row
+                    };
+                    row_links[row_slot] = empty_row_link();
+                    match is_valid_row_handle(next_first_row) {
+                        true -> {
+                            invocation_groups[target_group_slot] = InvocationGroup {
+                                alive: true,
+                                invocation: group_before.invocation,
+                                purpose: group_before.purpose,
+                                next_group: group_before.next_group,
+                                first_row: next_first_row,
+                                last_row: next_last_row
+                            };
+                            group_count
+                        },
+                        false -> {
+                            let prior_group: u32 = find_previous_group_loop(
+                                invocation_groups,
+                                INVALID_SLOT,
+                                invocation_heads[head_slot],
+                                target_group,
+                                MAX_CHAIN_STEPS
+                            );
+                            let successor_group: u32 = group_before.next_group;
+                            match prior_group != INVALID_SLOT {
+                                true -> {
+                                    let prior_slot: u64 = prior_group as u64;
+                                    match prior_slot < invocation_groups.length {
+                                        true -> {
+                                            let prior_data: InvocationGroup = invocation_groups[prior_slot];
+                                            invocation_groups[prior_slot] = InvocationGroup {
+                                                alive: prior_data.alive,
+                                                invocation: prior_data.invocation,
+                                                purpose: prior_data.purpose,
+                                                next_group: successor_group,
+                                                first_row: prior_data.first_row,
+                                                last_row: prior_data.last_row
+                                            };
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                },
+                                false -> {
+                                    invocation_heads[head_slot] = successor_group;
+                                }
+                            };
+                            invocation_groups[target_group_slot] = empty_invocation_group();
+                            match group_count > 0u64 {
+                                true -> group_count - 1u64,
+                                false -> 0u64
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_group_rows_loop(
+    row_links: @[RowLink],
+    current_row: RowHandle,
+    output_rows: @mutable [RowHandle],
+    written_count: u64,
+    remaining_steps: u64
+) -> u64
+    requires written_count <= output_rows.length
+    ensures result <= output_rows.length
+    terminates by remaining_steps
+{
+    match remaining_steps == 0u64 || !is_valid_row_handle(current_row) || written_count == output_rows.length {
+        true -> written_count,
+        false -> {
+            output_rows[written_count] = current_row;
+            let current_slot: u64 = current_row.arena_index as u64;
+            match current_slot < row_links.length {
+                false -> written_count + 1u64,
+                true -> collect_group_rows_loop(row_links, row_links[current_slot].next_row, output_rows, written_count + 1u64, remaining_steps - 1u64)
+            }
+        }
+    }
+}
+
+public machine collect_invocation_rows(
+    invocation_heads: @[u32],
+    invocation_groups: @[InvocationGroup],
+    row_links: @[RowLink],
+    invocation: RowHandle,
+    purpose: InvocationPurpose,
+    output_rows: @mutable [RowHandle]
+) -> u64
+    ensures result <= output_rows.length
+{
+    let target_group: u32 = find_invocation_group(invocation_heads, invocation_groups, invocation, purpose);
+    let target_slot: u64 = target_group as u64;
+    match target_group == INVALID_SLOT || target_slot >= invocation_groups.length {
+        true -> 0u64,
+        false -> collect_group_rows_loop(row_links, invocation_groups[target_slot].first_row, output_rows, 0u64, MAX_CHAIN_STEPS)
+    }
+}

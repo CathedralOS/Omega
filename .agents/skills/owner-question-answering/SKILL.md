@@ -23,10 +23,10 @@ Summarize the recommendation in 2–3 tight bullets ending with an explicit **Tr
 
 Show the smallest pair of examples whose outcomes distinguish the choices. Hold the surrounding program constant. Highlight the **exact token, clause, or fact** that matters and say what each example accepts, rejects, or requires. For a compiler handoff, distinguish accepting the source, recording the obligation, and proving it. State what evidence the ruling still requires.
 
-For example, suppose `p` already carries `Positive` and `Small` is its child. The question “must I prove the parent again?” assumes the input lost its membership. It still carries it. The remaining question is whether the cast needs to spell that out.
+For example, suppose `value` already carries `Positive` and `Small` is its child. The question “must I prove the parent again?” assumes the input lost its membership. It still carries it. The remaining question is whether the cast needs to spell that out.
 
-- `p as` **`=Positive`** `+Positive::Small` and `p as +Positive::Small` both retain the parent. Both still owe the child's predicate.
-- `p as` **`-Positive`** `+Positive::Small` explicitly removes the parent and must fail. The minus sign changes the requested result.
+- `value as` **`=Positive`** `+Positive::Small` and `value as +Positive::Small` both retain the parent. Both still owe the child's predicate.
+- `value as` **`-Positive`** `+Positive::Small` explicitly removes the parent and must fail. The minus sign changes the requested result.
 
 Use examples from the actual question in each brief. State the expected outcome of a proposed rule separately from any outcome observed in a test.
 

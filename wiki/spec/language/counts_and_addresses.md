@@ -11,8 +11,8 @@
 | Address | `address`, interpreted under the selected target's address model. An address grants no storage or access authority. |
 
 Zero is a valid numeric `address` on every target, so the proof checker knows
-`0 <= n` for any `n: address` even before target selection; `n != 0` therefore
-implies `n > 0`. The target's address model sets the upper bound. Numeric bounds
+`0 <= location` for any `location: address` even before target selection; `location != 0` therefore
+implies `location > 0`. The target's address model sets the upper bound. Numeric bounds
 grant no memory access.
 
 Omega has no `usize` or `isize` carriers, and `address` remains a distinct type
@@ -40,7 +40,7 @@ referent or a selected executable machine application:
 ```omega
 use transform.omg;
 
-let storage_address: address = address_of(@myVar);
+let storage_address: address = address_of(@sample_value);
 let machine_address: address = address_of::<|transform|::identity<u32>>();
 ```
 
@@ -68,7 +68,7 @@ Turning a native address into a reference requires a separately admitted
 [native borrow operation](../resources/native_borrows.md).
 
 The companion [data queries](../layouts/plans.md#size-and-alignment-queries) are
-`size_of::<T>()` and `align_of::<T>()`, both returning `u64`. A result type
+`size_of::<Value>()` and `align_of::<Value>()`, both returning `u64`. A result type
 never selects which property to inspect: sizes and alignments are queries, not
 casts to a count or alignment carrier.
 
@@ -156,7 +156,7 @@ let packet_alignment: u64 = align_of(packet);
 What `align_of(value)` observes depends on the operand:
 
 - For an ordinary addressable place, it observes that place's storage.
-- For `@T` or `@mutable T`, it observes the referent, not the reference
+- For `@Value` or `@mutable Value`, it observes the referent, not the reference
   descriptor.
 - For a borrowed slice, it observes the first element's location, not the slice
   descriptor, and requires a nonempty slice. This does not imply every element
@@ -203,7 +203,7 @@ instruction-derived assumption is needed.
 The interpreter reads selected-target alignment from the admitted storage
 mapping—never from low bits of an opaque entry/storage ID or host object
 alignment. Missing geometry rejects rather than fabricating a number. The type
-form `align_of::<T>()` still returns the layout's minimum independent of any
+form `align_of::<Value>()` still returns the layout's minimum independent of any
 allocation; see [layout queries](../layouts/plans.md#size-and-alignment-queries).
 
 ## Native code layout queries
@@ -269,13 +269,13 @@ Range windows follow [numeric values](numeric_values.md#collection-bounds).
 
 The built-in `.length` field reads an array's or view's element count as `u64`:
 
-- For a fixed array `[T; N]`, `.length` is exactly `N`. A reference to the array
+- For a fixed array `[Element; COUNT]`, `.length` is exactly `COUNT`. A reference to the array
   is not a slice view; [`@array[..]`](expressions.md#views-of-a-fixed-array)
-  forms one with known length `N`.
+  forms one with known length `COUNT`.
 - For a growable collection, live length is nonnegative and at most capacity;
   indexing checks live length, not unused capacity.
-- Domain qualification changes neither rule: `[T; N] in D` still has length `N`,
-  and `FixedVec<T, N> in D` and `Vec<T> in D` keep their declared live-length
+- Domain qualification changes neither rule: `[Element; COUNT] in Domain` still has length `COUNT`,
+  and `FixedVec<Element, COUNT> in Domain` and `Vec<Element> in Domain` keep their declared live-length
   rules.
 
 Index proofs never create modular indices or alter arithmetic semantics, and

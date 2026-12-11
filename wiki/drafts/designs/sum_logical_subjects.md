@@ -34,7 +34,7 @@ every unsupported shape by name.
 
 1. **Contract shape.** Add data subjects to `TheoremContract`, each carrying a
    place and sum type. Clauses reference them like record formals:
-   `StructuralCaseMembership` for case tests, a `Case(c), Field(f)` path for
+   `StructuralCaseMembership` for case tests, a `Case(case_id), Field(field_id)` path for
    payload reads, and an identity clause for whole-sum comparisons. Update the
    wire codec and format marker together. Validation refuses data subjects by
    name until step 2 denotes them.
@@ -47,7 +47,7 @@ every unsupported shape by name.
    data subjects while keeping record inputs flattened.
 4. **Citation.** A cited machine with a sum formal exposes its contract over the
    same data subject. When an implication needs a case split, the prover derives
-   `c in S::A || c in S::B || ...` (listing each case once) using
+   `subject in Choice::First || subject in Choice::Second || ...` (listing each case once) using
    `StructuralCaseExhaustion`. The kernel derives that rule by induction over
    the sum: the motive is the disjunction of case tests, and each branch reduces
    its own test to `0 = 0`. Allow this rule only on a theorem's sum input where

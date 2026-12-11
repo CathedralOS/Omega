@@ -122,15 +122,14 @@ pub(crate) fn receive(
     receiving: Option<StructuralFieldType>,
     refinement: ScalarRefinement,
 ) -> Option<Option<StructuralFieldType>> {
-    let required = StructuralFieldType::RefinedScalar(refinement.clone());
-    if receiving
-        .as_ref()
-        .is_some_and(|current| crate::scalar_field_entails(current, &required))
-    {
-        return Some(receiving);
-    }
     if refinement.predicate() == &Proposition::Truth {
         return Some(receiving);
+    }
+    if let Some(current) = receiving.as_ref() {
+        let required = StructuralFieldType::RefinedScalar(refinement.clone());
+        if crate::scalar_field_entails(current, &required) {
+            return Some(receiving);
+        }
     }
     let mut clauses = vec![refinement.predicate().clone()];
     if let Some(current) = receiving {
@@ -158,6 +157,12 @@ pub(crate) fn required_domains<'domain>(
     domains: impl Iterator<Item = &'domain StructuralDomainDeclaration> + Clone,
     root: &'domain StructuralDomainDeclaration,
 ) -> Option<Vec<&'domain StructuralDomainDeclaration>> {
+    if root.required_memberships.as_deref() == Some(&[]) {
+        let domain = exactly_one(domains, |domain| {
+            domain.carrier == root.carrier && domain.semantic_domain == root.semantic_domain
+        })?;
+        return Some(vec![domain]);
+    }
     let mut pending = vec![(root.semantic_domain, false)];
     let mut active = Vec::new();
     let mut visited = Vec::new();

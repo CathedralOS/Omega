@@ -5,7 +5,7 @@
 - Round `BigRational -> IEEE binary32/binary64` (`RNE`, `RTZ`, `RTP`, `RTN`) matching `source-rust/foundation/bignum/`.
 
 ## 2. Bounded Affine/Float Proof Engine, `--floor-only`, Counterexamples & Default Args (`bounded_proof.omg`)
-- Prove unsigned remainders (`a % d < d`), remainders/quotients within dividend, and multi-step `BigInt` affine chains.
+- Prove unsigned remainders (`dividend % divisor < divisor`), remainders/quotients within dividend, and multi-step `BigInt` affine chains.
 - Check IEEE-754 order chains (reject empty chains / NaN complements), `int -> float` / `float -> int` exactness, and `-0.0` equality-transport refusal (`CHK_FLOAT_NEG_ZERO_TRANSP`).
 - Add `--floor-only` + 4 scalar bytes on `CheckState` (0 bytes in `CfgStates`), leaf `CexRangeTable` counterexamples, and trait default-arg binding (`bind_default_trait_args`).
 

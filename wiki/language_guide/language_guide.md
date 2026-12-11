@@ -46,7 +46,7 @@ overflow—all checked at compile time.
 | `if` and `match` | `transition` (final branch) and `match` (value). |
 | Exceptions or `?` | Return a sum and match on it. |
 | `impl Trait for Type` | Named `Name satisfies Trait<Type>`, passed explicitly. |
-| Closures and trait objects | A record holding machines, with `some S` for hidden state. |
+| Closures and trait objects | A record holding machines, with `some State` for hidden state. |
 | Runtime bounds/overflow checks | Compile-time proof, or an explicit policy operator (`+!`, `+%`, `+\|`). |
 | Private fields | Public fields, with a domain controlling construction and mutation. |
 | `async` and `await` | `suspends?` on the machine and `suspends?` at the call. |

@@ -1,0 +1,8 @@
+use expression_queries_and_map_captures_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_expression_queries_and_map_captures" };
+    _ = builder.tests.group::<|tests|::ExpressionQueriesAndMapCapturesTests::run>();
+}

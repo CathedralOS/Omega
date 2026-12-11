@@ -221,33 +221,49 @@ pub(super) fn generated_signatures(seed: u64, count: usize) -> Vec<GeneratedSign
 
 /// The C translation unit whose caller functions clang lowers.
 pub(super) fn c_source(signatures: &[GeneratedSignature]) -> String {
-    let mut c = String::new();
-    for (k, signature) in signatures.iter().enumerate() {
+    let mut translation_unit = String::new();
+    for (signature_index, signature) in signatures.iter().enumerate() {
         let values = signature.parameters.iter().chain(&signature.result);
-        for (i, value) in values.enumerate() {
-            writeln!(c, "typedef {} T{k}_{i};", value.c_type()).unwrap();
+        for (type_index, value) in values.enumerate() {
+            writeln!(
+                translation_unit,
+                "typedef {} T{signature_index}_{type_index};",
+                value.c_type()
+            )
+            .unwrap();
         }
-        let n = signature.parameters.len();
-        let mut parameter_types = Vec::with_capacity(n);
-        let mut arguments = Vec::with_capacity(n);
-        for i in 0..n {
-            writeln!(c, "extern T{k}_{i} g{k}_{i};").unwrap();
-            parameter_types.push(format!("T{k}_{i}"));
-            arguments.push(format!("g{k}_{i}"));
+        let parameter_count = signature.parameters.len();
+        let mut parameter_types = Vec::with_capacity(parameter_count);
+        let mut arguments = Vec::with_capacity(parameter_count);
+        for parameter_index in 0..parameter_count {
+            writeln!(
+                translation_unit,
+                "extern T{signature_index}_{parameter_index} g{signature_index}_{parameter_index};"
+            )
+            .unwrap();
+            parameter_types.push(format!("T{signature_index}_{parameter_index}"));
+            arguments.push(format!("g{signature_index}_{parameter_index}"));
         }
         let (result_type, assign) = if signature.result.is_some() {
-            writeln!(c, "extern T{k}_{n} r{k};").unwrap();
-            (format!("T{k}_{n}"), format!("r{k} = "))
+            writeln!(
+                translation_unit,
+                "extern T{signature_index}_{parameter_count} r{signature_index};"
+            )
+            .unwrap();
+            (
+                format!("T{signature_index}_{parameter_count}"),
+                format!("r{signature_index} = "),
+            )
         } else {
             ("void".to_string(), String::new())
         };
         writeln!(
-            c,
-            "extern {result_type} f{k}({});\nvoid c{k}(void) {{ {assign}f{k}({}); }}",
+            translation_unit,
+            "extern {result_type} f{signature_index}({});\nvoid c{signature_index}(void) {{ {assign}f{signature_index}({}); }}",
             parameter_types.join(", "),
             arguments.join(", ")
         )
         .unwrap();
     }
-    c
+    translation_unit
 }

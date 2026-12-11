@@ -1,0 +1,881 @@
+/*
+    1:1 Omega port of `trait_declarations.rs` and `spelled_declarations.rs`:
+    `TraitDeclarationTable`, `TraitSignatureTable`, `DomainDeclarationTable`
+    (with zero-allocation `::` relative-spelling splits), `OperatorDeclarationTable`,
+    and `SpanEnvelope` single-generation prefix tracking.
+*/
+
+use flat_handle_index.omg as handle_index;
+
+public const FNV_OFFSET_BASIS_32: u32 = 2166136261u32;
+public const FNV_PRIME_32: u32 = 16777619u32;
+public const COLON_BYTE: u8 = 58u8;
+
+public data RelativeSpellingOffsets [copy] {
+    full_start: u64;
+    has_members_suffix: bool;
+    members_start: u64;
+    has_leaf_suffix: bool;
+    leaf_start: u64;
+}
+
+public data TraitIndexCounts [copy] {
+    inserted: bool;
+    symbol_entry_count: u64;
+    symbol_overflow_used: u64;
+    signature_entry_count: u64;
+    signature_overflow_used: u64;
+}
+
+public data OperatorIndexCounts [copy] {
+    inserted: bool;
+    spelling_entry_count: u64;
+    spelling_overflow_used: u64;
+    symbol_entry_count: u64;
+    symbol_overflow_used: u64;
+}
+
+public data GenerationCountRow [copy] {
+    generation: u32;
+    span_count: u32;
+}
+
+public data SpanEnvelopeState [copy] {
+    primary_generation: u32;
+    primary_count: u32;
+    extra_count: u64;
+    max_end: u32;
+    invalid_bounds: u32;
+}
+
+public data SingleGenerationPrefix [copy] {
+    valid: bool;
+    generation: u32;
+    max_end: u32;
+}
+
+public machine empty_generation_count_row(
+) -> GenerationCountRow {
+    GenerationCountRow { generation: 0u32, span_count: 0u32 }
+}
+
+public machine empty_span_envelope(
+) -> SpanEnvelopeState
+    ensures result.extra_count == 0u64
+{
+    SpanEnvelopeState {
+        primary_generation: 0u32,
+        primary_count: 0u32,
+        extra_count: 0u64,
+        max_end: 0u32,
+        invalid_bounds: 0u32
+    }
+}
+
+// =========================================================================
+// Relative spelling splitter (`for_each_relative_spelling` in Rust)
+// =========================================================================
+
+machine find_first_double_colon_loop(
+    name_bytes: @[u8],
+    byte_index: u64
+) -> u64
+    requires byte_index <= name_bytes.length
+    ensures result <= name_bytes.length
+    terminates by name_bytes.length - byte_index
+{
+    match byte_index < name_bytes.length && byte_index + 1u64 < name_bytes.length {
+        false -> name_bytes.length,
+        true ->
+            match name_bytes[byte_index] == COLON_BYTE && name_bytes[byte_index + 1u64] == COLON_BYTE {
+                true -> byte_index,
+                false -> find_first_double_colon_loop(name_bytes, byte_index + 1u64)
+            }
+    }
+}
+
+machine find_last_double_colon_loop(
+    name_bytes: @[u8],
+    byte_index: u64,
+    last_found: u64
+) -> u64
+    requires byte_index <= name_bytes.length
+    requires last_found <= name_bytes.length
+    ensures result <= name_bytes.length
+    terminates by name_bytes.length - byte_index
+{
+    match byte_index < name_bytes.length && byte_index + 1u64 < name_bytes.length {
+        false -> last_found,
+        true ->
+            match name_bytes[byte_index] == COLON_BYTE && name_bytes[byte_index + 1u64] == COLON_BYTE {
+                true -> find_last_double_colon_loop(name_bytes, byte_index + 1u64, byte_index),
+                false -> find_last_double_colon_loop(name_bytes, byte_index + 1u64, last_found)
+            }
+    }
+}
+
+public machine compute_relative_spelling_offsets(
+    name_bytes: @[u8]
+) -> RelativeSpellingOffsets {
+    let first_separator: u64 = find_first_double_colon_loop(name_bytes, 0u64);
+    let last_separator: u64 = find_last_double_colon_loop(name_bytes, 0u64, name_bytes.length);
+    let has_members: bool = name_bytes.length - first_separator >= 2u64;
+    let members_start: u64 = match has_members {
+        true -> first_separator + 2u64,
+        false -> 0u64
+    };
+    let has_last: bool = name_bytes.length - last_separator >= 2u64;
+    let candidate_leaf_start: u64 = match has_last {
+        true -> last_separator + 2u64,
+        false -> 0u64
+    };
+    let has_distinct_leaf: bool = has_last && candidate_leaf_start != 0u64 && (!has_members || candidate_leaf_start != members_start);
+    RelativeSpellingOffsets {
+        full_start: 0u64,
+        has_members_suffix: has_members && members_start != 0u64,
+        members_start: members_start,
+        has_leaf_suffix: has_distinct_leaf,
+        leaf_start: match has_distinct_leaf {
+            true -> candidate_leaf_start,
+            false -> 0u64
+        }
+    }
+}
+
+machine hash_byte_slice_loop(
+    bytes: @[u8],
+    byte_index: u64,
+    hash_accumulator: u32
+) -> u32
+    requires byte_index <= bytes.length
+    terminates by bytes.length - byte_index
+{
+    match byte_index == bytes.length {
+        true -> hash_accumulator,
+        false -> {
+            let mixed: u32 = hash_accumulator ^ (bytes[byte_index] as u32);
+            let multiplied: u64 = ((mixed as u64) * (FNV_PRIME_32 as u64)) & 4294967295u64;
+            hash_byte_slice_loop(bytes, byte_index + 1u64, multiplied as u32)
+        }
+    }
+}
+
+public machine hash_spelling_suffix(
+    name_bytes: @[u8],
+    start_offset: u64
+) -> u32 {
+    match start_offset <= name_bytes.length {
+        false -> 0u32,
+        true -> hash_byte_slice_loop(name_bytes, start_offset, FNV_OFFSET_BASIS_32)
+    }
+}
+
+// =========================================================================
+// TraitDeclarationTable & TraitSignatureTable (`trait_declarations.rs`)
+// =========================================================================
+
+machine insert_signature_span_loop(
+    signature_entries: @mutable [|handle_index|::HandleIndexEntry],
+    signature_buckets: @mutable [u32],
+    signature_overflow: @mutable [|handle_index|::ArenaHandle],
+    signature_entry_count: u64,
+    signature_overflow_used: u64,
+    trait_handle: |handle_index|::ArenaHandle,
+    machine_signatures: |handle_index|::HandleSpanWindow,
+    signature_offset: u32
+) -> |handle_index|::IndexInsertOutcome
+    requires signature_entry_count <= signature_entries.length
+    requires signature_overflow_used <= signature_overflow.length
+    requires signature_offset <= machine_signatures.live_length
+    ensures result.entry_count <= signature_entries.length
+    ensures result.overflow_used <= signature_overflow.length
+    terminates by machine_signatures.live_length - signature_offset
+{
+    match signature_offset == machine_signatures.live_length {
+        true -> |handle_index|::IndexInsertOutcome {
+                inserted: true,
+                entry_count: signature_entry_count,
+                overflow_used: signature_overflow_used
+            },
+        false ->
+            match signature_offset <= 4294967295u32 - machine_signatures.start_arena_index {
+                false -> |handle_index|::IndexInsertOutcome {
+                        inserted: false,
+                        entry_count: signature_entry_count,
+                        overflow_used: signature_overflow_used
+                    },
+                true -> {
+                    let signature_index: u32 = machine_signatures.start_arena_index + signature_offset;
+                    let step_outcome: |handle_index|::IndexInsertOutcome = |handle_index|::insert_ordered_handle_into_index(
+                        signature_entries,
+                        signature_buckets,
+                        signature_overflow,
+                        signature_entry_count,
+                        signature_overflow_used,
+                        signature_index,
+                        machine_signatures.generation,
+                        trait_handle
+                    );
+                    match step_outcome.inserted {
+                        false -> step_outcome,
+                        true ->
+                            insert_signature_span_loop(
+                                signature_entries,
+                                signature_buckets,
+                                signature_overflow,
+                                step_outcome.entry_count,
+                                step_outcome.overflow_used,
+                                trait_handle,
+                                machine_signatures,
+                                signature_offset + 1u32
+                            )
+                    }
+                }
+            }
+    }
+}
+
+machine remove_signature_span_loop(
+    signature_entries: @mutable [|handle_index|::HandleIndexEntry],
+    signature_buckets: @mutable [u32],
+    signature_overflow: @mutable [|handle_index|::ArenaHandle],
+    signature_entry_count: u64,
+    trait_handle: |handle_index|::ArenaHandle,
+    machine_signatures: |handle_index|::HandleSpanWindow,
+    signature_offset: u32
+) -> u64
+    requires signature_entry_count <= signature_entries.length
+    requires signature_offset <= machine_signatures.live_length
+    ensures result <= signature_entries.length
+    terminates by machine_signatures.live_length - signature_offset
+{
+    match signature_offset == machine_signatures.live_length {
+        true -> signature_entry_count,
+        false ->
+            match signature_offset <= 4294967295u32 - machine_signatures.start_arena_index {
+                false -> signature_entry_count,
+                true -> {
+                    let signature_index: u32 = machine_signatures.start_arena_index + signature_offset;
+                    let step_outcome: |handle_index|::IndexRemoveOutcome = |handle_index|::remove_handle_from_index(
+                        signature_entries,
+                        signature_buckets,
+                        signature_overflow,
+                        signature_entry_count,
+                        signature_index,
+                        machine_signatures.generation,
+                        trait_handle
+                    );
+                    remove_signature_span_loop(
+                        signature_entries,
+                        signature_buckets,
+                        signature_overflow,
+                        step_outcome.entry_count,
+                        trait_handle,
+                        machine_signatures,
+                        signature_offset + 1u32
+                    )
+                }
+            }
+    }
+}
+
+public machine record_trait_declaration(
+    symbol_entries: @mutable [|handle_index|::HandleIndexEntry],
+    symbol_buckets: @mutable [u32],
+    symbol_overflow: @mutable [|handle_index|::ArenaHandle],
+    symbol_entry_count: u64,
+    symbol_overflow_used: u64,
+    signature_entries: @mutable [|handle_index|::HandleIndexEntry],
+    signature_buckets: @mutable [u32],
+    signature_overflow: @mutable [|handle_index|::ArenaHandle],
+    signature_entry_count: u64,
+    signature_overflow_used: u64,
+    trait_symbol: |handle_index|::ArenaHandle,
+    machine_signatures: |handle_index|::HandleSpanWindow,
+    trait_handle: |handle_index|::ArenaHandle
+) -> TraitIndexCounts
+    requires symbol_entry_count <= symbol_entries.length
+    requires symbol_overflow_used <= symbol_overflow.length
+    requires signature_entry_count <= signature_entries.length
+    requires signature_overflow_used <= signature_overflow.length
+    ensures result.symbol_entry_count <= symbol_entries.length
+    ensures result.symbol_overflow_used <= symbol_overflow.length
+    ensures result.signature_entry_count <= signature_entries.length
+    ensures result.signature_overflow_used <= signature_overflow.length
+{
+    let symbol_outcome: |handle_index|::IndexInsertOutcome = match |handle_index|::is_valid_handle(trait_symbol) {
+        false -> |handle_index|::IndexInsertOutcome {
+                inserted: true,
+                entry_count: symbol_entry_count,
+                overflow_used: symbol_overflow_used
+            },
+        true ->
+            |handle_index|::insert_ordered_handle_into_index(
+                symbol_entries,
+                symbol_buckets,
+                symbol_overflow,
+                symbol_entry_count,
+                symbol_overflow_used,
+                trait_symbol.arena_index,
+                trait_symbol.generation,
+                trait_handle
+            )
+    };
+    let signature_outcome: |handle_index|::IndexInsertOutcome = insert_signature_span_loop(
+        signature_entries,
+        signature_buckets,
+        signature_overflow,
+        signature_entry_count,
+        signature_overflow_used,
+        trait_handle,
+        machine_signatures,
+        0u32
+    );
+    TraitIndexCounts {
+        inserted: symbol_outcome.inserted && signature_outcome.inserted,
+        symbol_entry_count: symbol_outcome.entry_count,
+        symbol_overflow_used: symbol_outcome.overflow_used,
+        signature_entry_count: signature_outcome.entry_count,
+        signature_overflow_used: signature_outcome.overflow_used
+    }
+}
+
+public machine reindex_trait_signatures(
+    signature_entries: @mutable [|handle_index|::HandleIndexEntry],
+    signature_buckets: @mutable [u32],
+    signature_overflow: @mutable [|handle_index|::ArenaHandle],
+    signature_entry_count: u64,
+    signature_overflow_used: u64,
+    trait_handle: |handle_index|::ArenaHandle,
+    previous_signatures: |handle_index|::HandleSpanWindow,
+    updated_signatures: |handle_index|::HandleSpanWindow
+) -> |handle_index|::IndexInsertOutcome
+    requires signature_entry_count <= signature_entries.length
+    requires signature_overflow_used <= signature_overflow.length
+    ensures result.entry_count <= signature_entries.length
+    ensures result.overflow_used <= signature_overflow.length
+{
+    let count_after_remove: u64 = remove_signature_span_loop(
+        signature_entries,
+        signature_buckets,
+        signature_overflow,
+        signature_entry_count,
+        trait_handle,
+        previous_signatures,
+        0u32
+    );
+    insert_signature_span_loop(
+        signature_entries,
+        signature_buckets,
+        signature_overflow,
+        count_after_remove,
+        signature_overflow_used,
+        trait_handle,
+        updated_signatures,
+        0u32
+    )
+}
+
+// =========================================================================
+// OperatorDeclarationTable (`spelled_declarations.rs`)
+// =========================================================================
+
+public machine record_operator_declaration(
+    spelling_entries: @mutable [|handle_index|::HandleIndexEntry],
+    spelling_buckets: @mutable [u32],
+    spelling_overflow: @mutable [|handle_index|::ArenaHandle],
+    spelling_entry_count: u64,
+    spelling_overflow_used: u64,
+    symbol_entries: @mutable [|handle_index|::HandleIndexEntry],
+    symbol_buckets: @mutable [u32],
+    symbol_overflow: @mutable [|handle_index|::ArenaHandle],
+    symbol_entry_count: u64,
+    symbol_overflow_used: u64,
+    has_spelling: bool,
+    spelling_code: u32,
+    operator_symbol: |handle_index|::ArenaHandle,
+    operator_handle: |handle_index|::ArenaHandle
+) -> OperatorIndexCounts
+    requires spelling_entry_count <= spelling_entries.length
+    requires spelling_overflow_used <= spelling_overflow.length
+    requires symbol_entry_count <= symbol_entries.length
+    requires symbol_overflow_used <= symbol_overflow.length
+    ensures result.spelling_entry_count <= spelling_entries.length
+    ensures result.spelling_overflow_used <= spelling_overflow.length
+    ensures result.symbol_entry_count <= symbol_entries.length
+    ensures result.symbol_overflow_used <= symbol_overflow.length
+{
+    let spelling_outcome: |handle_index|::IndexInsertOutcome = match has_spelling {
+        false -> |handle_index|::IndexInsertOutcome {
+                inserted: true,
+                entry_count: spelling_entry_count,
+                overflow_used: spelling_overflow_used
+            },
+        true ->
+            |handle_index|::insert_ordered_handle_into_index(
+                spelling_entries,
+                spelling_buckets,
+                spelling_overflow,
+                spelling_entry_count,
+                spelling_overflow_used,
+                spelling_code,
+                1u32,
+                operator_handle
+            )
+    };
+    let symbol_outcome: |handle_index|::IndexInsertOutcome = match |handle_index|::is_valid_handle(operator_symbol) {
+        false -> |handle_index|::IndexInsertOutcome {
+                inserted: true,
+                entry_count: symbol_entry_count,
+                overflow_used: symbol_overflow_used
+            },
+        true ->
+            |handle_index|::insert_ordered_handle_into_index(
+                symbol_entries,
+                symbol_buckets,
+                symbol_overflow,
+                symbol_entry_count,
+                symbol_overflow_used,
+                operator_symbol.arena_index,
+                operator_symbol.generation,
+                operator_handle
+            )
+    };
+    OperatorIndexCounts {
+        inserted: spelling_outcome.inserted && symbol_outcome.inserted,
+        spelling_entry_count: spelling_outcome.entry_count,
+        spelling_overflow_used: spelling_outcome.overflow_used,
+        symbol_entry_count: symbol_outcome.entry_count,
+        symbol_overflow_used: symbol_outcome.overflow_used
+    }
+}
+
+public machine reindex_operator_spelling(
+    spelling_entries: @mutable [|handle_index|::HandleIndexEntry],
+    spelling_buckets: @mutable [u32],
+    spelling_overflow: @mutable [|handle_index|::ArenaHandle],
+    spelling_entry_count: u64,
+    spelling_overflow_used: u64,
+    operator_handle: |handle_index|::ArenaHandle,
+    had_previous_spelling: bool,
+    previous_spelling_code: u32,
+    has_updated_spelling: bool,
+    updated_spelling_code: u32
+) -> |handle_index|::IndexInsertOutcome
+    requires spelling_entry_count <= spelling_entries.length
+    requires spelling_overflow_used <= spelling_overflow.length
+    ensures result.entry_count <= spelling_entries.length
+    ensures result.overflow_used <= spelling_overflow.length
+{
+    match had_previous_spelling {
+        true -> {
+            let remove_outcome: |handle_index|::IndexRemoveOutcome = |handle_index|::remove_handle_from_index(
+                spelling_entries,
+                spelling_buckets,
+                spelling_overflow,
+                spelling_entry_count,
+                previous_spelling_code,
+                1u32,
+                operator_handle
+            );
+            match has_updated_spelling {
+                false -> |handle_index|::IndexInsertOutcome {
+                        inserted: true,
+                        entry_count: remove_outcome.entry_count,
+                        overflow_used: spelling_overflow_used
+                    },
+                true ->
+                    |handle_index|::insert_ordered_handle_into_index(
+                        spelling_entries,
+                        spelling_buckets,
+                        spelling_overflow,
+                        remove_outcome.entry_count,
+                        spelling_overflow_used,
+                        updated_spelling_code,
+                        1u32,
+                        operator_handle
+                    )
+            }
+        },
+        false ->
+            match has_updated_spelling {
+                false -> |handle_index|::IndexInsertOutcome {
+                        inserted: true,
+                        entry_count: spelling_entry_count,
+                        overflow_used: spelling_overflow_used
+                    },
+                true ->
+                    |handle_index|::insert_ordered_handle_into_index(
+                        spelling_entries,
+                        spelling_buckets,
+                        spelling_overflow,
+                        spelling_entry_count,
+                        spelling_overflow_used,
+                        updated_spelling_code,
+                        1u32,
+                        operator_handle
+                    )
+            }
+    }
+}
+
+// =========================================================================
+// DomainDeclarationTable relative-spelling indexing (`spelled_declarations.rs`)
+// =========================================================================
+
+public machine record_domain_relative_spellings(
+    spelling_entries: @mutable [|handle_index|::HandleIndexEntry],
+    spelling_buckets: @mutable [u32],
+    spelling_overflow: @mutable [|handle_index|::ArenaHandle],
+    spelling_entry_count: u64,
+    spelling_overflow_used: u64,
+    domain_name_bytes: @[u8],
+    domain_handle: |handle_index|::ArenaHandle
+) -> |handle_index|::IndexInsertOutcome
+    requires spelling_entry_count <= spelling_entries.length
+    requires spelling_overflow_used <= spelling_overflow.length
+    ensures result.entry_count <= spelling_entries.length
+    ensures result.overflow_used <= spelling_overflow.length
+{
+    let offsets: RelativeSpellingOffsets = compute_relative_spelling_offsets(domain_name_bytes);
+    let full_hash: u32 = hash_spelling_suffix(domain_name_bytes, offsets.full_start);
+    let after_full: |handle_index|::IndexInsertOutcome = |handle_index|::insert_ordered_handle_into_index(
+        spelling_entries,
+        spelling_buckets,
+        spelling_overflow,
+        spelling_entry_count,
+        spelling_overflow_used,
+        full_hash,
+        1u32,
+        domain_handle
+    );
+    match after_full.inserted {
+        false -> after_full,
+        true -> {
+            let after_members: |handle_index|::IndexInsertOutcome = match offsets.has_members_suffix {
+                false -> after_full,
+                true -> {
+                    let members_hash: u32 = hash_spelling_suffix(domain_name_bytes, offsets.members_start);
+                    |handle_index|::insert_ordered_handle_into_index(
+                        spelling_entries,
+                        spelling_buckets,
+                        spelling_overflow,
+                        after_full.entry_count,
+                        after_full.overflow_used,
+                        members_hash,
+                        1u32,
+                        domain_handle
+                    )
+                }
+            };
+            match after_members.inserted && offsets.has_leaf_suffix {
+                false -> after_members,
+                true -> {
+                    let leaf_hash: u32 = hash_spelling_suffix(domain_name_bytes, offsets.leaf_start);
+                    |handle_index|::insert_ordered_handle_into_index(
+                        spelling_entries,
+                        spelling_buckets,
+                        spelling_overflow,
+                        after_members.entry_count,
+                        after_members.overflow_used,
+                        leaf_hash,
+                        1u32,
+                        domain_handle
+                    )
+                }
+            }
+        }
+    }
+}
+
+public machine remove_domain_relative_spellings(
+    spelling_entries: @mutable [|handle_index|::HandleIndexEntry],
+    spelling_buckets: @mutable [u32],
+    spelling_overflow: @mutable [|handle_index|::ArenaHandle],
+    spelling_entry_count: u64,
+    domain_name_bytes: @[u8],
+    domain_handle: |handle_index|::ArenaHandle
+) -> u64
+    requires spelling_entry_count <= spelling_entries.length
+    ensures result <= spelling_entries.length
+{
+    let offsets: RelativeSpellingOffsets = compute_relative_spelling_offsets(domain_name_bytes);
+    let full_hash: u32 = hash_spelling_suffix(domain_name_bytes, offsets.full_start);
+    let after_full: |handle_index|::IndexRemoveOutcome = |handle_index|::remove_handle_from_index(
+        spelling_entries,
+        spelling_buckets,
+        spelling_overflow,
+        spelling_entry_count,
+        full_hash,
+        1u32,
+        domain_handle
+    );
+    let count_after_members: u64 = match offsets.has_members_suffix {
+        false -> after_full.entry_count,
+        true -> {
+            let members_hash: u32 = hash_spelling_suffix(domain_name_bytes, offsets.members_start);
+            |handle_index|::remove_handle_from_index(
+                spelling_entries,
+                spelling_buckets,
+                spelling_overflow,
+                after_full.entry_count,
+                members_hash,
+                1u32,
+                domain_handle
+            ).entry_count
+        }
+    };
+    match offsets.has_leaf_suffix && count_after_members <= spelling_entries.length {
+        false ->
+            match count_after_members <= spelling_entries.length {
+                true -> count_after_members,
+                false -> spelling_entry_count
+            },
+        true -> {
+            let leaf_hash: u32 = hash_spelling_suffix(domain_name_bytes, offsets.leaf_start);
+            |handle_index|::remove_handle_from_index(spelling_entries, spelling_buckets, spelling_overflow, count_after_members, leaf_hash, 1u32, domain_handle).entry_count
+        }
+    }
+}
+
+// =========================================================================
+// SpanEnvelope (`spelled_declarations.rs`)
+// =========================================================================
+
+machine find_extra_generation_loop(
+    extra_generations: @mutable [GenerationCountRow],
+    extra_count: u64,
+    generation_index: u64,
+    target_generation: u32
+) -> u64
+    requires generation_index <= extra_count
+    requires extra_count <= extra_generations.length
+    ensures result <= extra_count
+    terminates by extra_count - generation_index
+{
+    match generation_index == extra_count {
+        true -> extra_count,
+        false ->
+            match extra_generations[generation_index].generation == target_generation {
+                true -> generation_index,
+                false -> find_extra_generation_loop(extra_generations, extra_count, generation_index + 1u64, target_generation)
+            }
+    }
+}
+
+public machine record_span_into_envelope(
+    envelope: SpanEnvelopeState,
+    extra_generations: @mutable [GenerationCountRow],
+    span: |handle_index|::HandleSpanWindow
+) -> SpanEnvelopeState
+    requires envelope.extra_count <= extra_generations.length
+    ensures result.extra_count <= extra_generations.length
+{
+    match span.live_length == 0u32 {
+        true -> envelope,
+        false ->
+            match span.start_arena_index == 0u32 || span.live_length > 4294967295u32 - (span.start_arena_index - 1u32) {
+                true ->
+                    SpanEnvelopeState {
+                        primary_generation: envelope.primary_generation,
+                        primary_count: envelope.primary_count,
+                        extra_count: envelope.extra_count,
+                        max_end: envelope.max_end,
+                        invalid_bounds: match envelope.invalid_bounds < 4294967295u32 {
+                            true -> envelope.invalid_bounds + 1u32,
+                            false -> envelope.invalid_bounds
+                        }
+                    },
+                false -> {
+                    let end_position: u32 = (span.start_arena_index - 1u32) + span.live_length;
+                    let next_max_end: u32 = match end_position > envelope.max_end {
+                        true -> end_position,
+                        false -> envelope.max_end
+                    };
+                    match envelope.primary_count == 0u32 {
+                        true ->
+                            SpanEnvelopeState {
+                                primary_generation: span.generation,
+                                primary_count: 1u32,
+                                extra_count: envelope.extra_count,
+                                max_end: next_max_end,
+                                invalid_bounds: envelope.invalid_bounds
+                            },
+                        false ->
+                            match envelope.primary_generation == span.generation {
+                                true ->
+                                    SpanEnvelopeState {
+                                        primary_generation: envelope.primary_generation,
+                                        primary_count: match envelope.primary_count < 4294967295u32 {
+                                            true -> envelope.primary_count + 1u32,
+                                            false -> envelope.primary_count
+                                        },
+                                        extra_count: envelope.extra_count,
+                                        max_end: next_max_end,
+                                        invalid_bounds: envelope.invalid_bounds
+                                    },
+                                false -> {
+                                    let existing_index: u64 = find_extra_generation_loop(extra_generations, envelope.extra_count, 0u64, span.generation);
+                                    match existing_index < envelope.extra_count && existing_index < extra_generations.length {
+                                        true -> {
+                                            let current_row: GenerationCountRow = extra_generations[existing_index];
+                                            extra_generations[existing_index] = GenerationCountRow {
+                                                generation: current_row.generation,
+                                                span_count: match current_row.span_count < 4294967295u32 {
+                                                    true -> current_row.span_count + 1u32,
+                                                    false -> current_row.span_count
+                                                }
+                                            };
+                                            SpanEnvelopeState {
+                                                primary_generation: envelope.primary_generation,
+                                                primary_count: envelope.primary_count,
+                                                extra_count: envelope.extra_count,
+                                                max_end: next_max_end,
+                                                invalid_bounds: envelope.invalid_bounds
+                                            }
+                                        },
+                                        false ->
+                                            match envelope.extra_count < extra_generations.length {
+                                                true -> {
+                                                    extra_generations[envelope.extra_count] = GenerationCountRow {
+                                                        generation: span.generation,
+                                                        span_count: 1u32
+                                                    };
+                                                    SpanEnvelopeState {
+                                                        primary_generation: envelope.primary_generation,
+                                                        primary_count: envelope.primary_count,
+                                                        extra_count: envelope.extra_count + 1u64,
+                                                        max_end: next_max_end,
+                                                        invalid_bounds: envelope.invalid_bounds
+                                                    }
+                                                },
+                                                false ->
+                                                    SpanEnvelopeState {
+                                                        primary_generation: envelope.primary_generation,
+                                                        primary_count: envelope.primary_count,
+                                                        extra_count: envelope.extra_count,
+                                                        max_end: next_max_end,
+                                                        invalid_bounds: match envelope.invalid_bounds < 4294967295u32 {
+                                                            true -> envelope.invalid_bounds + 1u32,
+                                                            false -> envelope.invalid_bounds
+                                                        }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine unrecord_span_from_envelope(
+    envelope: SpanEnvelopeState,
+    extra_generations: @mutable [GenerationCountRow],
+    span: |handle_index|::HandleSpanWindow
+) -> SpanEnvelopeState
+    requires envelope.extra_count <= extra_generations.length
+    ensures result.extra_count <= extra_generations.length
+{
+    match span.live_length == 0u32 {
+        true -> envelope,
+        false ->
+            match span.start_arena_index == 0u32 || span.live_length > 4294967295u32 - (span.start_arena_index - 1u32) {
+                true ->
+                    SpanEnvelopeState {
+                        primary_generation: envelope.primary_generation,
+                        primary_count: envelope.primary_count,
+                        extra_count: envelope.extra_count,
+                        max_end: envelope.max_end,
+                        invalid_bounds: match envelope.invalid_bounds > 0u32 {
+                            true -> envelope.invalid_bounds - 1u32,
+                            false -> 0u32
+                        }
+                    },
+                false ->
+                    match envelope.primary_count > 0u32 && envelope.primary_generation == span.generation {
+                        true -> {
+                            let remaining_primary: u32 = envelope.primary_count - 1u32;
+                            match remaining_primary == 0u32 && envelope.extra_count > 0u64 {
+                                true -> {
+                                    let promoted_index: u64 = envelope.extra_count - 1u64;
+                                    let promoted_row: GenerationCountRow = extra_generations[promoted_index];
+                                    SpanEnvelopeState {
+                                        primary_generation: promoted_row.generation,
+                                        primary_count: promoted_row.span_count,
+                                        extra_count: promoted_index,
+                                        max_end: envelope.max_end,
+                                        invalid_bounds: envelope.invalid_bounds
+                                    }
+                                },
+                                false ->
+                                    SpanEnvelopeState {
+                                        primary_generation: envelope.primary_generation,
+                                        primary_count: remaining_primary,
+                                        extra_count: envelope.extra_count,
+                                        max_end: envelope.max_end,
+                                        invalid_bounds: envelope.invalid_bounds
+                                    }
+                            }
+                        },
+                        false -> {
+                            let existing_index: u64 = find_extra_generation_loop(extra_generations, envelope.extra_count, 0u64, span.generation);
+                            match existing_index < envelope.extra_count && existing_index < extra_generations.length {
+                                false -> envelope,
+                                true -> {
+                                    let current_row: GenerationCountRow = extra_generations[existing_index];
+                                    match current_row.span_count > 1u32 {
+                                        true -> {
+                                            extra_generations[existing_index] = GenerationCountRow {
+                                                generation: current_row.generation,
+                                                span_count: current_row.span_count - 1u32
+                                            };
+                                            envelope
+                                        },
+                                        false -> {
+                                            let last_extra_index: u64 = envelope.extra_count - 1u64;
+                                            match existing_index < last_extra_index {
+                                                true -> {
+                                                    extra_generations[existing_index] = extra_generations[last_extra_index];
+                                                },
+                                                false -> {
+                                                }
+                                            };
+                                            SpanEnvelopeState {
+                                                primary_generation: envelope.primary_generation,
+                                                primary_count: envelope.primary_count,
+                                                extra_count: last_extra_index,
+                                                max_end: envelope.max_end,
+                                                invalid_bounds: envelope.invalid_bounds
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+public machine single_generation_prefix_from_envelope(
+    envelope: SpanEnvelopeState
+) -> SingleGenerationPrefix {
+    match envelope.invalid_bounds > 0u32 {
+        true -> SingleGenerationPrefix { valid: false, generation: 0u32, max_end: 0u32 },
+        false ->
+            match envelope.primary_count == 0u32 {
+                true -> SingleGenerationPrefix { valid: true, generation: 0u32, max_end: 0u32 },
+                false ->
+                    match envelope.extra_count > 0u64 {
+                        true -> SingleGenerationPrefix { valid: false, generation: 0u32, max_end: 0u32 },
+                        false -> SingleGenerationPrefix {
+                                valid: true,
+                                generation: envelope.primary_generation,
+                                max_end: envelope.max_end
+                            }
+                    }
+            }
+    }
+}

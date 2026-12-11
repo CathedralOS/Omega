@@ -134,26 +134,27 @@ pub fn bind_reference_call_results<'types>(
                         terminal_psi::structural_parameter_position(parameters, origin.place)
                             .ok_or("returned origin names no formal input")?;
                     let parameter = &parameters[argument_index];
+                    let actual_argument = arguments
+                        .get(argument_index)
+                        .ok_or("returned origin has no actual structural argument")?;
                     let binding = super::bind_reference_origin(
                         types.clone(),
                         parameter.structural_type,
                         origin,
                     )?;
-                    let transfers_existing = binding.transfers_existing(
-                        types.clone(),
-                        parameter.structural_type,
-                        parameter.access,
-                    );
-                    let mut source = arguments
-                        .get(argument_index)
-                        .ok_or("returned origin has no actual structural argument")?
-                        .clone();
+                    let transfers_existing = !upgraded_mutability
+                        && binding.transfers_existing(
+                            types.clone(),
+                            parameter.structural_type,
+                            parameter.access,
+                        );
+                    let mut source = actual_argument.clone();
                     source.path.extend(binding.source.path);
                     source.access = origin.access;
                     candidates.push(ReferenceCallSource {
                         origin: ReferenceCallOrigin::Parameter {
                             source,
-                            transfers_existing: transfers_existing && !upgraded_mutability,
+                            transfers_existing,
                             upgraded_mutability,
                         },
                         suffix: binding.suffix.to_vec(),
@@ -174,22 +175,37 @@ pub fn bind_reference_call_results<'types>(
     }
 }
 
+fn push_public_result(
+    results: &mut Vec<ReferenceCallResult>,
+    path: &[StructuralPathSegment],
+    candidate: ReferenceCallSource,
+) {
+    if let Some(result) = results.iter_mut().find(|result| result.path == path) {
+        result.sources.push(candidate);
+    } else {
+        results.push(ReferenceCallResult {
+            path: path.to_vec(),
+            sources: vec![candidate],
+        });
+    }
+}
+
 pub(crate) fn bind_public_reference_call_results<'types>(
     types: impl crate::StructuralDeclarations<'types>,
     slot: &impl terminal_psi::ReferenceResultShape,
     arguments: &[StructuralArgument],
 ) -> Result<Vec<ReferenceCallResult>, &'static str> {
-    let mut results: Vec<ReferenceCallResult> = Vec::new();
     let declared_result = slot.result();
-    let leaves = match declared_result.as_ref() {
-        terminal_psi::BoundaryMachineResult::Structural(result) => super::borrowed_result_leaves(
-            types.clone(),
-            result.structural_type,
-            result.multiplicity,
-            slot.maximum_reference_leaves(),
-        )?,
-        _ => Vec::new(),
+    let terminal_psi::BoundaryMachineResult::Structural(result) = declared_result.as_ref() else {
+        return Ok(Vec::new());
     };
+    let leaves = super::borrowed_result_leaves(
+        types.clone(),
+        result.structural_type,
+        result.multiplicity,
+        slot.maximum_reference_leaves(),
+    )?;
+    let mut results: Vec<ReferenceCallResult> = Vec::new();
     for leaf in leaves
         .iter()
         .filter(|leaf| matches!(leaf.kind, super::BorrowedResultLeafKind::Reference(_)))
@@ -217,16 +233,7 @@ pub(crate) fn bind_public_reference_call_results<'types>(
                         endpoint,
                         extent: ReferenceOriginExtent::Projected,
                     };
-                    if let Some(result) =
-                        results.iter_mut().find(|result| result.path == region.path)
-                    {
-                        result.sources.push(candidate);
-                    } else {
-                        results.push(ReferenceCallResult {
-                            path: region.path.clone(),
-                            sources: vec![candidate],
-                        });
-                    }
+                    push_public_result(&mut results, &region.path, candidate);
                     continue;
                 }
             };
@@ -235,6 +242,9 @@ pub(crate) fn bind_public_reference_call_results<'types>(
             let (parameter_type, _) = slot
                 .structural_parameter(argument_index)
                 .ok_or("dynamic returned region names no formal input")?;
+            let actual_argument = arguments
+                .get(argument_index)
+                .ok_or("dynamic returned region has no actual structural argument")?;
             let origin_path = region
                 .source_path
                 .iter()
@@ -248,10 +258,7 @@ pub(crate) fn bind_public_reference_call_results<'types>(
                 parameter_type,
                 &region.source_path,
             );
-            let mut source = arguments
-                .get(argument_index)
-                .ok_or("dynamic returned region has no actual structural argument")?
-                .clone();
+            let mut source = actual_argument.clone();
             let transfers_existing = source.access == terminal_psi::StructuralAccess::Owned;
             source.path.extend_from_slice(source_path);
             source.access = region.access;
@@ -265,14 +272,7 @@ pub(crate) fn bind_public_reference_call_results<'types>(
                 endpoint,
                 extent: ReferenceOriginExtent::WithinRegion,
             };
-            if let Some(result) = results.iter_mut().find(|result| result.path == region.path) {
-                result.sources.push(candidate);
-            } else {
-                results.push(ReferenceCallResult {
-                    path: region.path.clone(),
-                    sources: vec![candidate],
-                });
-            }
+            push_public_result(&mut results, &region.path, candidate);
         }
     }
     Ok(results)

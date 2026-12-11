@@ -121,9 +121,9 @@ immediately to an explicit view. A uniquely visible user measure never acts as
 a default, so adding another declaration cannot change existing code's meaning.
 
 Computed subjects use the ordinary proof-term meaning of each operation, and
-every intermediate must be defined under the entry requirements. With `K = 3`,
-an Exact `u64` subject `K + n` is valid only if entry facts prove
-`n <= u64::MAX - 3`; a guard later in the body cannot supply that entry fact.
+every intermediate must be defined under the entry requirements. With `OFFSET = 3`,
+an Exact `u64` subject `OFFSET + remaining` is valid only if entry facts prove
+`remaining <= u64::MAX - 3`; a guard later in the body cannot supply that entry fact.
 Wrapping and saturating operators keep their authored meaning, including at
 carrier boundaries. Every recursive transfer still owes the comparison demanded
 by its view.
@@ -135,9 +135,9 @@ block. A loop inside checked assembly instead puts `terminates by` on its cyclic
 descent against that block's register measure
 ([checked assembly](assembly.md#contracts-and-clobbers)).
 
-To use mathematical arithmetic, embed operands before operating: `embed(K + n)`
+To use mathematical arithmetic, embed operands before operating: `embed(OFFSET + remaining)`
 still checks the Exact carrier bound on the addition, whereas
-`embed(K) + embed(n)` performs mathematical addition. Either way, the resulting
+`embed(OFFSET) + embed(remaining)` performs mathematical addition. Either way, the resulting
 subject needs an admitted ranking view; embedding alone does not order
 mathematical integers ([total arithmetic](../proofs/contracts.md#total-arithmetic)).
 
@@ -188,17 +188,17 @@ normalized witness identity.
 
 The checker verifies a proof-only machine with `terminates by` against its
 view's well-founded order, even when the next argument comes from a call. On a
-strict edge from rank `a` to rank `next`, the obligation is the view's relation
-on `(next, a)`, instantiated with the call's actual arguments and live branch
+strict edge from rank `current` to rank `next`, the obligation is the view's relation
+on `(next, current)`, instantiated with the call's actual arguments and live branch
 facts. The joint-ranking rules above govern rank-preserving edges and cycles
 through helpers.
 
 For core's mathematical `Nat`, the canonical descending view uses strict
-natural order, proved well-founded once in core. Given `1 <= b <= a`, the
-postcondition of `sub_lt(a, b)` proves that `next = saturating_sub(a, b)` lies
-strictly below `a` — in core's spelling,
-`saturating_sub(Succ(next), a) = Zero`. Cite that lemma through ordinary proof
-machinery. The same citation cannot prove descent for a call at unchanged `a`;
+natural order, proved well-founded once in core. Given `1 <= step <= current`, the
+postcondition of `sub_lt(current, step)` proves that `next = saturating_sub(current, step)` lies
+strictly below `current` — in core's spelling,
+`saturating_sub(Succ(next), current) = Zero`. Cite that lemma through ordinary proof
+machinery. The same citation cannot prove descent for a call at unchanged `current`;
 the checker reports the unproved comparison at that recursive call.
 
 Elaboration must preserve the recursive equations for all admitted inputs. It

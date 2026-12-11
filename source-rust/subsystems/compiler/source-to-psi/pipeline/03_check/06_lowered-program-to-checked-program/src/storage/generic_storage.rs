@@ -22,15 +22,24 @@ pub(crate) fn declared(elaboration: &crate::Elaboration) -> Checked<()> {
             "symbolic storage requires the ordered type declaration roster",
         ));
     }
-    let mut declared = elaboration
+    let sorted_carriers = if elaboration
         .generic_storage
-        .iter()
-        .map(|source| source.storage)
-        .collect::<Vec<_>>();
-    declared.sort_unstable();
-    if declared.windows(2).any(|pair| pair[0] == pair[1]) {
-        return Err(fault("symbolic storage repeats a source binder carrier"));
-    }
+        .windows(2)
+        .all(|pair| pair[0].storage < pair[1].storage)
+    {
+        None
+    } else {
+        let mut declared = elaboration
+            .generic_storage
+            .iter()
+            .map(|source| source.storage)
+            .collect::<Vec<_>>();
+        declared.sort_unstable();
+        if declared.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err(fault("symbolic storage repeats a source binder carrier"));
+        }
+        Some(declared)
+    };
     for source in &elaboration.generic_storage {
         if !source.parameter.is_valid()
             || elaboration.generic_binders.get(source.ordinal as usize) != Some(&source.parameter)
@@ -62,10 +71,20 @@ pub(crate) fn declared(elaboration: &crate::Elaboration) -> Checked<()> {
             ));
         }
     }
-    if types.iter().any(|row| {
-        matches!(row.shape, StructuralTypeShape::TypeParameter)
-            && declared.binary_search(&row.id).is_err()
-    }) {
+    let has_unbacked = types.iter().any(|row| {
+        if !matches!(row.shape, StructuralTypeShape::TypeParameter) {
+            return false;
+        }
+        if let Some(declared) = sorted_carriers.as_deref() {
+            declared.binary_search(&row.id).is_err()
+        } else {
+            elaboration
+                .generic_storage
+                .binary_search_by_key(&row.id, |source| source.storage)
+                .is_err()
+        }
+    });
+    if has_unbacked {
         return Err(fault(
             "symbolic storage has no complete source binder context",
         ));

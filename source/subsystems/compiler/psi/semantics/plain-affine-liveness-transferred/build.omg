@@ -1,0 +1,8 @@
+use plain_affine_liveness_transferred_test.omg as palttest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "plain_affine_liveness_transferred" };
+    _ = builder.tests.group::<|palttest|::PlainAffineLivenessTransferredTests::run>();
+}

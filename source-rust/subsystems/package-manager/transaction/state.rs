@@ -61,11 +61,15 @@ pub(super) fn review_name(target: TargetProfile) -> String {
     format!("review-{}.txt", target.target_name())
 }
 
-pub(super) fn review_path(transaction: &PackageFileTransaction, target: TargetProfile) -> PathBuf {
-    transaction
-        .project_root()
-        .join("build/package-manager")
-        .join(review_name(target))
+pub(super) fn state_document_path(transaction: &PackageFileTransaction, name: &str) -> PathBuf {
+    let root = transaction.project_root();
+    let mut path = PathBuf::with_capacity(
+        root.as_os_str().len() + "/build/package-manager/".len() + name.len(),
+    );
+    path.push(root);
+    path.push("build/package-manager");
+    path.push(name);
+    path
 }
 
 pub(super) fn discard(

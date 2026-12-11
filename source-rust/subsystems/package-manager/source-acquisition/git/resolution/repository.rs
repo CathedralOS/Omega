@@ -46,7 +46,7 @@ pub(super) fn inspect_verified_git_cache_entry<Evidence>(
         LocalSourceLimits,
     ) -> Result<Evidence, SourceResolveError>,
 ) -> Result<Evidence, SourceResolveError> {
-    let repository = VerifiedGitRepository::open(
+    let (repository, canonical_config) = VerifiedGitRepository::open_with_config(
         cache_directory,
         entry_name,
         entry_root,
@@ -56,11 +56,13 @@ pub(super) fn inspect_verified_git_cache_entry<Evidence>(
         limits,
     )?;
 
+    let mut needs_verify_after_probe = false;
     let fetch_remote = match selection {
         GitRevisionSelection::Exact(revision) => {
-            exact_revision_needs_fetch(executor, &repository, revision, limits)?
+            exact_revision_needs_fetch(executor, &repository, canonical_config, revision, limits)?
         }
         GitRevisionSelection::Ordinary(None) if !fetch_remote && is_object_id(requested_rev) => {
+            needs_verify_after_probe = true;
             matches!(
                 probe_exact_git_object(executor, &repository, requested_rev)?,
                 ExactGitObjectAvailability::Missing
@@ -69,17 +71,18 @@ pub(super) fn inspect_verified_git_cache_entry<Evidence>(
         GitRevisionSelection::Ordinary(_) => fetch_remote,
     };
     if fetch_remote {
-        let canonical_config = repository.read_canonical_config()?;
         let fetch_revision = selection.fetch_revision(requested_rev);
         let arguments = bounded_git_fetch_arguments(fetch_locator, fetch_revision, limits);
         let fetched = repository.run_git(executor, arguments.iter());
         if let Err(error @ SourceResolveError::GitCleanupFailed { .. }) = fetched {
             return Err(error);
         }
-        repository.restore_canonical_config(&canonical_config)?;
+        repository.restore_canonical_config(canonical_config)?;
         fetched?;
+        repository.verify_current(limits)?;
+    } else if needs_verify_after_probe {
+        repository.verify_current(limits)?;
     }
-    repository.verify_current(limits)?;
 
     let selected_revision = if let Some(commit) = selection.expected_commit() {
         commit

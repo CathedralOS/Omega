@@ -36,104 +36,115 @@ impl Denotation {
         from: TermHandle,
         to: TermHandle,
         proof: TermHandle,
-        src: TermHandle,
+        source_term: TermHandle,
     ) -> Result<TermHandle, BoundedDenotationError> {
-        let v = self.var(1);
-        let rw = if fixed_left {
-            self.binary_terms(op, fixed, v)?
+        let bound_variable = self.var(1);
+        let rewritten_term = if fixed_left {
+            self.binary_terms(op, fixed, bound_variable)?
         } else {
-            self.binary_terms(op, v, fixed)?
+            self.binary_terms(op, bound_variable, fixed)?
         };
-        let (body, base) = (self.id(int, src, rw), self.refl(int, src));
+        let (body, base) = (
+            self.id(int, source_term, rewritten_term),
+            self.refl(int, source_term),
+        );
         Ok(self.id_elim(int, from, to, proof, base, body))
     }
 
     pub(super) fn chain_steps(
         &mut self,
         branch: &CorrelatedAffineBranchWitness,
-        ity: IntegerType,
-        evs: &[(Proposition, TermHandle)],
-        cur: &mut usize,
+        integer_type: IntegerType,
+        evidence: &[(Proposition, TermHandle)],
+        evidence_index: &mut usize,
     ) -> Result<Option<Vec<ChainStep>>, BoundedDenotationError> {
         let mut steps = Vec::with_capacity(branch.steps.len());
         for step in &branch.steps {
-            let lit_ev = if step.literal_axiom.is_some() {
-                let Some(p) = evs.get(*cur) else {
+            let literal_evidence = if step.literal_axiom.is_some() {
+                let Some(literal_entry) = evidence.get(*evidence_index) else {
                     return Ok(None);
                 };
-                *cur += 1;
-                Some(p.clone())
+                *evidence_index += 1;
+                Some(literal_entry.clone())
             } else {
                 None
             };
-            let Some((dp, dev)) = evs.get(*cur) else {
+            let Some((definition_proposition, definition_witness)) = evidence.get(*evidence_index)
+            else {
                 return Ok(None);
             };
-            *cur += 1;
-            let Some((current, expr)) = dp.as_equal() else {
+            *evidence_index += 1;
+            let Some((current, expr)) = definition_proposition.as_equal() else {
                 return Ok(None);
             };
-            let (op, next, sib) = match expr {
+            let (op, next, sibling) = match expr {
                 ScalarTerm::ExactIntegerAdd {
                     scalar_type: t,
                     left: l,
                     right: r,
-                } if *t == ity => (BinaryOp::Add, l.as_ref(), r.as_ref()),
+                } if *t == integer_type => (BinaryOp::Add, l.as_ref(), r.as_ref()),
                 ScalarTerm::ExactIntegerSubtract {
                     scalar_type: t,
                     left: l,
                     right: r,
-                } if *t == ity => (BinaryOp::Sub, l.as_ref(), r.as_ref()),
+                } if *t == integer_type => (BinaryOp::Sub, l.as_ref(), r.as_ref()),
                 ScalarTerm::ExactIntegerMultiply {
                     scalar_type: t,
                     left: l,
                     right: r,
-                } if *t == ity => (BinaryOp::Mul, l.as_ref(), r.as_ref()),
+                } if *t == integer_type => (BinaryOp::Mul, l.as_ref(), r.as_ref()),
                 _ => return Ok(None),
             };
-            let (ct, nt, st) = (
+            let (current_term, next_term, sibling_term) = (
                 self.fixed_scalar_term(current)?,
                 self.fixed_scalar_term(next)?,
-                self.fixed_scalar_term(sib)?,
+                self.fixed_scalar_term(sibling)?,
             );
-            let et = self.binary_terms(op, nt, st)?;
-            let Some(definition) = self.directed_prop_eq(dp, *dev, ct, et)? else {
+            let expression_term = self.binary_terms(op, next_term, sibling_term)?;
+            let Some(definition) = self.directed_prop_eq(
+                definition_proposition,
+                *definition_witness,
+                current_term,
+                expression_term,
+            )?
+            else {
                 return Ok(None);
             };
-            let (lv, lt, lproof) = match lit_ev {
+            let (literal_value, literal_term, literal_proof) = match literal_evidence {
                 None => {
-                    let Some(v) = signed_literal(sib, ity) else {
+                    let Some(value) = signed_literal(sibling, integer_type) else {
                         return Ok(None);
                     };
-                    (v, st, None)
+                    (value, sibling_term, None)
                 }
                 Some((prop, ev)) => {
                     let Proposition::Equal(l, r) = &prop else {
                         return Ok(None);
                     };
-                    if l != sib {
+                    if l != sibling {
                         return Ok(None);
                     }
-                    let Some(v) = signed_literal(r, ity) else {
+                    let Some(value) = signed_literal(r, integer_type) else {
                         return Ok(None);
                     };
-                    let lt = self.integer_numeral(v)?;
-                    let Some(ev) = self.directed_prop_eq(&prop, ev, st, lt)? else {
+                    let literal_term = self.integer_numeral(value)?;
+                    let Some(ev) = self.directed_prop_eq(&prop, ev, sibling_term, literal_term)?
+                    else {
                         return Ok(None);
                     };
-                    (v, lt, Some(ev))
+                    (value, literal_term, Some(ev))
                 }
             };
             steps.push(ChainStep {
                 definition,
-                literal: lproof,
+                literal: literal_proof,
                 op,
-                next: nt,
-                sibling: st,
-                literal_term: lt,
-                literal_value: lv,
-                expression: et,
-                current: ct,
+                next: next_term,
+                sibling: sibling_term,
+                literal_term,
+                literal_value,
+                expression: expression_term,
+                current: current_term,
             });
         }
         Ok(Some(steps))
@@ -410,16 +421,16 @@ impl Denotation {
         self.irreflexive(bt, c)
     }
 
-    pub(super) fn disjunct_3(&mut self, idx: usize, payload: TermHandle) -> TermHandle {
-        match idx {
+    pub(super) fn disjunct_3(&mut self, disjunct_index: usize, payload: TermHandle) -> TermHandle {
+        match disjunct_index {
             0 => self.pair(self.two_zero, payload),
             1 => {
-                let i = self.pair(self.two_zero, payload);
-                self.pair(self.two_one, i)
+                let inner_pair = self.pair(self.two_zero, payload);
+                self.pair(self.two_one, inner_pair)
             }
             _ => {
-                let i = self.pair(self.two_one, payload);
-                self.pair(self.two_one, i)
+                let inner_pair = self.pair(self.two_one, payload);
+                self.pair(self.two_one, inner_pair)
             }
         }
     }

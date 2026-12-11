@@ -1,0 +1,846 @@
+// Activation funding bounds for the terminal interpreter.
+// Mirrors source-rust/subsystems/interpreter/instructions/activation/funding.rs.
+
+public const STORAGE_FIXED: u64 = 0u64;
+public const STORAGE_SPLIT: u64 = 1u64;
+
+public const FILTER_ALL: u64 = 0u64;
+public const FILTER_SUSPENDING_ONLY: u64 = 1u64;
+public const FILTER_NON_SUSPENDING_ONLY: u64 = 2u64;
+
+public const VALUE_UNIT: u64 = 0u64;
+public const VALUE_STRUCTURAL: u64 = 1u64;
+public const VALUE_SCALAR_BOOL: u64 = 2u64;
+public const VALUE_SCALAR_INT: u64 = 3u64;
+public const VALUE_SCALAR_F32: u64 = 4u64;
+public const VALUE_SCALAR_F64: u64 = 5u64;
+public const VALUE_SCALAR_CALLABLE: u64 = 6u64;
+
+public const STATE_UNVISITED: u64 = 0u64;
+public const STATE_ENTERING: u64 = 1u64;
+public const STATE_FINISHED: u64 = 2u64;
+
+public const CONTROL_BYTES: u64 = 8u64;
+
+public data TaskValueRow [copy] {
+    kind: u64;
+    // Structural byte size or integer bit width.
+    size_or_bits: u64;
+    // layout_ok for Structural; closed for ScalarInteger.
+    known: bool;
+    // Opaque / BorrowingOpaque fallback for Structural when layout is absent.
+    is_opaque: bool;
+}
+
+public data SizeOption [copy] {
+    valid: bool;
+    bytes: u64;
+}
+
+public data SlotOption [copy] {
+    found: bool;
+    slot: u64;
+}
+
+public data TaskFrameRow [copy] {
+    identity: u64;
+    may_suspend: bool;
+    has_unresolved_calls: bool;
+    state_start: u64;
+    state_len: u64;
+    call_start: u64;
+    call_len: u64;
+}
+
+public data TaskStateRow [copy] {
+    resident_start: u64;
+    resident_len: u64;
+    crossing_start: u64;
+    crossing_len: u64;
+}
+
+public data CrossingGroupRow [copy] {
+    value_start: u64;
+    value_len: u64;
+}
+
+machine size_none(
+) -> SizeOption {
+    SizeOption { valid: false, bytes: 0u64 }
+}
+
+machine size_some(
+    bytes: u64
+) -> SizeOption {
+    SizeOption { valid: true, bytes: bytes }
+}
+
+machine checked_add_u64(
+    a: u64,
+    b: u64
+) -> SizeOption {
+    match a <= 18446744073709551615u64 - b {
+        true -> size_some(a + b),
+        false -> size_none()
+    }
+}
+
+machine max_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    match a >= b {
+        true -> a,
+        false -> b
+    }
+}
+
+machine div_ceil_8(
+    bits: u64
+) -> u64 {
+    match bits == 0u64 {
+        true -> 0u64,
+        false -> ((bits - 1u64) / 8u64) + 1u64
+    }
+}
+
+public machine task_value_size(
+    val: TaskValueRow
+) -> SizeOption {
+    match val.kind {
+        0u64 -> size_some(0u64),
+        1u64 ->
+            match val.known {
+                true -> size_some(val.size_or_bits),
+                false ->
+                    match val.is_opaque {
+                        true -> size_some(8u64),
+                        false -> size_none()
+                    }
+            },
+        2u64 -> size_some(1u64),
+        3u64 ->
+            match val.known {
+                true -> size_some(div_ceil_8(val.size_or_bits)),
+                false -> size_none()
+            },
+        4u64 -> size_some(4u64),
+        5u64 -> size_some(8u64),
+        6u64 -> size_some(8u64),
+        _ -> size_none()
+    }
+}
+
+machine entry_param_width(
+    val: TaskValueRow
+) -> SizeOption {
+    match val.kind {
+        2u64 -> size_some(1u64),
+        3u64 ->
+            match val.known {
+                true -> size_some(div_ceil_8(val.size_or_bits)),
+                false -> size_none()
+            },
+        4u64 -> size_some(4u64),
+        5u64 -> size_some(8u64),
+        6u64 -> size_some(0u64),
+        _ -> size_none()
+    }
+}
+
+machine sum_entry_params_loop(
+    params: @[TaskValueRow],
+    idx: u64,
+    acc: u64
+) -> SizeOption
+    requires idx <= params.length
+    terminates by params.length - idx
+{
+    match idx < params.length {
+        false -> size_some(acc),
+        true -> {
+            let width: SizeOption = entry_param_width(params[idx]);
+            match width.valid {
+                false -> size_none(),
+                true -> {
+                    let next: SizeOption = checked_add_u64(acc, width.bytes);
+                    match next.valid {
+                        false -> size_none(),
+                        true -> sum_entry_params_loop(params, idx + 1u64, next.bytes)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine entry_prepare_bytes(
+    params: @[TaskValueRow]
+) -> SizeOption {
+    sum_entry_params_loop(params, 0u64, CONTROL_BYTES)
+}
+
+machine sum_values_range_loop(
+    values: @[TaskValueRow],
+    idx: u64,
+    end: u64,
+    acc: u64
+) -> SizeOption
+    requires idx <= end && end <= values.length
+    terminates by end - idx
+{
+    match idx < end {
+        false -> size_some(acc),
+        true -> {
+            let elem: SizeOption = task_value_size(values[idx]);
+            match elem.valid {
+                false -> size_none(),
+                true -> {
+                    let next: SizeOption = checked_add_u64(acc, elem.bytes);
+                    match next.valid {
+                        false -> size_none(),
+                        true -> sum_values_range_loop(values, idx + 1u64, end, next.bytes)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine crossing_peak_loop(
+    crossings: @[CrossingGroupRow],
+    values: @[TaskValueRow],
+    idx: u64,
+    end: u64,
+    base: u64,
+    peak: u64
+) -> SizeOption
+    requires idx <= end && end <= crossings.length
+    terminates by end - idx
+{
+    match idx < end {
+        false -> size_some(peak),
+        true -> {
+            let group: CrossingGroupRow = crossings[idx];
+            match group.value_start <= values.length && group.value_len <= values.length - group.value_start {
+                false -> size_none(),
+                true -> {
+                    let sum: SizeOption = sum_values_range_loop(values, group.value_start, group.value_start + group.value_len, base);
+                    match sum.valid {
+                        false -> size_none(),
+                        true -> crossing_peak_loop(crossings, values, idx + 1u64, end, base, max_u64(peak, sum.bytes))
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine frame_states_peak_loop(
+    states: @[TaskStateRow],
+    crossings: @[CrossingGroupRow],
+    values: @[TaskValueRow],
+    idx: u64,
+    end: u64,
+    peak: u64
+) -> SizeOption
+    requires idx <= end && end <= states.length
+    terminates by end - idx
+{
+    match idx < end {
+        false -> size_some(peak),
+        true -> {
+            let st: TaskStateRow = states[idx];
+            match st.resident_start <= values.length && st.resident_len <= values.length - st.resident_start && st.crossing_start <= crossings.length
+                    && st.crossing_len <= crossings.length - st.crossing_start {
+                false -> size_none(),
+                true -> {
+                    let base: SizeOption = sum_values_range_loop(values, st.resident_start, st.resident_start + st.resident_len, CONTROL_BYTES);
+                    match base.valid {
+                        false -> size_none(),
+                        true -> {
+                            let with_base: u64 = max_u64(peak, base.bytes);
+                            let after_cross: SizeOption = crossing_peak_loop(
+                                crossings,
+                                values,
+                                st.crossing_start,
+                                st.crossing_start + st.crossing_len,
+                                base.bytes,
+                                with_base
+                            );
+                            match after_cross.valid {
+                                false -> size_none(),
+                                true -> frame_states_peak_loop(states, crossings, values, idx + 1u64, end, after_cross.bytes)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine frame_bytes(
+    frame: TaskFrameRow,
+    states: @[TaskStateRow],
+    crossings: @[CrossingGroupRow],
+    values: @[TaskValueRow]
+) -> SizeOption {
+    match frame.has_unresolved_calls {
+        true -> size_none(),
+        false ->
+            match frame.state_start <= states.length && frame.state_len <= states.length - frame.state_start {
+                false -> size_none(),
+                true -> frame_states_peak_loop(states, crossings, values, frame.state_start, frame.state_start + frame.state_len, CONTROL_BYTES)
+            }
+    }
+}
+
+machine include_frame(
+    frame: TaskFrameRow,
+    filter: u64
+) -> bool {
+    match filter {
+        0u64 -> true,
+        1u64 -> frame.may_suspend,
+        2u64 -> !frame.may_suspend,
+        _ -> false
+    }
+}
+
+// Last-wins frame slot lookup matching `BTreeMap::from_iter` / `FrameTable`.
+machine find_frame_slot_loop(
+    frames: @[TaskFrameRow],
+    target_id: u64,
+    idx: u64,
+    found: SlotOption
+) -> SlotOption
+    requires idx <= frames.length
+    terminates by frames.length - idx
+{
+    match idx < frames.length {
+        false -> found,
+        true -> {
+            let next_found: SlotOption = match frames[idx].identity == target_id {
+                true -> SlotOption { found: true, slot: idx },
+                false -> found
+            };
+            find_frame_slot_loop(frames, target_id, idx + 1u64, next_found)
+        }
+    }
+}
+
+public machine find_frame_slot(
+    frames: @[TaskFrameRow],
+    target_id: u64
+) -> SlotOption {
+    find_frame_slot_loop(frames, target_id, 0u64, SlotOption { found: false, slot: 0u64 })
+}
+
+data PushCalleesResult [copy] {
+    ok: bool;
+    stack_len: u64;
+}
+
+machine push_callees_loop(
+    frames: @[TaskFrameRow],
+    calls: @[u64],
+    idx: u64,
+    end: u64,
+    filter: u64,
+    pending_slot: @mutable [u64],
+    pending_leaving: @mutable [bool],
+    stack_len: u64
+) -> PushCalleesResult
+    requires idx <= end && end <= calls.length && pending_slot.length == pending_leaving.length && stack_len <= pending_slot.length
+    ensures result.stack_len <= pending_slot.length
+    terminates by end - idx
+{
+    match idx < end {
+        false -> PushCalleesResult { ok: true, stack_len: stack_len },
+        true -> {
+            let lookup: SlotOption = find_frame_slot(frames, calls[idx]);
+            match lookup.found && lookup.slot < frames.length {
+                false -> PushCalleesResult { ok: false, stack_len: stack_len },
+                true ->
+                    match include_frame(frames[lookup.slot], filter) {
+                        false -> push_callees_loop(frames, calls, idx + 1u64, end, filter, pending_slot, pending_leaving, stack_len),
+                        true ->
+                            match stack_len < pending_slot.length {
+                                false -> PushCalleesResult { ok: false, stack_len: stack_len },
+                                true -> {
+                                    pending_slot[stack_len] = lookup.slot;
+                                    pending_leaving[stack_len] = false;
+                                    push_callees_loop(frames, calls, idx + 1u64, end, filter, pending_slot, pending_leaving, stack_len + 1u64)
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine max_child_bound_loop(
+    frames: @[TaskFrameRow],
+    calls: @[u64],
+    idx: u64,
+    end: u64,
+    filter: u64,
+    visit_states: @[u64],
+    bounds: @[u64],
+    peak: u64
+) -> SizeOption
+    requires idx <= end && end <= calls.length && visit_states.length == bounds.length
+    terminates by end - idx
+{
+    match idx < end {
+        false -> size_some(peak),
+        true -> {
+            let lookup: SlotOption = find_frame_slot(frames, calls[idx]);
+            match lookup.found && lookup.slot < frames.length && lookup.slot < visit_states.length {
+                false -> size_none(),
+                true ->
+                    match include_frame(frames[lookup.slot], filter) {
+                        false -> max_child_bound_loop(frames, calls, idx + 1u64, end, filter, visit_states, bounds, peak),
+                        true ->
+                            match visit_states[lookup.slot] == STATE_FINISHED {
+                                false -> size_none(),
+                                true -> max_child_bound_loop(frames, calls, idx + 1u64, end, filter, visit_states, bounds, max_u64(peak, bounds[lookup.slot]))
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine path_bound_worklist_loop(
+    frames: @[TaskFrameRow],
+    sizes: @[u64],
+    calls: @[u64],
+    filter: u64,
+    visit_states: @mutable [u64],
+    bounds: @mutable [u64],
+    pending_slot: @mutable [u64],
+    pending_leaving: @mutable [bool],
+    stack_len: u64,
+    fuel: u64
+) -> bool
+    requires visit_states.length == bounds.length && pending_slot.length == pending_leaving.length && stack_len <= pending_slot.length
+    terminates by fuel
+{
+    match stack_len == 0u64 {
+        true -> true,
+        false ->
+            match fuel == 0u64 {
+                true -> false,
+                false -> {
+                    let top: u64 = stack_len - 1u64;
+                    let slot: u64 = pending_slot[top];
+                    let leaving: bool = pending_leaving[top];
+                    match slot < frames.length && slot < sizes.length && slot < visit_states.length {
+                        false -> false,
+                        true ->
+                            match visit_states[slot] == STATE_FINISHED {
+                                true ->
+                                    path_bound_worklist_loop(
+                                        frames,
+                                        sizes,
+                                        calls,
+                                        filter,
+                                        visit_states,
+                                        bounds,
+                                        pending_slot,
+                                        pending_leaving,
+                                        top,
+                                        fuel - 1u64
+                                    ),
+                                false -> {
+                                    let frame: TaskFrameRow = frames[slot];
+                                    match include_frame(frame, filter) {
+                                        false -> {
+                                            visit_states[slot] = STATE_FINISHED;
+                                            bounds[slot] = 0u64;
+                                            path_bound_worklist_loop(
+                                                frames,
+                                                sizes,
+                                                calls,
+                                                filter,
+                                                visit_states,
+                                                bounds,
+                                                pending_slot,
+                                                pending_leaving,
+                                                top,
+                                                fuel - 1u64
+                                            )
+                                        },
+                                        true ->
+                                            match frame.call_start <= calls.length && frame.call_len <= calls.length - frame.call_start {
+                                                false -> false,
+                                                true -> {
+                                                    let call_end: u64 = frame.call_start + frame.call_len;
+                                                    match leaving {
+                                                        true -> {
+                                                            let child: SizeOption = max_child_bound_loop(
+                                                                frames,
+                                                                calls,
+                                                                frame.call_start,
+                                                                call_end,
+                                                                filter,
+                                                                @visit_states[..],
+                                                                @bounds[..],
+                                                                0u64
+                                                            );
+                                                            match child.valid {
+                                                                false -> false,
+                                                                true -> {
+                                                                    let total: SizeOption = checked_add_u64(sizes[slot], child.bytes);
+                                                                    match total.valid {
+                                                                        false -> false,
+                                                                        true -> {
+                                                                            bounds[slot] = total.bytes;
+                                                                            visit_states[slot] = STATE_FINISHED;
+                                                                            path_bound_worklist_loop(
+                                                                                frames,
+                                                                                sizes,
+                                                                                calls,
+                                                                                filter,
+                                                                                visit_states,
+                                                                                bounds,
+                                                                                pending_slot,
+                                                                                pending_leaving,
+                                                                                top,
+                                                                                fuel - 1u64
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        },
+                                                        false ->
+                                                            match visit_states[slot] == STATE_ENTERING {
+                                                                true -> false,
+                                                                false -> {
+                                                                    visit_states[slot] = STATE_ENTERING;
+                                                                    pending_slot[top] = slot;
+                                                                    pending_leaving[top] = true;
+                                                                    let pushed: PushCalleesResult = push_callees_loop(
+                                                                        frames,
+                                                                        calls,
+                                                                        frame.call_start,
+                                                                        call_end,
+                                                                        filter,
+                                                                        pending_slot,
+                                                                        pending_leaving,
+                                                                        stack_len
+                                                                    );
+                                                                    match pushed.ok {
+                                                                        false -> false,
+                                                                        true ->
+                                                                            path_bound_worklist_loop(
+                                                                                frames,
+                                                                                sizes,
+                                                                                calls,
+                                                                                filter,
+                                                                                visit_states,
+                                                                                bounds,
+                                                                                pending_slot,
+                                                                                pending_leaving,
+                                                                                pushed.stack_len,
+                                                                                fuel - 1u64
+                                                                            )
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine clear_u64_loop(
+    buf: @mutable [u64],
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    match idx < buf.length {
+        false -> {
+        },
+        true -> {
+            buf[idx] = 0u64;
+            clear_u64_loop(buf, idx + 1u64)
+        }
+    }
+}
+
+public machine path_bound_in_workspace(
+    root_id: u64,
+    frames: @[TaskFrameRow],
+    sizes: @[u64],
+    calls: @[u64],
+    filter: u64,
+    visit_states: @mutable [u64],
+    bounds: @mutable [u64],
+    pending_slot: @mutable [u64],
+    pending_leaving: @mutable [bool],
+    fuel: u64
+) -> SizeOption
+    requires visit_states.length == bounds.length && pending_slot.length == pending_leaving.length
+{
+    let lookup: SlotOption = find_frame_slot(frames, root_id);
+    match lookup.found && lookup.slot < frames.length && lookup.slot < visit_states.length && pending_slot.length > 0u64 {
+        false -> size_none(),
+        true ->
+            match visit_states[lookup.slot] == STATE_FINISHED {
+                true -> size_some(bounds[lookup.slot]),
+                false -> {
+                    pending_slot[0u64] = lookup.slot;
+                    pending_leaving[0u64] = false;
+                    let ok: bool = path_bound_worklist_loop(frames, sizes, calls, filter, visit_states, bounds, pending_slot, pending_leaving, 1u64, fuel);
+                    match ok && visit_states[lookup.slot] == STATE_FINISHED {
+                        true -> size_some(bounds[lookup.slot]),
+                        false -> size_none()
+                    }
+                }
+            }
+    }
+}
+
+public machine path_bound(
+    root_id: u64,
+    frames: @[TaskFrameRow],
+    sizes: @[u64],
+    calls: @[u64],
+    filter: u64,
+    visit_states: @mutable [u64],
+    bounds: @mutable [u64],
+    pending_slot: @mutable [u64],
+    pending_leaving: @mutable [bool],
+    fuel: u64
+) -> SizeOption
+    requires visit_states.length == bounds.length && pending_slot.length == pending_leaving.length
+{
+    clear_u64_loop(visit_states, 0u64);
+    clear_u64_loop(bounds, 0u64);
+    path_bound_in_workspace(root_id, frames, sizes, calls, filter, visit_states, bounds, pending_slot, pending_leaving, fuel)
+}
+
+public machine supports_retained(
+    storage: u64,
+    root_id: u64,
+    entry_prepare: SizeOption,
+    frames: @[TaskFrameRow],
+    sizes: @[u64],
+    calls: @[u64],
+    backing_len: u64,
+    backing_alignment: u64,
+    visit_states: @mutable [u64],
+    bounds: @mutable [u64],
+    pending_slot: @mutable [u64],
+    pending_leaving: @mutable [bool],
+    fuel: u64
+) -> bool
+    requires visit_states.length == bounds.length && pending_slot.length == pending_leaving.length
+{
+    let needed: SizeOption = match storage == STORAGE_FIXED {
+        true -> path_bound(root_id, frames, sizes, calls, FILTER_ALL, visit_states, bounds, pending_slot, pending_leaving, fuel),
+        false -> {
+            let lookup: SlotOption = find_frame_slot(frames, root_id);
+            match lookup.found && lookup.slot < frames.length {
+                false -> size_none(),
+                true ->
+                    match frames[lookup.slot].may_suspend {
+                        true -> path_bound(root_id, frames, sizes, calls, FILTER_SUSPENDING_ONLY, visit_states, bounds, pending_slot, pending_leaving, fuel),
+                        false -> entry_prepare
+                    }
+            }
+        }
+    };
+    needed.valid && needed.bytes <= backing_len && backing_alignment >= 1u64
+}
+
+machine split_execution_callees_loop(
+    frames: @[TaskFrameRow],
+    sizes: @[u64],
+    calls: @[u64],
+    call_idx: u64,
+    call_end: u64,
+    visit_states: @mutable [u64],
+    bounds: @mutable [u64],
+    pending_slot: @mutable [u64],
+    pending_leaving: @mutable [bool],
+    fuel: u64,
+    needed: u64
+) -> SizeOption
+    requires call_idx <= call_end && call_end <= calls.length && visit_states.length == bounds.length && pending_slot.length == pending_leaving.length
+    terminates by call_end - call_idx
+{
+    match call_idx < call_end {
+        false -> size_some(needed),
+        true -> {
+            let callee_id: u64 = calls[call_idx];
+            let lookup: SlotOption = find_frame_slot(frames, callee_id);
+            match lookup.found && lookup.slot < frames.length {
+                false -> size_none(),
+                true ->
+                    match frames[lookup.slot].may_suspend {
+                        true ->
+                            split_execution_callees_loop(
+                                frames,
+                                sizes,
+                                calls,
+                                call_idx + 1u64,
+                                call_end,
+                                visit_states,
+                                bounds,
+                                pending_slot,
+                                pending_leaving,
+                                fuel,
+                                needed
+                            ),
+                        false -> {
+                            let bound: SizeOption = path_bound_in_workspace(
+                                callee_id,
+                                frames,
+                                sizes,
+                                calls,
+                                FILTER_NON_SUSPENDING_ONLY,
+                                visit_states,
+                                bounds,
+                                pending_slot,
+                                pending_leaving,
+                                fuel
+                            );
+                            match bound.valid {
+                                false -> size_none(),
+                                true ->
+                                    split_execution_callees_loop(
+                                        frames,
+                                        sizes,
+                                        calls,
+                                        call_idx + 1u64,
+                                        call_end,
+                                        visit_states,
+                                        bounds,
+                                        pending_slot,
+                                        pending_leaving,
+                                        fuel,
+                                        max_u64(needed, bound.bytes)
+                                    )
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine split_execution_frames_loop(
+    frames: @[TaskFrameRow],
+    sizes: @[u64],
+    calls: @[u64],
+    frame_idx: u64,
+    visit_states: @mutable [u64],
+    bounds: @mutable [u64],
+    pending_slot: @mutable [u64],
+    pending_leaving: @mutable [bool],
+    fuel: u64,
+    needed: u64
+) -> SizeOption
+    requires frame_idx <= frames.length && visit_states.length == bounds.length && pending_slot.length == pending_leaving.length
+    terminates by frames.length - frame_idx
+{
+    match frame_idx < frames.length {
+        false -> size_some(needed),
+        true -> {
+            let frame: TaskFrameRow = frames[frame_idx];
+            match frame.may_suspend {
+                false -> split_execution_frames_loop(frames, sizes, calls, frame_idx + 1u64, visit_states, bounds, pending_slot, pending_leaving, fuel, needed),
+                true ->
+                    match frame.call_start <= calls.length && frame.call_len <= calls.length - frame.call_start {
+                        false -> size_none(),
+                        true -> {
+                            let next: SizeOption = split_execution_callees_loop(
+                                frames,
+                                sizes,
+                                calls,
+                                frame.call_start,
+                                frame.call_start + frame.call_len,
+                                visit_states,
+                                bounds,
+                                pending_slot,
+                                pending_leaving,
+                                fuel,
+                                needed
+                            );
+                            match next.valid {
+                                false -> size_none(),
+                                true ->
+                                    split_execution_frames_loop(
+                                        frames,
+                                        sizes,
+                                        calls,
+                                        frame_idx + 1u64,
+                                        visit_states,
+                                        bounds,
+                                        pending_slot,
+                                        pending_leaving,
+                                        fuel,
+                                        next.bytes
+                                    )
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine supports_split_execution(
+    root_id: u64,
+    frames: @[TaskFrameRow],
+    sizes: @[u64],
+    calls: @[u64],
+    backing_len: u64,
+    backing_alignment: u64,
+    visit_states: @mutable [u64],
+    bounds: @mutable [u64],
+    pending_slot: @mutable [u64],
+    pending_leaving: @mutable [bool],
+    fuel: u64
+) -> bool
+    requires visit_states.length == bounds.length && pending_slot.length == pending_leaving.length
+{
+    let lookup: SlotOption = find_frame_slot(frames, root_id);
+    match lookup.found && lookup.slot < frames.length {
+        false -> false,
+        true -> {
+            clear_u64_loop(visit_states, 0u64);
+            clear_u64_loop(bounds, 0u64);
+            let needed: SizeOption = match frames[lookup.slot].may_suspend {
+                false ->
+                    path_bound_in_workspace(
+                        root_id,
+                        frames,
+                        sizes,
+                        calls,
+                        FILTER_NON_SUSPENDING_ONLY,
+                        visit_states,
+                        bounds,
+                        pending_slot,
+                        pending_leaving,
+                        fuel
+                    ),
+                true -> split_execution_frames_loop(frames, sizes, calls, 0u64, visit_states, bounds, pending_slot, pending_leaving, fuel, 0u64)
+            };
+            needed.valid && needed.bytes <= backing_len && backing_alignment >= 1u64
+        }
+    }
+}

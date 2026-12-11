@@ -1,3 +1,4 @@
+use super::flat_handle_index::FlatKeyMap;
 use crate::source_state::TypedTrees;
 use crate::source_state::declaration_tables::LifetimeTemplateCandidates;
 use crate::source_state::{machine, signature};
@@ -10,16 +11,14 @@ type ResolvedMachineParameterSignature<'program> = (
 
 pub struct MachineParameterSignatureQueries<'program> {
     program: &'program TypedTrees,
-    scope_parents: arena::HandleKeyMap<SymbolHandle, SymbolHandle>,
-    templates: arena::HandleKeyMap<SymbolHandle, LifetimeTemplateCandidates>,
-    resolved:
-        arena::HandleKeyMap<SymbolHandle, Option<ResolvedMachineParameterSignature<'program>>>,
+    scope_parents: FlatKeyMap<SymbolHandle, SymbolHandle>,
+    templates: FlatKeyMap<SymbolHandle, LifetimeTemplateCandidates>,
+    resolved: FlatKeyMap<SymbolHandle, Option<ResolvedMachineParameterSignature<'program>>>,
 }
 
 impl TypedTrees {
     pub fn machine_parameter_signature_queries(&self) -> MachineParameterSignatureQueries<'_> {
-        let mut templates: arena::HandleKeyMap<SymbolHandle, LifetimeTemplateCandidates> =
-            Default::default();
+        let mut templates: FlatKeyMap<SymbolHandle, LifetimeTemplateCandidates> = FlatKeyMap::new();
         if !self.machine_specializations.is_empty() {
             templates.reserve(self.machine_specializations.len());
         }
@@ -32,13 +31,13 @@ impl TypedTrees {
                     .map(|(_, declaration)| (declaration.instance, declaration.template)),
             )
         {
-            templates.entry(instance).or_default().include(template);
+            templates.get_or_insert_default(instance).include(template);
         }
         MachineParameterSignatureQueries {
             program: self,
-            scope_parents: Default::default(),
+            scope_parents: FlatKeyMap::new(),
             templates,
-            resolved: Default::default(),
+            resolved: FlatKeyMap::new(),
         }
     }
 }
@@ -61,7 +60,7 @@ impl<'program> MachineParameterSignatureQueries<'program> {
         let answer = program.machines().iter().find_map(|machine| {
             program
                 .machine_parameter_contract_in_with_scope_parents(machine, symbol, |owner| {
-                    *parents.entry(owner).or_insert_with(|| {
+                    *parents.get_or_insert_with(owner, || {
                         let normalized = program.lifetime_declaration_owner_with_templates(
                             owner,
                             |owner| templates.get(&owner).copied().unwrap_or_default(),

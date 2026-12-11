@@ -567,10 +567,12 @@ impl Decomposition {
         };
         match self {
             Self::Plain => {
-                *self = Self::QualifiedFields(std::sync::Arc::new([path].into_iter().collect()));
+                *self = Self::QualifiedFields(std::sync::Arc::new(vec![path]));
             }
             Self::QualifiedFields(paths) => {
-                std::sync::Arc::make_mut(paths).insert(path);
+                if let Err(insert_index) = paths.binary_search(&path) {
+                    std::sync::Arc::make_mut(paths).insert(insert_index, path);
+                }
             }
             Self::QualifiedRoot => {}
         }
@@ -889,7 +891,6 @@ pub(super) fn vacant_region_with(
     path: &[AffineSegment],
     rel: &mut impl FnMut(IndexSelector, IndexSelector) -> IndexRelation,
 ) -> Result<bool, Error> {
-    use std::collections::BTreeSet;
     let Some(selected) = region.selected_with(path, rel) else {
         return Ok(false);
     };
@@ -906,14 +907,18 @@ pub(super) fn vacant_region_with(
         .id;
     let mut paths = Vec::new();
     selected.vacancies(&mut Vec::new(), &mut paths);
-    let mut missing = BTreeSet::new();
+    let mut missing = Vec::with_capacity(paths.len());
     for path in paths {
         let Some(static_path) = to_static_path(&path) else {
             return Ok(false);
         };
         let storage = crate::canonical_structural_storage_path(types, selected_type, &static_path)
             .ok_or(Error::malformed("vacancy has an untyped missing child"))?;
-        missing.insert(storage);
+        missing.push(storage);
+    }
+    if missing.len() > 1 {
+        missing.sort_unstable();
+        missing.dedup();
     }
     Ok(crate::structural_region_is_vacant(
         types.types(),

@@ -101,20 +101,22 @@ pub(super) fn verify_git_repository_tree_from_open_root(
         for child in directory.entries().at(&path)? {
             let child = child.at(&path)?;
             let name = child.file_name();
-            let child_path = path.join(&name);
-            let metadata = directory.symlink_metadata(&name).at(&child_path)?;
+            let metadata = directory
+                .symlink_metadata(&name)
+                .map_err(|error| io_error(&path.join(&name), error))?;
             if metadata.file_type().is_symlink() {
                 return Err(cache_invalid(
-                    &child_path,
+                    &path.join(&name),
                     "symlinks are forbidden in the native Git repository",
                 ));
             }
             if metadata.is_file() {
-                verify_retained_git_regular_file(&directory, &name, &child_path, &metadata)?;
+                verify_retained_git_regular_file(&directory, &path, &name, &metadata)?;
                 observed = observed.checked_add(1).ok_or_else(|| {
-                    cache_invalid(&child_path, "Git repository entry count overflowed")
+                    cache_invalid(&path.join(&name), "Git repository entry count overflowed")
                 })?;
             } else if metadata.is_dir() {
+                let child_path = path.join(&name);
                 let child_depth = depth
                     .checked_add(1)
                     .ok_or_else(|| cache_invalid(&child_path, "Git repository depth overflowed"))?;
@@ -129,7 +131,7 @@ pub(super) fn verify_git_repository_tree_from_open_root(
                 pending.push((relative_path.join(&name), child_path, metadata, child_depth));
             } else {
                 return Err(cache_invalid(
-                    &child_path,
+                    &path.join(&name),
                     "native Git repository contains an unsupported filesystem entry kind",
                 ));
             }
@@ -149,33 +151,36 @@ pub(super) fn verify_git_repository_tree_from_open_root(
 
 fn verify_retained_git_regular_file(
     parent: &CapabilityDirectory,
+    parent_path: &Path,
     name: &OsStr,
-    path: &Path,
     classified: &CapabilityMetadata,
 ) -> Result<(), SourceResolveError> {
     let mut options = CapabilityOpenOptions::new();
     options.read(true).follow(FollowSymlinks::No);
     let file = parent
         .open_with(name, &options)
-        .map_err(|error| cache_invalid(path, error.to_string()))?;
-    let opened = file.metadata().at(path)?;
+        .map_err(|error| cache_invalid(&parent_path.join(name), error.to_string()))?;
+    let opened = file
+        .metadata()
+        .map_err(|error| io_error(&parent_path.join(name), error))?;
     if !opened.is_file() || !same_capability_file_identity(classified, &opened) {
         return Err(cache_invalid(
-            path,
+            &parent_path.join(name),
             "Git repository file changed between classification and no-follow open",
         ));
     }
-    verify_git_regular_file_link_count(path, &opened)
+    verify_git_regular_file_link_count(parent_path, name, &opened)
 }
 
 #[cfg(any(unix, windows))]
 fn verify_git_regular_file_link_count(
-    path: &Path,
+    parent_path: &Path,
+    name: &OsStr,
     metadata: &CapabilityMetadata,
 ) -> Result<(), SourceResolveError> {
     if metadata.nlink() != 1 {
         return Err(cache_invalid(
-            path,
+            &parent_path.join(name),
             "multiply-linked files are forbidden in the native Git repository",
         ));
     }
@@ -184,10 +189,19 @@ fn verify_git_regular_file_link_count(
 
 #[cfg(not(any(unix, windows)))]
 fn verify_git_regular_file_link_count(
-    _path: &Path,
+    _parent_path: &Path,
+    _name: &OsStr,
     _metadata: &CapabilityMetadata,
 ) -> Result<(), SourceResolveError> {
     Ok(())
+}
+
+fn join_components(root_path: &Path, components: &[&str]) -> PathBuf {
+    let mut path = root_path.to_path_buf();
+    for component in components {
+        path.push(component);
+    }
+    path
 }
 
 pub(super) fn reject_retained_git_path(
@@ -198,39 +212,48 @@ pub(super) fn reject_retained_git_path(
     let Some((leaf, parents)) = components.split_last() else {
         return Err(cache_invalid(root_path, "forbidden Git path is empty"));
     };
-    let mut directory = root.try_clone().at(root_path)?;
-    let mut path = root_path.to_path_buf();
-    for parent in parents {
-        path.push(parent);
-        let metadata = match directory.symlink_metadata(parent) {
+    let mut owned: Option<CapabilityDirectory> = None;
+    for (index, parent) in parents.iter().enumerate() {
+        let current = owned.as_ref().unwrap_or(root);
+        let metadata = match current.symlink_metadata(parent) {
             Ok(metadata) => metadata,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(error) => return Err(io_error(&path, error)),
+            Err(error) => {
+                return Err(io_error(
+                    &join_components(root_path, &components[..=index]),
+                    error,
+                ));
+            }
         };
         if metadata.file_type().is_symlink() || !metadata.is_dir() {
             return Err(cache_invalid(
-                &path,
+                &join_components(root_path, &components[..=index]),
                 "cannot prove forbidden Git path absent beneath a non-directory",
             ));
         }
-        let opened = directory
-            .open_dir_nofollow(parent)
-            .map_err(|error| cache_invalid(&path, error.to_string()))?;
-        let opened_metadata = opened.dir_metadata().at(&path)?;
+        let opened = current.open_dir_nofollow(parent).map_err(|error| {
+            cache_invalid(
+                &join_components(root_path, &components[..=index]),
+                error.to_string(),
+            )
+        })?;
+        let opened_metadata = opened
+            .dir_metadata()
+            .map_err(|error| io_error(&join_components(root_path, &components[..=index]), error))?;
         if !same_capability_file_identity(&metadata, &opened_metadata) {
             return Err(cache_invalid(
-                &path,
+                &join_components(root_path, &components[..=index]),
                 "Git directory changed while checking forbidden indirection",
             ));
         }
-        directory = opened;
+        owned = Some(opened);
     }
-    path.push(leaf);
-    match directory.symlink_metadata(leaf) {
+    let current = owned.as_ref().unwrap_or(root);
+    match current.symlink_metadata(leaf) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(io_error(&path, error)),
+        Err(error) => Err(io_error(&join_components(root_path, components), error)),
         Ok(_) => Err(cache_invalid(
-            &path,
+            &join_components(root_path, components),
             "external Git object or directory indirection is forbidden",
         )),
     }

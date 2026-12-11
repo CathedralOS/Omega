@@ -1,0 +1,153 @@
+use private_cells_storage_and_dispatch.omg as pcsd;
+
+public trait PrivateCellsStorageAndDispatchTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+    terminates?
+{
+    transition (actual == expected) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_eq_bool(
+    actual: bool,
+    expected: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (actual == expected) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_window_indexing_and_unsigned_extent()
+    satisfies PrivateCellsStorageAndDispatchTests::run
+    crashes? Trap
+    terminates?
+{
+    // Empty window rejects
+    assert_eq_u64(|pcsd|::resolve_window_index(4u64, 4u64, |pcsd|::OPERAND_ZERO, 0u64).kind, |pcsd|::INDEX_NONE);
+    // Literal offset 2 inside [10, 15) resolves to 12; offset 5 is out of bounds
+    let in_bounds: |pcsd|::IndexOutcome = |pcsd|::resolve_window_index(10u64, 15u64, |pcsd|::OPERAND_LITERAL, 2u64);
+    assert_eq_u64(in_bounds.kind, |pcsd|::INDEX_FIXED);
+    assert_eq_u64(in_bounds.fixed_index, 12u64);
+    assert_eq_u64(|pcsd|::resolve_window_index(10u64, 15u64, |pcsd|::OPERAND_LITERAL, 5u64).kind, |pcsd|::INDEX_NONE);
+    // Unknown index on width-1 window resolves to fixed window_start; wider window is dynamic
+    let unit_win: |pcsd|::IndexOutcome = |pcsd|::resolve_window_index(7u64, 8u64, |pcsd|::OPERAND_UNKNOWN, 0u64);
+    assert_eq_u64(unit_win.kind, |pcsd|::INDEX_FIXED);
+    assert_eq_u64(unit_win.fixed_index, 7u64);
+    assert_eq_u64(|pcsd|::resolve_window_index(7u64, 10u64, |pcsd|::OPERAND_UNKNOWN, 0u64).kind, |pcsd|::INDEX_DYNAMIC_WINDOW);
+
+    // Unsigned extent classification
+    let lit_ext: |pcsd|::ExtentFactOutcome = |pcsd|::classify_unsigned_extent(true, 8u64, 8u64, false);
+    assert_eq_u64(lit_ext.kind, |pcsd|::EXTENT_LITERAL);
+    let bnd_ext: |pcsd|::ExtentFactOutcome = |pcsd|::classify_unsigned_extent(true, 2u64, 8u64, true);
+    assert_eq_u64(bnd_ext.kind, |pcsd|::EXTENT_BOUNDED);
+    assert_eq_bool(bnd_ext.reused_identity, true);
+    assert_eq_u64(|pcsd|::classify_unsigned_extent(false, 2u64, 8u64, true).kind, |pcsd|::EXTENT_NONE);
+}
+
+public machine test_blocking_homes_and_selected_write_guard()
+    satisfies PrivateCellsStorageAndDispatchTests::run
+    crashes? Trap
+    terminates?
+{
+    let pad: |pcsd|::CandidateHome = |pcsd|::CandidateHome {
+        home_kind: |pcsd|::HOME_PRIVATE,
+        is_incoming: false,
+        can_block: false
+    };
+    let caller_only: [|pcsd|::CandidateHome; 8] = [
+        |pcsd|::CandidateHome {
+            home_kind: |pcsd|::HOME_SHARED_INPUT,
+            is_incoming: false,
+            can_block: false
+        },
+        |pcsd|::CandidateHome {
+            home_kind: |pcsd|::HOME_PRIVATE,
+            is_incoming: false,
+            can_block: false
+        },
+        pad,
+        pad,
+        pad,
+        pad,
+        pad,
+        pad
+    ];
+    assert_eq_bool(|pcsd|::only_caller_can_block(@caller_only, 2u64), true);
+
+    let local_blocks: [|pcsd|::CandidateHome; 8] = [
+        |pcsd|::CandidateHome {
+            home_kind: |pcsd|::HOME_PRIVATE,
+            is_incoming: false,
+            can_block: true
+        },
+        |pcsd|::CandidateHome {
+            home_kind: |pcsd|::HOME_SHARED_INPUT,
+            is_incoming: false,
+            can_block: false
+        },
+        pad,
+        pad,
+        pad,
+        pad,
+        pad,
+        pad
+    ];
+    assert_eq_bool(|pcsd|::only_caller_can_block(@local_blocks, 2u64), false);
+
+    // Selected-table guard skips Rc::make_mut when selected is empty and write is non-tracking or shared
+    assert_eq_bool(|pcsd|::set_touches_selected_table(false, false, false), false);
+    assert_eq_bool(|pcsd|::set_touches_selected_table(false, true, true), false);
+    assert_eq_bool(|pcsd|::set_touches_selected_table(false, true, false), true);
+    assert_eq_bool(|pcsd|::set_touches_selected_table(true, false, true), true);
+}
+
+public machine test_successor_and_computed_call_dispatch()
+    satisfies PrivateCellsStorageAndDispatchTests::run
+    crashes? Trap
+    terminates?
+{
+    // Unknown conditional without selected_arm forks 2 arms
+    let c_fork: |pcsd|::SuccessorOutcome = |pcsd|::select_successor_transition(false, |pcsd|::TERM_CONDITIONAL, false, false, false, 0u64);
+    assert_eq_u64(c_fork.kind, |pcsd|::SEL_FORK);
+    assert_eq_u64(c_fork.fork_arms, 2u64);
+
+    // Known false conditional picks branch 1 and prepares arrival
+    let c_false: |pcsd|::SuccessorOutcome = |pcsd|::select_successor_transition(false, |pcsd|::TERM_CONDITIONAL, true, false, false, 0u64);
+    assert_eq_u64(c_false.kind, |pcsd|::SEL_READY);
+    assert_eq_u64(c_false.selected_branch, 1u64);
+    assert_eq_bool(c_false.prepares_arrival, true);
+
+    // Computed call: literal short-circuits; multi-descriptor forks then selects arm
+    let lit_call: |pcsd|::ComputedCallOutcome = |pcsd|::dispatch_computed_call(true, 42u64, false, 0u64, 0u64, false, 0u64, 0u64);
+    assert_eq_u64(lit_call.kind, |pcsd|::CALL_MACHINE);
+    assert_eq_u64(lit_call.target_machine, 42u64);
+
+    let fork_call: |pcsd|::ComputedCallOutcome = |pcsd|::dispatch_computed_call(false, 0u64, true, 3u64, 0u64, false, 0u64, 0u64);
+    assert_eq_u64(fork_call.kind, |pcsd|::CALL_FORK);
+    assert_eq_u64(fork_call.fork_count, 3u64);
+
+    let arm_call: |pcsd|::ComputedCallOutcome = |pcsd|::dispatch_computed_call(false, 0u64, true, 3u64, 0u64, true, 2u64, 99u64);
+    assert_eq_u64(arm_call.kind, |pcsd|::CALL_MACHINE);
+    assert_eq_u64(arm_call.target_machine, 99u64);
+}

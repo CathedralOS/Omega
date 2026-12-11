@@ -388,11 +388,22 @@ pub(crate) fn verify_macos_opened_cache_directory_acl_custody(
     path: &Path,
     directory: &CapabilityDirectory,
 ) -> Result<(), SourceResolveError> {
-    verify_macos_open_cache_extended_acl_custody(
-        kind,
-        path,
-        &directory.try_clone().at(path)?.into_std_file(),
-    )
+    let has_allow_entry = platform_custody::open_directory_extended_acl_has_allow_entry(directory)
+        .map_err(|error| {
+            cache_custody_invalid(
+                kind,
+                path,
+                format!("could not inspect retained cache extended ACL custody: {error}"),
+            )
+        })?;
+    if has_allow_entry {
+        return Err(cache_custody_invalid(
+            kind,
+            path,
+            "cache custody contains an extended ACL allow entry",
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(not(target_os = "macos"))]

@@ -1,0 +1,8 @@
+use type_system_indices_test.omg as index_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_type_system_indices" };
+    _ = builder.tests.group::<|index_tests|::TypeSystemIndicesTests::run>();
+}

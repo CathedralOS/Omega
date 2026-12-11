@@ -1,0 +1,74 @@
+use source_theories.omg as st;
+
+public trait BoundedSourceTheoriesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_source_integer_positions_validation()
+    satisfies BoundedSourceTheoriesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Ordinary abstract carrier at 10 expects rest at 11..19.
+    let ord_rest: [u64; 9] = [11u64, 12u64, 13u64, 14u64, 15u64, 16u64, 17u64, 18u64, 19u64];
+    assert_true(|st|::validate_source_integer_positions(10u64, |st|::DECL_KIND_ORDINARY, 0u64, ord_rest));
+
+    // Inductive integer model of length 5 at 10 expects rest at 15..23.
+    let ind_rest: [u64; 9] = [15u64, 16u64, 17u64, 18u64, 19u64, 20u64, 21u64, 22u64, 23u64];
+    assert_true(|st|::validate_source_integer_positions(10u64, |st|::DECL_KIND_INDUCTIVE, 5u64, ind_rest));
+    assert_true(!|st|::validate_source_integer_positions(10u64, |st|::DECL_KIND_INDUCTIVE, 5u64, ord_rest));
+    assert_true(!|st|::validate_source_integer_positions(10u64, |st|::DECL_KIND_OTHER, 5u64, ind_rest));
+}
+
+public machine test_source_head_whnf_fast_path()
+    satisfies BoundedSourceTheoriesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Non-focus terms (Id, Sigma, Variable, Sort, etc.) and bare Lambda are WHNF.
+    assert_true(|st|::source_head_fast_path_whnf(|st|::TERM_KIND_NON_FOCUS, |st|::TERM_KIND_NON_FOCUS, false, false, false, |st|::DECL_KIND_ORDINARY));
+    assert_true(|st|::source_head_fast_path_whnf(|st|::TERM_KIND_LAMBDA, |st|::TERM_KIND_LAMBDA, false, false, false, |st|::DECL_KIND_ORDINARY));
+
+    // Apply(retained op, ...) or Apply(bodyless ordinary, ...) or Apply(Variable, ...) are WHNF.
+    assert_true(|st|::source_head_fast_path_whnf(|st|::TERM_KIND_APPLY, |st|::TERM_KIND_CONSTANT, true, true, true, |st|::DECL_KIND_ORDINARY));
+    assert_true(|st|::source_head_fast_path_whnf(|st|::TERM_KIND_APPLY, |st|::TERM_KIND_CONSTANT, true, false, false, |st|::DECL_KIND_ORDINARY));
+    assert_true(|st|::source_head_fast_path_whnf(|st|::TERM_KIND_APPLY, |st|::TERM_KIND_VARIABLE, false, false, false, |st|::DECL_KIND_ORDINARY));
+
+    // Beta-redex Apply(Lambda, ...), unretained defined constant, recursor, unknown decl, or eliminator must normalize.
+    assert_true(!|st|::source_head_fast_path_whnf(|st|::TERM_KIND_APPLY, |st|::TERM_KIND_LAMBDA, false, false, false, |st|::DECL_KIND_ORDINARY));
+    assert_true(!|st|::source_head_fast_path_whnf(|st|::TERM_KIND_APPLY, |st|::TERM_KIND_CONSTANT, true, false, true, |st|::DECL_KIND_ORDINARY));
+    assert_true(!|st|::source_head_fast_path_whnf(|st|::TERM_KIND_APPLY, |st|::TERM_KIND_CONSTANT, true, false, false, |st|::DECL_KIND_RECURSOR));
+    assert_true(!|st|::source_head_fast_path_whnf(|st|::TERM_KIND_CONSTANT, |st|::TERM_KIND_CONSTANT, false, false, false, |st|::DECL_KIND_ORDINARY));
+    assert_true(!|st|::source_head_fast_path_whnf(|st|::TERM_KIND_ELIMINATOR, |st|::TERM_KIND_VARIABLE, false, false, false, |st|::DECL_KIND_ORDINARY));
+}
+
+public machine test_source_order_goal_dispatch()
+    satisfies BoundedSourceTheoriesTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|st|::classify_source_order_goal(129u64, true, true, true, true, true, true, true, true, true) == |st|::ORDER_GOAL_NONE);
+    assert_true(|st|::classify_source_order_goal(0u64, true, false, false, false, false, false, false, false, false) == |st|::ORDER_GOAL_CLOSED);
+    assert_true(|st|::classify_source_order_goal(0u64, false, true, false, false, false, false, false, false, false) == |st|::ORDER_GOAL_PREMISE);
+    assert_true(|st|::classify_source_order_goal(0u64, false, false, true, true, false, false, false, false, false) == |st|::ORDER_GOAL_REFL);
+    assert_true(|st|::classify_source_order_goal(0u64, false, false, true, false, true, true, true, false, false) == |st|::ORDER_GOAL_ADD_MONOTONE);
+    assert_true(|st|::classify_source_order_goal(0u64, false, false, true, false, true, false, false, true, false) == |st|::ORDER_GOAL_PAD_RIGHT_ZERO);
+    assert_true(|st|::classify_source_order_goal(0u64, false, false, true, false, true, false, false, false, true) == |st|::ORDER_GOAL_PAD_LEFT_ZERO);
+}

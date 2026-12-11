@@ -1,0 +1,8 @@
+use descriptor_invocations_test.omg as ditest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "descriptor_invocations" };
+    _ = builder.tests.group::<|ditest|::DescriptorInvocationsTests::run>();
+}

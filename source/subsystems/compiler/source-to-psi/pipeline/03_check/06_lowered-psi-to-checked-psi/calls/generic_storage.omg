@@ -1,0 +1,278 @@
+// Stage 06: Generic symbolic storage validation.
+//
+// 1:1 Omega port of `06_lowered-program-to-checked-program/src/storage/generic_storage.rs`:
+// ensures every generic type parameter's symbolic storage carrier retains its exact
+// source binder and cannot be altered with copy, cleanup, quotient, or restriction permissions.
+
+public const GENERIC_OK: u8 = 0u8;
+public const GENERIC_ERR_UNORDERED_TYPES: u8 = 1u8;
+public const GENERIC_ERR_DUPLICATE_CARRIER: u8 = 2u8;
+public const GENERIC_ERR_CHANGED_BINDER: u8 = 3u8;
+public const GENERIC_ERR_LOST_CARRIER: u8 = 4u8;
+public const GENERIC_ERR_CHANGED_BOUND_OR_CONTENTS: u8 = 5u8;
+public const GENERIC_ERR_UNBACKED_TYPE_PARAM: u8 = 6u8;
+
+public const SHAPE_CONCRETE: u8 = 0u8;
+public const SHAPE_TYPE_PARAMETER: u8 = 1u8;
+
+public data StructuralTypeRow [copy] {
+    type_id: u32;
+    shape: u8;
+    identity_hash: u64;
+    declaration_identity_hash: u64;
+    multiplicity: u8;
+    owns_linear_claim: bool;
+    no_code_affine_cleanup: bool;
+    descriptor_cleanup: bool;
+    has_nominal_cleanup: bool;
+    has_quotient_carrier: bool;
+    has_scalar_restriction: bool;
+    requires_count: u32;
+}
+
+public data GenericStorageSource [copy] {
+    storage_type_id: u32;
+    parameter_id: u32;
+    parameter_valid: bool;
+    ordinal: u32;
+    identity_non_empty: bool;
+    identity_hash: u64;
+    multiplicity: u8;
+}
+
+data FindRow [copy] {
+    found: bool;
+    index: u64;
+}
+
+machine check_structural_types_ordered(
+    i: u64,
+    count: u64,
+    types: @[StructuralTypeRow]
+) -> bool
+    requires i <= count
+    requires count <= types.length
+    terminates by count - i
+{
+    match i >= count {
+        true -> true,
+        false ->
+            match i == 0u64 {
+                true -> check_structural_types_ordered(1u64, count, types),
+                false -> {
+                    let prev: StructuralTypeRow = types[i - 1u64];
+                    let cur: StructuralTypeRow = types[i];
+                    match prev.type_id >= cur.type_id {
+                        true -> false,
+                        false -> check_structural_types_ordered(i + 1u64, count, types)
+                    }
+                }
+            }
+    }
+}
+
+machine find_structural_type(
+    lo: u64,
+    hi: u64,
+    budget: u64,
+    target_id: u32,
+    types: @[StructuralTypeRow]
+) -> FindRow
+    requires lo <= hi
+    requires hi <= types.length
+    terminates by budget
+{
+    match lo >= hi || budget == 0u64 {
+        true -> FindRow { found: false, index: 0u64 },
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match mid >= lo && mid < hi {
+                true -> {
+                    let row: StructuralTypeRow = types[mid];
+                    match row.type_id == target_id {
+                        true -> FindRow { found: true, index: mid },
+                        false ->
+                            match row.type_id < target_id {
+                                true -> find_structural_type(mid + 1u64, hi, budget - 1u64, target_id, types),
+                                false -> find_structural_type(lo, mid, budget - 1u64, target_id, types)
+                            }
+                    }
+                },
+                false -> FindRow { found: false, index: 0u64 }
+            }
+        }
+    }
+}
+
+machine has_earlier_duplicate_carrier(
+    j: u64,
+    limit: u64,
+    carrier_id: u32,
+    sources: @[GenericStorageSource]
+) -> bool
+    requires j <= limit
+    requires limit <= sources.length
+    terminates by limit - j
+{
+    match j >= limit {
+        true -> false,
+        false -> {
+            let s: GenericStorageSource = sources[j];
+            match s.storage_type_id == carrier_id {
+                true -> true,
+                false -> has_earlier_duplicate_carrier(j + 1u64, limit, carrier_id, sources)
+            }
+        }
+    }
+}
+
+machine check_unique_carriers(
+    i: u64,
+    count: u64,
+    sources: @[GenericStorageSource]
+) -> bool
+    requires i <= count
+    requires count <= sources.length
+    terminates by count - i
+{
+    match i >= count {
+        true -> true,
+        false -> {
+            let s: GenericStorageSource = sources[i];
+            match has_earlier_duplicate_carrier(0u64, i, s.storage_type_id, sources) {
+                true -> false,
+                false -> check_unique_carriers(i + 1u64, count, sources)
+            }
+        }
+    }
+}
+
+machine sources_contain_carrier(
+    i: u64,
+    count: u64,
+    carrier_id: u32,
+    sources: @[GenericStorageSource]
+) -> bool
+    requires i <= count
+    requires count <= sources.length
+    terminates by count - i
+{
+    match i >= count {
+        true -> false,
+        false -> {
+            let s: GenericStorageSource = sources[i];
+            match s.storage_type_id == carrier_id {
+                true -> true,
+                false -> sources_contain_carrier(i + 1u64, count, carrier_id, sources)
+            }
+        }
+    }
+}
+
+machine validate_sources_loop(
+    i: u64,
+    source_count: u64,
+    type_count: u64,
+    binder_count: u64,
+    sources: @[GenericStorageSource],
+    types: @[StructuralTypeRow],
+    generic_binders: @[u32]
+) -> u8
+    requires i <= source_count
+    requires source_count <= sources.length
+    requires type_count <= types.length
+    requires binder_count <= generic_binders.length
+    terminates by source_count - i
+{
+    match i >= source_count {
+        true -> GENERIC_OK,
+        false -> {
+            let src: GenericStorageSource = sources[i];
+            let ord_u64: u64 = src.ordinal as u64;
+            let binder_matches: bool = match src.parameter_valid && ord_u64 < binder_count {
+                true -> generic_binders[ord_u64] == src.parameter_id,
+                false -> false
+            };
+            match !binder_matches {
+                true -> GENERIC_ERR_CHANGED_BINDER,
+                false -> {
+                    let found: FindRow = find_structural_type(0u64, type_count, type_count, src.storage_type_id, types);
+                    match !found.found || found.index >= types.length {
+                        true -> GENERIC_ERR_LOST_CARRIER,
+                        false -> {
+                            let row: StructuralTypeRow = types[found.index];
+                            let bad_shape_or_perms: bool = row.shape != SHAPE_TYPE_PARAMETER || !src.identity_non_empty || row.identity_hash != src.identity_hash
+                                || row.declaration_identity_hash != row.identity_hash || row.multiplicity != src.multiplicity || row.owns_linear_claim
+                                || row.no_code_affine_cleanup || row.descriptor_cleanup || row.has_nominal_cleanup || row.has_quotient_carrier
+                                || row.has_scalar_restriction || row.requires_count != 0u32;
+                            match bad_shape_or_perms {
+                                true -> GENERIC_ERR_CHANGED_BOUND_OR_CONTENTS,
+                                false -> validate_sources_loop(i + 1u64, source_count, type_count, binder_count, sources, types, generic_binders)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine verify_all_type_params_backed(
+    i: u64,
+    type_count: u64,
+    source_count: u64,
+    types: @[StructuralTypeRow],
+    sources: @[GenericStorageSource]
+) -> bool
+    requires i <= type_count
+    requires type_count <= types.length
+    requires source_count <= sources.length
+    terminates by type_count - i
+{
+    match i >= type_count {
+        true -> true,
+        false -> {
+            let row: StructuralTypeRow = types[i];
+            match row.shape == SHAPE_TYPE_PARAMETER {
+                false -> verify_all_type_params_backed(i + 1u64, type_count, source_count, types, sources),
+                true ->
+                    match sources_contain_carrier(0u64, source_count, row.type_id, sources) {
+                        true -> verify_all_type_params_backed(i + 1u64, type_count, source_count, types, sources),
+                        false -> false
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_generic_storage(
+    type_count: u64,
+    source_count: u64,
+    binder_count: u64,
+    types: @[StructuralTypeRow],
+    sources: @[GenericStorageSource],
+    generic_binders: @[u32]
+) -> u8
+    requires type_count <= types.length
+    requires source_count <= sources.length
+    requires binder_count <= generic_binders.length
+{
+    match !check_structural_types_ordered(0u64, type_count, types) {
+        true -> GENERIC_ERR_UNORDERED_TYPES,
+        false ->
+            match !check_unique_carriers(0u64, source_count, sources) {
+                true -> GENERIC_ERR_DUPLICATE_CARRIER,
+                false -> {
+                    let s_res: u8 = validate_sources_loop(0u64, source_count, type_count, binder_count, sources, types, generic_binders);
+                    match s_res != GENERIC_OK {
+                        true -> s_res,
+                        false ->
+                            match !verify_all_type_params_backed(0u64, type_count, source_count, types, sources) {
+                                true -> GENERIC_ERR_UNBACKED_TYPE_PARAM,
+                                false -> GENERIC_OK
+                            }
+                    }
+                }
+            }
+    }
+}

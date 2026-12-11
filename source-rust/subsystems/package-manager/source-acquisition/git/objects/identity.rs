@@ -139,10 +139,11 @@ pub(crate) fn git_object_algorithm(oid: &str) -> Result<GitObjectIdAlgorithm, So
     })
 }
 
-pub(super) fn decode_git_object_id(
+pub(super) fn decode_git_object_id_into(
     oid: &str,
     algorithm: GitObjectIdAlgorithm,
-) -> Result<Vec<u8>, SourceResolveError> {
+    out: &mut Vec<u8>,
+) -> Result<(), SourceResolveError> {
     let expected_len = match algorithm {
         GitObjectIdAlgorithm::Sha1 => 40,
         GitObjectIdAlgorithm::Sha256 => 64,
@@ -154,15 +155,25 @@ pub(super) fn decode_git_object_id(
             "child object uses a different hash algorithm than its tree",
         ));
     }
-    let mut bytes = Vec::with_capacity(expected_len / 2);
+    out.reserve(expected_len / 2);
     for &[hi, lo] in oid.as_bytes().as_chunks::<2>().0 {
         let high = crate::source_acquisition::identity::hex_value(hi)
             .ok_or_else(|| git_object_invalid(oid, "object ID has an invalid spelling"))?;
         let low = crate::source_acquisition::identity::hex_value(lo)
             .ok_or_else(|| git_object_invalid(oid, "object ID has an invalid spelling"))?;
-        bytes.push((high << 4) | low);
+        out.push((high << 4) | low);
     }
-    Ok(bytes)
+    Ok(())
+}
+
+#[cfg(test)]
+pub(super) fn decode_git_object_id(
+    oid: &str,
+    algorithm: GitObjectIdAlgorithm,
+) -> Result<Vec<u8>, SourceResolveError> {
+    let mut out = Vec::with_capacity(oid.len() / 2);
+    decode_git_object_id_into(oid, algorithm, &mut out)?;
+    Ok(out)
 }
 
 pub(crate) fn is_object_id(value: &str) -> bool {

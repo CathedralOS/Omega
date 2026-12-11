@@ -482,17 +482,17 @@ import sys
 from collections import Counter
 from pathlib import PurePosixPath
 
-rev = sys.argv[1]
-tree = subprocess.check_output(["git", "ls-tree", "-rz", "--full-tree", rev])
+revision = sys.argv[1]
+tree = subprocess.check_output(["git", "ls-tree", "-rz", "--full-tree", revision])
 entries = []
 for entry in tree.split(b"\0"):
     if entry:
         header, name = entry.split(b"\t", 1)
-        mode, kind, oid = header.decode().split()
-        entries.append((name.decode(), mode, kind, oid))
+        mode, kind, object_id = header.decode().split()
+        entries.append((name.decode(), mode, kind, object_id))
 
 ledger = json.loads(subprocess.check_output(
-    ["git", "show", rev + ":omega-rust/pipeline-contracts.json"]))
+    ["git", "show", revision + ":omega-rust/pipeline-contracts.json"]))
 items = Counter(row["file"] for row in ledger["items"])
 manifests = {PurePosixPath(name).parent for name, *_ in entries
              if name.endswith("/Cargo.toml")}
@@ -503,13 +503,13 @@ totals = Counter()
 cache = {}
 with subprocess.Popen(["git", "cat-file", "--batch"], stdin=subprocess.PIPE,
                       stdout=subprocess.PIPE) as reader:
-    for name, mode, kind, oid in entries:
+    for name, mode, kind, object_id in entries:
         totals["entries"] += 1
         line_count = None
         label = "gitlink"
         if kind == "blob":
-            if oid not in cache:
-                reader.stdin.write((oid + "\n").encode())
+            if object_id not in cache:
+                reader.stdin.write((object_id + "\n").encode())
                 reader.stdin.flush()
                 size = int(reader.stdout.readline().split()[2])
                 data = reader.stdout.read(size)
@@ -519,9 +519,9 @@ with subprocess.Popen(["git", "cat-file", "--batch"], stdin=subprocess.PIPE,
                     is_text = b"\0" not in data
                 except UnicodeDecodeError:
                     is_text = False
-                cache[oid] = (data.count(b"\n") + int(bool(data) and
-                              not data.endswith(b"\n"))) if is_text else None
-            line_count = cache[oid]
+                cache[object_id] = (data.count(b"\n") + int(bool(data) and
+                                    not data.endswith(b"\n"))) if is_text else None
+            line_count = cache[object_id]
             label = "text" if line_count is not None else "binary/non-UTF8"
             if mode == "120000":
                 label = "symlink"
@@ -531,9 +531,9 @@ with subprocess.Popen(["git", "cat-file", "--batch"], stdin=subprocess.PIPE,
             totals["omega-rust Rust files"] += 1
             totals["omega-rust Rust lines"] += line_count
             totals["omega-rust Rust files with ledger items"] += int(name in items)
-        manifest = next((str(d / "Cargo.toml") for d in PurePosixPath(name).parents
-                         if d in manifests), "")
-        writer.writerow([name, oid, label, line_count,
+        manifest = next((str(directory / "Cargo.toml") for directory in PurePosixPath(name).parents
+                         if directory in manifests), "")
+        writer.writerow([name, object_id, label, line_count,
                          f"1-{line_count}" if line_count else "", manifest, items[name]])
     reader.stdin.close()
     assert reader.wait() == 0
@@ -855,8 +855,8 @@ import re
 import sys
 from pathlib import Path
 
-for arg in sys.argv[1:]:
-    path = Path(arg)
+for argument in sys.argv[1:]:
+    path = Path(argument)
     data = path.read_text()
     start = "                    slots: {\n"
     end = "                    },\n"

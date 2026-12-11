@@ -1,0 +1,8 @@
+use floats_test.omg as test_mod;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage06_proof_floats" };
+    _ = builder.tests.group::<|test_mod|::Stage06FloatsTests::run>();
+}

@@ -21,7 +21,7 @@ pin dependency sources and review state. See
 
 ```omega
 use math/vector.omg;
-use {geometry}/math/vector.omg as geom;
+use {geometry}/math/vector.omg as geometry_vector;
 use {omega}/language/core/authority/process_authority.omg as process;
 ```
 
@@ -38,14 +38,14 @@ locals, parameters, or type names—even when they share the same name:
 ```omega
 use {geometry}/scalar/math.omg;
 
-data Clamp = machine(x: u32, low: u32, high: u32) -> u32 reaches none;
+data Clamp = machine(value: u32, low: u32, high: u32) -> u32 reaches none;
 data Policy { clamp: Clamp; }
 
-machine agrees(math: Policy, x: u32, low: u32, high: u32) -> bool
+machine agrees(math: Policy, value: u32, low: u32, high: u32) -> bool
 requires low <= high
 {
-    let standard: u32 = |math|::clamp(x, low, high);
-    let supplied: u32 = math.clamp(x, low, high);
+    let standard: u32 = |math|::clamp(value, low, high);
+    let supplied: u32 = math.clamp(value, low, high);
     standard == supplied
 }
 ```
@@ -85,7 +85,7 @@ use {storage}/filesystem.omg;
 ```
 
 If a dependency returns a type owned by a transitive package, you can pass it
-straight through or hold it in a generic `T`. To name that type or access its
+straight through or hold it in a generic `Value`. To name that type or access its
 fields directly, declare the package as a direct dependency.
 
 ## Build helpers

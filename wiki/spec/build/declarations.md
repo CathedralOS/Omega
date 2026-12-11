@@ -42,7 +42,7 @@ The invoker starts `plan.product` at `BuildProduct::Unselected`, and the Build (
 | `BuildProduct::Workspace { members: paths }` | Declare the workspace's member paths. |
 | `BuildProduct::InterpretedBuild { entry: "configure.omg" }` | Run another Build in the selected package source. |
 
-The driver inspects the final value in the returned plan (helpers may overwrite it before return), which must specify one complete product. Name and entry views must live until return: a helper taking `plan: @mutable BuildPlan<'s>` and `name: @'s [u8]` can store a name with the plan's storage lifetime, whereas borrowing an array local to the Build cannot ([stored views](../language/lifetimes.md)).
+The driver inspects the final value in the returned plan (helpers may overwrite it before return), which must specify one complete product. Name and entry views must live until return: a helper taking `plan: @mutable BuildPlan<'plan>` and `name: @'plan [u8]` can store a name with the plan's storage lifetime, whereas borrowing an array local to the Build cannot ([stored views](../language/lifetimes.md)).
 
 To keep locally computed bytes past a local buffer's lifetime, import `use {omega}/build/storage.omg;` and call `|storage|::copy(plan, @bytes[..])`. The returned view has the plan's storage lifetime, can initialize any shared byte view (including a Product name or successor entry), lets the caller reuse the source buffer immediately, and charges the Build's evaluation storage budget.
 
@@ -76,9 +76,9 @@ A Build can also mount extra runtime directories while keeping its original pack
 
 ```omega
 let headers: BuildPath = Build::source_path(plan, "sdk/headers");
-let out: BuildPath = Build::output_path(plan, "");
+let output: BuildPath = Build::output_path(plan, "");
 plan.directories = Build::map_readonly(plan.directories, headers, "/sdk");
-plan.directories = Build::map_readwrite(plan.directories, out, "/results");
+plan.directories = Build::map_readwrite(plan.directories, output, "/results");
 plan.product = BuildProduct::InterpretedBuild { entry: "configure.omg" };
 ```
 

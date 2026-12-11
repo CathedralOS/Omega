@@ -1,0 +1,226 @@
+/*
+    Pure-Omega port of typed-trees `callables/machine_instances/map_captures.rs`:
+    - open-addressed linear-probing `NamedConformanceCaptureIndex` with ambiguity
+      poisoning when distinct capture handles share the same `(owner, identity)` key
+    - fast-path `capture_key` consistency check skipping duplicate identity recomputation
+      when binding arguments equal recorded conformance arguments
+    - `detect_expanding_recursion` with empty-slice fast path.
+*/
+
+public const SLOT_EMPTY: u8 = 0u8;
+public const SLOT_UNIQUE: u8 = 1u8;
+public const SLOT_AMBIGUOUS: u8 = 2u8;
+
+public const LOOKUP_MISSING: u8 = 0u8;
+public const LOOKUP_FOUND: u8 = 1u8;
+public const LOOKUP_AMBIGUOUS: u8 = 2u8;
+
+public data CaptureIndexSlot [copy] {
+    state: u8;
+    owner: u64;
+    identity: u64;
+    handle: u64;
+}
+
+public data CaptureLookupResult [copy] {
+    status: u8;
+    handle: u64;
+}
+
+machine mix_capture_key(
+    owner: u64,
+    identity: u64
+) -> u64 {
+    (owner ^ (identity ^ 11400714819323198485u64)) ^ (owner >> 17u64) ^ (identity >> 13u64)
+}
+
+machine insert_slot_loop(
+    slots: @mutable [CaptureIndexSlot],
+    owner: u64,
+    identity: u64,
+    handle: u64,
+    idx: u64,
+    remaining: u64
+) -> bool
+    requires slots.length > 0u64 && idx < slots.length
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> false,
+        false -> {
+            let slot: CaptureIndexSlot = slots[idx];
+            match slot.state == SLOT_EMPTY {
+                true -> {
+                    slots[idx] = CaptureIndexSlot {
+                        state: SLOT_UNIQUE,
+                        owner: owner,
+                        identity: identity,
+                        handle: handle
+                    };
+                    true
+                },
+                false ->
+                    match slot.owner == owner && slot.identity == identity {
+                        true -> {
+                            match slot.state == SLOT_UNIQUE && slot.handle != handle {
+                                true -> {
+                                    slots[idx] = CaptureIndexSlot {
+                                        state: SLOT_AMBIGUOUS,
+                                        owner: owner,
+                                        identity: identity,
+                                        handle: 0u64
+                                    };
+                                },
+                                false -> {
+                                }
+                            };
+                            true
+                        },
+                        false -> {
+                            let next_idx: u64 = match idx + 1u64 < slots.length {
+                                true -> idx + 1u64,
+                                false -> 0u64
+                            };
+                            insert_slot_loop(slots, owner, identity, handle, next_idx, remaining - 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine capture_index_insert(
+    slots: @mutable [CaptureIndexSlot],
+    owner: u64,
+    identity: u64,
+    handle: u64
+) -> bool {
+    let cap: u64 = slots.length;
+    match cap == 0u64 {
+        true -> false,
+        false -> {
+            let start: u64 = mix_capture_key(owner, identity) % cap;
+            insert_slot_loop(slots, owner, identity, handle, start, cap)
+        }
+    }
+}
+
+machine lookup_slot_loop(
+    slots: @[CaptureIndexSlot],
+    owner: u64,
+    identity: u64,
+    idx: u64,
+    remaining: u64
+) -> CaptureLookupResult
+    requires slots.length > 0u64 && idx < slots.length
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> CaptureLookupResult { status: LOOKUP_MISSING, handle: 0u64 },
+        false -> {
+            let slot: CaptureIndexSlot = slots[idx];
+            match slot.state == SLOT_EMPTY {
+                true -> CaptureLookupResult { status: LOOKUP_MISSING, handle: 0u64 },
+                false ->
+                    match slot.owner == owner && slot.identity == identity {
+                        true ->
+                            match slot.state == SLOT_UNIQUE {
+                                true -> CaptureLookupResult { status: LOOKUP_FOUND, handle: slot.handle },
+                                false -> CaptureLookupResult { status: LOOKUP_AMBIGUOUS, handle: 0u64 }
+                            },
+                        false -> {
+                            let next_idx: u64 = match idx + 1u64 < slots.length {
+                                true -> idx + 1u64,
+                                false -> 0u64
+                            };
+                            lookup_slot_loop(slots, owner, identity, next_idx, remaining - 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine capture_index_lookup(
+    slots: @[CaptureIndexSlot],
+    owner: u64,
+    identity: u64
+) -> CaptureLookupResult {
+    match slots.length == 0u64 {
+        true -> CaptureLookupResult { status: LOOKUP_MISSING, handle: 0u64 },
+        false -> {
+            let start: u64 = mix_capture_key(owner, identity) % slots.length;
+            lookup_slot_loop(slots, owner, identity, start, slots.length)
+        }
+    }
+}
+
+public data CaptureKeyCheckResult [copy] {
+    consistent: bool;
+    recomputed_binding_identity: bool;
+}
+
+/*
+    Mirrors optimized `NamedConformanceCaptureIndex::capture_key`:
+    checks cheap `supplied_identity` and `encoding_matches` first, and skips
+    recomputing the binding arguments' identity when `binding_args_equal_recorded`.
+*/
+public machine check_capture_key_consistency(
+    has_supplied_identity: bool,
+    supplied_identity: u64,
+    selected_identity: u64,
+    encoding_matches: bool,
+    binding_args_equal_recorded: bool,
+    recomputed_binding_matches: bool
+) -> CaptureKeyCheckResult {
+    match (has_supplied_identity && supplied_identity != selected_identity) || !encoding_matches {
+        true -> CaptureKeyCheckResult { consistent: false, recomputed_binding_identity: false },
+        false ->
+            match binding_args_equal_recorded {
+                true -> CaptureKeyCheckResult { consistent: true, recomputed_binding_identity: false },
+                false -> CaptureKeyCheckResult {
+                        consistent: recomputed_binding_matches,
+                        recomputed_binding_identity: true
+                    }
+            }
+    }
+}
+
+/*
+    Mirrors `NamedConformanceCaptureIndex::get` expanding-recursion step budget:
+    returns true when strictly nested growth steps exceed the telescope width.
+*/
+machine count_growth_steps_loop(
+    step_grew: @[bool],
+    telescope_width: u64,
+    idx: u64,
+    steps: u64
+) -> bool
+    requires idx <= step_grew.length && steps <= idx
+    terminates by step_grew.length - idx
+{
+    match idx < step_grew.length {
+        false -> false,
+        true ->
+            match step_grew[idx] {
+                false -> count_growth_steps_loop(step_grew, telescope_width, idx + 1u64, steps),
+                true -> {
+                    let next_steps: u64 = steps + 1u64;
+                    match next_steps > telescope_width {
+                        true -> true,
+                        false -> count_growth_steps_loop(step_grew, telescope_width, idx + 1u64, next_steps)
+                    }
+                }
+            }
+    }
+}
+
+public machine is_expanding_map_recursion(
+    step_grew: @[bool],
+    telescope_width: u64
+) -> bool {
+    match step_grew.length == 0u64 {
+        true -> false,
+        false -> count_growth_steps_loop(step_grew, telescope_width, 0u64, 0u64)
+    }
+}

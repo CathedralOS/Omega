@@ -5,6 +5,7 @@
 
 use super::super::{AppliedCallableOwner, AppliedCallableSignature};
 use crate::source_state::static_applications::StaticMachineApplicationHandle;
+use crate::storage::declaration_tables_and_index::flat_handle_index::FlatHandleIndex;
 use arena::{Arena, Handle, RootedArena};
 use symbols::SymbolHandle;
 
@@ -60,8 +61,8 @@ pub(crate) struct AppliedCallableTable {
     invocation_heads: Vec<Handle<InvocationGroup>>,
     invocation_groups: Arena<InvocationGroup>,
     row_links: Vec<RowLink>,
-    requirement_instances: arena::HandleKeyMap<SymbolHandle, Vec<CallableRow>>,
-    requirement_instances_by_template: arena::HandleKeyMap<SymbolHandle, Vec<CallableRow>>,
+    requirement_instances: FlatHandleIndex<SymbolHandle, AppliedCallableSignature>,
+    requirement_instances_by_template: FlatHandleIndex<SymbolHandle, AppliedCallableSignature>,
 }
 
 impl From<Arena<AppliedCallableSignature>> for AppliedCallableTable {
@@ -181,8 +182,8 @@ impl AppliedCallableTable {
             invocation_heads: vec![Handle::default(); layout.invocation_slots],
             invocation_groups: Arena::with_capacity(layout.associated_rows),
             row_links: vec![RowLink::default(); layout.row_slots],
-            requirement_instances: arena::HandleKeyMap::default(),
-            requirement_instances_by_template: arena::HandleKeyMap::default(),
+            requirement_instances: FlatHandleIndex::new(),
+            requirement_instances_by_template: FlatHandleIndex::new(),
         };
         for row in rows {
             table.publish_row(row);
@@ -249,15 +250,11 @@ impl AppliedCallableTable {
         let instance_symbol = entry.requirement_instance_symbol();
         let template_symbol = entry.requirement_instance_template();
         if let Some(symbol) = instance_symbol {
-            insert_callable_row_ordered(self.requirement_instances.entry(symbol).or_default(), row);
+            self.requirement_instances.insert_ordered(symbol, row);
         }
         if let Some(template) = template_symbol {
-            insert_callable_row_ordered(
-                self.requirement_instances_by_template
-                    .entry(template)
-                    .or_default(),
-                row,
-            );
+            self.requirement_instances_by_template
+                .insert_ordered(template, row);
         }
         let Some((invocation, purpose)) = invocation_owner(self.arena.get(row)) else {
             return;
@@ -310,21 +307,12 @@ impl AppliedCallableTable {
         let entry = self.arena.get(row);
         let instance_symbol = entry.requirement_instance_symbol();
         let template_symbol = entry.requirement_instance_template();
-        if let Some(symbol) = instance_symbol
-            && let Some(rows) = self.requirement_instances.get_mut(&symbol)
-        {
-            rows.retain(|&existing| existing != row);
-            if rows.is_empty() {
-                self.requirement_instances.remove(&symbol);
-            }
+        if let Some(symbol) = instance_symbol {
+            self.requirement_instances.remove(&symbol, row);
         }
-        if let Some(template) = template_symbol
-            && let Some(rows) = self.requirement_instances_by_template.get_mut(&template)
-        {
-            rows.retain(|&existing| existing != row);
-            if rows.is_empty() {
-                self.requirement_instances_by_template.remove(&template);
-            }
+        if let Some(template) = template_symbol {
+            self.requirement_instances_by_template
+                .remove(&template, row);
         }
         let Some((invocation, purpose)) = invocation_owner(self.arena.get(row)) else {
             return;
@@ -367,19 +355,14 @@ impl AppliedCallableTable {
     }
 
     pub(crate) fn first_requirement_instance(&self, symbol: SymbolHandle) -> Option<CallableRow> {
-        self.requirement_instances
-            .get(&symbol)
-            .and_then(|rows| rows.first().copied())
+        self.requirement_instances.get(&symbol).first().copied()
     }
 
     pub(crate) fn requirement_instance_rows_for_template(
         &self,
         template: SymbolHandle,
     ) -> &[CallableRow] {
-        self.requirement_instances_by_template
-            .get(&template)
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
+        self.requirement_instances_by_template.get(&template)
     }
 
     pub(crate) fn callback_rows(
@@ -423,20 +406,6 @@ impl AppliedCallableTable {
             next = self.next_row(row);
             Some((row, self.arena.get(row)))
         })
-    }
-}
-
-fn insert_callable_row_ordered(rows: &mut Vec<CallableRow>, row: CallableRow) {
-    match rows.last() {
-        None => rows.push(row),
-        Some(last) if last.arena_index() < row.arena_index() => rows.push(row),
-        Some(_) => {
-            let insertion_index =
-                rows.partition_point(|existing| existing.arena_index() < row.arena_index());
-            if rows.get(insertion_index) != Some(&row) {
-                rows.insert(insertion_index, row);
-            }
-        }
     }
 }
 

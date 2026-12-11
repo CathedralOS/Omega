@@ -486,17 +486,17 @@ fn rename_or_link_handle(
     let name_offset = std::mem::offset_of!(FileRenameOrLinkInfo, file_name);
     let name_bytes = dst_leaf.len() * 2;
     let total_size = (name_offset + name_bytes).max(std::mem::size_of::<FileRenameOrLinkInfo>());
-    let mut buf = vec![0u64; total_size.div_ceil(8)];
-    let base = buf.as_mut_ptr().cast::<u8>();
-    // SAFETY: `buf` is 8-byte aligned and at least `size_of::<FileRenameOrLinkInfo>()` bytes.
+    let mut information_buffer = vec![0u64; total_size.div_ceil(8)];
+    let information_bytes = information_buffer.as_mut_ptr().cast::<u8>();
+    // SAFETY: `information_buffer` is 8-byte aligned and at least `size_of::<FileRenameOrLinkInfo>()` bytes.
     unsafe {
-        let info = &mut *base.cast::<FileRenameOrLinkInfo>();
+        let info = &mut *information_bytes.cast::<FileRenameOrLinkInfo>();
         info.flags_or_replace = flags_or_replace;
         info.root_directory = dst_parent;
         info.file_name_length = name_bytes as u32;
         std::ptr::copy_nonoverlapping(
             dst_leaf.as_ptr().cast::<u8>(),
-            base.add(name_offset),
+            information_bytes.add(name_offset),
             name_bytes,
         );
     }
@@ -504,12 +504,12 @@ fn rename_or_link_handle(
         status_or_pointer: 0,
         information: 0,
     };
-    // SAFETY: `handle` is live and `buf` holds a valid `FILE_RENAME_INFORMATION(_EX)` or `FILE_LINK_INFORMATION`.
+    // SAFETY: `handle` is live and `information_buffer` holds a valid `FILE_RENAME_INFORMATION(_EX)` or `FILE_LINK_INFORMATION`.
     let status = unsafe {
         NtSetInformationFile(
             handle,
             &raw mut iosb,
-            base.cast::<c_void>(),
+            information_bytes.cast::<c_void>(),
             total_size as u32,
             class,
         )
@@ -1380,24 +1380,26 @@ impl DirInner {
             ValidatedPath::Dot => return Err(io::Error::from(io::ErrorKind::InvalidInput)),
             ValidatedPath::Relative { parents, leaf } => (self.walk_parents(&parents)?, leaf),
         };
-        let mut buf = vec![0u16; 260];
+        let mut parent_path_units = vec![0u16; 260];
         let parent_path = loop {
-            // SAFETY: `parent` is a live directory handle and `buf` is writable UTF-16 storage.
-            let needed = unsafe {
+            // SAFETY: `parent` is a live directory handle and `parent_path_units` is writable UTF-16 storage.
+            let reported_unit_count = unsafe {
                 GetFinalPathNameByHandleW(
                     parent.as_raw_handle(),
-                    buf.as_mut_ptr(),
-                    buf.len() as u32,
+                    parent_path_units.as_mut_ptr(),
+                    parent_path_units.len() as u32,
                     0,
                 )
             };
-            if needed == 0 {
+            if reported_unit_count == 0 {
                 return Err(io::Error::last_os_error());
             }
-            if (needed as usize) < buf.len() {
-                break PathBuf::from(OsString::from_wide(&buf[..needed as usize]));
+            if (reported_unit_count as usize) < parent_path_units.len() {
+                break PathBuf::from(OsString::from_wide(
+                    &parent_path_units[..reported_unit_count as usize],
+                ));
             }
-            buf.resize(needed as usize + 1, 0);
+            parent_path_units.resize(reported_unit_count as usize + 1, 0);
         };
         std::os::windows::fs::symlink_file(original, parent_path.join(leaf))
     }

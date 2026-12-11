@@ -113,7 +113,7 @@ A supplier's Build declares which closed satisfaction its library exports:
 
 ```omega
 // quiet/build.omg
-Build::export_provider::<Console, QuietConsole>(b);
+Build::export_provider::<Console, QuietConsole>(builder);
 ```
 
 The first static argument names the closed requirement; the second supplies a
@@ -130,7 +130,7 @@ back static calls:
 
 ```omega
 // editor/build.omg
-Build::select_provider::<Console, TerminalConsole>(b);
+Build::select_provider::<Console, TerminalConsole>(builder);
 ```
 
 Bare `Console::write_line` uses that selection (or the target default). Passing
@@ -264,8 +264,8 @@ checks ownership, visibility, and full satisfaction, rejecting missing,
 incompatible, or unauthorized supply.
 
 Build provider backing requires an explicit implementation even when only one
-visible provider fits. Waiting for an already selected provider `I` backing `R`
-uses `Build::await_provider::<R, I>(builder)`, with both operands resolved
+visible provider fits. Waiting for an already selected provider `Implementation` backing `Requirement`
+uses `Build::await_provider::<Requirement, Implementation>(builder)`, with both operands resolved
 before entry; waiting never adds names or alters the resumed program. Product
 provider selections and host capabilities keep separate checks
 ([Build admission](execution.md#admission-before-execution)).
@@ -274,7 +274,7 @@ A Build program has no syntax to select a provider for a requirement declared in
 its own `build.omg`—since that file owns the requirement, every implementation,
 and every caller, an ordinary helper or branch suffices.
 
-Once installed, calls hit the exact static `R::operation(arguments)` slot, and
+Once installed, calls hit the exact static `Requirement::operation(arguments)` slot, and
 waiting for supplied backing resumes the same admitted code without replay.
 Product `Build::select_provider` rows configure the product's separate context.
 
@@ -379,7 +379,7 @@ Bodyless, external, opaque, intrinsic, and separately supplied realizations stay
 exact-only; future foreign universal contracts need checks at the foreign trust
 boundary rather than a checked-body label or single concrete case.
 
-Indexed requirements like `ResidentContentTransfer<P,T>` are one schema bound
+Indexed requirements like `ResidentContentTransfer<Placement, Value>` are one schema bound
 once, not an ambient slot per monomorph. Providers may supply generic
 implementations or exact supported families, while final composition reconstructs
 every reachable closed demand and checks its realization, with installation

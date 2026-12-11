@@ -68,10 +68,10 @@ implementation and its versioned optimization policy.
 ## Policy evaluation and schema
 
 A fixed-memory policy is a named implementation of the core trait
-`FixedLayout<T>`, not a data type or boundary service:
+`FixedLayout<Value>`, not a data type or boundary service:
 
 ```omega
-public trait FixedLayout<T> {
+public trait FixedLayout<Value> {
   machine plan(
     schema: Schema,
     target: LayoutTarget
@@ -122,8 +122,8 @@ Layout consumers still follow the validated plan and its supported placement
 constraints.
 
 Reflection retains fields, sum cases, structured-case payload fields, and
-retired identities per scope. Ordinary fields and cases may carry stable `#N`
-identities, and `retired #N;` reserves removed identities. Numbering is
+retired identities per scope. Ordinary fields and cases may carry stable `#ID`
+identities, and `retired #ID;` reserves removed identities. Numbering is
 all-or-nothing within each record, sum, or structured payload scope. Authored
 case order stays available to home-layout policies. Canonical numbered schemas
 and plans sort members by stable identity; those identities are not runtime
@@ -147,8 +147,8 @@ authority: consumers keep and replay the exact schema and validated plan.
 
 ## Size and alignment queries
 
-The compiler-known core queries `size_of::<T>()` and `align_of::<T>()` return
-`u64` byte counts for the selected target and validated layout of `T`. They are
+The compiler-known core queries `size_of::<Value>()` and `align_of::<Value>()` return
+`u64` byte counts for the selected target and validated layout of `Value`. They are
 core names, not keywords, casts, or permission to replace the layout policy.
 
 ```omega
@@ -166,8 +166,8 @@ zero-sized layout may report zero, whereas a proof-only carrier with no runtime
 layout gets no fabricated size or alignment.
 
 An explicit representation application names the geometry being measured. A
-bare `size_of::<T>()` or `align_of::<T>()` uses the default-storage rule for
-that occurrence and does not attach a layout to the declaration of T. Queries
+bare `size_of::<Value>()` or `align_of::<Value>()` uses the default-storage rule for
+that occurrence and does not attach a layout to the declaration of `Value`. Queries
 use the exact same schema, target, and layout-policy application as placement
 and ABI, running under ordinary semantic-evaluation admission once those inputs
 exist. Interpretation reports the selected target's layout, never the host
@@ -201,24 +201,24 @@ places the fields of the exact type application selected by the caller. Its
 policy computes offsets, alignment, and total extent including tail padding—for
 instance, 13 bytes padded to an eight-byte multiple produces a fixed size of 16,
 with required starting alignment specified separately. The generic C policy
-selected by `CLayout<T>` computes these from the schema and target ABI. A
+selected by `CLayout<Value>` computes these from the schema and target ABI. A
 format may also specify a placed field's byte order.
 
 Changing an integer carrier width selects a different type, so declare the
 stored width on the field—or parameterize only the fields that vary:
 
 ```omega
-public data Header<const N: u64>
-requires N == 1 || N == 8
+public data Header<const ENABLED_BITS: u64>
+requires ENABLED_BITS == 1 || ENABLED_BITS == 8
 {
-    enabled: u<N>;
+    enabled: u<ENABLED_BITS>;
     parity: u1;
 }
 
-public machine to_device(h: Header<1>) -> Header<8> {
+public machine to_device(header: Header<1>) -> Header<8> {
     mutable device: Header<8>;
-    device.enabled = h.enabled as u8;
-    device.parity = h.parity;
+    device.enabled = header.enabled as u8;
+    device.parity = header.parity;
     device
 }
 ```
@@ -239,8 +239,8 @@ ordinary checked conversion. Wire formats encode and decode under their
 | `LengthPrefixed(tag)` | Length-prefixed wire placement under a schema tag. |
 
 In an explicit fixed layout, `Bits` fragments must cover every source bit of
-the declared field exactly once. A `bool` contributes one bit, and an `i<N>` or
-`u<N>` contributes N bits. Thus a `u8` field constrained to at most 7 still has
+the declared field exactly once. A `bool` contributes one bit, and an `i<WIDTH>` or
+`u<WIDTH>` contributes `WIDTH` bits. Thus a `u8` field constrained to at most 7 still has
 eight source bits: a three-bit placement rejects for that field and fits a `u3`
 field instead.
 
@@ -372,20 +372,20 @@ correspondence.
 
 ## Representation applications
 
-`LayoutStorage<T, Policy>` is the compiler-supported core constructor for fixed
-representation storage. T is the complete semantic type application, and Policy
-is an explicitly selected named implementation satisfying `FixedLayout<T>`—not
+`LayoutStorage<Value, Policy>` is the compiler-supported core constructor for fixed
+representation storage. `Value` is the complete semantic type application, and `Policy`
+is an explicitly selected named implementation satisfying `FixedLayout<Value>`—not
 a data subject or inferred visible conformance. Its normalized application
 preserves both selections, validated geometry, target dependencies, ownership,
 qualifications, and lifetime obligations. It adds no wrapper header or
-separately stored T; field projection accesses T's authorized members directly
-through the chosen geometry rather than through a `value: T` wrapper.
+separately stored `Value`; field projection accesses `Value`'s authorized members directly
+through the chosen geometry rather than through a `value: Value` wrapper.
 
 Library families use [transparent generic aliases](../language/generics.md#transparent-type-aliases):
 
 ```omega
-public data CLayout<T> = LayoutStorage<T, CAbiPolicy<T>>;
-public data PackedLayout<T> = LayoutStorage<T, PackedPolicy<T>>;
+public data CLayout<Value> = LayoutStorage<Value, CAbiPolicy<Value>>;
+public data PackedLayout<Value> = LayoutStorage<Value, PackedPolicy<Value>>;
 
 data Descriptor {
   kind: u32;
@@ -397,7 +397,7 @@ machine consume(descriptor: @CLayout<Descriptor>) {
 }
 ```
 
-`CAbiPolicy<T>` and `PackedPolicy<T>` are ordinary generic named
+`CAbiPolicy<Value>` and `PackedPolicy<Value>` are ordinary generic named
 implementations; their package names and bodies are not compiler syntax. Core
 or system may supply C layout, and community packages may add other policies
 using the compiler's existing placement vocabulary. Nested representation
@@ -407,7 +407,7 @@ accidentally inherits an unrelated native child layout.
 Data declarations stay layout-neutral, and domain qualification does not select
 a storage layout. An unqualified storage declaration or parameter uses the
 language's default storage rules for that occurrence, not a layout ambiently
-attached to T. Distinct representations never implicitly coerce, repack, copy
+attached to `Value`. Distinct representations never implicitly coerce, repack, copy
 linear content, or swap references. Recasts keep their compatibility and
 custody rules, and conversions use explicit
 [representation conversions](codecs.md#representation-conversions).
@@ -461,7 +461,7 @@ gain target tags from this rule.
 
 Storage, projections, ABI planning, and compile-time operations that need
 concrete geometry must establish their exact layout demand first. For example,
-evaluating `size_of::<T>()` or a proof needing a concrete field offset cannot
+evaluating `size_of::<Value>()` or a proof needing a concrete field offset cannot
 use a placeholder or unvalidated plan. Every demanded policy still goes through
 admission, evaluation, and full validation with the exact schema,
 representation application, and target facts. Layout-dependent constants keep

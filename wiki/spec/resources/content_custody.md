@@ -55,9 +55,9 @@ a matching compact identifier proves a content theorem.
 ## Projection and algebra
 
 A content-bearing exact qualification may publish at most one owner-unique
-conformance to core `Content<Owner, A>`, where `Owner` is the qualified carrier
-and `A` is the compiler-owned algebra. The selected machine projects its
-subject into `A`. Only the qualification owner can publish this conformance, so
+conformance to core `Content<Owner, Algebra>`, where `Owner` is the qualified carrier
+and `Algebra` is the compiler-owned algebra. The selected machine projects its
+subject into `Algebra`. Only the qualification owner can publish this conformance, so
 other packages cannot reinterpret its resource denominator by picking a
 different projection.
 
@@ -118,7 +118,7 @@ a type and count. Library machines compose these primitives under
 
 `old(place)` refers to the callable-entry revision of an ordinary parameter or
 its structural places. It is proof-only, copies no owned value, and is not
-general historical quantification. `separate(a, b, ...)` is proof-only partial
+general historical quantification. `separate(first, second, ...)` is proof-only partial
 n-ary algebra composition that generates compatibility and separation
 obligations. Both are compiler-owned call-shaped operations that are erased
 rather than executed or overridden by packages. With
@@ -159,7 +159,7 @@ not enough because children could overlap or leave gaps. Split and merge are
 simply opposite directions of the same theorem. Introductions and custody exits
 must be independently authorized frontier rows, not arbitrary algebra terms.
 Every content-bearing qualification is authority even when its projection
-denotes no storage or device backing: an ordinary `as +D` cast never mints fresh
+denotes no storage or device backing: an ordinary `as +Domain` cast never mints fresh
 root content (purely numeric ranges with no custody use ordinary domains or
 predicates instead). Establishment proves the projection fits its backing,
 accesses prove they fit the projection, transformations conserve it, and
@@ -233,7 +233,7 @@ alone is therefore insufficient.
 
 A translation relationship lives in the coordinate space itself. Within one
 virtual and one physical address space, a contiguous mapping from virtual
-address `v` to physical address `v + Delta` is represented as its virtual
+address `virtual_address` to physical address `virtual_address + Delta` is represented as its virtual
 interval inside a space indexed by both address spaces and `Delta`:
 
 ```omega
@@ -259,8 +259,8 @@ satisfies Content<
 }
 ```
 
-The names above are illustrative. An interval `I` in that space represents
-mapping every `v` in `I` to `v + Delta`. Splitting conserves `Installed::content`
+The names above are illustrative. An interval `interval` in that space represents
+mapping every `virtual_address` in `interval` to `virtual_address + Delta`. Splitting conserves `Installed::content`
 within the parent's space, so both children keep the parent's `Delta` and
 together represent the parent's exact mapping. A child handed the other child's
 backing fails either way: if it keeps the parent's `Delta`, the predicate tying

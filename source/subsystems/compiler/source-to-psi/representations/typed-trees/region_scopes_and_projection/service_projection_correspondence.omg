@@ -1,0 +1,160 @@
+/*
+    Pure-Omega port of typed-trees `definitions/service_declarations/projection.rs`:
+    - `applied_receivers::collect_scopes` deduplication & conflicting-application refusal
+    - `correspondence::InheritedRequirements` sorted source-key & unique-identity validation.
+*/
+
+public const SCOPE_OK: u8 = 0u8;
+public const SCOPE_DUPLICATE_SAME: u8 = 1u8;
+public const SCOPE_ERR_CYCLE: u8 = 2u8;
+public const SCOPE_ERR_CONFLICTING_APP: u8 = 3u8;
+
+public data CollectedScopeEntry [copy] {
+    declaration_symbol: u64;
+    application_identity: u64;
+}
+
+public data SourceRequirementRow [copy] {
+    declaring_trait: u64;
+    symbol: u64;
+    package_identity: u64;
+    callable_identity: u64;
+}
+
+machine contains_u64_loop(
+    items: @[u64],
+    len: u64,
+    target: u64,
+    idx: u64
+) -> bool
+    requires idx <= len && len <= items.length
+    terminates by len - idx
+{
+    match idx < len {
+        false -> false,
+        true ->
+            match items[idx] == target {
+                true -> true,
+                false -> contains_u64_loop(items, len, target, idx + 1u64)
+            }
+    }
+}
+
+machine find_existing_scope_loop(
+    scopes: @[CollectedScopeEntry],
+    len: u64,
+    declaration_symbol: u64,
+    application_identity: u64,
+    idx: u64
+) -> u8
+    requires idx <= len && len <= scopes.length
+    terminates by len - idx
+{
+    match idx < len {
+        false -> SCOPE_OK,
+        true ->
+            match scopes[idx].declaration_symbol == declaration_symbol {
+                false -> find_existing_scope_loop(scopes, len, declaration_symbol, application_identity, idx + 1u64),
+                true ->
+                    match scopes[idx].application_identity == application_identity {
+                        true -> SCOPE_DUPLICATE_SAME,
+                        false -> SCOPE_ERR_CONFLICTING_APP
+                    }
+            }
+    }
+}
+
+/*
+    Mirrors `applied_receivers::collect_scopes` admission check:
+    refuses active inheritance cycles and competing applications of the same
+    declaration, while collapsing repeated identical applications.
+*/
+public machine admit_collected_scope(
+    scopes: @[CollectedScopeEntry],
+    scope_len: u64,
+    active: @[u64],
+    active_len: u64,
+    declaration_symbol: u64,
+    application_identity: u64
+) -> u8 {
+    let clamped_active: u64 = match active_len <= active.length {
+        true -> active_len,
+        false -> active.length
+    };
+    let clamped_scopes: u64 = match scope_len <= scopes.length {
+        true -> scope_len,
+        false -> scopes.length
+    };
+    match contains_u64_loop(active, clamped_active, declaration_symbol, 0u64) {
+        true -> SCOPE_ERR_CYCLE,
+        false -> find_existing_scope_loop(scopes, clamped_scopes, declaration_symbol, application_identity, 0u64)
+    }
+}
+
+/*
+    Mirrors `correspondence::InheritedRequirements::has_unique_source` over a
+    table sorted by `(package_identity, callable_identity)`:
+    verifies the requirement key exists, matches `expected_symbol`, and is unique.
+*/
+machine key_less(
+    pkg_a: u64,
+    id_a: u64,
+    pkg_b: u64,
+    id_b: u64
+) -> bool {
+    pkg_a < pkg_b || (pkg_a == pkg_b && id_a < id_b)
+}
+
+machine partition_by_identity_loop(
+    rows: @[SourceRequirementRow],
+    pkg: u64,
+    callable_id: u64,
+    lo: u64,
+    hi: u64,
+    budget: u64
+) -> u64
+    requires lo <= hi && hi <= rows.length
+    terminates by budget
+{
+    match budget == 0u64 || lo >= hi {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match mid < hi && mid < rows.length {
+                false -> lo,
+                true ->
+                    match key_less(rows[mid].package_identity, rows[mid].callable_identity, pkg, callable_id) {
+                        true -> partition_by_identity_loop(rows, pkg, callable_id, mid + 1u64, hi, budget - 1u64),
+                        false -> partition_by_identity_loop(rows, pkg, callable_id, lo, mid, budget - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+public machine has_unique_inherited_source(
+    sorted_rows: @[SourceRequirementRow],
+    package_identity: u64,
+    callable_identity: u64,
+    expected_symbol: u64
+) -> bool {
+    let first: u64 = partition_by_identity_loop(sorted_rows, package_identity, callable_identity, 0u64, sorted_rows.length, 64u64);
+    match first < sorted_rows.length {
+        false -> false,
+        true -> {
+            let row: SourceRequirementRow = sorted_rows[first];
+            let matches_first: bool = row.package_identity == package_identity && row.callable_identity == callable_identity && row.symbol == expected_symbol;
+            match matches_first {
+                false -> false,
+                true ->
+                    match first + 1u64 < sorted_rows.length {
+                        false -> true,
+                        true -> {
+                            let next: SourceRequirementRow = sorted_rows[first + 1u64];
+                            !(next.package_identity == package_identity && next.callable_identity == callable_identity)
+                        }
+                    }
+            }
+        }
+    }
+}
