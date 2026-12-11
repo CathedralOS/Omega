@@ -23,6 +23,13 @@ impl<'t> Program<'t> {
         signature: &Signature,
     ) -> Checked<()> {
         let identity = |detail: &'static str| crate::publication::identity(id, detail);
+        let Some(ValueType::Scalar(result, qualification)) = signature.result else {
+            return Err(identity("numeric source contract has no scalar result"));
+        };
+        let typed = self.typed;
+        let contracts = source
+            .contracts(typed)
+            .ok_or_else(|| identity("numeric source has no actual contract roster"))?;
         let slots: Vec<_> = source
             .parameters
             .iter()
@@ -51,19 +58,12 @@ impl<'t> Program<'t> {
             formal_fields: true,
             logical: None,
         };
-        let Some(ValueType::Scalar(result, qualification)) = signature.result else {
-            return Err(identity("numeric source contract has no scalar result"));
-        };
         let result_value = ValueId::new(slots.len() as u64 + 1)
             .ok_or_else(|| identity("numeric source result identity overflow"))?;
         let exit = ClauseScope {
             result: ResultTerm::Named(result_value, result, qualification),
             ..entry
         };
-        let typed = self.typed;
-        let contracts = source
-            .contracts(typed)
-            .ok_or_else(|| identity("numeric source has no actual contract roster"))?;
         let mut requires = Vec::new();
         let mut routes = Vec::new();
         for contract in contracts {
@@ -114,8 +114,9 @@ impl<'t> Program<'t> {
                 }
             }
         }
-        if canonical::conjunction(requires, id)?
-            != canonical::conjunction(signature.requires.clone(), id)?
+        if !(requires.is_empty() && signature.requires.is_empty())
+            && canonical::conjunction(requires, id)?
+                != canonical::conjunction(signature.requires.clone(), id)?
         {
             return Err(identity(
                 "numeric source requirements differ from the catalog",
@@ -128,7 +129,9 @@ impl<'t> Program<'t> {
                 return Err(identity("numeric catalog has an open crash ceiling"));
             }
         };
-        if canonical::routes(routes) != expected_routes {
+        if !(routes.is_empty() && expected_routes.is_empty())
+            && canonical::routes(routes) != expected_routes
+        {
             return Err(identity(
                 "numeric source crash guards differ from the catalog",
             ));

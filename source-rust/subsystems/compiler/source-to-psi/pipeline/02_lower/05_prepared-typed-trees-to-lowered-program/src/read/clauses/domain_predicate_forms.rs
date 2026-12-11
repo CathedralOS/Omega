@@ -15,33 +15,41 @@ impl Program<'_> {
     /// const in scope. Keep the ordinary domain reader for all other headers.
     fn has_bound_scalar_predicate(&self, id: MachineId, domain: &DomainDefinition) -> bool {
         let typed = self.typed;
-        let binders = typed.domain_type_parameters(domain);
-        let width_carrier = matches!(
-            crate::source_state::domain::carrier_binding(typed, domain),
-            Some(crate::source_state::domain::DomainCarrierBinding::IntegerWidth(_))
-        );
-        if binders.is_empty()
-            || !binders.iter().all(|parameter| {
-                matches!(parameter.kind, TypeParameterKind::Const { .. })
-                    && parameter.bounds == Default::default()
-            })
-            || !crate::source_state::domain::has_direct_index_telescope(typed, domain)
-            || domain.access_policy.is_some()
+        if domain.access_policy.is_some()
             || !domain.content_projections.is_empty()
             || domain.cleanup_selection.is_some()
             || !domain.operators.is_empty()
             || domain.alias.is_some()
             || domain.classification.is_some()
             || domain.semantic_roles != Default::default()
-            || (!width_carrier && self.scalar_type(id, domain.target_type).is_err())
         {
             return false;
         }
+        let binders = typed.domain_type_parameters(domain);
+        if binders.is_empty() {
+            return false;
+        }
         let facts = typed.proof_facts.span_or_empty(domain.facts);
-        !facts.is_empty()
-            && facts
-                .iter()
-                .all(|fact| matches!(fact, ProofFact::Expression(_) | ProofFact::Membership(_)))
+        if facts.is_empty() {
+            return false;
+        }
+        if !binders.iter().all(|parameter| {
+            matches!(parameter.kind, TypeParameterKind::Const { .. })
+                && parameter.bounds == Default::default()
+        }) || !crate::source_state::domain::has_direct_index_telescope(typed, domain)
+        {
+            return false;
+        }
+        let width_carrier = matches!(
+            crate::source_state::domain::carrier_binding(typed, domain),
+            Some(crate::source_state::domain::DomainCarrierBinding::IntegerWidth(_))
+        );
+        if !width_carrier && self.scalar_type(id, domain.target_type).is_err() {
+            return false;
+        }
+        facts
+            .iter()
+            .all(|fact| matches!(fact, ProofFact::Expression(_) | ProofFact::Membership(_)))
             && (width_carrier
                 || facts.iter().any(|fact| {
                     let expression = match fact {
@@ -63,11 +71,7 @@ impl Program<'_> {
         domain: &DomainDefinition,
     ) -> Option<Vec<crate::read::carriers::CarrierFamily>> {
         let typed = self.typed;
-        if crate::source_state::domain::carrier_binding(typed, domain)
-            != Some(crate::source_state::domain::DomainCarrierBinding::GenericType)
-            || !crate::source_state::domain::index_parameters(typed, domain).is_empty()
-            || !crate::source_state::domain::has_direct_index_telescope(typed, domain)
-            || domain.access_policy.is_some()
+        if domain.access_policy.is_some()
             || !domain.content_projections.is_empty()
             || domain.cleanup_selection.is_some()
             || !domain.operators.is_empty()
@@ -87,6 +91,13 @@ impl Program<'_> {
         }
         let facts = typed.proof_facts.span_or_empty(domain.facts);
         if facts.is_empty() {
+            return None;
+        }
+        if crate::source_state::domain::carrier_binding(typed, domain)
+            != Some(crate::source_state::domain::DomainCarrierBinding::GenericType)
+            || !crate::source_state::domain::index_parameters(typed, domain).is_empty()
+            || !crate::source_state::domain::has_direct_index_telescope(typed, domain)
+        {
             return None;
         }
         let mut expressions = Vec::with_capacity(facts.len());
@@ -352,11 +363,15 @@ impl Program<'_> {
         let table = &typed.expression_table;
         let boolean = self
             .operator_operand_reference(ValueType::plain(semantic_vocabulary::ScalarType::Boolean));
-        let mut statements = Vec::new();
-        for fact in typed.proof_facts.span_or_empty(domain.facts) {
+        let facts = typed.proof_facts.span_or_empty(domain.facts);
+        let mut statements = Vec::with_capacity(facts.len());
+        let mut pending = Vec::new();
+        let mut conjuncts = Vec::new();
+        for fact in facts {
             let expression = self.fact(id, fact)?;
-            let mut pending = vec![expression];
-            let mut conjuncts = Vec::new();
+            pending.clear();
+            conjuncts.clear();
+            pending.push(expression);
             while let Some(current) = pending.pop() {
                 if !current.is_valid() {
                     continue;
@@ -372,7 +387,7 @@ impl Program<'_> {
                     conjuncts.push(current);
                 }
             }
-            for conjunct in conjuncts {
+            for &conjunct in &conjuncts {
                 if self.read_static_truth(
                     id,
                     domain.symbol,
@@ -490,8 +505,8 @@ impl Program<'_> {
             input(binder.symbol, self.scalar_type(id, type_reference)?)?;
             self.generic_binders.push(binder.symbol);
         }
-        let saved_const_scope = self.const_scope.clone();
-        if let Some((width_symbol, width_value, _)) = width_carrier {
+        let saved_const_scope = if let Some((width_symbol, width_value, _)) = width_carrier {
+            let saved = self.const_scope.clone();
             self.const_scope.push(crate::read::ConstBinding {
                 symbol: width_symbol,
                 owner: id,
@@ -500,7 +515,10 @@ impl Program<'_> {
                     semantic_vocabulary::IntegerType::width_binder(),
                 ),
             });
-        }
+            Some(saved)
+        } else {
+            None
+        };
         self.admitted_declarations.include(domain.symbol);
         let scope = ClauseScope {
             slots: &[],
@@ -517,8 +535,9 @@ impl Program<'_> {
             .map(|param| crate::body::ValueType::plain(param.scalar_type))
             .collect();
         let read = self.with_subject_clause_calls(id, subject_params, |program| {
-            let mut clauses = Vec::new();
-            for fact in typed.proof_facts.span_or_empty(domain.facts) {
+            let facts = typed.proof_facts.span_or_empty(domain.facts);
+            let mut clauses = Vec::with_capacity(facts.len());
+            for fact in facts {
                 let clause = match fact {
                     crate::source_state::domain::ProofFact::Membership(membership) => program
                         .runtime_membership_clause(id, &scope, membership)
@@ -543,7 +562,9 @@ impl Program<'_> {
             }
             Ok(clauses)
         });
-        self.const_scope = saved_const_scope;
+        if let Some(saved) = saved_const_scope {
+            self.const_scope = saved;
+        }
         let clauses = read?;
         let predicate = crate::canonical::conjunction(clauses, id)?;
         self.predicate_definitions.push(Some(PredicateDefinition {
