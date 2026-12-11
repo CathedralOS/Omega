@@ -68,22 +68,34 @@ impl Storage {
 
     pub(super) fn join(&mut self, other: &Self, mut arrivals: Arrivals<'_>) {
         self.after_opaque_return |= other.after_opaque_return;
-        if !Rc::ptr_eq(
-            &self.async_shared_allocations,
-            &other.async_shared_allocations,
-        ) {
-            Rc::make_mut(&mut self.async_shared_allocations)
-                .retain(|id| other.async_shared_allocations.contains(id));
+        if !self.async_shared_allocations.is_empty()
+            && !Rc::ptr_eq(
+                &self.async_shared_allocations,
+                &other.async_shared_allocations,
+            )
+        {
+            if other.async_shared_allocations.is_empty() {
+                self.async_shared_allocations = Rc::clone(&other.async_shared_allocations);
+            } else {
+                Rc::make_mut(&mut self.async_shared_allocations)
+                    .retain(|id| other.async_shared_allocations.contains(id));
+            }
         }
-        if !Rc::ptr_eq(&self.selected, &other.selected) {
-            Rc::make_mut(&mut self.selected).retain_mut(|(place, value)| {
-                if let Some((_, incoming)) = other.selected.iter().find(|(home, _)| home == place) {
-                    arrivals.value(value, incoming);
-                    true
-                } else {
-                    false
-                }
-            });
+        if !self.selected.is_empty() && !Rc::ptr_eq(&self.selected, &other.selected) {
+            if other.selected.is_empty() {
+                self.selected = Rc::clone(&other.selected);
+            } else {
+                Rc::make_mut(&mut self.selected).retain_mut(|(place, value)| {
+                    if let Some((_, incoming)) =
+                        other.selected.iter().find(|(home, _)| home == place)
+                    {
+                        arrivals.value(value, incoming);
+                        true
+                    } else {
+                        false
+                    }
+                });
+            }
         }
         self.contents
             .union(&other.contents, |left, right| arrivals.value(left, right));
@@ -324,7 +336,8 @@ impl Storage {
 
     pub(super) fn get(&self, location: &Location) -> Stored {
         let mut result: Option<Stored> = None;
-        if location.tracks_selection() {
+        let check_selected = !self.selected.is_empty() && location.tracks_selection();
+        if check_selected {
             for (home, stored) in self.selected.iter() {
                 if let Some(path) = home.suffix(location) {
                     return stored.read(path).under(&self.conditions);
@@ -344,7 +357,7 @@ impl Storage {
             }
         });
         let mut value = result.unwrap_or_default();
-        if location.tracks_selection() {
+        if check_selected {
             for (home, stored) in self.selected.iter() {
                 if let Some(path) = location.suffix(home) {
                     *value.project_mut(path) = stored.clone();
@@ -364,35 +377,47 @@ impl Storage {
         let mut caller = false;
         let mut local = false;
         location.each_home(|home, path| {
-            let value = home
-                .local_id()
-                .and_then(|id| self.contents.get(&id))
-                .unwrap_or(&Stored::Unknown)
-                .read(path);
+            if local {
+                return;
+            }
             match home {
                 Allocation::SharedInput(_) => caller = true,
-                Allocation::ExclusiveInput(_) if value.is_incoming() => caller = true,
-                _ => local |= can_block(&value),
+                _ => {
+                    let value = home
+                        .local_id()
+                        .and_then(|id| self.contents.get(&id))
+                        .unwrap_or(&Stored::Unknown)
+                        .read(path);
+                    if matches!(home, Allocation::ExclusiveInput(_)) && value.is_incoming() {
+                        caller = true;
+                    } else {
+                        local |= can_block(&value);
+                    }
+                }
             }
         });
         caller && !local
     }
 
     pub(super) fn set(&mut self, location: &Location, new: Stored) {
-        let choices = Rc::make_mut(&mut self.selected);
         let shared = location.includes_shared();
-
-        let mut contained = false;
-        choices.retain_mut(|(home, stored)| {
-            if !shared && let Some(path) = home.suffix(location) {
-                *stored.project_mut(path) = new.clone();
-                contained = true;
-                return true;
+        let tracks = location.tracks_selection();
+        if !self.selected.is_empty() || (tracks && !shared) {
+            let choices = Rc::make_mut(&mut self.selected);
+            let mut contained = false;
+            if !choices.is_empty() {
+                choices.retain_mut(|(home, stored)| {
+                    if !shared && let Some(path) = home.suffix(location) {
+                        *stored.project_mut(path) = new.clone();
+                        contained = true;
+                        return true;
+                    }
+                    !home.may_be_written_by(location)
+                });
             }
-            !home.may_be_written_by(location)
-        });
-        if location.tracks_selection() && !contained && !shared {
-            choices.push((location.clone(), new.clone()));
+            if tracks && !contained && !shared {
+                choices.push((location.clone(), new.clone()));
+            }
         }
         location.each_candidate(|allocation, path, alternatives| {
             if let Some(id) = allocation.local_id() {

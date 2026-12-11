@@ -1,0 +1,332 @@
+// Activation-local private-cell storage indexing/blocking/join invariants,
+// successor terminator selection, and computed-call target dispatch, ported 1:1
+// from `source-rust/subsystems/compiler/psi/semantics/src/storage/synchronization/private_cells/{storage.rs,successor.rs,computed.rs}`.
+
+public const INDEX_NONE: u64 = 0u64;
+public const INDEX_FIXED: u64 = 1u64;
+public const INDEX_DYNAMIC_WINDOW: u64 = 2u64;
+
+public const OPERAND_UNKNOWN: u64 = 0u64;
+public const OPERAND_ZERO: u64 = 1u64;
+public const OPERAND_LITERAL: u64 = 2u64;
+
+public const EXTENT_NONE: u64 = 0u64;
+public const EXTENT_LITERAL: u64 = 1u64;
+public const EXTENT_BOUNDED: u64 = 2u64;
+
+public const HOME_PRIVATE: u64 = 0u64;
+public const HOME_SHARED_INPUT: u64 = 1u64;
+public const HOME_EXCLUSIVE_INPUT: u64 = 2u64;
+
+public const TERM_OTHER: u64 = 0u64;
+public const TERM_JUMP: u64 = 1u64;
+public const TERM_CONDITIONAL: u64 = 2u64;
+public const TERM_STRUCTURAL_CASE: u64 = 3u64;
+public const TERM_RETURN: u64 = 4u64;
+
+public const SEL_NONE: u64 = 0u64;
+public const SEL_READY: u64 = 1u64;
+public const SEL_FORK: u64 = 2u64;
+
+public const CALL_NONE: u64 = 0u64;
+public const CALL_MACHINE: u64 = 1u64;
+public const CALL_FORK: u64 = 2u64;
+
+public const U64_MAX_VALUE: u64 = 18446744073709551615u64;
+
+public data IndexOutcome [copy] {
+    kind: u64;
+    fixed_index: u64;
+}
+
+public data ExtentFactOutcome [copy] {
+    kind: u64;
+    min_len: u64;
+    max_len: u64;
+    reused_identity: bool;
+}
+
+public data CandidateHome [copy] {
+    home_kind: u64;
+    is_incoming: bool;
+    can_block: bool;
+}
+
+public data SuccessorOutcome [copy] {
+    kind: u64;
+    selected_branch: u64;
+    fork_arms: u64;
+    prepares_arrival: bool;
+}
+
+public data ComputedCallOutcome [copy] {
+    kind: u64;
+    target_machine: u64;
+    fork_count: u64;
+}
+
+machine min_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (a <= b) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine bool_branch(
+    v: bool
+) -> u64 {
+    transition (v) {
+        true -> 0u64,
+        false -> 1u64
+    }
+}
+
+// Mirrors `storage.rs::Storage::index_in`.
+public machine resolve_window_index(
+    window_start: u64,
+    window_end: u64,
+    operand_kind: u64,
+    literal_offset: u64
+) -> IndexOutcome {
+    transition (window_start >= window_end) {
+        true -> IndexOutcome { kind: INDEX_NONE, fixed_index: 0u64 },
+        false -> {
+            transition (operand_kind == OPERAND_ZERO) {
+                true -> IndexOutcome { kind: INDEX_FIXED, fixed_index: window_start },
+                false -> {
+                    transition (operand_kind == OPERAND_LITERAL) {
+                        true -> {
+                            let max_offset: u64 = window_end - window_start;
+                            transition (literal_offset >= max_offset) {
+                                true -> IndexOutcome { kind: INDEX_NONE, fixed_index: 0u64 },
+                                false -> IndexOutcome {
+                                        kind: INDEX_FIXED,
+                                        fixed_index: window_start + literal_offset
+                                    }
+                            }
+                        },
+                        false -> {
+                            transition (window_end - window_start == 1u64) {
+                                true -> IndexOutcome { kind: INDEX_FIXED, fixed_index: window_start },
+                                false -> IndexOutcome { kind: INDEX_DYNAMIC_WINDOW, fixed_index: 0u64 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `storage.rs::Storage::unsigned_extent`.
+public machine classify_unsigned_extent(
+    is_u64: bool,
+    min_len: u64,
+    max_len: u64,
+    has_length_identity: bool
+) -> ExtentFactOutcome {
+    transition (!is_u64) {
+        true -> ExtentFactOutcome {
+                kind: EXTENT_NONE,
+                min_len: 0u64,
+                max_len: 0u64,
+                reused_identity: false
+            },
+        false -> {
+            transition (min_len == max_len) {
+                true -> ExtentFactOutcome {
+                        kind: EXTENT_LITERAL,
+                        min_len: min_len,
+                        max_len: max_len,
+                        reused_identity: false
+                    },
+                false -> ExtentFactOutcome {
+                        kind: EXTENT_BOUNDED,
+                        min_len: min_len,
+                        max_len: max_len,
+                        reused_identity: has_length_identity
+                    }
+            }
+        }
+    }
+}
+
+machine scan_blocking_homes_loop(
+    homes: @[CandidateHome; 8],
+    count: u64,
+    idx: u64,
+    caller: bool,
+    rem: u64
+) -> bool
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= count || idx >= 8u64) {
+        true -> caller,
+        false -> {
+            let h: CandidateHome = homes[idx];
+            let is_caller_home: bool = h.home_kind == HOME_SHARED_INPUT || (h.home_kind == HOME_EXCLUSIVE_INPUT && h.is_incoming);
+            transition (is_caller_home) {
+                true -> scan_blocking_homes_loop(homes, count, idx + 1u64, true, rem - 1u64),
+                false -> {
+                    transition (h.can_block) {
+                        true -> false,
+                        false -> scan_blocking_homes_loop(homes, count, idx + 1u64, caller, rem - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `storage.rs::Storage::only_caller_can_block` with early exit as soon
+// as a blocking local candidate is encountered.
+public machine only_caller_can_block(
+    homes: @[CandidateHome; 8],
+    count: u64
+) -> bool {
+    let capped: u64 = min_u64(count, 8u64);
+    scan_blocking_homes_loop(homes, capped, 0u64, false, capped)
+}
+
+// Mirrors `storage.rs::Storage::set` guard that avoids `Rc::make_mut` on empty
+// `selected` vectors for non-tracking or shared writes.
+public machine set_touches_selected_table(
+    selected_non_empty: bool,
+    tracks_selection: bool,
+    includes_shared: bool
+) -> bool {
+    selected_non_empty || (tracks_selection && !includes_shared)
+}
+
+// Mirrors `successor.rs::prepare` terminator selection.
+public machine select_successor_transition(
+    has_arrival: bool,
+    term_kind: u64,
+    cond_known: bool,
+    cond_value: bool,
+    has_selected_arm: bool,
+    selected_arm: u64
+) -> SuccessorOutcome {
+    transition (has_arrival) {
+        true -> SuccessorOutcome {
+                kind: SEL_READY,
+                selected_branch: 0u64,
+                fork_arms: 0u64,
+                prepares_arrival: false
+            },
+        false -> {
+            transition (term_kind == TERM_JUMP) {
+                true -> SuccessorOutcome {
+                        kind: SEL_READY,
+                        selected_branch: 0u64,
+                        fork_arms: 0u64,
+                        prepares_arrival: true
+                    },
+                false -> {
+                    transition (term_kind == TERM_RETURN) {
+                        true -> SuccessorOutcome {
+                                kind: SEL_READY,
+                                selected_branch: 0u64,
+                                fork_arms: 0u64,
+                                prepares_arrival: false
+                            },
+                        false -> {
+                            transition (term_kind == TERM_CONDITIONAL) {
+                                true -> {
+                                    transition (cond_known) {
+                                        true ->
+                                            SuccessorOutcome {
+                                                kind: SEL_READY,
+                                                selected_branch: bool_branch(cond_value),
+                                                fork_arms: 0u64,
+                                                prepares_arrival: true
+                                            },
+                                        false -> {
+                                            transition (has_selected_arm) {
+                                                true ->
+                                                    SuccessorOutcome {
+                                                        kind: SEL_READY,
+                                                        selected_branch: bool_branch(selected_arm == 0u64),
+                                                        fork_arms: 0u64,
+                                                        prepares_arrival: true
+                                                    },
+                                                false -> SuccessorOutcome {
+                                                        kind: SEL_FORK,
+                                                        selected_branch: 0u64,
+                                                        fork_arms: 2u64,
+                                                        prepares_arrival: false
+                                                    }
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> SuccessorOutcome {
+                                        kind: SEL_NONE,
+                                        selected_branch: 0u64,
+                                        fork_arms: 0u64,
+                                        prepares_arrival: false
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `computed.rs::Invocations::selected_at`.
+public machine dispatch_computed_call(
+    has_literal_target: bool,
+    literal_machine: u64,
+    targets_resolved: bool,
+    descriptor_count: u64,
+    single_machine: u64,
+    has_selected_arm: bool,
+    selected_arm: u64,
+    arm_machine: u64
+) -> ComputedCallOutcome {
+    transition (has_literal_target) {
+        true -> ComputedCallOutcome {
+                kind: CALL_MACHINE,
+                target_machine: literal_machine,
+                fork_count: 0u64
+            },
+        false -> {
+            transition (!targets_resolved) {
+                true -> ComputedCallOutcome { kind: CALL_NONE, target_machine: 0u64, fork_count: 0u64 },
+                false -> {
+                    transition (descriptor_count == 1u64) {
+                        true -> ComputedCallOutcome {
+                                kind: CALL_MACHINE,
+                                target_machine: single_machine,
+                                fork_count: 0u64
+                            },
+                        false -> {
+                            transition (!has_selected_arm) {
+                                true -> ComputedCallOutcome {
+                                        kind: CALL_FORK,
+                                        target_machine: 0u64,
+                                        fork_count: descriptor_count
+                                    },
+                                false -> {
+                                    transition (selected_arm >= descriptor_count) {
+                                        true -> ComputedCallOutcome { kind: CALL_NONE, target_machine: 0u64, fork_count: 0u64 },
+                                        false -> ComputedCallOutcome {
+                                                kind: CALL_MACHINE,
+                                                target_machine: arm_machine,
+                                                fork_count: 0u64
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
