@@ -1,0 +1,230 @@
+use canonical_order.omg as co;
+
+public trait CanonicalOrderTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_eq_u32(
+    actual: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_eq_bool(
+    actual: bool,
+    expected: bool
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_callbacks_boundary_apps_and_float_order()
+    satisfies CanonicalOrderTests::run
+    crashes? Trap
+{
+    let pairs_ok: [|co|::PairKey; 2] = [
+        |co|::PairKey { first: 1u64, second: 2u64 },
+        |co|::PairKey { first: 1u64, second: 5u64 }
+    ];
+    let pairs_bad: [|co|::PairKey; 2] = [
+        |co|::PairKey { first: 1u64, second: 5u64 },
+        |co|::PairKey { first: 1u64, second: 5u64 }
+    ];
+    assert_eq_bool(|co|::strictly_increasing_pair(@pairs_ok[..]), true);
+    assert_eq_bool(|co|::strictly_increasing_pair(@pairs_bad[..]), false);
+
+    let triples_ok: [|co|::TripleKey; 2] = [
+        |co|::TripleKey { first: 1u64, second: 2u64, third: 3u64 },
+        |co|::TripleKey { first: 1u64, second: 2u64, third: 4u64 }
+    ];
+    assert_eq_bool(|co|::strictly_increasing_triple(@triples_ok[..]), true);
+
+    let cbs_ok: [|co|::CallbackAppItem; 2] = [
+        |co|::CallbackAppItem {
+            application_index: 1u64,
+            has_boundary: true,
+            boundary_identity_matches: true,
+            entry_admitted: true,
+            requirement_nonempty: true,
+            owner_app_nonempty: true,
+            published_contract_nonzero: true,
+            body_contract_nonzero: true
+        },
+        |co|::CallbackAppItem {
+            application_index: 2u64,
+            has_boundary: false,
+            boundary_identity_matches: false,
+            entry_admitted: false,
+            requirement_nonempty: true,
+            owner_app_nonempty: true,
+            published_contract_nonzero: true,
+            body_contract_nonzero: true
+        }
+    ];
+    assert_eq_u32(|co|::validate_callback_applications(@cbs_ok[..]), |co|::OK);
+
+    // Exact boundary application binder ordinals.
+    let bargs_ok: [|co|::BoundaryAppArg; 2] = [
+        |co|::BoundaryAppArg {
+            binder_ordinal: 0u32,
+            is_const: false,
+            const_type_nonempty: false,
+            const_encoding_nonempty: false
+        },
+        |co|::BoundaryAppArg {
+            binder_ordinal: 1u32,
+            is_const: true,
+            const_type_nonempty: true,
+            const_encoding_nonempty: true
+        }
+    ];
+    let bargs_empty: [|co|::BoundaryAppArg; 0] = [];
+    assert_eq_u32(|co|::validate_exact_boundary_application(@bargs_ok[..]), |co|::OK);
+    assert_eq_u32(|co|::validate_exact_boundary_application(@bargs_empty[..]), |co|::ERR_BOUNDARY_APP_EMPTY);
+
+    // Float meaning equalities & O(1) first-use transitional projections.
+    let feqs_ok: [|co|::FloatEqualityItem; 2] = [
+        |co|::FloatEqualityItem { id: 0u32, left: 1u64, right: 2u64 },
+        |co|::FloatEqualityItem { id: 1u32, left: 3u64, right: 3u64 }
+    ];
+    let feqs_bad: [|co|::FloatEqualityItem; 1] = [|co|::FloatEqualityItem { id: 0u32, left: 5u64, right: 2u64 }];
+    assert_eq_u32(|co|::validate_float_meaning_equalities(@feqs_ok[..]), |co|::OK);
+    assert_eq_u32(|co|::validate_float_meaning_equalities(@feqs_bad[..]), |co|::ERR_FLOAT_EQUALITY_ORDER);
+
+    // First-use source IDs: 0, 1, 0 (reused), 2 -> valid; skipping to 3 -> invalid.
+    let fproj_ok: [|co|::FloatProjectionItem; 4] = [
+        |co|::FloatProjectionItem {
+            result_id: 0u32,
+            is_transitional_input: true,
+            source_id: 0u32
+        },
+        |co|::FloatProjectionItem {
+            result_id: 1u32,
+            is_transitional_input: true,
+            source_id: 1u32
+        },
+        |co|::FloatProjectionItem {
+            result_id: 2u32,
+            is_transitional_input: true,
+            source_id: 0u32
+        },
+        |co|::FloatProjectionItem {
+            result_id: 3u32,
+            is_transitional_input: true,
+            source_id: 2u32
+        }
+    ];
+    let fproj_gap: [|co|::FloatProjectionItem; 2] = [
+        |co|::FloatProjectionItem {
+            result_id: 0u32,
+            is_transitional_input: true,
+            source_id: 0u32
+        },
+        |co|::FloatProjectionItem {
+            result_id: 1u32,
+            is_transitional_input: true,
+            source_id: 2u32
+        }
+    ];
+    assert_eq_u32(|co|::validate_float_meaning_projections(@fproj_ok[..]), |co|::OK);
+    assert_eq_u32(|co|::validate_float_meaning_projections(@fproj_gap[..]), |co|::ERR_FLOAT_PROJECTION_DENSE);
+}
+
+public machine test_params_reshuffles_and_discards()
+    satisfies CanonicalOrderTests::run
+    crashes? Trap
+{
+    let whole: [u64; 2] = [10u64, 20u64];
+    let proj: [|co|::ObsQualItem; 1] = [|co|::ObsQualItem { sort_key: 5u64, domain_id: 30u64, is_whole_root: false }];
+    let obs_ok: [|co|::ObsQualItem; 2] = [
+        |co|::ObsQualItem { sort_key: 1u64, domain_id: 10u64, is_whole_root: true },
+        |co|::ObsQualItem { sort_key: 5u64, domain_id: 30u64, is_whole_root: false }
+    ];
+    let params_ok: [|co|::ParamOrderItem; 1] = [|co|::ParamOrderItem { position: 0u32, whole_start: 0u64, whole_count: 2u64, proj_start: 0u64, proj_count: 1u64, obs_start: 0u64, obs_count: 2u64 }];
+    assert_eq_u32(|co|::validate_parameter_order(@params_ok[..], @whole[..], @proj[..], @obs_ok[..]), |co|::OK);
+
+    // Identity reshuffles: one claim returning through two exclusive cases -> OK.
+    let empty_u64: [u64; 0] = [];
+    let reshuffles_ok: [|co|::IdentityReshuffleItem; 2] = [
+        |co|::IdentityReshuffleItem {
+            claim_id: 1u64,
+            output_key: 10u64,
+            output_case_tag: 1u64,
+            output_has_case_prefix: true,
+            input_key: 7u64,
+            projections_key: 0u64,
+            proj_start: 0u64,
+            proj_count: 0u64
+        },
+        |co|::IdentityReshuffleItem {
+            claim_id: 1u64,
+            output_key: 20u64,
+            output_case_tag: 2u64,
+            output_has_case_prefix: true,
+            input_key: 7u64,
+            projections_key: 0u64,
+            proj_start: 0u64,
+            proj_count: 0u64
+        }
+    ];
+    assert_eq_u32(|co|::validate_identity_reshuffles(@reshuffles_ok[..], @empty_u64[..]), |co|::OK);
+
+    // Coexisting non-case destinations for same claim -> ERR_IDENTITY_RESHUFFLE.
+    let reshuffles_coexist: [|co|::IdentityReshuffleItem; 2] = [
+        |co|::IdentityReshuffleItem {
+            claim_id: 1u64,
+            output_key: 10u64,
+            output_case_tag: 0u64,
+            output_has_case_prefix: false,
+            input_key: 7u64,
+            projections_key: 0u64,
+            proj_start: 0u64,
+            proj_count: 0u64
+        },
+        |co|::IdentityReshuffleItem {
+            claim_id: 1u64,
+            output_key: 20u64,
+            output_case_tag: 0u64,
+            output_has_case_prefix: false,
+            input_key: 7u64,
+            projections_key: 0u64,
+            proj_start: 0u64,
+            proj_count: 0u64
+        }
+    ];
+    assert_eq_u32(|co|::validate_identity_reshuffles(@reshuffles_coexist[..], @empty_u64[..]), |co|::ERR_IDENTITY_RESHUFFLE);
+
+    // Jump residual discards uniqueness & evidence output dense positions.
+    let discards_ok: [|co|::CleanupDiscardItem; 2] = [
+        |co|::CleanupDiscardItem { is_discard_residual: true, home_id: 1u64, route_key: 10u64 },
+        |co|::CleanupDiscardItem { is_discard_residual: true, home_id: 1u64, route_key: 20u64 }
+    ];
+    let discards_dup: [|co|::CleanupDiscardItem; 2] = [
+        |co|::CleanupDiscardItem { is_discard_residual: true, home_id: 1u64, route_key: 10u64 },
+        |co|::CleanupDiscardItem { is_discard_residual: true, home_id: 1u64, route_key: 10u64 }
+    ];
+    assert_eq_u32(|co|::validate_jump_residual_discards(@discards_ok[..]), |co|::OK);
+    assert_eq_u32(|co|::validate_jump_residual_discards(@discards_dup[..]), |co|::ERR_DUPLICATE_RESIDUAL_DISCARD);
+
+    let out_pos_ok: [u32; 3] = [0u32, 1u32, 2u32];
+    let out_pos_bad: [u32; 2] = [0u32, 2u32];
+    assert_eq_u32(|co|::validate_evidence_output_positions(@out_pos_ok[..]), |co|::OK);
+    assert_eq_u32(|co|::validate_evidence_output_positions(@out_pos_bad[..]), |co|::ERR_EVIDENCE_OUTPUT_POS);
+}

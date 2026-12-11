@@ -5,7 +5,7 @@ use psi_declaration_encoding::terms::order::{
     canonical_propositions_strictly_increase, validate_canonical_proposition,
 };
 
-use semantic_vocabulary::{Proposition, PropositionId};
+use semantic_vocabulary::Proposition;
 use terminal_psi::{
     BoundaryApplication, BoundaryApplicationArgument, BoundaryMachineResult,
     ContentIdentityReshuffle, CrashRouteBucket, FloatMeaningSource, OperationKind,
@@ -36,10 +36,13 @@ fn check_propositions(
     propositions: &[Proposition],
     reason: &'static str,
 ) -> Result<(), CodecError> {
+    if propositions.is_empty() {
+        return Ok(());
+    }
     for proposition in propositions {
         validate_canonical_proposition(proposition)?;
     }
-    if !canonical_propositions_strictly_increase(propositions)? {
+    if propositions.len() > 1 && !canonical_propositions_strictly_increase(propositions)? {
         return Err(noncanonical!(reason));
     }
     Ok(())
@@ -538,7 +541,7 @@ pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), Co
             "closed provider requirement identities"
         );
     }
-    let mut float_projection_sources = Vec::new();
+    let mut next_float_source_id: u32 = 0;
     for (index, projection) in module.scalars.float_meaning_projections.iter().enumerate() {
         if u32::try_from(index).ok().map(ProofValueId) != Some(projection.result.id) {
             return Err(noncanonical!(
@@ -546,14 +549,16 @@ pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), Co
             ));
         }
         if let FloatMeaningSource::TransitionalInput(source) = &projection.source
-            && !float_projection_sources.contains(&source.id)
+            && source.id.0 >= next_float_source_id
         {
-            if u32::try_from(float_projection_sources.len()).ok() != Some(source.id.0) {
+            if source.id.0 != next_float_source_id {
                 return Err(noncanonical!(
                     "float-meaning projections by dense proof value and first-use transitional source IDs"
                 ));
             }
-            float_projection_sources.push(source.id);
+            next_float_source_id = next_float_source_id.checked_add(1).ok_or(noncanonical!(
+                "float-meaning projections by dense proof value and first-use transitional source IDs"
+            ))?;
         }
     }
     check_order!(
@@ -576,17 +581,13 @@ pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), Co
             validate_canonical_proposition(body)?;
         }
     }
-    let one = PropositionId::new(1).expect("one is nonzero");
     check_order!(
-        module
-            .proofs
-            .proposition_declarations
-            .iter()
-            .cloned()
-            .map(|mut d| {
-                d.id = one;
-                d
-            }),
+        module.proofs.proposition_declarations.iter().map(|d| (
+            &d.name,
+            &d.binders,
+            &d.parameter_types,
+            &d.evidence
+        )),
         "proposition declarations by semantic identity"
     );
     check_order!(
@@ -594,15 +595,12 @@ pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), Co
         "proposition declarations by PropositionId"
     );
     check_order!(
-        module
-            .proofs
-            .proposition_applications
-            .iter()
-            .cloned()
-            .map(|mut a| {
-                a.id = one;
-                a
-            }),
+        module.proofs.proposition_applications.iter().map(|a| (
+            a.declaration,
+            &a.binder_arguments,
+            &a.arguments,
+            &a.evidence_interface,
+        )),
         "proposition applications by semantic identity"
     );
     check_order!(
@@ -754,14 +752,14 @@ pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), Co
                             .iter()
                             .map(|b| (b.guard, b.position, b.output_field.as_str(), b.output)),
                     ) || selected_evidence.iter().any(|b| {
-                        !strictly_increasing(b.argument_substitutions.iter().cloned())
+                        !strictly_increasing(b.argument_substitutions.iter())
                             || !strictly_increasing(
                                 b.validity.proposition_dependencies.iter().copied(),
                             )
                             || !strictly_increasing(
                                 b.validity.interface_dependencies.iter().copied(),
                             )
-                            || !strictly_increasing(b.uses.iter().cloned())
+                            || !strictly_increasing(b.uses.iter())
                     }) =>
                 {
                     return Err(noncanonical!(
@@ -902,6 +900,9 @@ fn validate_input_observation_order(
     projected: &[terminal_psi::StructuralPathQualification],
     observations: &[terminal_psi::StructuralPathQualification],
 ) -> Result<(), CodecError> {
+    if observations.is_empty() {
+        return Ok(());
+    }
     if !strictly_increasing(observations.iter())
         || observations.iter().any(|row| {
             if row.path.is_empty() {
@@ -941,19 +942,25 @@ fn validate_parameter_order(
 }
 
 fn validate_identity_reshuffles(rows: &[ContentIdentityReshuffle]) -> Result<(), CodecError> {
-    if !strictly_increasing(rows.iter().map(|r| (r.claim, &r.output)))
-        || rows.iter().enumerate().any(|(position, row)| {
-            rows[..position].iter().any(|previous| {
-                previous.claim == row.claim
-                    && (previous.input != row.input
-                        || previous.projections != row.projections
-                        || !previous.output.is_case_alternative(&row.output))
-            })
-        })
-    {
+    if !strictly_increasing(rows.iter().map(|r| (r.claim, &r.output))) {
         return Err(noncanonical!(
             "content identity reshuffles by claim and exclusive output case"
         ));
+    }
+    let mut claim_run_start = 0;
+    for (position, row) in rows.iter().enumerate() {
+        if position > 0 && rows[position - 1].claim != row.claim {
+            claim_run_start = position;
+        }
+        if rows[claim_run_start..position].iter().any(|previous| {
+            previous.input != row.input
+                || previous.projections != row.projections
+                || !previous.output.is_case_alternative(&row.output)
+        }) {
+            return Err(noncanonical!(
+                "content identity reshuffles by claim and exclusive output case"
+            ));
+        }
     }
     check_order!(all rows, |r| r.projections.iter(), "claim content projections by identity and algebra");
     Ok(())

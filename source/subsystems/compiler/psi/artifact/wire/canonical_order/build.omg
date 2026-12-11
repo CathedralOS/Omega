@@ -1,0 +1,8 @@
+use canonical_order_test.omg as cotest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_wire_canonical_order" };
+    _ = builder.tests.group::<|cotest|::CanonicalOrderTests::run>();
+}
