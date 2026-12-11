@@ -106,7 +106,7 @@ public machine reader_read_u64_le(
             match state.offset > bytes.length || bytes.length - state.offset < 8u64 {
                 true -> ReadU64Result { state: set_status(state, 6u8), value: 0u64 },
                 false -> {
-                    let val: u64 = decode_u64_le(bytes, state.offset, 0u64, 0u64, 8u64);
+                    let val: u64 = decode_u64_le(bytes, state.offset, 0u64, 0u64);
                     ReadU64Result { state: advance_offset(state, 8u64), value: val }
                 }
             }
@@ -115,21 +115,21 @@ public machine reader_read_u64_le(
     machine decode_u64_le(
         bytes: @[u8],
         cur: u64,
-        shift: u64,
-        acc: u64,
-        remaining: u64
+        step: u64,
+        acc: u64
     ) -> u64
-        terminates by remaining
+        requires step <= 8u64
+        terminates by 8u64 - step
     {
-        transition remaining > 0u64 {
+        transition step < 8u64 {
             false -> acc,
             true ->
-                match cur < bytes.length && shift <= 56u64 {
+                match cur < bytes.length {
                     false -> acc,
                     true -> {
                         let b: u64 = bytes[cur] as u64;
-                        let part: u64 = b << shift;
-                        decode_u64_le(bytes, cur + 1u64, shift + 8u64, acc | part, remaining - 1u64)
+                        let part: u64 = b << (step * 8u64);
+                        decode_u64_le(bytes, cur + 1u64, step + 1u64, acc | part)
                     }
                 }
         }
@@ -332,59 +332,55 @@ public machine decode_escaped_atom_body(
     input: @[u8],
     out: @mutable [u8]
 ) -> DecodedAtomResult {
-    walk(input, out, 0u64, 0u64, input.length)
+    walk(input, out, 0u64, 0u64)
 
     machine walk(
         input: @[u8],
         out: @mutable [u8],
         idx: u64,
-        out_len: u64,
-        budget: u64
+        out_len: u64
     ) -> DecodedAtomResult
+        requires idx <= input.length
         requires out_len <= out.length
-        terminates by budget
+        terminates by input.length - idx
     {
-        transition budget > 0u64 {
+        transition idx < input.length {
             false -> DecodedAtomResult { ok: false, decoded_len: 0u64, rest_offset: 0u64 },
-            true ->
-                match idx >= input.length {
-                    true -> DecodedAtomResult { ok: false, decoded_len: 0u64, rest_offset: 0u64 },
-                    false -> {
-                        let b: u8 = input[idx];
-                        // 92 = '\\', 40 = '(', 41 = ')', 44 = ','
-                        match b == 92u8 {
-                            true -> {
-                                let next_idx: u64 = idx + 1u64;
-                                match next_idx >= input.length || out_len >= out.length {
+            true -> {
+                let b: u8 = input[idx];
+                // 92 = '\\', 40 = '(', 41 = ')', 44 = ','
+                match b == 92u8 {
+                    true -> {
+                        let next_idx: u64 = idx + 1u64;
+                        match next_idx >= input.length || out_len >= out.length {
+                            true -> DecodedAtomResult { ok: false, decoded_len: 0u64, rest_offset: 0u64 },
+                            false -> {
+                                let esc: u8 = input[next_idx];
+                                let valid_esc: bool = esc == 92u8 || esc == 40u8 || esc == 41u8 || esc == 44u8;
+                                match !valid_esc {
                                     true -> DecodedAtomResult { ok: false, decoded_len: 0u64, rest_offset: 0u64 },
                                     false -> {
-                                        let esc: u8 = input[next_idx];
-                                        let valid_esc: bool = esc == 92u8 || esc == 40u8 || esc == 41u8 || esc == 44u8;
-                                        match !valid_esc {
-                                            true -> DecodedAtomResult { ok: false, decoded_len: 0u64, rest_offset: 0u64 },
-                                            false -> {
-                                                out[out_len] = esc;
-                                                walk(input, out, next_idx + 1u64, out_len + 1u64, budget - 1u64)
-                                            }
-                                        }
+                                        out[out_len] = esc;
+                                        walk(input, out, next_idx + 1u64, out_len + 1u64)
                                     }
                                 }
-                            },
+                            }
+                        }
+                    },
+                    false ->
+                        match b == 41u8 {
+                            true -> DecodedAtomResult { ok: true, decoded_len: out_len, rest_offset: idx + 1u64 },
                             false ->
-                                match b == 41u8 {
-                                    true -> DecodedAtomResult { ok: true, decoded_len: out_len, rest_offset: idx + 1u64 },
-                                    false ->
-                                        match b == 40u8 || b == 44u8 || out_len >= out.length {
-                                            true -> DecodedAtomResult { ok: false, decoded_len: 0u64, rest_offset: 0u64 },
-                                            false -> {
-                                                out[out_len] = b;
-                                                walk(input, out, idx + 1u64, out_len + 1u64, budget - 1u64)
-                                            }
-                                        }
+                                match b == 40u8 || b == 44u8 || out_len >= out.length {
+                                    true -> DecodedAtomResult { ok: false, decoded_len: 0u64, rest_offset: 0u64 },
+                                    false -> {
+                                        out[out_len] = b;
+                                        walk(input, out, idx + 1u64, out_len + 1u64)
+                                    }
                                 }
                         }
-                    }
                 }
+            }
         }
     }
 }
@@ -395,52 +391,47 @@ public machine matches_escaped_bytes(
     raw: @[u8],
     escaped: @[u8]
 ) -> bool {
-    walk(raw, escaped, 0u64, 0u64, raw.length)
+    walk(raw, escaped, 0u64, 0u64)
 
     machine walk(
         raw: @[u8],
         escaped: @[u8],
         r_idx: u64,
-        e_idx: u64,
-        remaining: u64
+        e_idx: u64
     ) -> bool
-        requires remaining <= raw.length
-        terminates by remaining
+        requires r_idx <= raw.length
+        terminates by raw.length - r_idx
     {
-        transition remaining > 0u64 {
+        transition r_idx < raw.length {
             false -> {
                 e_idx == escaped.length
             },
-            true ->
-                match r_idx >= raw.length {
-                    true -> false,
-                    false -> {
-                        let b: u8 = raw[r_idx];
-                        let needs_esc: bool = b == 92u8 || b == 40u8 || b == 41u8 || b == 44u8;
-                        match needs_esc {
-                            true ->
-                                match e_idx < escaped.length {
+            true -> {
+                let b: u8 = raw[r_idx];
+                let needs_esc: bool = b == 92u8 || b == 40u8 || b == 41u8 || b == 44u8;
+                match needs_esc {
+                    true ->
+                        match e_idx < escaped.length {
+                            false -> false,
+                            true -> {
+                                let e1: u64 = e_idx + 1u64;
+                                match e1 < escaped.length {
                                     false -> false,
-                                    true -> {
-                                        let e1: u64 = e_idx + 1u64;
-                                        match e1 < escaped.length {
-                                            false -> false,
-                                            true ->
-                                                match escaped[e_idx] != 92u8 || escaped[e1] != b {
-                                                    true -> false,
-                                                    false -> walk(raw, escaped, r_idx + 1u64, e1 + 1u64, remaining - 1u64)
-                                                }
+                                    true ->
+                                        match escaped[e_idx] != 92u8 || escaped[e1] != b {
+                                            true -> false,
+                                            false -> walk(raw, escaped, r_idx + 1u64, e1 + 1u64)
                                         }
-                                    }
-                                },
-                            false ->
-                                match e_idx >= escaped.length || escaped[e_idx] != b {
-                                    true -> false,
-                                    false -> walk(raw, escaped, r_idx + 1u64, e_idx + 1u64, remaining - 1u64)
                                 }
+                            }
+                        },
+                    false ->
+                        match e_idx >= escaped.length || escaped[e_idx] != b {
+                            true -> false,
+                            false -> walk(raw, escaped, r_idx + 1u64, e_idx + 1u64)
                         }
-                    }
                 }
+            }
         }
     }
 }

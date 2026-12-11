@@ -5,20 +5,19 @@
 public machine is_normalized_lifetime_partition(
     partition: @[u32]
 ) -> bool {
-    walk(partition, 0u32, partition.length)
+    walk(partition, 0u32, 0u64)
 
     machine walk(
         partition: @[u32],
         next_fresh: u32,
-        remaining: u64
+        idx: u64
     ) -> bool
-        requires remaining <= partition.length
-        terminates by remaining
+        requires idx <= partition.length
+        terminates by partition.length - idx
     {
-        transition remaining > 0u64 {
+        transition idx < partition.length {
             false -> true,
             true -> {
-                let idx: u64 = partition.length - remaining;
                 let v: u32 = partition[idx];
                 match v > next_fresh {
                     true -> false,
@@ -27,9 +26,9 @@ public machine is_normalized_lifetime_partition(
                             true ->
                                 match next_fresh == 4294967295u32 {
                                     true -> false,
-                                    false -> walk(partition, next_fresh + 1u32, remaining - 1u64)
+                                    false -> walk(partition, next_fresh + 1u32, idx + 1u64)
                                 },
-                            false -> walk(partition, next_fresh, remaining - 1u64)
+                            false -> walk(partition, next_fresh, idx + 1u64)
                         }
                 }
             }
@@ -41,31 +40,31 @@ public machine sorted_subset_u32(
     subset: @[u32],
     superset: @[u32]
 ) -> bool {
-    walk(subset, superset, subset.length, superset.length)
+    walk(subset, superset, 0u64, 0u64)
 
     machine walk(
         subset: @[u32],
         superset: @[u32],
-        rem_sub: u64,
-        rem_sup: u64
+        sub_idx: u64,
+        sup_idx: u64
     ) -> bool
-        requires rem_sub <= subset.length
-        requires rem_sup <= superset.length
-        terminates by rem_sup
+        requires sub_idx <= subset.length
+        requires sup_idx <= superset.length
+        terminates by superset.length - sup_idx
     {
-        transition rem_sub > 0u64 {
+        transition sub_idx < subset.length {
             false -> true,
             true ->
-                match rem_sup == 0u64 {
+                match sup_idx == superset.length {
                     true -> false,
                     false -> {
-                        let a: u32 = subset[subset.length - rem_sub];
-                        let b: u32 = superset[superset.length - rem_sup];
+                        let a: u32 = subset[sub_idx];
+                        let b: u32 = superset[sup_idx];
                         match a == b {
-                            true -> walk(subset, superset, rem_sub - 1u64, rem_sup - 1u64),
+                            true -> walk(subset, superset, sub_idx + 1u64, sup_idx + 1u64),
                             false ->
                                 match b < a {
-                                    true -> walk(subset, superset, rem_sub, rem_sup - 1u64),
+                                    true -> walk(subset, superset, sub_idx, sup_idx + 1u64),
                                     false -> false
                                 }
                         }
@@ -87,7 +86,7 @@ public machine validate_demand_group(
                 true -> 0u8,
                 false -> {
                     let head_calling: u32 = calling_ids[0u64];
-                    walk(calling_ids, demand_opaques, expected_opaques, head_calling, calling_ids.length)
+                    walk(calling_ids, demand_opaques, expected_opaques, head_calling, 0u64)
                 }
             }
     }
@@ -97,26 +96,24 @@ public machine validate_demand_group(
         demand_opaques: @[u32],
         expected_opaques: @[u32],
         head_calling: u32,
-        remaining: u64
+        idx: u64
     ) -> u8
         requires calling_ids.length == demand_opaques.length
         requires calling_ids.length == expected_opaques.length
-        requires remaining <= calling_ids.length
-        terminates by remaining
+        requires idx <= calling_ids.length
+        terminates by calling_ids.length - idx
     {
-        transition remaining > 0u64 {
+        transition idx < calling_ids.length {
             false -> 0u8,
-            true -> {
-                let idx: u64 = calling_ids.length - remaining;
+            true ->
                 match idx > 0u64 && calling_ids[idx] != head_calling {
                     true -> 2u8,
                     false ->
                         match demand_opaques[idx] != expected_opaques[idx] {
                             true -> 3u8,
-                            false -> walk(calling_ids, demand_opaques, expected_opaques, head_calling, remaining - 1u64)
+                            false -> walk(calling_ids, demand_opaques, expected_opaques, head_calling, idx + 1u64)
                         }
                 }
-            }
         }
     }
 }

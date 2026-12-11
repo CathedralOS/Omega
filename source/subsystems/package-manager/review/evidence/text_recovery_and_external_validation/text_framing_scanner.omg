@@ -32,7 +32,7 @@ public machine is_valid_label(
                     let first: u8 = src[start];
                     match first >= 97u8 && first <= 122u8 {
                         false -> false,
-                        true -> walk(src, end, len)
+                        true -> walk(src, end, start)
                     }
                 }
             }
@@ -42,21 +42,20 @@ public machine is_valid_label(
     machine walk(
         src: @[u8],
         end: u64,
-        remaining: u64
+        idx: u64
     ) -> bool
         requires end <= src.length
-        requires remaining <= end
-        terminates by remaining
+        requires idx <= end
+        terminates by end - idx
     {
-        transition remaining > 0u64 {
+        transition idx < end {
             false -> true,
             true -> {
-                let idx: u64 = end - remaining;
                 let b: u8 = src[idx];
                 let ok: bool = (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) || b == 95u8;
                 match ok {
                     false -> false,
-                    true -> walk(src, end, remaining - 1u64)
+                    true -> walk(src, end, idx + 1u64)
                 }
             }
         }
@@ -89,7 +88,7 @@ public machine scan_and_decode_quoted(
                 true -> QuotedScanResult { status: 1u8, next_pos: pos, decoded_len: 0u64 },
                 false -> {
                     let start: u64 = pos + 1u64;
-                    walk(src, out, out_start, 0u64, src.length - start)
+                    walk(src, out, start, out_start, 0u64)
                 }
             }
     }
@@ -97,17 +96,16 @@ public machine scan_and_decode_quoted(
     machine walk(
         src: @[u8],
         out: @mutable [u8],
+        idx: u64,
         out_pos: u64,
-        decoded_len: u64,
-        remaining: u64
+        decoded_len: u64
     ) -> QuotedScanResult
-        requires remaining <= src.length
-        terminates by remaining
+        requires idx <= src.length
+        terminates by src.length - idx
     {
-        transition remaining > 0u64 {
+        transition idx < src.length {
             false -> QuotedScanResult { status: 2u8, next_pos: src.length, decoded_len: decoded_len },
             true -> {
-                let idx: u64 = src.length - remaining;
                 let b: u8 = src[idx];
                 match b == 34u8 {
                     true -> QuotedScanResult { status: 0u8, next_pos: idx + 1u64, decoded_len: decoded_len },
@@ -115,7 +113,7 @@ public machine scan_and_decode_quoted(
                         match b == 92u8 {
                             true -> {
                                 let idx1: u64 = idx + 1u64;
-                                match idx1 < src.length && remaining >= 2u64 {
+                                match idx1 < src.length {
                                     false -> QuotedScanResult { status: 2u8, next_pos: src.length, decoded_len: decoded_len },
                                     true -> {
                                         let esc: u8 = src[idx1];
@@ -129,7 +127,7 @@ public machine scan_and_decode_quoted(
                                                             true -> decoded_len + 1u64,
                                                             false -> decoded_len
                                                         };
-                                                        walk(src, out, out_pos + 1u64, next_dec, remaining - 2u64)
+                                                        walk(src, out, idx1 + 1u64, out_pos + 1u64, next_dec)
                                                     }
                                                 },
                                             false ->
@@ -137,7 +135,7 @@ public machine scan_and_decode_quoted(
                                                     false -> QuotedScanResult { status: 3u8, next_pos: idx, decoded_len: decoded_len },
                                                     true -> {
                                                         let idx2: u64 = idx1 + 1u64;
-                                                        match idx2 < src.length && remaining >= 4u64 {
+                                                        match idx2 < src.length {
                                                             false -> QuotedScanResult { status: 2u8, next_pos: src.length, decoded_len: decoded_len },
                                                             true -> {
                                                                 let idx3: u64 = idx2 + 1u64;
@@ -162,7 +160,7 @@ public machine scan_and_decode_quoted(
                                                                                             true -> decoded_len + 1u64,
                                                                                             false -> decoded_len
                                                                                         };
-                                                                                        walk(src, out, out_pos + 1u64, next_dec, remaining - 4u64)
+                                                                                        walk(src, out, idx3 + 1u64, out_pos + 1u64, next_dec)
                                                                                     }
                                                                                 }
                                                                         }
@@ -188,7 +186,7 @@ public machine scan_and_decode_quoted(
                                                     true -> decoded_len + 1u64,
                                                     false -> decoded_len
                                                 };
-                                                walk(src, out, out_pos + 1u64, next_dec, remaining - 1u64)
+                                                walk(src, out, idx + 1u64, out_pos + 1u64, next_dec)
                                             }
                                         }
                                 }
@@ -207,7 +205,7 @@ public machine decode_hex_digest(
 ) -> bool {
     match start > src.length || src.length - start < 64u64 || out_start > out.length || out.length - out_start < 32u64 {
         true -> false,
-        false -> walk(src, start, out, out_start, 32u64)
+        false -> walk(src, start, out, out_start, 0u64)
     }
 
     machine walk(
@@ -215,12 +213,12 @@ public machine decode_hex_digest(
         s_idx: u64,
         out: @mutable [u8],
         o_idx: u64,
-        remaining: u64
+        step: u64
     ) -> bool
-        requires remaining <= 32u64
-        terminates by remaining
+        requires step <= 32u64
+        terminates by 32u64 - step
     {
-        transition remaining > 0u64 {
+        transition step < 32u64 {
             false -> true,
             true ->
                 match s_idx < src.length && o_idx < out.length {
@@ -236,7 +234,7 @@ public machine decode_hex_digest(
                                     false -> false,
                                     true -> {
                                         out[o_idx] = hi * 16u8 + lo;
-                                        walk(src, s1 + 1u64, out, o_idx + 1u64, remaining - 1u64)
+                                        walk(src, s1 + 1u64, out, o_idx + 1u64, step + 1u64)
                                     }
                                 }
                             }
