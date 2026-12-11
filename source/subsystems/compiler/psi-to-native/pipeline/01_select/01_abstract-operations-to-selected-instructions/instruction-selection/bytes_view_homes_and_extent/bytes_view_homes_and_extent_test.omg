@@ -1,0 +1,202 @@
+use bytes_view_homes_and_extent.omg as bve;
+
+public trait BytesViewHomesAndExtentTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_extent_chunks_and_bulk_operands()
+    satisfies BytesViewHomesAndExtentTests::run
+    crashes? Trap
+{
+    let zc: |bve|::ExtentChunk = |bve|::ExtentChunk { offset: 0u64, width: 0u64 };
+    mutable chunks: [|bve|::ExtentChunk; 8] = [zc, zc, zc, zc, zc, zc, zc, zc];
+
+    // 45 bytes with max_width=16 -> 16 @ 0, 16 @ 16, 8 @ 32, 4 @ 40, 1 @ 44.
+    let n1: u64 = |bve|::plan_extent_chunks(45u64, 16u64, @mutable chunks[..]);
+    assert_true(n1 == 5u64);
+    assert_true(chunks[0u64].offset == 0u64 && chunks[0u64].width == 16u64);
+    assert_true(chunks[1u64].offset == 16u64 && chunks[1u64].width == 16u64);
+    assert_true(chunks[2u64].offset == 32u64 && chunks[2u64].width == 8u64);
+    assert_true(chunks[3u64].offset == 40u64 && chunks[3u64].width == 4u64);
+    assert_true(chunks[4u64].offset == 44u64 && chunks[4u64].width == 1u64);
+
+    // 5-operand bulk op: 3 Use inputs + 2 early-clobber Def scratches.
+    let ok_specs: [|bve|::BulkOpSpec; 5] = [
+        |bve|::BulkOpSpec {
+            operand: 0u64,
+            access: |bve|::ACCESS_USE,
+            has_tied: false,
+            early_clobber: false,
+            has_fixed_view: false
+        },
+        |bve|::BulkOpSpec {
+            operand: 1u64,
+            access: |bve|::ACCESS_USE,
+            has_tied: false,
+            early_clobber: false,
+            has_fixed_view: false
+        },
+        |bve|::BulkOpSpec {
+            operand: 2u64,
+            access: |bve|::ACCESS_USE,
+            has_tied: false,
+            early_clobber: false,
+            has_fixed_view: false
+        },
+        |bve|::BulkOpSpec {
+            operand: 3u64,
+            access: |bve|::ACCESS_DEF,
+            has_tied: false,
+            early_clobber: true,
+            has_fixed_view: false
+        },
+        |bve|::BulkOpSpec {
+            operand: 4u64,
+            access: |bve|::ACCESS_DEF,
+            has_tied: false,
+            early_clobber: true,
+            has_fixed_view: false
+        }
+    ];
+    let ok_res: |bve|::BulkOperandsResult = |bve|::validate_bulk_operands(@ok_specs[..], 10u64, 11u64, 12u64, 20u64);
+    assert_true(ok_res.ok && ok_res.r0 == 10u64 && ok_res.r3 == 20u64 && ok_res.r4 == 21u64 && ok_res.next_vreg == 22u64);
+
+    // Non-early-clobber scratch rejected.
+    let bad_specs: [|bve|::BulkOpSpec; 5] = [
+        ok_specs[0u64],
+        ok_specs[1u64],
+        ok_specs[2u64],
+        ok_specs[3u64],
+        |bve|::BulkOpSpec {
+            operand: 4u64,
+            access: |bve|::ACCESS_DEF,
+            has_tied: false,
+            early_clobber: false,
+            has_fixed_view: false
+        }
+    ];
+    assert_true(!|bve|::validate_bulk_operands(@bad_specs[..], 10u64, 11u64, 12u64, 20u64).ok);
+}
+
+public machine test_view_backing_roots_and_field_bytes()
+    satisfies BytesViewHomesAndExtentTests::run
+    crashes? Trap
+{
+    assert_true(|bve|::own_view_root(|bve|::SLOT_KIND_PARAM, 5u64) == 5u64);
+    assert_true(|bve|::own_view_root(|bve|::SLOT_KIND_BLOCK_PARAM, 5u64) == |bve|::NO_ID);
+
+    // BlockParameter slot 20 (block 2) has two incoming edges:
+    //   - from param slot 1 (direct root)
+    //   - from self slot 20 (cyclic backedge, handled safely via explored set!)
+    let views: [|bve|::ByteViewHome; 1] = [|bve|::ByteViewHome { slot_id: 30u64, source_slot: 20u64, root_slot: |bve|::NO_ID, root_length: 99u64 }];
+    let decls: [|bve|::SlotDecl; 2] = [
+        |bve|::SlotDecl { slot_id: 1u64, kind: |bve|::SLOT_KIND_PARAM, block_id: 0u64 },
+        |bve|::SlotDecl {
+            slot_id: 20u64,
+            kind: |bve|::SLOT_KIND_BLOCK_PARAM,
+            block_id: 2u64
+        }
+    ];
+    let edges: [|bve|::EdgeSlotBinding; 2] = [
+        |bve|::EdgeSlotBinding {
+            target_block: 2u64,
+            param_slot: 20u64,
+            arg_slot: 1u64,
+            empty_steps: true
+        },
+        |bve|::EdgeSlotBinding {
+            target_block: 2u64,
+            param_slot: 20u64,
+            arg_slot: 20u64,
+            empty_steps: true
+        }
+    ];
+    let zr: |bve|::BackingRootEntry = |bve|::BackingRootEntry { root_slot: 0u64, extent_val: 0u64 };
+    mutable roots: [|bve|::BackingRootEntry; 4] = [zr, zr, zr, zr];
+    mutable work_slots: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable work_extents: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable explored: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    let res: |bve|::RootResolveResult = |bve|::resolve_view_backing_roots(
+        30u64,
+        50u64,
+        @views[..],
+        @decls[..],
+        @edges[..],
+        @mutable roots[..],
+        @mutable work_slots[..],
+        @mutable work_extents[..],
+        @mutable explored[..]
+    );
+    assert_true(res.ok && res.count == 1u64 && roots[0u64].root_slot == 1u64 && roots[0u64].extent_val == 99u64);
+
+    // FieldBytes: descriptor vs inline (length_offset + 8) and WriteOnlyBorrow rejection.
+    let fb_desc: |bve|::FieldBytesResult = |bve|::resolve_field_bytes(
+        |bve|::ORIGIN_PARAM,
+        |bve|::STRUCT_ACCESS_MUTABLE,
+        |bve|::STRUCT_ACCESS_SHARED,
+        false,
+        false,
+        true,
+        true,
+        24u64,
+        false,
+        0u64
+    );
+    assert_true(fb_desc.ok && fb_desc.is_descriptor && fb_desc.offset == 24u64);
+
+    let fb_inline: |bve|::FieldBytesResult = |bve|::resolve_field_bytes(
+        |bve|::ORIGIN_AGGREGATE_RESULT,
+        |bve|::STRUCT_ACCESS_OWNED,
+        |bve|::STRUCT_ACCESS_SHARED,
+        false,
+        false,
+        true,
+        false,
+        0u64,
+        true,
+        16u64
+    );
+    assert_true(fb_inline.ok && !fb_inline.is_descriptor && fb_inline.offset == 24u64);
+
+    // WriteOnlyBorrow and linear params are rejected.
+    assert_true(!|bve|::resolve_field_bytes(
+        |bve|::ORIGIN_PARAM,
+        |bve|::STRUCT_ACCESS_OWNED,
+        |bve|::STRUCT_ACCESS_WRITE_ONLY,
+        false,
+        false,
+        true,
+        true,
+        24u64,
+        false,
+        0u64
+    ).ok);
+    assert_true(!|bve|::resolve_field_bytes(
+        |bve|::ORIGIN_PARAM,
+        |bve|::STRUCT_ACCESS_OWNED,
+        |bve|::STRUCT_ACCESS_SHARED,
+        true,
+        false,
+        true,
+        true,
+        24u64,
+        false,
+        0u64
+    ).ok);
+}

@@ -56,13 +56,18 @@ pub(crate) fn view_backing_roots(
     let Some(contract) = source.structural.as_ref() else {
         return Ok(None);
     };
-    if !contract.structural_places.iter().any(|declaration| {
-        declaration.id == place
-            && matches!(declaration.kind, StructuralPlaceKind::BlockParameter { .. })
+    if !contract.structural_place(place).is_some_and(|declaration| {
+        matches!(declaration.kind, StructuralPlaceKind::BlockParameter { .. })
     }) {
         return Ok(None);
     }
     bound_view_roots(source, views, place, extent, &mut Vec::new()).map(Some)
+}
+
+fn push_unique_root(roots: &mut Vec<(PlaceId, ValueId)>, candidate: (PlaceId, ValueId)) {
+    if !roots.contains(&candidate) {
+        roots.push(candidate);
+    }
 }
 
 fn bound_view_roots(
@@ -72,7 +77,8 @@ fn bound_view_roots(
     extent: ValueId,
     explored: &mut Vec<PlaceId>,
 ) -> Result<Vec<(PlaceId, ValueId)>, SelectedInstructionError> {
-    let roots = transitive_view_roots(source, views, parameter, extent, explored)?;
+    let mut roots = Vec::new();
+    transitive_view_roots(source, views, parameter, extent, explored, &mut roots)?;
     if roots.is_empty() {
         return Err(SelectedInstructionError::custody());
     }
@@ -85,18 +91,29 @@ fn transitive_view_roots(
     parameter: PlaceId,
     extent: ValueId,
     explored: &mut Vec<PlaceId>,
-) -> Result<Vec<(PlaceId, ValueId)>, SelectedInstructionError> {
+    roots: &mut Vec<(PlaceId, ValueId)>,
+) -> Result<(), SelectedInstructionError> {
     if explored.contains(&parameter) {
-        return Ok(Vec::new());
+        return Ok(());
     }
     explored.push(parameter);
     if let Some(view) = views.iter().find(|view| view.place == parameter) {
         return match view.root {
-            Some(root) => Ok(vec![(root, view.root_length)]),
-            None => transitive_view_roots(source, views, view.source, view.root_length, explored),
+            Some(root) => {
+                push_unique_root(roots, (root, view.root_length));
+                Ok(())
+            }
+            None => transitive_view_roots(
+                source,
+                views,
+                view.source,
+                view.root_length,
+                explored,
+                roots,
+            ),
         };
     }
-    bound_view_roots_recurse(source, views, parameter, extent, explored)
+    bound_view_roots_recurse(source, views, parameter, extent, explored, roots)
 }
 
 fn bound_view_roots_recurse(
@@ -105,7 +122,8 @@ fn bound_view_roots_recurse(
     parameter: PlaceId,
     extent: ValueId,
     explored: &mut Vec<PlaceId>,
-) -> Result<Vec<(PlaceId, ValueId)>, SelectedInstructionError> {
+    roots: &mut Vec<(PlaceId, ValueId)>,
+) -> Result<(), SelectedInstructionError> {
     let Some(contract) = source.structural.as_ref() else {
         return Err(SelectedInstructionError::custody());
     };
@@ -115,30 +133,8 @@ fn bound_view_roots_recurse(
     let StructuralPlaceKind::BlockParameter { block, .. } = declaration.kind else {
         return Err(SelectedInstructionError::custody());
     };
-    let bound_root = |place: PlaceId,
-                      explored: &mut Vec<PlaceId>|
-     -> Result<Vec<(PlaceId, ValueId)>, SelectedInstructionError> {
-        if views.iter().any(|view| view.place == place) {
-            return transitive_view_roots(source, views, place, extent, explored);
-        }
-        let kind = contract
-            .structural_place(place)
-            .map(|declaration| declaration.kind);
-        match kind {
-            Some(
-                StructuralPlaceKind::Parameter { .. }
-                | StructuralPlaceKind::ByteSequenceLiteral { .. }
-                | StructuralPlaceKind::OperationResult { .. },
-            ) => Ok(vec![(place, extent)]),
-            Some(StructuralPlaceKind::BlockParameter { .. }) => {
-                transitive_view_roots(source, views, place, extent, explored)
-            }
-            _ => Err(SelectedInstructionError::custody()),
-        }
-    };
     let mut bound_edges = 0usize;
     let mut unbound_edges = 0usize;
-    let mut roots: Vec<(PlaceId, ValueId)> = Vec::new();
     for owner in &source.blocks {
         for (target, successor) in super::super::structural_successors(&owner.terminator) {
             if target != block {
@@ -152,9 +148,25 @@ fn bound_view_roots_recurse(
                 }
                 if binding.argument.path.is_empty() {
                     bound = true;
-                    for candidate in bound_root(binding.argument.place, explored)? {
-                        if !roots.contains(&candidate) {
-                            roots.push(candidate);
+                    let arg_place = binding.argument.place;
+                    if views.iter().any(|view| view.place == arg_place) {
+                        transitive_view_roots(source, views, arg_place, extent, explored, roots)?;
+                    } else {
+                        match contract
+                            .structural_place(arg_place)
+                            .map(|declaration| declaration.kind)
+                        {
+                            Some(
+                                StructuralPlaceKind::Parameter { .. }
+                                | StructuralPlaceKind::ByteSequenceLiteral { .. }
+                                | StructuralPlaceKind::OperationResult { .. },
+                            ) => push_unique_root(roots, (arg_place, extent)),
+                            Some(StructuralPlaceKind::BlockParameter { .. }) => {
+                                transitive_view_roots(
+                                    source, views, arg_place, extent, explored, roots,
+                                )?;
+                            }
+                            _ => return Err(SelectedInstructionError::custody()),
                         }
                     }
                 }
@@ -169,5 +181,5 @@ fn bound_view_roots_recurse(
     if bound_edges == 0 || unbound_edges != 0 {
         return Err(SelectedInstructionError::custody());
     }
-    Ok(roots)
+    Ok(())
 }

@@ -1,0 +1,8 @@
+use bytes_view_homes_and_extent_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "bytes_view_homes_and_extent" };
+    _ = builder.tests.group::<|tests|::BytesViewHomesAndExtentTests::run>();
+}
