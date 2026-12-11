@@ -27,16 +27,18 @@ pub(crate) struct FrameTypeMap {
     pub(crate) cases: Vec<(StructuralCaseId, StructuralCaseId)>,
 }
 
-fn map_insert<K: Copy + Eq, V>(table: &mut Vec<(K, V)>, key: K, value: V) {
-    if let Some((_, existing)) = table.iter_mut().find(|(k, _)| *k == key) {
-        *existing = value;
-    } else {
-        table.push((key, value));
+fn map_insert<K: Copy + Ord, V>(table: &mut Vec<(K, V)>, key: K, value: V) {
+    match table.binary_search_by_key(&key, |(existing, _)| *existing) {
+        Ok(slot) => table[slot].1 = value,
+        Err(slot) => table.insert(slot, (key, value)),
     }
 }
 
-fn map_get<K: Copy + Eq, V: Copy>(table: &[(K, V)], key: K) -> Option<V> {
-    table.iter().find_map(|(k, v)| (*k == key).then_some(*v))
+fn map_get<K: Copy + Ord, V: Copy>(table: &[(K, V)], key: K) -> Option<V> {
+    table
+        .binary_search_by_key(&key, |(existing, _)| *existing)
+        .ok()
+        .map(|slot| table[slot].1)
 }
 
 impl FrameTypeMap {
@@ -81,6 +83,14 @@ impl FrameTypeMap {
         }
     }
 
+    fn path_changes(&self, path: &[CanonicalStructuralPathSegment]) -> bool {
+        path.iter().any(|segment| match segment {
+            CanonicalStructuralPathSegment::Field(id) => self.field(*id) != *id,
+            CanonicalStructuralPathSegment::Case(id) => self.case(*id) != *id,
+            _ => false,
+        })
+    }
+
     fn rebind_path(&self, path: &mut [CanonicalStructuralPathSegment]) {
         for segment in path {
             match segment {
@@ -121,9 +131,11 @@ impl FrameTypeMap {
                     clauses.extend([premise.as_mut(), conclusion.as_mut()]);
                 }
                 Proposition::StructuralCaseMembership { subject, case } => {
-                    let mut path = subject.path().to_vec();
-                    self.rebind_path(&mut path);
-                    *subject = StructuralCaseSubject::new(subject.root(), path);
+                    if self.path_changes(subject.path()) {
+                        let mut path = subject.path().to_vec();
+                        self.rebind_path(&mut path);
+                        *subject = StructuralCaseSubject::new(subject.root(), path);
+                    }
                     *case = self.case(*case);
                 }
                 _ => {}

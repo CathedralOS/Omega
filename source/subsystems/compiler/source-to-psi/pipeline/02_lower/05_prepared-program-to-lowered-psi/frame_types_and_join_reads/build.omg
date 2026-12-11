@@ -1,0 +1,8 @@
+use frame_types_and_join_reads_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage05_frame_types_and_join_reads" };
+    _ = builder.tests.group::<|frame_types_and_join_reads_test|::Stage05FrameTypesAndJoinReadsTests::run>();
+}

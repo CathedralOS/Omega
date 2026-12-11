@@ -1,0 +1,119 @@
+// Stage 05 match-join read eligibility and projection-ancestor branch write matching.
+// Mirrors source-rust/.../05_prepared-typed-trees-to-lowered-program/src/lower/join_reads.rs.
+
+public const PLACE_PARENT_ABSENT: u32 = 4294967295u32;
+
+public const JOIN_READ_INELIGIBLE: u32 = 0u32;
+public const JOIN_READ_INVALIDATE_JOIN: u32 = 1u32;
+public const JOIN_READ_NOT_WRITTEN_IN_ARMS: u32 = 2u32;
+public const JOIN_READ_LIFT_TO_BLOCK_PARAMETER: u32 = 3u32;
+
+public data JoinReadContext [copy] {
+    is_integer_carrier: bool;
+    current_block_matches_join: bool;
+    root_identifier: u64;
+    roots_before_split: u64;
+    values_before_split: u64;
+    join_has_structural_parameters: bool;
+    join_has_non_constant_operations: bool;
+}
+
+public data JoinProjectionStep [copy] {
+    is_runtime_index_step: bool;
+    selector_value_identifier: u64;
+}
+
+public data PlaceHierarchyRow [copy] {
+    parent_place_handle: u32;
+}
+
+// Decide whether reading `leaf_place_handle` at a match join can be lifted into
+// an incoming block parameter across branch arrivals:
+// 1. Must be an integer carrier read at the join block for a pre-split root.
+// 2. Every runtime index selector must dominate the split (`selector <= values_before_split`).
+// 3. The join block must carry no structural parameters or non-constant operations
+//    (otherwise the join-read window closes permanently).
+// 4. Either `leaf_place_handle` or one of its projection ancestors must appear in
+//    `branch_written_places`.
+public machine classify_join_read_eligibility(
+    context: JoinReadContext,
+    projection_steps: @[JoinProjectionStep],
+    place_rows: @[PlaceHierarchyRow],
+    leaf_place_handle: u32,
+    branch_written_places: @[u32]
+) -> u32
+    terminates?
+{
+    let basic_match: bool = context.is_integer_carrier && context.current_block_matches_join && context.root_identifier <= context.roots_before_split;
+    match basic_match {
+        false -> JOIN_READ_INELIGIBLE,
+        true ->
+            match all_selectors_dominate_split(projection_steps, context.values_before_split, 0u64) {
+                false -> JOIN_READ_INELIGIBLE,
+                true ->
+                    match context.join_has_structural_parameters || context.join_has_non_constant_operations {
+                        true -> JOIN_READ_INVALIDATE_JOIN,
+                        false ->
+                            match ancestor_written_in_arms(place_rows, leaf_place_handle, branch_written_places, 64u32) {
+                                true -> JOIN_READ_LIFT_TO_BLOCK_PARAMETER,
+                                false -> JOIN_READ_NOT_WRITTEN_IN_ARMS
+                            }
+                    }
+            }
+    }
+
+    machine all_selectors_dominate_split(
+        projection_steps: @[JoinProjectionStep],
+        values_before_split: u64,
+        step_index: u64
+    ) -> bool
+        terminates?
+    {
+        transition step_index >= projection_steps.length {
+            true -> true,
+            false -> {
+                let step: JoinProjectionStep = projection_steps[step_index];
+                match step.is_runtime_index_step && step.selector_value_identifier > values_before_split {
+                    true -> false,
+                    false -> all_selectors_dominate_split(projection_steps, values_before_split, step_index +% 1u64)
+                }
+            }
+        }
+    }
+
+    machine slice_contains_place(
+        branch_written_places: @[u32],
+        target_place: u32,
+        write_index: u64
+    ) -> bool
+        terminates?
+    {
+        transition write_index >= branch_written_places.length {
+            true -> false,
+            false ->
+                match branch_written_places[write_index] == target_place {
+                    true -> true,
+                    false -> slice_contains_place(branch_written_places, target_place, write_index +% 1u64)
+                }
+        }
+    }
+
+    machine ancestor_written_in_arms(
+        place_rows: @[PlaceHierarchyRow],
+        current_place: u32,
+        branch_written_places: @[u32],
+        remaining_steps: u32
+    ) -> bool
+        terminates?
+    {
+        let place_slot: u64 = current_place as u64;
+        transition remaining_steps == 0u32 || current_place == PLACE_PARENT_ABSENT || place_slot >= place_rows.length {
+            true -> false,
+            false ->
+                match slice_contains_place(branch_written_places, current_place, 0u64) {
+                    true -> true,
+                    false -> ancestor_written_in_arms(place_rows, place_rows[place_slot].parent_place_handle, branch_written_places, remaining_steps - 1u32)
+                }
+        }
+    }
+}

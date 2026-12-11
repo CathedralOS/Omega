@@ -1,0 +1,180 @@
+use frame_type_mapping.omg;
+use join_read_eligibility.omg;
+
+public trait Stage05FrameTypesAndJoinReadsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_equal_u32(
+    actual: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_equal_bool(
+    actual: bool,
+    expected: bool
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// 1. Sorted identifier mapping resolves present keys in O(log N) and returns unmapped keys unchanged.
+public machine test_sorted_frame_identifier_lookup()
+    satisfies Stage05FrameTypesAndJoinReadsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable entries: [|frame_type_mapping|::IdentifierMappingEntry; 3];
+    entries[0u64] = |frame_type_mapping|::IdentifierMappingEntry { source_identifier: 10u32, target_identifier: 100u32 };
+    entries[1u64] = |frame_type_mapping|::IdentifierMappingEntry { source_identifier: 25u32, target_identifier: 250u32 };
+    entries[2u64] = |frame_type_mapping|::IdentifierMappingEntry { source_identifier: 90u32, target_identifier: 900u32 };
+    assert_equal_u32(|frame_type_mapping|::lookup_mapped_identifier(@entries[..], 25u32), 250u32);
+    assert_equal_u32(|frame_type_mapping|::lookup_mapped_identifier(@entries[..], 40u32), 40u32);
+}
+
+// 2. Zero-alloc path check detects unchanged paths and rebinds mapped Field/Case segments in place.
+public machine test_path_rebinding_check_and_rewrite()
+    satisfies Stage05FrameTypesAndJoinReadsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable field_map: [|frame_type_mapping|::IdentifierMappingEntry; 1];
+    field_map[0u64] = |frame_type_mapping|::IdentifierMappingEntry { source_identifier: 5u32, target_identifier: 55u32 };
+    mutable case_map: [|frame_type_mapping|::IdentifierMappingEntry; 1];
+    case_map[0u64] = |frame_type_mapping|::IdentifierMappingEntry { source_identifier: 7u32, target_identifier: 77u32 };
+
+    mutable unchanged_path: [|frame_type_mapping|::CanonicalPathSegment; 2];
+    unchanged_path[0u64] = |frame_type_mapping|::CanonicalPathSegment {
+        segment_kind: |frame_type_mapping|::PATH_SEGMENT_FIELD,
+        segment_identifier: 3u32
+    };
+    unchanged_path[1u64] = |frame_type_mapping|::CanonicalPathSegment {
+        segment_kind: |frame_type_mapping|::PATH_SEGMENT_OTHER,
+        segment_identifier: 5u32
+    };
+    assert_equal_bool(|frame_type_mapping|::path_needs_rebinding(@unchanged_path[..], @field_map[..], @case_map[..]), false);
+
+    mutable mapped_path: [|frame_type_mapping|::CanonicalPathSegment; 2];
+    mapped_path[0u64] = |frame_type_mapping|::CanonicalPathSegment {
+        segment_kind: |frame_type_mapping|::PATH_SEGMENT_FIELD,
+        segment_identifier: 5u32
+    };
+    mapped_path[1u64] = |frame_type_mapping|::CanonicalPathSegment {
+        segment_kind: |frame_type_mapping|::PATH_SEGMENT_CASE,
+        segment_identifier: 7u32
+    };
+    assert_equal_bool(|frame_type_mapping|::path_needs_rebinding(@mapped_path[..], @field_map[..], @case_map[..]), true);
+    let rewritten: u32 = |frame_type_mapping|::rebind_path_segments_in_place(@mutable mapped_path[..], @field_map[..], @case_map[..]);
+    assert_equal_u32(rewritten, 2u32);
+    assert_equal_u32(mapped_path[0u64].segment_identifier, 55u32);
+    assert_equal_u32(mapped_path[1u64].segment_identifier, 77u32);
+}
+
+// 3. Join-read eligibility lifts integer reads whose projection ancestor was written inside a branch arm.
+public machine test_join_read_ancestor_write_lifting()
+    satisfies Stage05FrameTypesAndJoinReadsTests::run
+    crashes? Trap
+    terminates?
+{
+    let context: |join_read_eligibility|::JoinReadContext = |join_read_eligibility|::JoinReadContext {
+        is_integer_carrier: true,
+        current_block_matches_join: true,
+        root_identifier: 2u64,
+        roots_before_split: 4u64,
+        values_before_split: 10u64,
+        join_has_structural_parameters: false,
+        join_has_non_constant_operations: false
+    };
+    mutable steps: [|join_read_eligibility|::JoinProjectionStep; 1];
+    steps[0u64] = |join_read_eligibility|::JoinProjectionStep { is_runtime_index_step: true, selector_value_identifier: 8u64 };
+    // Place 0 is root; Place 1 is field projection of Place 0.
+    mutable places: [|join_read_eligibility|::PlaceHierarchyRow; 2];
+    places[0u64] = |join_read_eligibility|::PlaceHierarchyRow {
+        parent_place_handle: |join_read_eligibility|::PLACE_PARENT_ABSENT
+    };
+    places[1u64] = |join_read_eligibility|::PlaceHierarchyRow { parent_place_handle: 0u32 };
+    mutable writes: [u32; 1];
+    writes[0u64] = 0u32;
+
+    assert_equal_u32(
+        |join_read_eligibility|::classify_join_read_eligibility(context, @steps[..], @places[..], 1u32, @writes[..]),
+        |join_read_eligibility|::JOIN_READ_LIFT_TO_BLOCK_PARAMETER
+    );
+
+    writes[0u64] = 99u32;
+    assert_equal_u32(
+        |join_read_eligibility|::classify_join_read_eligibility(context, @steps[..], @places[..], 1u32, @writes[..]),
+        |join_read_eligibility|::JOIN_READ_NOT_WRITTEN_IN_ARMS
+    );
+}
+
+// 4. Post-split runtime selectors stay ineligible and non-constant join operations invalidate join reads.
+public machine test_join_read_selector_dominance_and_invalidation()
+    satisfies Stage05FrameTypesAndJoinReadsTests::run
+    crashes? Trap
+    terminates?
+{
+    let clean_context: |join_read_eligibility|::JoinReadContext = |join_read_eligibility|::JoinReadContext {
+        is_integer_carrier: true,
+        current_block_matches_join: true,
+        root_identifier: 2u64,
+        roots_before_split: 4u64,
+        values_before_split: 10u64,
+        join_has_structural_parameters: false,
+        join_has_non_constant_operations: false
+    };
+    mutable post_split_steps: [|join_read_eligibility|::JoinProjectionStep; 1];
+    post_split_steps[0u64] = |join_read_eligibility|::JoinProjectionStep {
+        is_runtime_index_step: true,
+        selector_value_identifier: 11u64
+    };
+    mutable places: [|join_read_eligibility|::PlaceHierarchyRow; 1];
+    places[0u64] = |join_read_eligibility|::PlaceHierarchyRow {
+        parent_place_handle: |join_read_eligibility|::PLACE_PARENT_ABSENT
+    };
+    mutable writes: [u32; 1];
+    writes[0u64] = 0u32;
+
+    assert_equal_u32(
+        |join_read_eligibility|::classify_join_read_eligibility(clean_context, @post_split_steps[..], @places[..], 0u32, @writes[..]),
+        |join_read_eligibility|::JOIN_READ_INELIGIBLE
+    );
+
+    let effectful_context: |join_read_eligibility|::JoinReadContext = |join_read_eligibility|::JoinReadContext {
+        is_integer_carrier: true,
+        current_block_matches_join: true,
+        root_identifier: 2u64,
+        roots_before_split: 4u64,
+        values_before_split: 10u64,
+        join_has_structural_parameters: false,
+        join_has_non_constant_operations: true
+    };
+    mutable dominating_steps: [|join_read_eligibility|::JoinProjectionStep; 1];
+    dominating_steps[0u64] = |join_read_eligibility|::JoinProjectionStep {
+        is_runtime_index_step: false,
+        selector_value_identifier: 0u64
+    };
+    assert_equal_u32(
+        |join_read_eligibility|::classify_join_read_eligibility(effectful_context, @dominating_steps[..], @places[..], 0u32, @writes[..]),
+        |join_read_eligibility|::JOIN_READ_INVALIDATE_JOIN
+    );
+}
