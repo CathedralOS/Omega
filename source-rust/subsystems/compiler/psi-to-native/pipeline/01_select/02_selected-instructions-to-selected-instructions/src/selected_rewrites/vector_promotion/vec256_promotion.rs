@@ -837,6 +837,7 @@ pub(super) fn promote_vec256(
 
     let mut added_vregs: Vec<VirtualRegister> = Vec::new();
     let mut block_vec256_params: Vec<Vec<Vec256BlockParam>> = vec![Vec::new(); n];
+    let mut param_chunk_by_vreg: Vec<(VirtualRegisterId, (LocalStorageSlotId, u32))> = Vec::new();
 
     if !chunks.is_empty() {
         for b in 0..n {
@@ -939,6 +940,7 @@ pub(super) fn promote_vec256(
                     param_source_value,
                     parameter_index: param_idx,
                 });
+                param_chunk_by_vreg.push((param_vreg, (slot, offset)));
                 param_idx += 1;
             }
         }
@@ -1489,6 +1491,34 @@ pub(super) fn promote_vec256(
                 } else if writes {
                     ext_vec256.clear();
                 }
+            } else if matches!(
+                inst.kind,
+                SelectedInstructionKind::VZeroUpper
+                    | SelectedInstructionKind::NormalizedForeignCall { .. }
+            ) || super::is_call_like_inst(&inst.kind)
+            {
+                // x86-64 has no callee-saved YMM registers and every call / VZeroUpper
+                // clobbers all YMM upper halves. Flush every pending promoted chunk to
+                // its stack slot before the call and drop all cached YMM registers so no
+                // VECTOR256 live range crosses a call or VZeroUpper.
+                let pending_all: Vec<(LocalStorageSlotId, u32)> = pending_flush.clone();
+                for (slot, off) in pending_all {
+                    flush_chunk(
+                        slot,
+                        off,
+                        &mut out,
+                        &slot_vec256,
+                        &mut pending_flush,
+                        &mut local_addr,
+                        next_inst_id,
+                        next_vreg_id,
+                        &mut added_vregs,
+                    );
+                }
+                slot_vec256.clear();
+                slot_qwords.clear();
+                gpr_qword.clear();
+                ext_vec256.clear();
             } else if register_op_purity(&inst.kind).is_none() {
                 // Any call or unknown memory op invalidates external vector cache, and
                 // defensively flushes any local slot whose pointer it consumes.
@@ -1651,25 +1681,10 @@ pub(super) fn promote_vec256(
                 }
             }
 
-            if !inheriting_succs.is_empty() {
-                let saved = SavedVec256State {
-                    slot_vec256,
-                    slot_qwords,
-                    gpr_qword,
-                    pending_flush,
-                    ptr_origin,
-                };
-                if inheriting_succs.len() == 1 {
-                    forwarded_state[inheriting_succs[0]] = Some(saved);
-                } else {
-                    for target_idx in inheriting_succs {
-                        forwarded_state[target_idx] = Some(saved.clone());
-                    }
-                }
-            }
-
-            // 3. Attach edge bindings, inserting `PackedCopy256Reg` when needed to avoid
-            //    duplicate edge arguments, `early_clobber`, or `SameHomeComponents` interference.
+            // 3. Attach edge bindings, inserting at most one `PackedCopy256Reg` per
+            //    `(slot, offset)` chunk across all outgoing edges when needed to avoid
+            //    duplicate edge arguments, `early_clobber`, or `SameHomeComponents`
+            //    interference.
             if !resolved_edges.is_empty() {
                 def_info.clear();
                 last_use.clear();
@@ -1690,70 +1705,85 @@ pub(super) fn promote_vec256(
                     }
                 }
                 let block_params = &block_vec256_params[block_idx];
+                let mut chunk_final_arg: Vec<((LocalStorageSlotId, u32), VirtualRegisterId)> =
+                    Vec::new();
+                let mut used_arg_chunk: Vec<(VirtualRegisterId, (LocalStorageSlotId, u32))> =
+                    Vec::new();
 
                 for (edge_ord, pairs) in resolved_edges {
-                    let mut used_on_edge: Vec<VirtualRegisterId> = Vec::with_capacity(pairs.len());
                     let mut final_bindings = Vec::with_capacity(pairs.len());
-                    for (vp, mut arg_vreg) in pairs {
-                        let matching_param_in_b = block_params
-                            .iter()
-                            .find(|p| p.slot == vp.slot && p.offset == vp.offset)
-                            .map(|p| p.param_vreg);
-                        let dup_on_edge = used_on_edge.contains(&arg_vreg);
-                        if !dup_on_edge {
-                            used_on_edge.push(arg_vreg);
-                        }
-                        let is_param_mismatch =
-                            block_params.iter().any(|p| p.param_vreg == arg_vreg)
-                                && Some(arg_vreg) != matching_param_in_b;
-                        let is_ec_or_interferes =
-                            if let Some(&(def_idx, is_ec)) = def_info.get(arg_vreg.0) {
-                                is_ec
-                                    || matching_param_in_b.is_some_and(|p| {
-                                        last_use.get(p.0).is_some_and(|&u| u > def_idx)
-                                    })
-                            } else {
-                                Some(arg_vreg) != matching_param_in_b
-                            };
-                        let unsupported_origin = added_vregs
-                            .iter()
-                            .chain(function.virtual_registers.iter())
-                            .find(|r| r.id == arg_vreg)
-                            .is_some_and(|r| {
-                                r.scalar_type != packed_vec256_scalar_type()
-                                    || !matches!(
-                                        r.origin,
-                                        VirtualRegisterOrigin::EntryParameter { .. }
-                                            | VirtualRegisterOrigin::BlockParameter { .. }
-                                            | VirtualRegisterOrigin::InstructionResult { .. }
-                                            | VirtualRegisterOrigin::InstructionScratch { .. }
-                                    )
-                            });
-                        if dup_on_edge
-                            || is_param_mismatch
-                            || is_ec_or_interferes
-                            || unsupported_origin
+                    for (vp, raw_arg_vreg) in pairs {
+                        let chunk_key = (vp.slot, vp.offset);
+                        let arg_vreg = if let Some(&chosen) =
+                            sorted_map_get(&chunk_final_arg, chunk_key)
                         {
-                            let copy_id = SelectedInstructionId(*next_inst_id);
-                            *next_inst_id = next_inst_id.saturating_add(1);
-                            let copied = alloc_scratch_vreg(
-                                next_vreg_id,
-                                &mut added_vregs,
-                                packed_vec256_scalar_type(),
-                                vk.vec256_class,
-                                copy_id,
-                                1,
-                            );
-                            out.push(build_inst(
-                                copy_id,
-                                SelectedInstructionKind::PackedCopy256Reg,
-                                vk.copy_256_key,
-                                vk.copy_256_row,
-                                &[arg_vreg, copied],
-                                SelectedInstructionProvenance::default(),
-                            ));
-                            arg_vreg = copied;
-                        }
+                            chosen
+                        } else {
+                            let matching_param_in_b = block_params
+                                .iter()
+                                .find(|p| p.slot == vp.slot && p.offset == vp.offset)
+                                .map(|p| p.param_vreg);
+                            let dup_other_chunk = sorted_map_get(&used_arg_chunk, raw_arg_vreg)
+                                .is_some_and(|&owner| owner != chunk_key);
+                            let param_owner = sorted_map_get(&param_chunk_by_vreg, raw_arg_vreg);
+                            let is_same_slot_param = param_owner == Some(&chunk_key);
+                            let is_param_mismatch =
+                                param_owner.is_some_and(|&owner| owner != chunk_key);
+                            let is_ec_or_interferes =
+                                if let Some(&(def_idx, is_ec)) = def_info.get(raw_arg_vreg.0) {
+                                    is_ec
+                                        || matching_param_in_b.is_some_and(|p| {
+                                            last_use.get(p.0).is_some_and(|&u| u > def_idx)
+                                        })
+                                } else {
+                                    !is_same_slot_param
+                                };
+                            let unsupported_origin = added_vregs
+                                .iter()
+                                .chain(function.virtual_registers.iter())
+                                .find(|r| r.id == raw_arg_vreg)
+                                .is_some_and(|r| {
+                                    r.scalar_type != packed_vec256_scalar_type()
+                                        || !matches!(
+                                            r.origin,
+                                            VirtualRegisterOrigin::EntryParameter { .. }
+                                                | VirtualRegisterOrigin::BlockParameter { .. }
+                                                | VirtualRegisterOrigin::InstructionResult { .. }
+                                                | VirtualRegisterOrigin::InstructionScratch { .. }
+                                        )
+                                });
+                            let chosen = if dup_other_chunk
+                                || is_param_mismatch
+                                || is_ec_or_interferes
+                                || unsupported_origin
+                            {
+                                let copy_id = SelectedInstructionId(*next_inst_id);
+                                *next_inst_id = next_inst_id.saturating_add(1);
+                                let copied = alloc_scratch_vreg(
+                                    next_vreg_id,
+                                    &mut added_vregs,
+                                    packed_vec256_scalar_type(),
+                                    vk.vec256_class,
+                                    copy_id,
+                                    1,
+                                );
+                                out.push(build_inst(
+                                    copy_id,
+                                    SelectedInstructionKind::PackedCopy256Reg,
+                                    vk.copy_256_key,
+                                    vk.copy_256_row,
+                                    &[raw_arg_vreg, copied],
+                                    SelectedInstructionProvenance::default(),
+                                ));
+                                sorted_map_insert(&mut slot_vec256, chunk_key, copied);
+                                copied
+                            } else {
+                                sorted_map_insert(&mut used_arg_chunk, raw_arg_vreg, chunk_key);
+                                raw_arg_vreg
+                            };
+                            sorted_map_insert(&mut chunk_final_arg, chunk_key, chosen);
+                            chosen
+                        };
                         let arg_sv = ensure_edge_arg_source_value(
                             arg_vreg,
                             &mut added_vregs,
@@ -1782,6 +1812,23 @@ pub(super) fn promote_vec256(
                                 parameter: vp.param_vreg,
                             },
                         });
+                    }
+                }
+            }
+
+            if !inheriting_succs.is_empty() {
+                let saved = SavedVec256State {
+                    slot_vec256,
+                    slot_qwords,
+                    gpr_qword,
+                    pending_flush,
+                    ptr_origin,
+                };
+                if inheriting_succs.len() == 1 {
+                    forwarded_state[inheriting_succs[0]] = Some(saved);
+                } else {
+                    for target_idx in inheriting_succs {
+                        forwarded_state[target_idx] = Some(saved.clone());
                     }
                 }
             }
