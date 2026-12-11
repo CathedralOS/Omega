@@ -578,7 +578,7 @@ static ASCII_CLASS_HI: AlignedTable64 = AlignedTable64(build_ascii_class_tables(
 pub(crate) struct FastScanState {
     pub chunk_idx: usize,
     pub token_count: usize,
-    pub prev_cls: u8,
+    pub previous_byte_class: u8,
     pub prev_byte: u8,
     pub prev_in_string: u64,
     pub prev_escaped: u64,
@@ -1363,7 +1363,7 @@ mod aarch64_impl {
             let op_second = operator_lookup(&OP_SECOND);
             let mut chunk_idx = state.chunk_idx;
             let mut token_count = state.token_count;
-            let mut prev_cls_vec = vdupq_n_u8(state.prev_cls);
+            let mut previous_class_vector = vdupq_n_u8(state.previous_byte_class);
 
             while chunk_idx < full_chunks {
                 let chunk_start = chunk_idx * 64;
@@ -1388,12 +1388,12 @@ mod aarch64_impl {
                     break;
                 }
 
-                let ext0 = vextq_u8::<15>(prev_cls_vec, c0);
+                let ext0 = vextq_u8::<15>(previous_class_vector, c0);
                 let ext1 = vextq_u8::<15>(c0, c1);
                 let ext2 = vextq_u8::<15>(c1, c2);
                 let ext3 = vextq_u8::<15>(c2, c3);
 
-                let prev = vgetq_lane_u8::<15>(prev_cls_vec);
+                let prev = vgetq_lane_u8::<15>(previous_class_vector);
                 let first = vgetq_lane_u8::<0>(c0);
                 if (prev & first & (CLS_COLON | CLS_MM)) != 0 {
                     break;
@@ -1484,7 +1484,7 @@ mod aarch64_impl {
 
                 *out_ptr.add(chunk_idx) = starts;
                 token_count += starts.count_ones() as usize;
-                prev_cls_vec = if (starts as i64) < 0 {
+                previous_class_vector = if (starts as i64) < 0 {
                     c3
                 } else {
                     vandq_u8(c3, v13)
@@ -1494,7 +1494,7 @@ mod aarch64_impl {
 
             state.chunk_idx = chunk_idx;
             state.token_count = token_count;
-            state.prev_cls = vgetq_lane_u8::<15>(prev_cls_vec);
+            state.previous_byte_class = vgetq_lane_u8::<15>(previous_class_vector);
             state.prev_byte = if chunk_idx > 0 {
                 *bytes_ptr.add(chunk_idx * 64 - 1)
             } else {
@@ -1543,7 +1543,7 @@ mod aarch64_impl {
             let op_second = operator_lookup(&OP_SECOND);
             let mut chunk_idx = state.chunk_idx;
             let mut token_count = state.token_count;
-            let mut prev_cls_vec = vdupq_n_u8(state.prev_cls);
+            let mut previous_class_vector = vdupq_n_u8(state.previous_byte_class);
             let mut prev_in_string = state.prev_in_string;
             let mut prev_escaped = state.prev_escaped;
             let mut open_string_start = state.open_string_start;
@@ -1565,7 +1565,7 @@ mod aarch64_impl {
                     );
                     if vmaxvq_u8(nl_any) == 0 {
                         *out_ptr.add(chunk_idx) = 0;
-                        prev_cls_vec = zero;
+                        previous_class_vector = zero;
                         chunk_idx += 1;
                         continue;
                     }
@@ -1672,7 +1672,7 @@ mod aarch64_impl {
                         }
                         prev_in_string = ((in_string as i64) >> 63) as u64;
                         prev_escaped = next_prev_escaped;
-                        prev_cls_vec = zero;
+                        previous_class_vector = zero;
                         *out_ptr.add(chunk_idx) = string_starts;
                         token_count += string_starts.count_ones() as usize;
                         chunk_idx += 1;
@@ -1692,7 +1692,7 @@ mod aarch64_impl {
                         vceqq_u8(vandq_u8(c3, v02), v02),
                         bit_mask,
                     );
-                    let prev_last = vgetq_lane_u8::<15>(prev_cls_vec);
+                    let prev_last = vgetq_lane_u8::<15>(previous_class_vector);
                     let p_id_raw = ((prev_last & CLS_IDENT) >> 1) as u64;
                     if (string_starts & (((id_raw & active) << 1) | p_id_raw)) != 0 {
                         break;
@@ -1708,8 +1708,8 @@ mod aarch64_impl {
                             break;
                         }
                     }
-                    let p_ws = (prev_last & CLS_WS) as u64;
-                    let ws_starts = ws & !((ws << 1) | p_ws);
+                    let previous_whitespace_carry = (prev_last & CLS_WS) as u64;
+                    let ws_starts = ws & !((ws << 1) | previous_whitespace_carry);
                     let id_starts = id & !((id << 1) | p_id_raw);
 
                     let Some(continuations) = masked_operator_continuations(
@@ -1749,7 +1749,7 @@ mod aarch64_impl {
                     }
                     prev_in_string = ((in_string as i64) >> 63) as u64;
                     prev_escaped = next_prev_escaped;
-                    prev_cls_vec = if (active as i64) >= 0 {
+                    previous_class_vector = if (active as i64) >= 0 {
                         zero
                     } else if (starts as i64) < 0 {
                         c3
@@ -1863,7 +1863,7 @@ mod aarch64_impl {
                     if active == 0 {
                         prev_in_line_comment = in_lc;
                         prev_slash = next_prev_slash;
-                        prev_cls_vec = zero;
+                        previous_class_vector = zero;
                         *out_ptr.add(chunk_idx) = comment_starts;
                         token_count += comment_starts.count_ones() as usize;
                         chunk_idx += 1;
@@ -1883,7 +1883,7 @@ mod aarch64_impl {
                         vceqq_u8(vandq_u8(c3, v02), v02),
                         bit_mask,
                     );
-                    let prev_last = vgetq_lane_u8::<15>(prev_cls_vec);
+                    let prev_last = vgetq_lane_u8::<15>(previous_class_vector);
                     let p_id_raw = ((prev_last & CLS_IDENT) >> 1) as u64;
                     let ws = ws_raw & active;
                     let id = id_raw & active;
@@ -1896,8 +1896,8 @@ mod aarch64_impl {
                             break;
                         }
                     }
-                    let p_ws = (prev_last & CLS_WS) as u64;
-                    let ws_starts = ws & !((ws << 1) | p_ws);
+                    let previous_whitespace_carry = (prev_last & CLS_WS) as u64;
+                    let ws_starts = ws & !((ws << 1) | previous_whitespace_carry);
                     let id_starts = id & !((id << 1) | p_id_raw);
 
                     let Some(continuations) = masked_operator_continuations(
@@ -1933,7 +1933,7 @@ mod aarch64_impl {
 
                     prev_in_line_comment = in_lc;
                     prev_slash = next_prev_slash;
-                    prev_cls_vec = if (active as i64) >= 0 {
+                    previous_class_vector = if (active as i64) >= 0 {
                         zero
                     } else if (starts as i64) < 0 {
                         c3
@@ -1961,7 +1961,7 @@ mod aarch64_impl {
 
             state.chunk_idx = chunk_idx;
             state.token_count = token_count;
-            state.prev_cls = vgetq_lane_u8::<15>(prev_cls_vec);
+            state.previous_byte_class = vgetq_lane_u8::<15>(previous_class_vector);
             state.prev_byte = if chunk_idx > 0 {
                 *bytes_ptr.add(chunk_idx * 64 - 1)
             } else {
