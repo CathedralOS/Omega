@@ -1,0 +1,405 @@
+/*
+symbol-resolved-trees/symbol-table/module_path_and_scope_index.omg:
+1:1 Omega port of `ModulePathIndex` (`FlatIndexMap<SymbolHandle, Arc<str>>`),
+`MODULE_ORDER_BIT` root-vs-module ordering, and qualified domain leaf extraction
+from `source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/source_symbols/table/{indices.rs,lookup.rs}`.
+*/
+
+public const EMPTY_PATH_BUCKET: u32 = 4294967295u32;
+public const MAX_PATH_ENTRIES: u64 = 4294967294u64;
+public const MODULE_ORDER_FLAG: u32 = 2147483648u32;
+public const MAX_ORDINAL_POSITION: u32 = 2147483647u32;
+
+public data SymbolHandle [copy] {
+    arena_index: u32;
+    generation: u32;
+}
+
+public data PathSpan [copy] {
+    byte_start: u32;
+    byte_length: u32;
+}
+
+public data ModulePathEntry [copy] {
+    symbol_handle: SymbolHandle;
+    path_span: PathSpan;
+}
+
+public data ModulePathLookup [copy] {
+    found: bool;
+    path_span: PathSpan;
+}
+
+public data ModulePathInsertOutcome [copy] {
+    inserted: bool;
+    replaced_existing: bool;
+    entry_count: u64;
+}
+
+public data OrderedScopeCandidate [copy] {
+    order_key: u32;
+    symbol_handle: SymbolHandle;
+}
+
+public data DomainLeafLookup [copy] {
+    has_qualifier: bool;
+    leaf_start: u64;
+    leaf_length: u64;
+}
+
+public machine symbol_handles_equal(
+    left_symbol: SymbolHandle,
+    right_symbol: SymbolHandle
+) -> bool
+    reaches none
+{
+    left_symbol.arena_index == right_symbol.arena_index && left_symbol.generation == right_symbol.generation
+}
+
+public machine hash_symbol_handle(
+    symbol_handle: SymbolHandle
+) -> u64
+    reaches none
+{
+    let packed: u64 = (symbol_handle.arena_index as u64) | ((symbol_handle.generation as u64) << 32u64);
+    let mixed: u64 = packed *% 11400714819323198485u64;
+    mixed ^ (mixed >> 32u64)
+}
+
+machine clear_path_buckets_loop(
+    buckets: @mutable [u32],
+    bucket_index: u64
+)
+    requires bucket_index <= buckets.length
+    reaches none
+    terminates by buckets.length - bucket_index
+{
+    match bucket_index < buckets.length {
+        true -> {
+            buckets[bucket_index] = EMPTY_PATH_BUCKET;
+            clear_path_buckets_loop(buckets, bucket_index + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine module_path_index_clear(
+    buckets: @mutable [u32]
+) -> u64
+    ensures result == 0u64
+    reaches none
+{
+    clear_path_buckets_loop(buckets, 0u64);
+    0u64
+}
+
+machine module_path_lookup_probe_loop(
+    entries: @[ModulePathEntry],
+    entry_count: u64,
+    buckets: @[u32],
+    bucket_mask: u64,
+    target_symbol: SymbolHandle,
+    bucket_index: u64,
+    remaining_probes: u64
+) -> ModulePathLookup
+    requires entry_count <= entries.length && buckets.length > 0u64 && bucket_mask == buckets.length - 1u64 && bucket_index < buckets.length
+    reaches none
+    terminates by remaining_probes
+{
+    match remaining_probes > 0u64 {
+        true -> {
+            let bucket_entry: u32 = buckets[bucket_index];
+            match bucket_entry == EMPTY_PATH_BUCKET {
+                true -> ModulePathLookup {
+                        found: false,
+                        path_span: PathSpan { byte_start: 0u32, byte_length: 0u32 }
+                    },
+                _ -> {
+                    let entry_index: u64 = bucket_entry as u64;
+                    match entry_index < entry_count && entry_index < entries.length {
+                        true -> {
+                            let entry: ModulePathEntry = entries[entry_index];
+                            match symbol_handles_equal(entry.symbol_handle, target_symbol) {
+                                true -> ModulePathLookup { found: true, path_span: entry.path_span },
+                                _ -> {
+                                    let next_bucket_index: u64 = (bucket_index + 1u64) & bucket_mask;
+                                    module_path_lookup_probe_loop(
+                                        entries,
+                                        entry_count,
+                                        buckets,
+                                        bucket_mask,
+                                        target_symbol,
+                                        next_bucket_index,
+                                        remaining_probes - 1u64
+                                    )
+                                }
+                            }
+                        },
+                        _ -> ModulePathLookup {
+                                found: false,
+                                path_span: PathSpan { byte_start: 0u32, byte_length: 0u32 }
+                            }
+                    }
+                }
+            }
+        },
+        _ -> ModulePathLookup {
+                found: false,
+                path_span: PathSpan { byte_start: 0u32, byte_length: 0u32 }
+            }
+    }
+}
+
+public machine module_path_index_lookup(
+    entries: @[ModulePathEntry],
+    entry_count: u64,
+    buckets: @[u32],
+    target_symbol: SymbolHandle
+) -> ModulePathLookup
+    requires entry_count <= entries.length
+    reaches none
+{
+    let bucket_capacity: u64 = buckets.length;
+    match entry_count == 0u64 || bucket_capacity == 0u64 || (bucket_capacity & (bucket_capacity - 1u64)) != 0u64 {
+        true -> ModulePathLookup {
+                found: false,
+                path_span: PathSpan { byte_start: 0u32, byte_length: 0u32 }
+            },
+        _ -> {
+            let bucket_mask: u64 = bucket_capacity - 1u64;
+            let start_bucket_index: u64 = hash_symbol_handle(target_symbol) & bucket_mask;
+            module_path_lookup_probe_loop(entries, entry_count, buckets, bucket_mask, target_symbol, start_bucket_index, bucket_capacity)
+        }
+    }
+}
+
+machine module_path_insert_probe_loop(
+    entries: @mutable [ModulePathEntry],
+    entry_count: u64,
+    buckets: @mutable [u32],
+    bucket_mask: u64,
+    target_symbol: SymbolHandle,
+    path_span: PathSpan,
+    bucket_index: u64,
+    remaining_probes: u64
+) -> ModulePathInsertOutcome
+    requires entry_count <= entries.length && buckets.length > 0u64 && bucket_mask == buckets.length - 1u64 && bucket_index < buckets.length
+    ensures result.entry_count <= entries.length
+    reaches none
+    terminates by remaining_probes
+{
+    match remaining_probes > 0u64 {
+        true -> {
+            let bucket_entry: u32 = buckets[bucket_index];
+            match bucket_entry == EMPTY_PATH_BUCKET {
+                true -> {
+                    match entry_count < entries.length && entry_count < MAX_PATH_ENTRIES {
+                        true -> {
+                            entries[entry_count] = ModulePathEntry { symbol_handle: target_symbol, path_span: path_span };
+                            buckets[bucket_index] = entry_count as u32;
+                            ModulePathInsertOutcome {
+                                inserted: true,
+                                replaced_existing: false,
+                                entry_count: entry_count + 1u64
+                            }
+                        },
+                        _ -> ModulePathInsertOutcome {
+                                inserted: false,
+                                replaced_existing: false,
+                                entry_count: entry_count
+                            }
+                    }
+                },
+                _ -> {
+                    let entry_index: u64 = bucket_entry as u64;
+                    match entry_index < entry_count && entry_index < entries.length {
+                        true -> {
+                            let existing_symbol: SymbolHandle = entries[entry_index].symbol_handle;
+                            match symbol_handles_equal(existing_symbol, target_symbol) {
+                                true -> {
+                                    entries[entry_index].path_span = path_span;
+                                    ModulePathInsertOutcome {
+                                        inserted: true,
+                                        replaced_existing: true,
+                                        entry_count: entry_count
+                                    }
+                                },
+                                _ -> {
+                                    let next_bucket_index: u64 = (bucket_index + 1u64) & bucket_mask;
+                                    module_path_insert_probe_loop(
+                                        entries,
+                                        entry_count,
+                                        buckets,
+                                        bucket_mask,
+                                        target_symbol,
+                                        path_span,
+                                        next_bucket_index,
+                                        remaining_probes - 1u64
+                                    )
+                                }
+                            }
+                        },
+                        _ -> ModulePathInsertOutcome {
+                                inserted: false,
+                                replaced_existing: false,
+                                entry_count: entry_count
+                            }
+                    }
+                }
+            }
+        },
+        _ -> ModulePathInsertOutcome {
+                inserted: false,
+                replaced_existing: false,
+                entry_count: entry_count
+            }
+    }
+}
+
+public machine module_path_index_insert(
+    entries: @mutable [ModulePathEntry],
+    entry_count: u64,
+    buckets: @mutable [u32],
+    target_symbol: SymbolHandle,
+    path_span: PathSpan
+) -> ModulePathInsertOutcome
+    requires entry_count <= entries.length
+    ensures result.entry_count <= entries.length
+    reaches none
+{
+    let bucket_capacity: u64 = buckets.length;
+    match bucket_capacity == 0u64 || (bucket_capacity & (bucket_capacity - 1u64)) != 0u64 {
+        true -> ModulePathInsertOutcome {
+                inserted: false,
+                replaced_existing: false,
+                entry_count: entry_count
+            },
+        _ -> {
+            let bucket_mask: u64 = bucket_capacity - 1u64;
+            let start_bucket_index: u64 = hash_symbol_handle(target_symbol) & bucket_mask;
+            module_path_insert_probe_loop(entries, entry_count, buckets, bucket_mask, target_symbol, path_span, start_bucket_index, bucket_capacity)
+        }
+    }
+}
+
+// Encode root-vs-module walk order for `ModuleScopeIndex`: root children occupy
+// `0..MODULE_ORDER_FLAG` and module symbols occupy `MODULE_ORDER_FLAG | module_position`.
+public machine module_scope_order_key(
+    is_module_symbol: bool,
+    position: u32
+) -> u32
+    requires position <= MAX_ORDINAL_POSITION
+    reaches none
+{
+    match is_module_symbol {
+        true -> MODULE_ORDER_FLAG | position,
+        _ -> position
+    }
+}
+
+machine insert_ordered_candidate_shift_loop(
+    candidates: @mutable [OrderedScopeCandidate],
+    insert_index: u64,
+    candidate: OrderedScopeCandidate
+)
+    requires insert_index < candidates.length
+    reaches none
+    terminates by insert_index
+{
+    match insert_index > 0u64 {
+        true -> {
+            let previous_index: u64 = insert_index - 1u64;
+            let previous_candidate: OrderedScopeCandidate = candidates[previous_index];
+            match candidate.order_key < previous_candidate.order_key {
+                true -> {
+                    candidates[insert_index] = previous_candidate;
+                    insert_ordered_candidate_shift_loop(candidates, previous_index, candidate)
+                },
+                _ -> {
+                    candidates[insert_index] = candidate;
+                }
+            }
+        },
+        _ -> {
+            candidates[0u64] = candidate;
+        }
+    }
+}
+
+machine sort_ordered_candidates_loop(
+    candidates: @mutable [OrderedScopeCandidate],
+    candidate_index: u64,
+    candidate_count: u64
+)
+    requires candidate_count <= candidates.length && candidate_index <= candidate_count
+    reaches none
+    terminates by candidate_count - candidate_index
+{
+    match candidate_index < candidate_count {
+        true -> {
+            let candidate: OrderedScopeCandidate = candidates[candidate_index];
+            insert_ordered_candidate_shift_loop(candidates, candidate_index, candidate);
+            sort_ordered_candidates_loop(candidates, candidate_index + 1u64, candidate_count)
+        },
+        _ -> {
+        }
+    }
+}
+
+// Sort gathered `ModuleScopeIndex` candidates by `order_key` so root children
+// always precede module symbols in exact original roster order.
+public machine sort_module_scope_candidates(
+    candidates: @mutable [OrderedScopeCandidate],
+    candidate_count: u64
+)
+    requires candidate_count <= candidates.length
+    reaches none
+{
+    match candidate_count > 1u64 {
+        true -> {
+            sort_ordered_candidates_loop(candidates, 1u64, candidate_count);
+        },
+        _ -> {
+        }
+    }
+}
+
+machine scan_last_double_colon_loop(
+    name_bytes: @[u8],
+    scan_index: u64
+) -> DomainLeafLookup
+    requires scan_index <= name_bytes.length
+    reaches none
+    terminates by scan_index
+{
+    match scan_index >= 2u64 {
+        true -> {
+            let first_colon_index: u64 = scan_index - 2u64;
+            let second_colon_index: u64 = scan_index - 1u64;
+            match name_bytes[first_colon_index] == 58u8 && name_bytes[second_colon_index] == 58u8 {
+                true -> DomainLeafLookup {
+                        has_qualifier: true,
+                        leaf_start: scan_index,
+                        leaf_length: name_bytes.length - scan_index
+                    },
+                _ -> scan_last_double_colon_loop(name_bytes, scan_index - 1u64)
+            }
+        },
+        _ -> DomainLeafLookup {
+                has_qualifier: false,
+                leaf_start: 0u64,
+                leaf_length: name_bytes.length
+            }
+    }
+}
+
+// Extract the leaf segment after the final `"::"` separator in a qualified
+// symbol name (1:1 port of `name.rsplit_once("::")` in `insert_module_scope_entry`).
+public machine extract_qualified_domain_leaf(
+    name_bytes: @[u8]
+) -> DomainLeafLookup
+    reaches none
+{
+    scan_last_double_colon_loop(name_bytes, name_bytes.length)
+}

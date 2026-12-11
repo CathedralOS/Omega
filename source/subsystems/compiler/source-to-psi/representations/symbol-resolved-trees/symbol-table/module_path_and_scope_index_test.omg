@@ -1,0 +1,151 @@
+use module_path_and_scope_index.omg as path_scope;
+
+public data ModulePathScopeWorkspace [copy] {
+    entries: [|path_scope|::ModulePathEntry; 16];
+    buckets: [u32; 32];
+    candidates: [|path_scope|::OrderedScopeCandidate; 8];
+}
+
+public trait ModulePathScopeTests {
+    machine run(
+        workspace: @mutable ModulePathScopeWorkspace
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data ModulePathScopeTestFunction = machine(workspace: @mutable ModulePathScopeWorkspace) crashes? Trap terminates?;
+
+public machine with_module_path_scope_workspace<const Test: ModulePathScopeTestFunction>()
+    crashes? Trap
+    terminates?
+{
+    mutable workspace: ModulePathScopeWorkspace;
+    Test(@mutable workspace);
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    terminates?
+{
+    match condition {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_module_path_index_insert_overwrite_and_generation_lookup(
+    workspace: @mutable ModulePathScopeWorkspace
+)
+    satisfies ModulePathScopeTests::run
+    crashes? Trap
+    terminates?
+{
+    let empty_count: u64 = |path_scope|::module_path_index_clear(@mutable workspace.buckets[..]);
+
+    let first_symbol: |path_scope|::SymbolHandle = |path_scope|::SymbolHandle { arena_index: 5u32, generation: 1u32 };
+    let second_symbol: |path_scope|::SymbolHandle = |path_scope|::SymbolHandle { arena_index: 5u32, generation: 2u32 };
+
+    let empty_lookup: |path_scope|::ModulePathLookup = |path_scope|::module_path_index_lookup(
+        @workspace.entries[..],
+        empty_count,
+        @workspace.buckets[..],
+        first_symbol
+    );
+    require_true(!empty_lookup.found);
+
+    let step_one: |path_scope|::ModulePathInsertOutcome = |path_scope|::module_path_index_insert(
+        @mutable workspace.entries[..],
+        empty_count,
+        @mutable workspace.buckets[..],
+        first_symbol,
+        |path_scope|::PathSpan { byte_start: 0u32, byte_length: 9u32 }
+    );
+    require_true(step_one.inserted && !step_one.replaced_existing && step_one.entry_count == 1u64);
+
+    let step_two: |path_scope|::ModulePathInsertOutcome = |path_scope|::module_path_index_insert(
+        @mutable workspace.entries[..],
+        step_one.entry_count,
+        @mutable workspace.buckets[..],
+        second_symbol,
+        |path_scope|::PathSpan { byte_start: 10u32, byte_length: 14u32 }
+    );
+    require_true(step_two.inserted && !step_two.replaced_existing && step_two.entry_count == 2u64);
+
+    // Overwriting an existing symbol updates its path span in place.
+    let step_replace: |path_scope|::ModulePathInsertOutcome = |path_scope|::module_path_index_insert(
+        @mutable workspace.entries[..],
+        step_two.entry_count,
+        @mutable workspace.buckets[..],
+        first_symbol,
+        |path_scope|::PathSpan { byte_start: 24u32, byte_length: 12u32 }
+    );
+    require_true(step_replace.inserted && step_replace.replaced_existing && step_replace.entry_count == 2u64);
+
+    let lookup_first: |path_scope|::ModulePathLookup = |path_scope|::module_path_index_lookup(
+        @workspace.entries[..],
+        step_replace.entry_count,
+        @workspace.buckets[..],
+        first_symbol
+    );
+    let lookup_second: |path_scope|::ModulePathLookup = |path_scope|::module_path_index_lookup(
+        @workspace.entries[..],
+        step_replace.entry_count,
+        @workspace.buckets[..],
+        second_symbol
+    );
+    require_true(lookup_first.found && lookup_first.path_span.byte_start == 24u32 && lookup_first.path_span.byte_length == 12u32);
+    require_true(lookup_second.found && lookup_second.path_span.byte_start == 10u32 && lookup_second.path_span.byte_length == 14u32);
+}
+
+public machine test_module_scope_ordering_and_qualified_domain_leaf(
+    workspace: @mutable ModulePathScopeWorkspace
+)
+    satisfies ModulePathScopeTests::run
+    crashes? Trap
+    terminates?
+{
+    let root_zero: |path_scope|::SymbolHandle = |path_scope|::SymbolHandle { arena_index: 1u32, generation: 1u32 };
+    let root_two: |path_scope|::SymbolHandle = |path_scope|::SymbolHandle { arena_index: 2u32, generation: 1u32 };
+    let mod_zero: |path_scope|::SymbolHandle = |path_scope|::SymbolHandle { arena_index: 3u32, generation: 1u32 };
+    let mod_one: |path_scope|::SymbolHandle = |path_scope|::SymbolHandle { arena_index: 4u32, generation: 1u32 };
+
+    // Interleaved root and module candidates must sort into root-then-module walk order.
+    workspace.candidates[0u64] = |path_scope|::OrderedScopeCandidate {
+        order_key: |path_scope|::module_scope_order_key(true, 1u32),
+        symbol_handle: mod_one
+    };
+    workspace.candidates[1u64] = |path_scope|::OrderedScopeCandidate {
+        order_key: |path_scope|::module_scope_order_key(false, 2u32),
+        symbol_handle: root_two
+    };
+    workspace.candidates[2u64] = |path_scope|::OrderedScopeCandidate {
+        order_key: |path_scope|::module_scope_order_key(true, 0u32),
+        symbol_handle: mod_zero
+    };
+    workspace.candidates[3u64] = |path_scope|::OrderedScopeCandidate {
+        order_key: |path_scope|::module_scope_order_key(false, 0u32),
+        symbol_handle: root_zero
+    };
+
+    |path_scope|::sort_module_scope_candidates(@mutable workspace.candidates[..], 4u64);
+    require_true(|path_scope|::symbol_handles_equal(workspace.candidates[0u64].symbol_handle, root_zero));
+    require_true(|path_scope|::symbol_handles_equal(workspace.candidates[1u64].symbol_handle, root_two));
+    require_true(|path_scope|::symbol_handles_equal(workspace.candidates[2u64].symbol_handle, mod_zero));
+    require_true(|path_scope|::symbol_handles_equal(workspace.candidates[3u64].symbol_handle, mod_one));
+
+    // Qualified domain name `a::b::Leaf` -> leaf starts at byte 6, length 4.
+    let qualified_name: [u8; 10] = [97u8, 58u8, 58u8, 98u8, 58u8, 58u8, 76u8, 101u8, 97u8, 102u8];
+    let qualified_leaf: |path_scope|::DomainLeafLookup = |path_scope|::extract_qualified_domain_leaf(@qualified_name[..]);
+    require_true(qualified_leaf.has_qualifier && qualified_leaf.leaf_start == 6u64 && qualified_leaf.leaf_length == 4u64);
+
+    // Unqualified name `Leaf` -> no qualifier, full span [0..4].
+    let bare_name: [u8; 4] = [76u8, 101u8, 97u8, 102u8];
+    let bare_leaf: |path_scope|::DomainLeafLookup = |path_scope|::extract_qualified_domain_leaf(@bare_name[..]);
+    require_true(!bare_leaf.has_qualifier && bare_leaf.leaf_start == 0u64 && bare_leaf.leaf_length == 4u64);
+}
