@@ -1,0 +1,8 @@
+use structural_transfers_test.omg as sttest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_wire_structural_transfers" };
+    _ = builder.tests.group::<|sttest|::StructuralTransfersTests::run>();
+}

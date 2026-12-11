@@ -1,0 +1,145 @@
+// Pure Omega port of PSI wire structural-transfer foundation validators:
+// `MoveStructuralValue` ownership/multiplicity/carrier/membership validation and
+// `StructuralLeafCopy` / `CaseLeafCopy` copyability and membership validation.
+// Mirrors:
+//   - `source-rust/subsystems/compiler/psi/artifact/wire/src/foundation_validation/machines/storage_foundations/structural_transfers.rs`
+
+public const ERR_OK: u32 = 0u32;
+public const ERR_MOVE_NO_RESULT: u32 = 1u32;
+public const ERR_MOVE_CUSTODY: u32 = 2u32;
+public const ERR_MOVE_SOURCE_ABSENT: u32 = 3u32;
+public const ERR_MOVE_NON_FINITE_PATH: u32 = 4u32;
+public const ERR_MOVE_CARRIER_CHANGED: u32 = 5u32;
+public const ERR_MOVE_NOT_FRESH: u32 = 6u32;
+public const ERR_MOVE_NO_DECLARATION: u32 = 7u32;
+public const ERR_MOVE_LOSES_MEMBERSHIPS: u32 = 8u32;
+public const ERR_CURRENT_SOURCE_MEMBERSHIPS: u32 = 9u32;
+public const ERR_BYTE_TRANSFER_DOMAINS: u32 = 10u32;
+public const ERR_LEAF_COPY_CUSTODY: u32 = 11u32;
+public const ERR_CASE_LEAF_COPY_MEMBERSHIPS: u32 = 12u32;
+
+public const ACCESS_OWNED: u32 = 0u32;
+public const ACCESS_SHARED_BORROW: u32 = 1u32;
+public const ACCESS_MUTABLE_BORROW: u32 = 2u32;
+public const ACCESS_WRITE_ONLY_BORROW: u32 = 3u32;
+
+public const MULT_UNRESTRICTED: u32 = 0u32;
+public const MULT_AFFINE: u32 = 1u32;
+public const MULT_LINEAR: u32 = 2u32;
+
+public data MoveStructuralSpec [copy] {
+    has_structural_result: bool;
+    source_slot: u64;
+    result_slot: u64;
+    source_access: u32;
+    source_path_empty: bool;
+    result_multiplicity: u32;
+    result_has_empty_path_claim: bool;
+    result_has_establishments: bool;
+    source_is_param: bool;
+    source_param_access: u32;
+    has_whole_multiplicity: bool;
+    whole_multiplicity: u32;
+    has_root: bool;
+    has_static_projection: bool;
+    selected_type: u64;
+    result_type: u64;
+    has_projected_override: bool;
+    projected_override_type: u64;
+    is_fresh_op_result: bool;
+    has_declared_contract: bool;
+    move_preserves_quals: bool;
+    moved_owner_carries: bool;
+    current_source_memberships_ok: bool;
+    byte_transfer_ok: bool;
+}
+
+public data LeafCopySpec [copy] {
+    has_structural_result: bool;
+    is_structural_leaf_copy: bool;
+    result_multiplicity: u32;
+    carrier_copyable: bool;
+    result_has_establishments: bool;
+    result_has_claims: bool;
+    result_has_quals: bool;
+    result_has_projected_quals: bool;
+    current_source_memberships_ok: bool;
+    byte_transfer_ok: bool;
+}
+
+public machine validate_move_structural_value(
+    spec: MoveStructuralSpec
+) -> u32 {
+    match !spec.has_structural_result {
+        true -> ERR_MOVE_NO_RESULT,
+        false -> {
+            let cheap_custody_bad: bool = spec.source_access != ACCESS_OWNED || spec.result_multiplicity == MULT_UNRESTRICTED || spec.result_has_establishments
+                || spec.source_slot == spec.result_slot || (!spec.source_path_empty && spec.result_multiplicity != MULT_LINEAR && spec.result_has_empty_path_claim);
+            let source_custody_bad: bool = (spec.source_is_param && spec.source_param_access != ACCESS_OWNED) || (spec.has_whole_multiplicity
+                && spec.whole_multiplicity == MULT_UNRESTRICTED) || (spec.source_path_empty && (!spec.has_whole_multiplicity || spec.whole_multiplicity != spec.result_multiplicity));
+            match cheap_custody_bad || source_custody_bad {
+                true -> ERR_MOVE_CUSTODY,
+                false ->
+                    match !spec.has_root {
+                        true -> ERR_MOVE_SOURCE_ABSENT,
+                        false ->
+                            match !spec.has_static_projection {
+                                true -> ERR_MOVE_NON_FINITE_PATH,
+                                false ->
+                                    match spec.selected_type != spec.result_type && (!spec.has_projected_override || spec.projected_override_type != spec.result_type) {
+                                        true -> ERR_MOVE_CARRIER_CHANGED,
+                                        false ->
+                                            match !spec.is_fresh_op_result {
+                                                true -> ERR_MOVE_NOT_FRESH,
+                                                false ->
+                                                    match !spec.has_declared_contract {
+                                                        true -> ERR_MOVE_NO_DECLARATION,
+                                                        false ->
+                                                            match !spec.move_preserves_quals && !spec.moved_owner_carries {
+                                                                true -> ERR_MOVE_LOSES_MEMBERSHIPS,
+                                                                false ->
+                                                                    match !spec.current_source_memberships_ok {
+                                                                        true -> ERR_CURRENT_SOURCE_MEMBERSHIPS,
+                                                                        false ->
+                                                                            match spec.byte_transfer_ok {
+                                                                                true -> ERR_OK,
+                                                                                false -> ERR_BYTE_TRANSFER_DOMAINS
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_structural_leaf_copy(
+    spec: LeafCopySpec
+) -> u32 {
+    match !spec.has_structural_result {
+        true -> ERR_LEAF_COPY_CUSTODY,
+        false -> {
+            let mult_ok: bool = spec.result_multiplicity == MULT_UNRESTRICTED || (spec.result_multiplicity == MULT_AFFINE && spec.carrier_copyable);
+            match spec.result_has_establishments || spec.result_has_claims || !mult_ok {
+                true -> ERR_LEAF_COPY_CUSTODY,
+                false ->
+                    match (spec.result_has_quals || spec.result_has_projected_quals) && !spec.is_structural_leaf_copy {
+                        true -> ERR_CASE_LEAF_COPY_MEMBERSHIPS,
+                        false ->
+                            match !spec.current_source_memberships_ok {
+                                true -> ERR_CURRENT_SOURCE_MEMBERSHIPS,
+                                false ->
+                                    match spec.byte_transfer_ok {
+                                        true -> ERR_OK,
+                                        false -> ERR_BYTE_TRANSFER_DOMAINS
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}

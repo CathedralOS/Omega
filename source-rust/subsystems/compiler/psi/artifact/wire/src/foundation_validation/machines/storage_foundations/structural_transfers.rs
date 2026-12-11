@@ -14,8 +14,21 @@ pub(crate) fn validate_move_structural_value(
     let Some(result) = operation.result.structural() else {
         return malformed("owned value transfer has no structural result");
     };
-    let whole_multiplicity = machine
-        .structural_parameter(source.place)
+    if source.access != terminal_psi::StructuralAccess::Owned
+        || result.multiplicity == StructuralMultiplicity::Unrestricted
+        || !result.qualification_establishments.is_empty()
+        || source.place == result.place
+        || (!source.path.is_empty()
+            && result.multiplicity != StructuralMultiplicity::Linear
+            && result.claims.iter().any(|claim| claim.path.is_empty()))
+    {
+        return malformed("owned value transfer requires owned custody and cannot issue authority");
+    }
+    let source_parameter = machine.structural_parameter(source.place);
+    if source_parameter.is_some_and(|p| p.access != terminal_psi::StructuralAccess::Owned) {
+        return malformed("owned value transfer requires owned custody and cannot issue authority");
+    }
+    let whole_multiplicity = source_parameter
         .map(|parameter| parameter.multiplicity)
         .or_else(|| {
             machine
@@ -23,18 +36,8 @@ pub(crate) fn validate_move_structural_value(
                 .and_then(|(producer, _)| producer.result.structural())
                 .map(|result| result.multiplicity)
         });
-    if source.access != terminal_psi::StructuralAccess::Owned
-        || result.multiplicity == StructuralMultiplicity::Unrestricted
-        || whole_multiplicity == Some(StructuralMultiplicity::Unrestricted)
-        || (!source.path.is_empty()
-            && result.multiplicity != StructuralMultiplicity::Linear
-            && result.claims.iter().any(|claim| claim.path.is_empty()))
-        || !result.qualification_establishments.is_empty()
-        || source.place == result.place
+    if whole_multiplicity == Some(StructuralMultiplicity::Unrestricted)
         || (source.path.is_empty() && whole_multiplicity != Some(result.multiplicity))
-        || machine
-            .structural_parameter(source.place)
-            .is_some_and(|p| p.access != terminal_psi::StructuralAccess::Owned)
     {
         return malformed("owned value transfer requires owned custody and cannot issue authority");
     }
@@ -120,11 +123,14 @@ pub(crate) fn validate_structural_leaf_copy(
     let Some(result) = operation.result.structural() else {
         return malformed("leaf copy has invalid multiplicity or qualification custody");
     };
-    if (result.multiplicity != StructuralMultiplicity::Unrestricted
-        && !(result.multiplicity == StructuralMultiplicity::Affine
-            && is_copyable_carrier(module.types.structural_types.iter(), result.structural_type)))
-        || !result.qualification_establishments.is_empty()
+    if !result.qualification_establishments.is_empty()
         || !result.claims.is_empty()
+        || (result.multiplicity != StructuralMultiplicity::Unrestricted
+            && !(result.multiplicity == StructuralMultiplicity::Affine
+                && is_copyable_carrier(
+                    module.types.structural_types.iter(),
+                    result.structural_type,
+                )))
     {
         return malformed("leaf copy has invalid multiplicity or qualification custody");
     }
