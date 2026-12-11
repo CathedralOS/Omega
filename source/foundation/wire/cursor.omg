@@ -260,12 +260,10 @@ public machine decode_header(
     cursor: @mutable Cursor,
     magic: @[u8; 8],
     expected_version: u32
-) -> HeaderResult
-    terminates?
-{
+) -> HeaderResult {
     let take_r: TakeRangeResult = cursor_take(encoded, cursor, 8);
     match take_r.ok && take_r.start <= take_r.end && take_r.end <= encoded.length && take_r.end - take_r.start == 8 {
-        true -> check_magic(encoded, cursor, take_r.start, take_r.end, magic, expected_version, 0),
+        true -> check_magic(encoded, cursor, take_r.start, take_r.end, magic, expected_version, 0u64),
         _ -> HeaderResult { status: HEADER_TRUNCATED, found_version: 0u32 }
     }
 
@@ -279,13 +277,13 @@ public machine decode_header(
         i: u64
     ) -> HeaderResult
         requires pos <= end && end <= encoded.length
-        requires i <= 8
-        terminates?
+        requires i <= 8u64
+        terminates by 8u64 - i
     {
-        transition i < 8 && pos < end {
+        transition i < 8u64 && pos < end {
             true ->
                 match encoded[pos] == magic[i] {
-                    true -> check_magic(encoded, cursor, pos + 1, end, magic, expected_version, i + 1),
+                    true -> check_magic(encoded, cursor, pos + 1u64, end, magic, expected_version, i + 1u64),
                     _ -> HeaderResult { status: HEADER_WRONG_MAGIC, found_version: 0u32 }
                 },
             _ -> check_version(encoded, cursor, expected_version)

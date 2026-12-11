@@ -143,10 +143,8 @@ public machine write_bytes(
     out: @mutable [u8],
     pos: u64,
     src: @[u8]
-) -> WriteResult
-    terminates?
-{
-    copy_loop(out, pos, src, 0)
+) -> WriteResult {
+    copy_loop(out, pos, src, 0u64)
 
     machine copy_loop(
         out: @mutable [u8],
@@ -155,29 +153,18 @@ public machine write_bytes(
         i: u64
     ) -> WriteResult
         requires i <= src.length
-        terminates?
+        terminates by src.length - i
     {
         transition i < src.length {
-            true -> write_one(out, pos, src, i),
+            true ->
+                match pos < out.length {
+                    true -> {
+                        out[pos] = src[i];
+                        copy_loop(out, pos + 1u64, src, i + 1u64)
+                    },
+                    _ -> WriteResult { ok: false, next_pos: pos }
+                },
             _ -> WriteResult { ok: true, next_pos: pos }
-        }
-    }
-
-    machine write_one(
-        out: @mutable [u8],
-        pos: u64,
-        src: @[u8],
-        i: u64
-    ) -> WriteResult
-        requires i < src.length
-        terminates?
-    {
-        match pos < out.length {
-            true -> {
-                out[pos] = src[i];
-                copy_loop(out, pos + 1, src, i + 1)
-            },
-            _ -> WriteResult { ok: false, next_pos: pos }
         }
     }
 }
@@ -186,9 +173,7 @@ public machine write_u16(
     out: @mutable [u8],
     pos: u64,
     value: u16
-) -> WriteResult
-    terminates?
-{
+) -> WriteResult {
     let enc: [u8; 2] = u16_to_le_bytes(value);
     write_bytes(out, pos, @enc[..])
 }
@@ -197,9 +182,7 @@ public machine write_u32(
     out: @mutable [u8],
     pos: u64,
     value: u32
-) -> WriteResult
-    terminates?
-{
+) -> WriteResult {
     let enc: [u8; 4] = u32_to_le_bytes(value);
     write_bytes(out, pos, @enc[..])
 }
@@ -208,9 +191,7 @@ public machine write_u64(
     out: @mutable [u8],
     pos: u64,
     value: u64
-) -> WriteResult
-    terminates?
-{
+) -> WriteResult {
     let enc: [u8; 8] = u64_to_le_bytes(value);
     write_bytes(out, pos, @enc[..])
 }
@@ -219,9 +200,7 @@ public machine patch_bytes(
     bytes: @mutable [u8],
     offset: u64,
     encoded: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     let res: WriteResult = write_bytes(bytes, offset, encoded);
     res.ok
 }
@@ -230,9 +209,7 @@ public machine push_count_u32(
     out: @mutable [u8],
     pos: u64,
     count: u64
-) -> WriteResult
-    terminates?
-{
+) -> WriteResult {
     match count <= 4294967295u64 {
         true -> write_u32(out, pos, count as u32),
         _ -> WriteResult { ok: false, next_pos: pos }
@@ -243,9 +220,7 @@ public machine push_count_u64(
     out: @mutable [u8],
     pos: u64,
     count: u64
-) -> WriteResult
-    terminates?
-{
+) -> WriteResult {
     write_u64(out, pos, count)
 }
 
@@ -360,9 +335,7 @@ public machine encode_option_u64(
     pos: u64,
     is_some: bool,
     value: u64
-) -> WriteResult
-    terminates?
-{
+) -> WriteResult {
     match is_some {
         true -> write_some(out, pos, value),
         _ -> write_byte(out, pos, 0u8)
@@ -372,9 +345,7 @@ public machine encode_option_u64(
         out: @mutable [u8],
         pos: u64,
         value: u64
-    ) -> WriteResult
-        terminates?
-    {
+    ) -> WriteResult {
         let tag_r: WriteResult = write_byte(out, pos, 1u8);
         match tag_r.ok {
             true -> write_u64(out, tag_r.next_pos, value),
@@ -388,9 +359,7 @@ public machine encode_header(
     pos: u64,
     magic: @[u8; 8],
     version: u32
-) -> WriteResult
-    terminates?
-{
+) -> WriteResult {
     let r1: WriteResult = write_bytes(out, pos, @magic[..]);
     match r1.ok {
         true -> write_u32(out, r1.next_pos, version),
