@@ -183,9 +183,7 @@ impl DomainDefinition {
     /// A normal-return promise for this domain must preserve membership on
     /// the actual returned value, independently of its predicate clauses.
     pub fn requires_result_membership(&self) -> bool {
-        !self.content_projections.is_empty()
-            || self.access_policy.is_some()
-            || !matches!(self.issuance(), DomainIssuance::Unrestricted)
+        !self.content_projections.is_empty() || self.access_policy.is_some()
     }
 
     /// An empty theory has nothing about contents left to translate.
@@ -660,6 +658,9 @@ fn domain_target_matches_carrier(
         }
         None => {}
     }
+    if carrier == target && arguments.is_empty() {
+        return true;
+    }
     let substitutions = if arguments.is_empty() {
         Vec::new()
     } else {
@@ -733,6 +734,9 @@ pub fn expanded_alias_members(
     program: &TypedTrees,
     symbol: SymbolHandle,
 ) -> Result<Vec<(&DomainDefinition, semantic_vocabulary::SemanticDomainId)>, &'static str> {
+    use crate::source_state::{
+        operator::declared_domain_constraints, types::DomainConstraintSubject,
+    };
     use semantic_vocabulary::SemanticDomainId;
     enum Edge {
         Enter(SymbolHandle, SemanticDomainId),
@@ -782,12 +786,20 @@ pub fn expanded_alias_members(
                 return Err("domain alias without a constituent");
             }
             edges.push(Edge::Finish(position));
-            edges.extend(
-                inherited_domain_applications(program, definition)
-                    .into_iter()
-                    .rev()
-                    .map(|(symbol, identity)| Edge::Enter(symbol, identity)),
-            );
+            if program.contains_type_reference(definition.target_type) {
+                edges.extend(
+                    declared_domain_constraints(program, definition.target_type)
+                        .into_iter()
+                        .rev()
+                        .filter(|constraint| {
+                            constraint.subject == DomainConstraintSubject::Declared
+                        })
+                        .map(|constraint| Edge::Enter(constraint.symbol, constraint.semantic_id)),
+                );
+            }
+            if let Some(parent) = refinement_parent(program, definition) {
+                edges.push(Edge::Enter(parent.domain_symbol, parent.semantic_domain));
+            }
             edges.extend(
                 alias
                     .constituents
@@ -1439,26 +1451,30 @@ impl Extend<symbols::SymbolHandle> for StaticArgumentClosure<'_> {
                 self.open = true;
                 return;
             }
-            let matches = |(_, (formal, _)): &(
-                usize,
-                &(
-                    symbols::SymbolHandle,
-                    crate::source_state::types::TypeReferenceHandle,
-                ),
-            )| *formal == symbol;
-            // The original unscoped query substitutes one simultaneous
-            // tuple. An applied scope reads an actual before its own
-            // tuple, retaining the caller's preceding arguments.
-            let binding = if self.scope_starts.is_empty() {
-                self.substitutions.iter().enumerate().find(matches)
+            let binding = if self.substitutions.is_empty() {
+                None
             } else {
-                self.substitutions.iter().enumerate().rev().find(matches)
+                let matches = |(_, (formal, _)): &(
+                    usize,
+                    &(
+                        symbols::SymbolHandle,
+                        crate::source_state::types::TypeReferenceHandle,
+                    ),
+                )| *formal == symbol;
+                // The original unscoped query substitutes one simultaneous
+                // tuple. An applied scope reads an actual before its own
+                // tuple, retaining the caller's preceding arguments.
+                if self.scope_starts.is_empty() {
+                    self.substitutions.iter().enumerate().find(matches)
+                } else {
+                    self.substitutions.iter().enumerate().rev().find(matches)
+                }
             };
             if let Some((position, (_, actual))) = binding {
                 let (substitutions, starts) = match self
                     .scope_starts
-                    .iter()
-                    .rposition(|start| *start <= position)
+                    .partition_point(|start| *start <= position)
+                    .checked_sub(1)
                 {
                     Some(frame) => (
                         &self.substitutions[..self.scope_starts[frame]],
@@ -1476,22 +1492,22 @@ impl Extend<symbols::SymbolHandle> for StaticArgumentClosure<'_> {
                     self.open = true;
                     return;
                 }
-            } else if matches!(
-                self.program.symbols.get(symbol).kind,
-                symbols::SymbolKind::TypeParameter
-                    | symbols::SymbolKind::MachineParameter
-                    | symbols::SymbolKind::ConformanceParameter
+            } else {
+                let kind = self.program.symbols.get(symbol).kind;
+                let opens = match kind {
+                    symbols::SymbolKind::TypeParameter | symbols::SymbolKind::MachineParameter => {
+                        !self.rigid_parameters.contains(&symbol)
+                    }
+                    symbols::SymbolKind::ConformanceParameter
                     | symbols::SymbolKind::PropositionParameter
                     | symbols::SymbolKind::Parameter
-                    | symbols::SymbolKind::Local
-            ) && (!self.rigid_parameters.contains(&symbol)
-                || !matches!(
-                    self.program.symbols.get(symbol).kind,
-                    symbols::SymbolKind::TypeParameter | symbols::SymbolKind::MachineParameter
-                ))
-            {
-                self.open = true;
-                return;
+                    | symbols::SymbolKind::Local => true,
+                    _ => false,
+                };
+                if opens {
+                    self.open = true;
+                    return;
+                }
             }
         }
     }
