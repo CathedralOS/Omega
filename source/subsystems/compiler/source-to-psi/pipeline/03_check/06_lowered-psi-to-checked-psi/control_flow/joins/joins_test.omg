@@ -1,0 +1,346 @@
+// Verification suite for Stage 06 join scope, availability, connective normalization,
+// common-conjunct factoring, and simultaneous renaming.
+
+use scope.omg as sc;
+
+public trait JoinsScopeTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// 1. arrival_for_edge and predicate_row lookups across jump and conditional terminators.
+public machine test_arrival_and_predicate_row()
+    satisfies JoinsScopeTests::run
+    crashes? Trap
+    terminates?
+{
+    let cond_term: |sc|::TerminatorInfo = |sc|::TerminatorInfo {
+        kind: |sc|::TERM_CONDITIONAL,
+        edge0: 10u64,
+        target0: 2u64,
+        arg0_start: 0u64,
+        arg0_end: 2u64,
+        edge1: 11u64,
+        target1: 3u64,
+        arg1_start: 2u64,
+        arg1_end: 5u64
+    };
+    let a0: |sc|::ArrivalMatch = |sc|::arrival_for_edge(cond_term, 10u64);
+    assert_true(a0.found && a0.target == 2u64 && a0.arg_start == 0u64 && a0.arg_end == 2u64);
+    let a1: |sc|::ArrivalMatch = |sc|::arrival_for_edge(cond_term, 11u64);
+    assert_true(a1.found && a1.target == 3u64 && a1.arg_start == 2u64 && a1.arg_end == 5u64);
+    let amiss: |sc|::ArrivalMatch = |sc|::arrival_for_edge(cond_term, 99u64);
+    assert_true(!amiss.found);
+
+    let inv_blocks: [u64; 3] = [1u64, 4u64, 7u64];
+    assert_true(|sc|::predicate_row(@inv_blocks[..], 4u64) == 1u64);
+    assert_true(|sc|::predicate_row(@inv_blocks[..], 9u64) == |sc|::INVALID_ID);
+}
+
+// 2. available_place, available_value, and in_scope (dominance, entry reads, disallowed structural facts).
+public machine test_availability_and_in_scope()
+    satisfies JoinsScopeTests::run
+    crashes? Trap
+    terminates?
+{
+    // Block 0 dominates Block 1 and Block 2; Block 1 does NOT dominate Block 2.
+    let doms: [|sc|::DomInterval; 3] = [
+        |sc|::DomInterval { enter: 0u64, exit: 5u64 },
+        |sc|::DomInterval { enter: 1u64, exit: 2u64 },
+        |sc|::DomInterval { enter: 3u64, exit: 4u64 }
+    ];
+    let places: [|sc|::PlaceRootInfo; 3] = [
+        |sc|::PlaceRootInfo {
+            kind: |sc|::PLACE_PARAM,
+            owner_block: 0u64,
+            position: 0u64,
+            matches_formal: true
+        },
+        |sc|::PlaceRootInfo {
+            kind: |sc|::PLACE_BLOCK_PARAM,
+            owner_block: 1u64,
+            position: 0u64,
+            matches_formal: true
+        },
+        |sc|::PlaceRootInfo {
+            kind: |sc|::PLACE_OTHER,
+            owner_block: 0u64,
+            position: 0u64,
+            matches_formal: true
+        }
+    ];
+    // Value 0: machine parameter (always in scope)
+    // Value 1: bool operation in block 0, allowed bool (dominates block 2 -> true)
+    // Value 2: bool operation in block 0, NOT allowed bool (pure comparison -> false)
+    // Value 3: int operation in block 1 (does NOT dominate block 2, unless in entry_reads!)
+    let values: [|sc|::ValueRowInfo; 4] = [
+        |sc|::ValueRowInfo {
+            origin_kind: |sc|::VAL_MACHINE_PARAM,
+            scalar_kind: |sc|::SCALAR_INT_OR_FLOAT,
+            owner_block: 0u64,
+            root_place: 0u64,
+            op_allowed_bool: false,
+            op_block: 0u64
+        },
+        |sc|::ValueRowInfo {
+            origin_kind: |sc|::VAL_OPERATION,
+            scalar_kind: |sc|::SCALAR_BOOL,
+            owner_block: 0u64,
+            root_place: 0u64,
+            op_allowed_bool: true,
+            op_block: 0u64
+        },
+        |sc|::ValueRowInfo {
+            origin_kind: |sc|::VAL_OPERATION,
+            scalar_kind: |sc|::SCALAR_BOOL,
+            owner_block: 0u64,
+            root_place: 0u64,
+            op_allowed_bool: false,
+            op_block: 0u64
+        },
+        |sc|::ValueRowInfo {
+            origin_kind: |sc|::VAL_OPERATION,
+            scalar_kind: |sc|::SCALAR_INT_OR_FLOAT,
+            owner_block: 1u64,
+            root_place: 0u64,
+            op_allowed_bool: false,
+            op_block: 1u64
+        }
+    ];
+    assert_true(|sc|::available_place(@places[..], @doms[..], true, 2u64, 0u64));
+    assert_true(!|sc|::available_place(@places[..], @doms[..], true, 2u64, 1u64));
+    assert_true(|sc|::available_place(@places[..], @doms[..], true, 1u64, 1u64));
+    assert_true(!|sc|::available_place(@places[..], @doms[..], true, 2u64, 2u64));
+
+    assert_true(|sc|::available_value(@places[..], @values[..], @doms[..], true, 2u64, 0u64));
+    assert_true(|sc|::available_value(@places[..], @values[..], @doms[..], true, 2u64, 1u64));
+    assert_true(!|sc|::available_value(@places[..], @values[..], @doms[..], true, 2u64, 2u64));
+    assert_true(!|sc|::available_value(@places[..], @values[..], @doms[..], true, 2u64, 3u64));
+
+    let nodes: [|sc|::PropNode; 4] = [
+        // 0: scalar fact referencing val 0 & val 3 + place 0
+        |sc|::PropNode {
+            kind: |sc|::PROP_SCALAR_FACT,
+            tag: 1u64,
+            val0: 0u64,
+            val1: 3u64,
+            has_place: true,
+            place_root: 0u64,
+            child_start: 0u64,
+            child_end: 0u64
+        },
+        // 1: disallowed structural fact (Atom / StructuralCaseMembership)
+        |sc|::PropNode {
+            kind: |sc|::PROP_STRUCTURAL_DISALLOWED,
+            tag: 2u64,
+            val0: |sc|::INVALID_ID,
+            val1: |sc|::INVALID_ID,
+            has_place: false,
+            place_root: 0u64,
+            child_start: 0u64,
+            child_end: 0u64
+        },
+        // 2: conjunction of [0, 1]
+        |sc|::PropNode {
+            kind: |sc|::PROP_CONJUNCTION,
+            tag: 0u64,
+            val0: |sc|::INVALID_ID,
+            val1: |sc|::INVALID_ID,
+            has_place: false,
+            place_root: 0u64,
+            child_start: 0u64,
+            child_end: 2u64
+        },
+        // 3: scalar fact referencing val 0 & val 1
+        |sc|::PropNode {
+            kind: |sc|::PROP_SCALAR_FACT,
+            tag: 3u64,
+            val0: 0u64,
+            val1: 1u64,
+            has_place: false,
+            place_root: 0u64,
+            child_start: 0u64,
+            child_end: 0u64
+        }
+    ];
+    let children: [u64; 2] = [0u64, 1u64];
+    let empty_reads: [u64; 0] = [];
+    let with_read3: [u64; 1] = [3u64];
+
+    // Node 0 fails without entry_read 3, passes with entry_read 3!
+    assert_true(!|sc|::in_scope(@places[..], @values[..], @doms[..], true, 2u64, @empty_reads[..], @nodes[..], @children[..], 0u64));
+    assert_true(|sc|::in_scope(@places[..], @values[..], @doms[..], true, 2u64, @with_read3[..], @nodes[..], @children[..], 0u64));
+    // Conjunction node 2 fails because child 1 is PROP_STRUCTURAL_DISALLOWED!
+    assert_true(!|sc|::in_scope(@places[..], @values[..], @doms[..], true, 2u64, @with_read3[..], @nodes[..], @children[..], 2u64));
+    // Leaf scalar fact 3 hits zero-stack fast path -> true!
+    assert_true(|sc|::in_scope(@places[..], @values[..], @doms[..], true, 2u64, @empty_reads[..], @nodes[..], @children[..], 3u64));
+}
+
+// 3. Connective flattening/short-circuiting and O(S + L) common-conjunct factoring across arms.
+public machine test_connective_and_joined_predicate_factoring()
+    satisfies JoinsScopeTests::run
+    crashes? Trap
+    terminates?
+{
+    // Nodes:
+    // 0: Truth
+    // 1: Falsehood
+    // 2: Fact A
+    // 3: Fact B
+    // 4: Fact C
+    // 5: Conjunction(A, B, Truth) -> children [0..3)
+    // 6: Conjunction(A, C, A)     -> children [3..6)
+    let nodes: [|sc|::PropNode; 7] = [
+        |sc|::PropNode {
+            kind: |sc|::PROP_TRUTH,
+            tag: 0u64,
+            val0: |sc|::INVALID_ID,
+            val1: |sc|::INVALID_ID,
+            has_place: false,
+            place_root: 0u64,
+            child_start: 0u64,
+            child_end: 0u64
+        },
+        |sc|::PropNode {
+            kind: |sc|::PROP_FALSEHOOD,
+            tag: 0u64,
+            val0: |sc|::INVALID_ID,
+            val1: |sc|::INVALID_ID,
+            has_place: false,
+            place_root: 0u64,
+            child_start: 0u64,
+            child_end: 0u64
+        },
+        |sc|::PropNode {
+            kind: |sc|::PROP_SCALAR_FACT,
+            tag: 10u64,
+            val0: 0u64,
+            val1: 1u64,
+            has_place: false,
+            place_root: 0u64,
+            child_start: 0u64,
+            child_end: 0u64
+        },
+        |sc|::PropNode {
+            kind: |sc|::PROP_SCALAR_FACT,
+            tag: 20u64,
+            val0: 0u64,
+            val1: 2u64,
+            has_place: false,
+            place_root: 0u64,
+            child_start: 0u64,
+            child_end: 0u64
+        },
+        |sc|::PropNode {
+            kind: |sc|::PROP_SCALAR_FACT,
+            tag: 30u64,
+            val0: 0u64,
+            val1: 3u64,
+            has_place: false,
+            place_root: 0u64,
+            child_start: 0u64,
+            child_end: 0u64
+        },
+        |sc|::PropNode {
+            kind: |sc|::PROP_CONJUNCTION,
+            tag: 0u64,
+            val0: |sc|::INVALID_ID,
+            val1: |sc|::INVALID_ID,
+            has_place: false,
+            place_root: 0u64,
+            child_start: 0u64,
+            child_end: 3u64
+        },
+        |sc|::PropNode {
+            kind: |sc|::PROP_CONJUNCTION,
+            tag: 0u64,
+            val0: |sc|::INVALID_ID,
+            val1: |sc|::INVALID_ID,
+            has_place: false,
+            place_root: 0u64,
+            child_start: 3u64,
+            child_end: 6u64
+        }
+    ];
+    let children: [u64; 6] = [2u64, 3u64, 0u64, 2u64, 4u64, 2u64];
+
+    // Conjunction([5, 6]) flattens nested conjunctions, drops Truth, deduplicates A -> [2, 3, 4]!
+    let pair: [u64; 2] = [5u64, 6u64];
+    mutable flat: [u64; 8];
+    let cr: |sc|::ConnectiveResult = |sc|::normalize_connective(@nodes[..], @children[..], @pair[..], true, @mutable flat[..]);
+    assert_true(cr.kind == |sc|::PROP_CONJUNCTION && cr.child_count == 3u64);
+    assert_true(flat[0u64] == 2u64 && flat[1u64] == 3u64 && flat[2u64] == 4u64);
+
+    // Conjunction([2, Falsehood]) short-circuits to Falsehood!
+    let with_zero: [u64; 2] = [2u64, 1u64];
+    let cr_z: |sc|::ConnectiveResult = |sc|::normalize_connective(@nodes[..], @children[..], @with_zero[..], true, @mutable flat[..]);
+    assert_true(cr_z.kind == |sc|::PROP_FALSEHOOD);
+
+    // Disjunction([5, 6]) factors out common conjunct Fact A (node 2)!
+    mutable arms_out: [u64; 8];
+    mutable common_out: [u64; 8];
+    let jp: |sc|::JoinedPredicateResult = |sc|::factor_joined_predicate(@nodes[..], @children[..], @pair[..], @mutable arms_out[..], @mutable common_out[..]);
+    assert_true(jp.kind == |sc|::PROP_CONJUNCTION);
+    assert_true(jp.common_count == 1u64 && common_out[0u64] == 2u64);
+    assert_true(jp.arm_count == 2u64);
+
+    // Disjunction([3, 4]) has NO common conjuncts -> stays PROP_DISJUNCTION!
+    let disj_pair: [u64; 2] = [3u64, 4u64];
+    let jp_none: |sc|::JoinedPredicateResult = |sc|::factor_joined_predicate(
+        @nodes[..],
+        @children[..],
+        @disj_pair[..],
+        @mutable arms_out[..],
+        @mutable common_out[..]
+    );
+    assert_true(jp_none.kind == |sc|::PROP_DISJUNCTION && jp_none.common_count == 0u64);
+}
+
+// 4. Simultaneous rename_leaf_if_changed avoids false changes and swaps values simultaneously.
+public machine test_rename_leaf_if_changed()
+    satisfies JoinsScopeTests::run
+    crashes? Trap
+    terminates?
+{
+    let fact: |sc|::PropNode = |sc|::PropNode {
+        kind: |sc|::PROP_SCALAR_FACT,
+        tag: 7u64,
+        val0: 10u64,
+        val1: 20u64,
+        has_place: false,
+        place_root: 0u64,
+        child_start: 0u64,
+        child_end: 0u64
+    };
+    // Unrelated renaming -> changed = false!
+    let noop_map: [|sc|::RenamePair; 2] = [
+        |sc|::RenamePair { from_val: 99u64, to_val: 100u64 },
+        |sc|::RenamePair { from_val: 10u64, to_val: 10u64 }
+    ];
+    let r_noop: |sc|::RenameLeafResult = |sc|::rename_leaf_if_changed(fact, @noop_map[..]);
+    assert_true(!r_noop.changed);
+
+    // Simultaneous swap 10 <-> 20 -> changed = true, val0 = 20, val1 = 10!
+    let swap_map: [|sc|::RenamePair; 2] = [
+        |sc|::RenamePair { from_val: 10u64, to_val: 20u64 },
+        |sc|::RenamePair { from_val: 20u64, to_val: 10u64 }
+    ];
+    let r_swap: |sc|::RenameLeafResult = |sc|::rename_leaf_if_changed(fact, @swap_map[..]);
+    assert_true(r_swap.changed && r_swap.node.val0 == 20u64 && r_swap.node.val1 == 10u64);
+}
