@@ -22,16 +22,17 @@ impl BuildLayout {
             "\n"
         };
         let interior = &source[self.body_open_end..self.body_close_start];
-        let mut replacement = source.to_owned();
         if interior.trim().is_empty() {
-            let inner_indent = format!("{}    ", self.machine_indent);
-            replacement.replace_range(
-                self.body_open_end..self.body_close_start,
-                &format!(
-                    "{newline}{inner_indent}{statement}{newline}{}",
-                    self.machine_indent
-                ),
-            );
+            let added = newline.len() * 2 + self.machine_indent.len() * 2 + 4 + statement.len();
+            let mut replacement = String::with_capacity(source.len() - interior.len() + added);
+            replacement.push_str(&source[..self.body_open_end]);
+            replacement.push_str(newline);
+            replacement.push_str(&self.machine_indent);
+            replacement.push_str("    ");
+            replacement.push_str(statement);
+            replacement.push_str(newline);
+            replacement.push_str(&self.machine_indent);
+            replacement.push_str(&source[self.body_close_start..]);
             return Some(replacement);
         }
         let insertion_line_start = source[..self.entry_end_start]
@@ -46,20 +47,24 @@ impl BuildLayout {
         } else {
             ""
         };
-        let indent = format!("{insertion_prefix}{extra_indent}");
-        replacement.insert_str(
-            insertion_line_start,
-            &format!(
-                "{indent}{}{newline}",
-                indent_continuation_lines(statement, &indent, newline)
-            ),
+        let line_count = statement.bytes().filter(|&b| b == b'\n').count() + 1;
+        let indent_len = insertion_prefix.len() + extra_indent.len();
+        let mut replacement = String::with_capacity(
+            source.len() + statement.len() + line_count * (indent_len + newline.len()),
         );
+        replacement.push_str(&source[..insertion_line_start]);
+        for (line_index, line) in statement.split('\n').enumerate() {
+            if line_index > 0 {
+                replacement.push_str(newline);
+            }
+            replacement.push_str(insertion_prefix);
+            replacement.push_str(extra_indent);
+            replacement.push_str(line);
+        }
+        replacement.push_str(newline);
+        replacement.push_str(&source[insertion_line_start..]);
         Some(replacement)
     }
-}
-
-fn indent_continuation_lines(statement: &str, indent: &str, newline: &str) -> String {
-    statement.replace('\n', &format!("{newline}{indent}"))
 }
 
 pub(super) fn discover_build_layout(

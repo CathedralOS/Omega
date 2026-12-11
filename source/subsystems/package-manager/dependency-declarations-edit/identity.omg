@@ -1,0 +1,177 @@
+// Package names, snake_case dependency aliases, and domain-separated BLAKE3 `PackageKey` identities.
+// Mirrors `source-rust/subsystems/package-manager/dependencies/declarations/identity.rs` 1:1.
+
+use {omega}/language/core/cryptography/blake3.omg;
+
+const DOMAIN_PACKAGE_KEY_V1: [u8; 29] = "omega-package-key-identity-v1";
+const TAG_GITHUB: [u8; 6] = "github";
+const TAG_GIT: [u8; 3] = "git";
+const TAG_BUNDLED: [u8; 7] = "bundled";
+const TAG_EXTERNAL_LOCAL: [u8; 14] = "external-local";
+
+machine u64_to_be_bytes(
+    v: u64
+) -> [u8; 8] {
+    [
+        ((v >> 56u64) & 255u64) as u8,
+        ((v >> 48u64) & 255u64) as u8,
+        ((v >> 40u64) & 255u64) as u8,
+        ((v >> 32u64) & 255u64) as u8,
+        ((v >> 24u64) & 255u64) as u8,
+        ((v >> 16u64) & 255u64) as u8,
+        ((v >> 8u64) & 255u64) as u8,
+        (v & 255u64) as u8
+    ]
+}
+
+machine is_ascii_lower(
+    b: u8
+) -> bool {
+    b >= 97u8 && b <= 122u8
+}
+
+machine is_ascii_digit(
+    b: u8
+) -> bool {
+    b >= 48u8 && b <= 57u8
+}
+
+machine snake_case_loop(
+    bytes: @[u8],
+    idx: u64,
+    prev_underscore: bool
+) -> bool
+    requires idx <= bytes.length
+    terminates by bytes.length - idx
+{
+    transition idx >= bytes.length {
+        true -> true,
+        false -> {
+            let b: u8 = bytes[idx];
+            match b == 95u8 {
+                true ->
+                    match prev_underscore {
+                        true -> false,
+                        false -> snake_case_loop(bytes, idx + 1u64, true)
+                    },
+                false ->
+                    match is_ascii_lower(b) || is_ascii_digit(b) {
+                        true -> snake_case_loop(bytes, idx + 1u64, false),
+                        false -> false
+                    }
+            }
+        }
+    }
+}
+
+// 1:1 port of `identity.rs::is_snake_case` / `AliasName::is_valid`.
+public machine is_snake_case(
+    bytes: @[u8]
+) -> bool {
+    match bytes.length == 0u64 {
+        true -> false,
+        false -> {
+            let first: u8 = bytes[0u64];
+            let last: u8 = bytes[bytes.length - 1u64];
+            match is_ascii_lower(first) && last != 95u8 {
+                true -> snake_case_loop(bytes, 0u64, false),
+                false -> false
+            }
+        }
+    }
+}
+
+public machine hash_field_be(
+    hasher: @mutable |blake3|::Hasher,
+    bytes: @[u8]
+) {
+    let len_be: [u8; 8] = u64_to_be_bytes(bytes.length);
+    |blake3|::update_slice(hasher, @len_be[..]);
+    |blake3|::update_slice(hasher, bytes);
+}
+
+public machine hash_optional_field_be(
+    hasher: @mutable |blake3|::Hasher,
+    present: bool,
+    bytes: @[u8]
+) {
+    match present {
+        true -> {
+            |blake3|::update_byte(hasher, 1u8);
+            hash_field_be(hasher, bytes);
+        },
+        false -> |blake3|::update_byte(hasher, 0u8)
+    };
+}
+
+// 1:1 port of `PackageKey::identity` for `SourceLineage::GitHub`.
+public machine package_key_identity_github(
+    hasher: @mutable |blake3|::Hasher,
+    name: @[u8],
+    owner: @[u8],
+    repository: @[u8]
+) -> [u8; 32] {
+    |blake3|::reset(hasher);
+    hash_field_be(hasher, @DOMAIN_PACKAGE_KEY_V1[..]);
+    hash_field_be(hasher, name);
+    hash_field_be(hasher, @TAG_GITHUB[..]);
+    hash_field_be(hasher, owner);
+    hash_field_be(hasher, repository);
+    |blake3|::finalize(hasher)
+}
+
+// 1:1 port of `PackageKey::identity` for generic `SourceLineage::Git`.
+public machine package_key_identity_git(
+    hasher: @mutable |blake3|::Hasher,
+    name: @[u8],
+    transport_tag: @[u8],
+    has_user: bool,
+    user: @[u8],
+    host: @[u8],
+    has_port: bool,
+    port: @[u8],
+    repository_path: @[u8]
+) -> [u8; 32] {
+    |blake3|::reset(hasher);
+    hash_field_be(hasher, @DOMAIN_PACKAGE_KEY_V1[..]);
+    hash_field_be(hasher, name);
+    hash_field_be(hasher, @TAG_GIT[..]);
+    hash_field_be(hasher, transport_tag);
+    hash_optional_field_be(hasher, has_user, user);
+    hash_field_be(hasher, host);
+    hash_optional_field_be(hasher, has_port, port);
+    hash_field_be(hasher, repository_path);
+    |blake3|::finalize(hasher)
+}
+
+// 1:1 port of `PackageKey::identity` for `SourceLineage::Bundled`.
+public machine package_key_identity_bundled(
+    hasher: @mutable |blake3|::Hasher,
+    name: @[u8],
+    library_digest: [u8; 32],
+    directory: @[u8]
+) -> [u8; 32] {
+    |blake3|::reset(hasher);
+    hash_field_be(hasher, @DOMAIN_PACKAGE_KEY_V1[..]);
+    hash_field_be(hasher, name);
+    hash_field_be(hasher, @TAG_BUNDLED[..]);
+    hash_field_be(hasher, @library_digest[..]);
+    hash_field_be(hasher, directory);
+    |blake3|::finalize(hasher)
+}
+
+// 1:1 port of `PackageKey::identity` for `SourceLineage::ExternalLocal`.
+public machine package_key_identity_external_local(
+    hasher: @mutable |blake3|::Hasher,
+    name: @[u8],
+    source_context: @[u8],
+    canonical_path: @[u8]
+) -> [u8; 32] {
+    |blake3|::reset(hasher);
+    hash_field_be(hasher, @DOMAIN_PACKAGE_KEY_V1[..]);
+    hash_field_be(hasher, name);
+    hash_field_be(hasher, @TAG_EXTERNAL_LOCAL[..]);
+    hash_field_be(hasher, source_context);
+    hash_field_be(hasher, canonical_path);
+    |blake3|::finalize(hasher)
+}

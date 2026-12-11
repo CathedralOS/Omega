@@ -36,16 +36,44 @@ pub(crate) struct DependencyImport {
 
 impl DependencyImport {
     pub fn for_edit(trees: &SyntaxTrees, required: bool) -> Self {
-        if let Some((alias, _)) = file_aliases(trees).find(|(_, installed)| *installed) {
-            return Self {
-                alias: alias.to_owned(),
-                insert: false,
-            };
+        let mut base_taken = false;
+        let mut used_suffixes = Vec::new();
+        for (taken, installed) in file_aliases(trees) {
+            if installed {
+                return Self {
+                    alias: taken.to_owned(),
+                    insert: false,
+                };
+            }
+            if taken == "dependency" {
+                base_taken = true;
+            } else if let Some(rest) = taken.strip_prefix("dependency_")
+                && !rest.is_empty()
+                && !rest.starts_with('0')
+                && rest.bytes().all(|byte| byte.is_ascii_digit())
+                && let Ok(suffix) = rest.parse::<u32>()
+                && suffix >= 2
+            {
+                used_suffixes.push(suffix);
+            }
         }
-        let alias = std::iter::once("dependency".to_owned())
-            .chain((2u32..).map(|n| format!("dependency_{n}")))
-            .find(|candidate| !file_aliases(trees).any(|(taken, _)| taken == candidate))
-            .expect("a finite file uses finitely many aliases");
+        let alias = if !base_taken {
+            "dependency".to_owned()
+        } else {
+            used_suffixes.sort_unstable();
+            used_suffixes.dedup();
+            let mut next = 2u32;
+            for suffix in used_suffixes {
+                if suffix == next {
+                    next = next
+                        .checked_add(1)
+                        .expect("a finite file uses finitely many aliases");
+                } else if suffix > next {
+                    break;
+                }
+            }
+            format!("dependency_{next}")
+        };
         Self {
             alias,
             insert: required,

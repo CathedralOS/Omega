@@ -1,0 +1,306 @@
+// Functional & golden-vector tests for `pm_dependency_declarations_edit`.
+
+use {omega}/language/core/cryptography/blake3.omg;
+use {wire}/digest_encoder.omg as dde;
+use identity.omg as id;
+use rendering_and_layout.omg as rl;
+
+public data EditTestBufs {
+    hasher: |blake3|::Hasher;
+    hex: [u8; 64];
+    base: [u8; 64];
+    reg: [u8; 80];
+    dep: [u8; 80];
+    stmt: [u8; 512];
+    out: [u8; 1024];
+    alias_out: [u8; 64];
+    aliases: [|rl|::AliasSpan; 4];
+}
+
+public trait DependencyDeclarationsEditTests {
+    machine run(
+        bufs: @mutable EditTestBufs
+    )
+        crashes? Trap;
+}
+
+public data TestFn = machine(bufs: @mutable EditTestBufs) crashes? Trap;
+
+public machine with_edit_bufs<const Test: TestFn>()
+    crashes? Trap
+{
+    mutable bufs: EditTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine slice_eq_loop(
+    a: @[u8],
+    b: @[u8],
+    idx: u64
+) -> bool
+    requires a.length == b.length
+    requires idx <= a.length
+    terminates by a.length - idx
+{
+    transition idx >= a.length {
+        true -> true,
+        false ->
+            match a[idx] == b[idx] {
+                true -> slice_eq_loop(a, b, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine slice_eq(
+    a: @[u8],
+    b: @[u8]
+) -> bool {
+    match a.length == b.length {
+        true -> slice_eq_loop(a, b, 0u64),
+        false -> false
+    }
+}
+
+// Test 1: snake_case aliases and bit-exact BLAKE3 PackageKey golden vectors from `identity.rs`.
+machine test_snake_case_and_package_key_golden_vectors(
+    bufs: @mutable EditTestBufs
+)
+    satisfies DependencyDeclarationsEditTests::run
+    crashes? Trap
+{
+    let ok1: [u8; 3] = "kit";
+    let ok2: [u8; 10] = "my_pkg_123";
+    let bad_empty: [u8; 0] = "";
+    let bad_upper: [u8; 3] = "Kit";
+    let bad_digit: [u8; 4] = "1pkg";
+    let bad_trail: [u8; 4] = "pkg_";
+    let bad_double: [u8; 6] = "a__b_c";
+    require_true(|id|::is_snake_case(@ok1[..]));
+    require_true(|id|::is_snake_case(@ok2[..]));
+    require_true(!|id|::is_snake_case(@bad_empty[..]));
+    require_true(!|id|::is_snake_case(@bad_upper[..]));
+    require_true(!|id|::is_snake_case(@bad_digit[..]));
+    require_true(!|id|::is_snake_case(@bad_trail[..]));
+    require_true(!|id|::is_snake_case(@bad_double[..]));
+
+    // Golden vector 1: program @ GitHub(example, pkg)
+    let name: [u8; 7] = "program";
+    let owner: [u8; 7] = "example";
+    let repo: [u8; 3] = "pkg";
+    let d_gh: [u8; 32] = |id|::package_key_identity_github(@mutable bufs.hasher, @name[..], @owner[..], @repo[..]);
+    let h_gh: |dde|::HexEncodeResult = |dde|::hex_encode(@d_gh[..], @mutable bufs.hex[..]);
+    let exp_gh: [u8; 64] = "42be2ebbc6b873a7a921b50fb98f11e61a1b876cc1e5dad7437dd3b8871da6f2";
+    require_true(h_gh.ok && h_gh.out_len == 64u64 && slice_eq(@bufs.hex[..], @exp_gh[..]));
+
+    // Golden vector 2: program @ Git(ssh-url, user="git", host="git.example", port="2222", path="org/pkg")
+    let tr: [u8; 7] = "ssh-url";
+    let usr: [u8; 3] = "git";
+    let host: [u8; 11] = "git.example";
+    let port: [u8; 4] = "2222";
+    let rpath: [u8; 7] = "org/pkg";
+    let d_ssh: [u8; 32] = |id|::package_key_identity_git(@mutable bufs.hasher, @name[..], @tr[..], true, @usr[..], @host [..], true, @port[..], @rpath[..]);
+    let h_ssh: |dde|::HexEncodeResult = |dde|::hex_encode(@d_ssh[..], @mutable bufs.hex[..]);
+    let exp_ssh: [u8; 64] = "f4bbd55786769fc5cd7dc84ccdf017db1e7ee6ce55348837c1d05e94524192fa";
+    require_true(h_ssh.ok && h_ssh.out_len == 64u64 && slice_eq(@bufs.hex[..], @exp_ssh[..]));
+}
+
+// Test 2: Omega string literal escaping, local_base derivation, and collision-free fresh_local.
+machine test_display_literal_local_base_and_fresh_local(
+    bufs: @mutable EditTestBufs
+)
+    satisfies DependencyDeclarationsEditTests::run
+    crashes? Trap
+{
+    let raw: [u8; 9] = [92u8, 34u8, 10u8, 13u8, 9u8, 0u8, 31u8, 127u8, 255u8];
+    let r_esc: |rl|::WriteResult = |rl|::append_display_literal_bytes(@mutable bufs.out[..], 0u64, @raw[..]);
+    let exp_esc: [u8; 28] = "\"\\\\\\\"\\n\\r\\t\\x00\\x1f\\x7f\\xff\"";
+    require_true(r_esc.ok && r_esc.len == 28u64 && slice_eq(@bufs.out[0u64..28u64], @exp_esc[..]));
+
+    // local_base cases
+    let loc1: [u8; 17] = "../library/system";
+    let lb1: |rl|::WriteResult = |rl|::local_base(@loc1[..], @mutable bufs.base[..]);
+    let exp_lb1: [u8; 6] = "system";
+    require_true(lb1.ok && lb1.len == 6u64 && slice_eq(@bufs.base[0u64..6u64], @exp_lb1[..]));
+
+    let loc2: [u8; 30] = "https://example/My--Repo.git//";
+    let lb2: |rl|::WriteResult = |rl|::local_base(@loc2[..], @mutable bufs.base[..]);
+    let exp_lb2: [u8; 7] = "my_repo";
+    require_true(lb2.ok && lb2.len == 7u64 && slice_eq(@bufs.base[0u64..7u64], @exp_lb2[..]));
+
+    let loc3: [u8; 3] = "123";
+    let lb3: |rl|::WriteResult = |rl|::local_base(@loc3[..], @mutable bufs.base[..]);
+    let exp_lb3: [u8; 7] = "package";
+    require_true(lb3.ok && lb3.len == 7u64 && slice_eq(@bufs.base[0u64..7u64], @exp_lb3[..]));
+
+    // fresh_local: skips `sys_reg` and `sys_reg_2`, ignores `sys_reg_02` and `sys_reg_x`, picks `sys_reg_3`
+    let src: [u8; 56] = "let sys_reg = 1; let sys_reg_2 = 2; let sys_reg_02 = 99;";
+    let nm: [u8; 7] = "sys_reg";
+    let fl: |rl|::WriteResult = |rl|::fresh_local(@src[..], @nm[..], @mutable bufs.reg[..]);
+    let exp_fl: [u8; 9] = "sys_reg_3";
+    require_true(fl.ok && fl.len == 9u64 && slice_eq(@bufs.reg[0u64..9u64], @exp_fl[..]));
+}
+
+// Test 3: Canonical dependency statements (unaliased, aliased 3-stmt, Git Named) and import alias selection.
+machine test_canonical_statement_and_dependency_import(
+    bufs: @mutable EditTestBufs
+)
+    satisfies DependencyDeclarationsEditTests::run
+    crashes? Trap
+{
+    let empty: [u8; 0] = "";
+    let imp: [u8; 10] = "dependency";
+    let recv: [u8; 7] = "builder";
+
+    // Unaliased Path with collision on `system_registration` -> `system_registration_2`
+    let prev_src: [u8; 28] = "let system_registration = 0;";
+    let loc: [u8; 16] = "../vendor/system";
+    let s1: |rl|::WriteResult = |rl|::canonical_dependency_statement(
+        |rl|::SRC_PATH,
+        false,
+        @empty[..],
+        @loc[..],
+        @empty[..],
+        |rl|::SEL_ROOT,
+        @empty[..],
+        @prev_src[..],
+        @imp[..],
+        @recv[..],
+        @mutable bufs.base,
+        @mutable bufs.reg,
+        @mutable bufs.dep,
+        @mutable bufs.stmt[..]
+    );
+    let exp1: [u8; 126] = "let system_registration_2: DependencyRegistration = Build::dependency(builder, Source::Path { location: \"../vendor/system\" });";
+    require_true(s1.ok && s1.len == 126u64 && slice_eq(@bufs.stmt[0u64..126u64], @exp1[..]));
+
+    // Aliased Path -> 3-statement journey
+    let al: [u8; 5] = "other";
+    let loc_other: [u8; 8] = "../other";
+    let s2: |rl|::WriteResult = |rl|::canonical_dependency_statement(
+        |rl|::SRC_PATH,
+        true,
+        @al[..],
+        @loc_other[..],
+        @empty[..],
+        |rl|::SEL_ROOT,
+        @empty[..],
+        @empty[..],
+        @imp[..],
+        @recv[..],
+        @mutable bufs.base,
+        @mutable bufs.reg,
+        @mutable bufs.dep,
+        @mutable bufs.stmt[..]
+    );
+    let exp2: [u8; 272] = "mutable other_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: \"../other\" });\n|dependency|::with_alias(@mutable other_dependency, \"other\");\nlet other_registration: DependencyRegistration = Build::dependency(builder, other_dependency);";
+    require_true(s2.ok && s2.len == 272u64 && slice_eq(@bufs.stmt[0u64..272u64], @exp2[..]));
+
+    // Git with Named selection
+    let repo: [u8; 19] = "https://ex.test/mon";
+    let rev: [u8; 7] = "abc1234";
+    let pkg: [u8; 4] = "core";
+    let s3: |rl|::WriteResult = |rl|::canonical_dependency_statement(
+        |rl|::SRC_GIT,
+        false,
+        @empty[..],
+        @repo[..],
+        @rev[..],
+        |rl|::SEL_NAMED,
+        @pkg[..],
+        @empty[..],
+        @imp[..],
+        @recv[..],
+        @mutable bufs.base,
+        @mutable bufs.reg,
+        @mutable bufs.dep,
+        @mutable bufs.stmt[..]
+    );
+    let exp3: [u8; 202] = "let mon_registration: DependencyRegistration = Build::dependency(builder, Source::Git { repository: \"https://ex.test/mon\", revision: \"abc1234\", selection: PackageSelection::Named { package: \"core\" } });";
+    require_true(s3.ok && s3.len == 202u64 && slice_eq(@bufs.stmt[0u64..202u64], @exp3[..]));
+
+    // DependencyImport alias selection: `dependency` taken by non-omega import -> `dependency_2`
+    let pool: [u8; 13] = "dependencypkg";
+    bufs.aliases[0u64] = |rl|::AliasSpan { start: 0u64, len: 10u64, is_dependency_import: false };
+    let ch1: |rl|::DependencyImportChoice = |rl|::dependency_import_for_edit(@bufs.aliases[0u64..1u64], @pool[..], true, @mutable bufs.alias_out[..]);
+    let exp_a2: [u8; 12] = "dependency_2";
+    require_true(ch1.ok && ch1.insert && ch1.alias_len == 12u64 && slice_eq(@bufs.alias_out[0u64..12u64], @exp_a2[..]));
+
+    let body: [u8; 16] = "machine build {}";
+    let inc: |rl|::WriteResult = |rl|::dependency_import_include_in(@bufs.alias_out[0u64..12u64], true, @body[..], @mutable bufs.out[..]);
+    let exp_inc: [u8; 67] = "use {omega}/build/dependency.omg as dependency_2;\n\nmachine build {}";
+    require_true(inc.ok && inc.len == 67u64 && slice_eq(@bufs.out[0u64..67u64], @exp_inc[..]));
+
+    // Existing installed import `pkg` -> reuses `pkg` with insert=false
+    bufs.aliases[1u64] = |rl|::AliasSpan { start: 10u64, len: 3u64, is_dependency_import: true };
+    let ch2: |rl|::DependencyImportChoice = |rl|::dependency_import_for_edit(@bufs.aliases[0u64..2u64], @pool[..], true, @mutable bufs.alias_out[..]);
+    let exp_pkg: [u8; 3] = "pkg";
+    require_true(ch2.ok && !ch2.insert && ch2.alias_len == 3u64 && slice_eq(@bufs.alias_out[0u64..3u64], @exp_pkg[..]));
+}
+
+// Test 4: BuildLayout::insert_statement (empty body, multi-line CRLF/LF continuation indent, inline refusal, source digest).
+machine test_layout_insert_statement_and_source_digest(
+    bufs: @mutable EditTestBufs
+)
+    satisfies DependencyDeclarationsEditTests::run
+    crashes? Trap
+{
+    // Empty body insertion: `machine build(b: @mutable BuildPlan) {}` (len 39, `{` at 37 -> open_end 38, `}` at 38)
+    let src_empty: [u8; 39] = "machine build(b: @mutable BuildPlan) {}";
+    let stmt1: [u8; 8] = "other();";
+    let lay_empty: |rl|::BuildLayout = |rl|::BuildLayout {
+        indent_start: 0u64,
+        indent_len: 0u64,
+        body_open_end: 38u64,
+        body_close_start: 38u64,
+        entry_end_start: 38u64
+    };
+    let r_empty: |rl|::WriteResult = |rl|::layout_insert_statement(lay_empty, @src_empty[..], @stmt1[..], @mutable bufs.out[..]);
+    let exp_empty: [u8; 53] = "machine build(b: @mutable BuildPlan) {\n    other();\n}";
+    require_true(r_empty.ok && r_empty.len == 53u64 && slice_eq(@bufs.out[0u64..53u64], @exp_empty[..]));
+
+    // Non-empty CRLF body with 2-line statement before closing `}`
+    let src_crlf2: [u8; 28] = "machine build() {\r\n    a;\r\n}";
+    let stmt_multi: [u8; 5] = "b;\nc;";
+    let lay_crlf: |rl|::BuildLayout = |rl|::BuildLayout {
+        indent_start: 0u64,
+        indent_len: 0u64,
+        body_open_end: 17u64,
+        body_close_start: 27u64,
+        entry_end_start: 27u64
+    };
+    let r_crlf: |rl|::WriteResult = |rl|::layout_insert_statement(lay_crlf, @src_crlf2[..], @stmt_multi[..], @mutable bufs.out[..]);
+    let exp_crlf: [u8; 44] = "machine build() {\r\n    a;\r\n    b;\r\n    c;\r\n}";
+    require_true(r_crlf.ok && r_crlf.len == 44u64 && slice_eq(@bufs.out[0u64..44u64], @exp_crlf[..]));
+
+    // Inline non-whitespace prefix before `}` must refuse (`ok == false`)
+    let src_inline: [u8; 21] = "machine build() { a;}";
+    let lay_inline: |rl|::BuildLayout = |rl|::BuildLayout {
+        indent_start: 0u64,
+        indent_len: 0u64,
+        body_open_end: 17u64,
+        body_close_start: 20u64,
+        entry_end_start: 20u64
+    };
+    let r_inline: |rl|::WriteResult = |rl|::layout_insert_statement(lay_inline, @src_inline[..], @stmt1[..], @mutable bufs.out[..]);
+    require_true(!r_inline.ok);
+
+    // source_digest distinguishes original vs edited source
+    let d1: [u8; 32] = |rl|::source_digest(@src_empty[..]);
+    let d2: [u8; 32] = |rl|::source_digest(@exp_empty[..]);
+    require_true(!slice_eq(@d1[..], @d2[..]));
+}
