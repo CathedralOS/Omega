@@ -129,32 +129,28 @@ impl PolicySource<'_> {
                 continue;
             }
             let (role, supply) = callable_role(declaration)?;
-            let body = if declaration.supplies_checked_body() {
-                let semantic = self
-                    .typed()
-                    .normalized_hermetic_symbol_identity(declaration.symbol)
-                    .map_err(unavailable)?;
-                let mut bodies = module.machines.iter().filter(|machine| {
-                    machine
-                        .contract
-                        .declaration
-                        .as_ref()
-                        .is_some_and(|contract| {
-                            contract.specialization.is_none()
-                                && module.identities.text(contract.semantic_declaration)
-                                    == Some(semantic.as_str())
-                        })
-                });
-                let (Some(body), None) = (bodies.next(), bodies.next()) else {
-                    return Err(unavailable(format!(
-                        "one checked Build body for `{}`",
-                        declaration.symbol_spelling(),
-                    )));
+            let body =
+                if declaration.supplies_checked_body() {
+                    let mut bodies = self.build().accepted_build_bodies.iter().filter(
+                        |(retained, _)| {
+                            source_compiler::representations::source_symbols::rejoin_declaration(
+                                retained,
+                                &self.typed().symbols,
+                                [declaration.symbol],
+                            )
+                            .is_ok()
+                        },
+                    );
+                    let (Some((_, body)), None) = (bodies.next(), bodies.next()) else {
+                        return Err(unavailable(format!(
+                            "one checked Build body for `{}`",
+                            declaration.symbol_spelling(),
+                        )));
+                    };
+                    Some(*body)
+                } else {
+                    None
                 };
-                Some(body.id)
-            } else {
-                None
-            };
             rows.push(self.callable(
                 &inventory,
                 declaration.symbol,
