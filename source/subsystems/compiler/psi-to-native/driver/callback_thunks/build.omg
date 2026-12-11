@@ -1,0 +1,8 @@
+use callback_thunks_test.omg as cttest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "native_driver_callback_thunks" };
+    _ = builder.tests.group::<|cttest|::CallbackThunksTests::run>();
+}
