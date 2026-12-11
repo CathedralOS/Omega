@@ -98,9 +98,7 @@ public data OptFunctionIndex [copy] {
 public machine digest32_eq(
     a: @[u8; 32],
     b: @[u8; 32]
-) -> bool
-    terminates?
-{
+) -> bool {
     walk(a, b, 0u64)
 
     machine walk(
@@ -109,7 +107,7 @@ public machine digest32_eq(
         i: u64
     ) -> bool
         requires i <= 32u64
-        terminates?
+        terminates by 32u64 - i
     {
         match i < 32u64 {
             false -> true,
@@ -133,9 +131,7 @@ public machine target_eq(
 public machine find_machine_function(
     functions: @[|inst|::PostAllocationMachineFunction],
     machine_id: u64
-) -> OptFunctionIndex
-    terminates?
-{
+) -> OptFunctionIndex {
     transition machine_id > 0u64 {
         true -> {
             let probe: u64 = machine_id - 1u64;
@@ -157,7 +153,8 @@ public machine find_machine_function(
         target: u64,
         i: u64
     ) -> OptFunctionIndex
-        terminates?
+        requires i <= buf.length
+        terminates by buf.length - i
     {
         transition i < buf.length {
             true -> {
@@ -175,9 +172,7 @@ public machine find_machine_function(
 public machine find_selected_function(
     functions: @[SelectedFunctionSummary],
     machine_id: u64
-) -> OptFunctionIndex
-    terminates?
-{
+) -> OptFunctionIndex {
     transition machine_id > 0u64 {
         true -> {
             let probe: u64 = machine_id - 1u64;
@@ -199,7 +194,8 @@ public machine find_selected_function(
         target: u64,
         i: u64
     ) -> OptFunctionIndex
-        terminates?
+        requires i <= buf.length
+        terminates by buf.length - i
     {
         transition i < buf.length {
             true -> {
@@ -218,9 +214,7 @@ public machine find_selected_function(
 public machine recompute_program_identity(
     enc: @mutable |dde|::DomainDigestEncoder,
     roots: @ProgramRoots
-) -> [u8; 32]
-    terminates?
-{
+) -> [u8; 32] {
     |dde|::dde_init(enc, "omega.physical-machine-program.v5");
     |dde|::dde_byte(enc, 0u8);
     |dde|::dde_raw(enc, @roots.psi_fingerprint[..]);
@@ -246,9 +240,7 @@ public machine validate_current_program_integrity(
     phys_functions: @[|inst|::PostAllocationMachineFunction],
     phys_blocks: @[|inst|::PostAllocationMachineBlock],
     phys_insts: @[|inst|::PostAllocationMachineInstruction]
-) -> u8
-    terminates?
-{
+) -> u8 {
     let reg_ok: bool = digest32_eq(@roots.machine_env_identity, @roots.env_identity) && digest32_eq(
         @roots.machine_physical_model_identity,
         @roots.physical_model_identity
@@ -313,7 +305,7 @@ public machine validate_current_program_integrity(
         i: u64
     ) -> u8
         requires phys_slice.length > 0u64 && sel_ids.length == phys_slice.length - 1u64 && i <= sel_ids.length
-        terminates?
+        terminates by sel_ids.length - i
     {
         match i < sel_ids.length {
             true ->
@@ -337,7 +329,7 @@ public machine validate_current_program_integrity(
         i: u64
     ) -> u8
         requires sb_slice.length == pb_slice.length && i <= sb_slice.length
-        terminates?
+        terminates by sb_slice.length - i
     {
         match i < sb_slice.length {
             false -> VAL_OK,
@@ -377,7 +369,7 @@ public machine validate_current_program_integrity(
         i: u64
     ) -> u8
         requires sel_functions.length == phys_functions.length && i <= sel_functions.length
-        terminates?
+        terminates by sel_functions.length - i
     {
         match i < sel_functions.length {
             false -> VAL_OK,
@@ -426,9 +418,7 @@ public machine validate_current_program(
     phys_functions: @[|inst|::PostAllocationMachineFunction],
     phys_blocks: @[|inst|::PostAllocationMachineBlock],
     phys_insts: @[|inst|::PostAllocationMachineInstruction]
-) -> u8
-    terminates?
-{
+) -> u8 {
     let source_ok: bool = digest32_eq(@roots.contracts_identity, @replay.selected_contracts_identity) && digest32_eq(
         @roots.machine_selected_identity,
         @replay.selected_plan_identity
@@ -513,7 +503,7 @@ public machine validate_current_program(
     ) -> bool
         requires cur.length == orig.length
         requires i <= cur.length
-        terminates?
+        terminates by cur.length - i
     {
         transition i < cur.length {
             true -> {

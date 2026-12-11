@@ -11,15 +11,13 @@ public trait HostProvidersTests {
     machine run(
         bufs: @mutable HostProvidersTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data HostProvidersTestFn = machine(bufs: @mutable HostProvidersTestBufs) crashes? Trap terminates?;
+public data HostProvidersTestFn = machine(bufs: @mutable HostProvidersTestBufs) crashes? Trap;
 
 public machine with_host_providers_bufs<const Test: HostProvidersTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: HostProvidersTestBufs;
     Test(@mutable bufs);
@@ -44,7 +42,6 @@ machine test_installation_requires_manifest_and_target(
 )
     satisfies HostProvidersTests::run
     crashes? Trap
-    terminates?
 {
     let manifest_a: |hp|::TerminalArtifactIdentity = |hp|::TerminalArtifactIdentity { w0: 11u64, w1: 22u64, w2: 33u64, w3: 44u64 };
     let semantic_a: |hp|::TerminalArtifactIdentity = |hp|::TerminalArtifactIdentity { w0: 101u64, w1: 202u64, w2: 303u64, w3: 404u64 };
@@ -113,7 +110,6 @@ machine test_from_inputs_and_capacity_guard(
 )
     satisfies HostProvidersTests::run
     crashes? Trap
-    terminates?
 {
     let manifest_a: |hp|::TerminalArtifactIdentity = |hp|::TerminalArtifactIdentity { w0: 1u64, w1: 2u64, w2: 3u64, w3: 4u64 };
     let header: |hp|::CanonicalArtifactHeader = |hp|::CanonicalArtifactHeader {

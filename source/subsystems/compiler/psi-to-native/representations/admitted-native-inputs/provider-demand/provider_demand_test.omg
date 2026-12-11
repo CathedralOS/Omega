@@ -17,15 +17,13 @@ public trait ProviderDemandTests {
     machine run(
         bufs: @mutable ProviderDemandTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data ProviderDemandTestFn = machine(bufs: @mutable ProviderDemandTestBufs) crashes? Trap terminates?;
+public data ProviderDemandTestFn = machine(bufs: @mutable ProviderDemandTestBufs) crashes? Trap;
 
 public machine with_provider_demand_bufs<const Test: ProviderDemandTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: ProviderDemandTestBufs;
     Test(@mutable bufs);
@@ -63,7 +61,6 @@ machine test_from_publication_scopes_and_metadata(
 )
     satisfies ProviderDemandTests::run
     crashes? Trap
-    terminates?
 {
     bufs.requested_boundaries[0u64] = 0u32;
     let art_ok: |pd|::ArtifactPublicationHeader = sample_artifact(true, true);
@@ -130,7 +127,6 @@ machine test_from_saved_program_arrival_and_dedup(
 )
     satisfies ProviderDemandTests::run
     crashes? Trap
-    terminates?
 {
     let art: |pd|::ArtifactPublicationHeader = sample_artifact(true, true);
     let profile: u32 = 1u32;
@@ -270,7 +266,6 @@ machine test_from_saved_shared_library_validation(
 )
     satisfies ProviderDemandTests::run
     crashes? Trap
-    terminates?
 {
     let art: |pd|::ArtifactPublicationHeader = sample_artifact(true, false);
     let inst: |pd|::ProviderInstallationHandle = |pd|::ProviderInstallationHandle {

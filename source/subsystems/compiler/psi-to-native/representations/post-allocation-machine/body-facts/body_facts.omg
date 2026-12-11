@@ -158,7 +158,7 @@ machine refs_equal_iter(
     idx: u64
 ) -> bool
     requires stored_start <= stored.length && len <= stored.length - stored_start && len == actual.length && idx <= len
-    terminates?
+    terminates by len - idx
 {
     transition (idx >= len) {
         true -> true,
@@ -176,9 +176,7 @@ public machine into_framed_body_facts(
     facts: NativeBodyFacts,
     stored_refs: @[MachineFunctionIdentity],
     actual_refs: @[MachineFunctionIdentity]
-) -> FramedBodyFactsOutcome
-    terminates?
-{
+) -> FramedBodyFactsOutcome {
     let r_start: u64 = facts.private_refs_start;
     let r_len: u64 = facts.private_refs_len;
     transition (r_len != actual_refs.length || r_start > stored_refs.length) {

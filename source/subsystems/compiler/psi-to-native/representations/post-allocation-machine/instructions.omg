@@ -89,9 +89,7 @@ public machine find_operand_footprint(
     inst: @PostAllocationMachineInstruction,
     operand_pool: @[|op|::PhysicalOperandFootprint],
     operand: u16
-) -> OptFootprintIndex
-    terminates?
-{
+) -> OptFootprintIndex {
     let start: u64 = inst.operands_range.start;
     let end: u64 = inst.operands_range.end;
     transition start <= end {
@@ -128,7 +126,7 @@ public machine find_operand_footprint(
         target: u16
     ) -> OptFootprintIndex
         requires i <= end && end <= pool.length
-        terminates?
+        terminates by end - i
     {
         match i < end {
             false -> OptFootprintIndex { found: false, index: 0u64 },
@@ -144,9 +142,7 @@ public machine find_operand_footprint(
 public machine count_function_instructions(
     blocks: @[PostAllocationMachineBlock],
     blocks_range: |rv|::SliceRange
-) -> u64
-    terminates?
-{
+) -> u64 {
     match blocks_range.start <= blocks_range.end && blocks_range.end <= blocks.length {
         true -> sum_loop(blocks, blocks_range.start, blocks_range.end, 0u64),
         _ -> 0u64
@@ -160,7 +156,7 @@ public machine count_function_instructions(
     ) -> u64
         requires i <= end && end <=
         blocks.length
-        terminates?
+        terminates by end - i
     {
         match i < end {
             false -> acc,

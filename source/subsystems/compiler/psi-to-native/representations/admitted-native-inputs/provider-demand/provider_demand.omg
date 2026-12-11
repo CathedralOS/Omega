@@ -329,7 +329,7 @@ machine find_entry_contract_iter(
     idx: u64
 ) -> u64
     requires idx <= contracts.length
-    terminates?
+    terminates by contracts.length - idx
 {
     transition (idx >= contracts.length) {
         true -> 18446744073709551615u64,
@@ -350,7 +350,7 @@ machine find_service_schema_iter(
     idx: u64
 ) -> u64
     requires idx <= schemas.length
-    terminates?
+    terminates by schemas.length - idx
 {
     transition (idx >= schemas.length) {
         true -> 18446744073709551615u64,
@@ -372,7 +372,7 @@ machine find_arrival_requirement_iter(
     off: u64
 ) -> u64
     requires start <= methods.length && len <= methods.length - start && off <= len
-    terminates?
+    terminates by len - off
 {
     transition (off >= len) {
         true -> 18446744073709551615u64,
@@ -396,7 +396,7 @@ machine schema_has_requirement_iter(
     off: u64
 ) -> bool
     requires start <= methods.length && len <= methods.length - start && off <= len
-    terminates?
+    terminates by len - off
 {
     transition (off >= len) {
         true -> false,
@@ -425,7 +425,7 @@ machine append_matching_candidates_iter(
     out_len: u64
 ) -> AppendOutcome
     requires idx <= candidates.length && out_len <= out_boundaries.length
-    terminates?
+    terminates by candidates.length - idx
 {
     transition (idx >= candidates.length) {
         true -> AppendOutcome { status: DEMAND_OK, new_len: out_len },
@@ -477,7 +477,7 @@ machine expand_physical_arrival_iter(
     out_len: u64
 ) -> AppendOutcome
     requires sel_idx <= selections.length && out_len <= out_boundaries.length
-    terminates?
+    terminates by selections.length - sel_idx
 {
     transition (sel_idx >= selections.length) {
         true -> AppendOutcome { status: DEMAND_OK, new_len: out_len },
@@ -591,7 +591,7 @@ machine insert_u32_iter(
     key: u32
 )
     requires pos < buf.length
-    terminates?
+    terminates by pos
 {
     transition (pos == 0u64) {
         true -> {
@@ -618,7 +618,7 @@ machine sort_u32_iter(
     idx: u64
 )
     requires len <= buf.length && idx <= len
-    terminates?
+    terminates by len - idx
 {
     transition (idx >= len) {
         true -> {
@@ -638,7 +638,7 @@ machine dedup_sorted_u32_iter(
     write_idx: u64
 ) -> u64
     requires len <= buf.length && read_idx <= len && write_idx <= read_idx && write_idx > 0u64
-    terminates?
+    terminates by len - read_idx
 {
     transition (read_idx >= len) {
         true -> write_idx,
@@ -661,7 +661,6 @@ public machine sort_and_dedup_boundaries(
     len: u64
 ) -> u64
     requires len <= buf.length
-    terminates?
 {
     transition (len <= 1u64) {
         true -> len,
@@ -678,7 +677,7 @@ machine find_boundary_machine_iter(
     idx: u64
 ) -> u64
     requires idx <= machines.length
-    terminates?
+    terminates by machines.length - idx
 {
     transition (idx >= machines.length) {
         true -> 18446744073709551615u64,
@@ -701,7 +700,7 @@ machine collect_labels_iter(
     written: u64
 ) -> AppendOutcome
     requires req_len <= req_boundaries.length && idx <= req_len && written <= out_labels.length
-    terminates?
+    terminates by req_len - idx
 {
     transition (idx >= req_len) {
         true -> AppendOutcome { status: DEMAND_OK, new_len: written },
@@ -743,7 +742,6 @@ machine finish_saved_roots(
     out_labels: @mutable [BoundaryLabel]
 ) -> IssuedDemandOutcome
     requires requested_len <= requested_boundaries.length
-    terminates?
 {
     let dedup_len: u64 = sort_and_dedup_boundaries(requested_boundaries, requested_len);
     transition (dedup_len > requested_boundaries.length) {
@@ -799,7 +797,6 @@ public machine from_saved_program(
     out_labels: @mutable [BoundaryLabel]
 ) -> IssuedDemandOutcome
     requires initial_requested_len <= requested_boundaries.length
-    terminates?
 {
     let attach_status: u32 = check_installation_attach(installation, artifact, profile);
     transition (attach_status != DEMAND_OK) {
@@ -916,7 +913,6 @@ public machine from_saved_shared_library(
     out_labels: @mutable [BoundaryLabel]
 ) -> IssuedDemandOutcome
     requires initial_requested_len <= requested_boundaries.length
-    terminates?
 {
     transition (entry_roots_len == 0u64) {
         true -> fail_outcome(DEMAND_ERR_EMPTY_SHARED_LIBRARY_ROOTS),

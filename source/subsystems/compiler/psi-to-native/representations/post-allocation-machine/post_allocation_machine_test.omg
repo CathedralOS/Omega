@@ -19,19 +19,17 @@ public data PamTestBufs {
     adapter_ops: [|ad|::AdapterOperation; 8];
 }
 
-public data PamTestFn = machine(bufs: @mutable PamTestBufs) crashes? Trap terminates?;
+public data PamTestFn = machine(bufs: @mutable PamTestBufs) crashes? Trap;
 
 public trait PostAllocationMachineTests {
     machine run(
         bufs: @mutable PamTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 public machine with_pam_bufs<const Test: PamTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: PamTestBufs;
     Test(@mutable bufs);
@@ -42,7 +40,6 @@ machine require_true(
 )
     ensures ok
     crashes? Trap
-    terminates?
 {
     match ok {
         true -> {
@@ -57,7 +54,6 @@ machine make_digest(
     seed: u8
 ) -> [u8; 32]
     requires seed <= 200u8
-    terminates?
 {
     mutable out: [u8; 32];
     fill(@mutable out[..], seed, 0u64);
@@ -69,7 +65,7 @@ machine make_digest(
         i: u64
     )
         requires dst.length == 32u64 && seed <= 200u8 && i <= 32u64
-        terminates?
+        terminates by 32u64 - i
     {
         match i < 32u64 {
             true -> {
@@ -84,9 +80,7 @@ machine make_digest(
 
 machine init_valid_program(
     bufs: @mutable PamTestBufs
-)
-    terminates?
-{
+) {
     let linux_x64: |tp|::NativeTarget = |tp|::NativeTarget {
         architecture: |tp|::ARCH_X86_64,
         object_format: |tp|::FMT_ELF,
@@ -179,7 +173,6 @@ machine test_adapter_effects_x86_and_aarch64(
 )
     satisfies PostAllocationMachineTests::run
     crashes? Trap
-    terminates?
 {
     // Verify AArch64 constant MOVZ/MOVN vs MOVK chunk rule.
     require_true(!|ad|::aarch64_constant_needs_movk(0u64));
@@ -254,7 +247,6 @@ machine test_program_identity_and_integrity_validation(
 )
     satisfies PostAllocationMachineTests::run
     crashes? Trap
-    terminates?
 {
     init_valid_program(bufs);
     let ok: u8 = |prog|::validate_current_program_integrity(
@@ -334,7 +326,6 @@ machine test_operand_footprint_lookup_and_instruction_counts(
 )
     satisfies PostAllocationMachineTests::run
     crashes? Trap
-    terminates?
 {
     bufs.footprints[0u64] = |op|::PhysicalOperandFootprint { operand: 0u16, virtual_register: 10u32, view_id: 3u16, .. };
     bufs.footprints[1u64] = |op|::PhysicalOperandFootprint { operand: 2u16, virtual_register: 20u32, view_id: 5u16, .. };
@@ -365,7 +356,6 @@ machine test_replay_correspondence_and_function_lookup(
 )
     satisfies PostAllocationMachineTests::run
     crashes? Trap
-    terminates?
 {
     init_valid_program(bufs);
     // Dense 1-based function lookup + sparse fallback.
