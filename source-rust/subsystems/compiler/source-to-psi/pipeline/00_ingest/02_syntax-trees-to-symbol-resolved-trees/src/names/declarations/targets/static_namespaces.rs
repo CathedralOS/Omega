@@ -56,14 +56,15 @@ fn static_call_target(
             }))
         .then_some(owner)
     });
-    let namespace = symbols.find_top_level_by_name_and_kinds_from_source(
-        receiver_name,
-        &[SymbolKind::Module],
-        reference,
-    );
-    if !namespace.is_some_and(|symbol| symbols.get(symbol).kind == SymbolKind::Module)
-        && declared_owner.is_none()
-    {
+    let has_module_namespace = declared_owner.is_none()
+        && symbols
+            .find_top_level_by_name_and_kinds_from_source(
+                receiver_name,
+                &[SymbolKind::Module],
+                reference,
+            )
+            .is_some_and(|symbol| symbols.get(symbol).kind == SymbolKind::Module);
+    if !has_module_namespace && declared_owner.is_none() {
         // A source-free qualified operation has a declaration too. Only an
         // unbound namespace may reach that default; visible authored owners
         // retain their ordinary selection and never acquire builtin custody.
@@ -139,6 +140,7 @@ pub(in crate::names) fn normalize_expression_module_call(
     if receiver.is_empty() {
         return None;
     }
+    let receiver_count = receiver.len();
     let receiver_name = receiver.joined_path();
     let mut reference = lookup::diagnostic_path_source_span(receiver);
     if reference.source_id == call.target.source_span().source_id {
@@ -146,20 +148,35 @@ pub(in crate::names) fn normalize_expression_module_call(
     }
     let name = format!("{receiver_name}::{}", call.target.as_str());
     let selected = static_call_target(symbols, &receiver_name, &name, reference, path.head_symbol)?;
-    let mut prefix = String::new();
-    for offset in 0..receiver.len() {
-        if !prefix.is_empty() {
-            prefix.push_str("::");
-        }
-        prefix.push_str(expressions.name_path_members(path.members)[offset].as_str());
+    if receiver_count == 1 {
         let module = symbols
-            .find_top_level_by_name_and_kinds_from_source(&prefix, &[SymbolKind::Module], reference)
+            .find_top_level_by_name_and_kinds_from_source(
+                &receiver_name,
+                &[SymbolKind::Module],
+                reference,
+            )
             .unwrap_or_default();
-        expressions.set_name_path_member_symbol_at_offset(
-            path.member_symbols,
-            offset as u32,
-            module,
-        );
+        expressions.set_name_path_member_symbol_at_offset(path.member_symbols, 0, module);
+    } else {
+        let mut prefix = String::with_capacity(receiver_name.len());
+        for offset in 0..receiver_count {
+            if !prefix.is_empty() {
+                prefix.push_str("::");
+            }
+            prefix.push_str(expressions.name_path_members(path.members)[offset].as_str());
+            let module = symbols
+                .find_top_level_by_name_and_kinds_from_source(
+                    &prefix,
+                    &[SymbolKind::Module],
+                    reference,
+                )
+                .unwrap_or_default();
+            expressions.set_name_path_member_symbol_at_offset(
+                path.member_symbols,
+                offset as u32,
+                module,
+            );
+        }
     }
     // The proven static qualifier is no longer a value operand. Retain its
     // scoped lookup outcome on the whole call, not as a missing value read

@@ -1,0 +1,219 @@
+// Stage 02 domain attachment home validation, core Content projection uniqueness,
+// and static namespace call target selection.
+// Mirrors source-rust/.../02_syntax-trees-to-symbol-resolved-trees/src/names/declarations/{domain_attachments.rs,targets/static_namespaces.rs}.
+
+public const TARGET_ABSENT: u32 = 4294967295u32;
+
+public const PROJECTION_STATUS_OK: u32 = 0u32;
+public const PROJECTION_STATUS_FOREIGN_OR_MISSING_DOMAIN: u32 = 1u32;
+public const PROJECTION_STATUS_DUPLICATE_PUBLISHER: u32 = 2u32;
+
+public const STATIC_CALL_NO_MATCH: u32 = 0u32;
+public const STATIC_CALL_BUILTIN_SPECIAL_FORM: u32 = 1u32;
+public const STATIC_CALL_RESOLVED_MACHINE_ENTRY: u32 = 2u32;
+public const STATIC_CALL_RESOLVED_CALLABLE: u32 = 3u32;
+public const STATIC_CALL_UNRESOLVED_IN_NAMESPACE: u32 = 4u32;
+
+public const CANDIDATE_KIND_MACHINE: u32 = 0u32;
+public const CANDIDATE_KIND_OTHER_CALLABLE: u32 = 1u32;
+
+public data DomainProjectionRow [copy] {
+    domain_symbol: u32;
+    projection_symbol: u32;
+}
+
+public data StaticCallCandidateRow [copy] {
+    candidate_symbol: u32;
+    candidate_kind: u32;
+    namespace_parent_symbol: u32;
+    namespace_parent_is_module_or_root: bool;
+    has_declaration_owner: bool;
+}
+
+public data StaticCallDecision [copy] {
+    decision_kind: u32;
+    selected_symbol: u32;
+}
+
+// Validate that a core Content projection names a domain owned by the declaring package.
+public machine validate_content_projection_home(
+    is_content_projection: bool,
+    resolved_domain_symbol: u32,
+    same_source_package: bool
+) -> u32 {
+    match is_content_projection {
+        false -> PROJECTION_STATUS_OK,
+        true ->
+            match resolved_domain_symbol != TARGET_ABSENT && same_source_package {
+                true -> PROJECTION_STATUS_OK,
+                false -> PROJECTION_STATUS_FOREIGN_OR_MISSING_DOMAIN
+            }
+    }
+}
+
+machine find_first_domain_projection(
+    sorted_projections: @[DomainProjectionRow],
+    target_domain_symbol: u32,
+    low: u64,
+    high: u64
+) -> u64
+    terminates?
+{
+    transition low >= high {
+        true -> low,
+        false -> {
+            let middle: u64 = low +% ((high - low) >> 1u64);
+            transition middle >= sorted_projections.length {
+                true -> sorted_projections.length,
+                false ->
+                    match sorted_projections[middle].domain_symbol < target_domain_symbol {
+                        true -> find_first_domain_projection(sorted_projections, target_domain_symbol, middle +% 1u64, high),
+                        false -> find_first_domain_projection(sorted_projections, target_domain_symbol, low, middle)
+                    }
+            }
+        }
+    }
+}
+
+machine check_domain_projection_run(
+    sorted_projections: @[DomainProjectionRow],
+    row_index: u64,
+    target_domain_symbol: u32,
+    first_publisher: u32
+) -> u32
+    terminates?
+{
+    transition row_index >= sorted_projections.length {
+        true -> PROJECTION_STATUS_OK,
+        false -> {
+            let row: DomainProjectionRow = sorted_projections[row_index];
+            match row.domain_symbol == target_domain_symbol {
+                false -> PROJECTION_STATUS_OK,
+                true ->
+                    match first_publisher != TARGET_ABSENT && first_publisher != row.projection_symbol {
+                        true -> PROJECTION_STATUS_DUPLICATE_PUBLISHER,
+                        false -> check_domain_projection_run(sorted_projections, row_index +% 1u64, target_domain_symbol, row.projection_symbol)
+                    }
+            }
+        }
+    }
+}
+
+// Verify that an exact (parameter-free) domain publishes at most one distinct core
+// Content projection across retained and current cohorts.
+public machine validate_exact_domain_projection_uniqueness(
+    domain_has_parameters: bool,
+    domain_symbol: u32,
+    prior_publisher_symbol: u32,
+    sorted_projections: @[DomainProjectionRow]
+) -> u32
+    terminates?
+{
+    match domain_has_parameters {
+        true -> PROJECTION_STATUS_OK,
+        false -> {
+            let run_start: u64 = find_first_domain_projection(sorted_projections, domain_symbol, 0u64, sorted_projections.length);
+            check_domain_projection_run(sorted_projections, run_start, domain_symbol, prior_publisher_symbol)
+        }
+    }
+}
+
+machine all_candidates_share_owner(
+    candidates: @[StaticCallCandidateRow],
+    expected_owner: u32,
+    candidate_index: u64
+) -> bool
+    terminates?
+{
+    transition candidate_index >= candidates.length {
+        true -> true,
+        false -> {
+            let row: StaticCallCandidateRow = candidates[candidate_index];
+            match (row.has_declaration_owner == false) && row.namespace_parent_symbol == expected_owner {
+                false -> false,
+                true -> all_candidates_share_owner(candidates, expected_owner, candidate_index +% 1u64)
+            }
+        }
+    }
+}
+
+machine all_candidates_match_symbol(
+    candidates: @[StaticCallCandidateRow],
+    expected_symbol: u32,
+    candidate_index: u64
+) -> bool
+    terminates?
+{
+    transition candidate_index >= candidates.length {
+        true -> true,
+        false ->
+            match candidates[candidate_index].candidate_symbol == expected_symbol {
+                false -> false,
+                true -> all_candidates_match_symbol(candidates, expected_symbol, candidate_index +% 1u64)
+            }
+    }
+}
+
+// Select the static call target for a qualified namespace path, short-circuiting
+// module lookup when all candidates already share a root/module declared owner.
+public machine resolve_static_namespace_call(
+    candidates: @[StaticCallCandidateRow],
+    receiver_is_module: bool,
+    lexical_head_valid: bool,
+    is_source_special_builtin: bool
+) -> StaticCallDecision
+    terminates?
+{
+    let has_declared_owner: bool = match candidates.length == 0u64 {
+        true -> false,
+        false -> {
+            let first: StaticCallCandidateRow = candidates[0u64];
+            first.namespace_parent_symbol != TARGET_ABSENT && first.namespace_parent_is_module_or_root && all_candidates_share_owner(
+                candidates,
+                first.namespace_parent_symbol,
+                0u64
+            )
+        }
+    };
+    let namespace_authorized: bool = has_declared_owner || receiver_is_module;
+    match namespace_authorized {
+        false ->
+            match (lexical_head_valid == false) && is_source_special_builtin {
+                true -> StaticCallDecision {
+                        decision_kind: STATIC_CALL_BUILTIN_SPECIAL_FORM,
+                        selected_symbol: TARGET_ABSENT
+                    },
+                false -> StaticCallDecision {
+                        decision_kind: STATIC_CALL_NO_MATCH,
+                        selected_symbol: TARGET_ABSENT
+                    }
+            },
+        true ->
+            match candidates.length == 0u64 {
+                true -> StaticCallDecision {
+                        decision_kind: STATIC_CALL_UNRESOLVED_IN_NAMESPACE,
+                        selected_symbol: TARGET_ABSENT
+                    },
+                false -> {
+                    let first: StaticCallCandidateRow = candidates[0u64];
+                    match all_candidates_match_symbol(candidates, first.candidate_symbol, 1u64) {
+                        false -> StaticCallDecision {
+                                decision_kind: STATIC_CALL_UNRESOLVED_IN_NAMESPACE,
+                                selected_symbol: TARGET_ABSENT
+                            },
+                        true ->
+                            match first.candidate_kind == CANDIDATE_KIND_MACHINE {
+                                true -> StaticCallDecision {
+                                        decision_kind: STATIC_CALL_RESOLVED_MACHINE_ENTRY,
+                                        selected_symbol: first.candidate_symbol
+                                    },
+                                false -> StaticCallDecision {
+                                        decision_kind: STATIC_CALL_RESOLVED_CALLABLE,
+                                        selected_symbol: first.candidate_symbol
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}

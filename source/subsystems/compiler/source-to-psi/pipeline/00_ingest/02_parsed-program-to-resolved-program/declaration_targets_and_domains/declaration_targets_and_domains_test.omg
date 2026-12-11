@@ -1,0 +1,177 @@
+use call_and_transition_targets.omg;
+use domain_homes_and_static_namespaces.omg;
+
+public trait Stage02DeclarationTargetsAndDomainsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_equal_u32(
+    actual: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// 1. Content projection home validation and binary-search exact-domain uniqueness checks.
+public machine test_domain_content_projection_home_and_uniqueness()
+    satisfies Stage02DeclarationTargetsAndDomainsTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_equal_u32(
+        |domain_homes_and_static_namespaces|::validate_content_projection_home(true, 10u32, true),
+        |domain_homes_and_static_namespaces|::PROJECTION_STATUS_OK
+    );
+    assert_equal_u32(
+        |domain_homes_and_static_namespaces|::validate_content_projection_home(true, 10u32, false),
+        |domain_homes_and_static_namespaces|::PROJECTION_STATUS_FOREIGN_OR_MISSING_DOMAIN
+    );
+
+    mutable sorted_projections: [|domain_homes_and_static_namespaces|::DomainProjectionRow; 3];
+    sorted_projections[0u64] = |domain_homes_and_static_namespaces|::DomainProjectionRow { domain_symbol: 10u32, projection_symbol: 100u32 };
+    sorted_projections[1u64] = |domain_homes_and_static_namespaces|::DomainProjectionRow { domain_symbol: 20u32, projection_symbol: 200u32 };
+    sorted_projections[2u64] = |domain_homes_and_static_namespaces|::DomainProjectionRow { domain_symbol: 20u32, projection_symbol: 201u32 };
+
+    // Exact domain 10 with matching prior publisher 100 is valid; domain 20 with two publishers is rejected.
+    assert_equal_u32(
+        |domain_homes_and_static_namespaces|::validate_exact_domain_projection_uniqueness(false, 10u32, 100u32, @sorted_projections[..]),
+        |domain_homes_and_static_namespaces|::PROJECTION_STATUS_OK
+    );
+    assert_equal_u32(
+        |domain_homes_and_static_namespaces|::validate_exact_domain_projection_uniqueness(
+            false,
+            20u32,
+            |domain_homes_and_static_namespaces|::TARGET_ABSENT,
+            @sorted_projections[..]
+        ),
+        |domain_homes_and_static_namespaces|::PROJECTION_STATUS_DUPLICATE_PUBLISHER
+    );
+    // Parameterized domain defers uniqueness checking to concrete applications.
+    assert_equal_u32(
+        |domain_homes_and_static_namespaces|::validate_exact_domain_projection_uniqueness(
+            true,
+            20u32,
+            |domain_homes_and_static_namespaces|::TARGET_ABSENT,
+            @sorted_projections[..]
+        ),
+        |domain_homes_and_static_namespaces|::PROJECTION_STATUS_OK
+    );
+}
+
+// 2. Static namespace call resolution short-circuits module lookup when root/module owner matches.
+public machine test_static_namespace_call_resolution()
+    satisfies Stage02DeclarationTargetsAndDomainsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable candidates: [|domain_homes_and_static_namespaces|::StaticCallCandidateRow; 1];
+    candidates[0u64] = |domain_homes_and_static_namespaces|::StaticCallCandidateRow {
+        candidate_symbol: 77u32,
+        candidate_kind: |domain_homes_and_static_namespaces|::CANDIDATE_KIND_MACHINE,
+        namespace_parent_symbol: 5u32,
+        namespace_parent_is_module_or_root: true,
+        has_declaration_owner: false
+    };
+
+    // Declared owner authorizes call even without a separate Module receiver symbol.
+    let resolved: |domain_homes_and_static_namespaces|::StaticCallDecision = |domain_homes_and_static_namespaces|::resolve_static_namespace_call(
+        @candidates[..],
+        false,
+        false,
+        false
+    );
+    assert_equal_u32(resolved.decision_kind, |domain_homes_and_static_namespaces|::STATIC_CALL_RESOLVED_MACHINE_ENTRY);
+    assert_equal_u32(resolved.selected_symbol, 77u32);
+
+    // Unbound namespace with no lexical head falls back to source-special builtin form.
+    candidates[0u64] = |domain_homes_and_static_namespaces|::StaticCallCandidateRow {
+        candidate_symbol: 77u32,
+        candidate_kind: |domain_homes_and_static_namespaces|::CANDIDATE_KIND_MACHINE,
+        namespace_parent_symbol: |domain_homes_and_static_namespaces|::TARGET_ABSENT,
+        namespace_parent_is_module_or_root: false,
+        has_declaration_owner: true
+    };
+    let builtin_form: |domain_homes_and_static_namespaces|::StaticCallDecision = |domain_homes_and_static_namespaces|::resolve_static_namespace_call(
+        @candidates[..],
+        false,
+        false,
+        true
+    );
+    assert_equal_u32(builtin_form.decision_kind, |domain_homes_and_static_namespaces|::STATIC_CALL_BUILTIN_SPECIAL_FORM);
+}
+
+// 3. Single-match receiver-kind dispatch skips redundant domain leaf lookup when unqualified.
+public machine test_receiver_kind_call_dispatch_routing()
+    satisfies Stage02DeclarationTargetsAndDomainsTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_equal_u32(
+        |call_and_transition_targets|::route_receiver_call_dispatch(|call_and_transition_targets|::RECEIVER_KIND_DOMAIN, false, false, false),
+        |call_and_transition_targets|::DISPATCH_ROUTE_NONE
+    );
+    assert_equal_u32(
+        |call_and_transition_targets|::route_receiver_call_dispatch(|call_and_transition_targets|::RECEIVER_KIND_DOMAIN, false, true, false),
+        |call_and_transition_targets|::DISPATCH_ROUTE_DOMAIN_QUALIFIED_LEAF
+    );
+    assert_equal_u32(
+        |call_and_transition_targets|::route_receiver_call_dispatch(|call_and_transition_targets|::RECEIVER_KIND_MACHINE, false, false, true),
+        |call_and_transition_targets|::DISPATCH_ROUTE_SELF_ATTACHED_DATA
+    );
+    assert_equal_u32(
+        |call_and_transition_targets|::route_receiver_call_dispatch(|call_and_transition_targets|::RECEIVER_KIND_TRAIT, false, false, false),
+        |call_and_transition_targets|::DISPATCH_ROUTE_TRAIT_REQUIREMENT
+    );
+}
+
+// 4. Terminal transition target normalization and binder-role static argument routing.
+public machine test_terminal_transition_target_and_binder_role_routing()
+    satisfies Stage02DeclarationTargetsAndDomainsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Call target resolved to entry state (50) of machine (12) normalizes both head and target to 12.
+    let from_state: |call_and_transition_targets|::TransitionTargetOutcome = |call_and_transition_targets|::resolve_named_transition_outcome(
+        50u32,
+        true,
+        12u32,
+        true,
+        |call_and_transition_targets|::CALL_SYMBOL_ABSENT,
+        |call_and_transition_targets|::CALL_SYMBOL_ABSENT,
+        false
+    );
+    assert_equal_u32(from_state.head_symbol, 12u32);
+    assert_equal_u32(from_state.target_symbol, 12u32);
+
+    // Lexical fallback hitting a body-coordinate state suppresses both target and matching head.
+    let body_state: |call_and_transition_targets|::TransitionTargetOutcome = |call_and_transition_targets|::resolve_named_transition_outcome(
+        |call_and_transition_targets|::CALL_SYMBOL_ABSENT,
+        false,
+        |call_and_transition_targets|::CALL_SYMBOL_ABSENT,
+        false,
+        61u32,
+        61u32,
+        true
+    );
+    assert_equal_u32(body_state.head_symbol, |call_and_transition_targets|::CALL_SYMBOL_ABSENT);
+    assert_equal_u32(body_state.target_symbol, |call_and_transition_targets|::CALL_SYMBOL_ABSENT);
+
+    assert_equal_u32(
+        |call_and_transition_targets|::select_static_argument_lookup_plan(|call_and_transition_targets|::BINDER_ROLE_CALLABLE),
+        |call_and_transition_targets|::LOOKUP_PLAN_CALLABLE_ENTRY
+    );
+    assert_equal_u32(
+        |call_and_transition_targets|::select_static_argument_lookup_plan(|call_and_transition_targets|::BINDER_ROLE_VALUE),
+        |call_and_transition_targets|::LOOKUP_PLAN_VALUE_OR_VARIANT
+    );
+}

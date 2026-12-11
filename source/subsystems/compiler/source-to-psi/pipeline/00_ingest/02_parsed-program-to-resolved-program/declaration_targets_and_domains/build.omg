@@ -1,0 +1,8 @@
+use declaration_targets_and_domains_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage02_declaration_targets_and_domains" };
+    _ = builder.tests.group::<|declaration_targets_and_domains_test|::Stage02DeclarationTargetsAndDomainsTests::run>();
+}
