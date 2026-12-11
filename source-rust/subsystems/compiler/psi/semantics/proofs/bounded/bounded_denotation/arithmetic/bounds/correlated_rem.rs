@@ -419,23 +419,23 @@ impl Denotation {
         let Proposition::Conjunction(parts) = root_bound else {
             return Ok(None);
         };
-        let [p1, p2] = parts.as_slice() else {
+        let [dividend_bound, divisor_bound] = parts.as_slice() else {
             return Ok(None);
         };
-        match (p1, p2, goal) {
+        match (dividend_bound, divisor_bound, goal) {
             (
                 Proposition::LessOrEqual(lower, num),
                 Proposition::LessThan(zero_term, den),
-                Proposition::LessOrEqual(g_res, g_div),
+                Proposition::LessOrEqual(goal_result, goal_dividend),
             ) if num == dividend.as_ref()
                 && den == divisor.as_ref()
-                && g_res == result
-                && g_div == dividend.as_ref() =>
+                && goal_result == result
+                && goal_dividend == dividend.as_ref() =>
             {
-                let Some((_, lv)) = lower.integer_big() else {
+                let Some((_, lower_value)) = lower.integer_big() else {
                     return Ok(None);
                 };
-                if lower != zero_term && lv.is_negative() {
+                if lower != zero_term && lower_value.is_negative() {
                     return Ok(None);
                 }
                 let (int, a, b, res, quot) = (
@@ -454,7 +454,7 @@ impl Denotation {
                     let z = self.fixed_scalar_term(zero_term)?;
                     let lt_term = self.fixed_scalar_term(lower)?;
                     let zero_val = BigInt::zero();
-                    let Some(z_le_l) = self.big_le_numeral(&zero_val, &lv)? else {
+                    let Some(z_le_l) = self.big_le_numeral(&zero_val, &lower_value)? else {
                         return Ok(None);
                     };
                     self.ord_trans(false, false, z, lt_term, a, z_le_l, ev1)?
@@ -469,11 +469,11 @@ impl Denotation {
             (
                 Proposition::LessThan(_, num),
                 Proposition::LessThan(_, den),
-                Proposition::LessThan(g_res, g_div),
+                Proposition::LessThan(goal_result, goal_dividend),
             ) if num == dividend.as_ref()
                 && den == divisor.as_ref()
-                && g_res == result
-                && g_div == dividend.as_ref() =>
+                && goal_result == result
+                && goal_dividend == dividend.as_ref() =>
             {
                 let (int, a, b, res, quot) = (
                     self.integer_constant()?,
