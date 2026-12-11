@@ -183,7 +183,10 @@ impl TypeCopy<'_, '_, '_> {
         &mut self,
         span: HandleSpan<TypeReferenceHandle>,
     ) -> HandleSpan<TypeReferenceHandle> {
-        let references = self
+        if span.is_empty() {
+            return HandleSpan::empty();
+        }
+        let mut references = self
             .source
             .type_reference_table
             .type_reference_handles(span)
@@ -193,43 +196,38 @@ impl TypeCopy<'_, '_, '_> {
             span.len(),
             "copied type input keeps its complete span"
         );
-        let copied = references
-            .into_iter()
-            .map(|reference| self.ty(reference))
-            .collect::<Vec<_>>();
+        for reference in &mut references {
+            *reference = self.ty(*reference);
+        }
         self.target
             .type_reference_table
-            .insert_type_reference_handles(copied)
+            .insert_type_reference_handles(references)
     }
 
     fn constraints(
         &mut self,
         span: HandleSpan<TypeConstraintNode>,
     ) -> HandleSpan<TypeConstraintNode> {
-        let constraints = self.source.type_reference_table.constraints(span).to_vec();
+        if span.is_empty() {
+            return HandleSpan::empty();
+        }
+        let mut constraints = self.source.type_reference_table.constraints(span).to_vec();
         assert_eq!(
             constraints.len(),
             span.len(),
             "copied constraints keep their complete span"
         );
-        let mut copied = Vec::with_capacity(constraints.len());
-        for constraint in constraints {
-            copied.push(match constraint {
-                TypeConstraintNode::Domain(mut domain) => {
-                    domain.arguments = domain
-                        .arguments
-                        .into_iter()
-                        .map(|argument| self.ty(argument))
-                        .collect();
-                    TypeConstraintNode::Domain(domain)
+        for constraint in &mut constraints {
+            if let TypeConstraintNode::Domain(domain) = constraint {
+                for argument in &mut domain.arguments {
+                    *argument = self.ty(*argument);
                 }
-                other => other,
-            });
+            }
         }
         self.target
             .type_reference_table
             .constraints
-            .insert_many(copied)
+            .insert_many(constraints)
     }
 }
 
@@ -243,25 +241,23 @@ impl TypeRemap<'_, '_> {
             .target
             .type_reference_table
             .operand_lifetimes(reference);
-        if !lifetimes.is_empty() {
-            let mut changed = false;
+        if lifetimes
+            .iter()
+            .any(|region| remapped(region.declaration, self.symbols) != region.declaration)
+        {
             let remapped_lifetimes = lifetimes
                 .iter()
-                .map(|region| {
-                    let declaration = remapped(region.declaration, self.symbols);
-                    changed |= declaration != region.declaration;
-                    crate::source_state::type_identity::LifetimeParameterIdentity {
-                        declaration,
+                .map(
+                    |region| crate::source_state::type_identity::LifetimeParameterIdentity {
+                        declaration: remapped(region.declaration, self.symbols),
                         ordinal: region.ordinal,
-                    }
-                })
+                    },
+                )
                 .collect::<Vec<_>>();
-            if changed {
-                let _ = self
-                    .target
-                    .type_reference_table
-                    .retain_operand_lifetimes(reference, remapped_lifetimes);
-            }
+            let _ = self
+                .target
+                .type_reference_table
+                .retain_operand_lifetimes(reference, remapped_lifetimes);
         }
         let argument = self
             .target
