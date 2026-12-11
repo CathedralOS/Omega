@@ -1,0 +1,495 @@
+// 1:1 port of core invariants from:
+// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/callables/calls_and_control_flow/control_flow/statement/assembly.rs`
+// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/callables/calls_and_control_flow/control_flow/statement/payloads.rs`
+// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/callables/machine_instances/machine_instances.rs`
+//
+// Covers O(1) graph-local assembly block edge remapping, statement block-presence gating,
+// unique executable entry correspondence, cycle-checked instantiation path & single-pass
+// state correspondence, and enclosing invocation frame walks.
+// Assembly exit kinds matching `AssemblyExit`.
+public const EXIT_FALLTHROUGH: u8 = 0u8;
+public const EXIT_ADJACENT: u8 = 1u8;
+public const EXIT_RETURN: u8 = 2u8;
+public const EXIT_PRIVILEGE_EXIT: u8 = 3u8;
+public const EXIT_JUMP: u8 = 4u8;
+public const EXIT_ZERO_FLAG: u8 = 5u8;
+public const EXIT_ENCLOSING_TRANSITION: u8 = 6u8;
+
+// Statement node kinds matching `StatementNode`.
+public const STMT_ASSEMBLY_ENTRY: u8 = 0u8;
+public const STMT_ASSEMBLY_LABEL: u8 = 1u8;
+public const STMT_ASSEMBLY_FACT: u8 = 2u8;
+public const STMT_ASSIGNMENT: u8 = 3u8;
+public const STMT_CALL: u8 = 4u8;
+public const STMT_EVALUATE: u8 = 5u8;
+public const STMT_EXPRESSION: u8 = 6u8;
+public const STMT_LOCAL_DATA: u8 = 7u8;
+public const STMT_TRANSITION: u8 = 8u8;
+
+// Status codes.
+public const STATUS_OK: u8 = 0u8;
+public const STATUS_ERR_INVALID_TARGET: u8 = 1u8;
+public const STATUS_ERR_OUTPUT_TOO_SMALL: u8 = 2u8;
+public const STATUS_ERR_INCOMPLETE_CORRESPONDENCE: u8 = 3u8;
+public const STATUS_ERR_NON_UNIQUE_ENTRY: u8 = 4u8;
+public const STATUS_ERR_FOREIGN_STATE: u8 = 5u8;
+public const STATUS_ERR_CYCLE: u8 = 6u8;
+public const STATUS_ERR_MISSING_RECEIPT: u8 = 7u8;
+
+public const INVALID_SYMBOL: u32 = 0u32;
+
+public data AssemblyBlockEdge [copy] {
+    exit_kind: u8;
+    target_block_id: u32;
+    when_set: bool;
+}
+
+public data RemapAssemblyResult [copy] {
+    status: u8;
+    count: u64;
+}
+
+public data StateCorrespondence [copy] {
+    template_state: u32;
+    instance_state: u32;
+}
+
+public data EntryTemplateResult [copy] {
+    status: u8;
+    template_state: u32;
+}
+
+public data InstantiationReceipt [copy] {
+    instance_symbol: u32;
+    template_symbol: u32;
+    lexical_owner: u32;
+    states_start: u64;
+    states_len: u64;
+}
+
+public data FrameWalkResult [copy] {
+    status: u8;
+    count: u64;
+}
+
+// 1:1 port of `StatementTable::copy_assembly_from` O(1) block-edge remapping.
+// Translates `Jump` and `ZeroFlag` targets using direct span-base offset arithmetic
+// instead of an O(B^2) linear scan over `graph.blocks`, failing closed on foreign targets.
+public machine remap_assembly_block_edges(
+    src_blocks: @[AssemblyBlockEdge],
+    src_base_id: u32,
+    dst_base_id: u32,
+    out: @mutable [AssemblyBlockEdge]
+) -> RemapAssemblyResult
+    reaches none
+{
+    match src_blocks.length == 0u64 {
+        true -> RemapAssemblyResult { status: STATUS_OK, count: 0u64 },
+        false ->
+            match src_blocks.length <= out.length {
+                false -> RemapAssemblyResult { status: STATUS_ERR_OUTPUT_TOO_SMALL, count: 0u64 },
+                true -> walk(src_blocks, src_base_id, dst_base_id, out, 0u64)
+            }
+    }
+
+    machine walk(
+        src: @[AssemblyBlockEdge],
+        s_base: u32,
+        d_base: u32,
+        dst: @mutable [AssemblyBlockEdge],
+        idx: u64
+    ) -> RemapAssemblyResult
+        requires idx <= src.length, src.length <= dst.length
+        reaches none
+        terminates by src.length - idx
+    {
+        match idx < src.length {
+            false -> RemapAssemblyResult { status: STATUS_OK, count: src.length },
+            true -> {
+                let edge: AssemblyBlockEdge = src[idx];
+                let has_target: bool = edge.exit_kind == EXIT_JUMP || edge.exit_kind == EXIT_ZERO_FLAG;
+                match has_target {
+                    false -> {
+                        dst[idx] = edge;
+                        walk(src, s_base, d_base, dst, idx + 1u64)
+                    },
+                    true ->
+                        match edge.target_block_id >= s_base {
+                            false -> RemapAssemblyResult { status: STATUS_ERR_INVALID_TARGET, count: 0u64 },
+                            true -> {
+                                let rel: u32 = edge.target_block_id - s_base;
+                                let rel_u64: u64 = rel as u64;
+                                match rel_u64 < src.length && rel <= 4294967295u32 - d_base {
+                                    false -> RemapAssemblyResult { status: STATUS_ERR_INVALID_TARGET, count: 0u64 },
+                                    true -> {
+                                        dst[idx] = AssemblyBlockEdge {
+                                            exit_kind: edge.exit_kind,
+                                            target_block_id: d_base + rel,
+                                            when_set: edge.when_set
+                                        };
+                                        walk(src, s_base, d_base, dst, idx + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of statement block-presence gating in `payloads.rs`:
+// `Assembly` control points carry no expression-root blocks; all other statement variants
+// can evaluate block expressions via `try_visit_expression_roots`.
+public machine statement_may_contain_blocks(
+    stmt_kind: u8
+) -> bool
+    reaches none
+{
+    stmt_kind != STMT_ASSEMBLY_ENTRY && stmt_kind != STMT_ASSEMBLY_LABEL
+}
+
+// 1:1 port of `MachineInstantiation::entry_template`:
+// requires exact state count equality across source, instance, and correspondence table,
+// a unique correspondence row for `entry`, and membership of both endpoints in their machines.
+public machine resolve_entry_template(
+    source_states: @[u32],
+    instance_states: @[u32],
+    correspondences: @[StateCorrespondence],
+    entry: u32
+) -> EntryTemplateResult
+    reaches none
+{
+    match correspondences.length != source_states.length || correspondences.length != instance_states.length {
+        true -> EntryTemplateResult {
+                status: STATUS_ERR_INCOMPLETE_CORRESPONDENCE,
+                template_state: INVALID_SYMBOL
+            },
+        false -> find_unique(source_states, instance_states, correspondences, entry, 0u64, false, INVALID_SYMBOL)
+    }
+
+    machine contains_u32(
+        items: @[u32],
+        needle: u32,
+        idx: u64
+    ) -> bool
+        requires idx <= items.length
+        reaches none
+        terminates by items.length - idx
+    {
+        match idx < items.length {
+            false -> false,
+            true ->
+                match items[idx] == needle {
+                    true -> true,
+                    false -> contains_u32(items, needle, idx + 1u64)
+                }
+        }
+    }
+
+    machine find_unique(
+        src_states: @[u32],
+        inst_states: @[u32],
+        corr: @[StateCorrespondence],
+        target_entry: u32,
+        idx: u64,
+        found: bool,
+        matched_template: u32
+    ) -> EntryTemplateResult
+        requires idx <= corr.length
+        reaches none
+        terminates by corr.length - idx
+    {
+        match idx < corr.length {
+            false ->
+                match found {
+                    false -> EntryTemplateResult {
+                            status: STATUS_ERR_NON_UNIQUE_ENTRY,
+                            template_state: INVALID_SYMBOL
+                        },
+                    true -> {
+                        let inst_ok: bool = contains_u32(inst_states, target_entry, 0u64);
+                        let src_ok: bool = contains_u32(src_states, matched_template, 0u64);
+                        match inst_ok && src_ok {
+                            false -> EntryTemplateResult {
+                                    status: STATUS_ERR_FOREIGN_STATE,
+                                    template_state: INVALID_SYMBOL
+                                },
+                            true -> EntryTemplateResult { status: STATUS_OK, template_state: matched_template }
+                        }
+                    }
+                },
+            true -> {
+                let row: StateCorrespondence = corr[idx];
+                match row.instance_state == target_entry {
+                    false -> find_unique(src_states, inst_states, corr, target_entry, idx + 1u64, found, matched_template),
+                    true ->
+                        match found {
+                            true -> EntryTemplateResult {
+                                    status: STATUS_ERR_NON_UNIQUE_ENTRY,
+                                    template_state: INVALID_SYMBOL
+                                },
+                            false -> find_unique(src_states, inst_states, corr, target_entry, idx + 1u64, true, row.template_state)
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Lookup a unique receipt for `instance_symbol`. Returns index or `receipts.length` if absent/ambiguous.
+public machine find_unique_receipt(
+    receipts: @[InstantiationReceipt],
+    instance_symbol: u32
+) -> u64
+    reaches none
+{
+    scan(receipts, instance_symbol, 0u64, false, receipts.length)
+
+    machine scan(
+        rows: @[InstantiationReceipt],
+        needle: u32,
+        idx: u64,
+        found: bool,
+        found_idx: u64
+    ) -> u64
+        requires idx <= rows.length
+        reaches none
+        terminates by rows.length - idx
+    {
+        match idx < rows.length {
+            false ->
+                match found {
+                    true -> found_idx,
+                    false -> rows.length
+                },
+            true ->
+                match rows[idx].instance_symbol == needle {
+                    false -> scan(rows, needle, idx + 1u64, found, found_idx),
+                    true ->
+                        match found {
+                            true -> rows.length,
+                            false -> scan(rows, needle, idx + 1u64, true, idx)
+                        }
+                }
+        }
+    }
+}
+
+// 1:1 port of `TypedTrees::instantiated_machine_state_matches`:
+// verifies in a single pass (without duplicating `machine_instantiation_path`) that
+// `instance` reaches `template` without cycles and maps `instance_state` uniquely to `source_state`.
+public machine verify_instantiated_state_matches(
+    receipts: @[InstantiationReceipt],
+    all_correspondences: @[StateCorrespondence],
+    instance: u32,
+    template: u32,
+    source_state: u32,
+    instance_state: u32,
+    visited: @mutable [u32]
+) -> bool
+    reaches none
+{
+    let max_steps: u64 = visited.length;
+    step(receipts, all_correspondences, instance, template, source_state, instance_state, visited, 0u64, max_steps)
+
+    machine contains_visited(
+        buf: @[u32],
+        count: u64,
+        needle: u32,
+        idx: u64
+    ) -> bool
+        requires idx <= count, count <= buf.length
+        reaches none
+        terminates by count - idx
+    {
+        match idx < count {
+            false -> false,
+            true ->
+                match buf[idx] == needle {
+                    true -> true,
+                    false -> contains_visited(buf, count, needle, idx + 1u64)
+                }
+        }
+    }
+
+    machine map_state_unique(
+        corr: @[StateCorrespondence],
+        start: u64,
+        end: u64,
+        inst_state: u32,
+        idx: u64,
+        found: bool,
+        matched: u32
+    ) -> EntryTemplateResult
+        requires start <= idx, idx <= end, end <= corr.length
+        reaches none
+        terminates by end - idx
+    {
+        match idx < end {
+            false ->
+                match found {
+                    false -> EntryTemplateResult {
+                            status: STATUS_ERR_NON_UNIQUE_ENTRY,
+                            template_state: INVALID_SYMBOL
+                        },
+                    true -> EntryTemplateResult { status: STATUS_OK, template_state: matched }
+                },
+            true -> {
+                let row: StateCorrespondence = corr[idx];
+                match row.instance_state == inst_state {
+                    false -> map_state_unique(corr, start, end, inst_state, idx + 1u64, found, matched),
+                    true ->
+                        match found {
+                            true -> EntryTemplateResult {
+                                    status: STATUS_ERR_NON_UNIQUE_ENTRY,
+                                    template_state: INVALID_SYMBOL
+                                },
+                            false -> map_state_unique(corr, start, end, inst_state, idx + 1u64, true, row.template_state)
+                        }
+                }
+            }
+        }
+    }
+
+    machine step(
+        rows: @[InstantiationReceipt],
+        corr: @[StateCorrespondence],
+        current_machine: u32,
+        target_template: u32,
+        target_state: u32,
+        current_state: u32,
+        vis: @mutable [u32],
+        vis_len: u64,
+        budget: u64
+    ) -> bool
+        requires vis_len <= vis.length
+        reaches none
+        terminates by budget
+    {
+        match current_machine == target_template {
+            true -> current_state == target_state,
+            false ->
+                match current_machine == INVALID_SYMBOL || budget == 0u64 || vis_len >= vis.length {
+                    true -> false,
+                    false ->
+                        match contains_visited(vis, vis_len, current_machine, 0u64) {
+                            true -> false,
+                            false -> {
+                                let r_idx: u64 = find_unique_receipt(rows, current_machine);
+                                match r_idx < rows.length {
+                                    false -> false,
+                                    true -> {
+                                        let receipt: InstantiationReceipt = rows[r_idx];
+                                        match receipt.states_start <= corr.length && receipt.states_len <= corr.length - receipt.states_start {
+                                            false -> false,
+                                            true -> {
+                                                let end: u64 = receipt.states_start + receipt.states_len;
+                                                let mapped: EntryTemplateResult = map_state_unique(
+                                                    corr,
+                                                    receipt.states_start,
+                                                    end,
+                                                    current_state,
+                                                    receipt.states_start,
+                                                    false,
+                                                    INVALID_SYMBOL
+                                                );
+                                                match mapped.status == STATUS_OK {
+                                                    false -> false,
+                                                    true -> {
+                                                        vis[vis_len] = current_machine;
+                                                        step(
+                                                            rows,
+                                                            corr,
+                                                            receipt.template_symbol,
+                                                            target_template,
+                                                            target_state,
+                                                            mapped.template_state,
+                                                            vis,
+                                                            vis_len + 1u64,
+                                                            budget - 1u64
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+        }
+    }
+}
+
+// 1:1 port of `TypedTrees::enclosing_invocation_frames`:
+// checks for a receipt before recording visited owners (zero-work fast path for non-instantiated
+// symbols), handles self-owned terminal frames (`lexical_owner == owner`), and refuses cycles.
+public machine walk_enclosing_frames(
+    receipts: @[InstantiationReceipt],
+    start_owner: u32,
+    out_owners: @mutable [u32]
+) -> FrameWalkResult
+    reaches none
+{
+    let max_steps: u64 = out_owners.length;
+    step(receipts, start_owner, out_owners, 0u64, max_steps)
+
+    machine seen_owner(
+        buf: @[u32],
+        count: u64,
+        needle: u32,
+        idx: u64
+    ) -> bool
+        requires idx <= count, count <= buf.length
+        reaches none
+        terminates by count - idx
+    {
+        match idx < count {
+            false -> false,
+            true ->
+                match buf[idx] == needle {
+                    true -> true,
+                    false -> seen_owner(buf, count, needle, idx + 1u64)
+                }
+        }
+    }
+
+    machine step(
+        rows: @[InstantiationReceipt],
+        owner: u32,
+        out: @mutable [u32],
+        count: u64,
+        budget: u64
+    ) -> FrameWalkResult
+        requires count <= out.length
+        reaches none
+        terminates by budget
+    {
+        match owner == INVALID_SYMBOL {
+            true -> FrameWalkResult { status: STATUS_OK, count: count },
+            false ->
+                match seen_owner(out, count, owner, 0u64) {
+                    true -> FrameWalkResult { status: STATUS_ERR_CYCLE, count: 0u64 },
+                    false -> {
+                        let r_idx: u64 = find_unique_receipt(rows, owner);
+                        match r_idx < rows.length {
+                            false -> FrameWalkResult { status: STATUS_OK, count: count },
+                            true ->
+                                match budget == 0u64 || count >= out.length {
+                                    true -> FrameWalkResult { status: STATUS_ERR_OUTPUT_TOO_SMALL, count: 0u64 },
+                                    false -> {
+                                        let receipt: InstantiationReceipt = rows[r_idx];
+                                        out[count] = owner;
+                                        match receipt.lexical_owner == owner {
+                                            true -> FrameWalkResult { status: STATUS_OK, count: count + 1u64 },
+                                            false -> step(rows, receipt.lexical_owner, out, count + 1u64, budget - 1u64)
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+        }
+    }
+}

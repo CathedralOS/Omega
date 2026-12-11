@@ -86,27 +86,42 @@ impl StatementTable {
         handle: Handle<AssemblyControlFlow>,
     ) -> Handle<AssemblyControlFlow> {
         let graph = source.assembly(handle);
-        let blocks =
-            self.insert_assembly_blocks(source.assembly_blocks(graph.blocks).iter().cloned());
-        for handle in blocks.handles() {
-            if let AssemblyExit::Jump(target) | AssemblyExit::ZeroFlag(target, _) =
-                self.assembly_blocks.get(handle).exit
-            {
-                let index = graph
-                    .blocks
-                    .handles()
-                    .position(|handle| handle == target)
-                    .expect("assembly copy retains only graph-local edges");
-                self.assembly_blocks.get_mut(handle).exit =
-                    if let AssemblyExit::ZeroFlag(_, when_set) =
-                        self.assembly_blocks.get(handle).exit
-                    {
-                        AssemblyExit::ZeroFlag(blocks.handle_at(index as u32), when_set)
-                    } else {
-                        AssemblyExit::Jump(blocks.handle_at(index as u32))
-                    };
+        let blocks = if graph.blocks.is_empty() {
+            HandleSpan::empty()
+        } else {
+            let source_blocks = graph.blocks;
+            let source_start = source_blocks.start().arena_index();
+            let source_len = source_blocks.len() as u32;
+            let blocks =
+                self.insert_assembly_blocks(source.assembly_blocks(source_blocks).iter().cloned());
+            for block_handle in blocks.handles() {
+                let exit = &mut self.assembly_blocks.get_mut(block_handle).exit;
+                match exit {
+                    AssemblyExit::Jump(target) => {
+                        let index = target
+                            .arena_index()
+                            .checked_sub(source_start)
+                            .filter(|&index| {
+                                index < source_len && source_blocks.handle_at(index) == *target
+                            })
+                            .expect("assembly copy retains only graph-local edges");
+                        *target = blocks.handle_at(index);
+                    }
+                    AssemblyExit::ZeroFlag(target, _) => {
+                        let index = target
+                            .arena_index()
+                            .checked_sub(source_start)
+                            .filter(|&index| {
+                                index < source_len && source_blocks.handle_at(index) == *target
+                            })
+                            .expect("assembly copy retains only graph-local edges");
+                        *target = blocks.handle_at(index);
+                    }
+                    _ => {}
+                }
             }
-        }
+            blocks
+        };
         self.insert_assembly(AssemblyControlFlow {
             is_machine_body: graph.is_machine_body,
             target_requirement: graph.target_requirement,

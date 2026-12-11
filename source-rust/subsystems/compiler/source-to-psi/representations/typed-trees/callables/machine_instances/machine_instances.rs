@@ -592,10 +592,10 @@ impl TypedTrees {
             if visited.contains(&owner) {
                 return Err("enclosing invocation applications contain a cycle");
             }
-            visited.push(owner);
             let Some(receipt) = self.machine_instantiation(owner)? else {
                 break;
             };
+            visited.push(owner);
             let frame = self.invocation_frame(receipt)?;
             let source = self.static_machine_application(frame.application);
             frames.push(frame);
@@ -761,8 +761,8 @@ impl TypedTrees {
             if !current.is_valid() || visited.contains(&current) {
                 return None;
             }
-            visited.push(current);
             let receipt = self.machine_instantiation(current).ok()??;
+            visited.push(current);
             current = receipt.template();
             path.push(receipt);
         }
@@ -857,7 +857,6 @@ impl TypedTrees {
             if visited.contains(&owner) {
                 return Err("static call has cyclic invocation ownership");
             }
-            visited.push(owner);
             let mut instances = self.machine_specializations.for_instance(owner);
             let Some(instance) = instances.next() else {
                 return Ok(None);
@@ -865,6 +864,7 @@ impl TypedTrees {
             if instances.next().is_some() {
                 return Err("static call has ambiguous invocation ownership");
             }
+            visited.push(owner);
             if let Some(
                 crate::source_state::static_applications::StaticMachineBindingValue::Machine(
                     argument,
@@ -897,16 +897,12 @@ impl TypedTrees {
                                 Some(specialized),
                                 Some(template_entry),
                                 Some(specialized_entry),
-                            ) => {
-                                self.machine_instantiation_path(specialized, template)
-                                    .is_some()
-                                    && self.instantiated_machine_state_matches(
-                                        specialized,
-                                        template,
-                                        template_entry,
-                                        specialized_entry,
-                                    )
-                            }
+                            ) => self.instantiated_machine_state_matches(
+                                specialized,
+                                template,
+                                template_entry,
+                                specialized_entry,
+                            ),
                             _ => false,
                         }
                     };
