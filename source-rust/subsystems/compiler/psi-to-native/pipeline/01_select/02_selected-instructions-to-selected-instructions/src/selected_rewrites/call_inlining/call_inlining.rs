@@ -176,6 +176,7 @@ const MAX_INLINED_CALLEE_LOCAL_BYTES: u64 = 8192;
 const MAX_CALLER_LOCAL_BYTES_AFTER_INLINE: u64 = 32768;
 
 pub(super) struct InlineEnv<'a> {
+    pub(super) environment: &'a ValidatedTargetRegisterEnvironment,
     pub(super) copy_row: &'a RegisterInstructionConstraint,
     pub(super) jump_row: &'a RegisterInstructionConstraint,
     pub(super) copy_class: RegisterClassId,
@@ -475,6 +476,12 @@ pub(super) enum CallSitePosition {
     TailCall,
 }
 
+struct DemotedTailCallSpec {
+    kind: SelectedInstructionKind,
+    constraint_key: register_model::RegisterConstraintKey,
+    def_operand: Option<SelectedOperand>,
+}
+
 struct InlinedPlan {
     call_op: OperationId,
     caller_src_block: BlockId,
@@ -490,6 +497,8 @@ struct InlinedPlan {
     arg_copies: Vec<ParamCopySpec>,
     /// Copies from each callee return block's return registers into the call's result registers.
     ret_copies: Vec<Option<Vec<(VirtualRegisterId, VirtualRegisterId)>>>,
+    /// Non-tail call specs for callee `TailCall` terminators demoted at a body call site.
+    demoted_tail_calls: Vec<Option<DemotedTailCallSpec>>,
     multi_pred_joins: Vec<MultiPredJoinSpec>,
     multi_pred_param_slots: SortedMap<VirtualRegisterId, LocalStorageSlotId>,
     edge_transfers: Vec<EdgeTransferSpec>,
@@ -909,6 +918,13 @@ fn check_inline_eligibility(
     let mut callee_inst_ids = SortedSet::new();
     let mut callee_body_inst_ids = SortedSet::new();
     let mut callee_tail_call_count = 0usize;
+    let mut demoted_tail_calls: Vec<Option<DemotedTailCallSpec>> =
+        (0..callee.blocks.len()).map(|_| None).collect();
+    let mut demoted_tail_call_count = 0usize;
+    let mut demoted_tail_call_inst_ids = SortedSet::new();
+    let allow_demote_tail_calls = tail_return_edge.is_none()
+        && callee_inst_count <= SMALL_LEAF_CALLEE_INSTRUCTIONS
+        && callee.blocks.len() <= SMALL_LEAF_CALLEE_BLOCKS;
     for (b_idx, block) in callee.blocks.iter().enumerate() {
         for inst in &block.instructions {
             if !instruction_is_inline_safe(inst, &slot_map, &outgoing_slots, &callee_outgoing_map) {
@@ -927,6 +943,18 @@ fn check_inline_eligibility(
             SelectedTerminator::Return { .. } => return_block_indices.push(b_idx),
             SelectedTerminator::TailCall { .. } if tail_return_edge.is_some() => {
                 callee_tail_call_count += 1;
+            }
+            SelectedTerminator::TailCall { instruction, .. } if allow_demote_tail_calls => {
+                let spec = build_demoted_tail_call_spec(
+                    instruction,
+                    callee.machine,
+                    &call_inst.kind,
+                    &call_defs,
+                    env.environment,
+                )?;
+                demoted_tail_calls[b_idx] = Some(spec);
+                demoted_tail_call_count += 1;
+                demoted_tail_call_inst_ids.insert(instruction.id);
             }
             SelectedTerminator::Jump { .. }
             | SelectedTerminator::ConditionalBranch { .. }
@@ -953,6 +981,7 @@ fn check_inline_eligibility(
             callee_inst_ids.contains(&callee_call.instruction)
         } else {
             callee_body_inst_ids.contains(&callee_call.instruction)
+                || demoted_tail_call_inst_ids.contains(&callee_call.instruction)
         };
         if !seen_callee_call_insts.insert(callee_call.instruction)
             || !allowed_inst
@@ -1199,7 +1228,7 @@ fn check_inline_eligibility(
         {
             return None;
         }
-    } else if return_block_indices.is_empty() {
+    } else if return_block_indices.is_empty() && demoted_tail_call_count == 0 {
         return None;
     }
     // Match return registers by `fixed_view`; each return block copies into the call results.
@@ -1287,6 +1316,7 @@ fn check_inline_eligibility(
 
     if call_work_provenance.is_some()
         && arg_copies.is_empty()
+        && demoted_tail_call_count == 0
         && callee.blocks.iter().all(|b| b.instructions.is_empty())
     {
         return None;
@@ -1310,12 +1340,106 @@ fn check_inline_eligibility(
         reg_map: SortedMap::with_capacity(callee.virtual_registers.len()),
         arg_copies,
         ret_copies,
+        demoted_tail_calls,
         multi_pred_joins,
         multi_pred_param_slots,
         edge_transfers,
         extra_inlined_slots,
         call_work_provenance,
         tail_exit_work,
+    })
+}
+
+fn build_demoted_tail_call_spec(
+    tail_inst: &SelectedInstruction,
+    callee_machine: MachineId,
+    caller_call_kind: &SelectedInstructionKind,
+    call_defs: &[&SelectedOperand],
+    environment: &ValidatedTargetRegisterEnvironment,
+) -> Option<DemotedTailCallSpec> {
+    let SelectedInstructionKind::TailCall {
+        target: target @ SelectedCallTarget::Machine(target_machine),
+    } = tail_inst.kind
+    else {
+        return None;
+    };
+    if target_machine == callee_machine {
+        return None;
+    }
+    if tail_inst
+        .operands
+        .iter()
+        .any(|op| op.access != RegisterOperandAccess::Use || op.fixed_view.is_none())
+    {
+        return None;
+    }
+    let keys = environment.selected_keys();
+    let (demoted_kind, def_operand, constraint_key) =
+        if matches!(caller_call_kind, SelectedInstructionKind::CallUnit { .. })
+            && call_defs.is_empty()
+        {
+            let mut matches = keys
+                .call_unit
+                .iter()
+                .chain(&keys.call_unit_mixed)
+                .filter(|&&key| {
+                    environment.constraint(key).is_some_and(|row| {
+                        row.operands.len() == tail_inst.operands.len()
+                            && row.operands.iter().zip(&tail_inst.operands).all(
+                                |(expected, actual)| {
+                                    expected.access == RegisterOperandAccess::Use
+                                        && expected.class == actual.class
+                                        && expected.fixed_view == actual.fixed_view
+                                },
+                            )
+                    })
+                });
+            let key = *matches.next()?;
+            if matches.next().is_some() {
+                return None;
+            }
+            (SelectedInstructionKind::CallUnit { target }, None, key)
+        } else if matches!(caller_call_kind, SelectedInstructionKind::CallScalar { .. })
+            && call_defs.len() == 1
+        {
+            let def_op = *call_defs[0];
+            if def_op.access != RegisterOperandAccess::Def || def_op.fixed_view.is_none() {
+                return None;
+            }
+            let expected_len = tail_inst.operands.len() + 1;
+            let mut matches = keys.call_scalar.iter().filter(|&&key| {
+                environment.constraint(key).is_some_and(|row| {
+                    row.operands.len() == expected_len
+                        && row.operands[..tail_inst.operands.len()]
+                            .iter()
+                            .zip(&tail_inst.operands)
+                            .all(|(expected, actual)| {
+                                expected.access == RegisterOperandAccess::Use
+                                    && expected.class == actual.class
+                                    && expected.fixed_view == actual.fixed_view
+                            })
+                        && row.operands[tail_inst.operands.len()].access
+                            == RegisterOperandAccess::Def
+                        && row.operands[tail_inst.operands.len()].class == def_op.class
+                        && row.operands[tail_inst.operands.len()].fixed_view == def_op.fixed_view
+                })
+            });
+            let key = *matches.next()?;
+            if matches.next().is_some() {
+                return None;
+            }
+            (
+                SelectedInstructionKind::CallScalar { target },
+                Some(def_op),
+                key,
+            )
+        } else {
+            return None;
+        };
+    Some(DemotedTailCallSpec {
+        kind: demoted_kind,
+        constraint_key,
+        def_operand,
     })
 }
 
@@ -1624,6 +1748,7 @@ fn apply_inline(
     let mut inst_map: SortedMap<SelectedInstructionId, SelectedInstructionId> = SortedMap::new();
     let mut cloned_blocks = Vec::with_capacity(callee.blocks.len() + 1);
     let mut ret_copies = plan.ret_copies;
+    let mut demoted_tail_calls = plan.demoted_tail_calls;
     let mut result_defined = false;
 
     for (callee_block_idx, block) in callee.blocks.iter().enumerate() {
@@ -1681,6 +1806,73 @@ fn apply_inline(
                         &plan.callee_outgoing_map,
                     ),
                     psi_return_edge,
+                }
+            }
+            SelectedTerminator::TailCall { instruction, .. } => {
+                let spec = demoted_tail_calls[callee_block_idx].take().ok_or_else(|| {
+                    StructuralRewriteError::custody_because(
+                        "missing demoted tail-call spec during non-tail inlining",
+                    )
+                })?;
+                let row = env.environment.constraint(spec.constraint_key).ok_or(
+                    StructuralRewriteError::MissingConstraint(spec.constraint_key),
+                )?;
+                let new_call_id = alloc_inst_id();
+                inst_map.insert(old_term_id, new_call_id);
+                let mut operands: Vec<SelectedOperand> = instruction
+                    .operands
+                    .iter()
+                    .map(|op| {
+                        let mut cloned = *op;
+                        cloned.virtual_register = plan.reg_map[&op.virtual_register];
+                        cloned
+                    })
+                    .collect();
+                if let Some(mut def_op) = spec.def_operand {
+                    def_op.operand = operands.len() as u16;
+                    operands.push(def_op);
+                }
+                let call_prov = work_provenance.take().unwrap_or_else(op_provenance);
+                instructions.push(SelectedInstruction {
+                    id: new_call_id,
+                    kind: spec.kind,
+                    constraint: row.key,
+                    operands,
+                    implicit_uses: row.implicit_uses.clone(),
+                    implicit_defs: row.implicit_defs.clone(),
+                    clobbers: row.clobbers.clone(),
+                    provenance: call_prov,
+                });
+                if let Some(def_op) = spec.def_operand {
+                    if !result_defined {
+                        remap_origin_instruction(
+                            &mut caller.virtual_registers[def_op.virtual_register.0 as usize]
+                                .origin,
+                            new_call_id,
+                        );
+                    }
+                    result_defined = true;
+                }
+                let jump_id = alloc_inst_id();
+                let jump_inst = instruction_from_row(
+                    jump_id,
+                    SelectedInstructionKind::Jump,
+                    &[],
+                    op_provenance(),
+                    env.jump_row,
+                )?;
+                SelectedTerminator::Jump {
+                    instruction: jump_inst,
+                    successor: SelectedSuccessor {
+                        role: SelectedSuccessorRole::OperationContinuation { operation: call_op },
+                        psi_edge: None,
+                        block: cont_block_id,
+                        source_target: caller_src_block,
+                        bindings: Vec::new(),
+                        structural_bindings: Vec::new(),
+                        structural_case: None,
+                        work: Vec::new(),
+                    },
                 }
             }
             SelectedTerminator::Return { .. } => {
@@ -1749,8 +1941,7 @@ fn apply_inline(
             | SelectedTerminator::OperationTrap { .. }
             | SelectedTerminator::Crash { .. }
             | SelectedTerminator::PrivilegeExit { .. }
-            | SelectedTerminator::HostedExitProcess { .. }
-            | SelectedTerminator::TailCall { .. }) => {
+            | SelectedTerminator::HostedExitProcess { .. }) => {
                 let new_term_id = alloc_inst_id();
                 inst_map.insert(old_term_id, new_term_id);
                 let mut cloned_term = other.clone();
