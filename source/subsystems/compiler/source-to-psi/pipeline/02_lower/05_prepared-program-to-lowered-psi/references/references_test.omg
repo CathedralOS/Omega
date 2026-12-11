@@ -1,0 +1,548 @@
+use ends.omg as re;
+use default_obligations.omg as defo;
+
+public data Trap {}
+
+public trait Stage05ReferencesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_refusal_span_priority_and_classification()
+    satisfies Stage05ReferencesTests::run
+    crashes? Trap
+{
+    mutable edge_origins: [|re|::SourceOriginSpec; 2];
+    edge_origins[0u64] = |re|::SourceOriginSpec {
+        is_authored: true,
+        source_id: 2u64,
+        span_start: 10u64,
+        span_end: 14u64
+    };
+    edge_origins[1u64] = |re|::SourceOriginSpec {
+        is_authored: false,
+        source_id: 0u64,
+        span_start: 0u64,
+        span_end: 0u64
+    };
+
+    mutable op_origins: [|re|::SourceOriginSpec; 2];
+    op_origins[0u64] = |re|::SourceOriginSpec {
+        is_authored: true,
+        source_id: 2u64,
+        span_start: 20u64,
+        span_end: 26u64
+    };
+    op_origins[1u64] = |re|::SourceOriginSpec {
+        is_authored: false,
+        source_id: 0u64,
+        span_start: 0u64,
+        span_end: 0u64
+    };
+
+    mutable block_origins: [|re|::SourceOriginSpec; 1];
+    block_origins[0u64] = |re|::SourceOriginSpec {
+        is_authored: true,
+        source_id: 2u64,
+        span_start: 30u64,
+        span_end: 35u64
+    };
+
+    // Authored edge takes priority over operation and block.
+    let from_edge: |re|::RefusalRecord = |re|::candidates_refusal(
+        |re|::CandidateErrorSpec {
+            machine_id: 1u64,
+            has_edge: true,
+            edge_idx: 0u64,
+            has_operation: true,
+            operation_idx: 0u64,
+            has_block: true,
+            block_idx: 0u64,
+            error_kind: |re|::ERR_KIND_CYCLIC_ANCESTRY
+        },
+        @edge_origins[..],
+        @op_origins[..],
+        @block_origins[..]
+    );
+    require_true(from_edge.reason == |re|::REFUSAL_UNSUPPORTED);
+    require_true(from_edge.construct_kind == |re|::CONSTRUCT_EDGE);
+    require_true(from_edge.has_span && from_edge.span_start == 10u64 && from_edge.span_end == 14u64);
+
+    // Synthetic edge falls back to authored operation span while keeping CONSTRUCT_EDGE.
+    let fallback_op: |re|::RefusalRecord = |re|::candidates_refusal(
+        |re|::CandidateErrorSpec {
+            machine_id: 1u64,
+            has_edge: true,
+            edge_idx: 1u64,
+            has_operation: true,
+            operation_idx: 0u64,
+            has_block: true,
+            block_idx: 0u64,
+            error_kind: |re|::ERR_KIND_NO_FINITE_SLOTS
+        },
+        @edge_origins[..],
+        @op_origins[..],
+        @block_origins[..]
+    );
+    require_true(fallback_op.reason == |re|::REFUSAL_UNSUPPORTED);
+    require_true(fallback_op.construct_kind == |re|::CONSTRUCT_EDGE);
+    require_true(fallback_op.has_span && fallback_op.span_start == 20u64 && fallback_op.span_end == 26u64);
+
+    // IR defect classifies as REFUSAL_FOREIGN_IDENTITY with block span.
+    let defect: |re|::RefusalRecord = |re|::candidates_refusal(
+        |re|::CandidateErrorSpec {
+            machine_id: 1u64,
+            has_edge: false,
+            edge_idx: 0u64,
+            has_operation: false,
+            operation_idx: 0u64,
+            has_block: true,
+            block_idx: 0u64,
+            error_kind: |re|::ERR_KIND_IR_DEFECT
+        },
+        @edge_origins[..],
+        @op_origins[..],
+        @block_origins[..]
+    );
+    require_true(defect.reason == |re|::REFUSAL_FOREIGN_IDENTITY);
+    require_true(defect.construct_kind == |re|::CONSTRUCT_BLOCK);
+    require_true(defect.has_span && defect.span_start == 30u64 && defect.span_end == 35u64);
+
+    // `planning_refusal` resolves authored op and suppresses synthetic op span.
+    let plan_authored: |re|::RefusalRecord = |re|::planning_refusal(1u64, |re|::SITE_OPERATION, 0u64, @op_origins[..], @edge_origins[..]);
+    require_true(plan_authored.has_span && plan_authored.span_start == 20u64);
+    let plan_synth: |re|::RefusalRecord = |re|::planning_refusal(1u64, |re|::SITE_OPERATION, 1u64, @op_origins[..], @edge_origins[..]);
+    require_true(!plan_synth.has_span);
+}
+
+public machine test_reference_ends_insertion_and_inplace_relocation()
+    satisfies Stage05ReferencesTests::run
+    crashes? Trap
+{
+    // Two blocks:
+    //   Block 10 (untouched, 1 op: id=1) — should hit the per-block skip fast path!
+    //   Block 20 (2 ops: id=2, id=3) — receives 2 ReleaseReference ends:
+    //     end 0 at (block=20, pos=0) -> op_id = 4 (relocates BlockEntry(20) -> AfterOp(4))
+    //     end 1 at (block=20, pos=1) -> op_id = 5 (relocates AfterOp(2) -> AfterOp(5))
+    mutable blocks: [|re|::BlockSpan; 2];
+    blocks[0u64] = |re|::BlockSpan { block_id: 10u64, op_start: 0u64, op_count: 1u64 };
+    blocks[1u64] = |re|::BlockSpan { block_id: 20u64, op_start: 1u64, op_count: 2u64 };
+
+    mutable in_ops: [|re|::OperationRecord; 3];
+    in_ops[0u64] = |re|::OperationRecord {
+        op_id: 1u64,
+        kind: |re|::OP_OTHER,
+        source_place: 0u64,
+        path_start: 0u64,
+        path_count: 0u64
+    };
+    in_ops[1u64] = |re|::OperationRecord {
+        op_id: 2u64,
+        kind: |re|::OP_OTHER,
+        source_place: 0u64,
+        path_start: 0u64,
+        path_count: 0u64
+    };
+    in_ops[2u64] = |re|::OperationRecord {
+        op_id: 3u64,
+        kind: |re|::OP_OTHER,
+        source_place: 0u64,
+        path_start: 0u64,
+        path_count: 0u64
+    };
+
+    mutable segments: [|re|::PathSegment; 2];
+    segments[0u64] = |re|::PathSegment { kind: |re|::SEG_FIELD, value: 7u64 };
+    segments[1u64] = |re|::PathSegment { kind: |re|::SEG_REFERENT, value: 0u64 };
+
+    mutable ends: [|re|::ReferenceEndSpec; 2];
+    ends[0u64] = |re|::ReferenceEndSpec {
+        block_id: 20u64,
+        position: 0u64,
+        root_place: 0u64,
+        path_start: 0u64,
+        path_count: 1u64
+    };
+    ends[1u64] = |re|::ReferenceEndSpec {
+        block_id: 20u64,
+        position: 1u64,
+        root_place: 0u64,
+        path_start: 0u64,
+        path_count: 1u64
+    };
+
+    mutable out_blocks: [|re|::BlockSpan; 2];
+    mutable out_ops: [|re|::OperationRecord; 16];
+    mutable places: [|re|::PlaceNode; 8];
+    places[0u64] = |re|::PlaceNode { parent_place: 0u64, seg_kind: 0u8, seg_value: 0u64 };
+
+    mutable obligations: [|re|::ObligationEntry; 3];
+    obligations[0u64] = |re|::ObligationEntry {
+        precedes_execution: true,
+        created_at: |re|::ProgramPoint { kind: |re|::POINT_BLOCK_ENTRY, id: 20u64 }
+    };
+    obligations[1u64] = |re|::ObligationEntry {
+        precedes_execution: false,
+        created_at: |re|::ProgramPoint { kind: |re|::POINT_AFTER_OP, id: 2u64 }
+    };
+    obligations[2u64] = |re|::ObligationEntry {
+        precedes_execution: true,
+        created_at: |re|::ProgramPoint { kind: |re|::POINT_AFTER_OP, id: 2u64 }
+    };
+
+    mutable contracts: [|re|::CollectionContractEntry; 2];
+    contracts[0u64] = |re|::CollectionContractEntry {
+        point: |re|::ProgramPoint { kind: |re|::POINT_BLOCK_ENTRY, id: 20u64 }
+    };
+    contracts[1u64] = |re|::CollectionContractEntry {
+        point: |re|::ProgramPoint { kind: |re|::POINT_AFTER_OP, id: 1u64 }
+    };
+
+    let res: |re|::InstallEndsResult = |re|::install_machine_reference_ends(
+        @blocks[..],
+        @in_ops[..],
+        3u64,
+        @ends[..],
+        @segments[..],
+        @mutable out_blocks[..],
+        @mutable out_ops[..],
+        @mutable places[..],
+        1u64,
+        @mutable obligations[..],
+        @mutable contracts[..]
+    );
+    require_true(res.status == |re|::REFUSAL_OK);
+    require_true(res.dirty);
+    require_true(res.blocks_rebuilt == 1u64);
+    require_true(res.new_op_count == 2u64);
+    require_true(res.out_op_count == 5u64);
+    // Both ends release the same `(root=0, field=7)` path -> deduplicated to 2 total places!
+    require_true(res.place_count == 2u64);
+    require_true(res.relocated_count == 2u64);
+    // Block 10 untouched (1 op), Block 20 rebuilt (4 ops: rel4, op2, rel5, op3).
+    require_true(out_blocks[0u64].op_count == 1u64);
+    require_true(out_blocks[1u64].op_count == 4u64);
+    require_true(out_ops[1u64].kind == |re|::OP_RELEASE_REF && out_ops[1u64].op_id == 4u64);
+    require_true(out_ops[2u64].op_id == 2u64);
+    require_true(out_ops[3u64].kind == |re|::OP_RELEASE_REF && out_ops[3u64].op_id == 5u64);
+    require_true(out_ops[4u64].op_id == 3u64);
+    // Obligations: 0 relocated to AfterOp(4), 1 untouched (precedes_execution=false), 2 relocated to AfterOp(5).
+    require_true(obligations[0u64].created_at.kind == |re|::POINT_AFTER_OP && obligations[0u64].created_at.id == 4u64);
+    require_true(obligations[1u64].created_at.kind == |re|::POINT_AFTER_OP && obligations[1u64].created_at.id == 2u64);
+    require_true(obligations[2u64].created_at.kind == |re|::POINT_AFTER_OP && obligations[2u64].created_at.id == 5u64);
+    // Contracts: 0 relocated to AfterOp(4), 1 stays at AfterOp(1).
+    require_true(contracts[0u64].point.kind == |re|::POINT_AFTER_OP && contracts[0u64].point.id == 4u64);
+    require_true(contracts[1u64].point.kind == |re|::POINT_AFTER_OP && contracts[1u64].point.id == 1u64);
+
+    // Crossing borrowed storage (SEG_REFERENT) is refused with ENDS_ERR_CROSSES_BORROWED.
+    mutable bad_ends: [|re|::ReferenceEndSpec; 1];
+    bad_ends[0u64] = |re|::ReferenceEndSpec {
+        block_id: 20u64,
+        position: 0u64,
+        root_place: 0u64,
+        path_start: 1u64,
+        path_count: 1u64
+    };
+    let bad_res: |re|::InstallEndsResult = |re|::install_machine_reference_ends(
+        @blocks[..],
+        @in_ops[..],
+        3u64,
+        @bad_ends[..],
+        @segments[..],
+        @mutable out_blocks[..],
+        @mutable out_ops[..],
+        @mutable places[..],
+        1u64,
+        @mutable obligations[..],
+        @mutable contracts[..]
+    );
+    require_true(bad_res.status == |re|::REFUSAL_FOREIGN_IDENTITY);
+    require_true(bad_res.error_code == |re|::ENDS_ERR_CROSSES_BORROWED);
+
+    // Unowned trailing reference end is refused with ENDS_ERR_UNOWNED_END.
+    mutable dangling_ends: [|re|::ReferenceEndSpec; 1];
+    dangling_ends[0u64] = |re|::ReferenceEndSpec {
+        block_id: 99u64,
+        position: 0u64,
+        root_place: 0u64,
+        path_start: 0u64,
+        path_count: 1u64
+    };
+    let dangling_res: |re|::InstallEndsResult = |re|::install_machine_reference_ends(
+        @blocks[..],
+        @in_ops[..],
+        3u64,
+        @dangling_ends[..],
+        @segments[..],
+        @mutable out_blocks[..],
+        @mutable out_ops[..],
+        @mutable places[..],
+        1u64,
+        @mutable obligations[..],
+        @mutable contracts[..]
+    );
+    require_true(dangling_res.status == |re|::REFUSAL_FOREIGN_IDENTITY);
+    require_true(dangling_res.error_code == |re|::ENDS_ERR_UNOWNED_END);
+
+    // Empty ends fast path returns dirty == false.
+    let empty_ends: @[|re|::ReferenceEndSpec] = @ends[0u64..0u64];
+    let empty_res: |re|::InstallEndsResult = |re|::install_machine_reference_ends(
+        @blocks[..],
+        @in_ops[..],
+        3u64,
+        empty_ends,
+        @segments[..],
+        @mutable out_blocks[..],
+        @mutable out_ops[..],
+        @mutable places[..],
+        1u64,
+        @mutable obligations[..],
+        @mutable contracts[..]
+    );
+    require_true(empty_res.status == |re|::REFUSAL_OK && !empty_res.dirty);
+}
+
+public machine test_referent_read_path_classification()
+    satisfies Stage05ReferencesTests::run
+    crashes? Trap
+{
+    mutable segments: [|re|::PathSegment; 3];
+    segments[0u64] = |re|::PathSegment { kind: |re|::SEG_FIELD, value: 1u64 };
+    segments[1u64] = |re|::PathSegment { kind: |re|::SEG_REFERENT, value: 0u64 };
+    segments[2u64] = |re|::PathSegment { kind: |re|::SEG_FIELD, value: 2u64 };
+
+    mutable out_buf: [|re|::PathSegment; 8];
+
+    // Field read with Referent appends SEG_FIELD(field_id).
+    let field_op: |defo|::DefaultOpSpec = |defo|::DefaultOpSpec {
+        op_id: 1u64,
+        kind: |defo|::READ_OP_SCALAR_STRUCTURAL_FIELD,
+        has_scalar_result: true,
+        scalar_type_id: 64u64,
+        source_place: 5u64,
+        path_start: 0u64,
+        path_count: 2u64,
+        field_id: 9u64,
+        clause_start: 0u64,
+        clause_count: 0u64,
+        backing_start: 0u64,
+        backing_count: 0u64,
+        origin_id: 10u64
+    };
+    let field_out: |defo|::ReferentReadOut = |defo|::referent_read_path(field_op, @segments[..], @mutable out_buf[..]);
+    require_true(field_out.matched);
+    require_true(field_out.source_place == 5u64);
+    require_true(field_out.path_count == 3u64);
+    require_true(out_buf[2u64].kind == |re|::SEG_FIELD && out_buf[2u64].value == 9u64);
+
+    // Direct leaf copy without Referent does NOT match.
+    let no_ref_op: |defo|::DefaultOpSpec = |defo|::DefaultOpSpec {
+        op_id: 2u64,
+        kind: |defo|::READ_OP_STRUCTURAL_LEAF_COPY,
+        has_scalar_result: true,
+        scalar_type_id: 64u64,
+        source_place: 5u64,
+        path_start: 2u64,
+        path_count: 1u64,
+        field_id: 0u64,
+        clause_start: 0u64,
+        clause_count: 0u64,
+        backing_start: 0u64,
+        backing_count: 0u64,
+        origin_id: 11u64
+    };
+    let no_ref_out: |defo|::ReferentReadOut = |defo|::referent_read_path(no_ref_op, @segments[..], @mutable out_buf[..]);
+    require_true(!no_ref_out.matched);
+
+    // Direct primitive scalar read with Referent copies path as-is.
+    let prim_op: |defo|::DefaultOpSpec = |defo|::DefaultOpSpec {
+        op_id: 3u64,
+        kind: |defo|::READ_OP_PRIMITIVE_SCALAR_READ,
+        has_scalar_result: true,
+        scalar_type_id: 32u64,
+        source_place: 7u64,
+        path_start: 1u64,
+        path_count: 2u64,
+        field_id: 0u64,
+        clause_start: 0u64,
+        clause_count: 0u64,
+        backing_start: 0u64,
+        backing_count: 0u64,
+        origin_id: 12u64
+    };
+    let prim_out: |defo|::ReferentReadOut = |defo|::referent_read_path(prim_op, @segments[..], @mutable out_buf[..]);
+    require_true(prim_out.matched && prim_out.source_place == 7u64 && prim_out.path_count == 2u64);
+}
+
+public machine test_default_obligations_installation_and_lazy_content_bitset()
+    satisfies Stage05ReferencesTests::run
+    crashes? Trap
+{
+    // Place table:
+    //   0: root
+    //   1: child (parent=0, FIELD 1) — already interned AND named in values!
+    //   2: child (parent=0, FIELD 2) — interned, NOT named in values!
+    //   (parent=0, FIELD 3) is NOT interned at all!
+    mutable places: [|re|::PlaceNode; 3];
+    places[0u64] = |re|::PlaceNode { parent_place: 0u64, seg_kind: 0u8, seg_value: 0u64 };
+    places[1u64] = |re|::PlaceNode {
+        parent_place: 0u64,
+        seg_kind: |re|::SEG_FIELD,
+        seg_value: 1u64
+    };
+    places[2u64] = |re|::PlaceNode {
+        parent_place: 0u64,
+        seg_kind: |re|::SEG_FIELD,
+        seg_value: 2u64
+    };
+
+    mutable values: [|defo|::ValueOriginEntry; 2];
+    values[0u64] = |defo|::ValueOriginEntry { is_storage_content: true, place_idx: 1u64 };
+    values[1u64] = |defo|::ValueOriginEntry { is_storage_content: false, place_idx: 2u64 };
+
+    mutable segments: [|re|::PathSegment; 4];
+    segments[0u64] = |re|::PathSegment { kind: |re|::SEG_FIELD, value: 1u64 };
+    segments[1u64] = |re|::PathSegment { kind: |re|::SEG_FIELD, value: 2u64 };
+    segments[2u64] = |re|::PathSegment { kind: |re|::SEG_FIELD, value: 3u64 };
+    segments[3u64] = |re|::PathSegment { kind: |re|::SEG_REFERENT, value: 0u64 };
+
+    mutable clauses: [|defo|::RequiredClauseSpec; 2];
+    // Clause 0: un-interned field 3 (should produce ExtraClauseDemand on non-zeroed op, skipped on EstablishZeroed!)
+    clauses[0u64] = |defo|::RequiredClauseSpec {
+        root_place: 0u64,
+        path_start: 2u64,
+        path_count: 1u64,
+        carrier_id: 77u64
+    };
+    // Clause 1: already-interned field 1 (no ExtraClauseDemand needed)
+    clauses[1u64] = |defo|::RequiredClauseSpec {
+        root_place: 0u64,
+        path_start: 0u64,
+        path_count: 1u64,
+        carrier_id: 78u64
+    };
+
+    mutable backings: [|defo|::ResolvedBackingSpec; 2];
+    // Backing 0: field 1 -> interned (place 1) AND named in values -> NO extra read demand!
+    backings[0u64] = |defo|::ResolvedBackingSpec { backing_root: 0u64, path_start: 0u64, path_count: 1u64 };
+    // Backing 1: field 2 -> interned (place 2), NOT named in values -> EXTRA read demand!
+    backings[1u64] = |defo|::ResolvedBackingSpec { backing_root: 0u64, path_start: 1u64, path_count: 1u64 };
+
+    mutable blocks: [|re|::BlockSpan; 1];
+    blocks[0u64] = |re|::BlockSpan { block_id: 5u64, op_start: 0u64, op_count: 3u64 };
+
+    mutable ops: [|defo|::DefaultOpSpec; 3];
+    // Op 0 (id=10): EstablishZeroedStructural with clause 0 -> emits obligation at BlockEntry(5), NO extra clause!
+    ops[0u64] = |defo|::DefaultOpSpec {
+        op_id: 10u64,
+        kind: |defo|::READ_OP_ESTABLISH_ZEROED,
+        has_scalar_result: false,
+        scalar_type_id: 0u64,
+        source_place: 0u64,
+        path_start: 0u64,
+        path_count: 0u64,
+        field_id: 0u64,
+        clause_start: 0u64,
+        clause_count: 1u64,
+        backing_start: 0u64,
+        backing_count: 0u64,
+        origin_id: 100u64
+    };
+    // Op 1 (id=11): Ordinary op with clauses [0, 1] -> emits 2 obligations at AfterOp(10), 1 extra clause (field 3).
+    ops[1u64] = |defo|::DefaultOpSpec {
+        op_id: 11u64,
+        kind: |defo|::READ_OP_OTHER,
+        has_scalar_result: false,
+        scalar_type_id: 0u64,
+        source_place: 0u64,
+        path_start: 0u64,
+        path_count: 0u64,
+        field_id: 0u64,
+        clause_start: 0u64,
+        clause_count: 2u64,
+        backing_start: 0u64,
+        backing_count: 0u64,
+        origin_id: 101u64
+    };
+    // Op 2 (id=12): PrimitiveScalarRead through Referent with backings [0, 1] -> triggers lazy bitset, 1 extra read (field 2).
+    ops[2u64] = |defo|::DefaultOpSpec {
+        op_id: 12u64,
+        kind: |defo|::READ_OP_PRIMITIVE_SCALAR_READ,
+        has_scalar_result: true,
+        scalar_type_id: 64u64,
+        source_place: 0u64,
+        path_start: 3u64,
+        path_count: 1u64,
+        field_id: 0u64,
+        clause_start: 0u64,
+        clause_count: 0u64,
+        backing_start: 0u64,
+        backing_count: 2u64,
+        origin_id: 102u64
+    };
+
+    mutable out_obs: [|defo|::DataDomainObligation; 8];
+    mutable out_origins: [u64; 8];
+    mutable out_extra_clauses: [|defo|::ExtraClauseDemand; 8];
+    mutable out_extra_reads: [|defo|::ExtraReadDemand; 8];
+
+    // With resolve_reads == false, lazy contents bitset is NEVER built.
+    let no_reads: |defo|::InstallDefaultsResult = |defo|::install_machine_default_obligations(
+        @blocks[..],
+        @ops[..],
+        false,
+        @clauses[..],
+        @backings[..],
+        @places[..],
+        @segments[..],
+        @values[..],
+        @mutable out_obs[..],
+        @mutable out_origins[..],
+        @mutable out_extra_clauses[..],
+        @mutable out_extra_reads[..]
+    );
+    require_true(no_reads.ok);
+    require_true(!no_reads.built_contents_mask);
+    require_true(no_reads.extra_read_count == 0u64);
+    require_true(no_reads.obligation_count == 3u64);
+    require_true(no_reads.extra_clause_count == 1u64);
+
+    // With resolve_reads == true, lazy bitset IS built and demands only field 2.
+    let with_reads: |defo|::InstallDefaultsResult = |defo|::install_machine_default_obligations(
+        @blocks[..],
+        @ops[..],
+        true,
+        @clauses[..],
+        @backings[..],
+        @places[..],
+        @segments[..],
+        @values[..],
+        @mutable out_obs[..],
+        @mutable out_origins[..],
+        @mutable out_extra_clauses[..],
+        @mutable out_extra_reads[..]
+    );
+    require_true(with_reads.ok);
+    require_true(with_reads.built_contents_mask);
+    require_true(with_reads.obligation_count == 3u64);
+    require_true(out_obs[0u64].created_at.kind == |re|::POINT_BLOCK_ENTRY && out_obs[0u64].created_at.id == 5u64);
+    require_true(out_obs[1u64].created_at.kind == |re|::POINT_AFTER_OP && out_obs[1u64].created_at.id == 10u64);
+    require_true(out_obs[2u64].clause_idx == 1u64 && out_origins[2u64] == 101u64);
+    require_true(with_reads.extra_clause_count == 1u64 && out_extra_clauses[0u64].carrier_id == 77u64);
+    require_true(with_reads.extra_read_count == 1u64 && out_extra_reads[0u64].path_start == 1u64);
+}

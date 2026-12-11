@@ -1,0 +1,1077 @@
+// Stage 05 reference-end installation and in-place obligation/contract
+// relocation.
+//
+// Ported from `source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/
+// 05_prepared-typed-trees-to-lowered-program/src/references/ends.rs`.
+//
+// Adopts Mark III fast paths:
+// - Early return when a machine has zero reference ends.
+// - Per-block skip when the next pending end targets a different block.
+// - In-place binary-search relocation over `obligations` and
+//   `collection_contracts` without intermediate Vec allocations.
+
+public const REFUSAL_OK: u8 = 0u8;
+public const REFUSAL_UNSUPPORTED: u8 = 1u8;
+public const REFUSAL_FOREIGN_IDENTITY: u8 = 2u8;
+
+public const CONSTRUCT_MACHINE: u8 = 1u8;
+public const CONSTRUCT_BLOCK: u8 = 2u8;
+public const CONSTRUCT_OPERATION: u8 = 3u8;
+public const CONSTRUCT_EDGE: u8 = 4u8;
+
+public const SITE_NONE: u8 = 0u8;
+public const SITE_OPERATION: u8 = 1u8;
+public const SITE_EDGE: u8 = 2u8;
+
+public const ERR_KIND_CYCLIC_ANCESTRY: u8 = 1u8;
+public const ERR_KIND_NO_FINITE_SLOTS: u8 = 2u8;
+public const ERR_KIND_NO_LIVE_BACKING: u8 = 3u8;
+public const ERR_KIND_IR_DEFECT: u8 = 4u8;
+
+public data SourceOriginSpec [copy] {
+    is_authored: bool;
+    source_id: u64;
+    span_start: u64;
+    span_end: u64;
+}
+
+public data CandidateErrorSpec [copy] {
+    machine_id: u64;
+    has_edge: bool;
+    edge_idx: u64;
+    has_operation: bool;
+    operation_idx: u64;
+    has_block: bool;
+    block_idx: u64;
+    error_kind: u8;
+}
+
+public data RefusalRecord [copy] {
+    reason: u8;
+    machine_id: u64;
+    construct_kind: u8;
+    construct_idx: u64;
+    has_span: bool;
+    source_id: u64;
+    span_start: u64;
+    span_end: u64;
+}
+
+public const SEG_FIELD: u8 = 1u8;
+public const SEG_FIXED_INDEX: u8 = 2u8;
+public const SEG_CASE: u8 = 3u8;
+public const SEG_REFERENT: u8 = 4u8;
+
+public data PathSegment [copy] {
+    kind: u8;
+    value: u64;
+}
+
+public const POINT_BLOCK_ENTRY: u8 = 1u8;
+public const POINT_AFTER_OP: u8 = 2u8;
+
+public data ProgramPoint [copy] {
+    kind: u8;
+    id: u64;
+}
+
+public const OP_OTHER: u8 = 1u8;
+public const OP_RELEASE_REF: u8 = 2u8;
+
+public data BlockSpan [copy] {
+    block_id: u64;
+    op_start: u64;
+    op_count: u64;
+}
+
+public data OperationRecord [copy] {
+    op_id: u64;
+    kind: u8;
+    source_place: u64;
+    path_start: u64;
+    path_count: u64;
+}
+
+public data ReferenceEndSpec [copy] {
+    block_id: u64;
+    position: u64;
+    root_place: u64;
+    path_start: u64;
+    path_count: u64;
+}
+
+public data PlaceNode [copy] {
+    parent_place: u64;
+    seg_kind: u8;
+    seg_value: u64;
+}
+
+public data ObligationEntry [copy] {
+    precedes_execution: bool;
+    created_at: ProgramPoint;
+}
+
+public data CollectionContractEntry [copy] {
+    point: ProgramPoint;
+}
+
+public data RelocationPair [copy] {
+    before: ProgramPoint;
+    after: ProgramPoint;
+}
+
+public data InstallEndsResult [copy] {
+    status: u8;
+    error_code: u8;
+    out_op_count: u64;
+    new_op_count: u64;
+    place_count: u64;
+    relocated_count: u64;
+    blocks_rebuilt: u64;
+    dirty: bool;
+}
+
+public const ENDS_ERR_NONE: u8 = 0u8;
+public const ENDS_ERR_CROSSES_BORROWED: u8 = 1u8;
+public const ENDS_ERR_UNOWNED_END: u8 = 2u8;
+public const ENDS_ERR_CAPACITY: u8 = 3u8;
+
+public machine point_eq(
+    a: ProgramPoint,
+    b: ProgramPoint
+) -> bool {
+    a.kind == b.kind && a.id == b.id
+}
+
+public machine point_lt(
+    a: ProgramPoint,
+    b: ProgramPoint
+) -> bool {
+    a.kind < b.kind || (a.kind == b.kind && a.id < b.id)
+}
+
+machine lookup_authored_origin(
+    origins: @[SourceOriginSpec],
+    has_idx: bool,
+    idx: u64
+) -> SourceOriginSpec {
+    match has_idx && idx < origins.length && origins[idx].is_authored {
+        true -> origins[idx],
+        false -> SourceOriginSpec {
+                is_authored: false,
+                source_id: 0u64,
+                span_start: 0u64,
+                span_end: 0u64
+            }
+    }
+}
+
+public machine planning_refusal(
+    machine_id: u64,
+    site_kind: u8,
+    site_idx: u64,
+    op_origins: @[SourceOriginSpec],
+    edge_origins: @[SourceOriginSpec]
+) -> RefusalRecord {
+    let origin: SourceOriginSpec = match site_kind == SITE_OPERATION {
+        true -> lookup_authored_origin(op_origins, true, site_idx),
+        false ->
+            match site_kind == SITE_EDGE {
+                true -> lookup_authored_origin(edge_origins, true, site_idx),
+                false -> SourceOriginSpec {
+                        is_authored: false,
+                        source_id: 0u64,
+                        span_start: 0u64,
+                        span_end: 0u64
+                    }
+            }
+    };
+    let construct_kind: u8 = match site_kind == SITE_OPERATION {
+        true -> CONSTRUCT_OPERATION,
+        false ->
+            match site_kind == SITE_EDGE {
+                true -> CONSTRUCT_EDGE,
+                false -> CONSTRUCT_MACHINE
+            }
+    };
+    RefusalRecord {
+        reason: REFUSAL_UNSUPPORTED,
+        machine_id: machine_id,
+        construct_kind: construct_kind,
+        construct_idx: site_idx,
+        has_span: origin.is_authored,
+        source_id: origin.source_id,
+        span_start: origin.span_start,
+        span_end: origin.span_end
+    }
+}
+
+public machine candidates_refusal(
+    err: CandidateErrorSpec,
+    edge_origins: @[SourceOriginSpec],
+    op_origins: @[SourceOriginSpec],
+    block_origins: @[SourceOriginSpec]
+) -> RefusalRecord {
+    let from_edge: SourceOriginSpec = lookup_authored_origin(edge_origins, err.has_edge, err.edge_idx);
+    let from_op: SourceOriginSpec = lookup_authored_origin(op_origins, err.has_operation, err.operation_idx);
+    let from_block: SourceOriginSpec = lookup_authored_origin(block_origins, err.has_block, err.block_idx);
+    let origin: SourceOriginSpec = match from_edge.is_authored {
+        true -> from_edge,
+        false ->
+            match from_op.is_authored {
+                true -> from_op,
+                false -> from_block
+            }
+    };
+    let construct_kind: u8 = match err.has_edge {
+        true -> CONSTRUCT_EDGE,
+        false ->
+            match err.has_operation {
+                true -> CONSTRUCT_OPERATION,
+                false ->
+                    match err.has_block {
+                        true -> CONSTRUCT_BLOCK,
+                        false -> CONSTRUCT_MACHINE
+                    }
+            }
+    };
+    let construct_idx: u64 = match err.has_edge {
+        true -> err.edge_idx,
+        false ->
+            match err.has_operation {
+                true -> err.operation_idx,
+                false ->
+                    match err.has_block {
+                        true -> err.block_idx,
+                        false -> 0u64
+                    }
+            }
+    };
+    let reason: u8 = match err.error_kind == ERR_KIND_CYCLIC_ANCESTRY || err.error_kind == ERR_KIND_NO_FINITE_SLOTS || err.error_kind == ERR_KIND_NO_LIVE_BACKING {
+        true -> REFUSAL_UNSUPPORTED,
+        false -> REFUSAL_FOREIGN_IDENTITY
+    };
+    RefusalRecord {
+        reason: reason,
+        machine_id: err.machine_id,
+        construct_kind: construct_kind,
+        construct_idx: construct_idx,
+        has_span: origin.is_authored,
+        source_id: origin.source_id,
+        span_start: origin.span_start,
+        span_end: origin.span_end
+    }
+}
+
+machine find_interned_place_step(
+    places: @[PlaceNode],
+    place_count: u64,
+    parent: u64,
+    seg_kind: u8,
+    seg_value: u64,
+    idx: u64
+) -> u64
+    requires idx <= place_count
+    terminates by place_count - idx
+{
+    match idx == place_count {
+        true -> place_count,
+        false ->
+            match idx < places.length && places[idx].parent_place == parent && places[idx].seg_kind == seg_kind && places[idx].seg_value == seg_value {
+                true -> idx,
+                false -> find_interned_place_step(places, place_count, parent, seg_kind, seg_value, idx + 1u64)
+            }
+    }
+}
+
+data InternPathOut [copy] {
+    status: u8;
+    error_code: u8;
+    place_id: u64;
+    place_count: u64;
+}
+
+machine intern_path_step(
+    segments: @[PathSegment],
+    seg_start: u64,
+    seg_count: u64,
+    offset: u64,
+    cur_place: u64,
+    places: @mutable [PlaceNode],
+    place_count: u64
+) -> InternPathOut
+    requires offset <= seg_count
+    terminates by seg_count - offset
+{
+    match offset == seg_count {
+        true -> InternPathOut {
+                status: REFUSAL_OK,
+                error_code: ENDS_ERR_NONE,
+                place_id: cur_place,
+                place_count: place_count
+            },
+        false ->
+            match seg_start <= segments.length && offset < segments.length - seg_start {
+                true -> {
+                    let seg: PathSegment = segments[seg_start + offset];
+                    match seg.kind == SEG_REFERENT {
+                        true ->
+                            InternPathOut {
+                                status: REFUSAL_FOREIGN_IDENTITY,
+                                error_code: ENDS_ERR_CROSSES_BORROWED,
+                                place_id: cur_place,
+                                place_count: place_count
+                            },
+                        false -> {
+                            let found: u64 = find_interned_place_step(places, place_count, cur_place, seg.kind, seg.value, 0u64);
+                            match found < place_count {
+                                true -> intern_path_step(segments, seg_start, seg_count, offset + 1u64, found, places, place_count),
+                                false ->
+                                    match place_count < places.length {
+                                        true -> {
+                                            places[place_count] = PlaceNode {
+                                                parent_place: cur_place,
+                                                seg_kind: seg.kind,
+                                                seg_value: seg.value
+                                            };
+                                            intern_path_step(segments, seg_start, seg_count, offset + 1u64, place_count, places, place_count + 1u64)
+                                        },
+                                        false ->
+                                            InternPathOut {
+                                                status: REFUSAL_FOREIGN_IDENTITY,
+                                                error_code: ENDS_ERR_CAPACITY,
+                                                place_id: cur_place,
+                                                place_count: place_count
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                },
+                false -> InternPathOut {
+                        status: REFUSAL_FOREIGN_IDENTITY,
+                        error_code: ENDS_ERR_CAPACITY,
+                        place_id: cur_place,
+                        place_count: place_count
+                    }
+            }
+    }
+}
+
+machine copy_ops_step(
+    in_ops: @[OperationRecord],
+    in_start: u64,
+    count: u64,
+    offset: u64,
+    out_ops: @mutable [OperationRecord],
+    out_start: u64
+) -> u64
+    requires offset <= count
+    terminates by count - offset
+{
+    match offset == count {
+        true -> count,
+        false -> {
+            match in_start <= in_ops.length && offset < in_ops.length - in_start && out_start <= out_ops.length && offset < out_ops.length - out_start {
+                true -> {
+                    out_ops[out_start + offset] = in_ops[in_start + offset];
+                },
+                false -> {
+                }
+            };
+            copy_ops_step(in_ops, in_start, count, offset + 1u64, out_ops, out_start)
+        }
+    }
+}
+
+data EmitEndsAtPosOut [copy] {
+    status: u8;
+    error_code: u8;
+    end_cursor: u64;
+    out_op_cursor: u64;
+    new_op_count: u64;
+    place_count: u64;
+    revised_before: ProgramPoint;
+}
+
+machine emit_ends_at_position_step(
+    block_id: u64,
+    position: u64,
+    base_op_count: u64,
+    ends: @[ReferenceEndSpec],
+    end_cursor: u64,
+    segments: @[PathSegment],
+    out_ops: @mutable [OperationRecord],
+    out_op_cursor: u64,
+    new_op_count: u64,
+    places: @mutable [PlaceNode],
+    place_count: u64,
+    revised_before: ProgramPoint
+) -> EmitEndsAtPosOut
+    requires end_cursor <= ends.length
+    terminates by ends.length - end_cursor
+{
+    match end_cursor == ends.length {
+        true ->
+            EmitEndsAtPosOut {
+                status: REFUSAL_OK,
+                error_code: ENDS_ERR_NONE,
+                end_cursor: end_cursor,
+                out_op_cursor: out_op_cursor,
+                new_op_count: new_op_count,
+                place_count: place_count,
+                revised_before: revised_before
+            },
+        false -> {
+            let end_spec: ReferenceEndSpec = ends[end_cursor];
+            match end_spec.block_id == block_id && end_spec.position == position {
+                false ->
+                    EmitEndsAtPosOut {
+                        status: REFUSAL_OK,
+                        error_code: ENDS_ERR_NONE,
+                        end_cursor: end_cursor,
+                        out_op_cursor: out_op_cursor,
+                        new_op_count: new_op_count,
+                        place_count: place_count,
+                        revised_before: revised_before
+                    },
+                true -> {
+                    let interned: InternPathOut = intern_path_step(
+                        segments,
+                        end_spec.path_start,
+                        end_spec.path_count,
+                        0u64,
+                        end_spec.root_place,
+                        places,
+                        place_count
+                    );
+                    match interned.status != REFUSAL_OK {
+                        true ->
+                            EmitEndsAtPosOut {
+                                status: interned.status,
+                                error_code: interned.error_code,
+                                end_cursor: end_cursor,
+                                out_op_cursor: out_op_cursor,
+                                new_op_count: new_op_count,
+                                place_count: interned.place_count,
+                                revised_before: revised_before
+                            },
+                        false ->
+                            match out_op_cursor < out_ops.length && base_op_count <= 1048576u64 && new_op_count <= 1048576u64 {
+                                true -> {
+                                    let op_id: u64 = base_op_count + new_op_count + 1u64;
+                                    out_ops[out_op_cursor] = OperationRecord {
+                                        op_id: op_id,
+                                        kind: OP_RELEASE_REF,
+                                        source_place: end_spec.root_place,
+                                        path_start: end_spec.path_start,
+                                        path_count: end_spec.path_count
+                                    };
+                                    emit_ends_at_position_step(
+                                        block_id,
+                                        position,
+                                        base_op_count,
+                                        ends,
+                                        end_cursor + 1u64,
+                                        segments,
+                                        out_ops,
+                                        out_op_cursor + 1u64,
+                                        new_op_count + 1u64,
+                                        places,
+                                        interned.place_count,
+                                        ProgramPoint { kind: POINT_AFTER_OP, id: op_id }
+                                    )
+                                },
+                                false ->
+                                    EmitEndsAtPosOut {
+                                        status: REFUSAL_FOREIGN_IDENTITY,
+                                        error_code: ENDS_ERR_CAPACITY,
+                                        end_cursor: end_cursor,
+                                        out_op_cursor: out_op_cursor,
+                                        new_op_count: new_op_count,
+                                        place_count: interned.place_count,
+                                        revised_before: revised_before
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data RebuildBlockOut [copy] {
+    status: u8;
+    error_code: u8;
+    end_cursor: u64;
+    out_op_cursor: u64;
+    new_op_count: u64;
+    place_count: u64;
+    relocated_count: u64;
+}
+
+machine rebuild_block_positions_step(
+    block: BlockSpan,
+    in_ops: @[OperationRecord],
+    base_op_count: u64,
+    ends: @[ReferenceEndSpec],
+    end_cursor: u64,
+    segments: @[PathSegment],
+    pos: u64,
+    op_count: u64,
+    before: ProgramPoint,
+    out_ops: @mutable [OperationRecord],
+    out_op_cursor: u64,
+    new_op_count: u64,
+    places: @mutable [PlaceNode],
+    place_count: u64,
+    relocated: @mutable [RelocationPair],
+    relocated_count: u64
+) -> RebuildBlockOut
+    requires pos <= op_count
+    requires end_cursor <= ends.length
+    terminates by op_count - pos
+{
+    let emitted: EmitEndsAtPosOut = emit_ends_at_position_step(
+        block.block_id,
+        pos,
+        base_op_count,
+        ends,
+        end_cursor,
+        segments,
+        out_ops,
+        out_op_cursor,
+        new_op_count,
+        places,
+        place_count,
+        before
+    );
+    match emitted.status != REFUSAL_OK {
+        true ->
+            RebuildBlockOut {
+                status: emitted.status,
+                error_code: emitted.error_code,
+                end_cursor: emitted.end_cursor,
+                out_op_cursor: emitted.out_op_cursor,
+                new_op_count: emitted.new_op_count,
+                place_count: emitted.place_count,
+                relocated_count: relocated_count
+            },
+        false -> {
+            let next_reloc: u64 = match !point_eq(emitted.revised_before, before) {
+                true ->
+                    match relocated_count < relocated.length {
+                        true -> {
+                            relocated[relocated_count] = RelocationPair { before: before, after: emitted.revised_before };
+                            relocated_count + 1u64
+                        },
+                        false -> relocated_count
+                    },
+                false -> relocated_count
+            };
+            match pos == op_count {
+                true ->
+                    RebuildBlockOut {
+                        status: REFUSAL_OK,
+                        error_code: ENDS_ERR_NONE,
+                        end_cursor: emitted.end_cursor,
+                        out_op_cursor: emitted.out_op_cursor,
+                        new_op_count: emitted.new_op_count,
+                        place_count: emitted.place_count,
+                        relocated_count: next_reloc
+                    },
+                false ->
+                    match block.op_start <= in_ops.length && pos < in_ops.length - block.op_start && emitted.out_op_cursor < out_ops.length && emitted.end_cursor <= ends.length {
+                        true -> {
+                            let orig_op: OperationRecord = in_ops[block.op_start + pos];
+                            out_ops[emitted.out_op_cursor] = orig_op;
+                            rebuild_block_positions_step(
+                                block,
+                                in_ops,
+                                base_op_count,
+                                ends,
+                                emitted.end_cursor,
+                                segments,
+                                pos + 1u64,
+                                op_count,
+                                ProgramPoint { kind: POINT_AFTER_OP, id: orig_op.op_id },
+                                out_ops,
+                                emitted.out_op_cursor + 1u64,
+                                emitted.new_op_count,
+                                places,
+                                emitted.place_count,
+                                relocated,
+                                next_reloc
+                            )
+                        },
+                        false ->
+                            RebuildBlockOut {
+                                status: REFUSAL_FOREIGN_IDENTITY,
+                                error_code: ENDS_ERR_CAPACITY,
+                                end_cursor: emitted.end_cursor,
+                                out_op_cursor: emitted.out_op_cursor,
+                                new_op_count: emitted.new_op_count,
+                                place_count: emitted.place_count,
+                                relocated_count: next_reloc
+                            }
+                    }
+            }
+        }
+    }
+}
+
+data ProcessBlocksOut [copy] {
+    status: u8;
+    error_code: u8;
+    end_cursor: u64;
+    out_op_cursor: u64;
+    new_op_count: u64;
+    place_count: u64;
+    relocated_count: u64;
+    blocks_rebuilt: u64;
+}
+
+machine process_blocks_step(
+    blocks: @[BlockSpan],
+    in_ops: @[OperationRecord],
+    base_op_count: u64,
+    ends: @[ReferenceEndSpec],
+    end_cursor: u64,
+    segments: @[PathSegment],
+    block_idx: u64,
+    out_blocks: @mutable [BlockSpan],
+    out_ops: @mutable [OperationRecord],
+    out_op_cursor: u64,
+    new_op_count: u64,
+    places: @mutable [PlaceNode],
+    place_count: u64,
+    relocated: @mutable [RelocationPair],
+    relocated_count: u64,
+    blocks_rebuilt: u64
+) -> ProcessBlocksOut
+    requires block_idx <=
+    blocks.length
+    requires end_cursor <= ends.length
+    terminates by
+    blocks.length - block_idx
+{
+    match block_idx == blocks.length {
+        true ->
+            ProcessBlocksOut {
+                status: REFUSAL_OK,
+                error_code: ENDS_ERR_NONE,
+                end_cursor: end_cursor,
+                out_op_cursor: out_op_cursor,
+                new_op_count: new_op_count,
+                place_count: place_count,
+                relocated_count: relocated_count,
+                blocks_rebuilt: blocks_rebuilt
+            },
+        false -> {
+            let block: BlockSpan = blocks[block_idx];
+            // Fast path: if the next pending reference end does not target this
+            // block, copy the block's operations directly without position walking.
+            let has_end_in_block: bool = end_cursor < ends.length && ends[end_cursor].block_id == block.block_id;
+            match !has_end_in_block {
+                true ->
+                    match block_idx < out_blocks.length && out_op_cursor <= out_ops.length && block.op_count <= out_ops.length - out_op_cursor {
+                        true -> {
+                            _ = copy_ops_step(in_ops, block.op_start, block.op_count, 0u64, out_ops, out_op_cursor);
+                            out_blocks[block_idx] = BlockSpan {
+                                block_id: block.block_id,
+                                op_start: out_op_cursor,
+                                op_count: block.op_count
+                            };
+                            process_blocks_step(
+                                blocks,
+                                in_ops,
+                                base_op_count,
+                                ends,
+                                end_cursor,
+                                segments,
+                                block_idx + 1u64,
+                                out_blocks,
+                                out_ops,
+                                out_op_cursor + block.op_count,
+                                new_op_count,
+                                places,
+                                place_count,
+                                relocated,
+                                relocated_count,
+                                blocks_rebuilt
+                            )
+                        },
+                        false ->
+                            ProcessBlocksOut {
+                                status: REFUSAL_FOREIGN_IDENTITY,
+                                error_code: ENDS_ERR_CAPACITY,
+                                end_cursor: end_cursor,
+                                out_op_cursor: out_op_cursor,
+                                new_op_count: new_op_count,
+                                place_count: place_count,
+                                relocated_count: relocated_count,
+                                blocks_rebuilt: blocks_rebuilt
+                            }
+                    },
+                false -> {
+                    let rebuilt: RebuildBlockOut = rebuild_block_positions_step(
+                        block,
+                        in_ops,
+                        base_op_count,
+                        ends,
+                        end_cursor,
+                        segments,
+                        0u64,
+                        block.op_count,
+                        ProgramPoint { kind: POINT_BLOCK_ENTRY, id: block.block_id },
+                        out_ops,
+                        out_op_cursor,
+                        new_op_count,
+                        places,
+                        place_count,
+                        relocated,
+                        relocated_count
+                    );
+                    match rebuilt.status != REFUSAL_OK {
+                        true ->
+                            ProcessBlocksOut {
+                                status: rebuilt.status,
+                                error_code: rebuilt.error_code,
+                                end_cursor: rebuilt.end_cursor,
+                                out_op_cursor: rebuilt.out_op_cursor,
+                                new_op_count: rebuilt.new_op_count,
+                                place_count: rebuilt.place_count,
+                                relocated_count: rebuilt.relocated_count,
+                                blocks_rebuilt: blocks_rebuilt
+                            },
+                        false ->
+                            match block_idx < out_blocks.length && rebuilt.out_op_cursor >= out_op_cursor && rebuilt.end_cursor <= ends.length
+                                    && blocks_rebuilt <= 65536u64 {
+                                true -> {
+                                    out_blocks[block_idx] = BlockSpan {
+                                        block_id: block.block_id,
+                                        op_start: out_op_cursor,
+                                        op_count: rebuilt.out_op_cursor - out_op_cursor
+                                    };
+                                    process_blocks_step(
+                                        blocks,
+                                        in_ops,
+                                        base_op_count,
+                                        ends,
+                                        rebuilt.end_cursor,
+                                        segments,
+                                        block_idx + 1u64,
+                                        out_blocks,
+                                        out_ops,
+                                        rebuilt.out_op_cursor,
+                                        rebuilt.new_op_count,
+                                        places,
+                                        rebuilt.place_count,
+                                        relocated,
+                                        rebuilt.relocated_count,
+                                        blocks_rebuilt + 1u64
+                                    )
+                                },
+                                false ->
+                                    ProcessBlocksOut {
+                                        status: REFUSAL_FOREIGN_IDENTITY,
+                                        error_code: ENDS_ERR_CAPACITY,
+                                        end_cursor: rebuilt.end_cursor,
+                                        out_op_cursor: rebuilt.out_op_cursor,
+                                        new_op_count: rebuilt.new_op_count,
+                                        place_count: rebuilt.place_count,
+                                        relocated_count: rebuilt.relocated_count,
+                                        blocks_rebuilt: blocks_rebuilt
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine is_relocated_sorted_step(
+    relocated: @[RelocationPair],
+    count: u64,
+    idx: u64
+) -> bool
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count || idx + 1u64 >= count {
+        true -> true,
+        false ->
+            match idx < relocated.length && idx + 1u64 < relocated.length {
+                true ->
+                    match point_lt(relocated[idx + 1u64].before, relocated[idx].before) {
+                        true -> false,
+                        false -> is_relocated_sorted_step(relocated, count, idx + 1u64)
+                    },
+                false -> true
+            }
+    }
+}
+
+machine shift_relocated_step(
+    relocated: @mutable [RelocationPair],
+    pos: u64,
+    key: RelocationPair
+) -> u64
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> {
+            match 0u64 < relocated.length {
+                true -> {
+                    relocated[0u64] = key;
+                },
+                false -> {
+                }
+            };
+            0u64
+        },
+        false -> {
+            let prev: u64 = pos - 1u64;
+            match prev < relocated.length && pos < relocated.length {
+                true ->
+                    match point_lt(key.before, relocated[prev].before) {
+                        true -> {
+                            relocated[pos] = relocated[prev];
+                            shift_relocated_step(relocated, prev, key)
+                        },
+                        false -> {
+                            relocated[pos] = key;
+                            pos
+                        }
+                    },
+                false -> pos
+            }
+        }
+    }
+}
+
+machine sort_relocated_step(
+    relocated: @mutable [RelocationPair],
+    count: u64,
+    idx: u64
+) -> u64
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> count,
+        false -> {
+            match idx < relocated.length {
+                true -> {
+                    let key: RelocationPair = relocated[idx];
+                    _ = shift_relocated_step(relocated, idx, key);
+                },
+                false -> {
+                }
+            };
+            sort_relocated_step(relocated, count, idx + 1u64)
+        }
+    }
+}
+
+// Binary search over sorted `relocated[0..count]` returning the index of the
+// matching `before` point, or `count` when absent.
+machine binary_search_relocated_step(
+    relocated: @[RelocationPair],
+    count: u64,
+    target: ProgramPoint,
+    lo: u64,
+    hi: u64,
+    fuel: u64
+) -> u64
+    requires lo <= hi
+    terminates by fuel
+{
+    match fuel == 0u64 || lo == hi {
+        true -> count,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match mid < relocated.length {
+                true -> {
+                    let mid_pt: ProgramPoint = relocated[mid].before;
+                    match point_eq(mid_pt, target) {
+                        true -> mid,
+                        false ->
+                            match point_lt(mid_pt, target) {
+                                true ->
+                                    match mid < hi {
+                                        true -> binary_search_relocated_step(relocated, count, target, mid + 1u64, hi, fuel - 1u64),
+                                        false -> count
+                                    },
+                                false -> binary_search_relocated_step(relocated, count, target, lo, mid, fuel - 1u64)
+                            }
+                    }
+                },
+                false -> count
+            }
+        }
+    }
+}
+
+// In-place relocation of `precedes_execution` obligations (zero intermediate Vec).
+machine relocate_obligations_inplace_step(
+    obligations: @mutable [ObligationEntry],
+    relocated: @[RelocationPair],
+    reloc_count: u64,
+    idx: u64
+) -> u64
+    requires idx <= obligations.length
+    terminates by obligations.length - idx
+{
+    match idx == obligations.length {
+        true -> obligations.length,
+        false -> {
+            let ob: ObligationEntry = obligations[idx];
+            match ob.precedes_execution {
+                true -> {
+                    let found: u64 = binary_search_relocated_step(relocated, reloc_count, ob.created_at, 0u64, reloc_count, 64u64);
+                    match found < reloc_count && found < relocated.length {
+                        true -> {
+                            obligations[idx] = ObligationEntry { precedes_execution: true, created_at: relocated[found].after };
+                        },
+                        false -> {
+                        }
+                    };
+                },
+                false -> {
+                }
+            };
+            relocate_obligations_inplace_step(obligations, relocated, reloc_count, idx + 1u64)
+        }
+    }
+}
+
+machine relocate_contracts_inplace_step(
+    contracts: @mutable [CollectionContractEntry],
+    relocated: @[RelocationPair],
+    reloc_count: u64,
+    idx: u64
+) -> u64
+    requires idx <= contracts.length
+    terminates by contracts.length - idx
+{
+    match idx == contracts.length {
+        true -> contracts.length,
+        false -> {
+            let c: CollectionContractEntry = contracts[idx];
+            let found: u64 = binary_search_relocated_step(relocated, reloc_count, c.point, 0u64, reloc_count, 64u64);
+            match found < reloc_count && found < relocated.length {
+                true -> {
+                    contracts[idx] = CollectionContractEntry { point: relocated[found].after };
+                },
+                false -> {
+                }
+            };
+            relocate_contracts_inplace_step(contracts, relocated, reloc_count, idx + 1u64)
+        }
+    }
+}
+
+public machine install_machine_reference_ends(
+    blocks: @[BlockSpan],
+    in_ops: @[OperationRecord],
+    base_op_count: u64,
+    ends: @[ReferenceEndSpec],
+    segments: @[PathSegment],
+    out_blocks: @mutable [BlockSpan],
+    out_ops: @mutable [OperationRecord],
+    places: @mutable [PlaceNode],
+    initial_place_count: u64,
+    obligations: @mutable [ObligationEntry],
+    contracts: @mutable [CollectionContractEntry]
+) -> InstallEndsResult {
+    match ends.length == 0u64 {
+        true ->
+            InstallEndsResult {
+                status: REFUSAL_OK,
+                error_code: ENDS_ERR_NONE,
+                out_op_count: in_ops.length,
+                new_op_count: 0u64,
+                place_count: initial_place_count,
+                relocated_count: 0u64,
+                blocks_rebuilt: 0u64,
+                dirty: false
+            },
+        false -> {
+            mutable relocated: [RelocationPair; 64];
+            let proc: ProcessBlocksOut = process_blocks_step(
+                blocks,
+                in_ops,
+                base_op_count,
+                ends,
+                0u64,
+                segments,
+                0u64,
+                out_blocks,
+                out_ops,
+                0u64,
+                0u64,
+                places,
+                initial_place_count,
+                @mutable relocated[..],
+                0u64,
+                0u64
+            );
+            match proc.status != REFUSAL_OK {
+                true ->
+                    InstallEndsResult {
+                        status: proc.status,
+                        error_code: proc.error_code,
+                        out_op_count: proc.out_op_cursor,
+                        new_op_count: proc.new_op_count,
+                        place_count: proc.place_count,
+                        relocated_count: proc.relocated_count,
+                        blocks_rebuilt: proc.blocks_rebuilt,
+                        dirty: false
+                    },
+                false ->
+                    match proc.end_cursor != ends.length {
+                        true ->
+                            InstallEndsResult {
+                                status: REFUSAL_FOREIGN_IDENTITY,
+                                error_code: ENDS_ERR_UNOWNED_END,
+                                out_op_count: proc.out_op_cursor,
+                                new_op_count: proc.new_op_count,
+                                place_count: proc.place_count,
+                                relocated_count: proc.relocated_count,
+                                blocks_rebuilt: proc.blocks_rebuilt,
+                                dirty: false
+                            },
+                        false -> {
+                            match proc.relocated_count > 1u64 && !is_relocated_sorted_step(@relocated[..], proc.relocated_count, 0u64) {
+                                true -> {
+                                    _ = sort_relocated_step(@mutable relocated[..], proc.relocated_count, 1u64);
+                                },
+                                false -> {
+                                }
+                            };
+                            match proc.relocated_count > 0u64 {
+                                true -> {
+                                    _ = relocate_obligations_inplace_step(obligations, @relocated[..], proc.relocated_count, 0u64);
+                                    _ = relocate_contracts_inplace_step(contracts, @relocated[..], proc.relocated_count, 0u64);
+                                },
+                                false -> {
+                                }
+                            };
+                            InstallEndsResult {
+                                status: REFUSAL_OK,
+                                error_code: ENDS_ERR_NONE,
+                                out_op_count: proc.out_op_cursor,
+                                new_op_count: proc.new_op_count,
+                                place_count: proc.place_count,
+                                relocated_count: proc.relocated_count,
+                                blocks_rebuilt: proc.blocks_rebuilt,
+                                dirty: true
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
