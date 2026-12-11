@@ -1,0 +1,291 @@
+// Flat sorted `AccessRamOrigin` accumulator/deduplicator, carrier uniformity
+// verification, and O(log N) sorted callee-to-caller range lookup.
+// Mirrors `source-rust/subsystems/compiler/psi/semantics/src/access/access_ram_origins.rs` 1:1.
+
+use access_ram_origins.omg as aro;
+
+public data FlatAccessOrigin [copy] {
+    kind: u8;
+    machine_id: u32;
+    operation_id: u32;
+    place_id: u32;
+    carrier: u32;
+}
+
+public data CanonicalOriginsResult [copy] {
+    valid: bool;
+    unique_count: u64;
+    needs_plan_correspondence: bool;
+}
+
+public data CalleeCallerEdge [copy] {
+    callee_id: u32;
+    caller_id: u32;
+    position_block: u32;
+    position_step: u32;
+    owner_id: u32;
+}
+
+public data CallerRange [copy] {
+    start: u64;
+    count: u64;
+}
+
+machine compare_origins(
+    a: FlatAccessOrigin,
+    b: FlatAccessOrigin
+) -> i8 {
+    match a.kind < b.kind {
+        true -> -1i8,
+        false ->
+            match a.kind > b.kind {
+                true -> 1i8,
+                false ->
+                    match a.machine_id < b.machine_id {
+                        true -> -1i8,
+                        false ->
+                            match a.machine_id > b.machine_id {
+                                true -> 1i8,
+                                false ->
+                                    match a.operation_id < b.operation_id {
+                                        true -> -1i8,
+                                        false ->
+                                            match a.operation_id > b.operation_id {
+                                                true -> 1i8,
+                                                false ->
+                                                    match a.place_id < b.place_id {
+                                                        true -> -1i8,
+                                                        false ->
+                                                            match a.place_id > b.place_id {
+                                                                true -> 1i8,
+                                                                false ->
+                                                                    match a.carrier < b.carrier {
+                                                                        true -> -1i8,
+                                                                        false ->
+                                                                            match a.carrier > b.carrier {
+                                                                                true -> 1i8,
+                                                                                false -> 0i8
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine sift_origin_left(
+    rows: @mutable [FlatAccessOrigin],
+    cursor: u64
+)
+    reaches none
+    requires cursor < rows.length
+    terminates by cursor
+{
+    match cursor > 0u64 {
+        true -> {
+            let prev: u64 = cursor - 1u64;
+            match compare_origins(rows[prev], rows[cursor]) > 0i8 {
+                true -> {
+                    let tmp: FlatAccessOrigin = rows[prev];
+                    rows[prev] = rows[cursor];
+                    rows[cursor] = tmp;
+                    sift_origin_left(rows, prev)
+                },
+                false -> done()
+            }
+        },
+        false -> done()
+    }
+
+    machine done() {
+    }
+}
+
+machine sort_origins_from(
+    rows: @mutable [FlatAccessOrigin],
+    len: u64,
+    idx: u64
+)
+    reaches none
+    requires len <= rows.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx < len {
+        true -> {
+            sift_origin_left(rows, idx);
+            sort_origins_from(rows, len, idx + 1u64)
+        },
+        false -> done()
+    }
+
+    machine done() {
+    }
+}
+
+machine dedup_sorted_origins(
+    rows: @mutable [FlatAccessOrigin],
+    len: u64,
+    read_idx: u64,
+    write_idx: u64
+) -> u64
+    requires len <= rows.length
+    requires len >= 1u64
+    requires read_idx <= len
+    requires write_idx >= 1u64
+    requires write_idx <= read_idx
+    ensures result <= len
+    terminates by len - read_idx
+{
+    match read_idx < len {
+        true -> {
+            let prev: FlatAccessOrigin = rows[write_idx - 1u64];
+            let curr: FlatAccessOrigin = rows[read_idx];
+            match compare_origins(prev, curr) == 0i8 {
+                true -> dedup_sorted_origins(rows, len, read_idx + 1u64, write_idx),
+                false -> {
+                    rows[write_idx] = curr;
+                    dedup_sorted_origins(rows, len, read_idx + 1u64, write_idx + 1u64)
+                }
+            }
+        },
+        false -> write_idx
+    }
+}
+
+machine check_uniform_carrier(
+    rows: @[FlatAccessOrigin],
+    len: u64,
+    expected_carrier: u32,
+    idx: u64
+) -> bool
+    requires len <= rows.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx < len {
+        true ->
+            match rows[idx].carrier == expected_carrier {
+                true -> check_uniform_carrier(rows, len, expected_carrier, idx + 1u64),
+                false -> false
+            },
+        false -> true
+    }
+}
+
+machine has_non_provider_origin(
+    rows: @[FlatAccessOrigin],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= rows.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx < len {
+        true ->
+            match rows[idx].kind != |aro|::ORIGIN_PROVIDER_FORMATION {
+                true -> true,
+                false -> has_non_provider_origin(rows, len, idx + 1u64)
+            },
+        false -> false
+    }
+}
+
+// Mirrors flat origin canonicalization and carrier uniformity check in `boundary_formations` / `resolve`.
+public machine canonicalize_access_origins(
+    rows: @mutable [FlatAccessOrigin],
+    len: u64,
+    expected_carrier: u32
+) -> CanonicalOriginsResult
+    requires len <= rows.length
+{
+    match len == 0u64 {
+        true -> CanonicalOriginsResult {
+                valid: false,
+                unique_count: 0u64,
+                needs_plan_correspondence: false
+            },
+        false -> {
+            sort_origins_from(rows, len, 1u64);
+            let unique_count: u64 = dedup_sorted_origins(rows, len, 1u64, 1u64);
+            let uniform: bool = check_uniform_carrier(rows, unique_count, expected_carrier, 0u64);
+            let needs_corr: bool = has_non_provider_origin(rows, unique_count, 0u64);
+            CanonicalOriginsResult {
+                valid: uniform,
+                unique_count: unique_count,
+                needs_plan_correspondence: needs_corr
+            }
+        }
+    }
+}
+
+// Lower-bound binary search for first edge with `callee_id >= target` (mirrors `partition_point`).
+machine lower_bound_callee(
+    edges: @[CalleeCallerEdge],
+    target_callee: u32,
+    lo: u64,
+    span: u64
+) -> u64
+    requires lo <= edges.length
+    requires span <= edges.length - lo
+    ensures result <= edges.length
+    terminates by span
+{
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < edges.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    match edges[mid].callee_id < target_callee {
+                        true -> lower_bound_callee(edges, target_callee, mid + 1u64, span_m1 - half),
+                        false -> lower_bound_callee(edges, target_callee, lo, half)
+                    }
+                },
+                false -> lo
+            }
+        }
+    }
+}
+
+machine count_matching_callee(
+    edges: @[CalleeCallerEdge],
+    len: u64,
+    target_callee: u32,
+    idx: u64,
+    acc: u64
+) -> u64
+    requires len <= edges.length
+    requires idx <= len
+    requires acc <= idx
+    terminates by len - idx
+{
+    match idx < len {
+        true ->
+            match edges[idx].callee_id == target_callee {
+                true -> count_matching_callee(edges, len, target_callee, idx + 1u64, acc + 1u64),
+                false -> acc
+            },
+        false -> acc
+    }
+}
+
+// Mirrors `AccessRamOriginAnalysis::callers_of` sorted `partition_point` lookup over `callers_by_callee`.
+public machine lookup_callee_caller_range(
+    edges: @[CalleeCallerEdge],
+    len: u64,
+    target_callee: u32
+) -> CallerRange
+    requires len <= edges.length
+{
+    let start: u64 = lower_bound_callee(@edges[0u64..len], target_callee, 0u64, len);
+    let count: u64 = count_matching_callee(edges, len, target_callee, start, 0u64);
+    CallerRange { start: start, count: count }
+}

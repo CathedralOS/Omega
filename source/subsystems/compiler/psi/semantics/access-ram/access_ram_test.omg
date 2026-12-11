@@ -1,5 +1,6 @@
 use access_ram_correspondence.omg as arc;
 use access_ram_origins.omg as aro;
+use flat_origin_index.omg as foi;
 
 public trait PsiSemanticsAccessRamTests {
     machine run()
@@ -363,4 +364,89 @@ machine access_ram_origins_prefix_and_cycle_test()
 
     let r_cb: |aro|::OriginResolveResult = |aro|::resolve_origin_chain(@nodes[..], 4u64, 1u32, 42u32);
     expect(r_cb.status == |aro|::ORIGIN_CALLBACK_REJECTED);
+}
+
+machine flat_access_origins_and_caller_index_test()
+    satisfies PsiSemanticsAccessRamTests::run
+    crashes? Trap
+{
+    let o_a: |foi|::FlatAccessOrigin = |foi|::FlatAccessOrigin {
+        kind: |aro|::ORIGIN_FORMATION,
+        machine_id: 1u32,
+        operation_id: 10u32,
+        place_id: 3u32,
+        carrier: 42u32
+    };
+    let o_p: |foi|::FlatAccessOrigin = |foi|::FlatAccessOrigin {
+        kind: |aro|::ORIGIN_PROVIDER_FORMATION,
+        machine_id: 2u32,
+        operation_id: 20u32,
+        place_id: 4u32,
+        carrier: 42u32
+    };
+    let o_bad_carrier: |foi|::FlatAccessOrigin = |foi|::FlatAccessOrigin {
+        kind: |aro|::ORIGIN_FORMATION,
+        machine_id: 3u32,
+        operation_id: 30u32,
+        place_id: 5u32,
+        carrier: 99u32
+    };
+
+    // 1. Positive twin: unsorted duplicates sort and deduplicate; non-provider origin requires plan correspondence.
+    mutable origins: [|foi|::FlatAccessOrigin; 4] = [o_p, o_a, o_p, o_a];
+    let c_ok: |foi|::CanonicalOriginsResult = |foi|::canonicalize_access_origins(@mutable origins[..], 4u64, 42u32);
+    expect(c_ok.valid && c_ok.unique_count == 2u64 && c_ok.needs_plan_correspondence);
+    expect(origins[0u64].kind == |aro|::ORIGIN_FORMATION && origins[1u64].kind == |aro|::ORIGIN_PROVIDER_FORMATION);
+
+    // Provider-only origins do not require plan correspondence.
+    mutable prov_only: [|foi|::FlatAccessOrigin; 2] = [o_p, o_p];
+    let c_prov: |foi|::CanonicalOriginsResult = |foi|::canonicalize_access_origins(@mutable prov_only[..], 2u64, 42u32);
+    expect(c_prov.valid && c_prov.unique_count == 1u64 && !c_prov.needs_plan_correspondence);
+
+    // 2. Negative twins: empty origin list or mismatched carrier is rejected.
+    let c_empty: |foi|::CanonicalOriginsResult = |foi|::canonicalize_access_origins(@mutable origins[..], 0u64, 42u32);
+    expect(!c_empty.valid && c_empty.unique_count == 0u64);
+    mutable bad_origins: [|foi|::FlatAccessOrigin; 2] = [o_a, o_bad_carrier];
+    let c_bad: |foi|::CanonicalOriginsResult = |foi|::canonicalize_access_origins(@mutable bad_origins[..], 2u64, 42u32);
+    expect(!c_bad.valid && c_bad.unique_count == 2u64);
+
+    // 3. Sorted callee-to-caller range lookup (O(log N) lower bound + contiguous slice count).
+    let edges: [|foi|::CalleeCallerEdge; 4] = [
+        |foi|::CalleeCallerEdge {
+            callee_id: 1u32,
+            caller_id: 3u32,
+            position_block: 1u32,
+            position_step: 0u32,
+            owner_id: 1u32
+        },
+        |foi|::CalleeCallerEdge {
+            callee_id: 2u32,
+            caller_id: 1u32,
+            position_block: 1u32,
+            position_step: 1u32,
+            owner_id: 2u32
+        },
+        |foi|::CalleeCallerEdge {
+            callee_id: 2u32,
+            caller_id: 3u32,
+            position_block: 2u32,
+            position_step: 0u32,
+            owner_id: 3u32
+        },
+        |foi|::CalleeCallerEdge {
+            callee_id: 5u32,
+            caller_id: 1u32,
+            position_block: 1u32,
+            position_step: 2u32,
+            owner_id: 4u32
+        }
+    ];
+    let r1: |foi|::CallerRange = |foi|::lookup_callee_caller_range(@edges[..], 4u64, 1u32);
+    expect(r1.start == 0u64 && r1.count == 1u64);
+    let r2: |foi|::CallerRange = |foi|::lookup_callee_caller_range(@edges[..], 4u64, 2u32);
+    expect(r2.start == 1u64 && r2.count == 2u64);
+    let r5: |foi|::CallerRange = |foi|::lookup_callee_caller_range(@edges[..], 4u64, 5u32);
+    expect(r5.start == 3u64 && r5.count == 1u64);
+    let r_miss: |foi|::CallerRange = |foi|::lookup_callee_caller_range(@edges[..], 4u64, 4u32);
+    expect(r_miss.count == 0u64);
 }
