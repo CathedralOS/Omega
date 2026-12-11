@@ -1,0 +1,13 @@
+data Choice [copy] { case Left(code:u8); case Right(code:u8); }
+machine read(input:Choice)->u8 {
+    match input {
+        Choice::Left { code as first } -> { let kept:u8=first; kept },
+        Choice::Right { code as second } -> { let kept:u8=second; kept },
+    }
+}
+machine main()->u8 {
+    transition read(Choice::Left { code:7 })==7 {
+        true -> read(Choice::Right { code:42 }),
+        false -> 0,
+    }
+}

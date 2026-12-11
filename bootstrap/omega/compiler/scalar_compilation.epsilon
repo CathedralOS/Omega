@@ -50,6 +50,7 @@ data OmegaCheckedValueKind {
     case NullarySumComparison;
     case MatchExpr;
     case CaseMatch;
+    case CaseArmBody;
     case JoinedMatchValue;
     case MatchPatternTest;
     case IoIntrinsic;
@@ -1605,10 +1606,18 @@ machine OmegaScalarCompiler::expression_type(
         OmegaExpressionKind::Binary -> binary(self.parser.binary_expressions[row.payload0])
         OmegaExpressionKind::Unary -> unary(self.parser.unary_expressions[row.payload0])
         OmegaExpressionKind::Cast -> cast(self.parser.cast_expressions[row.payload0])
+        OmegaExpressionKind::CaseArmBody -> case_arm_type(row)
         OmegaExpressionKind::CaseMatch -> match_type(row)
         OmegaExpressionKind::Match -> match_type(row)
         OmegaExpressionKind::MatchPatternTest -> return 1
         _ -> return -1
+    }
+    machine case_arm_type(row: OmegaExpressionSyntax) {
+        let base: i32 = self.parser.machine_states[self.local_state_row(state_index)].first_statement;
+        transition row.payload2 >= 0 {
+            true -> return self.expression_type(source, owner, state_index, row.payload1 - 1 - base, row.payload2)
+            _ -> return -1
+        }
     }
     machine match_type(row: OmegaExpressionSyntax) {
         transition row.payload0 >= 0 {
@@ -1891,7 +1900,7 @@ machine OmegaScalarCompiler::check_value(
         OmegaExpressionKind::Binary -> binary(self.parser.binary_expressions[row.payload0])
         OmegaExpressionKind::Unary -> unary(self.parser.unary_expressions[row.payload0])
         OmegaExpressionKind::Cast -> cast(self.parser.cast_expressions[row.payload0])
-        OmegaExpressionKind::CaseArmBody -> unsupported(row.payload3)
+        OmegaExpressionKind::CaseArmBody -> return self.check_case_arm_body(source, owner, state_index, expression, expected, row)
         OmegaExpressionKind::CaseMatch -> return self.check_case_match(source, owner, state_index, before, expression, expected, row)
         OmegaExpressionKind::Match -> match_expr(row)
         OmegaExpressionKind::JoinedMatchValue -> joined_match_value(row)
@@ -3888,6 +3897,7 @@ machine OmegaScalarCompiler::emit_value(@mutable self, expression: i32) -> i32 {
         OmegaCheckedValueKind::TrappingArithmetic -> return self.emit_trapping_arithmetic(expression,
             self.parser.binary_expressions[self.value_payloads[expression]])
         OmegaCheckedValueKind::CaseMatch -> return self.emit_case_match(expression)
+        OmegaCheckedValueKind::CaseArmBody -> return self.emit_case_arm_body(self.parser.expressions[expression])
         OmegaCheckedValueKind::MatchExpr -> return self.emit_match_expr(expression)
         OmegaCheckedValueKind::JoinedMatchValue -> return 1
         OmegaCheckedValueKind::MatchPatternTest -> return self.emit_match_pattern_test(expression)
@@ -5380,8 +5390,8 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
             self.parser.machine_states[self.local_state_row(state_index)].first_statement +
             statement_offset;
         transition self.parser.statements[statement].kind {
-            OmegaStatementKind::CaseArmBody -> incomplete(4,
-                self.parser.expressions[self.parser.statements[statement].item_index].payload3)
+            OmegaStatementKind::CaseArmBody -> next_statement(index, state_index,
+                statement_offset + self.parser.arm_scope_ends[statement] - statement)
             OmegaStatementKind::Discard -> discard_result(index, state_index, statement_offset, self.parser.statements[statement].item_index)
             OmegaStatementKind::ArmResult -> arm_result(index, state_index, statement_offset, statement)
             OmegaStatementKind::JoinedResult -> joined_terminal(index, state_index, statement_offset)
@@ -6319,6 +6329,8 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         let statement: i32 = self.parser.machine_states[self.local_state_row(state_index)].first_statement + statement_offset;
         let row: OmegaStatementSyntax = self.parser.statements[statement];
         transition row.kind {
+            OmegaStatementKind::CaseArmBody -> emit_statements(index, state_index,
+                statement_offset + self.parser.arm_scope_ends[statement] - statement)
             OmegaStatementKind::Discard -> emit_unit_expression(index, state_index, statement_offset, row.item_index)
             OmegaStatementKind::ArmResult -> emit_arm_result(index, state_index, statement_offset, row.item_index)
             OmegaStatementKind::JoinedResult -> emit_match_end(index, state_index, statement_offset, row.item_index)

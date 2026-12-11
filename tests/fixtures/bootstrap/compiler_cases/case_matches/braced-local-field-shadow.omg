@@ -1,0 +1,12 @@
+data Choice [copy] { case Item(code:u8); case Empty; }
+machine main()->u8 {
+    let chosen:Choice = Choice::Item { code:42 };
+    match chosen {
+        Choice::Empty -> 7,
+        Choice::Item { code } -> { /* arm-local statements */
+            let code:u8 = 7;
+            let copied:u8 = code;
+            copied
+        },
+    }
+}

@@ -1,0 +1,8 @@
+data Choice [copy] { case Empty; case Item(code:u8); }
+machine read(input:Choice)->u8 {
+    match input {
+        Choice::Item { code } -> { let keep:u8=code; keep },
+        Choice::Empty -> { let invalid:u8=false; invalid },
+    }
+}
+machine main()->u8 {read(Choice::Item { code:42 })}
