@@ -1923,3 +1923,57 @@ fn evex_ymm_byte_dot_round_trips_only_unmasked_register_forms() {
         assert_eq!(Instruction::decode(&canonical[..length]), None);
     }
 }
+
+#[test]
+fn evex_zmm_forms_match_gnu_objdump() {
+    for (instruction, expected) in [
+        (
+            Vfmadd231psZmm {
+                accumulator_zmm: 8,
+                left_zmm: 9,
+                right_zmm: 15,
+            },
+            &[0x62, 0x52, 0x35, 0x48, 0xb8, 0xc7][..],
+        ),
+        (
+            VpdpbusdZmm {
+                accumulator_zmm: 8,
+                unsigned_bytes_zmm: 9,
+                signed_bytes_zmm: 15,
+            },
+            &[0x62, 0x52, 0x35, 0x48, 0x50, 0xc7],
+        ),
+        (
+            VaddpsZmm {
+                destination_zmm: 8,
+                left_zmm: 9,
+                right_zmm: 15,
+            },
+            &[0x62, 0x51, 0x34, 0x48, 0x58, 0xc7],
+        ),
+        (
+            VmulpsZmm {
+                destination_zmm: 8,
+                left_zmm: 9,
+                right_zmm: 15,
+            },
+            &[0x62, 0x51, 0x34, 0x48, 0x59, 0xc7],
+        ),
+        (
+            VmovupsLoadZmm {
+                destination_zmm: 8,
+                base: 12,
+            },
+            &[0x62, 0x51, 0x7c, 0x48, 0x10, 0x04, 0x24],
+        ),
+        (
+            VmovupsStoreZmm {
+                source_zmm: 15,
+                base: 13,
+            },
+            &[0x62, 0x51, 0x7c, 0x48, 0x11, 0x7d, 0],
+        ),
+    ] {
+        assert_eq!(encode_check(instruction), expected);
+    }
+}

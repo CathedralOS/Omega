@@ -10,6 +10,9 @@ impl Instruction {
 
     /// Encode one instruction into a fixed 15-byte stack buffer and byte length.
     pub const fn encode_fixed(self) -> Option<([u8; 15], u8)> {
+        if let Some(encoded) = self.encode_zmm() {
+            return Some(encoded);
+        }
         if let Self::Crypto(instruction) = self {
             return instruction.encode_fixed();
         }
@@ -512,6 +515,9 @@ impl Instruction {
             super::super::crypto::CryptoInstruction::decode(bytes)
         {
             return Some((Self::Crypto(instruction), remaining));
+        }
+        if let Some(decoded) = Self::decode_zmm(bytes) {
+            return Some(decoded);
         }
         let (&prefix, rest_after_prefix) = bytes.split_first()?;
         if let [
