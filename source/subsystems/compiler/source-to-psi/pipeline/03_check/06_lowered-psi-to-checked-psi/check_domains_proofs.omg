@@ -1479,12 +1479,15 @@ public machine check_deref_field_write_inst(
             true -> ir.inst_acc_op[idx],
             _ -> 0
         };
+        let vlid: u64 = cs.val_loan_id[vid] as u64;
+        let escapes_local: bool = lid > 0 && lid < 32 && cs.loan_origin_param[lid] > 0 && vlid > 0 && vlid < 32 && cs.loan_origin_param[vlid] == 0;
         transition {
             !|cown|::check_field_access_rule(prog, ir.decl_id, dfw_dom, dfw_fidx, true, dfw_op, ins.type_id, true, false, false) ->
                 |cint|::reject(cs, |cst|::CHK_ACCESS_POLICY_DENIED, idx, ins.src_tok),
             (|fir|::strip_domains(prog, p.type_id) != |fir|::TY_BORROW_MUT && |fir|::strip_domains(prog, p.type_id) != |fir|::TY_BORROW_WRITE) || p.mutable_flag != 1 ->
                 |cint|::reject(cs, |cst|::CHK_IMMUTABLE_WRITE, idx, ins.src_tok),
             dfw_conflict -> |cint|::reject(cs, |cst|::CHK_BORROW_CONFLICT, idx, ins.src_tok),
+            escapes_local -> |cint|::reject(cs, |cst|::CHK_ESCAPE_LOCAL, idx, ins.src_tok),
             !field_refill(cs, pid, mask, root, root_mask) && |cown|::type_is_linear(prog, ins.type_id) ->
                 |cint|::reject(cs, |cst|::CHK_LINEAR_UNCONSUMED, idx, ins.src_tok),
             !val_ok -> |cint|::reject(cs, |cst|::CHK_CONST_RANGE, idx, ins.src_tok),
