@@ -1,0 +1,332 @@
+use operator_indexing.omg as ix;
+use operator_applications.omg as app;
+
+public trait OperatorIndexingAndApplicationsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine node_unit(
+) -> |ix|::TypeRefNode {
+    |ix|::TypeRefNode {
+        tag: |ix|::TAG_UNIT,
+        access: |ix|::ACCESS_NONE,
+        has_lifetime: false,
+        has_closed_length: false,
+        is_const_atom_or_int: false,
+        symbol: |ix|::INVALID_HANDLE,
+        child: |ix|::INVALID_HANDLE,
+        args_start: 0u32,
+        args_len: 0u32
+    }
+}
+
+machine node_named(
+    symbol: u32,
+    is_const_atom_or_int: bool
+) -> |ix|::TypeRefNode {
+    |ix|::TypeRefNode {
+        tag: |ix|::TAG_NAMED,
+        access: |ix|::ACCESS_NONE,
+        has_lifetime: false,
+        has_closed_length: false,
+        is_const_atom_or_int: is_const_atom_or_int,
+        symbol: symbol,
+        child: |ix|::INVALID_HANDLE,
+        args_start: 0u32,
+        args_len: 0u32
+    }
+}
+
+machine node_ref(
+    access: u8,
+    child: u32,
+    has_lifetime: bool
+) -> |ix|::TypeRefNode {
+    |ix|::TypeRefNode {
+        tag: |ix|::TAG_REFERENCE,
+        access: access,
+        has_lifetime: has_lifetime,
+        has_closed_length: false,
+        is_const_atom_or_int: false,
+        symbol: |ix|::INVALID_HANDLE,
+        child: child,
+        args_start: 0u32,
+        args_len: 0u32
+    }
+}
+
+machine node_constrained(
+    base: u32
+) -> |ix|::TypeRefNode {
+    |ix|::TypeRefNode {
+        tag: |ix|::TAG_CONSTRAINED,
+        access: |ix|::ACCESS_NONE,
+        has_lifetime: false,
+        has_closed_length: false,
+        is_const_atom_or_int: false,
+        symbol: |ix|::INVALID_HANDLE,
+        child: base,
+        args_start: 0u32,
+        args_len: 0u32
+    }
+}
+
+machine node_fixed_array(
+    elem: u32,
+    closed_len: bool
+) -> |ix|::TypeRefNode {
+    |ix|::TypeRefNode {
+        tag: |ix|::TAG_FIXED_ARRAY,
+        access: |ix|::ACCESS_NONE,
+        has_lifetime: false,
+        has_closed_length: closed_len,
+        is_const_atom_or_int: false,
+        symbol: |ix|::INVALID_HANDLE,
+        child: elem,
+        args_start: 0u32,
+        args_len: 0u32
+    }
+}
+
+machine node_slice(
+    elem: u32
+) -> |ix|::TypeRefNode {
+    |ix|::TypeRefNode {
+        tag: |ix|::TAG_SLICE,
+        access: |ix|::ACCESS_NONE,
+        has_lifetime: false,
+        has_closed_length: false,
+        is_const_atom_or_int: false,
+        symbol: |ix|::INVALID_HANDLE,
+        child: elem,
+        args_start: 0u32,
+        args_len: 0u32
+    }
+}
+
+machine node_generic(
+    symbol: u32,
+    args_start: u32,
+    args_len: u32,
+    has_lifetime: bool
+) -> |ix|::TypeRefNode {
+    |ix|::TypeRefNode {
+        tag: |ix|::TAG_GENERIC,
+        access: |ix|::ACCESS_NONE,
+        has_lifetime: has_lifetime,
+        has_closed_length: false,
+        is_const_atom_or_int: false,
+        symbol: symbol,
+        child: |ix|::INVALID_HANDLE,
+        args_start: args_start,
+        args_len: args_len
+    }
+}
+
+machine node_callable(
+) -> |ix|::TypeRefNode {
+    |ix|::TypeRefNode {
+        tag: |ix|::TAG_CALLABLE,
+        access: |ix|::ACCESS_NONE,
+        has_lifetime: false,
+        has_closed_length: false,
+        is_const_atom_or_int: false,
+        symbol: |ix|::INVALID_HANDLE,
+        child: |ix|::INVALID_HANDLE,
+        args_start: 0u32,
+        args_len: 0u32
+    }
+}
+
+public machine test_indexing_collection_and_builtin_queries()
+    satisfies OperatorIndexingAndApplicationsTests::run
+    crashes? Trap
+{
+    let nodes: [|ix|::TypeRefNode; 11] = [
+        node_named(0u32, false),
+        node_named(1u32, false),
+        node_slice(1u32),
+        node_ref(|ix|::ACCESS_SHARED, 2u32, false),
+        node_constrained(3u32),
+        node_fixed_array(0u32, true),
+        node_ref(|ix|::ACCESS_MUTABLE, 5u32, false),
+        node_ref(|ix|::ACCESS_MUTABLE, 2u32, false),
+        node_constrained(9u32),
+        node_constrained(8u32),
+        node_constrained(5u32)
+    ];
+
+    require_true(|ix|::unconstrained_type_reference(@nodes[..], 4u32) == 3u32);
+    require_true(|ix|::unconstrained_type_reference(@nodes[..], 8u32) == |ix|::INVALID_HANDLE);
+
+    let shared_pair: |ix|::TypeRefPair = |ix|::shared_collection_elements(@nodes[..], 6u32, 4u32);
+    require_true(shared_pair.found && shared_pair.actual == 0u32 && shared_pair.expected == 1u32);
+
+    let mut_expected: |ix|::TypeRefPair = |ix|::shared_collection_elements(@nodes[..], 6u32, 7u32);
+    require_true(!mut_expected.found);
+
+    let borrowed_mut_as_shared: |ix|::TypeRefPair = |ix|::borrowed_collection_types(@nodes[..], 6u32, 4u32);
+    require_true(borrowed_mut_as_shared.found && borrowed_mut_as_shared.actual == 5u32 && borrowed_mut_as_shared.expected == 2u32);
+
+    let borrowed_shared_as_mut: |ix|::TypeRefPair = |ix|::borrowed_collection_types(@nodes[..], 3u32, 7u32);
+    require_true(!borrowed_shared_as_mut.found);
+
+    let borrowed_owned_constrained: |ix|::TypeRefPair = |ix|::borrowed_collection_types(@nodes[..], 10u32, 4u32);
+    require_true(borrowed_owned_constrained.found && borrowed_owned_constrained.actual == 10u32 && borrowed_owned_constrained.expected == 2u32);
+
+    let sealed_only: [|ix|::IndexedOperatorCandidate; 2] = [
+        |ix|::IndexedOperatorCandidate {
+            id: 10u32,
+            spelling: |ix|::SPELLING_INDEX,
+            is_sealed_collection: true,
+            is_visible: true,
+            matches_operands: true
+        },
+        |ix|::IndexedOperatorCandidate {
+            id: 11u32,
+            spelling: |ix|::SPELLING_RANGE,
+            is_sealed_collection: false,
+            is_visible: true,
+            matches_operands: true
+        }
+    ];
+    require_true(|ix|::builtin_index_read_is_spelled(@sealed_only[..], true));
+    require_true(!|ix|::builtin_index_read_is_spelled(@sealed_only[..], false));
+
+    let with_user_index: [|ix|::IndexedOperatorCandidate; 2] = [
+        |ix|::IndexedOperatorCandidate {
+            id: 20u32,
+            spelling: |ix|::SPELLING_INDEX,
+            is_sealed_collection: true,
+            is_visible: true,
+            matches_operands: true
+        },
+        |ix|::IndexedOperatorCandidate {
+            id: 21u32,
+            spelling: |ix|::SPELLING_INDEX,
+            is_sealed_collection: false,
+            is_visible: true,
+            matches_operands: true
+        }
+    ];
+    require_true(!|ix|::builtin_index_read_is_spelled(@with_user_index[..], true));
+    mutable out_ids: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let count: u64 = |ix|::collect_indexed_spellings_for_operands(@with_user_index[..], |ix|::SPELLING_INDEX, @mutable out_ids[..]);
+    require_true(count == 1u64 && out_ids[0u64] == 21u32);
+}
+
+public machine test_closed_boundary_applications()
+    satisfies OperatorIndexingAndApplicationsTests::run
+    crashes? Trap
+{
+    let symbols: [|app|::SymbolRow; 3] = [
+        |app|::SymbolRow { kind: |app|::SYMBOL_KIND_BUILTIN_TYPE },
+        |app|::SymbolRow { kind: |app|::SYMBOL_KIND_DATA },
+        |app|::SymbolRow { kind: |app|::SYMBOL_KIND_OTHER }
+    ];
+    let generic_args: [u32; 3] = [0u32, 1u32, 7u32];
+    let nodes: [|ix|::TypeRefNode; 11] = [
+        node_named(0u32, false),
+        node_named(|ix|::INVALID_HANDLE, true),
+        node_generic(1u32, 0u32, 2u32, false),
+        node_ref(|ix|::ACCESS_SHARED, 2u32, false),
+        node_fixed_array(3u32, true),
+        node_fixed_array(3u32, false),
+        node_ref(|ix|::ACCESS_SHARED, 0u32, true),
+        node_named(2u32, false),
+        node_generic(1u32, 1u32, 2u32, false),
+        node_callable(),
+        node_unit()
+    ];
+
+    mutable work: [u32; 16] = [
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32
+    ];
+
+    require_true(|app|::closed_boundary_application_type(@nodes[..], @symbols[..], @generic_args[..], 4u32, @mutable work[..]));
+    require_true(|app|::closed_boundary_application_type(@nodes[..], @symbols[..], @generic_args[..], 10u32, @mutable work[..]));
+    require_true(!|app|::closed_boundary_application_type(@nodes[..], @symbols[..], @generic_args[..], 5u32, @mutable work[..]));
+    require_true(!|app|::closed_boundary_application_type(@nodes[..], @symbols[..], @generic_args[..], 6u32, @mutable work[..]));
+    require_true(!|app|::closed_boundary_application_type(@nodes[..], @symbols[..], @generic_args[..], 8u32, @mutable work[..]));
+    require_true(!|app|::closed_boundary_application_type(@nodes[..], @symbols[..], @generic_args[..], 9u32, @mutable work[..]));
+
+    let params: [|app|::TypeParameterRow; 2] = [
+        |app|::TypeParameterRow {
+            symbol: 100u32,
+            kind: |app|::PARAM_KIND_TYPE,
+            carrier_type: |ix|::INVALID_HANDLE
+        },
+        |app|::TypeParameterRow {
+            symbol: 101u32,
+            kind: |app|::PARAM_KIND_CONST,
+            carrier_type: 0u32
+        }
+    ];
+    require_true(|app|::parameters_are_closed_call_kinds(@params[..], 0u64));
+
+    let type_bindings: [|app|::TypeBindingRow; 1] = [|app|::TypeBindingRow { symbol: 100u32, type_reference: 4u32 }];
+    let const_bindings: [|app|::ConstBindingRow; 1] = [|app|::ConstBindingRow { symbol: 101u32, value_id: 777u64 }];
+    let zero_arg: |app|::ClosedOperatorApplicationArg = |app|::ClosedOperatorApplicationArg {
+        kind: 0u8,
+        binder_symbol: 0u32,
+        type_reference: 0u32,
+        value_id: 0u64
+    };
+    mutable out_args: [|app|::ClosedOperatorApplicationArg; 2] = [zero_arg, zero_arg];
+    let n: u64 = |app|::closed_operand_arguments(
+        @nodes[..],
+        @symbols[..],
+        @generic_args[..],
+        @params[..],
+        @type_bindings[..],
+        @const_bindings[..],
+        @mutable work[..],
+        @mutable out_args[..]
+    );
+    require_true(n == 2u64 && out_args[0u64].kind == |app|::ARG_KIND_TYPE && out_args[0u64].type_reference == 4u32 && out_args[1u64].kind == |app|::ARG_KIND_CONST
+        && out_args[1u64].value_id == 777u64);
+
+    let bad_carrier_params: [|app|::TypeParameterRow; 1] = [|app|::TypeParameterRow { symbol: 101u32, kind: |app|::PARAM_KIND_CONST, carrier_type: 9u32 }];
+    let bad_n: u64 = |app|::closed_operand_arguments(
+        @nodes[..],
+        @symbols[..],
+        @generic_args[..],
+        @bad_carrier_params[..],
+        @type_bindings[..],
+        @const_bindings[..],
+        @mutable work[..],
+        @mutable out_args[..]
+    );
+    require_true(bad_n == |app|::INVALID_COUNT);
+}

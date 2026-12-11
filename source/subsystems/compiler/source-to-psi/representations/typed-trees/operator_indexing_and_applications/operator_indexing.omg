@@ -1,0 +1,274 @@
+/*
+    Indexed operator spelling lookup, collection element matching, and
+    bounded `Constrained` wrapper peeling (`operator/indexing.rs`).
+*/
+
+public const INVALID_HANDLE: u32 = 4294967295u32;
+
+public const TAG_UNIT: u8 = 0u8;
+public const TAG_NAMED: u8 = 1u8;
+public const TAG_REFERENCE: u8 = 2u8;
+public const TAG_CONSTRAINED: u8 = 3u8;
+public const TAG_FIXED_ARRAY: u8 = 4u8;
+public const TAG_SLICE: u8 = 5u8;
+public const TAG_GENERIC: u8 = 6u8;
+public const TAG_CONST_EXPRESSION: u8 = 7u8;
+public const TAG_CALLABLE: u8 = 8u8;
+
+public const ACCESS_NONE: u8 = 0u8;
+public const ACCESS_SHARED: u8 = 1u8;
+public const ACCESS_MUTABLE: u8 = 2u8;
+
+public const SPELLING_OTHER: u8 = 0u8;
+public const SPELLING_INDEX: u8 = 1u8;
+public const SPELLING_RANGE: u8 = 2u8;
+
+public data TypeRefNode [copy] {
+    tag: u8;
+    access: u8;
+    has_lifetime: bool;
+    has_closed_length: bool;
+    is_const_atom_or_int: bool;
+    symbol: u32;
+    child: u32;
+    args_start: u32;
+    args_len: u32;
+}
+
+public data TypeRefPair [copy] {
+    found: bool;
+    actual: u32;
+    expected: u32;
+}
+
+public data IndexedOperatorCandidate [copy] {
+    id: u32;
+    spelling: u8;
+    is_sealed_collection: bool;
+    is_visible: bool;
+    matches_operands: bool;
+}
+
+machine empty_pair(
+) -> TypeRefPair {
+    TypeRefPair {
+        found: false,
+        actual: INVALID_HANDLE,
+        expected: INVALID_HANDLE
+    }
+}
+
+public machine unconstrained_type_reference_loop(
+    nodes: @[TypeRefNode],
+    current: u32,
+    remaining: u64
+) -> u32
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> INVALID_HANDLE,
+        false -> {
+            let idx: u64 = current as u64;
+            match idx < nodes.length {
+                false -> INVALID_HANDLE,
+                true -> {
+                    let node: TypeRefNode = nodes[idx];
+                    match node.tag == TAG_CONSTRAINED {
+                        true -> unconstrained_type_reference_loop(nodes, node.child, remaining - 1u64),
+                        false -> current
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine unconstrained_type_reference(
+    nodes: @[TypeRefNode],
+    reference: u32
+) -> u32 {
+    unconstrained_type_reference_loop(nodes, reference, nodes.length)
+}
+
+public machine shared_collection_elements(
+    nodes: @[TypeRefNode],
+    actual: u32,
+    expected: u32
+) -> TypeRefPair {
+    let expected_unconstrained: u32 = unconstrained_type_reference(nodes, expected);
+    let exp_idx: u64 = expected_unconstrained as u64;
+    match expected_unconstrained == INVALID_HANDLE || exp_idx >= nodes.length {
+        true -> empty_pair(),
+        false -> {
+            let exp_ref: TypeRefNode = nodes[exp_idx];
+            match exp_ref.tag == TAG_REFERENCE && exp_ref.access == ACCESS_SHARED {
+                false -> empty_pair(),
+                true -> {
+                    let expected_inner: u32 = unconstrained_type_reference(nodes, exp_ref.child);
+                    let exp_inner_idx: u64 = expected_inner as u64;
+                    match expected_inner == INVALID_HANDLE || exp_inner_idx >= nodes.length {
+                        true -> empty_pair(),
+                        false -> {
+                            let exp_slice: TypeRefNode = nodes[exp_inner_idx];
+                            match exp_slice.tag == TAG_SLICE {
+                                false -> empty_pair(),
+                                true -> {
+                                    let act0: u32 = unconstrained_type_reference(nodes, actual);
+                                    let act_idx0: u64 = act0 as u64;
+                                    match act0 == INVALID_HANDLE || act_idx0 >= nodes.length {
+                                        true -> empty_pair(),
+                                        false -> {
+                                            let act_node0: TypeRefNode = nodes[act_idx0];
+                                            let act_cur: u32 = match act_node0.tag == TAG_REFERENCE {
+                                                true -> unconstrained_type_reference(nodes, act_node0.child),
+                                                false -> act0
+                                            };
+                                            let act_idx: u64 = act_cur as u64;
+                                            match act_cur == INVALID_HANDLE || act_idx >= nodes.length {
+                                                true -> empty_pair(),
+                                                false -> {
+                                                    let act_node: TypeRefNode = nodes[act_idx];
+                                                    match act_node.tag == TAG_FIXED_ARRAY || act_node.tag == TAG_SLICE {
+                                                        true -> TypeRefPair {
+                                                                found: true,
+                                                                actual: act_node.child,
+                                                                expected: exp_slice.child
+                                                            },
+                                                        false -> empty_pair()
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine borrowed_collection_types(
+    nodes: @[TypeRefNode],
+    actual: u32,
+    expected: u32
+) -> TypeRefPair {
+    let expected_unconstrained: u32 = unconstrained_type_reference(nodes, expected);
+    let exp_idx: u64 = expected_unconstrained as u64;
+    match expected_unconstrained == INVALID_HANDLE || exp_idx >= nodes.length {
+        true -> empty_pair(),
+        false -> {
+            let exp_ref: TypeRefNode = nodes[exp_idx];
+            match exp_ref.tag == TAG_REFERENCE && (exp_ref.access == ACCESS_SHARED || exp_ref.access == ACCESS_MUTABLE) {
+                false -> empty_pair(),
+                true -> {
+                    let expected_referee: u32 = exp_ref.child;
+                    let carrier: u32 = unconstrained_type_reference(nodes, actual);
+                    let car_idx: u64 = carrier as u64;
+                    match carrier == INVALID_HANDLE || car_idx >= nodes.length {
+                        true -> empty_pair(),
+                        false -> {
+                            let car_node: TypeRefNode = nodes[car_idx];
+                            match car_node.tag == TAG_REFERENCE {
+                                true ->
+                                    match car_node.access == exp_ref.access || car_node.access == ACCESS_MUTABLE {
+                                        true -> TypeRefPair {
+                                                found: true,
+                                                actual: car_node.child,
+                                                expected: expected_referee
+                                            },
+                                        false -> empty_pair()
+                                    },
+                                false -> TypeRefPair { found: true, actual: actual, expected: expected_referee }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine candidate_matches_indexed(
+    candidate: IndexedOperatorCandidate,
+    spelling: u8
+) -> bool {
+    candidate.spelling == spelling && candidate.is_visible && !candidate.is_sealed_collection && candidate.matches_operands
+}
+
+machine has_indexed_spelling_loop(
+    candidates: @[IndexedOperatorCandidate],
+    spelling: u8,
+    idx: u64
+) -> bool
+    requires idx <= candidates.length
+    terminates by candidates.length - idx
+{
+    match idx == candidates.length {
+        true -> false,
+        false ->
+            match candidate_matches_indexed(candidates[idx], spelling) {
+                true -> true,
+                false -> has_indexed_spelling_loop(candidates, spelling, idx + 1u64)
+            }
+    }
+}
+
+public machine has_indexed_spelling_for_operands(
+    candidates: @[IndexedOperatorCandidate],
+    spelling: u8
+) -> bool {
+    match spelling == SPELLING_INDEX || spelling == SPELLING_RANGE {
+        false -> false,
+        true -> has_indexed_spelling_loop(candidates, spelling, 0u64)
+    }
+}
+
+public machine builtin_index_read_is_spelled(
+    candidates: @[IndexedOperatorCandidate],
+    has_builtin_meaning: bool
+) -> bool {
+    !has_indexed_spelling_for_operands(candidates, SPELLING_INDEX) && has_builtin_meaning
+}
+
+machine collect_indexed_spellings_loop(
+    candidates: @[IndexedOperatorCandidate],
+    spelling: u8,
+    idx: u64,
+    out: @mutable [u32],
+    written: u64
+) -> u64
+    requires idx <= candidates.length
+    requires written <= out.length
+    ensures result <= out.length
+    terminates by candidates.length - idx
+{
+    match idx == candidates.length {
+        true -> written,
+        false -> {
+            let candidate: IndexedOperatorCandidate = candidates[idx];
+            match candidate_matches_indexed(candidate, spelling) && written < out.length {
+                true -> {
+                    out[written] = candidate.id;
+                    collect_indexed_spellings_loop(candidates, spelling, idx + 1u64, out, written + 1u64)
+                },
+                false -> collect_indexed_spellings_loop(candidates, spelling, idx + 1u64, out, written)
+            }
+        }
+    }
+}
+
+public machine collect_indexed_spellings_for_operands(
+    candidates: @[IndexedOperatorCandidate],
+    spelling: u8,
+    out: @mutable [u32]
+) -> u64
+    ensures result <= out.length
+{
+    match spelling == SPELLING_INDEX || spelling == SPELLING_RANGE {
+        false -> 0u64,
+        true -> collect_indexed_spellings_loop(candidates, spelling, 0u64, out, 0u64)
+    }
+}

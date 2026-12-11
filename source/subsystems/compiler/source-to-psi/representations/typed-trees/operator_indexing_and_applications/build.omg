@@ -1,0 +1,8 @@
+use operator_indexing_and_applications_test.omg as t;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_operator_indexing_and_applications" };
+    _ = builder.tests.group::<|t|::OperatorIndexingAndApplicationsTests::run>();
+}
