@@ -608,7 +608,7 @@ fn pending(program: &TypedTrees) -> Vec<Job> {
             }
         }
     };
-    for (_, node) in program.expression_table.expression_entries() {
+    for (handle, node) in program.expression_table.expression_entries() {
         match node {
             crate::source_state::expression::ExpressionNode::Call(call) => {
                 let args = if call.authored_machine_application.is_valid()
@@ -645,26 +645,24 @@ fn pending(program: &TypedTrees) -> Vec<Job> {
             crate::source_state::expression::ExpressionNode::MachineValue(value) => {
                 queue_static_arg(&value.selected, &mut pending_static_apps);
             }
-            crate::source_state::expression::ExpressionNode::Cast(cast)
-                if !cast.semantic_domain_arguments.is_empty()
-                    && cast.semantic_domain_symbol.is_valid() =>
-            {
-                let arguments = program
-                    .type_reference_table
-                    .type_reference_handles(cast.semantic_domain_arguments);
-                if has_expression(arguments)
-                    && let Some(definition) = program.domain_definition(cast.semantic_domain_symbol)
-                {
+            crate::source_state::expression::ExpressionNode::Cast(cast) => {
+                let mut collect_domain = |symbol, identity, argument_span| {
+                    let arguments = program
+                        .type_reference_table
+                        .type_reference_handles(argument_span);
+                    if !has_expression(arguments) {
+                        return;
+                    }
+                    let Some(definition) = program.domain_definition(symbol) else {
+                        return;
+                    };
                     let all_params = program.domain_type_parameters(definition);
                     let index_params =
                         crate::source_state::domain::index_parameters(program, definition);
                     let mut extra = Vec::new();
                     if all_params.len() == index_params.len() + 1 {
                         let carrier = program
-                            .domain_arguments_for_instance(
-                                cast.semantic_domain_symbol,
-                                cast.semantic_domain_id,
-                            )
+                            .domain_arguments_for_instance(symbol, identity)
                             .and_then(|retained| retained.first().copied())
                             .or_else(|| {
                                 let base = if cast.operand_type.is_valid() {
@@ -682,12 +680,17 @@ fn pending(program: &TypedTrees) -> Vec<Job> {
                             extra.push((all_params[0].symbol, CarrierBinding::TypeRef(carrier)));
                         }
                     }
-                    collect_with_extra(
-                        cast.semantic_domain_symbol,
-                        index_params,
-                        arguments,
-                        &extra,
-                    );
+                    collect_with_extra(symbol, index_params, arguments, &extra);
+                };
+                collect_domain(
+                    cast.semantic_domain_symbol,
+                    cast.semantic_domain_id,
+                    cast.semantic_domain_arguments,
+                );
+                if let Some(plan) = program.expression_table.resolved_domain_cast(handle) {
+                    for entry in plan.added_domains.iter().chain(&plan.removed_domains) {
+                        collect_domain(entry.symbol, entry.semantic_id, entry.arguments);
+                    }
                 }
             }
             _ => {}
