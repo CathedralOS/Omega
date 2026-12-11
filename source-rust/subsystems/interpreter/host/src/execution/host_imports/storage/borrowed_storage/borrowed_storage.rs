@@ -109,8 +109,11 @@ impl PointerOutputPlan {
                 "native pointer output root has incompatible extent or alignment",
             ));
         }
+        let sorted_types = crate::execution::host_imports::SortedStructuralTypes(
+            &program.module().types.structural_types,
+        );
         let tip = terminal_semantics::runtime_structural_path_tip(
-            program.module().types.structural_types.iter(),
+            sorted_types,
             layout.structural_type,
             declared_path,
         )
@@ -151,7 +154,7 @@ impl PointerOutputPlan {
                 layout.opaque_region_repetitions(region),
                 &mut |path, byte_offset| {
                     let storage = terminal_semantics::canonical_structural_storage_path(
-                        program.module().types.structural_types.iter(),
+                        sorted_types,
                         layout.structural_type,
                         &path,
                     )

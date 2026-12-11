@@ -3,6 +3,7 @@
 // authenticates capture identity, lifetime anchors, access permissions, and
 // transactional descriptor restoration.
 
+use super::super::SortedStructuralTypes;
 use super::values::{ReferenceCodecs, ReferenceField};
 use super::{NativeContext, StorageCodec, rejection};
 use native_provider_runtime::NativePointerTarget;
@@ -49,8 +50,15 @@ impl ReferenceOutputs {
         capture_candidate: Option<terminal_psi::TerminalDynamicReferenceRegion>,
     ) -> Self {
         let types = &program.module().types.structural_types;
+        let retain_types = !declaration.reference_outputs.is_empty()
+            || capture_candidate.is_some()
+            || !declaration.result_reference_regions.is_empty();
         Self {
-            types: types.clone(),
+            types: if retain_types {
+                types.clone()
+            } else {
+                Vec::new()
+            },
             parameters: declaration
                 .structural_parameters
                 .iter()
@@ -94,7 +102,8 @@ impl ReferenceOutputs {
         parent: &TerminalOriginalStorageLoan,
         field: &ReferenceField,
     ) -> Result<CapturedInput<'a>, TerminalEffectRejection> {
-        let mut path = parent_path.to_vec();
+        let mut path = Vec::with_capacity(parent_path.len() + field.path.len() + 1);
+        path.extend_from_slice(parent_path);
         path.extend_from_slice(&field.path);
         path.push(Path::Referent);
         let mut matching = self
@@ -151,7 +160,7 @@ impl ReferenceOutputs {
         capture: &Capture,
     ) -> Result<Vec<StructuralPathSegment>, TerminalEffectRejection> {
         terminal_semantics::canonical_structural_storage_path(
-            self.types.iter(),
+            SortedStructuralTypes(&self.types),
             self.parameters[capture.argument],
             &capture.path,
         )
@@ -219,6 +228,12 @@ impl ReferenceOutputs {
         access: StructuralAccess,
     ) -> Result<terminal_interpreter::TerminalBoundaryReferenceSelection, TerminalEffectRejection>
     {
+        if self.result_regions.is_empty() {
+            return Err(rejection(
+                "native returned reference is outside its captured typed input endpoints",
+            ));
+        }
+        let sorted_types = SortedStructuralTypes(&self.types);
         for capture in &self.captures {
             if capture.view != referent || !access.admits_referent(capture.access) {
                 continue;
@@ -242,7 +257,7 @@ impl ReferenceOutputs {
                     && region.access == access
                     && region.origin == expected_origin
                     && path.starts_with(terminal_semantics::reference_source_storage_path(
-                        self.types.iter(),
+                        sorted_types,
                         self.parameters[capture.argument],
                         &region.source_path,
                     ))
@@ -301,7 +316,7 @@ impl ReferenceOutputs {
                 .iter()
                 .find(|field| {
                     terminal_semantics::canonical_structural_storage_path(
-                        self.types.iter(),
+                        SortedStructuralTypes(&self.types),
                         destination.view,
                         &field.path,
                     )
