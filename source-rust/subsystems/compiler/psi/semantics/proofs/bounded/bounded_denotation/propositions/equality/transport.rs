@@ -95,9 +95,9 @@ impl ReplacementTable {
                 self.buckets[slot] = self.entries.len() as u32;
                 return;
             }
-            let idx = (entry - 1) as usize;
-            if self.entries[idx].0 == key {
-                self.entries[idx].1 = value;
+            let entry_index = (entry - 1) as usize;
+            if self.entries[entry_index].0 == key {
+                self.entries[entry_index].1 = value;
                 return;
             }
             slot = (slot + 1) & mask;
@@ -357,10 +357,10 @@ impl Denotation {
 
         // Transport compound `Id Two` hypotheses along known `Id Two x lit` equalities
         // (e.g. `boolean_equality(x, y) = 1` with `x = 0` -> `boolean_equality(0, y) = 1`).
-        let mut i = 0;
-        while i < ctx.len() && ctx.len() < MAX_CTX {
-            let (ty, eq_ev) = ctx[i];
-            i += 1;
+        let mut source_equality_index = 0;
+        while source_equality_index < ctx.len() && ctx.len() < MAX_CTX {
+            let (ty, eq_ev) = ctx[source_equality_index];
+            source_equality_index += 1;
             let Some((c, l, r)) = self.identity_parts(ty) else {
                 continue;
             };
@@ -375,13 +375,13 @@ impl Denotation {
                 } else {
                     continue;
                 };
-            let cur_len = ctx.len();
-            for j in 0..cur_len {
+            let hypothesis_count = ctx.len();
+            for hypothesis_index in 0..hypothesis_count {
                 if ctx.len() >= MAX_CTX {
                     break;
                 }
-                let (oty, oev) = ctx[j];
-                let Some((oc, ol, or)) = self.identity_parts(oty) else {
+                let (hypothesis_type, hypothesis_evidence) = ctx[hypothesis_index];
+                let Some((oc, ol, or)) = self.identity_parts(hypothesis_type) else {
                     continue;
                 };
                 if !self.arena.structurally_equal(oc, self.two) {
@@ -394,7 +394,7 @@ impl Denotation {
                     continue;
                 }
                 if let Some((next_ty, next_ev)) =
-                    self.transport_term_eq(oty, oev, from, to, eq, rem)
+                    self.transport_term_eq(hypothesis_type, hypothesis_evidence, from, to, eq, rem)
                 {
                     if !self.ctx_has_type(&ctx, next_ty) {
                         ctx.push((next_ty, next_ev));
@@ -451,9 +451,9 @@ impl Denotation {
                 }
             }
             let len = ctx.len();
-            'trans: for a in 0..len {
-                let (at, aev) = ctx[a];
-                let Some((ac, al, ar)) = self.identity_parts(at) else {
+            'trans: for first_equality_index in 0..len {
+                let (first_equality_type, aev) = ctx[first_equality_index];
+                let Some((ac, al, ar)) = self.identity_parts(first_equality_type) else {
                     continue;
                 };
                 if !self.arena.structurally_equal(ac, self.two)
@@ -461,12 +461,12 @@ impl Denotation {
                 {
                     continue;
                 }
-                for b in (a + 1)..len {
+                for second_equality_index in (first_equality_index + 1)..len {
                     if ctx.len() >= MAX_CTX {
                         break 'trans;
                     }
-                    let (bt, bev) = ctx[b];
-                    let Some((bc, bl, br)) = self.identity_parts(bt) else {
+                    let (second_equality_type, bev) = ctx[second_equality_index];
+                    let Some((bc, bl, br)) = self.identity_parts(second_equality_type) else {
                         continue;
                     };
                     if !self.arena.structurally_equal(bc, self.two)
