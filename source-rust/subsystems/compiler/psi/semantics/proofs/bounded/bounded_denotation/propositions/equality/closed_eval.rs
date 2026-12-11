@@ -223,55 +223,66 @@ impl Denotation {
             }));
         }
         // Binary arithmetic operations (`+`, `-`, `*`): closed numeral folding and zero/one identities.
-        if let Some(bin_op) = self
-            .tables
-            .binary_ops
-            .iter()
-            .enumerate()
-            .find_map(|(i, slot)| {
-                (*slot == Some(declaration)).then_some(match i {
-                    0 => BinaryOp::Add,
-                    1 => BinaryOp::Sub,
-                    _ => BinaryOp::Mul,
+        if let Some(binary_operation) =
+            self.tables
+                .binary_ops
+                .iter()
+                .enumerate()
+                .find_map(|(operation_index, slot)| {
+                    (*slot == Some(declaration)).then_some(match operation_index {
+                        0 => BinaryOp::Add,
+                        1 => BinaryOp::Sub,
+                        _ => BinaryOp::Mul,
+                    })
                 })
-            })
         {
-            let lv = self.closed_math_value(left);
-            let rv = self.closed_math_value(right);
-            if let (Some(lv), Some(rv)) = (lv.as_ref(), rv.as_ref()) {
-                let res = bin_op.eval_big(lv, rv);
-                let res_t = self.math_literal(res.clone())?;
-                if let Some(evidence) =
-                    self.derive_closed_binary_eq(bin_op, lv, rv, &res, left, right, res_t)?
-                {
-                    let int = self.integer_constant()?;
+            let left_value = self.closed_math_value(left);
+            let right_value = self.closed_math_value(right);
+            if let (Some(left_value), Some(right_value)) =
+                (left_value.as_ref(), right_value.as_ref())
+            {
+                let result_value = binary_operation.eval_big(left_value, right_value);
+                let result_term = self.math_literal(result_value.clone())?;
+                if let Some(evidence) = self.derive_closed_binary_eq(
+                    binary_operation,
+                    left_value,
+                    right_value,
+                    &result_value,
+                    left,
+                    right,
+                    result_term,
+                )? {
+                    let integer_carrier = self.integer_constant()?;
                     return Ok(Some(Equation {
-                        carrier: int,
+                        carrier: integer_carrier,
                         from: term,
-                        to: res_t,
+                        to: result_term,
                         evidence,
                     }));
                 }
             }
-            if bin_op == BinaryOp::Add && rv.as_ref().is_some_and(BigInt::is_zero) {
-                let int = self.integer_constant()?;
+            if binary_operation == BinaryOp::Add
+                && right_value.as_ref().is_some_and(BigInt::is_zero)
+            {
+                let integer_carrier = self.integer_constant()?;
                 let (_, order) = self.ensure_integer_order_laws()?;
                 let f = self.constant(order.int_add_zero_right);
                 let evidence = self.app(f, left);
                 return Ok(Some(Equation {
-                    carrier: int,
+                    carrier: integer_carrier,
                     from: term,
                     to: left,
                     evidence,
                 }));
             }
-            if bin_op == BinaryOp::Add && lv.as_ref().is_some_and(BigInt::is_zero) {
-                let int = self.integer_constant()?;
+            if binary_operation == BinaryOp::Add && left_value.as_ref().is_some_and(BigInt::is_zero)
+            {
+                let integer_carrier = self.integer_constant()?;
                 let (_, order) = self.ensure_integer_order_laws()?;
                 let f = self.constant(order.int_add_zero_left);
                 let evidence = self.app(f, right);
                 return Ok(Some(Equation {
-                    carrier: int,
+                    carrier: integer_carrier,
                     from: term,
                     to: right,
                     evidence,
@@ -281,51 +292,53 @@ impl Denotation {
             // are closed numerals, so the next rewrite step folds `c1 + c2`
             // (and drops `+ 0` if they cancel) without falling back to an
             // unbound primitive decision assumption on `x`.
-            if bin_op == BinaryOp::Add
-                && rv.is_some()
+            if binary_operation == BinaryOp::Add
+                && right_value.is_some()
                 && let Term::Apply {
-                    function: inner_fn,
+                    function: inner_application,
                     argument: inner_right,
                 } = self.arena.get(left)
                 && let Term::Apply {
                     function: inner_head,
                     argument: inner_left,
-                } = self.arena.get(inner_fn)
+                } = self.arena.get(inner_application)
                 && matches!(
                     self.arena.get(inner_head),
                     Term::Constant { declaration: d, .. } if d == declaration
                 )
                 && self.closed_math_value(inner_right).is_some()
             {
-                let int = self.integer_constant()?;
+                let integer_carrier = self.integer_constant()?;
                 let (_, order) = self.ensure_integer_order_laws()?;
                 let assoc = self.constant(order.int_add_assoc);
                 let evidence = self
                     .arena
                     .apply_arguments(assoc, &[inner_left, inner_right, right]);
-                let rhs_sum = self.arena.apply_binary(head, inner_right, right);
-                let to = self.arena.apply_binary(head, inner_left, rhs_sum);
+                let reassociated_sum = self.arena.apply_binary(head, inner_right, right);
+                let to = self.arena.apply_binary(head, inner_left, reassociated_sum);
                 return Ok(Some(Equation {
-                    carrier: int,
+                    carrier: integer_carrier,
                     from: term,
                     to,
                     evidence,
                 }));
             }
-            if bin_op == BinaryOp::Sub && rv.as_ref().is_some_and(BigInt::is_zero) {
-                let int = self.integer_constant()?;
+            if binary_operation == BinaryOp::Sub
+                && right_value.as_ref().is_some_and(BigInt::is_zero)
+            {
+                let integer_carrier = self.integer_constant()?;
                 let (_, order) = self.ensure_integer_order_laws()?;
                 let f = self.constant(order.int_sub_zero);
                 let evidence = self.app(f, left);
                 return Ok(Some(Equation {
-                    carrier: int,
+                    carrier: integer_carrier,
                     from: term,
                     to: left,
                     evidence,
                 }));
             }
-            if bin_op == BinaryOp::Mul
-                && lv.as_ref().is_some_and(|v| v.to_u64() == Some(1))
+            if binary_operation == BinaryOp::Mul
+                && left_value.as_ref().is_some_and(|v| v.to_u64() == Some(1))
                 && self.tables.integer_theory.pow2_laws().is_some_and(|p| {
                     matches!(
                         self.arena.get(right),
@@ -334,12 +347,12 @@ impl Denotation {
                     )
                 })
             {
-                let int = self.integer_constant()?;
+                let integer_carrier = self.integer_constant()?;
                 let (_, _, mul) = self.ensure_integer_mul_laws()?;
                 let f = self.constant(mul.int_mul_one_left);
                 let evidence = self.app(f, right);
                 return Ok(Some(Equation {
-                    carrier: int,
+                    carrier: integer_carrier,
                     from: term,
                     to: right,
                     evidence,

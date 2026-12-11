@@ -1387,69 +1387,84 @@ impl Denotation {
 
     pub(super) fn replacement_context_memo(
         &mut self,
-        orig: TermHandle,
-        eq: Equation,
+        original_term: TermHandle,
+        equation: Equation,
         depth: u32,
-        rem: &mut u64,
+        remaining_budget: &mut u64,
         memo: &mut ReplacementTable,
     ) -> Result<Option<(TermHandle, TermHandle)>, BoundedDenotationError> {
-        let key = (orig.arena_index(), depth);
+        let key = (original_term.arena_index(), depth);
         if let Some(cached) = memo.get(key) {
             return Ok(Some(cached));
         }
-        let Some(r) = rem.checked_sub(1) else {
+        let Some(next_budget) = remaining_budget.checked_sub(1) else {
             return Ok(None);
         };
-        *rem = r;
-        if orig == eq.from {
-            let res = (eq.to, self.var(depth));
-            memo.insert(key, res);
-            return Ok(Some(res));
+        *remaining_budget = next_budget;
+        if original_term == equation.from {
+            let replacement = (equation.to, self.var(depth));
+            memo.insert(key, replacement);
+            return Ok(Some(replacement));
         }
-        let term = self.arena.get(orig);
+        let term = self.arena.get(original_term);
         match term {
-            Term::Variable(p) => {
-                let s = if p >= depth {
-                    p.checked_add(1)
+            Term::Variable(variable_position) => {
+                let shifted_position = if variable_position >= depth {
+                    variable_position
+                        .checked_add(1)
                         .ok_or(BoundedDenotationError::DepthLimitExceeded)?
                 } else {
-                    p
+                    variable_position
                 };
-                let res = (orig, if s == p { orig } else { self.var(s) });
-                memo.insert(key, res);
-                return Ok(Some(res));
+                let replacement = (
+                    original_term,
+                    if shifted_position == variable_position {
+                        original_term
+                    } else {
+                        self.var(shifted_position)
+                    },
+                );
+                memo.insert(key, replacement);
+                return Ok(Some(replacement));
             }
             Term::Constant { .. } | Term::Sort(_) | Term::Two | Term::TwoZero | Term::TwoOne => {
-                let res = (orig, orig);
-                memo.insert(key, res);
-                return Ok(Some(res));
+                let replacement = (original_term, original_term);
+                memo.insert(key, replacement);
+                return Ok(Some(replacement));
             }
             _ => {}
         }
-        let Some((cs, len, binds)) = Self::term_children(&term) else {
+        let Some((children, child_count, binds_variable)) = Self::term_children(&term) else {
             return Ok(None);
         };
-        let (mut rws, mut ctxs) = (cs, cs);
-        for i in 0..len {
-            let d = if binds && i == 1 {
+        let (mut rewritten_children, mut context_children) = (children, children);
+        for child_index in 0..child_count {
+            let child_depth = if binds_variable && child_index == 1 {
                 depth
                     .checked_add(1)
                     .ok_or(BoundedDenotationError::DepthLimitExceeded)?
             } else {
                 depth
             };
-            let Some((rw, ctx)) = self.replacement_context_memo(cs[i], eq, d, rem, memo)? else {
+            let Some((rewritten_child, context_child)) = self.replacement_context_memo(
+                children[child_index],
+                equation,
+                child_depth,
+                remaining_budget,
+                memo,
+            )?
+            else {
                 return Ok(None);
             };
-            rws[i] = rw;
-            ctxs[i] = ctx;
+            rewritten_children[child_index] = rewritten_child;
+            context_children[child_index] = context_child;
         }
-        let res = (
-            self.rebuild_term(&term, orig, rws),
-            self.rebuild_term(&term, orig, ctxs),
+        let replacement = (
+            self.rebuild_term(&term, original_term, rewritten_children),
+            self.rebuild_term(&term, original_term, context_children),
         );
-        memo.insert(key, res);
-        Ok(Some(res))
+        memo.insert(key, replacement);
+        Ok(Some(replacement))
     }
 
     pub(super) fn swap_tagged_sum(
