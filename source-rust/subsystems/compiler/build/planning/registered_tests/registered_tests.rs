@@ -119,14 +119,14 @@ impl ProductStage<'_> {
             if profile.is_wasm() {
                 singles.extend(roots.into_iter().enumerate());
             } else {
-                for (roster_idx, root) in roots.into_iter().enumerate() {
+                for (roster_index, root) in roots.into_iter().enumerate() {
                     let key = plan::PlannedTest::cohort_key(&root, profile, execution);
                     if let Some((_, items)) =
                         cohorts.iter_mut().find(|(existing, _)| existing == &key)
                     {
-                        items.push((roster_idx, root));
+                        items.push((roster_index, root));
                     } else {
-                        cohorts.push((key, vec![(roster_idx, root)]));
+                        cohorts.push((key, vec![(roster_index, root)]));
                     }
                 }
             }
@@ -156,11 +156,11 @@ impl ProductStage<'_> {
             }
             if !singles.is_empty() {
                 plan.stats.single_tests += singles.len();
-                for (roster_idx, root) in singles {
+                for (roster_index, root) in singles {
                     plan.tests.push(plan::PlannedTest::prepare_single(
                         self,
                         &suite,
-                        roster_idx,
+                        roster_index,
                         root,
                         profile,
                         &assumptions,
@@ -170,7 +170,7 @@ impl ProductStage<'_> {
                     ));
                 }
             }
-            plan.tests.sort_by_key(|test| test.roster_idx);
+            plan.tests.sort_by_key(|test| test.roster_index);
             plan.notes = suite.notes;
         }
         if execution == TestExecution::Compare && plan.tests.is_empty() {
@@ -199,7 +199,8 @@ impl RegisteredTestPlan {
     pub fn execute(mut self) -> Result<Vec<String>, Vec<Diagnostic>> {
         self.typing_checkpoint = None;
         let total = self.tests.len();
-        let mut by_roster: Vec<Vec<Diagnostic>> = (0..total).map(|_| Vec::new()).collect();
+        let mut diagnostics_by_roster_index: Vec<Vec<Diagnostic>> =
+            (0..total).map(|_| Vec::new()).collect();
         let mut grouped: Vec<(Option<usize>, Vec<plan::PlannedTest>)> = Vec::new();
         for test in self.tests {
             if let Some(cohort_id) = test.cohort_id {
@@ -239,7 +240,7 @@ impl RegisteredTestPlan {
             } else {
                 None
             };
-            let t_exec_wall = Instant::now();
+            let execution_start = Instant::now();
             let shared_ref = shared_loaded.as_deref().or(reloaded_shared.as_ref());
             let prepared_host = if cohort_id.is_some()
                 && let Some(Ok(program)) = shared_ref
@@ -261,23 +262,28 @@ impl RegisteredTestPlan {
             if workers > 1 {
                 let cohort_session_ref = cohort_session.as_ref();
                 let queue = std::sync::Mutex::new(bucket.into_iter());
-                let per_worker = std::thread::scope(|scope| {
+                let cohort_results = std::thread::scope(|scope| {
                     let handles: Vec<_> = (0..workers)
                         .map(|_| {
                             scope.spawn(|| {
-                                let mut local = Vec::new();
+                                let mut worker_results = Vec::new();
                                 loop {
                                     let next = {
                                         let mut guard = queue.lock().expect("cohort test queue");
                                         guard.next()
                                     };
                                     let Some(test) = next else { break };
-                                    let idx = test.roster_idx;
-                                    let (rows, psi_dur, native_dur) =
+                                    let roster_index = test.roster_index;
+                                    let (rows, psi_duration, native_duration) =
                                         test.execute(shared_ref, cohort_session_ref);
-                                    local.push((idx, rows, psi_dur, native_dur));
+                                    worker_results.push((
+                                        roster_index,
+                                        rows,
+                                        psi_duration,
+                                        native_duration,
+                                    ));
                                 }
-                                local
+                                worker_results
                             })
                         })
                         .collect();
@@ -286,29 +292,30 @@ impl RegisteredTestPlan {
                         .flat_map(|handle| handle.join().expect("cohort test worker thread"))
                         .collect::<Vec<_>>()
                 });
-                for (idx, rows, psi_dur, native_dur) in per_worker {
-                    by_roster[idx] = rows;
-                    self.stats.psi_exec += psi_dur;
-                    self.stats.native_exec += native_dur;
+                for (roster_index, rows, psi_duration, native_duration) in cohort_results {
+                    diagnostics_by_roster_index[roster_index] = rows;
+                    self.stats.psi_exec += psi_duration;
+                    self.stats.native_exec += native_duration;
                 }
             } else {
                 let cohort_session_ref = cohort_session.as_ref();
                 for test in bucket {
-                    let idx = test.roster_idx;
-                    let (rows, psi_dur, native_dur) = test.execute(shared_ref, cohort_session_ref);
-                    by_roster[idx] = rows;
-                    self.stats.psi_exec += psi_dur;
-                    self.stats.native_exec += native_dur;
+                    let roster_index = test.roster_index;
+                    let (rows, psi_duration, native_duration) =
+                        test.execute(shared_ref, cohort_session_ref);
+                    diagnostics_by_roster_index[roster_index] = rows;
+                    self.stats.psi_exec += psi_duration;
+                    self.stats.native_exec += native_duration;
                 }
             }
-            self.stats.exec_wall += t_exec_wall.elapsed();
+            self.stats.exec_wall += execution_start.elapsed();
             drop(cohort_session);
             drop(prepared_host);
             drop(shared_loaded);
             drop(reloaded_shared);
         }
         self.stats.report_if_enabled(&self.target_name);
-        let mut roster: Vec<_> = by_roster.into_iter().flatten().collect();
+        let mut roster: Vec<_> = diagnostics_by_roster_index.into_iter().flatten().collect();
         roster.extend(self.notes.into_iter().map(Diagnostic::note));
         if roster.iter().any(Diagnostic::is_error) {
             for row in &mut roster {
@@ -354,16 +361,16 @@ fn run_test(
             expected,
         )
     });
-    let psi_dur = t_psi.elapsed();
+    let psi_duration = t_psi.elapsed();
     let t_native = Instant::now();
     let native = engines.native.map(|destination| {
         destination.run(|| native::execute(product.native, inputs, expected, profile))
     });
-    let native_dur = t_native.elapsed();
+    let native_duration = t_native.elapsed();
     (
         result::assess(interpreted, native, execution, expected),
-        psi_dur,
-        native_dur,
+        psi_duration,
+        native_duration,
     )
 }
 
