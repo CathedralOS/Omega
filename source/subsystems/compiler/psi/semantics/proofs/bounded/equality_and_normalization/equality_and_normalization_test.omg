@@ -1,0 +1,116 @@
+use equality_transitivity.omg as et;
+use math_relation_normalization.omg as mrn;
+
+public trait EqualityAndNormalizationTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_content_conservation_and_projection_substitutions()
+    satisfies EqualityAndNormalizationTests::run
+    crashes? Trap
+{
+    // ContentConservation transitivity through reversed orientation:
+    // (10 == 20) and (5 == 20) => canonical (5 == 10)
+    let c1: |et|::ContentConservationEq = |et|::ContentConservationEq { algebra_id: 1u32, left_term: 10u64, right_term: 20u64 };
+    let c2: |et|::ContentConservationEq = |et|::ContentConservationEq { algebra_id: 1u32, left_term: 5u64, right_term: 20u64 };
+    let exp_ok: |et|::ContentConservationEq = |et|::ContentConservationEq { algebra_id: 1u32, left_term: 5u64, right_term: 10u64 };
+    let exp_bad_alg: |et|::ContentConservationEq = |et|::ContentConservationEq { algebra_id: 2u32, left_term: 5u64, right_term: 10u64 };
+    let c_disjoint: |et|::ContentConservationEq = |et|::ContentConservationEq { algebra_id: 1u32, left_term: 30u64, right_term: 40u64 };
+
+    let ok_cc: bool = match |et|::check_content_conservation_transitivity(c1, c2, exp_ok) {
+        |et|::EqualityVerdict::Valid -> true,
+        _ -> false
+    };
+    require_true(ok_cc);
+
+    let alg_err: bool = match |et|::check_content_conservation_transitivity(c1, c2, exp_bad_alg) {
+        |et|::EqualityVerdict::AlgebraMismatch -> true,
+        _ -> false
+    };
+    require_true(alg_err);
+
+    let mid_err: bool = match |et|::check_content_conservation_transitivity(c1, c_disjoint, exp_ok) {
+        |et|::EqualityVerdict::MiddleMismatch -> true,
+        _ -> false
+    };
+    require_true(mid_err);
+
+    // Canonical math equality transitivity: (9 == 5) and (5 == 2) => (2 == 9)
+    let ok_math_eq: bool = match |et|::check_canonical_math_equality_transitivity(9u64, 5u64, 5u64, 2u64, 2u64, 9u64) {
+        |et|::EqualityVerdict::Valid -> true,
+        _ -> false
+    };
+    require_true(ok_math_eq);
+
+    // Single-pass projection substitution: (100, 100) with [100 -> 7] -> (7, 7)
+    let sub1: [|et|::ProjectionSub; 1] = [|et|::ProjectionSub { subject_id: 100u64, literal_id: 7u64 }];
+    let r_sub: |et|::ProjectionSubResult = |et|::apply_projection_substitutions(100u64, 100u64, @sub1[..], 1u64);
+    require_true(r_sub.ok && r_sub.left_id == 7u64 && r_sub.right_id == 7u64);
+
+    // Unused substitution fails closed
+    let unused_sub: [|et|::ProjectionSub; 1] = [|et|::ProjectionSub { subject_id: 999u64, literal_id: 7u64 }];
+    require_true(!|et|::apply_projection_substitutions(100u64, 200u64, @unused_sub[..], 1u64).ok);
+}
+
+public machine test_fixed_and_math_relation_normalization()
+    satisfies EqualityAndNormalizationTests::run
+    crashes? Trap
+{
+    let fixed_eq: |mrn|::RelationRow = |mrn|::RelationRow {
+        domain: |mrn|::RelationDomain::Fixed,
+        op: |mrn|::RelationOp::Equal,
+        carrier_id: 1u16,
+        is_computational: true,
+        left_id: 50i64,
+        right_id: 10i64
+    };
+    let math_eq_canon: |mrn|::RelationRow = |mrn|::RelationRow {
+        domain: |mrn|::RelationDomain::Math,
+        op: |mrn|::RelationOp::Equal,
+        carrier_id: 0u16,
+        is_computational: true,
+        left_id: 10i64,
+        right_id: 50i64
+    };
+    let fixed_noncomp: |mrn|::RelationRow = |mrn|::RelationRow {
+        domain: |mrn|::RelationDomain::Fixed,
+        op: |mrn|::RelationOp::Equal,
+        carrier_id: 9u16,
+        is_computational: false,
+        left_id: 50i64,
+        right_id: 10i64
+    };
+    let fixed_other_order: |mrn|::RelationRow = |mrn|::RelationRow {
+        domain: |mrn|::RelationDomain::Fixed,
+        op: |mrn|::RelationOp::Equal,
+        carrier_id: 1u16,
+        is_computational: true,
+        left_id: 10i64,
+        right_id: 50i64
+    };
+
+    // Exact match, Fixed -> canonical Math, and canonical Math -> Fixed all match
+    require_true(|mrn|::propositions_match_normalized(fixed_eq, fixed_eq));
+    require_true(|mrn|::propositions_match_normalized(fixed_eq, math_eq_canon));
+    require_true(|mrn|::propositions_match_normalized(math_eq_canon, fixed_eq));
+    // Non-computational carrier refused
+    require_true(!|mrn|::propositions_match_normalized(fixed_noncomp, math_eq_canon));
+    // Two distinct Fixed rows do NOT cross-normalize to each other
+    require_true(!|mrn|::propositions_match_normalized(fixed_eq, fixed_other_order));
+}

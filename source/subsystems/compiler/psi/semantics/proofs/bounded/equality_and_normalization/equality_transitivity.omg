@@ -1,0 +1,137 @@
+// Pure Omega port of proof-admission equality transitivity (canonical math equality,
+// zero-clone ContentConservation transitivity) and projection substitution.
+// Mirrors: `source-rust/subsystems/compiler/psi/semantics/proofs/bounded/proof/equality_rules.rs`.
+
+public data ContentConservationEq [copy] {
+    algebra_id: u32;
+    left_term: u64;
+    right_term: u64;
+}
+
+public data EqualityVerdict [copy] {
+    case Valid;
+    case MiddleMismatch;
+    case AlgebraMismatch;
+    case ConclusionMismatch;
+}
+
+public data ProjectionSub [copy] {
+    subject_id: u64;
+    literal_id: u64;
+}
+
+public data ProjectionSubResult [copy] {
+    ok: bool;
+    left_id: u64;
+    right_id: u64;
+}
+
+machine canonical_pair_matches(
+    a: u64,
+    b: u64,
+    exp_lo: u64,
+    exp_hi: u64
+) -> bool {
+    let lo: u64 = match a <= b {
+        true -> a,
+        false -> b
+    };
+    let hi: u64 = match a <= b {
+        true -> b,
+        false -> a
+    };
+    lo == exp_lo && hi == exp_hi
+}
+
+public machine check_canonical_math_equality_transitivity(
+    l1: u64,
+    m1: u64,
+    m2: u64,
+    r2: u64,
+    exp_lo: u64,
+    exp_hi: u64
+) -> EqualityVerdict {
+    match m1 != m2 {
+        true -> EqualityVerdict::MiddleMismatch,
+        false ->
+            match canonical_pair_matches(l1, r2, exp_lo, exp_hi) {
+                true -> EqualityVerdict::Valid,
+                false -> EqualityVerdict::ConclusionMismatch
+            }
+    }
+}
+
+public machine check_content_conservation_transitivity(
+    lhs: ContentConservationEq,
+    rhs: ContentConservationEq,
+    expected: ContentConservationEq
+) -> EqualityVerdict {
+    match lhs.algebra_id != rhs.algebra_id || lhs.algebra_id != expected.algebra_id {
+        true -> EqualityVerdict::AlgebraMismatch,
+        false -> {
+            let m00: bool = lhs.left_term == rhs.left_term;
+            let m01: bool = lhs.left_term == rhs.right_term;
+            let m10: bool = lhs.right_term == rhs.left_term;
+            let m11: bool = lhs.right_term == rhs.right_term;
+            let ok00: bool = m00 && canonical_pair_matches(lhs.right_term, rhs.right_term, expected.left_term, expected.right_term);
+            let ok01: bool = m01 && canonical_pair_matches(lhs.right_term, rhs.left_term, expected.left_term, expected.right_term);
+            let ok10: bool = m10 && canonical_pair_matches(lhs.left_term, rhs.right_term, expected.left_term, expected.right_term);
+            let ok11: bool = m11 && canonical_pair_matches(lhs.left_term, rhs.left_term, expected.left_term, expected.right_term);
+            match ok00 || ok01 || ok10 || ok11 {
+                true -> EqualityVerdict::Valid,
+                false ->
+                    match m00 || m01 || m10 || m11 {
+                        true -> EqualityVerdict::ConclusionMismatch,
+                        false -> EqualityVerdict::MiddleMismatch
+                    }
+            }
+        }
+    }
+}
+
+machine apply_projection_step(
+    left_id: u64,
+    right_id: u64,
+    subs: @[ProjectionSub],
+    bound: u64,
+    index: u64
+) -> ProjectionSubResult
+    requires index <= bound
+    terminates by bound - index
+{
+    match index >= bound || index >= subs.length {
+        true -> ProjectionSubResult { ok: true, left_id: left_id, right_id: right_id },
+        false -> {
+            let sub: ProjectionSub = subs[index];
+            let hit_l: bool = left_id == sub.subject_id;
+            let hit_r: bool = right_id == sub.subject_id;
+            match !hit_l && !hit_r {
+                true -> ProjectionSubResult { ok: false, left_id: left_id, right_id: right_id },
+                false -> {
+                    let next_l: u64 = match hit_l {
+                        true -> sub.literal_id,
+                        false -> left_id
+                    };
+                    let next_r: u64 = match hit_r {
+                        true -> sub.literal_id,
+                        false -> right_id
+                    };
+                    apply_projection_step(next_l, next_r, subs, bound, index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine apply_projection_substitutions(
+    left_id: u64,
+    right_id: u64,
+    subs: @[ProjectionSub],
+    count: u64
+) -> ProjectionSubResult {
+    let bound: u64 = match count <= subs.length {
+        true -> count,
+        false -> subs.length
+    };
+    apply_projection_step(left_id, right_id, subs, bound, 0u64)
+}

@@ -1,0 +1,8 @@
+use equality_and_normalization_test.omg as eantest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "proof_admission_equality_and_normalization" };
+    _ = builder.tests.group::<|eantest|::EqualityAndNormalizationTests::run>();
+}

@@ -1,0 +1,138 @@
+// Pure Omega port of proof-admission fixed<->mathematical integer relation
+// normalization matching with domain-filtered lifting and lowering.
+// Mirrors: `source-rust/subsystems/compiler/psi/semantics/proofs/bounded/proof/integer_math_normalization.rs`.
+
+public data RelationDomain [copy] {
+    case Fixed;
+    case Math;
+    case Other;
+}
+
+public data RelationOp [copy] {
+    case Equal;
+    case LessThan;
+    case LessOrEqual;
+}
+
+public data RelationRow [copy] {
+    domain: RelationDomain;
+    op: RelationOp;
+    carrier_id: u16;
+    is_computational: bool;
+    left_id: i64;
+    right_id: i64;
+}
+
+machine domains_equal(
+    a: RelationDomain,
+    b: RelationDomain
+) -> bool {
+    match a {
+        RelationDomain::Fixed ->
+            match b {
+                RelationDomain::Fixed -> true,
+                _ -> false
+            },
+        RelationDomain::Math ->
+            match b {
+                RelationDomain::Math -> true,
+                _ -> false
+            },
+        RelationDomain::Other ->
+            match b {
+                RelationDomain::Other -> true,
+                _ -> false
+            }
+    }
+}
+
+machine ops_equal(
+    a: RelationOp,
+    b: RelationOp
+) -> bool {
+    match a {
+        RelationOp::Equal ->
+            match b {
+                RelationOp::Equal -> true,
+                _ -> false
+            },
+        RelationOp::LessThan ->
+            match b {
+                RelationOp::LessThan -> true,
+                _ -> false
+            },
+        RelationOp::LessOrEqual ->
+            match b {
+                RelationOp::LessOrEqual -> true,
+                _ -> false
+            }
+    }
+}
+
+machine rows_equal(
+    a: RelationRow,
+    b: RelationRow
+) -> bool {
+    domains_equal(a.domain, b.domain) && ops_equal(a.op, b.op) && a.carrier_id == b.carrier_id && a.is_computational == b.is_computational && a.left_id == b.left_id
+        && a.right_id == b.right_id
+}
+
+machine is_fixed(
+    d: RelationDomain
+) -> bool {
+    match d {
+        RelationDomain::Fixed -> true,
+        _ -> false
+    }
+}
+
+machine is_math(
+    d: RelationDomain
+) -> bool {
+    match d {
+        RelationDomain::Math -> true,
+        _ -> false
+    }
+}
+
+machine lifted_fixed_matches_math(
+    fixed_row: RelationRow,
+    math_row: RelationRow
+) -> bool {
+    match !fixed_row.is_computational || !ops_equal(fixed_row.op, math_row.op) {
+        true -> false,
+        false ->
+            match fixed_row.op {
+                RelationOp::Equal -> {
+                    let lo: i64 = match fixed_row.left_id <= fixed_row.right_id {
+                        true -> fixed_row.left_id,
+                        false -> fixed_row.right_id
+                    };
+                    let hi: i64 = match fixed_row.left_id <= fixed_row.right_id {
+                        true -> fixed_row.right_id,
+                        false -> fixed_row.left_id
+                    };
+                    lo == math_row.left_id && hi == math_row.right_id
+                },
+                _ -> fixed_row.left_id == math_row.left_id && fixed_row.right_id == math_row.right_id
+            }
+    }
+}
+
+public machine propositions_match_normalized(
+    retained: RelationRow,
+    requested: RelationRow
+) -> bool {
+    match rows_equal(retained, requested) {
+        true -> true,
+        false ->
+            match is_fixed(retained.domain) && is_math(requested.domain) {
+                true -> lifted_fixed_matches_math(retained, requested),
+                false ->
+                    match is_math(retained.domain) && is_fixed(requested.domain) {
+                        true -> lifted_fixed_matches_math(requested, retained),
+                        false -> false
+                    }
+            }
+    }
+}
