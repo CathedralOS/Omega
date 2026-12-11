@@ -3487,6 +3487,218 @@ machine scalar_callable_matches(
     }
 }
 
+// Compare the resolved callable family with the closed machine application.
+machine applied_callable_matches(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    expected_id: u64,
+    expected_substitution: @|mcor|::TypeSubst,
+    actual_id: u64,
+    actual_substitution: @|mcor|::TypeSubst,
+    depth: u64
+) -> bool
+    requires expected_id < |arena|::MAX_DECLS, actual_id < |arena|::MAX_DECLS
+    terminates?
+{
+    let expected: |ptab|::Decl = prog.decls[expected_id];
+    let actual: |ptab|::Decl = prog.decls[actual_id];
+    let expected_count: u64 = expected.param_count;
+    let actual_count: u64 = actual.param_count;
+    transition expected.kind == |arena|::DECL_CALLABLE_ALIAS && actual.kind == |arena|::DECL_MACHINE && actual.parent_decl == 0 && (prog.decl_proof_flags[actual_id] & |arena|::FLAG_IS_THEOREM) == 0
+            && expected_count == actual_count && expected_count <= 32 && expected.ret_lifetime_origin == actual.ret_lifetime_origin && prog.ret_lifetime_mask[expected_id] == prog.ret_lifetime_mask[actual_id]
+            && |mcor|::check_callable_contract_compat(src, prog, expected_id, actual_id) {
+        true -> compare_signature(src, prog, mono, expected, expected_substitution, actual, actual_substitution, depth),
+        _ -> false
+    }
+
+    machine compare_signature(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        expected: |ptab|::Decl,
+        expected_substitution: @|mcor|::TypeSubst,
+        actual: |ptab|::Decl,
+        actual_substitution: @|mcor|::TypeSubst,
+        depth: u64
+    ) -> bool
+        terminates?
+    {
+        let expected_result: |mcor|::ResolvedType = resolve_signature_type(
+            src,
+            prog,
+            mono,
+            expected.file_id,
+            expected.ret_type_start,
+            expected.ret_type_len,
+            expected_substitution,
+            depth
+        );
+        let actual_result: |mcor|::ResolvedType = resolve_signature_type(
+            src,
+            prog,
+            mono,
+            actual.file_id,
+            actual.ret_type_start,
+            actual.ret_type_len,
+            actual_substitution,
+            depth
+        );
+        transition same_type(expected_result, actual_result) && (!|psi|::is_borrow_type(actual_result.type_id) || actual.ret_lifetime_origin > 0) {
+            true -> compare_parameters(src, prog, mono, expected, expected_substitution, actual, actual_substitution, depth, 0, false),
+            _ -> false
+        }
+    }
+
+    machine compare_parameters(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        expected: |ptab|::Decl,
+        expected_substitution: @|mcor|::TypeSubst,
+        actual: |ptab|::Decl,
+        actual_substitution: @|mcor|::TypeSubst,
+        depth: u64,
+        parameter_index: u64,
+        has_borrow_parameter: bool
+    ) -> bool
+        terminates?
+    {
+        transition {
+            parameter_index == expected.param_count -> true,
+            parameter_index < expected.param_count && parameter_index < 32 && expected.first_param > 0 && actual.first_param > 0 && expected.first_param < |arena|::MAX_PARAMS && actual.first_param < |arena|::MAX_PARAMS && expected.first_param + parameter_index < |arena|::MAX_PARAMS && actual.first_param + parameter_index < |arena|::MAX_PARAMS -> {
+                let expected_slot: u64 = expected.first_param + parameter_index;
+                let actual_slot: u64 = actual.first_param + parameter_index;
+                let expected_parameter: |ptab|::Param = prog.params[expected_slot];
+                let actual_parameter: |ptab|::Param = prog.params[actual_slot];
+                let expected_type: |mcor|::ResolvedType = resolve_signature_type(
+                    src,
+                    prog,
+                    mono,
+                    expected.file_id,
+                    expected_parameter.type_start,
+                    expected_parameter.type_len,
+                    expected_substitution,
+                    depth
+                );
+                let actual_type: |mcor|::ResolvedType = resolve_signature_type(
+                    src,
+                    prog,
+                    mono,
+                    actual.file_id,
+                    actual_parameter.type_start,
+                    actual_parameter.type_len,
+                    actual_substitution,
+                    depth
+                );
+                let is_borrow: bool = |psi|::is_borrow_type(actual_type.type_id) || actual_type.type_id == |psi|::TY_SLICE;
+                transition same_type(expected_type, actual_type) && prog.param_flags[expected_slot] == prog.param_flags[actual_slot] && (!is_borrow
+                        || !has_borrow_parameter) {
+                    true ->
+                        compare_parameters(
+                            src,
+                            prog,
+                            mono,
+                            expected,
+                            expected_substitution,
+                            actual,
+                            actual_substitution,
+                            depth,
+                            parameter_index + 1,
+                            has_borrow_parameter || is_borrow
+                        ),
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine resolve_signature_type(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        declaration_file: u64,
+        start: u64,
+        length: u64,
+        substitution: @|mcor|::TypeSubst,
+        depth: u64
+    ) -> |mcor|::ResolvedType
+        terminates?
+    {
+        let saved_file: u64 = prog.mods.active_fid;
+        prog.mods.active_fid = declaration_file;
+        let carrier: |mcor|::ResolvedType = match length == 0 {
+            true -> |mcor|::ResolvedType {
+                    type_id: |psi|::TY_UNIT,
+                    elem_type: 0,
+                    array_len: 0,
+                    copy_kind: |arena|::COPY_COPY,
+                    ok: true
+                },
+            _ -> resolve_type_mono(src, prog, mono, start, length, substitution, depth)
+        };
+        let resolved: |mcor|::ResolvedType = match carrier.ok && |psi|::is_borrow_type(carrier.type_id) && carrier.elem_type == |psi|::TY_ARRAY
+                && length > 1 && start < src.length && length <= src.length - start && src[start] == 64 {
+            true -> recover_borrowed_array(src, prog, mono, start + 1, start + length, substitution, depth, carrier),
+            _ -> carrier
+        };
+        prog.mods.active_fid = saved_file;
+        resolved
+    }
+
+    machine recover_borrowed_array(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        start: u64,
+        end: u64,
+        substitution: @|mcor|::TypeSubst,
+        depth: u64,
+        carrier: |mcor|::ResolvedType
+    ) -> |mcor|::ResolvedType
+        requires start <= end, end <= src.length
+        terminates?
+    {
+        let after_at: u64 = |mcor|::trim_start(src, start, end);
+        let after_lifetime: u64 = match after_at <= end {
+            true -> |mcor|::skip_lt_prefix(src, after_at, end),
+            _ -> end
+        };
+        let referent_start: u64 = match {
+            carrier.type_id == |psi|::TY_BORROW_MUT && after_lifetime <= end && end - after_lifetime > 8 -> |mcor|::trim_start(src, after_lifetime + 8, end),
+            carrier.type_id == |psi|::TY_BORROW_WRITE && after_lifetime <= end && end - after_lifetime > 6 -> |mcor|::trim_start(src, after_lifetime + 6, end),
+            _ -> after_lifetime
+        };
+        let referent: |mcor|::ResolvedType = match referent_start < end {
+            true -> resolve_type_mono(src, prog, mono, referent_start, end - referent_start, substitution, depth),
+            _ -> carrier
+        };
+        match referent.ok && referent.type_id == |psi|::TY_ARRAY && referent.array_len > 0 {
+            true ->
+                |mcor|::ResolvedType {
+                    type_id: carrier.type_id,
+                    elem_type: referent.elem_type,
+                    array_len: referent.array_len,
+                    copy_kind: carrier.copy_kind,
+                    ok: true
+                },
+            _ -> carrier
+        }
+    }
+
+    machine same_type(
+        expected: |mcor|::ResolvedType,
+        actual: |mcor|::ResolvedType
+    ) -> bool
+        terminates?
+    {
+        expected.ok && actual.ok && expected.type_id != |psi|::TY_NONE && expected.type_id == actual.type_id && expected.elem_type == actual.elem_type
+            && expected.array_len == actual.array_len && expected.copy_kind == actual.copy_kind && expected.elem_type != |psi|::TY_ARRAY && expected.elem_type != |psi|::TY_SLICE
+            && !|psi|::is_borrow_type(expected.elem_type)
+    }
+}
+
 // Function-valued generic arguments carry the instantiated declaration, so
 // different closed tuples retain different call targets and contracts.
 machine instantiate_callable_application(
@@ -3497,6 +3709,8 @@ machine instantiate_callable_application(
     args_s: u64,
     args_e: u64,
     expected_alias: u64,
+    expected_parameter: |ptab|::GenericParam,
+    expected_arguments: @|mcor|::TypeSubst,
     enclosing: @|mcor|::TypeSubst,
     depth: u64
 ) -> u64
@@ -3505,7 +3719,7 @@ machine instantiate_callable_application(
     let count: u64 = |mcor|::count_non_lt_gparams(prog, template);
     transition {
         template > 0 && template < |arena|::MAX_DECLS && count > 0 && count <= 16 && args_s <= args_e && args_e <= src.length && depth < |mcor|::MAX_MONO_DEPTH - 1 ->
-            solve(src, prog, mono, template, args_s, args_e, count, expected_alias, enclosing, depth),
+            solve(src, prog, mono, template, args_s, args_e, count, expected_alias, expected_parameter, expected_arguments, enclosing, depth),
         _ -> 0
     }
     machine solve(
@@ -3517,6 +3731,8 @@ machine instantiate_callable_application(
         args_e: u64,
         count: u64,
         expected_alias: u64,
+        expected_parameter: |ptab|::GenericParam,
+        expected_arguments: @|mcor|::TypeSubst,
         enclosing: @|mcor|::TypeSubst,
         depth: u64
     ) -> u64
@@ -3531,8 +3747,97 @@ machine instantiate_callable_application(
             true -> instantiate_decl(src, prog, mono, template, @sub, depth + 1),
             _ -> 0
         };
-        match scalar_callable_matches(src, prog, expected_alias, did) {
-            true -> did,
+        transition {
+            scalar_callable_matches(src, prog, expected_alias, did) -> did,
+            did > 0 && did < |arena|::MAX_DECLS && expected_alias > 0 && expected_alias < |arena|::MAX_DECLS ->
+                compare_application(src, prog, mono, expected_alias, expected_parameter, expected_arguments, did, @sub, depth + 1),
+            _ -> 0
+        }
+    }
+
+    machine compare_application(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        expected_alias: u64,
+        expected_parameter: |ptab|::GenericParam,
+        expected_arguments: @|mcor|::TypeSubst,
+        actual_id: u64,
+        actual_substitution: @|mcor|::TypeSubst,
+        depth: u64
+    ) -> u64
+        requires expected_alias < |arena|::MAX_DECLS, actual_id < |arena|::MAX_DECLS
+        terminates?
+    {
+        let argument_start: u64 = expected_parameter.trait_args_start;
+        let argument_length: u64 = expected_parameter.trait_args_len;
+        let argument_count: u64 = |mcor|::count_non_lt_gparams(prog, expected_alias);
+        transition argument_count <= 16 && argument_start <= src.length && argument_length <= src.length - argument_start && expected_arguments.template_decl > 0
+                && expected_arguments.template_decl < |arena|::MAX_DECLS {
+            true ->
+                bind_expected(
+                    src,
+                    prog,
+                    mono,
+                    expected_alias,
+                    argument_start,
+                    argument_start + argument_length,
+                    argument_count,
+                    expected_arguments,
+                    actual_id,
+                    actual_substitution,
+                    depth
+                ),
+            _ -> 0
+        }
+    }
+
+    machine bind_expected(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        expected_alias: u64,
+        argument_start: u64,
+        argument_end: u64,
+        argument_count: u64,
+        expected_arguments: @|mcor|::TypeSubst,
+        actual_id: u64,
+        actual_substitution: @|mcor|::TypeSubst,
+        depth: u64
+    ) -> u64
+        requires expected_alias < |arena|::MAX_DECLS, actual_id < |arena|::MAX_DECLS, argument_start <= argument_end, argument_end <= src.length, argument_count <= 16, expected_arguments.template_decl < |arena|::MAX_DECLS
+        terminates?
+    {
+        mutable expected_substitution: |mcor|::TypeSubst = |mcor|::empty_subst();
+        expected_substitution.template_decl = expected_alias;
+        expected_substitution.arg_count = argument_count as u8;
+        let saved_file: u64 = prog.mods.active_fid;
+        prog.mods.active_fid = prog.decls[expected_arguments.template_decl].file_id;
+        let bound: bool = walk(
+            src,
+            prog,
+            mono,
+            expected_alias,
+            argument_start,
+            argument_end,
+            expected_arguments,
+            depth,
+            0,
+            argument_count,
+            @mutable expected_substitution
+        );
+        prog.mods.active_fid = saved_file;
+        match bound && |mcor|::check_gparam_bounds(prog, mono, expected_alias, @expected_substitution) && applied_callable_matches(
+                src,
+                prog,
+                mono,
+                expected_alias,
+                @expected_substitution,
+                actual_id,
+                actual_substitution,
+                depth
+            ) {
+            true -> actual_id,
             _ -> 0
         }
     }
@@ -3582,13 +3887,21 @@ machine instantiate_callable_application(
             _ -> 0
         };
         let gp: |ptab|::GenericParam = |mcor|::get_non_lt_gparam(prog, template, k);
+        let is_lifetime: bool = len > 0 && src[start] == 39;
         let ok: bool = match {
+            is_lifetime -> true,
             len > 0 && gp.kind == |arena|::GPARAM_TYPE -> {
                 let rt: |mcor|::ResolvedType = resolve_type_mono(src, prog, mono, start, len, enclosing, depth);
-                match rt.ok && |psi|::int_bit_width(rt.type_id) > 0 {
+                let base_type: u16 = |psi|::strip_domains(prog, rt.type_id);
+                match rt.ok && rt.type_id != |psi|::TY_NONE && !|mfld|::is_placeholder_ty(prog, rt.type_id) && !|psi|::is_borrow_type(base_type)
+                        && base_type != |psi|::TY_SLICE && rt.elem_type != |psi|::TY_ARRAY && rt.elem_type != |psi|::TY_SLICE && !|psi|::is_borrow_type(rt.elem_type) {
                     true -> {
                         sub.arg_kinds[k] = gp.kind;
                         sub.arg_types[k] = rt.type_id;
+                        sub.arg_consts[k] = match {
+                            base_type == |psi|::TY_ARRAY && rt.array_len <= 1048576 -> (rt.elem_type as u64) | (rt.array_len << 16),
+                            _ -> 0
+                        };
                         true
                     },
                     _ -> false
@@ -3651,7 +3964,23 @@ machine instantiate_callable_application(
             _ -> end
         };
         transition ok {
-            true -> walk(src, prog, mono, template, next, end, enclosing, depth, k + 1, count, sub),
+            true ->
+                walk(
+                    src,
+                    prog,
+                    mono,
+                    template,
+                    next,
+                    end,
+                    enclosing,
+                    depth,
+                    match is_lifetime {
+                        true -> k,
+                        _ -> k + 1
+                    },
+                    count,
+                    sub
+                ),
             _ -> false
         }
     }
@@ -3878,7 +4207,14 @@ machine parse_one_explicit_garg(
                     true -> |arena|::lookup_qualified_decl_in_file(src, prog, afid, qn.alias_s, qn.alias_l, rest_s, name_len, |arena|::DECL_MACHINE),
                     _ -> |arena|::lookup_decl_scoped(src, prog, 0, afid, |arena|::DECL_MACHINE, false, rest_s, name_len)
                 };
-                instantiate_callable_application(src, prog, mono, target, angle + 1, end - 1, req_alias, cur_subst, depth)
+                let expected_arguments: |mcor|::TypeSubst = |mcor|::TypeSubst {
+                    template_decl: out_subst.template_decl,
+                    arg_count: out_subst.arg_count,
+                    arg_kinds: out_subst.arg_kinds,
+                    arg_types: out_subst.arg_types,
+                    arg_consts: out_subst.arg_consts
+                };
+                instantiate_callable_application(src, prog, mono, target, angle + 1, end - 1, req_alias, gp, @expected_arguments, cur_subst, depth)
             },
             has_sat_cc ->
                 resolve_sat_callable(
