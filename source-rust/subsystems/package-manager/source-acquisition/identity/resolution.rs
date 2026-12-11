@@ -9,7 +9,9 @@ temporary and fixed-capacity domain-separated content-evidence buffer.
 Git object ID (one format tag plus at most 64 lowercase hexadecimal bytes).
 */
 
-use super::{IdentityError, SourceContentDigest, SourceLineage, encode_hex, hex_value};
+use super::{
+    IdentityError, SourceContentDigest, SourceLineage, encode_hex, encode_hex_into, hex_value,
+};
 
 const GIT_TREE_CONTENT_EVIDENCE_DOMAIN: &[u8] = b"omega-git-tree-content-v1";
 
@@ -143,6 +145,14 @@ impl GitCommitId {
         self.0.algorithm()
     }
 
+    pub fn as_bytes(&self) -> &[u8] {
+        self.0.bytes()
+    }
+
+    pub fn encode_hex_into<'a>(&self, buffer: &'a mut [u8; 64]) -> &'a str {
+        encode_hex_into(self.0.bytes(), buffer)
+    }
+
     pub fn to_hex(&self) -> String {
         self.0.to_hex()
     }
@@ -158,6 +168,14 @@ impl GitTreeId {
 
     pub fn algorithm(&self) -> GitObjectIdAlgorithm {
         self.0.algorithm()
+    }
+
+    pub fn as_bytes(&self) -> &[u8] {
+        self.0.bytes()
+    }
+
+    pub fn encode_hex_into<'a>(&self, buffer: &'a mut [u8; 64]) -> &'a str {
+        encode_hex_into(self.0.bytes(), buffer)
     }
 
     pub fn to_hex(&self) -> String {

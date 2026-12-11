@@ -75,9 +75,10 @@ pub(crate) fn recover_recorded_git_source(
         PackageSourceNavigation::Root => source.selected_member().is_none(),
         PackageSourceNavigation::Member(path) => source.selected_member() == Some(path),
     };
+    let mut hex = [0u8; 64];
     if source.lineage() != recorded.key.source_lineage()
-        || source.commit() != commit.to_hex()
-        || source.tree() != tree.to_hex()
+        || source.commit() != commit.encode_hex_into(&mut hex)
+        || source.tree() != tree.encode_hex_into(&mut hex)
         || !navigation_agrees
     {
         return Err(refuse(

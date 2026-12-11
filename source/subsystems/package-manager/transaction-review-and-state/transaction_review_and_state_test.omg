@@ -2,8 +2,7 @@ use transaction_review_and_state.omg as trs;
 
 public trait TransactionReviewAndStateTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_eq_u64(
@@ -11,7 +10,6 @@ machine assert_eq_u64(
     expected: u64
 )
     crashes? Trap
-    terminates?
 {
     transition (actual == expected) {
         true -> {
@@ -27,7 +25,6 @@ machine assert_eq_bool(
     expected: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (actual == expected) {
         true -> {
@@ -41,7 +38,6 @@ machine assert_eq_bool(
 public machine test_change_decisions_prepare_and_resume_budgets()
     satisfies TransactionReviewAndStateTests::run
     crashes? Trap
-    terminates?
 {
     let pad: |trs|::TargetReviewRow = |trs|::TargetReviewRow {
         rendered_bytes: 0u64,
@@ -107,7 +103,6 @@ public machine test_change_decisions_prepare_and_resume_budgets()
 public machine test_source_diff_document_budgeting()
     satisfies TransactionReviewAndStateTests::run
     crashes? Trap
-    terminates?
 {
     let pad: |trs|::SourceDiffPatchRow = |trs|::SourceDiffPatchRow { patch_ok: true, patch_bytes: 0u64, fallback_bytes: 0u64 };
     let rows: [|trs|::SourceDiffPatchRow; 8] = [
@@ -132,7 +127,6 @@ public machine test_source_diff_document_budgeting()
 public machine test_old_source_recovery_routing()
     satisfies TransactionReviewAndStateTests::run
     crashes? Trap
-    terminates?
 {
     // Exact candidate match reuses candidate without touching cache or Git
     let reuse: |trs|::OldSourceRecoveryResult = |trs|::plan_old_source_recovery(|trs|::OldSourceRecoveryInput {

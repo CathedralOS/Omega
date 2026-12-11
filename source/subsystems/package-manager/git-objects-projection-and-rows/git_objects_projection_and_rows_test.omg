@@ -2,8 +2,7 @@ use git_objects_projection_and_rows.omg as gopr;
 
 public trait GitObjectsProjectionAndRowsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_eq_u64(
@@ -11,7 +10,6 @@ machine assert_eq_u64(
     expected: u64
 )
     crashes? Trap
-    terminates?
 {
     transition (actual == expected) {
         true -> {
@@ -26,7 +24,6 @@ machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -40,7 +37,6 @@ machine assert_true(
 public machine test_entry_row_validation_and_catalog_filtering()
     satisfies GitObjectsProjectionAndRowsTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|gopr|::carries_blob(|gopr|::KIND_FILE));
     assert_true(|gopr|::carries_blob(|gopr|::KIND_SYMLINK));
@@ -71,7 +67,6 @@ public machine test_entry_row_validation_and_catalog_filtering()
 public machine test_member_subtree_projection_and_ceilings()
     satisfies GitObjectsProjectionAndRowsTests::run
     crashes? Trap
-    terminates?
 {
     let blank: |gopr|::GraphRow = |gopr|::GraphRow {
         prefix_id: 0u64,
@@ -143,7 +138,6 @@ public machine test_member_subtree_projection_and_ceilings()
 public machine test_payload_union_dedup_and_entry_cap()
     satisfies GitObjectsProjectionAndRowsTests::run
     crashes? Trap
-    terminates?
 {
     let decls: [u64; 8] = [1u64, 3u64, 5u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     let blobs: [u64; 8] = [3u64, 5u64, 7u64, 9u64, 0u64, 0u64, 0u64, 0u64];

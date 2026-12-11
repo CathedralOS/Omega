@@ -291,9 +291,9 @@ pub(super) fn compute_bundled_store_key(
     hasher.update_bytes(toolchain_identity.as_bytes());
     hasher.update_bytes(toolchain_root.to_string_lossy().as_bytes());
     hasher.update_bytes(name.as_str().as_bytes());
-    hasher.update_bytes(library.to_hex().as_bytes());
+    hasher.update_bytes(&crate::lock::hex::encode_hex_digest(library.digest()));
     hasher.update_bytes(directory.as_str().as_bytes());
-    hasher.update_bytes(content.to_hex().as_bytes());
+    hasher.update_bytes(&crate::lock::hex::encode_hex_digest(content.digest()));
     hasher.update_bytes(
         child
             .source_capture()

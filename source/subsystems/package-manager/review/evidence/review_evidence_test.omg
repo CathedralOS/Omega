@@ -22,11 +22,10 @@ public data ReviewEvidenceTestBufs {
     text_pool: [u8; 256];
 }
 
-public data ReviewEvidenceTestFn = machine(bufs: @mutable ReviewEvidenceTestBufs) crashes? Trap terminates?;
+public data ReviewEvidenceTestFn = machine(bufs: @mutable ReviewEvidenceTestBufs) crashes? Trap;
 
 public machine with_review_evidence_bufs<const Test: ReviewEvidenceTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: ReviewEvidenceTestBufs;
     Test(@mutable bufs);
@@ -53,7 +52,6 @@ machine copy_bytes(
     offset: u64
 ) -> |pr|::TextRange
     requires offset <= dst.length && src.length <= dst.length - offset
-    terminates?
 {
     loop (src, dst, offset, 0u64);
     |pr|::TextRange { start: offset, len: src.length }
@@ -98,7 +96,6 @@ machine make_row(
     text_pool: @mutable [u8]
 ) -> |pr|::PackagePolicyRow
     requires key_offset < key_pool.length && text_offset <= text_pool.length && text.length <= text_pool.length - text_offset
-    terminates?
 {
     key_pool[key_offset] = key_byte;
     let tr: |pr|::TextRange = copy_bytes(text, text_pool, text_offset);
@@ -115,8 +112,7 @@ public trait ReviewEvidenceTests {
     machine run(
         bufs: @mutable ReviewEvidenceTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 public machine test_policy_row_predicates_and_subject_check(
@@ -124,7 +120,6 @@ public machine test_policy_row_predicates_and_subject_check(
 )
     satisfies ReviewEvidenceTests::run
     crashes? Trap
-    terminates?
 {
     let _unused: u64 = bufs.key_pool.length;
     assert_true(|pr|::row_kind_requires_runtime_consent(|pr|::ROW_KIND_TERMINAL_PERMISSION));
@@ -156,7 +151,6 @@ public machine test_runtime_consent_matches_across_lock_order(
 )
     satisfies ReviewEvidenceTests::run
     crashes? Trap
-    terminates?
 {
     // Mirrors Rust `runtime_consent_matches_each_exact_coordinate_and_meaning_across_lock_order`.
     let perm1: |pr|::PackagePolicyRow = make_row(
@@ -295,7 +289,6 @@ public machine test_baseline_validation_external_and_capabilities(
 )
     satisfies ReviewEvidenceTests::run
     crashes? Trap
-    terminates?
 {
     let _touch: u8 = bufs.key_pool[0];
     // Service pool:
@@ -405,7 +398,6 @@ public machine test_baseline_semantic_demands_assumptions_and_audits(
 )
     satisfies ReviewEvidenceTests::run
     crashes? Trap
-    terminates?
 {
     let _touch: u8 = bufs.key_pool[0];
     let service_pool: [u64; 4] = [10u64, 20u64, 10u64, 10u64];
@@ -527,7 +519,6 @@ public machine test_provider_plans_families_and_foreign_locators(
 )
     satisfies ReviewEvidenceTests::run
     crashes? Trap
-    terminates?
 {
     let _touch: u8 = bufs.key_pool[0];
     // Foreign locator checks across Linux ELF, Windows PE, macOS Mach-O, and NUL rejection.
@@ -699,7 +690,6 @@ public machine test_terminal_permissions_and_boundary_applications(
 )
     satisfies ReviewEvidenceTests::run
     crashes? Trap
-    terminates?
 {
     let _touch: u8 = bufs.key_pool[0];
     // Terminal permissions + network authority detection.
@@ -760,7 +750,6 @@ public machine test_calling_target_shape_dag_and_opaque_paths(
 )
     satisfies ReviewEvidenceTests::run
     crashes? Trap
-    terminates?
 {
     let _touch: u8 = bufs.key_pool[0];
     // Target coordinate geometry checks.
@@ -861,7 +850,6 @@ public machine test_calling_formal_correspondence_callbacks_and_repr_policy(
 )
     satisfies ReviewEvidenceTests::run
     crashes? Trap
-    terminates?
 {
     let _touch: u8 = bufs.key_pool[0];
     let linux_ok: |cr|::RepresentationTarget = |cr|::RepresentationTarget {
@@ -933,7 +921,6 @@ public machine test_callable_policy_and_crash_route_guards(
 )
     satisfies ReviewEvidenceTests::run
     crashes? Trap
-    terminates?
 {
     let _touch: u8 = bufs.key_pool[0];
     // Service pool: [0..2] = declared {10, 20}, [2..3] = dep/concrete {10}
@@ -1039,7 +1026,6 @@ public machine test_public_data_domains_and_trait_requirement_surface(
 )
     satisfies ReviewEvidenceTests::run
     crashes? Trap
-    terminates?
 {
     let _touch: u8 = bufs.key_pool[0];
     // Public data: live fields + variant payload disjoint from sorted retired IDs.
@@ -1149,9 +1135,7 @@ public machine test_public_data_domains_and_trait_requirement_surface(
 machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     match a.length != b.length {
         true -> false,
         false -> step(a, b, 0u64)
@@ -1181,7 +1165,6 @@ public machine test_policy_reader_and_quoted_text_framing(
 )
     satisfies ReviewEvidenceTests::run
     crashes? Trap
-    terminates?
 {
     let _touch: u8 = bufs.key_pool[0];
     let limits: |fop|::PolicyRecoveryLimits = |fop|::PolicyRecoveryLimits {
@@ -1272,7 +1255,6 @@ public machine test_operator_policy_named_callable_matching(
 )
     satisfies ReviewEvidenceTests::run
     crashes? Trap
-    terminates?
 {
     let _touch: u8 = bufs.key_pool[0];
     // Mirrors `operator_policy.rs::tests`: FLOAT_ADD (toolchain owner) and CLOCK_SLEEP (package owner).
@@ -1383,7 +1365,6 @@ public machine test_policy_text_writer_render_measure_and_verify(
 )
     satisfies ReviewEvidenceTests::run
     crashes? Trap
-    terminates?
 {
     let _touch: u8 = bufs.key_pool[0];
     // Label validation checks.
@@ -1531,7 +1512,6 @@ public machine test_membership_framing_owner_labels_and_topology(
 )
     satisfies ReviewEvidenceTests::run
     crashes? Trap
-    terminates?
 {
     let _touch: u8 = bufs.key_pool[0];
     // Fields::next and ordinal tests.
@@ -1611,7 +1591,6 @@ public machine test_recovery_reader_bounds_and_utf8(
 )
     satisfies ReviewEvidenceTests::run
     crashes? Trap
-    terminates?
 {
     // Caller ceilings are clamped to format defaults.
     let clamped: |rri|::PackagePolicyRecoveryLimits = |rri|::recovery_limits_bounded(|rri|::PackagePolicyRecoveryLimits {
@@ -1707,7 +1686,6 @@ public machine test_intrinsic_execution_recovery_vocabulary(
 )
     satisfies ReviewEvidenceTests::run
     crashes? Trap
-    terminates?
 {
     let lim: |rri|::PackagePolicyRecoveryLimits = |rri|::recovery_limits_default();
 

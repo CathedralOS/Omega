@@ -2,8 +2,7 @@ use local_recovery_and_staging.omg as lrs;
 
 public trait LocalRecoveryAndStagingTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_eq_u64(
@@ -11,7 +10,6 @@ machine assert_eq_u64(
     expected: u64
 )
     crashes? Trap
-    terminates?
 {
     transition (actual == expected) {
         true -> {
@@ -26,7 +24,6 @@ machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -40,7 +37,6 @@ machine assert_true(
 public machine test_direct_recovery_lookup_and_timings()
     satisfies LocalRecoveryAndStagingTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|lrs|::validate_canonical_origin(true, false, false));
     assert_true(!|lrs|::validate_canonical_origin(false, false, false));
@@ -147,7 +143,6 @@ public machine test_direct_recovery_lookup_and_timings()
 public machine test_staged_replacement_binary_search_and_rejections()
     satisfies LocalRecoveryAndStagingTests::run
     crashes? Trap
-    terminates?
 {
     let blank: |lrs|::StagedEntry = |lrs|::StagedEntry {
         path_id: 0u64,
@@ -210,7 +205,6 @@ public machine test_staged_replacement_binary_search_and_rejections()
 public machine test_staged_replacement_modified_and_noop_fast_path()
     satisfies LocalRecoveryAndStagingTests::run
     crashes? Trap
-    terminates?
 {
     let blank: |lrs|::StagedEntry = |lrs|::StagedEntry {
         path_id: 0u64,

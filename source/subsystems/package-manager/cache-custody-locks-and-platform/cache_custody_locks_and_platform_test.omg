@@ -2,8 +2,7 @@ use cache_custody_locks_and_platform.omg as ccp;
 
 public trait CacheCustodyLocksAndPlatformTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_eq_u64(
@@ -11,7 +10,6 @@ machine assert_eq_u64(
     expected: u64
 )
     crashes? Trap
-    terminates?
 {
     transition (actual == expected) {
         true -> {
@@ -26,7 +24,6 @@ machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -40,7 +37,6 @@ machine assert_true(
 public machine test_identity_and_owner_mode_checks()
     satisfies CacheCustodyLocksAndPlatformTests::run
     crashes? Trap
-    terminates?
 {
     let a: |ccp|::FileIdentity = |ccp|::FileIdentity { volume: 1u64, inode: 42u64, valid: true };
     let b: |ccp|::FileIdentity = |ccp|::FileIdentity { volume: 1u64, inode: 42u64, valid: true };
@@ -68,7 +64,6 @@ public machine test_identity_and_owner_mode_checks()
 public machine test_extended_acl_and_lock_identity_verification()
     satisfies CacheCustodyLocksAndPlatformTests::run
     crashes? Trap
-    terminates?
 {
     let deny_only: [u64; 8] = [
         |ccp|::ACL_TAG_DENY,
@@ -111,7 +106,6 @@ public machine test_extended_acl_and_lock_identity_verification()
 public machine test_lock_wait_polling_and_timeout_unlock()
     satisfies CacheCustodyLocksAndPlatformTests::run
     crashes? Trap
-    terminates?
 {
     let immediate: [u64; 8] = [|ccp|::TRY_LOCK_OK, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     let ok0: |ccp|::LockWaitOutcome = |ccp|::plan_lock_wait_within_timeout(@immediate, 1u64, 1u64, 100u64, 10u64);

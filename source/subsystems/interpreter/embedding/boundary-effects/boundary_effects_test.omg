@@ -5,8 +5,7 @@ use processor_state_and_supplies.omg as pss;
 
 public trait InterpreterEmbeddingBoundaryEffectsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -27,7 +26,6 @@ machine require_true(
 public machine test_crash_route_validation_and_binary_search_dispatch()
     satisfies InterpreterEmbeddingBoundaryEffectsTests::run
     crashes? Trap
-    terminates?
 {
     let alternatives: [|cal|::CrashRouteAlternative; 4] = [
         |cal|::CrashRouteAlternative {
@@ -88,7 +86,6 @@ public machine test_crash_route_validation_and_binary_search_dispatch()
 public machine test_scalar_loan_replacement_and_byte_writeback()
     satisfies InterpreterEmbeddingBoundaryEffectsTests::run
     crashes? Trap
-    terminates?
 {
     require_true(|cal|::validate_scalar_loan_replacement(|cal|::ACCESS_MUTABLE_BORROW, true, true, true, true));
     require_true(!|cal|::validate_scalar_loan_replacement(|cal|::ACCESS_SHARED_BORROW, true, true, true, true));
@@ -107,7 +104,6 @@ public machine test_scalar_loan_replacement_and_byte_writeback()
 public machine test_x86_flags_descriptor_tables_processor_state_and_supplies()
     satisfies InterpreterEmbeddingBoundaryEffectsTests::run
     crashes? Trap
-    terminates?
 {
     // 1. RFLAGS validation, snapshot clearing RF/VM, arithmetic mask, and IF bit.
     require_true(|pss|::admit_x86_flags_environment(0u64).status == |pss|::STATE_ERR_RESERVED_RFLAGS_BITS);
@@ -206,7 +202,6 @@ public machine test_x86_flags_descriptor_tables_processor_state_and_supplies()
 public machine test_boundary_result_custody_preflight_and_commit()
     satisfies InterpreterEmbeddingBoundaryEffectsTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Boundary crash admission checks site identity, arguments, and crash permission.
     let valid_crash: |br|::BoundaryCrashAdmissionRequest = |br|::BoundaryCrashAdmissionRequest {
@@ -465,7 +460,6 @@ public machine test_boundary_result_custody_preflight_and_commit()
 public machine test_byte_buffers_companion_admission_and_effective_access()
     satisfies InterpreterEmbeddingBoundaryEffectsTests::run
     crashes? Trap
-    terminates?
 {
     let owned_view_ok: |bb|::ElementViewCompanionInput = |bb|::ElementViewCompanionInput {
         parameter_access: |bb|::BUFFER_ACCESS_OWNED,

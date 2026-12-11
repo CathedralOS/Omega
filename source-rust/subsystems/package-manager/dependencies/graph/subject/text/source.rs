@@ -34,12 +34,14 @@ pub(super) fn write_resolution(
             writer
                 .budget
                 .charge(hex_length(commit.algorithm()) + hex_length(tree.algorithm()) + 64)?;
+            let mut commit_hex = [0u8; 64];
+            let mut tree_hex = [0u8; 64];
             let content_hex = encode_hex32(content.digest());
             writer.row(
                 "resolution git",
                 &[
-                    commit.to_hex().as_bytes(),
-                    tree.to_hex().as_bytes(),
+                    commit.encode_hex_into(&mut commit_hex).as_bytes(),
+                    tree.encode_hex_into(&mut tree_hex).as_bytes(),
                     &content_hex,
                 ],
             )

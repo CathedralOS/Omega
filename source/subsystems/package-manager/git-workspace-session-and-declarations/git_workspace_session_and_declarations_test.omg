@@ -2,8 +2,7 @@ use git_workspace_session_and_declarations.omg as mod;
 
 public trait GitWorkspaceSessionAndDeclarationsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_eq_u64(
@@ -11,7 +10,6 @@ machine assert_eq_u64(
     expected: u64
 )
     crashes? Trap
-    terminates?
 {
     transition (actual == expected) {
         true -> {
@@ -27,7 +25,6 @@ machine assert_eq_bool(
     expected: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (actual == expected) {
         true -> {
@@ -41,7 +38,6 @@ machine assert_eq_bool(
 public machine test_declaration_limits_and_root_member_budgets()
     satisfies GitWorkspaceSessionAndDeclarationsTests::run
     crashes? Trap
-    terminates?
 {
     let source_limits: |mod|::LocalSourceLimits = |mod|::LocalSourceLimits { max_entries: 16u64, max_bytes: 1000u64, max_depth: 8u64 };
     let bad_total: |mod|::GitWorkspaceDeclarationLimits = |mod|::GitWorkspaceDeclarationLimits {
@@ -119,7 +115,6 @@ public machine test_declaration_limits_and_root_member_budgets()
 public machine test_catalog_roster_and_custody_selection()
     satisfies GitWorkspaceSessionAndDeclarationsTests::run
     crashes? Trap
-    terminates?
 {
     let roster: [u64; 8] = [101u64, 202u64, 303u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     assert_eq_u64(|mod|::verify_selected_member_in_roster(@roster, 3u64, 202u64), |mod|::STATUS_OK);
@@ -130,7 +125,6 @@ public machine test_catalog_roster_and_custody_selection()
 public machine test_inventory_policy_filtering_and_symlink_tracking()
     satisfies GitWorkspaceSessionAndDeclarationsTests::run
     crashes? Trap
-    terminates?
 {
     let empty: |mod|::InventoryEntry = |mod|::InventoryEntry {
         kind: |mod|::ENTRY_KIND_TREE,

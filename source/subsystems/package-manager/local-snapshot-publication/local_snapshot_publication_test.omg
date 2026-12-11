@@ -2,8 +2,7 @@ use local_snapshot_publication.omg as lsp;
 
 public trait LocalSnapshotPublicationTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_eq_u64(
@@ -11,7 +10,6 @@ machine assert_eq_u64(
     expected: u64
 )
     crashes? Trap
-    terminates?
 {
     transition (actual == expected) {
         true -> {
@@ -26,7 +24,6 @@ machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -40,7 +37,6 @@ machine assert_true(
 public machine test_topology_short_circuit_and_finalize_precedence()
     satisfies LocalSnapshotPublicationTests::run
     crashes? Trap
-    terminates?
 {
     // Disjoint live root and cache store skips joining LOCAL_CACHE_SNAPSHOTS
     let disjoint: |lsp|::TopologyOutcome = |lsp|::validate_snapshot_topology(false, false, false);
@@ -87,7 +83,6 @@ public machine test_topology_short_circuit_and_finalize_precedence()
 public machine test_stage_allocation_retries_and_lazy_path_join()
     satisfies LocalSnapshotPublicationTests::run
     crashes? Trap
-    terminates?
 {
     let retries: [u64; 8] = [
         |lsp|::CREATE_DIR_ALREADY_EXISTS,
@@ -126,7 +121,6 @@ public machine test_stage_allocation_retries_and_lazy_path_join()
 public machine test_publication_lifecycle_and_snapshot_flow()
     satisfies LocalSnapshotPublicationTests::run
     crashes? Trap
-    terminates?
 {
     // Unix publication happy path marks published & disables drop cleanup
     let pub_unix: |lsp|::PublicationOutcome = |lsp|::plan_snapshot_publication(true, true, true, false, true, true);

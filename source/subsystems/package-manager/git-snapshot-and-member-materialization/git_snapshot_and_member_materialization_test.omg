@@ -2,8 +2,7 @@ use git_snapshot_and_member_materialization.omg as gsmm;
 
 public trait GitSnapshotAndMemberMaterializationTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_eq_u64(
@@ -11,7 +10,6 @@ machine assert_eq_u64(
     expected: u64
 )
     crashes? Trap
-    terminates?
 {
     transition (actual == expected) {
         true -> {
@@ -26,7 +24,6 @@ machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -40,7 +37,6 @@ machine assert_true(
 public machine test_destination_components_and_snapshot_plan()
     satisfies GitSnapshotAndMemberMaterializationTests::run
     crashes? Trap
-    terminates?
 {
     let normal_only: [u64; 8] = [
         |gsmm|::COMP_NORMAL,
@@ -96,7 +92,6 @@ public machine test_destination_components_and_snapshot_plan()
 public machine test_captured_git_snapshot_shape_verification()
     satisfies GitSnapshotAndMemberMaterializationTests::run
     crashes? Trap
-    terminates?
 {
     let dirs: [u64; 8] = [10u64, 20u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     let blank_leaf: |gsmm|::ExpectedLeaf = |gsmm|::ExpectedLeaf { path_id: 0u64, kind: 0u64, executable: false };
@@ -173,7 +168,6 @@ public machine test_captured_git_snapshot_shape_verification()
 public machine test_member_repository_namespace_isolation_and_metadata_match()
     satisfies GitSnapshotAndMemberMaterializationTests::run
     crashes? Trap
-    terminates?
 {
     // Identical member tree OID in two distinct repository lineages stays disjoint
     assert_true(|gsmm|::member_roots_are_disjoint(1u64, 2u64, 999u64, 999u64));

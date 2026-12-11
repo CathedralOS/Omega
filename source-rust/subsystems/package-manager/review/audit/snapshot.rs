@@ -41,8 +41,14 @@ pub(super) fn render_resolution(
                 GitObjectIdAlgorithm::Sha1 => "sha1\n",
                 GitObjectIdAlgorithm::Sha256 => "sha256\n",
             })?;
-            push_hex_row(output, side, "_git_commit ", &commit.to_hex())?;
-            push_hex_row(output, side, "_git_tree ", &tree.to_hex())?;
+            let mut hex = [0u8; 64];
+            push_hex_row(
+                output,
+                side,
+                "_git_commit ",
+                commit.encode_hex_into(&mut hex),
+            )?;
+            push_hex_row(output, side, "_git_tree ", tree.encode_hex_into(&mut hex))?;
             push_hex32_row(output, side, "_source_content ", content.digest())?;
         }
         Some(ImmutableSourceResolution::Bundled { content }) => {

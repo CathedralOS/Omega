@@ -135,12 +135,11 @@ public machine check_acceptance_subject(
     target: u8
 ) -> u8
     reaches none
-    terminates?
 {
     match header.schema_version != |pr|::PACKAGE_POLICY_ROW_VERSION {
         true -> ACCEPT_ERR_OBSOLETE_SCHEMA,
         false ->
-            match !|sp|::package_key_eq(package, header.package) || target != header.target {
+            match digest_cmp(package.digest, header.package.digest) != 0u8 || target != header.target {
                 true -> ACCEPT_ERR_SUBJECT_MISMATCH,
                 false -> ACCEPT_OK
             }
@@ -152,7 +151,6 @@ public machine policy_row_accepted_entry(
     key_pool: @[u8]
 ) -> AcceptedPermissionRow
     reaches none
-    terminates?
 {
     mutable zero_key: [u8; 32];
     match row.key_bytes.start <= MAX_POOL_LEN && row.key_bytes.len <= MAX_POOL_LEN && row.key_bytes.start + row.key_bytes.len <= key_pool.length {
@@ -182,7 +180,6 @@ public machine compare_permission_rows(
     scratch_acc: @mutable [AcceptedPermissionRow]
 ) -> CompareRowsResult
     reaches none
-    terminates?
 {
     let acc_sorted: bool = match accepted_rows.length <= 1u64 {
         true -> true,
@@ -412,7 +409,7 @@ public machine compare_permission_rows(
         requires idx <= cands.length && written <= out.length && unacc_count <= idx
         ensures result.written <= out.length
         reaches none
-        terminates?
+        terminates by cands.length - idx
     {
         transition idx < cands.length {
             true -> {

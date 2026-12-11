@@ -118,11 +118,12 @@ pub(super) fn encode_resolution(
             tree,
             content,
         } => {
+            let mut hex = [0u8; 64];
             encoder.byte(0);
             encoder.scratch(super::super::hex_length(commit.algorithm()))?;
-            encoder.bytes_bounded(commit.to_hex().as_bytes(), 64)?;
+            encoder.bytes_bounded(commit.encode_hex_into(&mut hex).as_bytes(), 64)?;
             encoder.scratch(super::super::hex_length(tree.algorithm()))?;
-            encoder.bytes_bounded(tree.to_hex().as_bytes(), 64)?;
+            encoder.bytes_bounded(tree.encode_hex_into(&mut hex).as_bytes(), 64)?;
             encoder.fixed(content.digest());
         }
         ImmutableSourceResolution::Bundled { content } => {
