@@ -1,0 +1,8 @@
+use constructor_applications_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage03_constructor_applications" };
+    _ = builder.tests.group::<|constructor_applications_test|::Stage03ConstructorApplicationsTests::run>();
+}

@@ -1,0 +1,238 @@
+use operand_unification_and_inference.omg;
+use package_construction_and_cohort.omg;
+
+public trait Stage03ConstructorApplicationsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_equal_u32(
+    actual: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// 1. Iterative type unification binds generic parameters through references/generics and detects conflicts.
+public machine test_iterative_operand_unification_and_conflict_detection()
+    satisfies Stage03ConstructorApplicationsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Type 0: Generic(base 100, args [1, 1]) -> formal Box<T, T>
+    // Type 1: Named(symbol 10) -> generic parameter T
+    // Type 2: Generic(base 100, args [3, 3]) -> actual Box<u32, u32>
+    // Type 3: Named(symbol 20, identity 32) -> u32
+    // Type 4: Generic(base 100, args [3, 5]) -> actual Box<u32, u64> (conflict!)
+    // Type 5: Named(symbol 21, identity 64) -> u64
+    mutable type_nodes: [|operand_unification_and_inference|::UnifyTypeNode; 6];
+    type_nodes[0u64] = |operand_unification_and_inference|::UnifyTypeNode {
+        node_kind: |operand_unification_and_inference|::UNIFY_TYPE_GENERIC,
+        symbol_handle: 100u32,
+        normalized_identity: 1u64,
+        inner_type_node: |operand_unification_and_inference|::INFERENCE_ABSENT,
+        argument_start: 0u32,
+        argument_count: 2u32
+    };
+    type_nodes[1u64] = |operand_unification_and_inference|::UnifyTypeNode {
+        node_kind: |operand_unification_and_inference|::UNIFY_TYPE_NAMED,
+        symbol_handle: 10u32,
+        normalized_identity: 2u64,
+        inner_type_node: |operand_unification_and_inference|::INFERENCE_ABSENT,
+        argument_start: 0u32,
+        argument_count: 0u32
+    };
+    type_nodes[2u64] = |operand_unification_and_inference|::UnifyTypeNode {
+        node_kind: |operand_unification_and_inference|::UNIFY_TYPE_GENERIC,
+        symbol_handle: 100u32,
+        normalized_identity: 3u64,
+        inner_type_node: |operand_unification_and_inference|::INFERENCE_ABSENT,
+        argument_start: 2u32,
+        argument_count: 2u32
+    };
+    type_nodes[3u64] = |operand_unification_and_inference|::UnifyTypeNode {
+        node_kind: |operand_unification_and_inference|::UNIFY_TYPE_NAMED,
+        symbol_handle: 20u32,
+        normalized_identity: 32u64,
+        inner_type_node: |operand_unification_and_inference|::INFERENCE_ABSENT,
+        argument_start: 0u32,
+        argument_count: 0u32
+    };
+    type_nodes[4u64] = |operand_unification_and_inference|::UnifyTypeNode {
+        node_kind: |operand_unification_and_inference|::UNIFY_TYPE_GENERIC,
+        symbol_handle: 100u32,
+        normalized_identity: 4u64,
+        inner_type_node: |operand_unification_and_inference|::INFERENCE_ABSENT,
+        argument_start: 4u32,
+        argument_count: 2u32
+    };
+    type_nodes[5u64] = |operand_unification_and_inference|::UnifyTypeNode {
+        node_kind: |operand_unification_and_inference|::UNIFY_TYPE_NAMED,
+        symbol_handle: 21u32,
+        normalized_identity: 64u64,
+        inner_type_node: |operand_unification_and_inference|::INFERENCE_ABSENT,
+        argument_start: 0u32,
+        argument_count: 0u32
+    };
+    mutable child_arguments: [u32; 6];
+    child_arguments[0u64] = 1u32;
+    child_arguments[1u64] = 1u32;
+    child_arguments[2u64] = 3u32;
+    child_arguments[3u64] = 3u32;
+    child_arguments[4u64] = 3u32;
+    child_arguments[5u64] = 5u32;
+    mutable parameter_symbols: [u32; 1];
+    parameter_symbols[0u64] = 10u32;
+    mutable inferred_slots: [u32; 1];
+    inferred_slots[0u64] = |operand_unification_and_inference|::INFERENCE_ABSENT;
+    mutable work_stack: [|operand_unification_and_inference|::UnifyWorkPair; 8];
+
+    assert_equal_u32(
+        |operand_unification_and_inference|::unify_formal_and_actual_types(
+            @type_nodes[..],
+            @child_arguments[..],
+            @parameter_symbols[..],
+            0u32,
+            2u32,
+            @mutable inferred_slots[..],
+            @mutable work_stack[..]
+        ),
+        |operand_unification_and_inference|::UNIFY_STATUS_OK
+    );
+    assert_equal_u32(inferred_slots[0u64], 3u32);
+
+    inferred_slots[0u64] = |operand_unification_and_inference|::INFERENCE_ABSENT;
+    assert_equal_u32(
+        |operand_unification_and_inference|::unify_formal_and_actual_types(
+            @type_nodes[..],
+            @child_arguments[..],
+            @parameter_symbols[..],
+            0u32,
+            4u32,
+            @mutable inferred_slots[..],
+            @mutable work_stack[..]
+        ),
+        |operand_unification_and_inference|::UNIFY_STATUS_CONFLICTING_ARGUMENTS
+    );
+}
+
+// 2. Direct expression inference routes retained types, monomorphic calls, and range-borrow skips cleanly.
+public machine test_direct_expression_inference_routing()
+    satisfies Stage03ConstructorApplicationsTests::run
+    crashes? Trap
+    terminates?
+{
+    let mono_call: |operand_unification_and_inference|::InferredExpressionRow = |operand_unification_and_inference|::InferredExpressionRow {
+        node_kind: |operand_unification_and_inference|::INFER_EXPRESSION_CALL,
+        retained_type_node: |operand_unification_and_inference|::INFERENCE_ABSENT,
+        direct_type_node: 77u32,
+        child_start: 0u32,
+        child_count: 0u32,
+        call_parameter_count: 0u32,
+        call_argument_count: 0u32
+    };
+    assert_equal_u32(|operand_unification_and_inference|::infer_direct_expression_type_node(mono_call), 77u32);
+
+    let arity_mismatch_call: |operand_unification_and_inference|::InferredExpressionRow = |operand_unification_and_inference|::InferredExpressionRow {
+        node_kind: |operand_unification_and_inference|::INFER_EXPRESSION_CALL,
+        retained_type_node: |operand_unification_and_inference|::INFERENCE_ABSENT,
+        direct_type_node: 77u32,
+        child_start: 0u32,
+        child_count: 0u32,
+        call_parameter_count: 2u32,
+        call_argument_count: 1u32
+    };
+    assert_equal_u32(
+        |operand_unification_and_inference|::infer_direct_expression_type_node(arity_mismatch_call),
+        |operand_unification_and_inference|::INFERENCE_ABSENT
+    );
+}
+
+// 3. Single-pass cohort operand discovery collects both call arguments and binary operands, and recast peeling locates storage root.
+public machine test_single_pass_cohort_operands_and_recast_root_peeling()
+    satisfies Stage03ConstructorApplicationsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable expressions: [|package_construction_and_cohort|::CohortExpressionRow; 4];
+    expressions[0u64] = |package_construction_and_cohort|::CohortExpressionRow {
+        node_kind: |package_construction_and_cohort|::COHORT_NODE_CALL,
+        first_operand: 0u32,
+        second_operand: 0u32,
+        argument_start: 0u32,
+        argument_count: 2u32
+    };
+    expressions[1u64] = |package_construction_and_cohort|::CohortExpressionRow {
+        node_kind: |package_construction_and_cohort|::COHORT_NODE_BINARY,
+        first_operand: 10u32,
+        second_operand: 11u32,
+        argument_start: 0u32,
+        argument_count: 0u32
+    };
+    expressions[2u64] = |package_construction_and_cohort|::CohortExpressionRow {
+        node_kind: |package_construction_and_cohort|::COHORT_NODE_BORROW,
+        first_operand: 3u32,
+        second_operand: 0u32,
+        argument_start: 0u32,
+        argument_count: 0u32
+    };
+    expressions[3u64] = |package_construction_and_cohort|::CohortExpressionRow {
+        node_kind: |package_construction_and_cohort|::COHORT_NODE_OTHER,
+        first_operand: 0u32,
+        second_operand: 0u32,
+        argument_start: 0u32,
+        argument_count: 0u32
+    };
+    mutable call_arguments: [u32; 2];
+    call_arguments[0u64] = 8u32;
+    call_arguments[1u64] = 9u32;
+    mutable output_operands: [u32; 8];
+
+    let total: u32 = |package_construction_and_cohort|::collect_cohort_call_and_binary_operands(
+        @expressions[..],
+        @call_arguments[..],
+        @mutable output_operands[..]
+    );
+    assert_equal_u32(total, 4u32);
+    assert_equal_u32(output_operands[0u64], 8u32);
+    assert_equal_u32(output_operands[3u64], 11u32);
+
+    assert_equal_u32(|package_construction_and_cohort|::peel_recast_storage_root(@expressions[..], 2u32, 8u32), 3u32);
+}
+
+// 4. Package construction validation enforces field ownership, witness determination, and sizedness.
+public machine test_package_construction_field_and_witness_validation()
+    satisfies Stage03ConstructorApplicationsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable fields: [|package_construction_and_cohort|::PackageFieldOwnerRow; 1];
+    fields[0u64] = |package_construction_and_cohort|::PackageFieldOwnerRow { field_parent_symbol: 50u32, field_grandparent_symbol: 10u32 };
+    mutable witnesses: [|package_construction_and_cohort|::PackageWitnessRow; 1];
+    witnesses[0u64] = |package_construction_and_cohort|::PackageWitnessRow { is_determined: true, is_unsized: false };
+
+    assert_equal_u32(
+        |package_construction_and_cohort|::validate_package_construction(10u32, 50u32, @fields[..], @witnesses[..]),
+        |package_construction_and_cohort|::PACKAGE_VALIDATION_OK
+    );
+
+    witnesses[0u64] = |package_construction_and_cohort|::PackageWitnessRow { is_determined: true, is_unsized: true };
+    assert_equal_u32(
+        |package_construction_and_cohort|::validate_package_construction(10u32, 50u32, @fields[..], @witnesses[..]),
+        |package_construction_and_cohort|::PACKAGE_VALIDATION_UNSIZED_WITNESS
+    );
+
+    assert_equal_u32(
+        |package_construction_and_cohort|::validate_package_construction(10u32, 99u32, @fields[..], @witnesses[..]),
+        |package_construction_and_cohort|::PACKAGE_VALIDATION_FOREIGN_FIELD
+    );
+}
