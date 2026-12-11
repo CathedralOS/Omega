@@ -1,0 +1,8 @@
+use private_cells_engine_test.omg as pcetest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "private_cells_engine" };
+    _ = builder.tests.group::<|pcetest|::PrivateCellsEngineTests::run>();
+}

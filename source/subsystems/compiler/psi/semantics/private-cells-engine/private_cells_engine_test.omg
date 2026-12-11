@@ -1,0 +1,86 @@
+use private_cells_engine.omg as pce;
+
+public trait PrivateCellsEngineTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_modes_recursion_and_registrar_dfs()
+    satisfies PrivateCellsEngineTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|pce|::should_skip_private_wait_check(false, false, true, false));
+    assert_true(!|pce|::should_skip_private_wait_check(false, true, true, false));
+    assert_true(|pce|::initial_serial_mode(|pce|::SCOPE_EXECUTABLE, false, false, false));
+    assert_true(!|pce|::initial_serial_mode(|pce|::SCOPE_OPEN_INTERFACE, false, false, false));
+    assert_true(!|pce|::initial_serial_mode(|pce|::SCOPE_EXECUTABLE, false, false, true));
+
+    assert_true(|pce|::normalize_blocked_cause(true, |pce|::FAIL_DEADLOCK) == |pce|::FAIL_DEADLOCK);
+    assert_true(|pce|::normalize_blocked_cause(false, |pce|::FAIL_DEADLOCK) == |pce|::FAIL_UNPROVED);
+    assert_true(|pce|::is_terminating_terminator(|pce|::TERM_CRASH, false));
+    assert_true(!|pce|::is_terminating_terminator(|pce|::TERM_PROCESS_EXIT, false));
+    assert_true(|pce|::is_terminating_terminator(|pce|::TERM_PROCESS_EXIT, true));
+
+    let active: [u64; 2] = [10u64, 20u64];
+    assert_true(|pce|::allow_callee_entry(@active[..], 20u64, true));
+    assert_true(!|pce|::allow_callee_entry(@active[..], 20u64, false));
+    assert_true(|pce|::allow_callee_entry(@active[..], 30u64, false));
+
+    let edges: [|pce|::CallEdgeSpec; 3] = [
+        |pce|::CallEdgeSpec { caller_idx: 0u64, callee_idx: 1u64 },
+        |pce|::CallEdgeSpec { caller_idx: 1u64, callee_idx: 2u64 },
+        |pce|::CallEdgeSpec { caller_idx: 2u64, callee_idx: 0u64 }
+    ];
+    let regs_hit: [bool; 4] = [false, false, true, false];
+    let regs_miss: [bool; 4] = [false, false, false, true];
+    mutable visited1: [bool; 4] = [false, false, false, false];
+    mutable wl1: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    assert_true(|pce|::machine_reaches_async_registrar(0u64, @edges[..], @regs_hit[..], @mutable visited1[..], @mutable wl1[..]));
+    mutable visited2: [bool; 4] = [false, false, false, false];
+    mutable wl2: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    assert_true(!|pce|::machine_reaches_async_registrar(0u64, @edges[..], @regs_miss[..], @mutable visited2[..], @mutable wl2[..]));
+}
+
+public machine test_async_intersection_and_unsigned_bounds()
+    satisfies PrivateCellsEngineTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable common: [u64; 4] = [1u64, 3u64, 5u64, 7u64];
+    let exit2: [u64; 3] = [2u64, 3u64, 7u64];
+    let n1: u64 = |pce|::intersect_async_shared(@mutable common[..], 4u64, @exit2[..]);
+    assert_true(n1 == 2u64 && common[0u64] == 3u64 && common[1u64] == 7u64);
+
+    let clauses: [|pce|::BoundClauseSpec; 2] = [
+        |pce|::BoundClauseSpec { kind: |pce|::CLAUSE_CONST_LESS_OR_EQUAL, constant_val: 10u64 },
+        |pce|::BoundClauseSpec { kind: |pce|::CLAUSE_LESS_THAN_CONST, constant_val: 50u64 }
+    ];
+    let rng: |pce|::UnsignedRange = |pce|::extract_ensured_unsigned_bounds(true, @clauses[..]);
+    assert_true(rng.valid && rng.min == 10u64 && rng.max == 49u64);
+
+    let refined: |pce|::UnsignedRange = |pce|::refine_unsigned_bound(|pce|::BOUND_UNSIGNED, 20u64, 100u64, rng);
+    assert_true(refined.valid && refined.min == 20u64 && refined.max == 49u64);
+
+    let disjoint: |pce|::UnsignedRange = |pce|::refine_unsigned_bound(|pce|::BOUND_UNSIGNED, 60u64, 100u64, rng);
+    assert_true(!disjoint.valid);
+
+    let from_obs: |pce|::UnsignedRange = |pce|::refine_unsigned_bound(|pce|::BOUND_OBSERVATION, 0u64, 0u64, rng);
+    assert_true(from_obs.valid && from_obs.min == 10u64 && from_obs.max == 49u64);
+}
