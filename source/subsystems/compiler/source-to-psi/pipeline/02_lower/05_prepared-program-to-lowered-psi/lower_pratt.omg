@@ -508,7 +508,7 @@ machine lower_path_tf_call(
             _ -> contract_id
         };
         transition contract_id == 0 || req > 0 {
-            true -> |lcal|::lower_call_by_id_ex(src, prog, mono, prov, ts, arg_i, cdid, req, allow_bnd, pos, base, expected_ty, ir),
+            true -> |lcal|::lower_applied_call(src, prog, mono, prov, ts, arg_i, cdid, req, allow_bnd, @sub, pos, base, expected_ty, ir),
             _ -> |lcor|::err_expr_d(ir, 157, pos)
         }
     }
@@ -793,10 +793,10 @@ machine lower_path_tf_call(
     {
         let td: |ptab|::Decl = prog.decls[tgt.callee_id];
         let is_stub: bool = td.body_len == 0 && td.ret_type_len == 0 && td.gparam_count == 0;
+        mutable sub: |mcor|::TypeSubst = |mono|::empty_subst();
         let cdid: u64 = match is_stub {
             true -> tgt.callee_id,
             _ -> {
-                mutable sub: |mcor|::TypeSubst = |mono|::empty_subst();
                 let cur_s: |mcor|::TypeSubst = mono.cur_subst;
                 let cur_d: u64 = mono.cur_depth;
                 let next_d: u64 = match cur_d < 64 {
@@ -810,7 +810,7 @@ machine lower_path_tf_call(
                 }
             }
         };
-        let res: |lcor|::ExprResult = |lcal|::lower_call_by_id_ex(
+        let res: |lcor|::ExprResult = |lcal|::lower_applied_call(
             src,
             prog,
             mono,
@@ -820,6 +820,7 @@ machine lower_path_tf_call(
             cdid,
             tgt.contract_id,
             tgt.allow_bnd,
+            @sub,
             pos,
             base,
             expected_ty,
@@ -3479,7 +3480,8 @@ machine lower_tf_chained_sat_call(
             _ -> 0
         };
         transition concrete > 0 && concrete < |arena|::MAX_DECLS && prog.decls[concrete].mono_origin_decl == target.callee_id {
-            true -> |lcal|::lower_call_by_id_ex(src, prog, mono, prov, ts, arg_i, concrete, target.contract_id, target.allow_bnd, pos, base, expected_ty, ir),
+            true ->
+                |lcal|::lower_applied_call(src, prog, mono, prov, ts, arg_i, concrete, target.contract_id, target.allow_bnd, @sub, pos, base, expected_ty, ir),
             _ -> |lcor|::err_expr_d(ir, 156, pos)
         }
     }
@@ -6502,12 +6504,13 @@ public machine lower_simple_atom(
             49 ->
                 match i < 4093 && |lcor|::is_field_name_tok(|lcor|::tok_kind(ts, i + 2)) {
                     true ->
-                        match |lcor|::lookup_place(src, ir, |lcor|::tok_abs_start(ts, i, base), |lcor|::tok_len(ts, i)) == 0 && |lcal|::is_nonscalar_const_at(
+                        match |lcor|::lookup_place(src, ir, |lcor|::tok_abs_start(ts, i, base), |lcor|::tok_len(ts, i)) == 0 && |lcal|::projection_constant(
                                 src,
                                 prog,
+                                @mono.cur_subst,
                                 |lcor|::tok_abs_start(ts, i, base),
                                 |lcor|::tok_len(ts, i)
-                            ) {
+                            ) > 0 {
                             true -> |lcal|::lower_nonscalar_const_field_read(src, prog, mono, prov, ts, i, base, |psi|::TY_NONE, ir),
                             _ -> |lcal|::lower_field_read_mono(src, prog, mono, ts, i, base, |psi|::TY_NONE, ir)
                         },

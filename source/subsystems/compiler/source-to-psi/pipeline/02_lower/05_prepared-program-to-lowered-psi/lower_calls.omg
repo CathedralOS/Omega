@@ -5412,7 +5412,7 @@ public machine lower_applied_call(
             _ -> d.param_count
         };
         let captured: bool = authored == d.param_count || (authored < d.param_count && d.param_count <= 32 && arguments.template_decl == d.mono_origin_decl
-            && capture_arguments(src, prog, arguments, pos, src.length, 0, authored, d.param_count, @mutable arg_vals, ir));
+            && capture_arguments(src, prog, arguments, pos, 0, authored, d.param_count, @mutable arg_vals, ir));
         let res: |lcor|::ExprResult = match captured && ret.type_id != |psi|::TY_NONE && |lcor|::ret_ty_compat(prog, ret.type_id, expected_ty)
                 && d.param_count <= 32 {
             true ->
@@ -5449,14 +5449,12 @@ public machine lower_applied_call(
         program: @|pops|::ProgramArena,
         substitution: @|mcor|::TypeSubst,
         cursor: u64,
-        end: u64,
         slot: u64,
         destination: u64,
         count: u64,
         values: @mutable [u64; 32],
         body: @mutable |psi|::TerminalMachine
     ) -> bool
-        requires end <= source.length
         terminates?
     {
         transition {
@@ -5467,8 +5465,8 @@ public machine lower_applied_call(
                 let length: u64 = argument & 0xFFFF_FFFF;
                 transition {
                     substitution.arg_kinds[slot] != |arena|::GPARAM_RUNTIME_VAL ->
-                        capture_arguments(source, program, substitution, cursor, end, slot + 1, destination, count, values, body),
-                    destination < count && destination < 32 && start >= cursor && start < end && length > 0 && length <= end - start -> {
+                        capture_arguments(source, program, substitution, cursor, slot + 1, destination, count, values, body),
+                    destination < count && destination < 32 && start >= cursor && start < source.length && length > 0 && length <= source.length - start -> {
                         let formal: |ptab|::GenericParam = |mcor|::get_non_lt_gparam(program, substitution.template_decl, slot);
                         mutable tokens: |lex|::SmallTokenStream;
                         let parsed: bool = |lex|::lex_slice_small(@source[start..start + length], @mutable tokens);
@@ -5479,7 +5477,7 @@ public machine lower_applied_call(
                         };
                         values[destination] = actual.val_id;
                         transition actual.val_id > 0 && actual.type_id == formal.const_ty_id && tokens.count < 127 && actual.next_tok == tokens.count + 1 {
-                            true -> capture_arguments(source, program, substitution, start + length, end, slot + 1, destination + 1, count, values, body),
+                            true -> capture_arguments(source, program, substitution, start + length, slot + 1, destination + 1, count, values, body),
                             _ -> false
                         }
                     },
@@ -7039,6 +7037,24 @@ machine closed_const_fields(
 }
 
 // Lower field read on a non-scalar DECL_CONST (e.g., `NAMED.before`) by materializing into an anonymous temp place.
+public machine projection_constant(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    bindings: @|mcor|::TypeSubst,
+    start: u64,
+    length: u64
+) -> u64
+    terminates?
+{
+    let slot: u64 = |mcor|::find_non_lt_gparam(src, prog, bindings.template_decl, |arena|::GPARAM_CONST, start, length);
+    transition {
+        slot > 0 && slot <= 16 && slot <= (bindings.arg_count as u64) && bindings.arg_kinds[slot - 1] == |mcor|::ARG_RECORD_CONST ->
+            bindings.arg_consts[slot - 1],
+        slot == 0 && is_nonscalar_const_at(src, prog, start, length) -> |lcor|::lookup_const_decl(src, prog, start, length),
+        _ -> 0
+    }
+}
+
 public machine lower_nonscalar_const_field_read(
     src: @[u8],
     prog: @mutable |pops|::ProgramArena,
@@ -7054,7 +7070,7 @@ public machine lower_nonscalar_const_field_read(
     terminates?
 {
     let pos: u64 = |lcor|::tok_abs_start(ts, i, base);
-    let cid: u64 = |lcor|::lookup_const_decl(src, prog, pos, |lcor|::tok_len(ts, i));
+    let cid: u64 = projection_constant(src, prog, @mono.cur_subst, pos, |lcor|::tok_len(ts, i));
     let cv: |lcor|::ExprResult = lower_nonscalar_const_ref(src, prog, mono, prov, cid, i + 1, pos, |psi|::TY_NONE, ir);
     let bty: u16 = |psi|::strip_domains(prog, cv.type_id);
     let tmp_p: u64 = match cv.val_id > 0 && |psi|::is_data_type(bty) {

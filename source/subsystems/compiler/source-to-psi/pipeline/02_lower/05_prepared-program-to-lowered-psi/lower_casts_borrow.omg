@@ -4585,7 +4585,7 @@ machine lower_field_read_mode(
             lend -> |lcor|::err_expr_d(ir, 125, pos),
             p_base == |psi|::TY_SLICE && |lcor|::span_eq(src, f_pos, f_len, @len_kw[..]) && (expected_ty == |psi|::TY_NONE || expected_ty == |psi|::TY_U64) && cur_ic < 1023 ->
                 emit_slen(next_i, pos, cur_ic + 1, pid, ir),
-            p_base == |psi|::TY_ARRAY && |lcor|::span_eq(src, f_pos, f_len, @len_kw[..]) && (expected_ty == |psi|::TY_NONE || expected_ty == |psi|::TY_U64) && cur_ic < 1023 ->
+            (p_base == |psi|::TY_ARRAY || (is_deref && ir.borrowed_array_params[pid])) && |lcor|::span_eq(src, f_pos, f_len, @len_kw[..]) && (expected_ty == |psi|::TY_NONE || expected_ty == |psi|::TY_U64) && cur_ic < 1023 ->
                 emit_alen(next_i, pos, arr_fc, ir),
             |psi|::is_atomic_type(rec_ty) && !force_move -> member_direct(src, prog, ts, dot_i, pos, pid, rec_ty, is_deref, expected_ty, base, ir),
             rec_ty == |psi|::TY_CODE_LAYOUT && !force_move -> lower_code_layout_field(src, prog, ts, dot_i, pos, pid, is_deref, expected_ty, base, ir),
