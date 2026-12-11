@@ -1,4 +1,5 @@
 use super::*;
+use crate::bounded_denotation::vocabulary::fixed_magnitude;
 
 // ============================================================================
 // Binary numerals, literal ordering, discreteness, and numeral equations
@@ -317,6 +318,25 @@ impl Denotation {
         hi: &BigInt,
     ) -> Result<(TermHandle, TermHandle, TermHandle), BoundedDenotationError> {
         debug_assert!(!lo.is_negative() && lo < hi);
+        if let (Some((_, lo_u128)), Some((_, hi_u128))) = (fixed_magnitude(lo), fixed_magnitude(hi))
+        {
+            return self.positive_order_applied(lo_u128, hi_u128);
+        }
+        let two = BigInt::from_u64(2);
+        self.positive_order_big_applied_with_two(lo, hi, &two)
+    }
+
+    fn positive_order_big_applied_with_two(
+        &mut self,
+        lo: &BigInt,
+        hi: &BigInt,
+        two: &BigInt,
+    ) -> Result<(TermHandle, TermHandle, TermHandle), BoundedDenotationError> {
+        debug_assert!(!lo.is_negative() && lo < hi);
+        if let (Some((_, lo_u128)), Some((_, hi_u128))) = (fixed_magnitude(lo), fixed_magnitude(hi))
+        {
+            return self.positive_order_applied(lo_u128, hi_u128);
+        }
         if lo.is_zero() {
             let zero = self.binary_term(false, 0)?;
             let (hi_app, ev) = self.zero_less_than_positive_bits(magnitude_bits(hi))?;
@@ -324,9 +344,8 @@ impl Denotation {
         }
         let dbl_fn = self.numeral_ctor_term(NumeralCtor::Double)?;
         let odd_fn = self.numeral_ctor_term(NumeralCtor::Odd)?;
-        let two = BigInt::from_u64(2);
-        let (lo_half, lo_rem) = lo.div_rem(&two).expect("divide by 2");
-        let (hi_half, hi_rem) = hi.div_rem(&two).expect("divide by 2");
+        let (lo_half, lo_rem) = lo.div_rem(two).expect("divide by 2");
+        let (hi_half, hi_rem) = hi.div_rem(two).expect("divide by 2");
         let lo_odd_bit = !lo_rem.is_zero();
         let hi_odd_bit = !hi_rem.is_zero();
         if lo_half == hi_half {
@@ -336,7 +355,7 @@ impl Denotation {
             let ev = self.law(CoreLaw::EvenBeforeOdd, &[lh])?;
             return Ok((dbl, odd, ev));
         }
-        let (lh, hh, pre) = self.positive_order_big_applied(&lo_half, &hi_half)?;
+        let (lh, hh, pre) = self.positive_order_big_applied_with_two(&lo_half, &hi_half, two)?;
         let lo_odd = self.app(odd_fn, lh);
         let hi_even = self.app(dbl_fn, hh);
         let mut ev = self.law(CoreLaw::OddBeforeNextEven, &[lh, hh, pre])?;
@@ -568,15 +587,26 @@ impl Denotation {
         hi: IntegerValue,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
         let ((nl, lm), (nu, um)) = (integer_parts(lo), integer_parts(hi));
-        let (lt, ut) = (self.binary_term(nl, lm)?, self.binary_term(nu, um)?);
-        if unbounded_integer(lo) == unbounded_integer(hi) {
-            return self.le_refl(lt).map(Some);
+        let lo_neg = nl && lm != 0;
+        let hi_neg = nu && um != 0;
+        let ord = match (lo_neg, hi_neg) {
+            (true, false) => std::cmp::Ordering::Less,
+            (false, true) => std::cmp::Ordering::Greater,
+            (true, true) => um.cmp(&lm),
+            (false, false) => lm.cmp(&um),
+        };
+        match ord {
+            std::cmp::Ordering::Greater => Ok(None),
+            std::cmp::Ordering::Equal => {
+                let lt = self.binary_term(nl, lm)?;
+                self.le_refl(lt).map(Some)
+            }
+            std::cmp::Ordering::Less => {
+                let (lt, ut) = (self.binary_term(nl, lm)?, self.binary_term(nu, um)?);
+                let s = self.literal_order(lo, hi)?;
+                self.le_of_lt(lt, ut, s).map(Some)
+            }
         }
-        if unbounded_integer(lo) >= unbounded_integer(hi) {
-            return Ok(None);
-        }
-        let s = self.literal_order(lo, hi)?;
-        self.le_of_lt(lt, ut, s).map(Some)
     }
 
     pub(super) fn discreteness_evidence(
@@ -849,16 +879,6 @@ impl Denotation {
         );
         // Each branch binds its case's hypothesis as variable 0.
         let (hyp, held) = (self.var(0), shift(&mut self.arena, strict, 0, 1));
-        let Some(m2_m1) =
-            self.integer_le_numeral(IntegerValue::Signed(-2), IntegerValue::Signed(-1))?
-        else {
-            return Ok(None);
-        };
-        let (m2_z, m1_z, z_one) = (
-            self.literal_order(IntegerValue::Signed(-2), IntegerValue::Signed(0))?,
-            self.literal_order(IntegerValue::Signed(-1), IntegerValue::Signed(0))?,
-            self.literal_order(IntegerValue::Unsigned(0), IntegerValue::Unsigned(1))?,
-        );
         // `held` is `d < 0` or `0 < d`; `at` replaces `d` by a literal in it.
         let at = |s: &mut Self, value: TermHandle| -> Result<TermHandle, BoundedDenotationError> {
             if negative {
@@ -868,9 +888,15 @@ impl Denotation {
             }
         };
         let m2_body = if negative {
+            let Some(m2_m1) =
+                self.integer_le_numeral(IntegerValue::Signed(-2), IntegerValue::Signed(-1))?
+            else {
+                return Ok(None);
+            };
             self.ord_trans(false, false, d, m2, m1, hyp, m2_m1)?
         } else {
             // `0 < d <= -2 < 0`.
+            let m2_z = self.literal_order(IntegerValue::Signed(-2), IntegerValue::Signed(0))?;
             let below = self.ord_trans(true, false, z, d, m2, held, hyp)?;
             let loop_ = self.ord_trans(true, true, z, m2, z, below, m2_z)?;
             let e = self.irreflexive(z, loop_)?;
@@ -880,6 +906,7 @@ impl Denotation {
             self.le_of_eq(d, m1, hyp)?
         } else {
             // `0 < -1 < 0`.
+            let m1_z = self.literal_order(IntegerValue::Signed(-1), IntegerValue::Signed(0))?;
             let below = at(self, m1)?;
             let loop_ = self.ord_trans(true, true, z, m1, z, below, m1_z)?;
             let e = self.irreflexive(z, loop_)?;
@@ -892,6 +919,7 @@ impl Denotation {
         };
         let one_body = if negative {
             // `1 <= d < 0 < 1`.
+            let z_one = self.literal_order(IntegerValue::Unsigned(0), IntegerValue::Unsigned(1))?;
             let below = self.ord_trans(false, true, one, d, z, hyp, held)?;
             let loop_ = self.ord_trans(true, true, one, z, one, below, z_one)?;
             let e = self.irreflexive(one, loop_)?;
@@ -978,10 +1006,18 @@ impl Denotation {
         rt: TermHandle,
         qt: TermHandle,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
-        let Some((exact, _)) = unbounded_integer(divd).div_rem(&unbounded_integer(divr)) else {
+        let ((dn, dm), (rn, rm), (qn, qm)) = (
+            integer_parts(divd),
+            integer_parts(divr),
+            integer_parts(quot),
+        );
+        if rm == 0 {
             return Ok(None);
-        };
-        if exact != unbounded_integer(quot) {
+        }
+        let exact_mag = dm / rm;
+        let exact_neg = (dn ^ rn) && exact_mag != 0;
+        let quot_neg = qn && qm != 0;
+        if exact_neg != quot_neg || exact_mag != qm {
             return Ok(None);
         }
         let p = self.interned_keyed(
