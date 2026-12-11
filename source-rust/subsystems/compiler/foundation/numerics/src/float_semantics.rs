@@ -1551,19 +1551,19 @@ impl FloatSemanticOperation {
     pub fn contract_identity(&self) -> FloatSemanticContractIdentity {
         fn hash_decimal_u64(
             hasher: &mut crate::digest_encoder::DomainDigestEncoder,
-            mut value: u64,
+            mut remaining_value: u64,
         ) {
-            let mut digits = [0u8; 20];
-            let mut pos = digits.len();
+            let mut decimal_digits = [0u8; 20];
+            let mut first_digit_index = decimal_digits.len();
             loop {
-                pos -= 1;
-                digits[pos] = b'0' + (value % 10) as u8;
-                value /= 10;
-                if value == 0 {
+                first_digit_index -= 1;
+                decimal_digits[first_digit_index] = b'0' + (remaining_value % 10) as u8;
+                remaining_value /= 10;
+                if remaining_value == 0 {
                     break;
                 }
             }
-            hasher.raw(&digits[pos..]);
+            hasher.raw(&decimal_digits[first_digit_index..]);
         }
 
         fn hash_fixed_integer(

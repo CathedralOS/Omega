@@ -1288,51 +1288,54 @@ fn direct_meaning_comparisons_and_zero_alloc_contract_identities_agree_with_refe
     assert_eq!(FloatSemantics::negate(FloatFormat::BINARY64, &nan), nan);
 
     // Zero-allocation contract_identity matches reference format! hashing byte-for-byte.
-    let mut ops: Vec<FloatSemanticOperation> = FLOAT_SEMANTIC_OPERATIONS.to_vec();
+    let mut operations: Vec<FloatSemanticOperation> = FLOAT_SEMANTIC_OPERATIONS.to_vec();
     for carrier in [
         FixedInteger::signed(1),
         FixedInteger::unsigned(13),
         FixedInteger::signed(64),
         FixedInteger::unsigned(u64::MAX),
     ] {
-        ops.push(
+        operations.push(
             FloatSemanticOperation::from_operation_identity(
                 FloatSemanticOperationIdentity::FromInteger(carrier),
             )
             .unwrap(),
         );
-        ops.push(
+        operations.push(
             FloatSemanticOperation::from_operation_identity(
                 FloatSemanticOperationIdentity::ToIntegerExact(carrier),
             )
             .unwrap(),
         );
-        ops.push(
+        operations.push(
             FloatSemanticOperation::from_operation_identity(
                 FloatSemanticOperationIdentity::ToIntegerSaturating(carrier),
             )
             .unwrap(),
         );
     }
-    for op in ops {
-        let mut ref_hasher =
+    for operation in operations {
+        let mut reference_hasher =
             crate::digest_encoder::DomainDigestEncoder::new(super::FLOAT_SEMANTICS_CONTRACT_DOMAIN);
-        ref_hasher.raw(&super::FLOAT_SEMANTICS_CATALOG_VERSION.to_le_bytes());
-        ref_hasher.raw(
+        reference_hasher.raw(&super::FLOAT_SEMANTICS_CATALOG_VERSION.to_le_bytes());
+        reference_hasher.raw(
             format!(
                 "toolchain::{}::{}",
                 super::FLOAT_SEMANTICS_NAMESPACE,
-                op.name
+                operation.name
             )
             .as_bytes(),
         );
-        ref_hasher.byte(0);
-        for parameter in op.parameters() {
-            ref_hasher.raw(parameter.to_string().as_bytes());
-            ref_hasher.byte(0);
+        reference_hasher.byte(0);
+        for parameter in operation.parameters() {
+            reference_hasher.raw(parameter.to_string().as_bytes());
+            reference_hasher.byte(0);
         }
-        ref_hasher.raw(b"->");
-        ref_hasher.raw(op.result.to_string().as_bytes());
-        assert_eq!(op.contract_identity().commitment, ref_hasher.finish());
+        reference_hasher.raw(b"->");
+        reference_hasher.raw(operation.result.to_string().as_bytes());
+        assert_eq!(
+            operation.contract_identity().commitment,
+            reference_hasher.finish()
+        );
     }
 }
