@@ -90,7 +90,6 @@ public machine digest32_eq(
     b: @[u8]
 ) -> bool
     requires a.length == 32u64 && b.length == 32u64
-    terminates?
 {
     loop_eq(a, b, 0u64)
 
@@ -100,9 +99,9 @@ public machine digest32_eq(
         i: u64
     ) -> bool
         requires a.length == 32u64 && b.length == 32u64 && i <= 32u64
-        terminates?
+        terminates by 32u64 - i
     {
-        match i < 32u64 {
+        transition i < 32u64 {
             true ->
                 match a[i] == b[i] {
                     true -> loop_eq(a, b, i + 1u64),
@@ -117,7 +116,6 @@ public machine digest32_is_zero(
     a: @[u8]
 ) -> bool
     requires a.length == 32u64
-    terminates?
 {
     loop_z(a, 0u64)
 
@@ -126,9 +124,9 @@ public machine digest32_is_zero(
         i: u64
     ) -> bool
         requires a.length == 32u64 && i <= 32u64
-        terminates?
+        terminates by 32u64 - i
     {
-        match i < 32u64 {
+        transition i < 32u64 {
             true ->
                 match a[i] == 0u8 {
                     true -> loop_z(a, i + 1u64),
@@ -145,7 +143,6 @@ machine has_control_byte(
     len: u64
 ) -> bool
     requires start <= bytes.length && len <= bytes.length - start
-    terminates?
 {
     scan(bytes, start, len, 0u64)
 
@@ -156,9 +153,9 @@ machine has_control_byte(
         i: u64
     ) -> bool
         requires start <= bytes.length && len <= bytes.length - start && i <= len
-        terminates?
+        terminates by len - i
     {
-        match i < len {
+        transition i < len {
             true -> {
                 let b: u8 = bytes[start + i];
                 match b < 32u8 || b == 127u8 {
@@ -174,9 +171,7 @@ machine has_control_byte(
 public machine id_table_intern(
     table: @mutable IdentityTable,
     text: @[u8]
-) -> u32
-    terminates?
-{
+) -> u32 {
     let start: u64 = table.byte_len;
     let len: u64 = text.length;
     match table.count < MAX_IDENTS && start <= MAX_IDENT_BYTES && len <= MAX_IDENT_BYTES - start {
@@ -199,15 +194,17 @@ public machine id_table_intern(
         i: u64
     )
         requires start <= MAX_IDENT_BYTES && len <= MAX_IDENT_BYTES - start && len <= text.length && i <= len
-        terminates?
+        terminates by len - i
     {
-        match i < len {
+        transition i < len {
             true -> {
                 table.bytes[start + i] = text[i];
                 copy_loop(table, start, text, len, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> done()
+        }
+
+        machine done() {
         }
     }
 }
@@ -216,9 +213,7 @@ machine id_table_intern_from_slice(
     dst: @mutable IdentityTable,
     src: @IdentityTable,
     src_id: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let sidx: u64 = src_id as u64;
     match sidx < src.count && sidx < MAX_IDENTS {
         false -> MAX_IDENTS as u32,
@@ -250,15 +245,17 @@ machine id_table_intern_from_slice(
         i: u64
     )
         requires d_start <= MAX_IDENT_BYTES && len <= MAX_IDENT_BYTES - d_start && s_start <= MAX_IDENT_BYTES && len <= MAX_IDENT_BYTES - s_start && i <= len
-        terminates?
+        terminates by len - i
     {
-        match i < len {
+        transition i < len {
             true -> {
                 dst.bytes[d_start + i] = src.bytes[s_start + i];
                 copy_slice(dst, d_start, src, s_start, len, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> done()
+        }
+
+        machine done() {
         }
     }
 }
@@ -266,9 +263,7 @@ machine id_table_intern_from_slice(
 machine id_table_text_valid(
     table: @IdentityTable,
     id: u32
-) -> bool
-    terminates?
-{
+) -> bool {
     let idx: u64 = id as u64;
     match idx < table.count && idx < MAX_IDENTS {
         false -> false,
@@ -288,9 +283,7 @@ public machine id_table_cmp(
     table: @IdentityTable,
     a_id: u32,
     b_id: u32
-) -> i8
-    terminates?
-{
+) -> i8 {
     let ai: u64 = a_id as u64;
     let bi: u64 = b_id as u64;
     match ai < table.count && ai < MAX_IDENTS && bi < table.count && bi < MAX_IDENTS {
@@ -318,9 +311,9 @@ public machine id_table_cmp(
         i: u64
     ) -> i8
         requires a_s <= MAX_IDENT_BYTES && a_l <= MAX_IDENT_BYTES - a_s && b_s <= MAX_IDENT_BYTES && b_l <= MAX_IDENT_BYTES - b_s && i <= a_l && i <= b_l
-        terminates?
+        terminates by a_l - i
     {
-        match i < a_l && i < b_l {
+        transition i < a_l && i < b_l {
             true -> {
                 let ca: u8 = table.bytes[a_s + i];
                 let cb: u8 = table.bytes[b_s + i];
@@ -351,7 +344,6 @@ machine copy_decl_path(
     src: @[u8]
 ) -> u64
     requires dst.length == MAX_TEXT_LEN && src.length <= MAX_TEXT_LEN
-    terminates?
 {
     copy_loop(dst, src, src.length, 0u64);
     src.length
@@ -363,15 +355,17 @@ machine copy_decl_path(
         i: u64
     )
         requires len <= dst.length && len <= src.length && i <= len
-        terminates?
+        terminates by len - i
     {
-        match i < len {
+        transition i < len {
             true -> {
                 dst[i] = src[i];
                 copy_loop(dst, src, len, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> done()
+        }
+
+        machine done() {
         }
     }
 }
@@ -383,9 +377,7 @@ public machine accepted_binding_new(
     normalized_schema_digest: [u8; 32],
     selected_provider_plan_digest: [u8; 32],
     out: @mutable AcceptedSemanticBinding
-) -> u8
-    terminates?
-{
+) -> u8 {
     match role == ROLE_CONSOLE_IO || role == ROLE_PROCESS_EXIT {
         false -> ACC_BIND_ERR_ROLE_PLAN_MISMATCH,
         _ ->
@@ -413,9 +405,7 @@ public machine accepted_binding_new_service(
     declaration_path: @[u8],
     normalized_schema_digest: [u8; 32],
     out: @mutable AcceptedSemanticBinding
-) -> u8
-    terminates?
-{
+) -> u8 {
     match role == ROLE_FILESYSTEM_HOST || role == ROLE_TIME_HOST {
         false -> ACC_BIND_ERR_ROLE_PLAN_MISMATCH,
         _ ->
@@ -443,7 +433,6 @@ public machine accepted_binding_with_permissions(
     perm_identities: @IdentityTable
 ) -> u8
     requires perm_count <= permissions.length
-    terminates?
 {
     match perm_count > MAX_PERMISSIONS {
         true -> ACC_BIND_ERR_CAPACITY,
@@ -464,9 +453,9 @@ public machine accepted_binding_with_permissions(
         i: u64
     ) -> u8
         requires count <= permissions.length && i <= count
-        terminates?
+        terminates by count - i
     {
-        match i < count {
+        transition i < count {
             true -> {
                 let p: ServiceTerminalAuthorityPermission = permissions[i];
                 let console_bad: bool = binding.role == ROLE_CONSOLE_IO && (p.permitted_mask & ~AUTH_CONSOLE_ALLOWED_MASK) != 0u32;
@@ -494,7 +483,6 @@ public machine accepted_binding_with_permissions(
         perm_identities: @IdentityTable
     ) -> u8
         requires count <= permissions.length && count <= MAX_PERMISSIONS
-        terminates?
     {
         mutable sorted: [ServiceTerminalAuthorityPermission; 32];
         copy_perms(@mutable sorted[..], permissions, count, 0u64);
@@ -503,7 +491,11 @@ public machine accepted_binding_with_permissions(
             _ -> {
             }
         };
-        match has_dup_req(@sorted[..], count, perm_identities, 1u64) {
+        let dup: bool = match count > 1u64 {
+            true -> has_dup_req(@sorted[..], count, perm_identities, 1u64),
+            _ -> false
+        };
+        match dup {
             true -> ACC_BIND_ERR_DUPLICATE_REQ,
             _ -> {
                 binding.identities.byte_len = 0u64;
@@ -521,15 +513,17 @@ public machine accepted_binding_with_permissions(
         i: u64
     )
         requires count <= dst.length && count <= src.length && i <= count
-        terminates?
+        terminates by count - i
     {
-        match i < count {
+        transition i < count {
             true -> {
                 dst[i] = src[i];
                 copy_perms(dst, src, count, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> done()
+        }
+
+        machine done() {
         }
     }
 
@@ -540,17 +534,19 @@ public machine accepted_binding_with_permissions(
         i: u64
     )
         requires count <= arr.length && i <= count
-        terminates?
+        terminates by count - i
     {
-        match i < count {
+        transition i < count {
             true -> {
                 let key: ServiceTerminalAuthorityPermission = arr[i];
                 let pos: u64 = shift(arr, key.requirement_identity, identities, i);
                 arr[pos] = key;
                 sort_perms(arr, count, identities, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> done()
+        }
+
+        machine done() {
         }
     }
 
@@ -562,9 +558,9 @@ public machine accepted_binding_with_permissions(
     ) -> u64
         requires j < arr.length
         ensures result <= j
-        terminates?
+        terminates by j
     {
-        match j > 0u64 {
+        transition j > 0u64 {
             true ->
                 match id_table_cmp(identities, arr[j - 1u64].requirement_identity, key_id) > 0i8 {
                     true -> {
@@ -583,10 +579,10 @@ public machine accepted_binding_with_permissions(
         identities: @IdentityTable,
         i: u64
     ) -> bool
-        requires count <= arr.length && i >= 1u64
-        terminates?
+        requires count <= arr.length && i >= 1u64 && i <= count
+        terminates by count - i
     {
-        match i < count {
+        transition i < count {
             true ->
                 match id_table_cmp(identities, arr[i - 1u64].requirement_identity, arr[i].requirement_identity) == 0i8 {
                     true -> true,
@@ -604,9 +600,9 @@ public machine accepted_binding_with_permissions(
         i: u64
     ) -> u8
         requires count <= sorted.length && count <= MAX_PERMISSIONS && i <= count
-        terminates?
+        terminates by count - i
     {
-        match i < count {
+        transition i < count {
             true -> {
                 let p: ServiceTerminalAuthorityPermission = sorted[i];
                 let new_id: u32 = id_table_intern_from_slice(@mutable binding.identities, src_identities, p.requirement_identity);

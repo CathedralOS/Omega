@@ -203,9 +203,7 @@ public machine evaluated_function_field_identity(
 public machine validate_evaluated_foreign_import(
     locator_digest: [u8; 32],
     receipt: @EvaluatedBindingReceipt
-) -> u8
-    terminates?
-{
+) -> u8 {
     match |acc|::digest32_eq(@receipt.locator_identity_digest[..], @locator_digest[..]) {
         true -> EVAL_BIND_OK,
         _ -> EVAL_BIND_ERR_LOCATOR_MISMATCH
@@ -217,9 +215,7 @@ public machine validate_evaluated_foreign_syscall(
     number: u64,
     expected_syscall_digest: [u8; 32],
     receipt: @EvaluatedBindingReceipt
-) -> u8
-    terminates?
-{
+) -> u8 {
     match target == TARGET_LINUX_X64 || target == TARGET_LINUX_ARM64 {
         false -> EVAL_BIND_ERR_INVALID_SYSCALL_TARGET,
         _ ->

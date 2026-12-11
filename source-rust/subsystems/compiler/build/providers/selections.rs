@@ -75,6 +75,22 @@ impl Default for SelectedProviderPlanFacts {
     }
 }
 
+fn earliest_duplicate_key_index<K: Ord>(keys: impl ExactSizeIterator<Item = K>) -> Option<usize> {
+    if keys.len() <= 1 {
+        return None;
+    }
+    let mut indexed: Vec<(K, usize)> = keys.enumerate().map(|(index, key)| (key, index)).collect();
+    indexed.sort_unstable();
+    let mut earliest: Option<usize> = None;
+    for pair in indexed.windows(2) {
+        if pair[0].0 == pair[1].0 {
+            let duplicate_index = pair[1].1;
+            earliest = Some(earliest.map_or(duplicate_index, |best| best.min(duplicate_index)));
+        }
+    }
+    earliest
+}
+
 impl SelectedProviderPlanFacts {
     pub fn recovery_candidate(&self) -> SelectedProviderPlanCandidate {
         let Self {
@@ -128,10 +144,15 @@ impl SelectedProviderPlanFacts {
             plan_schema_digests.push(schema_digest);
         }
 
-        let mut identities = Vec::with_capacity(plans.len());
-        let mut boundary_slots = Vec::with_capacity(plans.len());
+        let first_identity_collision =
+            earliest_duplicate_key_index(plan_report_fingerprints.iter().copied());
+        let first_slot_collision = earliest_duplicate_key_index(
+            plans
+                .iter()
+                .map(|plan| plan.schema.selection_slot_identity()),
+        );
         let mut previous: Option<&ProviderPlan> = None;
-        for (plan, &identity) in plans.iter().zip(&plan_report_fingerprints) {
+        for (index, (plan, &identity)) in plans.iter().zip(&plan_report_fingerprints).enumerate() {
             if previous.is_some_and(|previous| previous == plan) {
                 return Err(format!(
                     "selected provider plan `{}` appears more than once",
@@ -153,25 +174,18 @@ impl SelectedProviderPlanFacts {
                     plan.name
                 ));
             }
-            match identities.binary_search(&identity) {
-                Ok(_) => {
-                    return Err(format!(
-                        "selected provider plan `{}` collides with another selected plan at identity {identity:#018x}",
-                        plan.name
-                    ));
-                }
-                Err(insert_at) => identities.insert(insert_at, identity),
+            if first_identity_collision == Some(index) {
+                return Err(format!(
+                    "selected provider plan `{}` collides with another selected plan at identity {identity:#018x}",
+                    plan.name
+                ));
             }
-            let slot = plan.schema.selection_slot_identity();
-            match boundary_slots.binary_search(&slot) {
-                Ok(_) => {
-                    return Err(format!(
-                        "boundary slot `{}` has more than one selected provider plan",
-                        plan.schema
-                            .identity_text(plan.schema.declaration.trait_name)
-                    ));
-                }
-                Err(insert_at) => boundary_slots.insert(insert_at, slot),
+            if first_slot_collision == Some(index) {
+                return Err(format!(
+                    "boundary slot `{}` has more than one selected provider plan",
+                    plan.schema
+                        .identity_text(plan.schema.declaration.trait_name)
+                ));
             }
         }
         for (index, left) in plans.iter().enumerate() {
@@ -259,15 +273,22 @@ impl SelectedProviderPlanFacts {
             requirement_identities.intern(plan.identities.text(row.requirement_identity));
         }
         self.identities = requirement_identities.build();
-        let position = self
-            .plans
-            .iter()
-            .zip(&self.plan_report_fingerprints)
-            .position(|(existing, &existing_fp)| {
-                plan.selection_order_with_fingerprints(identity, existing, existing_fp)
-                    == std::cmp::Ordering::Less
-            })
-            .unwrap_or(self.plans.len());
+        let mut lo = 0usize;
+        let mut hi = self.plans.len();
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if plan.selection_order_with_fingerprints(
+                identity,
+                &self.plans[mid],
+                self.plan_report_fingerprints[mid],
+            ) == std::cmp::Ordering::Less
+            {
+                hi = mid;
+            } else {
+                lo = mid + 1;
+            }
+        }
+        let position = lo;
         let plan_digest = plan.identity_digest();
         let schema_digest = plan.schema_identity_digest();
         self.plans.insert(position, plan);
@@ -348,25 +369,63 @@ impl SelectedProviderPlanFacts {
 
     pub fn with_direct_boundary_plans(mut self, plans: Vec<ProviderPlan>) -> Result<Self, String> {
         let checked = Self::from_selected_plans(plans)?;
-        for (plan, &plan_fingerprint) in checked.plans.iter().zip(&checked.plan_report_fingerprints)
-        {
-            if self.plans.iter().zip(&self.plan_report_fingerprints).any(
-                |(existing, &existing_fingerprint)| {
-                    existing_fingerprint == plan_fingerprint
-                        || (existing.schema.declaration.trait_package_identity
-                            == plan.schema.declaration.trait_package_identity
-                            && existing
+        if !self.plans.is_empty() && !checked.plans.is_empty() {
+            if self.plans.len().saturating_mul(checked.plans.len()) <= 64 {
+                for (plan, &plan_fingerprint) in
+                    checked.plans.iter().zip(&checked.plan_report_fingerprints)
+                {
+                    if self.plans.iter().zip(&self.plan_report_fingerprints).any(
+                        |(existing, &existing_fingerprint)| {
+                            existing_fingerprint == plan_fingerprint
+                                || (existing.schema.declaration.trait_package_identity
+                                    == plan.schema.declaration.trait_package_identity
+                                    && existing
+                                        .schema
+                                        .identity_text(existing.schema.declaration.trait_name)
+                                        == plan
+                                            .schema
+                                            .identity_text(plan.schema.declaration.trait_name))
+                        },
+                    ) {
+                        return Err(format!(
+                            "direct boundary callable `{}` collides with an existing selected plan",
+                            plan.name
+                        ));
+                    }
+                }
+            } else {
+                let mut existing_fps = self.plan_report_fingerprints.clone();
+                existing_fps.sort_unstable();
+                let mut existing_slots: Vec<_> = self
+                    .plans
+                    .iter()
+                    .map(|existing| {
+                        (
+                            existing.schema.declaration.trait_package_identity,
+                            existing
                                 .schema
-                                .identity_text(existing.schema.declaration.trait_name)
-                                == plan
-                                    .schema
-                                    .identity_text(plan.schema.declaration.trait_name))
-                },
-            ) {
-                return Err(format!(
-                    "direct boundary callable `{}` collides with an existing selected plan",
-                    plan.name
-                ));
+                                .identity_text(existing.schema.declaration.trait_name),
+                        )
+                    })
+                    .collect();
+                existing_slots.sort_unstable();
+                for (plan, &plan_fingerprint) in
+                    checked.plans.iter().zip(&checked.plan_report_fingerprints)
+                {
+                    let slot = (
+                        plan.schema.declaration.trait_package_identity,
+                        plan.schema
+                            .identity_text(plan.schema.declaration.trait_name),
+                    );
+                    if existing_fps.binary_search(&plan_fingerprint).is_ok()
+                        || existing_slots.binary_search(&slot).is_ok()
+                    {
+                        return Err(format!(
+                            "direct boundary callable `{}` collides with an existing selected plan",
+                            plan.name
+                        ));
+                    }
+                }
             }
         }
         let mut identities = self.identities.clone().into_builder();
