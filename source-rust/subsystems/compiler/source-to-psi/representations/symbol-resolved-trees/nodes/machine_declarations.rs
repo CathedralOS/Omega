@@ -1,7 +1,8 @@
 /* Symbol-resolved machine declaration storage. */
 
+use super::flat_symbol_position_map::FlatSymbolPositionMap;
 use crate::source_resolved::machine::Machine;
-use arena::{Handle, HandleKeyMap, OrderedRootArena};
+use arena::{Handle, OrderedRootArena};
 use record_storage::{Record, RecordError, RecordReader, RecordWriter};
 use std::ops::Deref;
 use std::sync::Arc;
@@ -11,7 +12,7 @@ use symbols::SymbolHandle;
 pub struct MachineDeclarations {
     arena: OrderedRootArena<Machine>,
     // Maps each valid machine symbol to `(first_position, has_duplicate)`.
-    positions: Arc<HandleKeyMap<SymbolHandle, (usize, bool)>>,
+    positions: Option<Arc<FlatSymbolPositionMap<(usize, bool)>>>,
 }
 
 impl PartialEq for MachineDeclarations {
@@ -36,7 +37,7 @@ impl From<OrderedRootArena<Machine>> for MachineDeclarations {
     fn from(arena: OrderedRootArena<Machine>) -> Self {
         let mut declarations = Self {
             arena,
-            positions: Arc::default(),
+            positions: None,
         };
         declarations.rebuild_positions();
         declarations
@@ -72,7 +73,14 @@ impl MachineDeclarations {
         let symbol = machine.symbol;
         let handle = self.arena.push(machine);
         if symbol.is_valid() {
-            Self::record_position(Arc::make_mut(&mut self.positions), symbol, position);
+            Self::record_position(
+                Arc::make_mut(
+                    self.positions
+                        .get_or_insert_with(|| Arc::new(FlatSymbolPositionMap::new())),
+                ),
+                symbol,
+                position,
+            );
         }
         handle
     }
@@ -140,48 +148,48 @@ impl MachineDeclarations {
         if !symbol.is_valid() {
             return None;
         }
-        self.positions.get(&symbol).copied()
+        self.positions.as_ref()?.get(symbol).copied()
     }
 
     fn record_position(
-        positions: &mut HandleKeyMap<SymbolHandle, (usize, bool)>,
+        positions: &mut FlatSymbolPositionMap<(usize, bool)>,
         symbol: SymbolHandle,
         position: usize,
     ) {
         if !symbol.is_valid() {
             return;
         }
-        positions
-            .entry(symbol)
-            .and_modify(|entry| {
-                entry.0 = entry.0.min(position);
-                entry.1 = true;
-            })
-            .or_insert((position, false));
+        if let Some(entry) = positions.get_mut(symbol) {
+            entry.0 = entry.0.min(position);
+            entry.1 = true;
+        } else {
+            positions.insert(symbol, (position, false));
+        }
     }
 
     fn rebuild_positions(&mut self) {
         if self.arena.is_empty() {
-            if let Some(positions) = Arc::get_mut(&mut self.positions) {
-                positions.clear();
-            } else {
-                self.positions = Arc::default();
-            }
+            self.positions = None;
             return;
         }
-        if let Some(positions) = Arc::get_mut(&mut self.positions) {
+        if let Some(arc) = self.positions.as_mut()
+            && let Some(positions) = Arc::get_mut(arc)
+        {
             positions.clear();
             positions.reserve(self.arena.len());
             for (position, machine) in self.arena.iter().enumerate() {
                 Self::record_position(positions, machine.symbol, position);
             }
+            if positions.is_empty() {
+                self.positions = None;
+            }
         } else {
-            let mut positions =
-                HandleKeyMap::with_capacity_and_hasher(self.arena.len(), Default::default());
+            let mut positions = FlatSymbolPositionMap::new();
+            positions.reserve(self.arena.len());
             for (position, machine) in self.arena.iter().enumerate() {
                 Self::record_position(&mut positions, machine.symbol, position);
             }
-            self.positions = Arc::new(positions);
+            self.positions = (!positions.is_empty()).then(|| Arc::new(positions));
         }
     }
 
@@ -190,9 +198,20 @@ impl MachineDeclarations {
             return;
         }
         if before.is_valid() {
-            let needs_rebuild = match self.positions.get(&before).copied() {
+            let needs_rebuild = match self
+                .positions
+                .as_ref()
+                .and_then(|map| map.get(before))
+                .copied()
+            {
                 Some((recorded, false)) if recorded == position => {
-                    Arc::make_mut(&mut self.positions).remove(&before);
+                    if let Some(arc) = self.positions.as_mut() {
+                        let map = Arc::make_mut(arc);
+                        map.remove(before);
+                        if map.is_empty() {
+                            self.positions = None;
+                        }
+                    }
                     false
                 }
                 Some(_) => true,
@@ -204,7 +223,14 @@ impl MachineDeclarations {
             }
         }
         if after.is_valid() {
-            Self::record_position(Arc::make_mut(&mut self.positions), after, position);
+            Self::record_position(
+                Arc::make_mut(
+                    self.positions
+                        .get_or_insert_with(|| Arc::new(FlatSymbolPositionMap::new())),
+                ),
+                after,
+                position,
+            );
         }
     }
 }

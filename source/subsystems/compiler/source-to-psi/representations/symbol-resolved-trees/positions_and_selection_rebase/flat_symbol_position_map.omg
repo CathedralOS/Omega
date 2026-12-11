@@ -1,0 +1,502 @@
+/*
+    1:1 Omega port of `symbol-resolved-trees/nodes/flat_symbol_position_map.rs`,
+    `data_definitions.rs`, and `machine_declarations.rs`:
+    open-addressed flat symbol-position index with 4-byte bucket indices,
+    backward-shift deletion, earliest position + earliest generic position
+    tracking, duplicate detection, and incremental single-slot symbol updates.
+*/
+
+public const EMPTY_BUCKET: u32 = 4294967295u32;
+public const INVALID_SYMBOL_INDEX: u32 = 0u32;
+public const MAX_INDEX_CAPACITY: u64 = 4294967294u64;
+
+public data SymbolKey [copy] {
+    symbol_index: u32;
+    symbol_generation: u32;
+}
+
+public data DeclarationPositionEntry [copy] {
+    symbol: SymbolKey;
+    first_position: u32;
+    has_first_generic: bool;
+    first_generic_position: u32;
+    has_duplicate: bool;
+}
+
+public data PositionBucketLookup [copy] {
+    found: bool;
+    slot_index: u64;
+    entry_index: u32;
+}
+
+public data SymbolPositionOutcome [copy] {
+    found: bool;
+    first_position: u32;
+    has_first_generic: bool;
+    first_generic_position: u32;
+    has_duplicate: bool;
+}
+
+public data IncrementalUpdateOutcome [copy] {
+    needs_full_rebuild: bool;
+    entry_count: u64;
+}
+
+public machine invalid_symbol_key(
+) -> SymbolKey {
+    SymbolKey { symbol_index: INVALID_SYMBOL_INDEX, symbol_generation: 0u32 }
+}
+
+public machine is_valid_symbol_key(
+    symbol: SymbolKey
+) -> bool {
+    symbol.symbol_index != INVALID_SYMBOL_INDEX
+}
+
+public machine symbols_equal(
+    left_symbol: SymbolKey,
+    right_symbol: SymbolKey
+) -> bool {
+    left_symbol.symbol_index == right_symbol.symbol_index && left_symbol.symbol_generation == right_symbol.symbol_generation
+}
+
+public machine empty_declaration_position_entry(
+) -> DeclarationPositionEntry {
+    DeclarationPositionEntry {
+        symbol: invalid_symbol_key(),
+        first_position: 0u32,
+        has_first_generic: false,
+        first_generic_position: 0u32,
+        has_duplicate: false
+    }
+}
+
+machine clear_buckets_loop(
+    buckets: @mutable [u32],
+    bucket_index: u64
+)
+    requires bucket_index <= buckets.length
+    terminates by buckets.length - bucket_index
+{
+    match bucket_index == buckets.length {
+        true -> {
+        },
+        false -> {
+            buckets[bucket_index] = EMPTY_BUCKET;
+            clear_buckets_loop(buckets, bucket_index + 1u64)
+        }
+    }
+}
+
+public machine clear_position_buckets(
+    buckets: @mutable [u32]
+) {
+    clear_buckets_loop(buckets, 0u64);
+}
+
+machine hash_symbol_key(
+    symbol: SymbolKey
+) -> u64 {
+    let combined: u64 = ((symbol.symbol_index as u64) * 2654435761u64) ^ ((symbol.symbol_generation as u64) * 2246822519u64);
+    combined ^ (combined >> 16u64)
+}
+
+machine min_position(
+    left_position: u32,
+    right_position: u32
+) -> u32 {
+    match left_position <= right_position {
+        true -> left_position,
+        false -> right_position
+    }
+}
+
+machine cyclic_distance_from_ideal(
+    ideal_slot: u64,
+    target_slot: u64,
+    bucket_capacity: u64
+) -> u64
+    requires ideal_slot < bucket_capacity
+    requires target_slot < bucket_capacity
+{
+    match target_slot >= ideal_slot {
+        true -> target_slot - ideal_slot,
+        false -> bucket_capacity - (ideal_slot - target_slot)
+    }
+}
+
+machine find_symbol_slot_loop(
+    entries: @[DeclarationPositionEntry],
+    buckets: @[u32],
+    entry_count: u64,
+    symbol: SymbolKey,
+    slot_index: u64,
+    remaining_probes: u64
+) -> PositionBucketLookup
+    requires entry_count <= entries.length
+    requires buckets.length > 0u64
+    requires slot_index < buckets.length
+    terminates by remaining_probes
+{
+    match remaining_probes == 0u64 {
+        true -> PositionBucketLookup {
+                found: false,
+                slot_index: slot_index,
+                entry_index: EMPTY_BUCKET
+            },
+        false -> {
+            let entry_index: u32 = buckets[slot_index];
+            match entry_index == EMPTY_BUCKET {
+                true -> PositionBucketLookup {
+                        found: false,
+                        slot_index: slot_index,
+                        entry_index: EMPTY_BUCKET
+                    },
+                false -> {
+                    let entry_position: u64 = entry_index as u64;
+                    match entry_position < entry_count && entry_position < entries.length && symbols_equal(entries[entry_position].symbol, symbol) {
+                        true -> PositionBucketLookup {
+                                found: true,
+                                slot_index: slot_index,
+                                entry_index: entry_index
+                            },
+                        false -> {
+                            let next_slot: u64 = (slot_index + 1u64) & (buckets.length - 1u64);
+                            match next_slot < buckets.length {
+                                true -> find_symbol_slot_loop(entries, buckets, entry_count, symbol, next_slot, remaining_probes - 1u64),
+                                false -> PositionBucketLookup {
+                                        found: false,
+                                        slot_index: slot_index,
+                                        entry_index: EMPTY_BUCKET
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_slot_by_entry_index_loop(
+    buckets: @[u32],
+    target_entry_index: u32,
+    slot_index: u64,
+    remaining_probes: u64
+) -> u64
+    requires buckets.length > 0u64
+    requires slot_index < buckets.length
+    ensures result <= buckets.length
+    terminates by remaining_probes
+{
+    match remaining_probes == 0u64 {
+        true -> buckets.length,
+        false ->
+            match buckets[slot_index] == target_entry_index {
+                true -> slot_index,
+                false ->
+                    match buckets[slot_index] == EMPTY_BUCKET {
+                        true -> buckets.length,
+                        false -> {
+                            let next_slot: u64 = (slot_index + 1u64) & (buckets.length - 1u64);
+                            match next_slot < buckets.length {
+                                true -> find_slot_by_entry_index_loop(buckets, target_entry_index, next_slot, remaining_probes - 1u64),
+                                false -> buckets.length
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+machine backward_shift_delete_loop(
+    entries: @[DeclarationPositionEntry],
+    buckets: @mutable [u32],
+    entry_count: u64,
+    hole_slot: u64,
+    scan_slot: u64,
+    remaining_steps: u64
+)
+    requires entry_count <= entries.length
+    requires buckets.length > 0u64
+    requires hole_slot < buckets.length
+    requires scan_slot < buckets.length
+    terminates by remaining_steps
+{
+    match remaining_steps == 0u64 {
+        true -> {
+            buckets[hole_slot] = EMPTY_BUCKET;
+        },
+        false -> {
+            let candidate_entry: u32 = buckets[scan_slot];
+            match candidate_entry == EMPTY_BUCKET {
+                true -> {
+                    buckets[hole_slot] = EMPTY_BUCKET;
+                },
+                false -> {
+                    let candidate_position: u64 = candidate_entry as u64;
+                    match candidate_position < entry_count {
+                        false -> {
+                            buckets[hole_slot] = EMPTY_BUCKET;
+                        },
+                        true -> {
+                            let ideal_slot: u64 = hash_symbol_key(entries[candidate_position].symbol) & (buckets.length - 1u64);
+                            match ideal_slot < buckets.length {
+                                false -> {
+                                    buckets[hole_slot] = EMPTY_BUCKET;
+                                },
+                                true -> {
+                                    let distance_to_hole: u64 = cyclic_distance_from_ideal(ideal_slot, hole_slot, buckets.length);
+                                    let distance_to_scan: u64 = cyclic_distance_from_ideal(ideal_slot, scan_slot, buckets.length);
+                                    let next_hole: u64 = match distance_to_hole < distance_to_scan {
+                                        true -> {
+                                            buckets[hole_slot] = candidate_entry;
+                                            scan_slot
+                                        },
+                                        false -> hole_slot
+                                    };
+                                    let next_scan: u64 = (scan_slot + 1u64) & (buckets.length - 1u64);
+                                    match next_scan < buckets.length {
+                                        true -> backward_shift_delete_loop(entries, buckets, entry_count, next_hole, next_scan, remaining_steps - 1u64),
+                                        false -> {
+                                            buckets[next_hole] = EMPTY_BUCKET;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine record_symbol_position(
+    entries: @mutable [DeclarationPositionEntry],
+    buckets: @mutable [u32],
+    entry_count: u64,
+    symbol: SymbolKey,
+    declaration_position: u32,
+    is_generic: bool
+) -> u64
+    requires entry_count <= entries.length
+    ensures result <= entries.length
+{
+    match !is_valid_symbol_key(symbol) || buckets.length == 0u64 || (buckets.length & (buckets.length - 1u64)) != 0u64 {
+        true -> entry_count,
+        false -> {
+            let bucket_capacity: u64 = buckets.length;
+            let start_slot: u64 = hash_symbol_key(symbol) & (bucket_capacity - 1u64);
+            match start_slot < bucket_capacity {
+                false -> entry_count,
+                true -> {
+                    let lookup: PositionBucketLookup = find_symbol_slot_loop(entries, buckets, entry_count, symbol, start_slot, bucket_capacity);
+                    match lookup.found {
+                        true -> {
+                            let entry_position: u64 = lookup.entry_index as u64;
+                            match entry_position < entry_count && entry_position < entries.length {
+                                true -> {
+                                    let existing: DeclarationPositionEntry = entries[entry_position];
+                                    let next_first: u32 = min_position(existing.first_position, declaration_position);
+                                    let next_has_generic: bool = existing.has_first_generic || is_generic;
+                                    let next_generic: u32 = match is_generic {
+                                        true ->
+                                            match existing.has_first_generic {
+                                                true -> min_position(existing.first_generic_position, declaration_position),
+                                                false -> declaration_position
+                                            },
+                                        false -> existing.first_generic_position
+                                    };
+                                    entries[entry_position] = DeclarationPositionEntry {
+                                        symbol: existing.symbol,
+                                        first_position: next_first,
+                                        has_first_generic: next_has_generic,
+                                        first_generic_position: next_generic,
+                                        has_duplicate: true
+                                    };
+                                },
+                                false -> {
+                                }
+                            };
+                            entry_count
+                        },
+                        false ->
+                            match entry_count < entries.length && entry_count < MAX_INDEX_CAPACITY && lookup.slot_index < buckets.length && buckets[lookup.slot_index] == EMPTY_BUCKET {
+                                false -> entry_count,
+                                true -> {
+                                    entries[entry_count] = DeclarationPositionEntry {
+                                        symbol: symbol,
+                                        first_position: declaration_position,
+                                        has_first_generic: is_generic,
+                                        first_generic_position: match is_generic {
+                                            true -> declaration_position,
+                                            false -> 0u32
+                                        },
+                                        has_duplicate: false
+                                    };
+                                    buckets[lookup.slot_index] = entry_count as u32;
+                                    entry_count + 1u64
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine remove_symbol_position(
+    entries: @mutable [DeclarationPositionEntry],
+    buckets: @mutable [u32],
+    entry_count: u64,
+    symbol: SymbolKey
+) -> u64
+    requires entry_count <= entries.length
+    ensures result <= entries.length
+{
+    match !is_valid_symbol_key(symbol) || buckets.length == 0u64 || (buckets.length & (buckets.length - 1u64)) != 0u64 {
+        true -> entry_count,
+        false -> {
+            let bucket_capacity: u64 = buckets.length;
+            let start_slot: u64 = hash_symbol_key(symbol) & (bucket_capacity - 1u64);
+            match start_slot < bucket_capacity {
+                false -> entry_count,
+                true -> {
+                    let lookup: PositionBucketLookup = find_symbol_slot_loop(entries, buckets, entry_count, symbol, start_slot, bucket_capacity);
+                    let entry_position: u64 = lookup.entry_index as u64;
+                    match !lookup.found || entry_position >= entry_count || entry_position >= entries.length || lookup.slot_index >= bucket_capacity {
+                        true -> entry_count,
+                        false -> {
+                            let next_scan: u64 = (lookup.slot_index + 1u64) & (bucket_capacity - 1u64);
+                            match next_scan < bucket_capacity {
+                                true -> {
+                                    backward_shift_delete_loop(entries, buckets, entry_count, lookup.slot_index, next_scan, bucket_capacity);
+                                },
+                                false -> {
+                                    buckets[lookup.slot_index] = EMPTY_BUCKET;
+                                }
+                            };
+                            let last_entry_position: u64 = entry_count - 1u64;
+                            match entry_position < last_entry_position && last_entry_position <= MAX_INDEX_CAPACITY {
+                                true -> {
+                                    let moved_entry: DeclarationPositionEntry = entries[last_entry_position];
+                                    entries[entry_position] = moved_entry;
+                                    let moved_start: u64 = hash_symbol_key(moved_entry.symbol) & (bucket_capacity - 1u64);
+                                    match moved_start < bucket_capacity {
+                                        true -> {
+                                            let moved_slot: u64 = find_slot_by_entry_index_loop(
+                                                buckets,
+                                                last_entry_position as u32,
+                                                moved_start,
+                                                bucket_capacity
+                                            );
+                                            match moved_slot < bucket_capacity && entry_position <= MAX_INDEX_CAPACITY {
+                                                true -> {
+                                                    buckets[moved_slot] = entry_position as u32;
+                                                },
+                                                false -> {
+                                                }
+                                            };
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                },
+                                false -> {
+                                }
+                            };
+                            last_entry_position
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine lookup_symbol_position(
+    entries: @[DeclarationPositionEntry],
+    buckets: @[u32],
+    entry_count: u64,
+    symbol: SymbolKey
+) -> SymbolPositionOutcome
+    requires entry_count <= entries.length
+{
+    match !is_valid_symbol_key(symbol) || buckets.length == 0u64 || (buckets.length & (buckets.length - 1u64)) != 0u64 {
+        true -> SymbolPositionOutcome {
+                found: false,
+                first_position: 0u32,
+                has_first_generic: false,
+                first_generic_position: 0u32,
+                has_duplicate: false
+            },
+        false -> {
+            let bucket_capacity: u64 = buckets.length;
+            let start_slot: u64 = hash_symbol_key(symbol) & (bucket_capacity - 1u64);
+            match start_slot < bucket_capacity {
+                false ->
+                    SymbolPositionOutcome {
+                        found: false,
+                        first_position: 0u32,
+                        has_first_generic: false,
+                        first_generic_position: 0u32,
+                        has_duplicate: false
+                    },
+                true -> {
+                    let lookup: PositionBucketLookup = find_symbol_slot_loop(entries, buckets, entry_count, symbol, start_slot, bucket_capacity);
+                    let entry_position: u64 = lookup.entry_index as u64;
+                    match lookup.found && entry_position < entry_count && entry_position < entries.length {
+                        false ->
+                            SymbolPositionOutcome {
+                                found: false,
+                                first_position: 0u32,
+                                has_first_generic: false,
+                                first_generic_position: 0u32,
+                                has_duplicate: false
+                            },
+                        true -> {
+                            let found_entry: DeclarationPositionEntry = entries[entry_position];
+                            SymbolPositionOutcome {
+                                found: true,
+                                first_position: found_entry.first_position,
+                                has_first_generic: found_entry.has_first_generic,
+                                first_generic_position: found_entry.first_generic_position,
+                                has_duplicate: found_entry.has_duplicate
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine update_declaration_position_incremental(
+    entries: @mutable [DeclarationPositionEntry],
+    buckets: @mutable [u32],
+    entry_count: u64,
+    declaration_position: u32,
+    before_symbol: SymbolKey,
+    after_symbol: SymbolKey,
+    after_is_generic: bool
+) -> IncrementalUpdateOutcome
+    requires entry_count <= entries.length
+    ensures result.entry_count <= entries.length
+{
+    let existing_before: SymbolPositionOutcome = lookup_symbol_position(entries, buckets, entry_count, before_symbol);
+    match is_valid_symbol_key(before_symbol) && existing_before.found && (existing_before.has_duplicate || existing_before.first_position != declaration_position) {
+        true -> IncrementalUpdateOutcome { needs_full_rebuild: true, entry_count: entry_count },
+        false -> {
+            let count_after_remove: u64 = match is_valid_symbol_key(before_symbol) && existing_before.found {
+                true -> remove_symbol_position(entries, buckets, entry_count, before_symbol),
+                false -> entry_count
+            };
+            let count_after_insert: u64 = match is_valid_symbol_key(after_symbol) {
+                true -> record_symbol_position(entries, buckets, count_after_remove, after_symbol, declaration_position, after_is_generic),
+                false -> count_after_remove
+            };
+            IncrementalUpdateOutcome { needs_full_rebuild: false, entry_count: count_after_insert }
+        }
+    }
+}
