@@ -1,0 +1,158 @@
+use installation_inputs.omg as ii;
+
+public trait InstallationInputsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_installation_assumptions_and_duplicate_refusal()
+    satisfies InstallationInputsTests::run
+    crashes? Trap
+{
+    let callbacks: [u32; 2] = [20u32, 30u32];
+    let interrupts: [u32; 2] = [100u32, 200u32];
+    mutable boot_keys: [|ii|::KeyPair; 8];
+    mutable deliv_keys: [|ii|::KeyPair; 8];
+
+    // 1. Valid: same (entry=10, op=100) across Bootstrap and InterruptDelivery is allowed, plus callback entry 20.
+    let valid_rows: [|ii|::InstallationAssumptionRow; 3] = [
+        |ii|::InstallationAssumptionRow {
+            kind: |ii|::ASSUMPTION_BOOTSTRAP,
+            description_valid: true,
+            psi_id: 777u64,
+            profile_id: 3u32,
+            entry_machine_id: 10u32,
+            installation_op_id: 100u32
+        },
+        |ii|::InstallationAssumptionRow {
+            kind: |ii|::ASSUMPTION_INTERRUPT_DELIVERY,
+            description_valid: true,
+            psi_id: 777u64,
+            profile_id: 3u32,
+            entry_machine_id: 10u32,
+            installation_op_id: 100u32
+        },
+        |ii|::InstallationAssumptionRow {
+            kind: |ii|::ASSUMPTION_BOOTSTRAP,
+            description_valid: true,
+            psi_id: 777u64,
+            profile_id: 3u32,
+            entry_machine_id: 20u32,
+            installation_op_id: 200u32
+        }
+    ];
+    let r0: |ii|::ValidateResult = |ii|::validate_installation_environment_inputs(
+        777u64,
+        3u32,
+        10u32,
+        @callbacks[..],
+        @interrupts[..],
+        @valid_rows[..],
+        @mutable boot_keys[..],
+        @mutable deliv_keys[..]
+    );
+    assert_true(r0.code == |ii|::OK);
+    assert_true(r0.bootstrap_count == 2u64);
+    assert_true(r0.delivery_count == 1u64);
+
+    // 2. Duplicate same-kind (Bootstrap, entry=10, op=100) must be refused.
+    let dup_rows: [|ii|::InstallationAssumptionRow; 2] = [
+        |ii|::InstallationAssumptionRow {
+            kind: |ii|::ASSUMPTION_BOOTSTRAP,
+            description_valid: true,
+            psi_id: 777u64,
+            profile_id: 3u32,
+            entry_machine_id: 10u32,
+            installation_op_id: 100u32
+        },
+        |ii|::InstallationAssumptionRow {
+            kind: |ii|::ASSUMPTION_BOOTSTRAP,
+            description_valid: true,
+            psi_id: 777u64,
+            profile_id: 3u32,
+            entry_machine_id: 10u32,
+            installation_op_id: 100u32
+        }
+    ];
+    let r_dup: |ii|::ValidateResult = |ii|::validate_installation_environment_inputs(
+        777u64,
+        3u32,
+        10u32,
+        @callbacks[..],
+        @interrupts[..],
+        @dup_rows[..],
+        @mutable boot_keys[..],
+        @mutable deliv_keys[..]
+    );
+    assert_true(r_dup.code == |ii|::ERR_DUPLICATE_ASSUMPTION);
+
+    // 3. Unknown entry refused.
+    let bad_entry: [|ii|::InstallationAssumptionRow; 1] = [|ii|::InstallationAssumptionRow { kind: |ii|::ASSUMPTION_BOOTSTRAP, description_valid: true, psi_id: 777u64, profile_id: 3u32, entry_machine_id: 99u32, installation_op_id: 100u32 }];
+    let r_ent: |ii|::ValidateResult = |ii|::validate_installation_environment_inputs(
+        777u64,
+        3u32,
+        10u32,
+        @callbacks[..],
+        @interrupts[..],
+        @bad_entry[..],
+        @mutable boot_keys[..],
+        @mutable deliv_keys[..]
+    );
+    assert_true(r_ent.code == |ii|::ERR_UNKNOWN_ENTRY);
+}
+
+public machine test_private_entry_ram_scalars_and_observations()
+    satisfies InstallationInputsTests::run
+    crashes? Trap
+{
+    let views: [|ii|::AccessViewInputRow; 2] = [
+        |ii|::AccessViewInputRow { machine_id: 10u32, position: 0u32, view_id: 501u32 },
+        |ii|::AccessViewInputRow { machine_id: 10u32, position: 2u32, view_id: 502u32 }
+    ];
+    let inits: [|ii|::PrivateEntryRamInitRow; 2] = [
+        |ii|::PrivateEntryRamInitRow { position: 2u32, byte_len: 64u64 },
+        |ii|::PrivateEntryRamInitRow { position: 0u32, byte_len: 16u64 }
+    ];
+    mutable matched: [u32; 4];
+
+    let mr: |ii|::MatchRamResult = |ii|::match_private_entry_ram_inputs(10u32, @views[..], @inits[..], @mutable matched[..]);
+    assert_true(mr.code == |ii|::OK);
+    assert_true(mr.matched_count == 2u64);
+    assert_true(matched[0] == 502u32);
+    assert_true(matched[1] == 501u32);
+
+    // Undeclared position refused.
+    let bad_inits: [|ii|::PrivateEntryRamInitRow; 1] = [|ii|::PrivateEntryRamInitRow { position: 9u32, byte_len: 8u64 }];
+    let mr_bad: |ii|::MatchRamResult = |ii|::match_private_entry_ram_inputs(10u32, @views[..], @bad_inits[..], @mutable matched[..]);
+    assert_true(mr_bad.code == |ii|::ERR_PRIVATE_ENTRY_RAM_UNDECLARED);
+
+    // Scalar completion necessity (conditions discharge even when demand is 0).
+    assert_true(!|ii|::needs_scalar_completion(0u64, 0u64));
+    assert_true(|ii|::needs_scalar_completion(0u64, 1u64));
+    assert_true(|ii|::needs_scalar_completion(2u64, 0u64));
+
+    // Pipeline stage observations.
+    mutable obs: |ii|::PipelineObservation = |ii|::new_observation(3u32, |ii|::UNIT_APPLICATION);
+    |ii|::enter_stage(@mutable obs, |ii|::STAGE_INSTRUCTION_SELECTION);
+    |ii|::enter_stage(@mutable obs, |ii|::STAGE_IMAGE_EMISSION);
+    |ii|::enter_stage(@mutable obs, |ii|::STAGE_IMAGE_EMISSION);
+    |ii|::complete_observation(@mutable obs);
+    assert_true(obs.completed);
+    assert_true(|ii|::stage_count(@obs, |ii|::STAGE_INSTRUCTION_SELECTION) == 1u64);
+    assert_true(|ii|::stage_count(@obs, |ii|::STAGE_IMAGE_EMISSION) == 2u64);
+    assert_true(|ii|::stage_count(@obs, |ii|::STAGE_REGISTER_ALLOCATION) == 0u64);
+}
