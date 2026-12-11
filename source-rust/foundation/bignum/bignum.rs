@@ -14,8 +14,8 @@ mod magnitudes;
 mod tests;
 
 use magnitudes::{
-    add_magnitudes, cmp_magnitudes, div_rem_magnitudes, mul_add_u64_in_place, mul_magnitudes,
-    short_div_rem_in_place, sub_magnitudes,
+    add_magnitudes, cmp_magnitudes, div_rem_magnitudes, divide_by_limb_in_place,
+    mul_add_u64_in_place, mul_magnitudes, sub_magnitudes,
 };
 use std::cmp::Ordering;
 use std::fmt;
@@ -426,14 +426,14 @@ impl BigInt {
             return self.abs();
         }
         if self.magnitude.len() == 1 && other.magnitude.len() == 1 {
-            let mut x = self.magnitude[0];
-            let mut y = other.magnitude[0];
-            while y != 0 {
-                let rem = x % y;
-                x = y;
-                y = rem;
+            let mut dividend_limb = self.magnitude[0];
+            let mut divisor_limb = other.magnitude[0];
+            while divisor_limb != 0 {
+                let remainder_limb = dividend_limb % divisor_limb;
+                dividend_limb = divisor_limb;
+                divisor_limb = remainder_limb;
             }
-            return Self::from_u64(x);
+            return Self::from_u64(dividend_limb);
         }
         if let Some(bits) = other.power_of_two_exponent() {
             return Self::from_u64(1).shl_bits(bits.min(self.trailing_zero_bits()));
@@ -441,25 +441,25 @@ impl BigInt {
         if let Some(bits) = self.power_of_two_exponent() {
             return Self::from_u64(1).shl_bits(bits.min(other.trailing_zero_bits()));
         }
-        let mut a = self.abs();
-        let mut b = other.abs();
-        while !b.is_zero() {
-            if a.magnitude.len() == 1 && b.magnitude.len() == 1 {
-                let mut x = a.magnitude[0];
-                let mut y = b.magnitude[0];
-                while y != 0 {
-                    let rem = x % y;
-                    x = y;
-                    y = rem;
+        let mut dividend = self.abs();
+        let mut divisor = other.abs();
+        while !divisor.is_zero() {
+            if dividend.magnitude.len() == 1 && divisor.magnitude.len() == 1 {
+                let mut dividend_limb = dividend.magnitude[0];
+                let mut divisor_limb = divisor.magnitude[0];
+                while divisor_limb != 0 {
+                    let remainder_limb = dividend_limb % divisor_limb;
+                    dividend_limb = divisor_limb;
+                    divisor_limb = remainder_limb;
                 }
-                return Self::from_u64(x);
+                return Self::from_u64(dividend_limb);
             }
-            let (_, mut remainder) = a.div_rem(&b).expect("b is nonzero");
+            let (_, mut remainder) = dividend.div_rem(&divisor).expect("divisor is nonzero");
             remainder.negative = false;
-            a = b;
-            b = remainder;
+            dividend = divisor;
+            divisor = remainder;
         }
-        a
+        dividend
     }
 
     pub fn from_str_radix(text: &str, base: u32) -> Option<Self> {
@@ -607,7 +607,7 @@ impl fmt::Display for BigInt {
         let mut chunks: Vec<u64> = Vec::with_capacity(self.magnitude.len() + 1);
         let mut magnitude = self.magnitude.clone();
         while !magnitude.is_empty() {
-            let remainder = short_div_rem_in_place(&mut magnitude, CHUNK);
+            let remainder = divide_by_limb_in_place(&mut magnitude, CHUNK);
             chunks.push(remainder);
         }
         let mut chunks = chunks.into_iter().rev();

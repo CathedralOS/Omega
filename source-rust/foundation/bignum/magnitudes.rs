@@ -133,7 +133,7 @@ pub(super) fn div_rem_magnitudes(dividend: &[u64], divisor: &[u64]) -> (Vec<u64>
         return (Vec::new(), dividend.to_vec());
     }
     if divisor.len() == 1 {
-        let (quotient, remainder) = short_div_rem(dividend, divisor[0]);
+        let (quotient, remainder) = divide_by_limb(dividend, divisor[0]);
         return (
             quotient,
             if remainder == 0 {
@@ -206,24 +206,24 @@ fn sub_magnitudes_in_place(a: &mut Vec<u64>, b: &[u64]) {
     }
 }
 
-pub(super) fn short_div_rem(magnitude: &[u64], divisor: u64) -> (Vec<u64>, u64) {
-    debug_assert!(divisor != 0);
-    let mut quotient = magnitude.to_vec();
-    let remainder = short_div_rem_in_place(&mut quotient, divisor);
+pub(super) fn divide_by_limb(dividend_limbs: &[u64], divisor_limb: u64) -> (Vec<u64>, u64) {
+    debug_assert!(divisor_limb != 0);
+    let mut quotient = dividend_limbs.to_vec();
+    let remainder = divide_by_limb_in_place(&mut quotient, divisor_limb);
     (quotient, remainder)
 }
 
-pub(super) fn short_div_rem_in_place(magnitude: &mut Vec<u64>, divisor: u64) -> u64 {
-    debug_assert!(divisor != 0);
+pub(super) fn divide_by_limb_in_place(dividend_limbs: &mut Vec<u64>, divisor_limb: u64) -> u64 {
+    debug_assert!(divisor_limb != 0);
     let mut remainder = 0u128;
-    let divisor = u128::from(divisor);
-    for limb in magnitude.iter_mut().rev() {
-        let accumulator = (remainder << 64) | u128::from(*limb);
-        *limb = (accumulator / divisor) as u64;
-        remainder = accumulator % divisor;
+    let divisor_limb = u128::from(divisor_limb);
+    for limb in dividend_limbs.iter_mut().rev() {
+        let combined_dividend = (remainder << 64) | u128::from(*limb);
+        *limb = (combined_dividend / divisor_limb) as u64;
+        remainder = combined_dividend % divisor_limb;
     }
-    while magnitude.last() == Some(&0) {
-        magnitude.pop();
+    while dividend_limbs.last() == Some(&0) {
+        dividend_limbs.pop();
     }
     remainder as u64
 }
