@@ -4,8 +4,10 @@
 //! an exact widening; it never cancels arbitrary narrowing or supplies a fact
 //! about a future result. IEEE comparison and raw identity remain separate.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
+use std::hash::BuildHasher;
 
+use arena::BuildIndexHasher;
 use numerics::float_projection::FloatProjectionContractIdentity;
 use numerics::float_semantics::{
     FloatFormat, FloatMeaning, FloatSemanticContractIdentity, FloatSemanticEvaluationError,
@@ -87,14 +89,14 @@ fn equation(proposition: &Proposition) -> Result<&ClauseIdentity, FloatMeaningNo
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum Operand {
     Format(IeeeFloatFormat),
     Meaning(usize),
     Integer(ScalarTerm),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum Value {
     Projection(ScalarTerm, FloatProjectionContractIdentity),
     Literal(IeeeFloatValue),
@@ -128,7 +130,11 @@ struct Normalization {
     users: Vec<Vec<usize>>,
     literals: Vec<Option<IeeeFloatValue>>,
     represented: Vec<bool>,
-    keys: BTreeMap<Value, usize>,
+    /// Open-addressed power-of-two bucket table storing `id + 1` (0 = empty),
+    /// keyed by `self.active_keys[id]`. Replaces `BTreeMap<Value, usize>` with
+    /// zero duplicate key storage and backward-shift deletion.
+    key_buckets: Vec<u32>,
+    key_count: usize,
     active_keys: Vec<Value>,
     pending: VecDeque<usize>,
     queued: Vec<bool>,
@@ -213,13 +219,117 @@ impl Normalization {
             users: Vec::new(),
             literals: Vec::new(),
             represented: Vec::new(),
-            keys: BTreeMap::new(),
+            key_buckets: Vec::new(),
+            key_count: 0,
             active_keys: Vec::new(),
             pending: VecDeque::new(),
             queued: Vec::new(),
             work: 0,
             catalog,
         })
+    }
+
+    #[inline]
+    fn hash_value(value: &Value) -> usize {
+        BuildIndexHasher.hash_one(value) as usize
+    }
+
+    fn find_key(&self, key: &Value) -> Option<usize> {
+        if self.key_buckets.is_empty() {
+            return None;
+        }
+        let mask = self.key_buckets.len() - 1;
+        let mut slot = Self::hash_value(key) & mask;
+        loop {
+            let stored = self.key_buckets[slot];
+            if stored == 0 {
+                return None;
+            }
+            let id = (stored - 1) as usize;
+            if self.active_keys[id] == *key {
+                return Some(id);
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+
+    fn rehash_keys(&mut self, next_cap: usize) {
+        let mut buckets = vec![0u32; next_cap];
+        let mask = next_cap - 1;
+        for &stored in &self.key_buckets {
+            if stored == 0 {
+                continue;
+            }
+            let id = (stored - 1) as usize;
+            let mut slot = Self::hash_value(&self.active_keys[id]) & mask;
+            while buckets[slot] != 0 {
+                slot = (slot + 1) & mask;
+            }
+            buckets[slot] = stored;
+        }
+        self.key_buckets = buckets;
+    }
+
+    fn insert_key_or_existing(&mut self, id: usize) -> Option<usize> {
+        if self.key_buckets.is_empty() {
+            self.key_buckets = vec![0u32; 32];
+        } else if (self.key_count + 1) * 4 >= self.key_buckets.len() * 3 {
+            let next_cap = self.key_buckets.len() * 2;
+            self.rehash_keys(next_cap);
+        }
+        let mask = self.key_buckets.len() - 1;
+        let mut slot = Self::hash_value(&self.active_keys[id]) & mask;
+        loop {
+            let stored = self.key_buckets[slot];
+            if stored == 0 {
+                self.key_buckets[slot] = (id + 1) as u32;
+                self.key_count += 1;
+                return None;
+            }
+            let other = (stored - 1) as usize;
+            if self.active_keys[other] == self.active_keys[id] {
+                return Some(other);
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+
+    fn remove_key_if_owner(&mut self, id: usize) {
+        if self.key_buckets.is_empty() {
+            return;
+        }
+        let mask = self.key_buckets.len() - 1;
+        let mut slot = Self::hash_value(&self.active_keys[id]) & mask;
+        loop {
+            let stored = self.key_buckets[slot];
+            if stored == 0 {
+                return;
+            }
+            let other = (stored - 1) as usize;
+            if other == id {
+                self.key_count -= 1;
+                let mut empty = slot;
+                let mut cur = (empty + 1) & mask;
+                loop {
+                    let cur_stored = self.key_buckets[cur];
+                    if cur_stored == 0 {
+                        self.key_buckets[empty] = 0;
+                        return;
+                    }
+                    let cur_id = (cur_stored - 1) as usize;
+                    let home = Self::hash_value(&self.active_keys[cur_id]) & mask;
+                    if empty.wrapping_sub(home) & mask < cur.wrapping_sub(home) & mask {
+                        self.key_buckets[empty] = cur_stored;
+                        empty = cur;
+                    }
+                    cur = (cur + 1) & mask;
+                }
+            }
+            if self.active_keys[other] == self.active_keys[id] {
+                return;
+            }
+            slot = (slot + 1) & mask;
+        }
     }
 
     fn spend(&mut self, count: usize) -> Result<(), FloatMeaningNormalizationError> {
@@ -288,13 +398,13 @@ impl Normalization {
         let key = match &value {
             Value::Application { .. } => {
                 let canonical = canonical_key_in(&mut self.parents, &value);
-                if let Some(&found) = self.keys.get(&canonical) {
+                if let Some(found) = self.find_key(&canonical) {
                     return Ok(found);
                 }
                 canonical
             }
             _ => {
-                if let Some(&found) = self.keys.get(&value) {
+                if let Some(found) = self.find_key(&value) {
                     return Ok(found);
                 }
                 value.clone()
@@ -321,8 +431,9 @@ impl Normalization {
                 }
             }
         }
-        self.keys.insert(key.clone(), id);
         self.active_keys.push(key);
+        let existing = self.insert_key_or_existing(id);
+        debug_assert!(existing.is_none());
         let application = matches!(value, Value::Application { .. });
         self.values.push(value);
         if application {
@@ -409,18 +520,10 @@ impl Normalization {
             self.spend(1)?;
             let key = canonical_key_in(&mut self.parents, &self.values[id]);
             if key != self.active_keys[id] {
-                let old = std::mem::replace(&mut self.active_keys[id], key.clone());
-                if self.keys.get(&old) == Some(&id) {
-                    self.keys.remove(&old);
-                }
-                match self.keys.entry(key.clone()) {
-                    std::collections::btree_map::Entry::Occupied(entry) => {
-                        let other = *entry.get();
-                        self.join(id, other)?;
-                    }
-                    std::collections::btree_map::Entry::Vacant(entry) => {
-                        entry.insert(id);
-                    }
+                self.remove_key_if_owner(id);
+                self.active_keys[id] = key.clone();
+                if let Some(other) = self.insert_key_or_existing(id) {
+                    self.join(id, other)?;
                 }
             }
             let Value::Application {

@@ -1,0 +1,360 @@
+// Zero-clone open-addressed float-meaning e-graph hashconsing with
+// backward-shift deletion and congruence-closure repair.
+// Mirrors `source-rust/subsystems/compiler/psi/semantics/proofs/bounded/
+// {floating_point/meaning/meaning.rs, bounded_denotation/propositions/float_meaning.rs}` 1:1.
+
+public const EGRAPH_MAX_NODES: u64 = 64u64;
+public const EGRAPH_BUCKET_CAP: u64 = 128u64;
+public const EGRAPH_BUCKET_MASK: u64 = 127u64;
+public const EGRAPH_NOT_FOUND: u64 = 18446744073709551615u64;
+
+public const KEY_KIND_LEAF: u8 = 0u8;
+public const KEY_KIND_UNARY: u8 = 1u8;
+public const KEY_KIND_BINARY: u8 = 2u8;
+
+public data EGraphKey [copy] {
+    kind: u8;
+    contract: u32;
+    format: u8;
+    arg0: u64;
+    arg1: u64;
+}
+
+public data EGraphHashcons {
+    node_count: u64;
+    parents: [u64; 64];
+    active_keys: [EGraphKey; 64];
+    key_buckets: [u32; 128];
+    key_count: u64;
+}
+
+public data InsertKeyResult [copy] {
+    had_existing: bool;
+    existing_id: u64;
+}
+
+public data InternResult [copy] {
+    ok: bool;
+    id: u64;
+    was_existing: bool;
+}
+
+public data RepairResult [copy] {
+    merged: bool;
+    other_id: u64;
+}
+
+public machine egraph_hashcons_new(
+) -> EGraphHashcons {
+    zero_value::<EGraphHashcons>()
+}
+
+public machine egraph_key_eq(
+    a: EGraphKey,
+    b: EGraphKey
+) -> bool {
+    a.kind == b.kind && a.contract == b.contract && a.format == b.format && a.arg0 == b.arg0 && a.arg1 == b.arg1
+}
+
+public machine egraph_key_hash(
+    k: EGraphKey
+) -> u64 {
+    let head: u64 = ((k.kind as u64) << 40u64) | ((k.format as u64) << 32u64) | (k.contract as u64);
+    let h: u64 = (head *% 11400714819323198485u64) ^ (k.arg0 *% 5871781006564002453u64) ^ (k.arg1 *% 13787848793156543929u64);
+    h ^ (h >> 32u64)
+}
+
+machine find_root_loop(
+    parents: @[u64; 64],
+    cur: u64,
+    fuel: u64
+) -> u64
+    requires cur < 64u64
+    ensures result < 64u64
+    terminates by fuel
+{
+    match fuel == 0u64 {
+        true -> cur,
+        false -> {
+            let p: u64 = parents[cur];
+            match p == cur || p >= 64u64 {
+                true -> cur,
+                false -> find_root_loop(parents, p, fuel - 1u64)
+            }
+        }
+    }
+}
+
+public machine egraph_root(
+    eg: @EGraphHashcons,
+    id: u64
+) -> u64
+    requires id < 64u64
+    ensures result < 64u64
+{
+    find_root_loop(@eg.parents, id, 64u64)
+}
+
+public machine egraph_canonical_key(
+    eg: @EGraphHashcons,
+    raw: EGraphKey
+) -> EGraphKey {
+    match raw.kind == KEY_KIND_LEAF {
+        true -> raw,
+        false -> {
+            let r0: u64 = match raw.arg0 < 64u64 {
+                true -> egraph_root(eg, raw.arg0),
+                false -> raw.arg0
+            };
+            let r1: u64 = match raw.kind == KEY_KIND_BINARY && raw.arg1 < 64u64 {
+                true -> egraph_root(eg, raw.arg1),
+                false -> raw.arg1
+            };
+            EGraphKey {
+                kind: raw.kind,
+                contract: raw.contract,
+                format: raw.format,
+                arg0: r0,
+                arg1: r1
+            }
+        }
+    }
+}
+
+machine find_key_probe(
+    eg: @EGraphHashcons,
+    key: EGraphKey,
+    slot: u64,
+    rem: u64
+) -> u64
+    requires slot < 128u64
+    terminates by rem
+{
+    match rem == 0u64 {
+        true -> EGRAPH_NOT_FOUND,
+        false -> {
+            let stored: u32 = eg.key_buckets[slot];
+            match stored == 0u32 {
+                true -> EGRAPH_NOT_FOUND,
+                false -> {
+                    let id: u64 = (stored - 1u32) as u64;
+                    match id < 64u64 && egraph_key_eq(eg.active_keys[id], key) {
+                        true -> id,
+                        false -> find_key_probe(eg, key, (slot + 1u64) & EGRAPH_BUCKET_MASK, rem - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine egraph_find_key(
+    eg: @EGraphHashcons,
+    key: EGraphKey
+) -> u64 {
+    let start: u64 = egraph_key_hash(key) & EGRAPH_BUCKET_MASK;
+    find_key_probe(eg, key, start, EGRAPH_BUCKET_CAP)
+}
+
+machine insert_key_probe(
+    eg: @mutable EGraphHashcons,
+    id: u64,
+    key: EGraphKey,
+    slot: u64,
+    rem: u64
+) -> InsertKeyResult
+    requires id < 64u64 && slot < 128u64
+    terminates by rem
+{
+    match rem == 0u64 {
+        true -> InsertKeyResult { had_existing: false, existing_id: 0u64 },
+        false -> {
+            let stored: u32 = eg.key_buckets[slot];
+            match stored == 0u32 {
+                true -> {
+                    eg.key_buckets[slot] = (id + 1u64) as u32;
+                    eg.key_count = match eg.key_count < 128u64 {
+                        true -> eg.key_count + 1u64,
+                        false -> eg.key_count
+                    };
+                    InsertKeyResult { had_existing: false, existing_id: 0u64 }
+                },
+                false -> {
+                    let other: u64 = (stored - 1u32) as u64;
+                    match other < 64u64 && egraph_key_eq(eg.active_keys[other], key) {
+                        true -> InsertKeyResult { had_existing: true, existing_id: other },
+                        false -> insert_key_probe(eg, id, key, (slot + 1u64) & EGRAPH_BUCKET_MASK, rem - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors backward-shift deletion in `meaning.rs::remove_key_if_owner` and
+// `float_meaning.rs::remove_key_if_owner` 1:1.
+machine backward_shift_loop(
+    eg: @mutable EGraphHashcons,
+    empty: u64,
+    cur: u64,
+    rem: u64
+)
+    requires empty < 128u64 && cur < 128u64
+    terminates by rem
+{
+    match rem == 0u64 {
+        true -> {
+            eg.key_buckets[empty] = 0u32;
+        },
+        false -> {
+            let cur_stored: u32 = eg.key_buckets[cur];
+            match cur_stored == 0u32 {
+                true -> {
+                    eg.key_buckets[empty] = 0u32;
+                },
+                false -> {
+                    let cur_id: u64 = (cur_stored - 1u32) as u64;
+                    let should_shift: bool = match cur_id < 64u64 {
+                        true -> {
+                            let home: u64 = egraph_key_hash(eg.active_keys[cur_id]) & EGRAPH_BUCKET_MASK;
+                            let dist_empty: u64 = (empty -% home) & EGRAPH_BUCKET_MASK;
+                            let dist_cur: u64 = (cur -% home) & EGRAPH_BUCKET_MASK;
+                            dist_empty < dist_cur
+                        },
+                        false -> false
+                    };
+                    let next_cur: u64 = (cur + 1u64) & EGRAPH_BUCKET_MASK;
+                    match should_shift {
+                        true -> {
+                            eg.key_buckets[empty] = cur_stored;
+                            backward_shift_loop(eg, cur, next_cur, rem - 1u64)
+                        },
+                        false -> backward_shift_loop(eg, empty, next_cur, rem - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine remove_key_probe(
+    eg: @mutable EGraphHashcons,
+    id: u64,
+    old_key: EGraphKey,
+    slot: u64,
+    rem: u64
+)
+    requires id < 64u64 && slot < 128u64
+    terminates by rem
+{
+    match rem == 0u64 {
+        true -> {
+        },
+        false -> {
+            let stored: u32 = eg.key_buckets[slot];
+            match stored == 0u32 {
+                true -> {
+                },
+                false -> {
+                    let other: u64 = (stored - 1u32) as u64;
+                    match other == id {
+                        true -> {
+                            eg.key_count = match eg.key_count > 0u64 {
+                                true -> eg.key_count - 1u64,
+                                false -> 0u64
+                            };
+                            backward_shift_loop(eg, slot, (slot + 1u64) & EGRAPH_BUCKET_MASK, EGRAPH_BUCKET_CAP)
+                        },
+                        false ->
+                            match other < 64u64 && egraph_key_eq(eg.active_keys[other], old_key) {
+                                true -> {
+                                },
+                                false -> remove_key_probe(eg, id, old_key, (slot + 1u64) & EGRAPH_BUCKET_MASK, rem - 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine egraph_remove_key_if_owner(
+    eg: @mutable EGraphHashcons,
+    id: u64
+)
+    requires id < 64u64
+{
+    let old_key: EGraphKey = eg.active_keys[id];
+    let start: u64 = egraph_key_hash(old_key) & EGRAPH_BUCKET_MASK;
+    remove_key_probe(eg, id, old_key, start, EGRAPH_BUCKET_CAP)
+}
+
+public machine egraph_intern(
+    eg: @mutable EGraphHashcons,
+    raw: EGraphKey
+) -> InternResult {
+    let key: EGraphKey = egraph_canonical_key(eg, raw);
+    let existing: u64 = egraph_find_key(eg, key);
+    match existing != EGRAPH_NOT_FOUND {
+        true -> InternResult { ok: true, id: existing, was_existing: true },
+        false ->
+            match eg.node_count >= 64u64 {
+                true -> InternResult { ok: false, id: 0u64, was_existing: false },
+                false -> {
+                    let id: u64 = eg.node_count;
+                    eg.node_count = id + 1u64;
+                    eg.parents[id] = id;
+                    eg.active_keys[id] = key;
+                    let start: u64 = egraph_key_hash(key) & EGRAPH_BUCKET_MASK;
+                    _ = insert_key_probe(eg, id, key, start, EGRAPH_BUCKET_CAP);
+                    InternResult { ok: true, id: id, was_existing: false }
+                }
+            }
+    }
+}
+
+public machine egraph_union(
+    eg: @mutable EGraphHashcons,
+    a: u64,
+    b: u64
+)
+    requires a < 64u64 && b < 64u64
+{
+    let ra: u64 = egraph_root(eg, a);
+    let rb: u64 = egraph_root(eg, b);
+    match ra == rb {
+        true -> {
+        },
+        false -> {
+            eg.parents[rb] = ra;
+        }
+    }
+}
+
+// Mirrors `meaning.rs::finish` / `float_meaning.rs::finish` congruence repair step 1:1.
+public machine egraph_repair_node(
+    eg: @mutable EGraphHashcons,
+    id: u64,
+    raw: EGraphKey
+) -> RepairResult
+    requires id < 64u64
+{
+    let new_key: EGraphKey = egraph_canonical_key(eg, raw);
+    let old_key: EGraphKey = eg.active_keys[id];
+    match egraph_key_eq(old_key, new_key) {
+        true -> RepairResult { merged: false, other_id: id },
+        false -> {
+            egraph_remove_key_if_owner(eg, id);
+            eg.active_keys[id] = new_key;
+            let start: u64 = egraph_key_hash(new_key) & EGRAPH_BUCKET_MASK;
+            let ins: InsertKeyResult = insert_key_probe(eg, id, new_key, start, EGRAPH_BUCKET_CAP);
+            match ins.had_existing && ins.existing_id != id && ins.existing_id < 64u64 {
+                true -> {
+                    egraph_union(eg, id, ins.existing_id);
+                    RepairResult { merged: true, other_id: ins.existing_id }
+                },
+                false -> RepairResult { merged: false, other_id: id }
+            }
+        }
+    }
+}
