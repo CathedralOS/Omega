@@ -1954,8 +1954,8 @@ machine lower_cast_after_contract_projection(
     terminates?
 {
     mutable cs: |cst|::CheckState;
-    let valid: [u8; 171] = "data Packet [copy] { value: u16; other: u16; } machine project(packet: Packet, n: u64) -> u64 requires n == packet.value as u64 ensures result == packet.value as u64 { n }";
-    let invalid: [u8; 171] = "data Packet [copy] { value: u16; other: u16; } machine project(packet: Packet, n: u64) -> u64 requires n == packet.value as u64 ensures result == packet.other as u64 { n }";
+    let valid: [u8; 175] = "data Packet [copy] { value: u16; other: u16; } machine project(packet: Packet, n: u64) -> u64 requires n == (packet.value as u64) ensures result == (packet.value as u64) { n }";
+    let invalid: [u8; 175] = "data Packet [copy] { value: u16; other: u16; } machine project(packet: Packet, n: u64) -> u64 requires n == (packet.value as u64) ensures result == (packet.other as u64) { n }";
     require_true(|index|::scan_file(@valid[..], ts, prog));
     let valid_did: u64 = find_last_machine_did(prog);
     require_true(lower_plain(@valid[..], prog, mono, valid_did, ts, ir) && ir.ok && |chk|::check_machine(prog, ir, @mutable cs));
@@ -2113,4 +2113,25 @@ machine lower_selected_const_index_leaf(
     selected.arg_count = 0;
     let missing: |lcor|::ExprResult = |llfp|::lower_contract_index_sub(@src[..], prog, @clause, 1, 6, owner, 0, 6, @selected, ir);
     require_true(missing.val_id == 0 && !ir.ok);
+}
+
+machine lower_contract_nested_fixed_extent(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable cs: |cst|::CheckState;
+    let valid: [u8; 146] = "data Cell [copy] { bytes: [u8; 4]; } data Row [copy] { cell: Cell; } machine extent(row: Row) -> u64 ensures result == row.cell.bytes.length { 4 }";
+    let invalid: [u8; 146] = "data Cell [copy] { bytes: [u8; 4]; } data Row [copy] { cell: Cell; } machine extent(row: Row) -> u64 ensures result == row.cell.bytes.length { 5 }";
+    require_true(|index|::scan_file(@valid[..], ts, prog));
+    let valid_did: u64 = find_last_machine_did(prog);
+    require_true(lower_plain(@valid[..], prog, mono, valid_did, ts, ir) && ir.ok && |chk|::check_machine(prog, ir, @mutable cs));
+    require_true(|index|::scan_file(@invalid[..], ts, prog));
+    let invalid_did: u64 = find_last_machine_did(prog);
+    require_true(lower_plain(@invalid[..], prog, mono, invalid_did, ts, ir) && ir.ok && !|chk|::check_machine(prog, ir, @mutable cs));
 }
