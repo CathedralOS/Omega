@@ -1,0 +1,208 @@
+use result_dispatch_terms.omg as rdt;
+use open_index_profile.omg as oip;
+
+public trait IdentityAndDispatchTermsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_result_dispatch_terms()
+    satisfies IdentityAndDispatchTermsTests::run
+    crashes? Trap
+{
+    let types: [|rdt|::TypeRefNode; 3] = [
+        |rdt|::TypeRefNode {
+            kind: |rdt|::TypeRefKind::Reference,
+            inner: 1u32,
+            constraints_start: 0u64,
+            constraints_len: 0u64
+        },
+        |rdt|::TypeRefNode {
+            kind: |rdt|::TypeRefKind::Reference,
+            inner: 2u32,
+            constraints_start: 0u64,
+            constraints_len: 0u64
+        },
+        |rdt|::TypeRefNode {
+            kind: |rdt|::TypeRefKind::Constrained,
+            inner: 2u32,
+            constraints_start: 0u64,
+            constraints_len: 0u64
+        }
+    ];
+    require_true(|rdt|::peel_references(@types[..], 0u32, 8u64) == 2u32);
+
+    // Domain 0: alias of [Domain 1, Domain 2]
+    // Domain 1: refines Domain 2
+    // Domain 2: leaf domain (semantic_id 20)
+    // Domain 3: self-cyclic alias (guards against cycles)
+    let domains: [|rdt|::DomainDefNode; 4] = [
+        |rdt|::DomainDefNode {
+            symbol: 0u32,
+            semantic_id: 10u32,
+            is_alias: true,
+            constituents_start: 0u64,
+            constituents_len: 2u64,
+            has_refinement_parent: false,
+            parent_symbol: 0u32,
+            parent_semantic_id: 0u32
+        },
+        |rdt|::DomainDefNode {
+            symbol: 1u32,
+            semantic_id: 11u32,
+            is_alias: false,
+            constituents_start: 0u64,
+            constituents_len: 0u64,
+            has_refinement_parent: true,
+            parent_symbol: 2u32,
+            parent_semantic_id: 0u32
+        },
+        |rdt|::DomainDefNode {
+            symbol: 2u32,
+            semantic_id: 20u32,
+            is_alias: false,
+            constituents_start: 0u64,
+            constituents_len: 0u64,
+            has_refinement_parent: false,
+            parent_symbol: 0u32,
+            parent_semantic_id: 0u32
+        },
+        |rdt|::DomainDefNode {
+            symbol: 3u32,
+            semantic_id: 30u32,
+            is_alias: true,
+            constituents_start: 2u64,
+            constituents_len: 1u64,
+            has_refinement_parent: false,
+            parent_symbol: 0u32,
+            parent_semantic_id: 0u32
+        }
+    ];
+    let constituents: [|rdt|::ConstituentNode; 3] = [
+        |rdt|::ConstituentNode {
+            domain_symbol: 1u32,
+            has_type_params: false,
+            semantic_domain: 0u32
+        },
+        |rdt|::ConstituentNode {
+            domain_symbol: 2u32,
+            has_type_params: true,
+            semantic_domain: 25u32
+        },
+        |rdt|::ConstituentNode {
+            domain_symbol: 3u32,
+            has_type_params: false,
+            semantic_domain: 0u32
+        }
+    ];
+
+    mutable work: [|rdt|::ExpandWorkItem; 16] = zero_value::<[|rdt|::ExpandWorkItem; 16]>();
+    mutable alias_stack: [u32; 8] = zero_value::<[u32; 8]>();
+    mutable out: [|rdt|::DispatchTerm; 8] = zero_value::<[|rdt|::DispatchTerm; 8]>();
+
+    let n: u64 = |rdt|::collect_declared_dispatch_terms(
+        @domains[..],
+        @constituents[..],
+        0u32,
+        10u32,
+        @mutable work[..],
+        @mutable alias_stack[..],
+        @mutable out[..],
+        0u64
+    );
+    // Constituent 1 expands parent 2 (id 20) then emits 1 (id 11); constituent 2 emits parameterized id 25
+    require_true(n == 3u64 && out[0].id == 20u32 && out[1].id == 11u32 && out[2].id == 25u32);
+
+    let cyc: u64 = |rdt|::collect_declared_dispatch_terms(
+        @domains[..],
+        @constituents[..],
+        3u32,
+        30u32,
+        @mutable work[..],
+        @mutable alias_stack[..],
+        @mutable out[..],
+        0u64
+    );
+    require_true(cyc == 0u64);
+}
+
+public machine test_open_index_profile()
+    satisfies IdentityAndDispatchTermsTests::run
+    crashes? Trap
+{
+    let sat_i32: |oip|::CoreOperandCarrier = |oip|::CoreOperandCarrier {
+        kind: |oip|::CarrierKind::PolicyFixed,
+        signed: true,
+        width: 32u32,
+        policy: |oip|::ArithPolicy::Saturating
+    };
+    let sat_u32: |oip|::CoreOperandCarrier = |oip|::CoreOperandCarrier {
+        kind: |oip|::CarrierKind::PolicyFixed,
+        signed: false,
+        width: 32u32,
+        policy: |oip|::ArithPolicy::Saturating
+    };
+    let trap_u32: |oip|::CoreOperandCarrier = |oip|::CoreOperandCarrier {
+        kind: |oip|::CarrierKind::PolicyFixed,
+        signed: false,
+        width: 32u32,
+        policy: |oip|::ArithPolicy::Trapping
+    };
+    let exact_u32: |oip|::CoreOperandCarrier = |oip|::CoreOperandCarrier {
+        kind: |oip|::CarrierKind::ExactFixed,
+        signed: false,
+        width: 32u32,
+        policy: |oip|::ArithPolicy::Exact
+    };
+
+    let p_sat_signed: |oip|::CoreBinaryProfile = |oip|::core_binary_profile(|oip|::BinaryOp::Add, sat_i32);
+    require_true(!p_sat_signed.associative && p_sat_signed.commutative);
+
+    let p_sat_unsigned: |oip|::CoreBinaryProfile = |oip|::core_binary_profile(|oip|::BinaryOp::Add, sat_u32);
+    require_true(p_sat_unsigned.associative && p_sat_unsigned.commutative);
+
+    let p_trap: |oip|::CoreBinaryProfile = |oip|::core_binary_profile(|oip|::BinaryOp::Add, trap_u32);
+    require_true(!p_trap.associative && !p_trap.commutative);
+
+    let combined: |oip|::CoreOperandCarrier = |oip|::combine_exact_operand_carriers(sat_u32, exact_u32);
+    let ck: |oip|::CarrierKind = combined.kind;
+    let is_policy: bool = match ck {
+        |oip|::CarrierKind::PolicyFixed -> true,
+        |oip|::CarrierKind::ExactUnsized -> false,
+        |oip|::CarrierKind::ExactFixed -> false,
+        |oip|::CarrierKind::Boolean -> false,
+        |oip|::CarrierKind::Other -> false
+    };
+    require_true(is_policy && !combined.signed && combined.width == 32u32);
+
+    mutable terms: [|oip|::TermAtom; 4] = [
+        |oip|::TermAtom { key: 1u32, is_neutral: true },
+        |oip|::TermAtom { key: 2u32, is_neutral: false },
+        |oip|::TermAtom { key: 3u32, is_neutral: true },
+        |oip|::TermAtom { key: 4u32, is_neutral: false }
+    ];
+    let kept: u64 = |oip|::filter_neutrals_in_place(@mutable terms[..], 4u64);
+    require_true(kept == 2u64 && terms[0].key == 2u32 && terms[1].key == 4u32);
+
+    mutable all_neutral: [|oip|::TermAtom; 2] = [
+        |oip|::TermAtom { key: 7u32, is_neutral: true },
+        |oip|::TermAtom { key: 8u32, is_neutral: true }
+    ];
+    let kept_all: u64 = |oip|::filter_neutrals_in_place(@mutable all_neutral[..], 2u64);
+    require_true(kept_all == 1u64 && all_neutral[0].key == 7u32);
+}

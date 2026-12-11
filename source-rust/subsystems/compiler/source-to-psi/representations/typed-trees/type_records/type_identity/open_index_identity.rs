@@ -204,7 +204,7 @@ impl CanonicalIndex {
 
     pub(crate) fn from_closed_boolean(value: bool) -> Self {
         Self {
-            identity: atom(IndexForm::Boolean, &value.to_string()),
+            identity: atom(IndexForm::Boolean, if value { "true" } else { "false" }),
             closed: Some(ClosedIndexValue::Boolean(value)),
             carrier: CoreOperandCarrier::Boolean,
             rejected: false,
@@ -683,7 +683,7 @@ fn is_neutral(
                 value,
                 landing: Some(landing),
             }),
-        ) if value == &BigInt::from_u64(1) => {
+        ) if value.is_one() => {
             integer_landing_matches_carrier(*landing, effective_carrier)
                 && carrier_admits_integer(effective_carrier, value)
         }
@@ -693,7 +693,7 @@ fn is_neutral(
                 value,
                 landing: None,
             }),
-        ) => value == &BigInt::from_u64(1) && carrier_admits_integer(effective_carrier, value),
+        ) => value.is_one() && carrier_admits_integer(effective_carrier, value),
         (CoreNeutral::True, Some(ClosedIndexValue::Boolean(true))) => {
             effective_carrier == CoreOperandCarrier::Boolean
         }
@@ -727,10 +727,10 @@ fn carrier_admits_integer(carrier: CoreOperandCarrier, value: &BigInt) -> bool {
     }
 }
 
-fn encode_binary_pair(key: CoreChainKey, left: &str, right: &str) -> String {
+fn encode_binary_pair(key: CoreChainKey, left: String, right: String) -> String {
     let operator = index_binary_operator_name(key.operator);
     if key.written_policy == ArithmeticDomain::Exact {
-        return compound(operator, [left.to_owned(), right.to_owned()]);
+        return compound(operator, [left, right]);
     }
     let carriers = key
         .policy_operands
@@ -740,7 +740,7 @@ fn encode_binary_pair(key: CoreChainKey, left: &str, right: &str) -> String {
         operator,
         std::iter::once(policy)
             .chain(carriers.map(|carrier| atom(Label::Type, &carrier.to_string())))
-            .chain([left.to_owned(), right.to_owned()]),
+            .chain([left, right]),
     )
 }
 
@@ -752,7 +752,7 @@ fn encode_binary_chain(key: CoreChainKey, terms: &[CanonicalIndex]) -> String {
         .identity
         .clone();
     for term in reversed {
-        encoded = encode_binary_pair(key, &term.identity, &encoded);
+        encoded = encode_binary_pair(key, term.identity.clone(), encoded);
     }
     encoded
 }
@@ -858,7 +858,7 @@ pub(crate) fn normalize_binary(
     };
 
     if profile == CoreBinaryProfile::NONE {
-        let identity = encode_binary_pair(key, &left.identity, &right.identity);
+        let identity = encode_binary_pair(key, left.identity, right.identity);
         return CanonicalIndex {
             identity,
             closed: None,
@@ -868,39 +868,59 @@ pub(crate) fn normalize_binary(
         };
     }
 
-    let mut terms = Vec::new();
-    if profile.associative {
-        push_chain_operand(&mut terms, left, key);
-        push_chain_operand(&mut terms, right, key);
-        if profile.left_neutral != CoreNeutral::None
-            && profile.left_neutral == profile.right_neutral
-        {
-            let neutral = profile.left_neutral;
-            let mut kept = Vec::with_capacity(terms.len());
-            let mut first_neutral = None;
-            for term in terms {
-                if is_neutral(&term, neutral, effective_carrier) {
-                    if first_neutral.is_none() {
-                        first_neutral = Some(term);
-                    }
-                } else {
-                    kept.push(term);
-                }
-            }
-            if kept.is_empty() {
-                return first_neutral.expect("associative chain had at least two operands");
-            }
-            terms = kept;
-        }
-    } else {
+    if !profile.associative {
         if is_neutral(&right, profile.right_neutral, effective_carrier) {
             return left;
         }
         if is_neutral(&left, profile.left_neutral, effective_carrier) {
             return right;
         }
+        let (first, second) = if profile.commutative && right.identity < left.identity {
+            (right.identity, left.identity)
+        } else {
+            (left.identity, right.identity)
+        };
+        let identity = encode_binary_pair(key, first, second);
+        return CanonicalIndex {
+            identity,
+            closed: None,
+            carrier: result_carrier(binary.operator, effective_carrier),
+            rejected: false,
+            chain: None,
+        };
+    }
+
+    let mut left = left;
+    let mut terms = if left.chain.as_ref().is_some_and(|chain| chain.key == key) {
+        left.chain.take().expect("checked matching chain").terms
+    } else {
+        let mut terms = Vec::with_capacity(2);
         terms.push(left);
-        terms.push(right);
+        terms
+    };
+    push_chain_operand(&mut terms, right, key);
+    if profile.left_neutral != CoreNeutral::None && profile.left_neutral == profile.right_neutral {
+        let neutral = profile.left_neutral;
+        if let Some(first_neutral_pos) = terms
+            .iter()
+            .position(|term| is_neutral(term, neutral, effective_carrier))
+        {
+            if first_neutral_pos == 0
+                && terms[1..]
+                    .iter()
+                    .all(|term| is_neutral(term, neutral, effective_carrier))
+            {
+                return terms.swap_remove(0);
+            }
+            let mut write = first_neutral_pos;
+            for read in (first_neutral_pos + 1)..terms.len() {
+                if !is_neutral(&terms[read], neutral, effective_carrier) {
+                    terms.swap(write, read);
+                    write += 1;
+                }
+            }
+            terms.truncate(write);
+        }
     }
 
     if terms.len() == 1 {
@@ -917,7 +937,7 @@ pub(crate) fn normalize_binary(
         closed: None,
         carrier: result_carrier(binary.operator, effective_carrier),
         rejected: false,
-        chain: profile.associative.then_some(CoreChain { key, terms }),
+        chain: Some(CoreChain { key, terms }),
     }
 }
 
@@ -926,10 +946,8 @@ fn push_chain_operand(
     mut operand: CanonicalIndex,
     key: CoreChainKey,
 ) {
-    if let Some(chain) = operand.chain.take()
-        && chain.key == key
-    {
-        terms.extend(chain.terms);
+    if operand.chain.as_ref().is_some_and(|chain| chain.key == key) {
+        terms.extend(operand.chain.take().expect("checked matching chain").terms);
     } else {
         terms.push(operand);
     }

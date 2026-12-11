@@ -1,0 +1,8 @@
+use identity_and_dispatch_terms_test.omg as idtt;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_identity_and_dispatch_terms" };
+    _ = builder.tests.group::<|idtt|::IdentityAndDispatchTermsTests::run>();
+}
