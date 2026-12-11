@@ -1,0 +1,579 @@
+// Stage 05 lifted quotient operation shape validation, single/pair lift planning, and obligations.
+// Mirrors source-rust/.../05_prepared-typed-trees-to-lowered-program/src/read/typing/signature/lifted_operations.rs.
+
+public machine lift_ok(
+) -> u64 {
+    0u64
+}
+public machine lift_err_own_guarantee(
+) -> u64 {
+    1u64
+}
+public machine lift_err_arg_arity(
+) -> u64 {
+    2u64
+}
+public machine lift_err_lost_formal(
+) -> u64 {
+    3u64
+}
+public machine lift_err_define_order(
+) -> u64 {
+    4u64
+}
+public machine lift_err_type_mismatch(
+) -> u64 {
+    5u64
+}
+public machine lift_err_no_result(
+) -> u64 {
+    6u64
+}
+public machine lift_err_private_requires(
+) -> u64 {
+    7u64
+}
+public machine lift_err_class_count(
+) -> u64 {
+    8u64
+}
+public machine lift_err_result_not_set(
+) -> u64 {
+    9u64
+}
+public machine lift_err_congruence_laws(
+) -> u64 {
+    10u64
+}
+public machine lift_err_congruence_premises(
+) -> u64 {
+    11u64
+}
+public machine lift_err_transport_non_bijective(
+) -> u64 {
+    12u64
+}
+public machine lift_err_transport_laws(
+) -> u64 {
+    13u64
+}
+
+public data LiftArgSpec [copy] {
+    is_formal: bool;
+    formal_slot: u64;
+    computed_entry: u64;
+}
+
+public data LiftFormalSpec [copy] {
+    entry: u64;
+    is_quotient: bool;
+    carrier: u64;
+    relation: u64;
+}
+
+public data LiftShapeInput [copy] {
+    public_has_ensures: bool;
+    public_has_structural: bool;
+    public_has_result: bool;
+    private_has_result: bool;
+    private_requires_count: u64;
+    private_has_membership_requires: bool;
+    is_define: bool;
+    formal_count: u64;
+    formals: [LiftFormalSpec; 4];
+    param_count: u64;
+    param_entries: [u64; 4];
+    arg_count: u64;
+    args: [LiftArgSpec; 4];
+    result_spec: LiftFormalSpec;
+    result_is_data_set: bool;
+    value_entry: u64;
+}
+
+public data LiftShapeResult [copy] {
+    status: u64;
+    bijective: bool;
+    class_param_count: u64;
+    distinct_class_formals: u64;
+    result_is_class: bool;
+    has_computed_args: bool;
+    skipped_scope_alloc: bool;
+}
+
+public data LiftFunctionInput [copy] {
+    shape: LiftShapeInput;
+    congruence_law_count: u64;
+    congruence_pointwise: bool;
+    congruence_premise_count: u64;
+    has_transport: bool;
+    transport_law_count: u64;
+    public_requires_count: u64;
+}
+
+public data LiftFunctionResult [copy] {
+    status: u64;
+    used_pair_lift: bool;
+    reused_inner_sections: bool;
+    sealed_laws: u64;
+    owed_laws: u64;
+}
+
+machine u64_in_slice4_loop(
+    items: @[u64; 4],
+    count: u64,
+    target: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    match idx < count && idx < 4u64 {
+        true ->
+            match items[idx] == target {
+                true -> true,
+                false -> u64_in_slice4_loop(items, count, target, idx + 1u64)
+            },
+        false -> false
+    }
+}
+
+machine all_received_loop(
+    received: @[bool; 4],
+    count: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    match idx < count && idx < 4u64 {
+        true ->
+            match received[idx] {
+                true -> all_received_loop(received, count, idx + 1u64),
+                false -> false
+            },
+        false -> true
+    }
+}
+
+machine step_check_lift_arg(
+    input: @LiftShapeInput,
+    idx: u64,
+    received: @mutable [bool; 4],
+    bijective: @mutable bool,
+    define_order_ok: @mutable bool,
+    has_computed: @mutable bool,
+    class_params: @mutable u64,
+    distinct_classes: @mutable [u64; 4],
+    distinct_count: @mutable u64,
+    status: @mutable u64
+) -> bool
+    terminates?
+{
+    match idx < 4u64 {
+        false -> false,
+        true -> {
+            let arg: LiftArgSpec = input.args[idx];
+            let inner: u64 = input.param_entries[idx];
+            match arg.is_formal {
+                false -> {
+                    $bijective = false;
+                    $define_order_ok = false;
+                    $has_computed = true;
+                    match arg.computed_entry == inner {
+                        true -> true,
+                        false -> {
+                            $status = lift_err_type_mismatch();
+                            false
+                        }
+                    }
+                },
+                true ->
+                    match arg.formal_slot < input.formal_count && arg.formal_slot < 4u64 {
+                        false -> {
+                            $status = lift_err_lost_formal();
+                            false
+                        },
+                        true -> {
+                            match received[arg.formal_slot] {
+                                true -> {
+                                    $bijective = false;
+                                },
+                                false -> {
+                                    received[arg.formal_slot] = true;
+                                }
+                            };
+                            match arg.formal_slot == idx {
+                                false -> {
+                                    $define_order_ok = false;
+                                },
+                                true -> {
+                                }
+                            };
+                            let f: LiftFormalSpec = input.formals[arg.formal_slot];
+                            match f.entry == inner {
+                                true -> true,
+                                false ->
+                                    match f.is_quotient && f.carrier == inner {
+                                        false -> {
+                                            $status = lift_err_type_mismatch();
+                                            false
+                                        },
+                                        true -> {
+                                            let cp: u64 = $class_params;
+                                            match cp < 100u64 {
+                                                true -> {
+                                                    $class_params = cp + 1u64;
+                                                },
+                                                false -> {
+                                                }
+                                            };
+                                            let dc: u64 = $distinct_count;
+                                            match dc < 4u64 && !u64_in_slice4_loop(@$distinct_classes, dc, arg.formal_slot, 0u64) {
+                                                true -> {
+                                                    distinct_classes[dc] = arg.formal_slot;
+                                                    $distinct_count = dc + 1u64;
+                                                },
+                                                false -> {
+                                                }
+                                            };
+                                            true
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine check_lift_args_loop(
+    input: @LiftShapeInput,
+    received: @mutable [bool; 4],
+    bijective: @mutable bool,
+    define_order_ok: @mutable bool,
+    has_computed: @mutable bool,
+    class_params: @mutable u64,
+    distinct_classes: @mutable [u64; 4],
+    distinct_count: @mutable u64,
+    status: @mutable u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    match idx < input.arg_count && idx < 4u64 {
+        true ->
+            match step_check_lift_arg(input, idx, received, bijective, define_order_ok, has_computed, class_params, distinct_classes, distinct_count, status) {
+                true ->
+                    check_lift_args_loop(
+                        input,
+                        received,
+                        bijective,
+                        define_order_ok,
+                        has_computed,
+                        class_params,
+                        distinct_classes,
+                        distinct_count,
+                        status,
+                        idx + 1u64
+                    ),
+                false -> false
+            },
+        false -> true
+    }
+}
+
+// Mirrors `lift_shape` and `lift_actuals` fast-path detection (skipping `slots`/`aliases`
+// allocation when no argument is `LiftArgument::Computed`).
+public machine analyze_lift_shape(
+    input: @LiftShapeInput
+) -> LiftShapeResult
+    terminates?
+{
+    match input.public_has_ensures || input.public_has_structural {
+        true ->
+            LiftShapeResult {
+                status: lift_err_own_guarantee(),
+                bijective: false,
+                class_param_count: 0u64,
+                distinct_class_formals: 0u64,
+                result_is_class: false,
+                has_computed_args: false,
+                skipped_scope_alloc: true
+            },
+        false ->
+            match input.arg_count == input.param_count && input.arg_count <= 4u64 {
+                false ->
+                    LiftShapeResult {
+                        status: lift_err_arg_arity(),
+                        bijective: false,
+                        class_param_count: 0u64,
+                        distinct_class_formals: 0u64,
+                        result_is_class: false,
+                        has_computed_args: false,
+                        skipped_scope_alloc: true
+                    },
+                true -> {
+                    mutable received: [bool; 4];
+                    mutable bijective: bool = true;
+                    mutable define_order_ok: bool = true;
+                    mutable has_computed: bool = false;
+                    mutable class_params: u64 = 0u64;
+                    mutable distinct_classes: [u64; 4];
+                    mutable distinct_count: u64 = 0u64;
+                    mutable status: u64 = lift_ok();
+                    _ = check_lift_args_loop(
+                        input,
+                        @mutable received,
+                        @mutable bijective,
+                        @mutable define_order_ok,
+                        @mutable has_computed,
+                        @mutable class_params,
+                        @mutable distinct_classes,
+                        @mutable distinct_count,
+                        @mutable status,
+                        0u64
+                    );
+                    let full_bijective: bool = bijective && all_received_loop(@received, input.formal_count, 0u64);
+                    match status == lift_ok() {
+                        false ->
+                            LiftShapeResult {
+                                status: status,
+                                bijective: false,
+                                class_param_count: 0u64,
+                                distinct_class_formals: 0u64,
+                                result_is_class: false,
+                                has_computed_args: has_computed,
+                                skipped_scope_alloc: !has_computed
+                            },
+                        true ->
+                            match input.is_define && (!full_bijective || !define_order_ok) {
+                                true ->
+                                    LiftShapeResult {
+                                        status: lift_err_define_order(),
+                                        bijective: full_bijective,
+                                        class_param_count: class_params,
+                                        distinct_class_formals: distinct_count,
+                                        result_is_class: false,
+                                        has_computed_args: has_computed,
+                                        skipped_scope_alloc: !has_computed
+                                    },
+                                false ->
+                                    match input.public_has_result && input.private_has_result {
+                                        false ->
+                                            LiftShapeResult {
+                                                status: lift_err_no_result(),
+                                                bijective: full_bijective,
+                                                class_param_count: class_params,
+                                                distinct_class_formals: distinct_count,
+                                                result_is_class: false,
+                                                has_computed_args: has_computed,
+                                                skipped_scope_alloc: !has_computed
+                                            },
+                                        true -> {
+                                            let res_same: bool = input.result_spec.entry == input.value_entry;
+                                            let res_quot: bool = !res_same && input.result_spec.is_quotient && input.result_spec.carrier == input.value_entry;
+                                            match res_same || res_quot {
+                                                false ->
+                                                    LiftShapeResult {
+                                                        status: lift_err_type_mismatch(),
+                                                        bijective: full_bijective,
+                                                        class_param_count: class_params,
+                                                        distinct_class_formals: distinct_count,
+                                                        result_is_class: false,
+                                                        has_computed_args: has_computed,
+                                                        skipped_scope_alloc: !has_computed
+                                                    },
+                                                true ->
+                                                    LiftShapeResult {
+                                                        status: lift_ok(),
+                                                        bijective: full_bijective,
+                                                        class_param_count: class_params,
+                                                        distinct_class_formals: distinct_count,
+                                                        result_is_class: res_quot,
+                                                        has_computed_args: has_computed,
+                                                        skipped_scope_alloc: !has_computed
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// Plans `read_lifted_function` (single-class or pair lift with reused inner sections)
+// and `read_lifted` congruence/transport/direct obligations.
+public machine plan_lifted_function(
+    input: @LiftFunctionInput
+) -> LiftFunctionResult
+    terminates?
+{
+    let sr: LiftShapeResult = analyze_lift_shape(@input.shape);
+    match sr.status == lift_ok() {
+        false -> LiftFunctionResult {
+                status: sr.status,
+                used_pair_lift: false,
+                reused_inner_sections: false,
+                sealed_laws: 0u64,
+                owed_laws: 0u64
+            },
+        true ->
+            match input.shape.private_requires_count > 0u64 || input.shape.private_has_membership_requires {
+                true ->
+                    LiftFunctionResult {
+                        status: lift_err_private_requires(),
+                        used_pair_lift: false,
+                        reused_inner_sections: false,
+                        sealed_laws: 0u64,
+                        owed_laws: 0u64
+                    },
+                false ->
+                    match sr.distinct_class_formals == 1u64 || sr.distinct_class_formals == 2u64 {
+                        false ->
+                            LiftFunctionResult {
+                                status: lift_err_class_count(),
+                                used_pair_lift: false,
+                                reused_inner_sections: false,
+                                sealed_laws: 0u64,
+                                owed_laws: 0u64
+                            },
+                        true ->
+                            match sr.result_is_class || input.shape.result_is_data_set {
+                                false ->
+                                    LiftFunctionResult {
+                                        status: lift_err_result_not_set(),
+                                        used_pair_lift: false,
+                                        reused_inner_sections: false,
+                                        sealed_laws: 0u64,
+                                        owed_laws: 0u64
+                                    },
+                                true ->
+                                    match input.congruence_law_count == 1u64 {
+                                        false ->
+                                            LiftFunctionResult {
+                                                status: lift_err_congruence_laws(),
+                                                used_pair_lift: false,
+                                                reused_inner_sections: false,
+                                                sealed_laws: 0u64,
+                                                owed_laws: 0u64
+                                            },
+                                        true ->
+                                            match input.congruence_pointwise || input.congruence_premise_count == sr.class_param_count {
+                                                false ->
+                                                    LiftFunctionResult {
+                                                        status: lift_err_congruence_premises(),
+                                                        used_pair_lift: false,
+                                                        reused_inner_sections: false,
+                                                        sealed_laws: 0u64,
+                                                        owed_laws: 0u64
+                                                    },
+                                                true -> {
+                                                    let pair: bool = sr.distinct_class_formals == 2u64;
+                                                    LiftFunctionResult {
+                                                        status: lift_ok(),
+                                                        used_pair_lift: pair,
+                                                        reused_inner_sections: pair,
+                                                        sealed_laws: 1u64,
+                                                        owed_laws: 0u64
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine plan_lifted_obligations(
+    input: @LiftFunctionInput
+) -> LiftFunctionResult
+    terminates?
+{
+    let sr: LiftShapeResult = analyze_lift_shape(@input.shape);
+    match sr.status == lift_ok() {
+        false -> LiftFunctionResult {
+                status: sr.status,
+                used_pair_lift: false,
+                reused_inner_sections: false,
+                sealed_laws: 0u64,
+                owed_laws: 0u64
+            },
+        true ->
+            match input.congruence_law_count == 1u64 {
+                false ->
+                    LiftFunctionResult {
+                        status: lift_err_congruence_laws(),
+                        used_pair_lift: false,
+                        reused_inner_sections: false,
+                        sealed_laws: 0u64,
+                        owed_laws: 0u64
+                    },
+                true -> {
+                    let sides: u64 = match sr.class_param_count > 0u64 {
+                        true -> 2u64,
+                        false -> 1u64
+                    };
+                    let legal_count: u64 = match input.shape.private_requires_count < 1000u64 {
+                        true -> sides * input.shape.private_requires_count,
+                        false -> 1000u64
+                    };
+                    match input.has_transport {
+                        true ->
+                            match sr.bijective {
+                                false ->
+                                    LiftFunctionResult {
+                                        status: lift_err_transport_non_bijective(),
+                                        used_pair_lift: false,
+                                        reused_inner_sections: false,
+                                        sealed_laws: 0u64,
+                                        owed_laws: 0u64
+                                    },
+                                true ->
+                                    match input.transport_law_count == legal_count {
+                                        false ->
+                                            LiftFunctionResult {
+                                                status: lift_err_transport_laws(),
+                                                used_pair_lift: false,
+                                                reused_inner_sections: false,
+                                                sealed_laws: 0u64,
+                                                owed_laws: 0u64
+                                            },
+                                        true -> {
+                                            let sealed: u64 = match legal_count < 1000u64 {
+                                                true -> 1u64 + legal_count,
+                                                false -> 1000u64
+                                            };
+                                            LiftFunctionResult {
+                                                status: lift_ok(),
+                                                used_pair_lift: false,
+                                                reused_inner_sections: false,
+                                                sealed_laws: sealed,
+                                                owed_laws: 0u64
+                                            }
+                                        }
+                                    }
+                            },
+                        false -> {
+                            let converse: u64 = match input.shape.is_define {
+                                true -> input.public_requires_count,
+                                false -> 0u64
+                            };
+                            let owed: u64 = match input.shape.private_requires_count < 1000u64 && converse < 1000u64 {
+                                true -> input.shape.private_requires_count + converse,
+                                false -> 1000u64
+                            };
+                            LiftFunctionResult {
+                                status: lift_ok(),
+                                used_pair_lift: false,
+                                reused_inner_sections: false,
+                                sealed_laws: 1u64,
+                                owed_laws: owed
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}

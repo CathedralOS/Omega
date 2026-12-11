@@ -1,0 +1,251 @@
+use recursion_fuel.omg as rf;
+use lifted_operations.omg as lo;
+
+public trait Stage05SignatureFuelAndLiftedTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    ensures cond
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_nat_shape(
+) -> |rf|::FuelDataShape {
+    mutable arities: [u64; 4];
+    arities[0] = 0u64;
+    arities[1] = 1u64;
+    mutable recs: [bool; 4];
+    recs[1] = true;
+    |rf|::FuelDataShape {
+        is_data: true,
+        is_mutual: false,
+        case_count: 2u64,
+        case_arities: arities,
+        case_has_recursive: recs
+    }
+}
+
+public machine test_fuel_plan_and_shape_validation()
+    satisfies Stage05SignatureFuelAndLiftedTests::run
+    crashes? Trap
+    terminates?
+{
+    let shape: |rf|::FuelDataShape = make_nat_shape();
+    let input: |rf|::FuelPlanInput = |rf|::FuelPlanInput {
+        callable_count: 0u64,
+        formal_count: 2u64,
+        measure_slot: 1u64,
+        has_natural_order: true,
+        has_inhabitant: true,
+        shape: shape
+    };
+    let ok_res: |rf|::FuelPlanResult = |rf|::plan_by_fuel(@input);
+    assert_true(ok_res.status == |rf|::fuel_ok());
+    assert_true(ok_res.over_fuel_arity == 3u64);
+    assert_true(ok_res.bound_total_formals == 3u64);
+    assert_true(ok_res.equation_formal_index == 1u64);
+    assert_true(ok_res.zero_case == 0u64);
+    assert_true(ok_res.succ_case == 1u64);
+    assert_true(ok_res.skipped_empty_callable_scope);
+
+    // Mutual data has no natural order and is refused.
+    mutable mut_in: |rf|::FuelPlanInput = input;
+    mut_in.shape.is_mutual = true;
+    let mut_res: |rf|::FuelPlanResult = |rf|::plan_by_fuel(@mut_in);
+    assert_true(mut_res.status == |rf|::fuel_err_mutual_data());
+
+    // Missing successor case is refused.
+    mutable bad_shape: |rf|::FuelPlanInput = input;
+    bad_shape.shape.case_arities[1] = 2u64;
+    let bad_res: |rf|::FuelPlanResult = |rf|::plan_by_fuel(@bad_shape);
+    assert_true(bad_res.status == |rf|::fuel_err_missing_zero_or_succ());
+}
+
+public machine test_unfolding_case_planning()
+    satisfies Stage05SignatureFuelAndLiftedTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable arms: [|rf|::UnfoldingArmSpec; 4];
+    arms[0] = |rf|::UnfoldingArmSpec {
+        case_id: 0u64,
+        has_condition: false,
+        is_crash: false,
+        has_value_expr: true
+    };
+    arms[1] = |rf|::UnfoldingArmSpec {
+        case_id: 1u64,
+        has_condition: false,
+        is_crash: false,
+        has_value_expr: true
+    };
+    let zero_in: |rf|::UnfoldingInput = |rf|::UnfoldingInput {
+        has_ranked: true,
+        ranked_case: 0u64,
+        ranked_arity: 0u64,
+        depth: 0u64,
+        measure_slot: 0u64,
+        has_dispatch: true,
+        dispatch_subject_slot: 0u64,
+        dispatch_has_default: false,
+        arm_count: 2u64,
+        arms: arms
+    };
+    let zero_res: |rf|::UnfoldingResult = |rf|::plan_unfolding_case(@zero_in);
+    assert_true(zero_res.status == |rf|::fuel_ok());
+    assert_true(zero_res.matched_ranked_arm);
+    assert_true(zero_res.skipped_zero_depth_shift);
+    assert_true(zero_res.cites_arm_value);
+
+    // Crashing arm on ranked case is refused.
+    mutable crash_in: |rf|::UnfoldingInput = zero_in;
+    crash_in.depth = 2u64;
+    crash_in.ranked_case = 1u64;
+    crash_in.arms[1].is_crash = true;
+    let crash_res: |rf|::UnfoldingResult = |rf|::plan_unfolding_case(@crash_in);
+    assert_true(crash_res.status == |rf|::fuel_err_crashing_arm());
+    assert_true(!crash_res.skipped_zero_depth_shift);
+
+    // Dispatching on a non-ranked slot falls back to general split_case.
+    mutable split_in: |rf|::UnfoldingInput = zero_in;
+    split_in.dispatch_subject_slot = 1u64;
+    let split_res: |rf|::UnfoldingResult = |rf|::plan_unfolding_case(@split_in);
+    assert_true(split_res.status == |rf|::fuel_ok());
+    assert_true(split_res.split_general_dispatch);
+}
+
+machine make_pair_lift_shape(
+) -> |lo|::LiftShapeInput {
+    mutable formals: [|lo|::LiftFormalSpec; 4];
+    formals[0] = |lo|::LiftFormalSpec {
+        entry: 10u64,
+        is_quotient: true,
+        carrier: 1u64,
+        relation: 2u64
+    };
+    formals[1] = |lo|::LiftFormalSpec {
+        entry: 10u64,
+        is_quotient: true,
+        carrier: 1u64,
+        relation: 2u64
+    };
+    mutable param_entries: [u64; 4];
+    param_entries[0] = 1u64;
+    param_entries[1] = 1u64;
+    mutable args: [|lo|::LiftArgSpec; 4];
+    args[0] = |lo|::LiftArgSpec { is_formal: true, formal_slot: 0u64, computed_entry: 0u64 };
+    args[1] = |lo|::LiftArgSpec { is_formal: true, formal_slot: 1u64, computed_entry: 0u64 };
+    |lo|::LiftShapeInput {
+        public_has_ensures: false,
+        public_has_structural: false,
+        public_has_result: true,
+        private_has_result: true,
+        private_requires_count: 0u64,
+        private_has_membership_requires: false,
+        is_define: false,
+        formal_count: 2u64,
+        formals: formals,
+        param_count: 2u64,
+        param_entries: param_entries,
+        arg_count: 2u64,
+        args: args,
+        result_spec: |lo|::LiftFormalSpec {
+            entry: 10u64,
+            is_quotient: true,
+            carrier: 1u64,
+            relation: 2u64
+        },
+        result_is_data_set: false,
+        value_entry: 1u64
+    }
+}
+
+public machine test_lift_shape_and_pair_lift_planning()
+    satisfies Stage05SignatureFuelAndLiftedTests::run
+    crashes? Trap
+    terminates?
+{
+    let shape: |lo|::LiftShapeInput = make_pair_lift_shape();
+    let sr: |lo|::LiftShapeResult = |lo|::analyze_lift_shape(@shape);
+    assert_true(sr.status == |lo|::lift_ok());
+    assert_true(sr.bijective);
+    assert_true(sr.class_param_count == 2u64);
+    assert_true(sr.distinct_class_formals == 2u64);
+    assert_true(sr.result_is_class);
+    assert_true(sr.skipped_scope_alloc);
+
+    let fn_in: |lo|::LiftFunctionInput = |lo|::LiftFunctionInput {
+        shape: shape,
+        congruence_law_count: 1u64,
+        congruence_pointwise: false,
+        congruence_premise_count: 2u64,
+        has_transport: false,
+        transport_law_count: 0u64,
+        public_requires_count: 0u64
+    };
+    let fr: |lo|::LiftFunctionResult = |lo|::plan_lifted_function(@fn_in);
+    assert_true(fr.status == |lo|::lift_ok());
+    assert_true(fr.used_pair_lift);
+    assert_true(fr.reused_inner_sections);
+    assert_true(fr.sealed_laws == 1u64);
+
+    // Quotient::define with swapped arguments is refused.
+    mutable bad_def: |lo|::LiftShapeInput = shape;
+    bad_def.is_define = true;
+    bad_def.args[0].formal_slot = 1u64;
+    bad_def.args[1].formal_slot = 0u64;
+    let bad_sr: |lo|::LiftShapeResult = |lo|::analyze_lift_shape(@bad_def);
+    assert_true(bad_sr.status == |lo|::lift_err_define_order());
+}
+
+public machine test_lifted_transport_and_define_obligations()
+    satisfies Stage05SignatureFuelAndLiftedTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable shape: |lo|::LiftShapeInput = make_pair_lift_shape();
+    shape.private_requires_count = 2u64;
+    shape.is_define = true;
+
+    // Transport theorem needs 2 sides * 2 private requires = 4 laws.
+    let tr_in: |lo|::LiftFunctionInput = |lo|::LiftFunctionInput {
+        shape: shape,
+        congruence_law_count: 1u64,
+        congruence_pointwise: false,
+        congruence_premise_count: 2u64,
+        has_transport: true,
+        transport_law_count: 4u64,
+        public_requires_count: 1u64
+    };
+    let tr_ok: |lo|::LiftFunctionResult = |lo|::plan_lifted_obligations(@tr_in);
+    assert_true(tr_ok.status == |lo|::lift_ok());
+    assert_true(tr_ok.sealed_laws == 5u64);
+    assert_true(tr_ok.owed_laws == 0u64);
+
+    // Wrong transport law count is refused.
+    mutable tr_bad: |lo|::LiftFunctionInput = tr_in;
+    tr_bad.transport_law_count = 3u64;
+    let tr_err: |lo|::LiftFunctionResult = |lo|::plan_lifted_obligations(@tr_bad);
+    assert_true(tr_err.status == |lo|::lift_err_transport_laws());
+
+    // Without transport, Quotient::define owes private_requires + public_requires (converse).
+    mutable owe_in: |lo|::LiftFunctionInput = tr_in;
+    owe_in.has_transport = false;
+    let owe_res: |lo|::LiftFunctionResult = |lo|::plan_lifted_obligations(@owe_in);
+    assert_true(owe_res.status == |lo|::lift_ok());
+    assert_true(owe_res.sealed_laws == 1u64);
+    assert_true(owe_res.owed_laws == 3u64);
+}
