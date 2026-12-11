@@ -5,8 +5,7 @@ use unoptimized_behavior.omg as unob;
 
 public trait PsiExecutionRuntimeTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine expect(
@@ -26,7 +25,6 @@ machine expect(
 machine execution_contracts_and_packages_test()
     satisfies PsiExecutionRuntimeTests::run
     crashes? Trap
-    terminates?
 {
     let decl_contracts: [|ct|::DeclarationContractRow; 2] = [
         |ct|::DeclarationContractRow {
@@ -152,7 +150,6 @@ machine execution_contracts_and_packages_test()
 machine suspension_plan_value_ids_and_fingerprint_test()
     satisfies PsiExecutionRuntimeTests::run
     crashes? Trap
-    terminates?
 {
     let segments: [|susp|::SuspensionPathSegment; 5] = [
         |susp|::SuspensionPathSegment { kind: |susp|::SEG_FIELD, primary: 1u64, secondary: 0u64 },
@@ -237,7 +234,6 @@ machine suspension_plan_value_ids_and_fingerprint_test()
 machine unoptimized_behavior_and_task_activation_test()
     satisfies PsiExecutionRuntimeTests::run
     crashes? Trap
-    terminates?
 {
     let ops: [|unob|::OperationReachRow; 5] = [
         |unob|::OperationReachRow {
