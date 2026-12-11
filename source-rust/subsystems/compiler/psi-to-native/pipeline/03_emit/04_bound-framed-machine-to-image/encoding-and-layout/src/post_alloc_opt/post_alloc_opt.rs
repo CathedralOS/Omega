@@ -15,8 +15,8 @@ use crate::frame_application::FunctionFragmentFrameApplicationError;
 use aarch64_decode::{DecodedInsn, REG_FLAGS, read_u32_le};
 use aarch64_ldpstp::optimize_aarch64_region;
 use machine_code::{
-    FunctionAppliedFrameEpilogue, FunctionFragment, FunctionFragmentControlProvenance,
-    FunctionFragmentInstructionSpan,
+    FunctionAppliedFrameEpilogue, FunctionFragment, FunctionFragmentBranchEvidence,
+    FunctionFragmentControlProvenance, FunctionFragmentInstructionSpan,
 };
 use scheduler::{MAX_SCHED_REGION, schedule_region_into};
 use target::Architecture;
@@ -24,12 +24,14 @@ use x86_decode::decode_x86_64;
 use x86_peephole::optimize_x86_64_region;
 
 /// Optimize a framed `FunctionFragment` in place (AArch64 `ldp`/`stp` pairing +
-/// post-index addressing, or local basic-block latency list scheduling on x86-64).
+/// post-index addressing, or x86-64 peepholes, fallthrough jump elision, short
+/// conditional branch relaxation, and local basic-block latency scheduling).
 /// Update fragment bytes, offsets, fixups, and epilogues when the layout changes.
 pub(crate) fn optimize_function_fragment(
     fragment: &mut FunctionFragment,
     epilogues: &mut [FunctionAppliedFrameEpilogue],
     architecture: Architecture,
+    controls: Option<&crate::pgo_layout::ResolvedControls>,
 ) -> Result<(), FunctionFragmentFrameApplicationError> {
     if !matches!(architecture, Architecture::Aarch64 | Architecture::X86_64) {
         return Ok(());
@@ -38,6 +40,12 @@ pub(crate) fn optimize_function_fragment(
     let mut changed = false;
     for block in &mut fragment.blocks {
         changed |= optimize_block(&mut block.instructions, architecture);
+    }
+    if architecture == Architecture::X86_64 {
+        changed |= elide_x86_64_fallthrough_jumps(fragment);
+        if let Some(controls) = controls {
+            changed |= shorten_x86_64_conditional_branches(fragment, controls);
+        }
     }
     if !changed {
         return Ok(());
@@ -51,10 +59,66 @@ pub(crate) fn optimize_function_fragment(
 pub(crate) fn replay_optimized_source(
     source: &FunctionFragment,
     architecture: Architecture,
+    controls: Option<&crate::pgo_layout::ResolvedControls>,
 ) -> Result<FunctionFragment, FunctionFragmentFrameApplicationError> {
     let mut optimized = source.clone();
-    optimize_function_fragment(&mut optimized, &mut [], architecture)?;
+    optimize_function_fragment(&mut optimized, &mut [], architecture, controls)?;
     Ok(optimized)
+}
+
+/// Elide trailing unconditional `jmp` instructions whose destination is the
+/// immediately following block. `frame_application::patch_branches` and
+/// `frame_application::validate` already preserve and verify zero-byte
+/// fallthrough jumps.
+fn elide_x86_64_fallthrough_jumps(fragment: &mut FunctionFragment) -> bool {
+    let mut changed = false;
+    for i in 0..fragment.blocks.len().saturating_sub(1) {
+        let next_block = fragment.blocks[i + 1].block;
+        let Some(row) = fragment.blocks[i].instructions.last_mut() else {
+            continue;
+        };
+        let Some(FunctionFragmentBranchEvidence::Jump(jump)) = row.branch.as_deref() else {
+            continue;
+        };
+        if !row.bytes.is_empty() && jump.target_block == next_block {
+            row.bytes.clear();
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Optimistically select 2-byte `jcc rel8` alternatives for x86-64 conditional
+/// branches. `frame_application::patch_branches` (and `validate_widths`) run
+/// the exact widening fixed point afterward to widen any out-of-range branches
+/// back to 6-byte `jcc rel32`.
+fn shorten_x86_64_conditional_branches(
+    fragment: &mut FunctionFragment,
+    controls: &crate::pgo_layout::ResolvedControls,
+) -> bool {
+    let mut changed = false;
+    for block in &mut fragment.blocks {
+        for row in &mut block.instructions {
+            let Some(FunctionFragmentBranchEvidence::Conditional(_)) = row.branch.as_deref() else {
+                continue;
+            };
+            if row.bytes.is_empty() {
+                continue;
+            }
+            let Some(short) = controls
+                .get(row.instruction)
+                .and_then(|forms| forms.shortened.as_ref())
+            else {
+                continue;
+            };
+            if short.bytes.len() < row.bytes.len() {
+                row.alternative = short.alternative;
+                row.bytes = short.bytes.clone();
+                changed = true;
+            }
+        }
+    }
+    changed
 }
 
 fn row_belongs_to_foreign_call(
@@ -120,7 +184,15 @@ fn optimize_block(
         while end < len && is_region_eligible(&rows[end], architecture, &foreign_sites) {
             end += 1;
         }
-        changed |= optimize_region(&mut rows[start..end], architecture);
+        let flags_dead_at_end = end < len
+            && matches!(
+                rows[end].control,
+                FunctionFragmentControlProvenance::Return { .. }
+                    | FunctionFragmentControlProvenance::TailCall { .. }
+                    | FunctionFragmentControlProvenance::InternalCall { .. }
+                    | FunctionFragmentControlProvenance::NormalizedForeignCall { .. }
+            );
+        changed |= optimize_region(&mut rows[start..end], architecture, flags_dead_at_end);
         start = end;
     }
 
@@ -130,6 +202,7 @@ fn optimize_block(
 fn optimize_region(
     region: &mut [FunctionFragmentInstructionSpan],
     architecture: Architecture,
+    flags_dead_at_end: bool,
 ) -> bool {
     let mut changed = false;
 
@@ -164,7 +237,7 @@ fn optimize_region(
 
     // Pass 1 (x86-64): redundant `test` elision, `mov r32, 0 -> xor r32, r32`,
     // and double-`sete` collapse.
-    if region.len() >= 2 && optimize_x86_64_region(region) {
+    if optimize_x86_64_region(region, flags_dead_at_end) {
         changed = true;
     }
 

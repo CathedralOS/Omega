@@ -16,7 +16,10 @@ use machine_code::FunctionFragmentInstructionSpan;
 
 /// Apply sound local x86-64 peepholes in place across a straight-line region.
 /// Returns `true` if any instruction bytes were modified or cleared.
-pub(super) fn optimize_x86_64_region(region: &mut [FunctionFragmentInstructionSpan]) -> bool {
+pub(super) fn optimize_x86_64_region(
+    region: &mut [FunctionFragmentInstructionSpan],
+    flags_dead_at_end: bool,
+) -> bool {
     let mut changed = false;
     let len = region.len();
 
@@ -35,7 +38,7 @@ pub(super) fn optimize_x86_64_region(region: &mut [FunctionFragmentInstructionSp
             && match_test_r64_self(&region[i + 2].bytes) == Some(r)
             && match_sete_r8(&region[i + 3].bytes) == Some(r)
             && match_movzbl_same_reg(&region[i + 4].bytes, r)
-            && flags_dead_from(region, i + 5)
+            && flags_dead_from(region, i + 5, flags_dead_at_end)
         {
             flip_sete_to_setne(&mut region[i].bytes);
             region[i + 2].bytes.clear();
@@ -58,7 +61,7 @@ pub(super) fn optimize_x86_64_region(region: &mut [FunctionFragmentInstructionSp
         }
         // `mov r32, 0` -> `xor r32, r32` when flags are dead.
         if let Some(dst) = match_mov_r32_zero(&region[i].bytes)
-            && flags_dead_from(region, i + 1)
+            && flags_dead_from(region, i + 1, flags_dead_at_end)
         {
             encode_xor_r32_self(dst, &mut region[i].bytes);
             changed = true;
@@ -72,7 +75,11 @@ pub(super) fn optimize_x86_64_region(region: &mut [FunctionFragmentInstructionSp
 /// Returns `true` if `RFLAGS` is unconditionally overwritten by some later
 /// instruction in `region[start..]` before any instruction that reads `RFLAGS`
 /// or is a scheduling barrier.
-fn flags_dead_from(region: &[FunctionFragmentInstructionSpan], start: usize) -> bool {
+fn flags_dead_from(
+    region: &[FunctionFragmentInstructionSpan],
+    start: usize,
+    flags_dead_at_end: bool,
+) -> bool {
     for row in &region[start..] {
         if row.bytes.is_empty() {
             continue;
@@ -85,7 +92,7 @@ fn flags_dead_from(region: &[FunctionFragmentInstructionSpan], start: usize) -> 
             return true;
         }
     }
-    false
+    flags_dead_at_end
 }
 
 /// Match 64-bit `and`/`or`/`xor` whose destination is a GPR `0..15`.
