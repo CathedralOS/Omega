@@ -172,20 +172,19 @@ impl PreparedTwoAddressPreferences {
             return Self::empty();
         }
 
-        let mut counts = vec![0u32; domain_count];
+        let mut offsets = vec![0u32; domain_count + 1];
         for &(_, da, _, db, _) in &raw_edges {
             if let Some(da) = da {
-                counts[da] += 1;
+                offsets[da + 1] += 1;
             }
             if let Some(db) = db {
-                counts[db] += 1;
+                offsets[db + 1] += 1;
             }
         }
-        let mut offsets = vec![0u32; domain_count + 1];
         for i in 0..domain_count {
-            offsets[i + 1] = offsets[i] + counts[i];
+            offsets[i + 1] += offsets[i];
         }
-        let mut cursors = offsets.clone();
+        let mut cursors = offsets[..domain_count].to_vec();
         let mut entries = vec![
             TwoAddressHint {
                 partner: VirtualRegisterId(0),
@@ -255,25 +254,30 @@ impl PreparedTwoAddressPreferences {
                 .any(|aff| homes.get(aff.partner.0 as usize).copied().flatten() == Some(view))
     }
 
-    fn partner_targets_view_mask(
+    #[inline]
+    fn partner_target_mask(
         partner: VirtualRegisterId,
         partner_domain: Option<usize>,
-        view: RegisterViewId,
-        bit: u128,
         viable_masks: &[u128],
         active: &[bool],
         homes: &[Option<RegisterViewId>],
         assigned_partner_mask: &[u128],
-    ) -> bool {
+    ) -> u128 {
         if let Some(partner_view) = homes.get(partner.0 as usize).copied().flatten() {
-            return partner_view == view;
+            return if usize::from(partner_view.0) < 128 {
+                1u128 << partner_view.0
+            } else {
+                0
+            };
         }
         let Some(pd) = partner_domain else {
-            return false;
+            return 0;
         };
-        active[pd]
-            && !assigned_partner_mask.is_empty()
-            && ((assigned_partner_mask[pd] & viable_masks[pd] & bit) != 0)
+        if active[pd] && !assigned_partner_mask.is_empty() {
+            assigned_partner_mask[pd] & viable_masks[pd]
+        } else {
+            0
+        }
     }
 
     fn domain_avoids_view_slice(
@@ -299,29 +303,28 @@ impl PreparedTwoAddressPreferences {
         })
     }
 
-    fn domain_avoids_view_mask(
+    fn domain_avoid_mask(
         &self,
         domain: usize,
-        view: RegisterViewId,
-        bit: u128,
         viable_masks: &[u128],
         active: &[bool],
         homes: &[Option<RegisterViewId>],
         assigned_partner_mask: &[u128],
-    ) -> bool {
-        self.hints(domain).iter().any(|hint| {
-            hint.weight < 0
-                && Self::partner_targets_view_mask(
+    ) -> u128 {
+        let mut avoided = 0u128;
+        for hint in self.hints(domain) {
+            if hint.weight < 0 {
+                avoided |= Self::partner_target_mask(
                     hint.partner,
                     hint.partner_domain,
-                    view,
-                    bit,
                     viable_masks,
                     active,
                     homes,
                     assigned_partner_mask,
-                )
-        })
+                );
+            }
+        }
+        avoided
     }
 
     pub(crate) fn score_view_slice(
@@ -391,47 +394,89 @@ impl PreparedTwoAddressPreferences {
         if hints.is_empty() {
             return search_mask;
         }
-        let mut best_score = (i32::MIN, 0u32);
-        let mut best_mask = 0u128;
-        let mut sm = search_mask;
+        // Precompute `(target_mask, compat_mask, weight)` once per hint instead
+        // of recomputing `domain_avoid_mask` for every candidate view bit.
+        const INLINE_HINTS: usize = 16;
+        let mut inline_buf = [(0u128, 0u128, 0i16); INLINE_HINTS];
+        let mut inline_len = 0usize;
+        let mut overflow_buf: Vec<(u128, u128, i16)> = Vec::new();
+        let mut affected = 0u128;
+
+        for hint in hints {
+            let target_mask = Self::partner_target_mask(
+                hint.partner,
+                hint.partner_domain,
+                viable_masks,
+                active,
+                homes,
+                assigned_partner_mask,
+            ) & search_mask;
+            let compat_mask = if hint.weight > 0
+                && homes
+                    .get(hint.partner.0 as usize)
+                    .copied()
+                    .flatten()
+                    .is_none()
+                && let Some(partner_domain) = hint.partner_domain
+                && active[partner_domain]
+            {
+                let candidate = viable_masks[partner_domain] & search_mask & !target_mask;
+                if candidate != 0 {
+                    candidate
+                        & !self.domain_avoid_mask(
+                            partner_domain,
+                            viable_masks,
+                            active,
+                            homes,
+                            assigned_partner_mask,
+                        )
+                } else {
+                    0
+                }
+            } else {
+                0
+            };
+            if target_mask != 0 || compat_mask != 0 {
+                affected |= target_mask | compat_mask;
+                let entry = (target_mask, compat_mask, hint.weight);
+                if overflow_buf.is_empty() && inline_len < INLINE_HINTS {
+                    inline_buf[inline_len] = entry;
+                    inline_len += 1;
+                } else {
+                    if overflow_buf.is_empty() {
+                        overflow_buf.reserve(hints.len());
+                        overflow_buf.extend_from_slice(&inline_buf[..inline_len]);
+                    }
+                    overflow_buf.push(entry);
+                }
+            }
+        }
+
+        if affected == 0 {
+            return search_mask;
+        }
+        let prepared: &[(u128, u128, i16)] = if overflow_buf.is_empty() {
+            &inline_buf[..inline_len]
+        } else {
+            &overflow_buf
+        };
+        let unaffected = search_mask & !affected;
+        let (mut best_score, mut best_mask) = if unaffected != 0 {
+            ((0i32, 0u32), unaffected)
+        } else {
+            ((i32::MIN, 0u32), 0u128)
+        };
+        let mut sm = affected;
         while sm != 0 {
             let bit_idx = sm.trailing_zeros() as u16;
             let bit = 1u128 << bit_idx;
             sm &= sm - 1;
-            let view = RegisterViewId(bit_idx);
             let mut direct_score = 0i32;
             let mut active_compat = 0u32;
-            for hint in hints {
-                if Self::partner_targets_view_mask(
-                    hint.partner,
-                    hint.partner_domain,
-                    view,
-                    bit,
-                    viable_masks,
-                    active,
-                    homes,
-                    assigned_partner_mask,
-                ) {
-                    direct_score += i32::from(hint.weight);
-                } else if hint.weight > 0
-                    && homes
-                        .get(hint.partner.0 as usize)
-                        .copied()
-                        .flatten()
-                        .is_none()
-                    && let Some(partner_domain) = hint.partner_domain
-                    && active[partner_domain]
-                    && (viable_masks[partner_domain] & bit) != 0
-                    && !self.domain_avoids_view_mask(
-                        partner_domain,
-                        view,
-                        bit,
-                        viable_masks,
-                        active,
-                        homes,
-                        assigned_partner_mask,
-                    )
-                {
+            for &(target_mask, compat_mask, weight) in prepared {
+                if (target_mask & bit) != 0 {
+                    direct_score += i32::from(weight);
+                } else if (compat_mask & bit) != 0 {
                     active_compat += 1;
                 }
             }
@@ -448,5 +493,56 @@ impl PreparedTwoAddressPreferences {
         } else {
             best_mask
         }
+    }
+}
+
+#[cfg(test)]
+mod narrow_mask_tests {
+    use super::{PreparedTwoAddressPreferences, TwoAddressHint};
+    use register_model::RegisterViewId;
+    use selected_instructions::VirtualRegisterId;
+
+    #[test]
+    fn narrow_mask_prefers_coalescing_avoids_destructive_alias_and_respects_partner_avoids() {
+        // Domain 0 has:
+        //   +1 hint to unassigned domain 1 (vreg 1)
+        //   -2 hint to assigned vreg 2 at view 0
+        // Domain 1 has:
+        //   -2 hint to assigned vreg 3 at view 1 (so domain 1 avoids view 1)
+        let prefs = PreparedTwoAddressPreferences {
+            offsets: vec![0, 2, 3],
+            entries: vec![
+                TwoAddressHint {
+                    partner: VirtualRegisterId(1),
+                    partner_domain: Some(1),
+                    weight: 1,
+                },
+                TwoAddressHint {
+                    partner: VirtualRegisterId(2),
+                    partner_domain: None,
+                    weight: -2,
+                },
+                TwoAddressHint {
+                    partner: VirtualRegisterId(3),
+                    partner_domain: None,
+                    weight: -2,
+                },
+            ],
+        };
+        let viable_masks = [0b1111u128, 0b0111u128];
+        let active = [true, true];
+        let homes = [None, None, Some(RegisterViewId(0)), Some(RegisterViewId(1))];
+        // Views 0..=3:
+        // - view 0: direct -2 (destructive alias with vreg 2), compat +1 => (-2, 1)
+        // - view 1: direct 0, compat 0 (domain 1 avoids view 1) => (0, 0)
+        // - view 2: direct 0, compat +1 (domain 1 accepts view 2) => (0, 1)  <-- WINNER
+        // - view 3: unaffected => (0, 0)
+        let chosen = prefs.narrow_mask(0, 0b1111, &viable_masks, &active, &homes, &[]);
+        assert_eq!(chosen, 1u128 << 2);
+
+        // When domain 1 is inactive, view 0 is penalized (-2) while views 1,2,3 tie at (0,0).
+        let chosen_inactive =
+            prefs.narrow_mask(0, 0b1111, &viable_masks, &[true, false], &homes, &[]);
+        assert_eq!(chosen_inactive, 0b1110);
     }
 }
