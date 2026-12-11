@@ -115,7 +115,10 @@ impl<V> Default for PtrMap<V> {
 impl<V> PtrMap<V> {
     fn hash_key(key: usize) -> usize {
         use std::hash::BuildHasher;
-        arena::BuildIndexHasher.hash_one(key) as usize
+        let hash = arena::BuildIndexHasher.hash_one(key);
+        // Linear probing masks off the high bits. Fold them back in because
+        // aligned proof-node addresses share low bits even after multiplying.
+        (hash ^ (hash >> 32)) as usize
     }
 
     fn grow(&mut self) {
@@ -938,6 +941,27 @@ mod tests {
     use arena::NumericId;
     use std::sync::Arc;
     use terminal_psi::{ProofNode, ProofRule};
+
+    #[test]
+    fn proof_node_index_distributes_aligned_addresses() {
+        let mut index = PtrMap::default();
+        for ordinal in 0..128 {
+            let address = 0x1000_0000 + ordinal * 256;
+            index.insert(address, ordinal);
+            assert_eq!(index.get(&address), Some(&ordinal));
+        }
+        let mask = index.slots.len() - 1;
+        let displaced_slots: usize = index
+            .slots
+            .iter()
+            .enumerate()
+            .filter_map(|(slot, entry)| {
+                let (address, _) = index.entries[(*entry)?];
+                Some(slot.wrapping_sub(PtrMap::<usize>::hash_key(address)) & mask)
+            })
+            .sum();
+        assert!(displaced_slots < index.entries.len() * 2);
+    }
 
     #[test]
     fn compact_for_verification_preserves_shared_conjunction_dag_and_remaps_indices() {
