@@ -146,25 +146,35 @@ pub fn validate_layout_transition(
     validate_transition(baseline, output, controls, false)
 }
 
-pub(super) struct BlockOffsets(Vec<(selected_instructions::SelectedBlockId, u64)>);
+pub(super) enum BlockOffsets<'a> {
+    Direct(&'a [machine_code::ResolvedSelectedBlockLayout]),
+    Sorted(Vec<(selected_instructions::SelectedBlockId, u64)>),
+}
 
-impl BlockOffsets {
-    fn from_blocks(blocks: &[machine_code::ResolvedSelectedBlockLayout]) -> Self {
+impl<'a> BlockOffsets<'a> {
+    fn from_blocks(blocks: &'a [machine_code::ResolvedSelectedBlockLayout]) -> Self {
+        if blocks.is_sorted_by_key(|block| block.block) {
+            return Self::Direct(blocks);
+        }
         let mut entries: Vec<_> = blocks
             .iter()
             .map(|block| (block.block, block.offset))
             .collect();
-        if !entries.is_sorted_by_key(|(id, _)| *id) {
-            entries.sort_unstable_by_key(|(id, _)| *id);
-        }
-        Self(entries)
+        entries.sort_unstable_by_key(|(id, _)| *id);
+        Self::Sorted(entries)
     }
 
     pub(super) fn get(&self, block: selected_instructions::SelectedBlockId) -> Option<u64> {
-        self.0
-            .binary_search_by_key(&block, |(id, _)| *id)
-            .ok()
-            .map(|pos| self.0[pos].1)
+        match self {
+            Self::Direct(blocks) => blocks
+                .binary_search_by_key(&block, |entry| entry.block)
+                .ok()
+                .map(|pos| blocks[pos].offset),
+            Self::Sorted(entries) => entries
+                .binary_search_by_key(&block, |(id, _)| *id)
+                .ok()
+                .map(|pos| entries[pos].1),
+        }
     }
 }
 
@@ -259,10 +269,12 @@ pub(super) fn validate_transition(
                             output_byte_offset = instruction_end_offset;
                             continue;
                         }
-                        let options = forms.get(row.instruction).ok_or(mismatch.clone())?;
+                        let options = forms
+                            .get(row.instruction)
+                            .ok_or(OptimizedX86BranchRelaxationError::ArtifactMismatch)?;
                         let form = options
                             .matching(row.alternative, row.bytes.len())
-                            .ok_or(mismatch.clone())?;
+                            .ok_or(OptimizedX86BranchRelaxationError::ArtifactMismatch)?;
                         let unchanged_form = row.alternative == source.alternative
                             && row.bytes.len() == source.bytes.len();
                         let shortened_conditional = !elide_fallthrough

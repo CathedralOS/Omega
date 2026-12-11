@@ -13,26 +13,26 @@ pub fn validate(
     budget: OptimizationWorkBudget,
     usage: OptimizationWorkUsage,
 ) -> Result<(), Error> {
+    if usage.iterations != 1 || !usage.within(budget) {
+        return Err(Error::ArtifactMismatch);
+    }
     super::relaxation::validate_transition(before, after, controls, true)?;
-    let evaluations: u64 = before
-        .functions
-        .iter()
-        .map(|function| function.blocks.len().saturating_sub(1) as u64)
-        .sum();
-    let commits = before
-        .functions
-        .iter()
-        .flat_map(|function| function.blocks.windows(2))
-        .filter(|blocks| {
-            blocks[0].instructions.last().is_some_and(|instruction_row| {
+    let mut evaluations = 0_u64;
+    let mut commits = 0_u64;
+    for function in &before.functions {
+        evaluations += function.blocks.len().saturating_sub(1) as u64;
+        for blocks in function.blocks.windows(2) {
+            if blocks[0].instructions.last().is_some_and(|instruction_row| {
                 !instruction_row.bytes.is_empty()
                     && matches!(
                         instruction_row.branch.as_deref(),
                         Some(ResolvedBranchEvidence::Jump(jump)) if jump.target_block == blocks[1].block
                     )
-            })
-        })
-        .count() as u64;
+            }) {
+                commits += 1;
+            }
+        }
+    }
     let expected = OptimizationWorkUsage {
         rule_evaluations: evaluations,
         candidates: commits,
@@ -40,7 +40,7 @@ pub fn validate(
         iterations: 1,
         ..Default::default()
     };
-    if usage != expected || !usage.within(budget) {
+    if usage != expected {
         return Err(Error::ArtifactMismatch);
     }
     Ok(())
@@ -49,7 +49,7 @@ pub fn validate(
 pub(super) fn preserves_jump(
     source: &ResolvedSelectedFormRow,
     row: &ResolvedSelectedFormRow,
-    offsets: &super::relaxation::BlockOffsets,
+    offsets: &super::relaxation::BlockOffsets<'_>,
     forms: &EncodedControlIndex,
 ) -> bool {
     let (Some(ResolvedBranchEvidence::Jump(before)), Some(ResolvedBranchEvidence::Jump(after))) =

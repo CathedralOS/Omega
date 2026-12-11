@@ -1,0 +1,444 @@
+use layout_relaxation.omg as lr;
+
+public trait LayoutRelaxationTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine none_branch(
+) -> |lr|::BranchEvidence {
+    |lr|::BranchEvidence {
+        kind: |lr|::BRANCH_NONE,
+        predicate: 0u64,
+        source_block: 0u64,
+        target_edge: 0u64,
+        target_block: 0u64,
+        target_offset: 0u64,
+        fallthrough_edge: 0u64,
+        fallthrough_block: 0u64,
+        fallthrough_offset: 0u64,
+        byte_displacement: 0i64,
+        decoded_effects: 0u64,
+        decoded_register_reads: 0u64
+    }
+}
+
+public machine test_shortened_conditional_and_envelope()
+    satisfies LayoutRelaxationTests::run
+    crashes? Trap
+{
+    let before_hdr: |lr|::LayoutHeader = |lr|::LayoutHeader {
+        selected: 1u64,
+        machine: 2u64,
+        pre_layout: 3u64,
+        policy: 4u64,
+        architecture: |lr|::ARCH_X86_64,
+        function_machine: 10u64,
+        function_byte_count: 10u64
+    };
+    let after_hdr: |lr|::LayoutHeader = |lr|::LayoutHeader {
+        selected: 1u64,
+        machine: 2u64,
+        pre_layout: 3u64,
+        policy: 4u64,
+        architecture: |lr|::ARCH_X86_64,
+        function_machine: 10u64,
+        function_byte_count: 6u64
+    };
+    let before_blocks: [|lr|::BlockLayout; 3] = [
+        |lr|::BlockLayout {
+            block: 0u64,
+            offset: 0u64,
+            byte_count: 6u64,
+            inst_start: 0u64,
+            inst_len: 1u64
+        },
+        |lr|::BlockLayout {
+            block: 1u64,
+            offset: 6u64,
+            byte_count: 2u64,
+            inst_start: 1u64,
+            inst_len: 1u64
+        },
+        |lr|::BlockLayout {
+            block: 2u64,
+            offset: 8u64,
+            byte_count: 2u64,
+            inst_start: 2u64,
+            inst_len: 1u64
+        }
+    ];
+    let after_blocks: [|lr|::BlockLayout; 3] = [
+        |lr|::BlockLayout {
+            block: 0u64,
+            offset: 0u64,
+            byte_count: 2u64,
+            inst_start: 0u64,
+            inst_len: 1u64
+        },
+        |lr|::BlockLayout {
+            block: 1u64,
+            offset: 2u64,
+            byte_count: 2u64,
+            inst_start: 1u64,
+            inst_len: 1u64
+        },
+        |lr|::BlockLayout {
+            block: 2u64,
+            offset: 4u64,
+            byte_count: 2u64,
+            inst_start: 2u64,
+            inst_len: 1u64
+        }
+    ];
+    assert_true(|lr|::blocks_sorted_by_id(@after_blocks[..]));
+    let offsets: [|lr|::BlockOffsetEntry; 3] = [
+        |lr|::BlockOffsetEntry { block: 0u64, offset: 0u64 },
+        |lr|::BlockOffsetEntry { block: 1u64, offset: 2u64 },
+        |lr|::BlockOffsetEntry { block: 2u64, offset: 4u64 }
+    ];
+    let cond_before: |lr|::BranchEvidence = |lr|::BranchEvidence {
+        kind: |lr|::BRANCH_CONDITIONAL,
+        predicate: 7u64,
+        source_block: 0u64,
+        target_edge: 100u64,
+        target_block: 2u64,
+        target_offset: 8u64,
+        fallthrough_edge: 101u64,
+        fallthrough_block: 1u64,
+        fallthrough_offset: 6u64,
+        byte_displacement: 2i64,
+        decoded_effects: 55u64,
+        decoded_register_reads: 3u64
+    };
+    let cond_after: |lr|::BranchEvidence = |lr|::BranchEvidence {
+        kind: |lr|::BRANCH_CONDITIONAL,
+        predicate: 7u64,
+        source_block: 0u64,
+        target_edge: 100u64,
+        target_block: 2u64,
+        target_offset: 4u64,
+        fallthrough_edge: 101u64,
+        fallthrough_block: 1u64,
+        fallthrough_offset: 2u64,
+        byte_displacement: 2i64,
+        decoded_effects: 55u64,
+        decoded_register_reads: 3u64
+    };
+    let before_rows: [|lr|::FormRow; 3] = [
+        |lr|::FormRow {
+            instruction: 1u64,
+            offset: 0u64,
+            byte_len: 6u64,
+            bytes_hash: 11u64,
+            alternative_id: 20u64,
+            alternative_family: |lr|::FAMILY_CONDITIONAL,
+            internal_fixup: 0u64,
+            foreign_fixup: 0u64,
+            image_fixup: 0u64,
+            branch: cond_before
+        },
+        |lr|::FormRow {
+            instruction: 2u64,
+            offset: 6u64,
+            byte_len: 2u64,
+            bytes_hash: 22u64,
+            alternative_id: 1u64,
+            alternative_family: 0u64,
+            internal_fixup: 0u64,
+            foreign_fixup: 0u64,
+            image_fixup: 0u64,
+            branch: none_branch()
+        },
+        |lr|::FormRow {
+            instruction: 3u64,
+            offset: 8u64,
+            byte_len: 2u64,
+            bytes_hash: 33u64,
+            alternative_id: 1u64,
+            alternative_family: 0u64,
+            internal_fixup: 0u64,
+            foreign_fixup: 0u64,
+            image_fixup: 0u64,
+            branch: none_branch()
+        }
+    ];
+    let after_rows: [|lr|::FormRow; 3] = [
+        |lr|::FormRow {
+            instruction: 1u64,
+            offset: 0u64,
+            byte_len: 2u64,
+            bytes_hash: 12u64,
+            alternative_id: 21u64,
+            alternative_family: |lr|::FAMILY_CONDITIONAL,
+            internal_fixup: 0u64,
+            foreign_fixup: 0u64,
+            image_fixup: 0u64,
+            branch: cond_after
+        },
+        |lr|::FormRow {
+            instruction: 2u64,
+            offset: 2u64,
+            byte_len: 2u64,
+            bytes_hash: 22u64,
+            alternative_id: 1u64,
+            alternative_family: 0u64,
+            internal_fixup: 0u64,
+            foreign_fixup: 0u64,
+            image_fixup: 0u64,
+            branch: none_branch()
+        },
+        |lr|::FormRow {
+            instruction: 3u64,
+            offset: 4u64,
+            byte_len: 2u64,
+            bytes_hash: 33u64,
+            alternative_id: 1u64,
+            alternative_family: 0u64,
+            internal_fixup: 0u64,
+            foreign_fixup: 0u64,
+            image_fixup: 0u64,
+            branch: none_branch()
+        }
+    ];
+    let forms: [|lr|::FormAlternative; 1] = [|lr|::FormAlternative { instruction: 1u64, alternative_id: 21u64, family: |lr|::FAMILY_CONDITIONAL, byte_len: 2u64, is_shortened: true, encoded_effects: 55u64, register_reads: 3u64, read_target_ok: true, read_target_offset: 4u64 }];
+    let status: u64 = |lr|::validate_function_transition(
+        before_hdr,
+        after_hdr,
+        @before_blocks[..],
+        @after_blocks[..],
+        @before_rows[..],
+        @after_rows[..],
+        @offsets[..],
+        @forms[..],
+        false
+    );
+    assert_true(status == |lr|::STATUS_OK);
+
+    let bad_status: u64 = |lr|::validate_function_transition(
+        before_hdr,
+        after_hdr,
+        @before_blocks[..],
+        @after_blocks[..],
+        @before_rows[..],
+        @after_rows[..],
+        @offsets[..],
+        @forms[..],
+        true
+    );
+    assert_true(bad_status == |lr|::ERR_ARTIFACT_MISMATCH);
+
+    let env_ok: u64 = |lr|::validate_optimization_envelope(|lr|::OptimizationPlanCheck {
+        selections_match: true,
+        baseline_roots_match: true,
+        has_threading: true,
+        has_relaxation: true,
+        has_elision: false,
+        has_threaded_for_replay: true,
+        relaxation_is_retained: true,
+        final_equals_previous: true
+    });
+    assert_true(env_ok == |lr|::STATUS_OK);
+    let env_bad_sel: u64 = |lr|::validate_optimization_envelope(|lr|::OptimizationPlanCheck {
+        selections_match: false,
+        baseline_roots_match: true,
+        has_threading: false,
+        has_relaxation: false,
+        has_elision: false,
+        has_threaded_for_replay: false,
+        relaxation_is_retained: false,
+        final_equals_previous: true
+    });
+    assert_true(env_bad_sel == |lr|::ERR_SELECTION_MISMATCH);
+}
+
+public machine test_fallthrough_elision_and_usage()
+    satisfies LayoutRelaxationTests::run
+    crashes? Trap
+{
+    let before_hdr: |lr|::LayoutHeader = |lr|::LayoutHeader {
+        selected: 1u64,
+        machine: 2u64,
+        pre_layout: 3u64,
+        policy: 4u64,
+        architecture: |lr|::ARCH_X86_64,
+        function_machine: 10u64,
+        function_byte_count: 7u64
+    };
+    let after_hdr: |lr|::LayoutHeader = |lr|::LayoutHeader {
+        selected: 1u64,
+        machine: 2u64,
+        pre_layout: 3u64,
+        policy: 4u64,
+        architecture: |lr|::ARCH_X86_64,
+        function_machine: 10u64,
+        function_byte_count: 2u64
+    };
+    let before_blocks: [|lr|::BlockLayout; 2] = [
+        |lr|::BlockLayout {
+            block: 0u64,
+            offset: 0u64,
+            byte_count: 5u64,
+            inst_start: 0u64,
+            inst_len: 1u64
+        },
+        |lr|::BlockLayout {
+            block: 1u64,
+            offset: 5u64,
+            byte_count: 2u64,
+            inst_start: 1u64,
+            inst_len: 1u64
+        }
+    ];
+    let after_blocks: [|lr|::BlockLayout; 2] = [
+        |lr|::BlockLayout {
+            block: 0u64,
+            offset: 0u64,
+            byte_count: 0u64,
+            inst_start: 0u64,
+            inst_len: 1u64
+        },
+        |lr|::BlockLayout {
+            block: 1u64,
+            offset: 0u64,
+            byte_count: 2u64,
+            inst_start: 1u64,
+            inst_len: 1u64
+        }
+    ];
+    let offsets: [|lr|::BlockOffsetEntry; 2] = [
+        |lr|::BlockOffsetEntry { block: 0u64, offset: 0u64 },
+        |lr|::BlockOffsetEntry { block: 1u64, offset: 0u64 }
+    ];
+    let jmp_before: |lr|::BranchEvidence = |lr|::BranchEvidence {
+        kind: |lr|::BRANCH_JUMP,
+        predicate: 0u64,
+        source_block: 0u64,
+        target_edge: 50u64,
+        target_block: 1u64,
+        target_offset: 5u64,
+        fallthrough_edge: 0u64,
+        fallthrough_block: 0u64,
+        fallthrough_offset: 0u64,
+        byte_displacement: 0i64,
+        decoded_effects: 77u64,
+        decoded_register_reads: 0u64
+    };
+    let jmp_after: |lr|::BranchEvidence = |lr|::BranchEvidence {
+        kind: |lr|::BRANCH_JUMP,
+        predicate: 0u64,
+        source_block: 0u64,
+        target_edge: 50u64,
+        target_block: 1u64,
+        target_offset: 0u64,
+        fallthrough_edge: 0u64,
+        fallthrough_block: 0u64,
+        fallthrough_offset: 0u64,
+        byte_displacement: 0i64,
+        decoded_effects: 77u64,
+        decoded_register_reads: 0u64
+    };
+    let before_rows: [|lr|::FormRow; 2] = [
+        |lr|::FormRow {
+            instruction: 9u64,
+            offset: 0u64,
+            byte_len: 5u64,
+            bytes_hash: 99u64,
+            alternative_id: 30u64,
+            alternative_family: |lr|::FAMILY_JUMP,
+            internal_fixup: 0u64,
+            foreign_fixup: 0u64,
+            image_fixup: 0u64,
+            branch: jmp_before
+        },
+        |lr|::FormRow {
+            instruction: 10u64,
+            offset: 5u64,
+            byte_len: 2u64,
+            bytes_hash: 44u64,
+            alternative_id: 1u64,
+            alternative_family: 0u64,
+            internal_fixup: 0u64,
+            foreign_fixup: 0u64,
+            image_fixup: 0u64,
+            branch: none_branch()
+        }
+    ];
+    let after_rows: [|lr|::FormRow; 2] = [
+        |lr|::FormRow {
+            instruction: 9u64,
+            offset: 0u64,
+            byte_len: 0u64,
+            bytes_hash: 0u64,
+            alternative_id: 30u64,
+            alternative_family: |lr|::FAMILY_JUMP,
+            internal_fixup: 0u64,
+            foreign_fixup: 0u64,
+            image_fixup: 0u64,
+            branch: jmp_after
+        },
+        |lr|::FormRow {
+            instruction: 10u64,
+            offset: 0u64,
+            byte_len: 2u64,
+            bytes_hash: 44u64,
+            alternative_id: 1u64,
+            alternative_family: 0u64,
+            internal_fixup: 0u64,
+            foreign_fixup: 0u64,
+            image_fixup: 0u64,
+            branch: none_branch()
+        }
+    ];
+    let forms: [|lr|::FormAlternative; 1] = [|lr|::FormAlternative { instruction: 9u64, alternative_id: 30u64, family: |lr|::FAMILY_JUMP, byte_len: 5u64, is_shortened: false, encoded_effects: 77u64, register_reads: 0u64, read_target_ok: true, read_target_offset: 5u64 }];
+    let status: u64 = |lr|::validate_function_transition(
+        before_hdr,
+        after_hdr,
+        @before_blocks[..],
+        @after_blocks[..],
+        @before_rows[..],
+        @after_rows[..],
+        @offsets[..],
+        @forms[..],
+        true
+    );
+    assert_true(status == |lr|::STATUS_OK);
+
+    let budget: |lr|::WorkBudget = |lr|::WorkBudget {
+        max_rule_evaluations: 10u64,
+        max_candidates: 10u64,
+        max_commits: 10u64,
+        max_iterations: 2u64
+    };
+    let ok_usage: |lr|::WorkUsage = |lr|::WorkUsage {
+        rule_evaluations: 1u64,
+        candidates: 1u64,
+        commits: 1u64,
+        iterations: 1u64
+    };
+    assert_true(|lr|::validate_fallthrough_usage(@before_blocks[..], @before_rows[..], budget, ok_usage) == |lr|::STATUS_OK);
+
+    let bad_iter_usage: |lr|::WorkUsage = |lr|::WorkUsage {
+        rule_evaluations: 1u64,
+        candidates: 1u64,
+        commits: 1u64,
+        iterations: 2u64
+    };
+    assert_true(|lr|::validate_fallthrough_usage(@before_blocks[..], @before_rows[..], budget, bad_iter_usage) == |lr|::ERR_ARTIFACT_MISMATCH);
+    assert_true(|lr|::exact_displacement_matches(10u64, 18u64, -8i64));
+    assert_true(!|lr|::exact_displacement_matches(10u64, 18u64, 8i64));
+}

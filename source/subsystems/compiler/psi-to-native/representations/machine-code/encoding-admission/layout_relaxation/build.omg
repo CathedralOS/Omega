@@ -1,0 +1,8 @@
+use layout_relaxation_test.omg as lrtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "encoding_admission_layout_relaxation" };
+    _ = builder.tests.group::<|lrtest|::LayoutRelaxationTests::run>();
+}
