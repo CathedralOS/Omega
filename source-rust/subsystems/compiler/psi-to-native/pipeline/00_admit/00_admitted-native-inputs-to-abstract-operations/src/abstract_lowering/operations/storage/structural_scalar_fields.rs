@@ -54,53 +54,61 @@ pub(crate) fn store_destination(
     machine: &TerminalMachine,
     destination: PlaceId,
 ) -> Option<StructuralScalarStoreDestination> {
-    exact_parameter(machine, destination)
-        .or_else(|| {
-            let (owner, position, parameter) = unique_row(
-                machine.blocks.iter().flat_map(|block| {
-                    block
+    let declaration = unique_row(&machine.structural_places, |row| row.id == destination)?;
+    match declaration.kind {
+        StructuralPlaceKind::Parameter { position } => {
+            let parameter = unique_row(&machine.structural_parameters, |parameter| {
+                parameter.place == destination
+            })?;
+            (parameter.position == position)
+                .then(|| StructuralScalarStoreDestination::Parameter(parameter.clone()))
+        }
+        StructuralPlaceKind::BlockParameter { block, position } => {
+            if block == machine.entry {
+                return None;
+            }
+            let parameter = machine
+                .block(&block)?
+                .structural_parameters
+                .get(position as usize)?;
+            if parameter.place != destination || parameter.position != position {
+                return None;
+            }
+            match parameter.access {
+                StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow => {
+                    if machine
                         .structural_parameters
                         .iter()
-                        .enumerate()
-                        .map(move |(position, parameter)| (block.id, position, parameter))
-                }),
-                |(_, _, parameter)| parameter.place == destination,
-            )?;
-            let expected_kind = StructuralPlaceKind::BlockParameter {
-                block: owner,
-                position: parameter.position,
-            };
-            if owner == machine.entry
-                || parameter.position as usize != position
-                || !matches!(
-                    parameter.access,
-                    StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow
-                )
-                || machine
-                    .structural_parameters
-                    .iter()
-                    .any(|row| row.place == destination)
-            {
-                return None;
-            }
-            let declaration = unique_row(&machine.structural_places, |row| row.id == destination)?;
-            if declaration.kind != expected_kind {
-                return None;
-            }
-            Some(parameter.clone())
-        })
-        .map(StructuralScalarStoreDestination::Parameter)
-        .or_else(|| owned_storage_destination(machine, destination))
-        .or_else(|| {
-            let (block, parameter) =
-                super::primitive_storage::owned_state_storage_parameter(machine, destination)?;
-            (block != machine.entry).then(|| {
-                StructuralScalarStoreDestination::OwnedBlockParameter {
-                    block,
-                    parameter: parameter.clone(),
+                        .any(|row| row.place == destination)
+                    {
+                        return None;
+                    }
+                    let unique_block_parameter = unique_row(
+                        machine
+                            .blocks
+                            .iter()
+                            .flat_map(|row| row.structural_parameters.iter()),
+                        |candidate| candidate.place == destination,
+                    );
+                    unique_block_parameter
+                        .is_some()
+                        .then(|| StructuralScalarStoreDestination::Parameter(parameter.clone()))
                 }
-            })
-        })
+                StructuralAccess::Owned => {
+                    Some(StructuralScalarStoreDestination::OwnedBlockParameter {
+                        block,
+                        parameter: parameter.clone(),
+                    })
+                }
+                StructuralAccess::SharedBorrow => None,
+            }
+        }
+        StructuralPlaceKind::OperationResult {
+            producer,
+            structural_type,
+        } => owned_storage_destination_for(machine, destination, producer, structural_type),
+        _ => None,
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -122,8 +130,12 @@ fn lower_store(
         operation: operation.id,
         reason,
     };
+    if operation.result != OperationResult::Unit {
+        return Err(invalid(
+            "store result, access, path or selector type is incompatible",
+        ));
+    }
     let destination = store_destination(machine, destination)
-        .or_else(|| owned_storage_destination(machine, destination))
         .ok_or_else(|| invalid("destination has no exact writable storage declaration"))?;
     let scalar_type = value_types
         .get(&value)
@@ -264,24 +276,36 @@ fn opened_store_contract(
     }
 }
 
+fn owned_storage_destination_for(
+    machine: &TerminalMachine,
+    place: PlaceId,
+    producer: semantic_vocabulary::OperationId,
+    structural_type: StructuralTypeId,
+) -> Option<StructuralScalarStoreDestination> {
+    if !machine
+        .content_entry_claims
+        .iter()
+        .all(|claim| claim.input.root != place)
+    {
+        return None;
+    }
+    let operation = unique_row(machine.operations(), |operation| operation.id == producer)?;
+    let result = operation.result.structural()?;
+    (result.place == place && result.structural_type == structural_type).then(|| {
+        StructuralScalarStoreDestination::OwnedResult {
+            producer,
+            result: result.clone(),
+        }
+    })
+}
+
 pub(crate) fn owned_storage_destination(
     machine: &TerminalMachine,
     place: PlaceId,
 ) -> Option<StructuralScalarStoreDestination> {
     let declaration = unique_row(&machine.structural_places, |row| row.id == place)?;
     let (producer, structural_type) = declaration.kind.as_operation_result()?;
-    let operation = unique_row(machine.operations(), |operation| operation.id == producer)?;
-    let result = operation.result.structural()?;
-    (result.place == place
-        && result.structural_type == structural_type
-        && machine
-            .content_entry_claims
-            .iter()
-            .all(|claim| claim.input.root != place))
-    .then(|| StructuralScalarStoreDestination::OwnedResult {
-        producer,
-        result: result.clone(),
-    })
+    owned_storage_destination_for(machine, place, producer, structural_type)
 }
 
 fn lower_scalar_read(
@@ -344,40 +368,78 @@ fn readable_source_type(
 ) -> Option<(StructuralTypeId, StructuralAccess)> {
     let owned_storage = |structural_type, access| {
         access == StructuralAccess::Owned
-            && structural_types.iter().any(|declaration| {
-                declaration.id == structural_type && (declaration.shape).is_composite_shape()
-            })
+            && find_structural_type(structural_types, structural_type)
+                .is_some_and(|declaration| declaration.shape.is_composite_shape())
     };
-    let has_entry_claim = machine
-        .entry_claims
-        .iter()
-        .any(|claim| claim.input == source)
-        || machine
-            .content_entry_claims
+    let has_entry_claim = || {
+        machine
+            .entry_claims
             .iter()
-            .any(|claim| claim.input.root == source);
-    if let Some(parameter) = machine.parameter(source) {
-        return (parameter.access != StructuralAccess::WriteOnlyBorrow
+            .any(|claim| claim.input == source)
+            || machine
+                .content_entry_claims
+                .iter()
+                .any(|claim| claim.input.root == source)
+    };
+    let check_parameter = |parameter: &StructuralParameterDeclaration| {
+        (parameter.access != StructuralAccess::WriteOnlyBorrow
             && (owned_storage(parameter.structural_type, parameter.access)
                 || (parameter.multiplicity != StructuralMultiplicity::Linear
-                    && !has_entry_claim)))
-            .then_some((parameter.structural_type, parameter.access));
+                    && !has_entry_claim())))
+        .then_some((parameter.structural_type, parameter.access))
+    };
+    let check_result = |result: &terminal_psi::StructuralOperationResult| {
+        (owned_storage(result.structural_type, StructuralAccess::Owned)
+            || (result.multiplicity != StructuralMultiplicity::Linear
+                && result.claims.is_empty()
+                && !has_entry_claim()))
+        .then_some((result.structural_type, StructuralAccess::Owned))
+    };
+    if let Some(declaration) = machine.structural_place(source) {
+        match declaration.kind {
+            StructuralPlaceKind::Parameter { position } => {
+                if let Some(parameter) = machine.structural_parameters.get(position as usize)
+                    && parameter.place == source
+                {
+                    return check_parameter(parameter);
+                }
+            }
+            StructuralPlaceKind::BlockParameter { block, position } => {
+                if let Some(parameter) = machine
+                    .block(&block)
+                    .and_then(|row| row.structural_parameters.get(position as usize))
+                    && parameter.place == source
+                    && parameter.position == position
+                {
+                    return check_parameter(parameter);
+                }
+            }
+            StructuralPlaceKind::OperationResult { producer, .. } => {
+                if let Some(result) = machine
+                    .operation(producer)
+                    .and_then(|operation| operation.result.structural())
+                    .filter(|result| result.place == source)
+                {
+                    return check_result(result);
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some(parameter) = machine.parameter(source) {
+        return check_parameter(parameter);
     }
     let result = machine
         .operations()
         .filter_map(|operation| operation.result.structural())
         .find(|result| result.place == source)?;
-    (owned_storage(result.structural_type, StructuralAccess::Owned)
-        || (result.multiplicity != StructuralMultiplicity::Linear
-            && result.claims.is_empty()
-            && !has_entry_claim))
-        .then_some((result.structural_type, StructuralAccess::Owned))
+    check_result(result)
 }
 
-pub(crate) fn exact_parameter(
+pub(crate) fn exact_parameter_ref(
     machine: &TerminalMachine,
     place: PlaceId,
-) -> Option<StructuralParameterDeclaration> {
+) -> Option<&StructuralParameterDeclaration> {
     let parameter = unique_row(&machine.structural_parameters, |parameter| {
         parameter.place == place
     })?;
@@ -388,7 +450,7 @@ pub(crate) fn exact_parameter(
         declaration.kind,
         StructuralPlaceKind::Parameter { position } if position == parameter.position
     )
-    .then(|| parameter.clone())
+    .then_some(parameter)
 }
 
 fn observed_scalar_field(

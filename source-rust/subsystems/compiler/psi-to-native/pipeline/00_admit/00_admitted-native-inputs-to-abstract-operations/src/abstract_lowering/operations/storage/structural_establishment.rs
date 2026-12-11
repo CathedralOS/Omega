@@ -18,14 +18,14 @@ pub(crate) fn lower(
     unit_affine_locals: &[StructuralLiteral<'_>],
     lowered_unit_affine_locals: &mut Vec<LoweredAffineLocal>,
 ) -> Result<AbstractOperation, LoweringError> {
-    Ok(match operation.kind.clone() {
+    Ok(match &operation.kind {
         OperationKind::EstablishNativeCodeLayout { machine } => {
             let result =
                 super::structural_result(operation, LoweringError::UnsupportedScalarArray)?;
             AbstractOperation::EstablishNativeCodeLayout {
                 psi_operation: operation.id,
                 result,
-                machine,
+                machine: *machine,
             }
         }
         OperationKind::EstablishByteSequenceConcatenation {
@@ -40,9 +40,9 @@ pub(crate) fn lower(
             AbstractOperation::EstablishByteSequenceConcatenation {
                 psi_operation: operation.id,
                 result,
-                left,
-                right,
-                capacity_obligation,
+                left: left.clone(),
+                right: right.clone(),
+                capacity_obligation: *capacity_obligation,
             }
         }
         OperationKind::EstablishStructuralArray { elements } => {
@@ -51,7 +51,7 @@ pub(crate) fn lower(
             AbstractOperation::EstablishStructuralArray {
                 psi_operation: operation.id,
                 result,
-                elements,
+                elements: elements.clone(),
             }
         }
         OperationKind::EstablishScalarArray { elements } => {
@@ -60,7 +60,7 @@ pub(crate) fn lower(
             AbstractOperation::EstablishScalarArray {
                 psi_operation: operation.id,
                 result,
-                elements,
+                elements: elements.clone(),
             }
         }
         OperationKind::EstablishScalarCase {
@@ -72,9 +72,9 @@ pub(crate) fn lower(
             AbstractOperation::EstablishCase {
                 psi_operation: operation.id,
                 result,
-                result_case,
+                result_case: *result_case,
                 fields: fields
-                    .into_iter()
+                    .iter()
                     .map(|field| terminal_psi::RecordFieldInitializer {
                         field: field.field,
                         value: terminal_psi::RecordFieldValue::Scalar {
@@ -94,8 +94,8 @@ pub(crate) fn lower(
             AbstractOperation::EstablishCase {
                 psi_operation: operation.id,
                 result,
-                result_case,
-                fields,
+                result_case: *result_case,
+                fields: fields.clone(),
             }
         }
         OperationKind::EstablishByteSequenceLiteral {
@@ -106,11 +106,10 @@ pub(crate) fn lower(
         } => {
             let (place, _, structural_type) = byte_sequence_literals
                 .iter()
-                .find(|(place, _, _)| place.id == destination)
+                .find(|(place, _, _)| place.id == *destination)
                 .copied()
                 .ok_or(LoweringError::UnsupportedByteSequenceLiteral(operation.id))?;
             let declaration = find_structural_type(structural_types, structural_type)
-                .cloned()
                 .ok_or(LoweringError::UnsupportedByteSequenceLiteral(operation.id))?;
             if !matches!(
                 declaration.shape,
@@ -123,25 +122,25 @@ pub(crate) fn lower(
             AbstractOperation::EstablishByteSequenceLiteral {
                 psi_operation: operation.id,
                 place: *place,
-                structural_type: declaration,
-                bytes,
-                qualifications,
+                structural_type: declaration.clone(),
+                bytes: bytes.clone(),
+                qualifications: qualifications.clone(),
             }
         }
         OperationKind::EstablishTrivialAffineLocal { destination } => {
             let (place, ordinal, structural_type) = unit_affine_locals
                 .iter()
-                .find(|(place, _, _)| place.id == destination)
+                .find(|(place, _, _)| place.id == *destination)
                 .copied()
                 .ok_or_else(|| unsupported_return(machine, block))?;
             let declaration = find_structural_type(structural_types, structural_type)
-                .cloned()
                 .ok_or_else(|| unsupported_return(machine, block))?;
             if usize::try_from(ordinal) != Ok(lowered_unit_affine_locals.len())
                 || !matches!(declaration.shape, StructuralTypeShape::Record { ref fields, .. } if fields.is_empty())
             {
                 return Err(unsupported_return(machine, block));
             }
+            let declaration = declaration.clone();
             lowered_unit_affine_locals.push((operation.id, *place, declaration.clone()));
             AbstractOperation::EstablishTrivialAffineLocal {
                 psi_operation: operation.id,
@@ -180,7 +179,7 @@ pub(crate) fn lower(
                 psi_operation: operation.id,
                 result,
                 instantiated,
-                fields,
+                fields: fields.clone(),
             }
         }
         _ => unreachable!("structural-establishment router is exhaustive"),

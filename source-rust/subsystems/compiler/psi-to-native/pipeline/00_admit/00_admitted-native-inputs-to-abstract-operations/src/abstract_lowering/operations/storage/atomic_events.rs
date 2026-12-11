@@ -105,9 +105,7 @@ pub(crate) fn lower(
                 .filter(|result| terminal_psi::types::atomic_once_result_is_plain(result, custody))
                 .ok_or_else(malformed)?;
             terminal_psi::types::atomic_once_outcome_cases(
-                structural_types
-                    .iter()
-                    .find(|row| row.id == outcome.structural_type)
+                terminal_psi::find_structural_type(structural_types, outcome.structural_type)
                     .ok_or_else(malformed)?,
                 leaf,
                 custody,
@@ -203,27 +201,51 @@ fn insert_unique_sorted<T: Ord>(values: &mut Vec<T>, value: T) -> bool {
     }
 }
 
+fn build_predecessors(machine: &TerminalMachine) -> Vec<Vec<usize>> {
+    let mut block_indices: Vec<(semantic_vocabulary::BlockId, usize)> = machine
+        .blocks
+        .iter()
+        .enumerate()
+        .map(|(block_index, block)| (block.id, block_index))
+        .collect();
+    if block_indices.len() > 1 {
+        block_indices.sort_unstable_by_key(|&(id, _)| id);
+    }
+    let mut predecessors: Vec<Vec<usize>> = vec![Vec::new(); machine.blocks.len()];
+    for (predecessor_index, predecessor) in machine.blocks.iter().enumerate() {
+        for successor in predecessor.terminator.successor_targets() {
+            if let Ok(position) = block_indices.binary_search_by_key(&successor, |&(id, _)| id) {
+                let successor_index = block_indices[position].1;
+                if predecessors[successor_index].last() != Some(&predecessor_index) {
+                    predecessors[successor_index].push(predecessor_index);
+                }
+            }
+        }
+    }
+    predecessors
+}
+
 fn reaching_fact(
     machine: &TerminalMachine,
     target: OperationId,
     structural_types: &[StructuralTypeDeclaration],
 ) -> Result<Vec<Reaching>, LoweringError> {
     let unsupported = || LoweringError::UnsupportedAtomicCoherence(target);
-    let (target_block_idx, target_block, target_index, location) = machine
+    let (target_block_index, target_block, target_operation_index, location) = machine
         .blocks
         .iter()
         .enumerate()
-        .find_map(|(block_idx, block)| {
+        .find_map(|(block_index, block)| {
             block
                 .operations
                 .iter()
                 .enumerate()
-                .find_map(|(index, operation)| {
+                .find_map(|(operation_index, operation)| {
                     (operation.id == target).then(|| match &operation.kind {
                         OperationKind::AtomicAccess { place, path, .. } => Some((
-                            block_idx,
+                            block_index,
                             block.id,
-                            index,
+                            operation_index,
                             AbstractAtomicLocation {
                                 root: *place,
                                 path: path.clone(),
@@ -235,34 +257,17 @@ fn reaching_fact(
         })
         .flatten()
         .ok_or_else(unsupported)?;
-    let mut block_indices: Vec<(semantic_vocabulary::BlockId, usize)> = machine
-        .blocks
-        .iter()
-        .enumerate()
-        .map(|(idx, block)| (block.id, idx))
-        .collect();
-    block_indices.sort_unstable_by_key(|&(id, _)| id);
-    let mut predecessors: Vec<Vec<usize>> = vec![Vec::new(); machine.blocks.len()];
-    for (pred_idx, predecessor) in machine.blocks.iter().enumerate() {
-        for succ in predecessor.terminator.successor_targets() {
-            if let Ok(pos) = block_indices.binary_search_by_key(&succ, |&(id, _)| id) {
-                let succ_idx = block_indices[pos].1;
-                if predecessors[succ_idx].last() != Some(&pred_idx) {
-                    predecessors[succ_idx].push(pred_idx);
-                }
-            }
-        }
-    }
+    let mut predecessors: Option<Vec<Vec<usize>>> = None;
     let mut reached = Vec::new();
     let mut visited = Vec::new();
     let mut pending = vec![(
-        target_block_idx,
+        target_block_index,
         target_block,
-        target_index,
+        target_operation_index,
         location,
         Vec::new(),
     )];
-    while let Some((block_idx, block, before, location, mut ancestry)) = pending.pop() {
+    while let Some((block_index, block, before, location, mut ancestry)) = pending.pop() {
         if !insert_unique_sorted(&mut visited, (block, before, location.clone())) {
             continue;
         }
@@ -272,12 +277,19 @@ fn reaching_fact(
             continue;
         }
         ancestry.push(coordinate);
-        let declaration = &machine.blocks[block_idx];
-        let local = (location.root, location.path.clone());
+        let declaration = &machine.blocks[block_index];
         if let Some(write) = declaration.operations[..before]
             .iter()
             .rev()
-            .find_map(|operation| latest_write(operation, &local, machine, structural_types))
+            .find_map(|operation| {
+                latest_write(
+                    operation,
+                    location.root,
+                    &location.path,
+                    machine,
+                    structural_types,
+                )
+            })
         {
             insert_unique_sorted(&mut reached, write);
             continue;
@@ -296,9 +308,14 @@ fn reaching_fact(
                 },
             );
         }
-        let block_preds = &predecessors[block_idx];
-        for &pred_idx in block_preds {
-            let predecessor = &machine.blocks[pred_idx];
+        let predecessor_table = predecessors.get_or_insert_with(|| build_predecessors(machine));
+        let block_predecessors = &predecessor_table[block_index];
+        if block != machine.entry && block_predecessors.is_empty() {
+            insert_unique_sorted(&mut reached, Reaching::Unknown);
+            continue;
+        }
+        for (predecessor_position, &predecessor_index) in block_predecessors.iter().enumerate() {
+            let predecessor = &machine.blocks[predecessor_index];
             match terminal_semantics::projection_before_edge(
                 machine,
                 block,
@@ -306,17 +323,23 @@ fn reaching_fact(
                 location.root,
             ) {
                 Some(source) => {
-                    let mut path = source.path.to_vec();
+                    let mut path = Vec::with_capacity(source.path.len() + location.path.len());
+                    path.extend_from_slice(source.path);
                     path.extend_from_slice(&location.path);
+                    let next_ancestry = if predecessor_position + 1 == block_predecessors.len() {
+                        std::mem::take(&mut ancestry)
+                    } else {
+                        ancestry.clone()
+                    };
                     pending.push((
-                        pred_idx,
+                        predecessor_index,
                         predecessor.id,
                         predecessor.operations.len(),
                         AbstractAtomicLocation {
                             root: source.root,
                             path,
                         },
-                        ancestry.clone(),
+                        next_ancestry,
                     ));
                 }
                 None => {
@@ -324,22 +347,18 @@ fn reaching_fact(
                 }
             }
         }
-        if block != machine.entry && block_preds.is_empty() {
-            insert_unique_sorted(&mut reached, Reaching::Unknown);
-        }
     }
     Ok(reached)
 }
 
-type Location = (PlaceId, Vec<StructuralPathSegment>);
-
 fn latest_write(
     operation: &Operation,
-    location: &Location,
+    root: PlaceId,
+    path: &[StructuralPathSegment],
     machine: &TerminalMachine,
     structural_types: &[StructuralTypeDeclaration],
 ) -> Option<Reaching> {
-    let (root, path) = location;
+    let root = &root;
     if operation
         .result
         .structural()

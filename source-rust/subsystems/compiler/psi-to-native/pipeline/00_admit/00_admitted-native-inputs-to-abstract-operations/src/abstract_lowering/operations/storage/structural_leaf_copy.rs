@@ -9,7 +9,7 @@ use terminal_psi::{
 
 use crate::abstract_lowering::operations::LoweringError;
 
-use super::borrowed_windows::{block_parameter, source_signature};
+use super::borrowed_windows::source_signature;
 
 pub(crate) fn lower(
     operation: &Operation,
@@ -47,13 +47,7 @@ pub(crate) fn lower(
     {
         return Err(invalid("copy result is not a fresh copyable occurrence"));
     }
-    if machine
-        .structural_parameters
-        .iter()
-        .chain(block_parameter(machine, source))
-        .find(|parameter| parameter.place == source)
-        .is_some_and(|parameter| parameter.access == StructuralAccess::WriteOnlyBorrow)
-    {
+    if signature.access() == StructuralAccess::WriteOnlyBorrow {
         return Err(invalid("copy source is write-only"));
     }
     let selected_type = match &path {
@@ -168,12 +162,11 @@ fn byte_carrier_leaf_copy(
     };
     let byte_type =
         ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).expect("u8 is valid"));
-    if !structural_types.iter().any(|candidate| {
-        candidate.id == *element
-            && candidate.shape == StructuralTypeShape::PrimitiveScalar(byte_type)
-    }) {
+    if !terminal_psi::find_structural_type(structural_types, *element)
+        .is_some_and(|candidate| candidate.shape == StructuralTypeShape::PrimitiveScalar(byte_type))
+    {
         return false;
-    };
+    }
     let Some(layout) =
         terminal_semantics::byte_carrier_scalar_layout(structural_types.iter(), expected)
     else {

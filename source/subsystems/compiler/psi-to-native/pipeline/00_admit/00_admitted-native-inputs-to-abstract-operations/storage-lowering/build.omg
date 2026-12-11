@@ -1,0 +1,8 @@
+use storage_lowering_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "admit_storage_lowering" };
+    _ = builder.tests.group::<|storage_lowering_test|::AdmitStorageLoweringTests::run>();
+}

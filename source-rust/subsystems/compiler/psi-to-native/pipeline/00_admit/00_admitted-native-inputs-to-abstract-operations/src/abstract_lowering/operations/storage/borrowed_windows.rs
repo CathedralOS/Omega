@@ -10,7 +10,7 @@ use terminal_psi::{
 
 use crate::abstract_lowering::operations::LoweringError;
 
-use super::structural_scalar_fields::{exact_parameter, owned_storage_destination};
+use super::structural_scalar_fields::{exact_parameter_ref, owned_storage_destination};
 
 pub(crate) fn lower(
     operation: &Operation,
@@ -245,10 +245,11 @@ fn borrowed_window_root(
     place: PlaceId,
     required_access: StructuralAccess,
 ) -> Option<StructuralWindowRoot> {
-    if let Some(parameter) =
-        exact_parameter(machine, place).or_else(|| block_parameter(machine, place).cloned())
-        && ((parameter.access == StructuralAccess::Owned
-            && exact_parameter(machine, place).is_some())
+    let parameter_candidate = exact_parameter_ref(machine, place)
+        .map(|parameter| (true, parameter))
+        .or_else(|| block_parameter(machine, place).map(|parameter| (false, parameter)));
+    if let Some((is_entry_parameter, parameter)) = parameter_candidate
+        && ((parameter.access == StructuralAccess::Owned && is_entry_parameter)
             || (required_access.admits_referent(parameter.access)
                 && matches!(
                     parameter.multiplicity,
@@ -263,7 +264,7 @@ fn borrowed_window_root(
                     .iter()
                     .any(|claim| claim.input.root == place)))
     {
-        return Some(StructuralWindowRoot::Parameter(parameter));
+        return Some(StructuralWindowRoot::Parameter(parameter.clone()));
     }
     if let Some((block, parameter)) =
         super::primitive_storage::owned_state_storage_parameter(machine, place)
@@ -340,7 +341,33 @@ pub(crate) struct SourceSignature<'declaration> {
     projected_qualifications: &'declaration [terminal_psi::StructuralPathQualification],
 }
 
-impl SourceSignature<'_> {
+impl<'declaration> SourceSignature<'declaration> {
+    fn from_parameter(parameter: &'declaration StructuralParameterDeclaration) -> Self {
+        Self {
+            structural_type: parameter.structural_type,
+            access: parameter.access,
+            multiplicity: parameter.multiplicity,
+            qualifications: &parameter.qualifications,
+            projected_qualifications: &parameter.projected_qualifications,
+        }
+    }
+
+    fn from_operation_result(
+        result: &'declaration terminal_psi::StructuralOperationResult,
+    ) -> Self {
+        Self {
+            structural_type: result.structural_type,
+            access: StructuralAccess::Owned,
+            multiplicity: result.multiplicity,
+            qualifications: &result.qualifications,
+            projected_qualifications: &result.projected_qualifications,
+        }
+    }
+
+    pub(crate) fn access(&self) -> StructuralAccess {
+        self.access
+    }
+
     pub(crate) fn descriptor_access(
         &self,
         structural_types: &[terminal_psi::StructuralTypeDeclaration],
@@ -361,61 +388,77 @@ pub(crate) fn source_signature(
     machine: &TerminalMachine,
     place: PlaceId,
 ) -> Option<SourceSignature<'_>> {
+    if let Some(declaration) = machine.structural_place(place) {
+        match declaration.kind {
+            StructuralPlaceKind::Parameter { position } => {
+                if let Some(parameter) = machine.structural_parameters.get(position as usize)
+                    && parameter.place == place
+                {
+                    return Some(SourceSignature::from_parameter(parameter));
+                }
+            }
+            StructuralPlaceKind::BlockParameter { block, position } => {
+                if let Some(parameter) = machine
+                    .block(&block)
+                    .and_then(|row| row.structural_parameters.get(position as usize))
+                    && parameter.place == place
+                    && parameter.position == position
+                {
+                    return Some(SourceSignature::from_parameter(parameter));
+                }
+            }
+            StructuralPlaceKind::ByteSequenceLiteral {
+                structural_type, ..
+            } => {
+                if let Some(parameter) = machine.structural_parameter(place) {
+                    return Some(SourceSignature::from_parameter(parameter));
+                }
+                let mut establishments = machine.operations().filter_map(|operation| {
+                    let OperationKind::EstablishByteSequenceLiteral {
+                        destination,
+                        qualifications,
+                        ..
+                    } = &operation.kind
+                    else {
+                        return None;
+                    };
+                    (*destination == place && matches!(operation.result, OperationResult::Unit))
+                        .then_some(qualifications)
+                });
+                let qualifications = establishments.next()?;
+                return establishments.next().is_none().then_some(SourceSignature {
+                    structural_type,
+                    access: StructuralAccess::SharedBorrow,
+                    multiplicity: StructuralMultiplicity::Unrestricted,
+                    qualifications,
+                    projected_qualifications: &[],
+                });
+            }
+            StructuralPlaceKind::OperationResult { producer, .. } => {
+                if let Some(result) = machine
+                    .operation(producer)
+                    .and_then(|operation| operation.result.structural())
+                    .filter(|result| result.place == place)
+                {
+                    return Some(SourceSignature::from_operation_result(result));
+                }
+            }
+            _ => {}
+        }
+    }
     if let Some(parameter) = machine.structural_parameter(place) {
-        return Some(SourceSignature {
-            structural_type: parameter.structural_type,
-            access: parameter.access,
-            multiplicity: parameter.multiplicity,
-            qualifications: &parameter.qualifications,
-            projected_qualifications: &parameter.projected_qualifications,
-        });
+        return Some(SourceSignature::from_parameter(parameter));
     }
     if let Some(parameter) = block_parameter(machine, place) {
-        return Some(SourceSignature {
-            structural_type: parameter.structural_type,
-            access: parameter.access,
-            multiplicity: parameter.multiplicity,
-            qualifications: &parameter.qualifications,
-            projected_qualifications: &parameter.projected_qualifications,
-        });
+        return Some(SourceSignature::from_parameter(parameter));
     }
-    if let StructuralPlaceKind::ByteSequenceLiteral {
-        structural_type, ..
-    } = machine.structural_place(place)?.kind
-    {
-        let mut establishments = machine.operations().filter_map(|operation| {
-            let OperationKind::EstablishByteSequenceLiteral {
-                destination,
-                qualifications,
-                ..
-            } = &operation.kind
-            else {
-                return None;
-            };
-            (*destination == place && matches!(operation.result, OperationResult::Unit))
-                .then_some(qualifications)
-        });
-        let qualifications = establishments.next()?;
-        return establishments.next().is_none().then_some(SourceSignature {
-            structural_type,
-            access: StructuralAccess::SharedBorrow,
-            multiplicity: StructuralMultiplicity::Unrestricted,
-            qualifications,
-            projected_qualifications: &[],
-        });
-    }
+    machine.structural_place(place)?;
     machine.operations().find_map(|operation| {
         operation
             .result
             .structural()
             .filter(|result| result.place == place)
-            .map(|result| SourceSignature {
-                structural_type: result.structural_type,
-                access: StructuralAccess::Owned,
-                multiplicity: result.multiplicity,
-                qualifications: &result.qualifications,
-                projected_qualifications: &result.projected_qualifications,
-            })
+            .map(SourceSignature::from_operation_result)
     })
 }
 
