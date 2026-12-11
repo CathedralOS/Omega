@@ -1,0 +1,8 @@
+use activation_funding_test.omg as aftest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "interpreter_activation_funding" };
+    _ = builder.tests.group::<|aftest|::InterpreterActivationFundingTests::run>();
+}
