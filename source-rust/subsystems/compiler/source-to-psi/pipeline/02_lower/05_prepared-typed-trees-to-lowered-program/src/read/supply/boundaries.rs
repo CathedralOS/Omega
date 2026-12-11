@@ -206,9 +206,10 @@ impl Program<'_> {
         {
             return Ok(Some((id, source.signature.clone())));
         }
+        let has_closed_application = typed.closed_requirement_application(target).is_some();
         if (!declaring_owner.lifetime_parameters.is_empty()
             || !declaring_owner.type_parameters.is_empty())
-            && typed.closed_requirement_application(target).is_none()
+            && !has_closed_application
         {
             return Err(crate::read::unavailable(
                 context,
@@ -225,7 +226,7 @@ impl Program<'_> {
                     "boundary slot does not inherit the called requirement's declaring trait",
                 )
             })?;
-        if typed.closed_requirement_application(target).is_some()
+        if has_closed_application
             && !typed.requirement_application_matches_scope(target, &declaring_scope)
         {
             return Err(foreign(
@@ -305,7 +306,8 @@ impl Program<'_> {
         {
             return Ok(Some((id, source.signature.clone())));
         }
-        let is_placement_lifecycle = typed.sealed_callable(target).is_some_and(|intrinsic| {
+        let sealed_callable = typed.sealed_callable(target);
+        let is_placement_lifecycle = sealed_callable.is_some_and(|intrinsic| {
             matches!(
                 intrinsic,
                 language_core::sealed_intrinsics::SealedIntrinsic::PlacementLifecycle {
@@ -316,7 +318,7 @@ impl Program<'_> {
             ) && typed.access_borrow_factory(target).is_none()
         });
         if is_placement_lifecycle
-            || typed.sealed_callable(target).is_some_and(|intrinsic| {
+            || sealed_callable.is_some_and(|intrinsic| {
                 intrinsic == language_core::sealed_intrinsics::SealedIntrinsic::LayoutTargetFacts
                     || intrinsic.specializes_bodyless_header()
             })
@@ -329,7 +331,7 @@ impl Program<'_> {
             let envelope = self.signature_envelope(context, &declared)?;
             let binders = self.application_binders_for(context, target)?;
             self.closed_argument_requirements(context, target)?;
-            if typed.sealed_callable(target)
+            if sealed_callable
                 == Some(
                     language_core::sealed_intrinsics::SealedIntrinsic::OwnedActivation(
                         language_core::sealed_intrinsics::ActivationOperation::Prepare,
@@ -375,7 +377,8 @@ impl Program<'_> {
             self.validate_run_custody_placement(context, id, target)?;
             return Ok(Some((id, signature)));
         }
-        if typed.symbols.sealed_intrinsic(target)
+        let sealed_intrinsic = typed.symbols.sealed_intrinsic(target);
+        if sealed_intrinsic
             == Some(language_core::sealed_intrinsics::SealedIntrinsic::FloatOperationRequirement)
         {
             let signature = self.numeric_primitive_signature(context, target)?;
@@ -416,7 +419,7 @@ impl Program<'_> {
             return Ok(Some((id, signature)));
         }
         if let Some(language_core::sealed_intrinsics::SealedIntrinsic::HostedPrimitive(operation)) =
-            typed.symbols.sealed_intrinsic(target)
+            sealed_intrinsic
         {
             let machine = self.required_machine(context, target, "hosted primitive")?;
             let (_, declared) = typed
@@ -453,17 +456,23 @@ impl Program<'_> {
                     "hosted primitive contract differs from its canonical requirement",
                 ));
             }
-            let mut source = self
-                .boundaries
-                .row(canonical)
-                .ok_or_else(|| foreign(context, "hosted primitive requirement lost its boundary"))?
-                .clone();
-            source.source = target;
-            source.owner = target;
-            source.kind = semantic_vocabulary::BoundaryRequirementKind::Machine;
-            source.owning_service = None;
-            source.declaration = crate::declare::intrinsic_boundary_source(typed, target, &[])
+            let declaration = crate::declare::intrinsic_boundary_source(typed, target, &[])
                 .map_err(|reason| foreign(context, reason))?;
+            let canonical_row = self.boundaries.row(canonical).ok_or_else(|| {
+                foreign(context, "hosted primitive requirement lost its boundary")
+            })?;
+            let source = BoundarySource {
+                source: target,
+                owner: target,
+                signature: canonical_row.signature.clone(),
+                envelope: canonical_row.envelope.clone(),
+                completion: canonical_row.completion,
+                owning_service: None,
+                declaration,
+                kind: semantic_vocabulary::BoundaryRequirementKind::Machine,
+                accessor: canonical_row.accessor.clone(),
+                names: canonical_row.names.clone(),
+            };
             self.admitted_declarations.include(target);
             let id = self.boundaries.rows.push(source);
             return Ok(Some((id, signature)));
@@ -576,15 +585,16 @@ impl Program<'_> {
         if !owner.is_boundary {
             return Ok(None);
         }
+        let closed_application = typed.closed_requirement_application(target);
         if (!owner.lifetime_parameters.is_empty() || !owner.type_parameters.is_empty())
-            && typed.closed_requirement_application(target).is_none()
+            && closed_application.is_none()
         {
             return Err(crate::read::unavailable(
                 context,
                 "boundary call needs its complete declaring trait application",
             ));
         }
-        let owning_service = if let Some(closed) = typed.closed_requirement_application(target) {
+        let owning_service = if let Some(closed) = closed_application {
             let scope = closed
                 .trait_scope
                 .scope(typed)

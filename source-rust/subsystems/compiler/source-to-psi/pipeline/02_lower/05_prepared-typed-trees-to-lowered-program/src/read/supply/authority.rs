@@ -101,6 +101,9 @@ impl Program<'_> {
         domains: crate::body::DomainSet,
         access: Access,
     ) -> Checked<()> {
+        if domains.is_empty() {
+            return Ok(());
+        }
         let no_span = crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
         for domain in domains.members() {
             let definition = self.domain_theory(id, domain)?;
@@ -189,7 +192,13 @@ impl Program<'_> {
                 Ok(())
             },
         )?;
-        let mut pending: Vec<_> = place.result.into_iter().collect();
+        let Some(root_value) = place.result else {
+            return Ok(());
+        };
+        if !matches!(root_value, ValueType::Record(..)) {
+            return self.authorized(id, root_value, Access::Read);
+        }
+        let mut pending = vec![root_value];
         let mut visited = Vec::new();
         while let Some(value_type) = pending.pop() {
             self.authorized(id, value_type, Access::Read)?;
@@ -284,41 +293,73 @@ impl Program<'_> {
         Ok(self.missing_zero(id, value_type, None)?.is_none())
     }
 
+    fn missing_zero_domains(
+        &mut self,
+        id: MachineId,
+        domains: crate::body::DomainSet,
+        contained: bool,
+        establishment: Option<crate::SourceOrigin>,
+    ) -> Checked<Option<(&'static str, &'static str)>> {
+        for domain in domains.members() {
+            if let Some(source) = establishment {
+                // Field predicates belong to the enclosing data type's
+                // invariants; a standalone zeroed scalar has no such owner.
+                if !contained && has_predicates(self.domain_theory(id, domain)?) {
+                    return Err(crate::reject(
+                        id,
+                        source,
+                        "zero-established value in a domain that must be established",
+                    ));
+                }
+                self.issue(id, domain, source)?;
+            } else {
+                use crate::source_state::domain::DomainIssuance;
+                let can_issue = match self.domain_theory(id, domain)?.issuance() {
+                    DomainIssuance::Unrestricted => true,
+                    DomainIssuance::Only(routes) => self.is_issuance_route(id, routes)?,
+                    DomainIssuance::Planned(_) => false,
+                };
+                if !can_issue {
+                    return Ok(Some((
+                        "issuer-controlled evidence",
+                        "zero cannot supply authority",
+                    )));
+                }
+            }
+        }
+        Ok(None)
+    }
+
     fn missing_zero(
         &mut self,
         id: MachineId,
         value_type: ValueType,
         establishment: Option<crate::SourceOrigin>,
     ) -> Checked<Option<(&'static str, &'static str)>> {
+        if !matches!(value_type, ValueType::Record(..)) {
+            if let Some(missing) = self.missing_zero_domains(
+                id,
+                value_type.qualification().domains,
+                false,
+                establishment,
+            )? {
+                return Ok(Some(missing));
+            }
+            if matches!(value_type.scalar(), Some(ScalarType::Callable(_))) {
+                return Ok(Some(("a callable", "zero-initialized callable")));
+            }
+            return Ok(None);
+        }
         // Track each type with whether it appears inside a record field.
         let mut pending = vec![(value_type, false)];
         while let Some((value_type, contained)) = pending.pop() {
-            for domain in value_type.qualification().domains.members() {
-                if let Some(source) = establishment {
-                    // Field predicates belong to the enclosing data type's
-                    // invariants; a standalone zeroed scalar has no such owner.
-                    if !contained && has_predicates(self.domain_theory(id, domain)?) {
-                        return Err(crate::reject(
-                            id,
-                            source,
-                            "zero-established value in a domain that must be established",
-                        ));
-                    }
-                    self.issue(id, domain, source)?;
-                } else {
-                    use crate::source_state::domain::DomainIssuance;
-                    let can_issue = match self.domain_theory(id, domain)?.issuance() {
-                        DomainIssuance::Unrestricted => true,
-                        DomainIssuance::Only(routes) => self.is_issuance_route(id, routes)?,
-                        DomainIssuance::Planned(_) => false,
-                    };
-                    if !can_issue {
-                        return Ok(Some((
-                            "issuer-controlled evidence",
-                            "zero cannot supply authority",
-                        )));
-                    }
-                }
+            if let Some(missing) = self.missing_zero_domains(
+                id,
+                value_type.qualification().domains,
+                contained,
+                establishment,
+            )? {
+                return Ok(Some(missing));
             }
             if matches!(value_type.scalar(), Some(ScalarType::Callable(_))) {
                 return Ok(Some(("a callable", "zero-initialized callable")));
@@ -438,6 +479,40 @@ impl Program<'_> {
         Ok(None)
     }
 
+    fn zero_domains_need_field_construction(
+        &self,
+        id: MachineId,
+        value_type: ValueType,
+        contained: bool,
+    ) -> Checked<bool> {
+        use crate::source_state::domain::DomainIssuance;
+        let domains = value_type.qualification().domains;
+        if domains.is_empty() {
+            return Ok(false);
+        }
+        let plain = value_type
+            .qualified(Qualification::NONE)
+            .unwrap_or(value_type);
+        let plain_erased = plain.erased();
+        for domain in domains.members() {
+            let definition = self.domain_theory(id, domain)?;
+            let restricted_issuance =
+                !matches!(definition.issuance(), DomainIssuance::Unrestricted);
+            let has_prerequisites = self.declared_domains.iter().any(|row| {
+                row.instance == domain
+                    && row.carrier.erased() == plain_erased
+                    && !row.required_memberships.is_empty()
+            });
+            if restricted_issuance || has_prerequisites {
+                return Ok(true);
+            }
+            if !contained && (has_predicates(definition) || value_type.scalar().is_some()) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// Returns true if zero-initializing `value_type` must construct fields
     /// explicitly to check domain issuance and predicates instead of emitting
     /// `EstablishZeroedStructural`.
@@ -446,28 +521,14 @@ impl Program<'_> {
         id: MachineId,
         value_type: ValueType,
     ) -> Checked<bool> {
-        use crate::source_state::domain::DomainIssuance;
+        if !matches!(value_type, ValueType::Record(..)) {
+            return self.zero_domains_need_field_construction(id, value_type, false);
+        }
         let mut pending = vec![(value_type, false)];
         let mut visited: Vec<(StructuralTypeId, bool)> = Vec::new();
         while let Some((value_type, contained)) = pending.pop() {
-            let plain = value_type
-                .qualified(Qualification::NONE)
-                .unwrap_or(value_type);
-            for domain in value_type.qualification().domains.members() {
-                let definition = self.domain_theory(id, domain)?;
-                let restricted_issuance =
-                    !matches!(definition.issuance(), DomainIssuance::Unrestricted);
-                let has_prerequisites = self.declared_domains.iter().any(|row| {
-                    row.instance == domain
-                        && row.carrier.erased() == plain.erased()
-                        && !row.required_memberships.is_empty()
-                });
-                if restricted_issuance || has_prerequisites {
-                    return Ok(true);
-                }
-                if !contained && (has_predicates(definition) || value_type.scalar().is_some()) {
-                    return Ok(true);
-                }
+            if self.zero_domains_need_field_construction(id, value_type, contained)? {
+                return Ok(true);
             }
             let ValueType::Record(record, _, _) = value_type else {
                 continue;
