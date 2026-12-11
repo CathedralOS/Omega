@@ -218,6 +218,9 @@ public machine test_admit_provider_selections_duplicate_unknown_and_subset(
     };
     let sel5: |prov|::ProviderInstallationSelection = |prov|::make_selection(5u32, @OTHER_IMPL_RUN[..], @OTHER_IMPL_DECL[..], 5u32);
 
+    // Sorted candidate catalog takes the binary-search path.
+    require_true(|prov|::candidates_sorted_by_boundary(@bufs.prov_mod, bufs.prov_mod.candidate_count));
+
     // Install in reverse order (5 then 1) to verify sorted insertion.
     mutable pair: [|prov|::ProviderInstallationSelection; 2];
     pair[0u64] = sel5;
@@ -228,6 +231,19 @@ public machine test_admit_provider_selections_duplicate_unknown_and_subset(
     require_true(bufs.admitted_b.providers[0u64].boundary == 1u32);
     require_true(bufs.admitted_b.providers[1u64].boundary == 5u32);
     require_true(|prov|::admitted_contains_candidate(@bufs.admitted_b, @bufs.prov_mod.candidates[0u64], @bufs.prov_mod.region_args[..]));
+
+    // Unsorted candidate catalog falls back to linear scan with identical results.
+    let first_candidate: |prov|::ProviderCandidateConformance = bufs.prov_mod.candidates[0u64];
+    bufs.prov_mod.candidates[0u64] = bufs.prov_mod.candidates[1u64];
+    bufs.prov_mod.candidates[1u64] = first_candidate;
+    require_true(!|prov|::candidates_sorted_by_boundary(@bufs.prov_mod, bufs.prov_mod.candidate_count));
+    let res_unsorted: |prov|::AdmitProvidersResult = |prov|::admit_provider_selections(@bufs.prov_mod, id, @pair[..], 2u64, @mutable bufs.admitted_b);
+    require_true(res_unsorted.error == |prov|::PROV_OK);
+    require_true(bufs.admitted_b.provider_count == 2u64);
+    require_true(bufs.admitted_b.providers[0u64].boundary == 1u32);
+    require_true(bufs.admitted_b.providers[1u64].boundary == 5u32);
+    bufs.prov_mod.candidates[1u64] = bufs.prov_mod.candidates[0u64];
+    bufs.prov_mod.candidates[0u64] = first_candidate;
 
     // Install single selection and verify subset relation is asymmetric.
     mutable single: [|prov|::ProviderInstallationSelection; 1];

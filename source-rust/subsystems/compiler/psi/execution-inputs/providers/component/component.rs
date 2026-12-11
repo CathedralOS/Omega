@@ -278,7 +278,9 @@ pub fn invocation_progress_failure<'a, 'receiver, 'start>(
         .into_iter()
         .filter(|supplier| supplier.receiver() == &identity)
         .collect();
-    imports.sort_unstable_by_key(|supplier| supplier.receiving_boundary);
+    if imports.len() > 1 && !imports.is_sorted_by_key(|supplier| supplier.receiving_boundary) {
+        imports.sort_unstable_by_key(|supplier| supplier.receiving_boundary);
+    }
     private_wait_failure(receiver.module(), start, scope, |slot| {
         let first = imports.partition_point(|supplier| supplier.receiving_boundary < slot);
         let Some(supplier) = imports
