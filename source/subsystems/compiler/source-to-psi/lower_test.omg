@@ -184,7 +184,7 @@ machine test_lower_track_a_layouts_recasts_and_qual_pred(
     let s_rc: [u8; 96] = "data Pair[copy]{a:u8;b:u8;}machine ok_rc(bytes:[u8;4])->u64{let r:@Pair=@bytes[0..2] as @Pair;0}";
     let ok_rc: bool = |index|::scan_file(@s_rc[..], ts, prog) && lower_plain(@s_rc[..], prog, mono, 2, ts, ir) && ir.ok && ir.has_borrow == 1;
 
-    let s_fb: [u8; 100] = "machine ok_fb(x:f32)->f32 ensures |proof|::Identity(|float|::to_bits(result),|float|::to_bits(x)){x}";
+    let s_fb: [u8; 164] = "use {omega}/language/core/proof/foundation.omg as proof; machine ok_fb(x:f32)->f32 ensures |proof|::Identity::<u32>(|float|::to_bits(result),|float|::to_bits(x)){x}";
     let ok_fb: bool = |index|::scan_file(@s_fb[..], ts, prog) && lower_plain(@s_fb[..], prog, mono, 1, ts, ir) && ir.ok;
 
     ok_rc && ok_fb
@@ -2352,4 +2352,29 @@ machine lower_selected_callable_ensures(
         body,
         @mutable check_state
     ));
+}
+
+machine lower_scalar_identity_carrier(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    specializations: @mutable |mcor|::MonoTable,
+    body: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable check_state: |cst|::CheckState;
+    let valid: [u8; 144] = "use {omega}/language/core/proof/foundation.omg as logic; machine prove(left: u32) -> u32 ensures |logic|::Identity::<u32>(left, result) { left }";
+    let invalid: [u8; 144] = "use {omega}/language/core/proof/foundation.omg as logic; machine prove(left: u32) -> u32 ensures |logic|::Identity::<u64>(left, result) { left }";
+    require_true(|index|::scan_file(@valid[..], tokens, program));
+    let valid_declaration: u64 = find_last_machine_did(program);
+    require_true(lower_plain(@valid[..], program, specializations, valid_declaration, tokens, body) && body.ok && |chk|::check_machine(
+        program,
+        body,
+        @mutable check_state
+    ));
+    require_true(|index|::scan_file(@invalid[..], tokens, program));
+    let invalid_declaration: u64 = find_last_machine_did(program);
+    require_true(!lower_plain(@invalid[..], program, specializations, invalid_declaration, tokens, body));
 }
