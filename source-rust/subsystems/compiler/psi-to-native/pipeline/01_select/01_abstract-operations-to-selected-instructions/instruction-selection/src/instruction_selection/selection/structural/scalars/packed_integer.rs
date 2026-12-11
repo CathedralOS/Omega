@@ -1377,6 +1377,7 @@ pub(crate) fn emit(
                 | PackedIntegerUnaryOperation::LowHalfU8x32
                 | PackedIntegerUnaryOperation::HighHalfU8x32
                 | PackedIntegerUnaryOperation::ShiftRightLogicalI32x8 { .. }
+                | PackedIntegerUnaryOperation::LoadLeI32x8
                 | PackedIntegerUnaryOperation::BitcastI32x8ToU8x32
                 | PackedIntegerUnaryOperation::ShiftLeftI16x16 { .. }
                 | PackedIntegerUnaryOperation::BitcastI16x16ToU8x32 => {

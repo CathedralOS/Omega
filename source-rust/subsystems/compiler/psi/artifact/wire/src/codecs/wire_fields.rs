@@ -717,6 +717,7 @@ impl Field<semantic_vocabulary::PackedIntegerUnaryOperation> for PackedIntegerUn
                 writer.u8(71);
                 writer.u8(*count);
             }
+            LoadLeI32x8 => writer.u8(75),
             BitcastI32x8ToU8x32 => writer.u8(72),
             ShiftLeftI16x16 { count } => {
                 writer.u8(73);
@@ -949,6 +950,7 @@ impl Field<semantic_vocabulary::PackedIntegerUnaryOperation> for PackedIntegerUn
                 }
                 ShiftRightLogicalI32x8 { count }
             }
+            75 => LoadLeI32x8,
             72 => BitcastI32x8ToU8x32,
             73 => {
                 let count = reader.u8()?;

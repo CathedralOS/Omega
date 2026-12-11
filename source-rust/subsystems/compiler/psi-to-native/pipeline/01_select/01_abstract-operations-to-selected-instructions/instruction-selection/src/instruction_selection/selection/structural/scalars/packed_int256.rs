@@ -73,6 +73,7 @@ pub(super) fn is_int256_op(kind: &LegalizedScalarInstructionKind) -> bool {
                 | Un::BitcastI16x16ToU8x32
                 | Un::ShiftRightArithmeticI32x8 { .. }
                 | Un::ShiftRightLogicalI32x8 { .. }
+                | Un::LoadLeI32x8
                 | Un::BitcastI32x8ToU8x32
                 | Un::WidenU8x16ToI16x16
                 | Un::WidenI16x8ToI32x8
@@ -163,6 +164,7 @@ pub(super) fn emit_int256(
                 | Un::BitcastI16x16ToU8x32
                 | Un::ShiftRightArithmeticI32x8 { .. }
                 | Un::ShiftRightLogicalI32x8 { .. }
+                | Un::LoadLeI32x8
                 | Un::BitcastI32x8ToU8x32 => 32,
                 Un::WidenU8x16ToI16x16 | Un::WidenI16x8ToI32x8 => 16,
                 Un::WidenU8x8ToI32x8 => 8,
@@ -864,7 +866,9 @@ pub(super) fn emit_int256(
                     )?;
                     out
                 }
-                Un::BitcastI32x8ToU8x32 | Un::BitcastI16x16ToU8x32 => emit_load256(0)?,
+                Un::BitcastI32x8ToU8x32 | Un::LoadLeI32x8 | Un::BitcastI16x16ToU8x32 => {
+                    emit_load256(0)?
+                }
                 Un::WidenLowInLanesU8x32ToI16x16 | Un::WidenHighInLanesU8x32ToI16x16 => {
                     let (reg_kind, sem) = if matches!(operation, Un::WidenLowInLanesU8x32ToI16x16) {
                         (
@@ -1567,7 +1571,7 @@ fn emit_integer_chunks_128(
                     emit_store128(builder, vout, half)?;
                 }
             }
-            Un::BitcastI32x8ToU8x32 | Un::BitcastI16x16ToU8x32 => {
+            Un::BitcastI32x8ToU8x32 | Un::LoadLeI32x8 | Un::BitcastI16x16ToU8x32 => {
                 for half in [0u32, 16u32] {
                     let v = emit_load128(builder, input_ptrs[0], half)?;
                     emit_store128(builder, v, half)?;

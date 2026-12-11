@@ -341,6 +341,7 @@ impl<'t> Program<'t> {
                     },
                 )
             }
+            PackedIntegerPrimitive::LoadLeI32x8 => crate::body::PackedIntegerOperation::Unary(PackedIntegerUnaryOperation::LoadLeI32x8),
             PackedIntegerPrimitive::BitcastI32x8ToU8x32 => {
                 crate::body::PackedIntegerOperation::Unary(
                     PackedIntegerUnaryOperation::BitcastI32x8ToU8x32,

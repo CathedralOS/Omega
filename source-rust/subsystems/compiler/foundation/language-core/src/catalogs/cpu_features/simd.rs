@@ -366,6 +366,7 @@ pub const fn packed_primitive_features(
         | P::BitOrI32x8
         | P::ShiftRightLogicalI32x8
         | P::PermuteVarI32x8
+        | P::LoadLeI32x8
         | P::BitcastI32x8ToU8x32
         | P::MinI16x16
         | P::MaxI16x16

@@ -48,6 +48,14 @@ public machine from_halves(
     }
 }
 
+public machine from_le_bytes(
+    source: @[u8; 32]
+) -> |simd|::Lanes<i32, 8> {
+    mutable values: [i32; 8];
+    asm { vload_le_i32x8 values, source }
+    |simd|::Lanes { values: values }
+}
+
 public machine load(
     source: @[i32; 8]
 ) -> |simd|::Lanes<i32, 8> {

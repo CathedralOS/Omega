@@ -14,10 +14,10 @@ public machine main()
     let empty: |simd|::Lanes<u32, 8> = |u32x8|::gather(@source[0u64..0u64], @indices);
     let input: |simd|::Lanes<i32, 8> = |i32x8|::load(@[-1i32, 22i32, -33i32, 44i32, -55i32, 66i32, -77i32, 88i32]);
     let packed: |simd|::Lanes<i32, 8> = |i32x8|::load(@[101i32, 102i32, 103i32, 104i32, 105i32, 106i32, 107i32, 108i32]);
-    transition gathered_lanes_match(@gathered, @floating, @empty) && check_empty_mask(@input, @packed) && check_full_mask(@input, @packed) && check_even_mask(
+    transition little_endian_signed_words() && gathered_lanes_match(@gathered, @floating, @empty) && check_empty_mask(@input, @packed) && check_full_mask(
             @input,
             @packed
-        ) && check_odd_mask(@input, @packed) && check_sparse_mask(@input, @packed) && check_high_mask(@input, @packed) {
+        ) && check_even_mask(@input, @packed) && check_odd_mask(@input, @packed) && check_sparse_mask(@input, @packed) && check_high_mask(@input, @packed) {
         true -> done(),
         false -> wrong()
     }
@@ -105,4 +105,45 @@ machine check_high_mask(
     packed: @|simd|::Lanes<i32, 8>
 ) -> bool {
     check_mask(input, packed, 0x80u8, @[88i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32], @[0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 101i32])
+}
+
+machine little_endian_signed_words(
+) -> bool {
+    let bytes: [u8; 32] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        255u8,
+        255u8,
+        255u8,
+        255u8,
+        120u8,
+        86u8,
+        52u8,
+        18u8,
+        136u8,
+        169u8,
+        203u8,
+        237u8,
+        255u8,
+        255u8,
+        255u8,
+        127u8,
+        0u8,
+        0u8,
+        0u8,
+        128u8,
+        255u8,
+        0u8,
+        255u8,
+        0u8,
+        223u8,
+        155u8,
+        87u8,
+        19u8
+    ];
+    let lanes: |simd|::Lanes<i32, 8> = |i32x8|::from_le_bytes(@bytes);
+    lanes.values[0] == 0i32 && lanes.values[1] == -1i32 && lanes.values[2] == 305419896i32 && lanes.values[3] == -305419896i32 && lanes.values[4] == 2147483647i32
+        && lanes.values[5] == -2147483648i32 && lanes.values[6] == 16711935i32 && lanes.values[7] == 324508639i32
 }

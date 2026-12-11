@@ -3064,6 +3064,7 @@ fn packed_unary_lanes(
         | LowHalfU8x32
         | HighHalfU8x32
         | ShiftRightLogicalI32x8 { .. }
+        | LoadLeI32x8
         | BitcastI32x8ToU8x32
         | ShiftLeftI16x16 { .. }
         | BitcastI16x16ToU8x32 => return Err(malformed()),

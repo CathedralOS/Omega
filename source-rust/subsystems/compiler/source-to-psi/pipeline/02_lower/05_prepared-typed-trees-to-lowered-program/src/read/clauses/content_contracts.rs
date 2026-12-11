@@ -481,7 +481,7 @@ mod tests {
                 .chain(builtin_function_symbols())
                 .chain([(SymbolKind::Machine, SymbolNameRef::Static("project"))]),
         );
-        let project_sym = children.handles().last().unwrap();
+        let project_sym = children.handles().next_back().unwrap();
         let mut typed = TypedTrees {
             symbols: symbols.finish(),
             ..Default::default()

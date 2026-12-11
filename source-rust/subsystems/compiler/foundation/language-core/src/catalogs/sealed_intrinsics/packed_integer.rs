@@ -300,6 +300,7 @@ pub enum PackedIntegerPrimitive {
     MulAddBytesU8x32I8x32SaturatingToI16x16,
     AlignRightBytesU8x32,
     Permute2x128I16x16,
+    LoadLeI32x8,
 }
 
 macro_rules! packed_integer_mnemonics {
@@ -322,7 +323,7 @@ macro_rules! packed_integer_mnemonics {
 }
 
 impl PackedIntegerPrimitive {
-    pub const ALL: [Self; 297] = [
+    pub const ALL: [Self; 298] = [
         Self::WrappingAddI16x8,
         Self::WrappingSubI16x8,
         Self::UnpackLowWords,
@@ -620,6 +621,7 @@ impl PackedIntegerPrimitive {
         Self::MulAddBytesU8x32I8x32SaturatingToI16x16,
         Self::AlignRightBytesU8x32,
         Self::Permute2x128I16x16,
+        Self::LoadLeI32x8,
     ];
 
     packed_integer_mnemonics! {
@@ -903,6 +905,7 @@ impl PackedIntegerPrimitive {
             Self::BitOrI32x8 => "vpor_i32x8",
             Self::ShiftRightLogicalI32x8 => "vpsrld_i32x8",
             Self::PermuteVarI32x8 => "vpermd_i32x8",
+            Self::LoadLeI32x8 => "vload_le_i32x8",
             Self::BitcastI32x8ToU8x32 => "bitcast_i32x8_to_u8x32",
             Self::MinI16x16 => "vpminsw_i16x16",
             Self::MaxI16x16 => "vpmaxsw_i16x16",
@@ -1219,6 +1222,7 @@ impl PackedIntegerPrimitive {
             | Self::LoadLeF64x2
             | Self::StoreLeF64x2
             | Self::ShiftRightLogicalI32x8
+            | Self::LoadLeI32x8
             | Self::BitcastI32x8ToU8x32
             | Self::ShiftLeftI16x16
             | Self::BitcastI16x16ToU8x32

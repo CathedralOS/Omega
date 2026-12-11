@@ -1857,6 +1857,11 @@ public machine vpermd_i32x8<'left, 'right>(
     reaches none;
 
 // Little-endian 32-byte bitcast from eight i32 lanes to thirty-two u8 bytes.
+public machine vload_le_i32x8<'input>(
+    source: @'input[u8; 32]
+) -> [i32; 8]
+    reaches none;
+
 public machine bitcast_i32x8_to_u8x32<'input>(
     source: @'input[i32; 8]
 ) -> [u8; 32]

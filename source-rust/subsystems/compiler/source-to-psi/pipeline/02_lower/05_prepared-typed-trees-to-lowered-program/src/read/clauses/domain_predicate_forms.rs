@@ -604,7 +604,7 @@ mod tests {
                 .into_iter()
                 .chain([(SymbolKind::Domain, SymbolNameRef::Static("Below"))]),
         );
-        let domain_sym = top.handles().last().unwrap();
+        let domain_sym = top.handles().next_back().unwrap();
         let mut domain_children = symbols
             .insert_children(
                 domain_sym,
