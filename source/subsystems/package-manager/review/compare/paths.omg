@@ -1,0 +1,416 @@
+// Canonical breadth-first shortest dependency paths from root to each package.
+// Mirrors `source-rust/subsystems/package-manager/review/compare/paths.rs` 1:1.
+
+use limits.omg as lim;
+
+public const MAX_GRAPH_PACKAGES: u64 = 64u64;
+public const PARENT_NONE: u32 = 4294967295u32;
+
+public const PATH_ERR_INVALID_SOURCE_PATH: u8 = 10u8;
+public const PATH_ERR_LIMIT_STEPS: u8 = 11u8;
+
+const PARENT_LINK_SLOT_BYTES: u64 = 8u64;
+const QUEUE_SLOT_BYTES: u64 = 8u64;
+const PATH_STEP_SLOT_BYTES: u64 = 128u64;
+
+public data ParentLink [copy] {
+    requester: u32;
+    edge: u32;
+}
+
+public data DependencyEdgeRecord [copy] {
+    requester_idx: u32;
+    purpose: u8;
+    dependency_index: u64;
+    alias_len: u64;
+    alias: [u8; 32];
+    selected_idx: u32;
+}
+
+public data DependencyPathStep [copy] {
+    requester_digest: [u8; 32];
+    purpose: u8;
+    dependency_index: u64;
+    alias_len: u64;
+    alias: [u8; 32];
+    target_digest: [u8; 32];
+}
+
+public data PathsTable [copy] {
+    root_idx: u64;
+    pkg_count: u64;
+    parents: [ParentLink; 64];
+}
+
+public data ReconstructPathResult [copy] {
+    status: u8;
+    step_count: u64;
+}
+
+data BfsExpandResult [copy] {
+    status: u8;
+    new_qlen: u64;
+}
+
+data MeasurePathResult [copy] {
+    status: u8;
+    steps: u64;
+}
+
+machine parent_link_none(
+) -> ParentLink {
+    ParentLink { requester: PARENT_NONE, edge: PARENT_NONE }
+}
+
+machine parent_is_none(
+    link: ParentLink
+) -> bool {
+    link.edge == PARENT_NONE
+}
+
+// Binary search for the first edge with `requester_idx >= target` in `edges`
+// (sorted by `requester_idx`), mirroring `edges.partition_point(|e| e.requester() < requester)`.
+machine lower_bound_requester(
+    edges: @[DependencyEdgeRecord],
+    target: u32
+) -> u64
+    ensures result <= edges.length
+{
+    search(edges, target, 0u64, edges.length)
+
+    machine search(
+        edges: @[DependencyEdgeRecord],
+        target: u32,
+        lo: u64,
+        span: u64
+    ) -> u64
+        requires lo <= edges.length && span <= edges.length - lo
+        ensures result <= edges.length
+        terminates by span
+    {
+        transition span > 0u64 {
+            true -> {
+                let half: u64 = span / 2u64;
+                let rem: u64 = span - half;
+                match half < span && half <= edges.length - lo && rem >= 1u64 {
+                    true -> {
+                        let mid: u64 = lo + half;
+                        match edges[mid].requester_idx < target {
+                            true -> search(edges, target, mid + 1u64, rem - 1u64),
+                            _ -> search(edges, target, lo, half)
+                        }
+                    },
+                    _ -> lo
+                }
+            },
+            _ -> lo
+        }
+    }
+}
+
+// Mirrors `paths.rs::Paths::new`: builds the canonical BFS parent table over
+// `edges` (assumed sorted by `requester_idx`, canonical edge order per requester).
+public machine build_bfs_paths(
+    pkg_count: u64,
+    root_idx: u64,
+    edges: @[DependencyEdgeRecord],
+    budget: @mutable |lim|::Budget,
+    out_table: @mutable PathsTable
+) -> u8 {
+    match pkg_count == 0u64 || pkg_count > MAX_GRAPH_PACKAGES || root_idx >= pkg_count {
+        true -> PATH_ERR_INVALID_SOURCE_PATH,
+        _ -> {
+            let slot_bytes: u64 = pkg_count * (PARENT_LINK_SLOT_BYTES + QUEUE_SLOT_BYTES);
+            let charge: u8 = |lim|::budget_charge_context(budget, slot_bytes);
+            match charge != |lim|::CMP_OK {
+                true -> charge,
+                _ -> {
+                    out_table.root_idx = root_idx;
+                    out_table.pkg_count = pkg_count;
+                    init_parents(@mutable out_table.parents[..], pkg_count, 0u64);
+                    match edges.length == 0u64 {
+                        true -> |lim|::CMP_OK,
+                        _ -> {
+                            mutable queue: [u64; 64];
+                            queue[0u64] = root_idx;
+                            bfs_loop(pkg_count, root_idx, edges, @mutable out_table.parents[..], @mutable queue[..], 0u64, 1u64, pkg_count)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine init_parents(
+        parents: @mutable [ParentLink],
+        n: u64,
+        i: u64
+    )
+        requires n <= parents.length && i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                parents[i] = parent_link_none();
+                init_parents(parents, n, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine bfs_loop(
+        pkg_count: u64,
+        root_idx: u64,
+        edges: @[DependencyEdgeRecord],
+        parents: @mutable [ParentLink],
+        queue: @mutable [u64],
+        pos: u64,
+        qlen: u64,
+        rem: u64
+    ) -> u8
+        requires pkg_count <= parents.length && pkg_count <= queue.length && pos <= qlen && qlen <= pkg_count
+        terminates by rem
+    {
+        transition rem > 0u64 && pos < qlen {
+            true -> {
+                let req_idx: u64 = queue[pos];
+                match req_idx < pkg_count && req_idx <= 4294967294u64 {
+                    false -> PATH_ERR_INVALID_SOURCE_PATH,
+                    _ -> {
+                        let req_u32: u32 = req_idx as u32;
+                        let first: u64 = lower_bound_requester(edges, req_u32);
+                        let step: BfsExpandResult = expand_edges(pkg_count, root_idx, req_u32, edges, parents, queue, first, qlen);
+                        match step.status != |lim|::CMP_OK {
+                            true -> step.status,
+                            _ -> bfs_loop(pkg_count, root_idx, edges, parents, queue, pos + 1u64, step.new_qlen, rem - 1u64)
+                        }
+                    }
+                }
+            },
+            _ -> |lim|::CMP_OK
+        }
+    }
+
+    machine expand_edges(
+        pkg_count: u64,
+        root_idx: u64,
+        req_u32: u32,
+        edges: @[DependencyEdgeRecord],
+        parents: @mutable [ParentLink],
+        queue: @mutable [u64],
+        ei: u64,
+        qlen: u64
+    ) -> BfsExpandResult
+        requires pkg_count <= parents.length && pkg_count <= queue.length && ei <= edges.length && qlen <= pkg_count
+        ensures result.new_qlen >= qlen
+        ensures result.new_qlen <= pkg_count
+        terminates by edges.length - ei
+    {
+        transition ei < edges.length {
+            true -> {
+                let e: DependencyEdgeRecord = edges[ei];
+                match e.requester_idx != req_u32 {
+                    true -> BfsExpandResult { status: |lim|::CMP_OK, new_qlen: qlen },
+                    _ -> {
+                        let sel: u64 = e.selected_idx as u64;
+                        match sel >= pkg_count || ei > 4294967294u64 {
+                            true -> BfsExpandResult { status: PATH_ERR_INVALID_SOURCE_PATH, new_qlen: qlen },
+                            _ ->
+                                match sel != root_idx && parent_is_none(parents[sel]) {
+                                    true ->
+                                        match qlen < pkg_count {
+                                            true -> {
+                                                parents[sel] = ParentLink { requester: req_u32, edge: ei as u32 };
+                                                queue[qlen] = sel;
+                                                expand_edges(pkg_count, root_idx, req_u32, edges, parents, queue, ei + 1u64, qlen + 1u64)
+                                            },
+                                            _ -> BfsExpandResult { status: PATH_ERR_INVALID_SOURCE_PATH, new_qlen: qlen }
+                                        },
+                                    _ -> expand_edges(pkg_count, root_idx, req_u32, edges, parents, queue, ei + 1u64, qlen)
+                                }
+                        }
+                    }
+                }
+            },
+            _ -> BfsExpandResult { status: |lim|::CMP_OK, new_qlen: qlen }
+        }
+    }
+}
+
+// Mirrors `paths.rs::Paths::path`: counts path steps, charges alias + step budgets,
+// walks parent links, and reverses in place into root-to-target order.
+public machine reconstruct_path(
+    table: @PathsTable,
+    pkg_digests: @[[u8; 32]],
+    edges: @[DependencyEdgeRecord],
+    target_idx: u64,
+    budget: @mutable |lim|::Budget,
+    out_steps: @mutable [DependencyPathStep]
+) -> ReconstructPathResult {
+    match table.pkg_count == 0u64 || table.pkg_count > MAX_GRAPH_PACKAGES || table.pkg_count > pkg_digests.length || target_idx >= table.pkg_count
+            || table.root_idx >= table.pkg_count {
+        true -> ReconstructPathResult { status: PATH_ERR_INVALID_SOURCE_PATH, step_count: 0u64 },
+        _ ->
+            match target_idx == table.root_idx {
+                true -> ReconstructPathResult { status: |lim|::CMP_OK, step_count: 0u64 },
+                _ -> {
+                    let max_rem: u64 = table.pkg_count + 1u64;
+                    let measured: MeasurePathResult = measure_steps(table, edges, target_idx, 0u64, budget, max_rem);
+                    match measured.status != |lim|::CMP_OK {
+                        true -> ReconstructPathResult { status: measured.status, step_count: 0u64 },
+                        _ -> {
+                            let step_count: u64 = measured.steps;
+                            match step_count <= |lim|::U64_MAX / PATH_STEP_SLOT_BYTES {
+                                false -> ReconstructPathResult { status: |lim|::CMP_ERR_ALLOC_OVERFLOW, step_count: 0u64 },
+                                _ -> {
+                                    let slot_charge: u8 = |lim|::budget_charge_context(budget, step_count * PATH_STEP_SLOT_BYTES);
+                                    match slot_charge != |lim|::CMP_OK {
+                                        true -> ReconstructPathResult { status: slot_charge, step_count: 0u64 },
+                                        _ ->
+                                            match step_count > out_steps.length {
+                                                true -> ReconstructPathResult { status: |lim|::CMP_ERR_CAPACITY, step_count: 0u64 },
+                                                _ -> {
+                                                    let dst: @mutable [DependencyPathStep] = @mutable out_steps[0u64..step_count];
+                                                    let fill_status: u8 = fill_reverse(table, pkg_digests, edges, target_idx, dst, 0u64, step_count);
+                                                    match fill_status != |lim|::CMP_OK {
+                                                        true -> ReconstructPathResult { status: fill_status, step_count: 0u64 },
+                                                        _ -> {
+                                                            reverse_steps(dst, 0u64, step_count);
+                                                            ReconstructPathResult { status: |lim|::CMP_OK, step_count: step_count }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    machine measure_steps(
+        table: @PathsTable,
+        edges: @[DependencyEdgeRecord],
+        cur: u64,
+        count: u64,
+        budget: @mutable |lim|::Budget,
+        rem: u64
+    ) -> MeasurePathResult
+        requires table.pkg_count <= MAX_GRAPH_PACKAGES && cur < table.pkg_count && count <= table.pkg_count
+        terminates by rem
+    {
+        transition rem > 0u64 && cur != table.root_idx {
+            true -> {
+                let next_count: u64 = count + 1u64;
+                match next_count > budget.limits.maximum_dependency_path_steps {
+                    true -> MeasurePathResult { status: PATH_ERR_LIMIT_STEPS, steps: 0u64 },
+                    _ ->
+                        match next_count > table.pkg_count {
+                            true -> MeasurePathResult { status: PATH_ERR_INVALID_SOURCE_PATH, steps: 0u64 },
+                            _ -> {
+                                let link: ParentLink = table.parents[cur];
+                                match parent_is_none(link) {
+                                    true -> MeasurePathResult { status: PATH_ERR_INVALID_SOURCE_PATH, steps: 0u64 },
+                                    _ -> {
+                                        let e_idx: u64 = link.edge as u64;
+                                        let req_idx: u64 = link.requester as u64;
+                                        match e_idx < edges.length && req_idx < table.pkg_count {
+                                            false -> MeasurePathResult { status: PATH_ERR_INVALID_SOURCE_PATH, steps: 0u64 },
+                                            _ -> {
+                                                let ch: u8 = |lim|::budget_charge_context(budget, edges[e_idx].alias_len);
+                                                match ch != |lim|::CMP_OK {
+                                                    true -> MeasurePathResult { status: ch, steps: 0u64 },
+                                                    _ -> measure_steps(table, edges, req_idx, next_count, budget, rem - 1u64)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            },
+            _ ->
+                match cur == table.root_idx {
+                    true -> MeasurePathResult { status: |lim|::CMP_OK, steps: count },
+                    _ -> MeasurePathResult { status: PATH_ERR_INVALID_SOURCE_PATH, steps: 0u64 }
+                }
+        }
+    }
+
+    machine fill_reverse(
+        table: @PathsTable,
+        pkg_digests: @[[u8; 32]],
+        edges: @[DependencyEdgeRecord],
+        cur: u64,
+        dst: @mutable [DependencyPathStep],
+        written: u64,
+        rem: u64
+    ) -> u8
+        requires table.pkg_count <= MAX_GRAPH_PACKAGES && table.pkg_count <= pkg_digests.length && cur < table.pkg_count && written <= dst.length
+        terminates by rem
+    {
+        transition rem > 0u64 && cur != table.root_idx {
+            true -> {
+                let link: ParentLink = table.parents[cur];
+                match parent_is_none(link) || written >= dst.length {
+                    true -> PATH_ERR_INVALID_SOURCE_PATH,
+                    _ -> {
+                        let e_idx: u64 = link.edge as u64;
+                        let req_idx: u64 = link.requester as u64;
+                        match e_idx < edges.length && req_idx < table.pkg_count {
+                            false -> PATH_ERR_INVALID_SOURCE_PATH,
+                            _ -> {
+                                let e: DependencyEdgeRecord = edges[e_idx];
+                                dst[written] = DependencyPathStep {
+                                    requester_digest: pkg_digests[req_idx],
+                                    purpose: e.purpose,
+                                    dependency_index: e.dependency_index,
+                                    alias_len: e.alias_len,
+                                    alias: e.alias,
+                                    target_digest: pkg_digests[cur]
+                                };
+                                fill_reverse(table, pkg_digests, edges, req_idx, dst, written + 1u64, rem - 1u64)
+                            }
+                        }
+                    }
+                }
+            },
+            _ ->
+                match cur == table.root_idx {
+                    true -> |lim|::CMP_OK,
+                    _ -> PATH_ERR_INVALID_SOURCE_PATH
+                }
+        }
+    }
+
+    machine reverse_steps(
+        dst: @mutable [DependencyPathStep],
+        lo: u64,
+        hi: u64
+    )
+        requires lo <= hi && hi <= dst.length
+        terminates by hi - lo
+    {
+        transition lo < hi {
+            true -> {
+                let last: u64 = hi - 1u64;
+                match lo < last {
+                    true -> {
+                        let tmp: DependencyPathStep = dst[lo];
+                        dst[lo] = dst[last];
+                        dst[last] = tmp;
+                        reverse_steps(dst, lo + 1u64, last)
+                    },
+                    _ -> {
+                    }
+                }
+            },
+            _ -> {
+            }
+        }
+    }
+}

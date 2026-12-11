@@ -3,6 +3,9 @@ use limits.omg as lim;
 use merge.omg as mrg;
 use fingerprints.omg as fp;
 use replacements.omg as rep;
+use paths.omg as pth;
+use projection.omg as prj;
+use assembly.omg as asm;
 
 public data ReviewCompareBufs {
     enc: |dde|::DomainDigestEncoder;
@@ -13,6 +16,17 @@ public data ReviewCompareBufs {
     old_deps: [|rep|::DependencySelectionRecord; 8];
     new_deps: [|rep|::DependencySelectionRecord; 8];
     replacements: [|rep|::SourceReplacementRecord; 8];
+    paths_table: |pth|::PathsTable;
+    edges: [|pth|::DependencyEdgeRecord; 8];
+    pkg_digests: [[u8; 32]; 8];
+    path_steps: [|pth|::DependencyPathStep; 8];
+    reviews: [|prj|::CandidateReviewHeader; 8];
+    custodies: [|prj|::CustodyHeader; 8];
+    roster: [|prj|::RosterOccurrence; 8];
+    rev_order: [u64; 8];
+    old_pkgs: [[u8; 32]; 8];
+    new_pkgs: [[u8; 32]; 8];
+    pkg_summaries: [|asm|::PackageChangeSummary; 4];
 }
 
 public trait ReviewCompareTests {
@@ -259,4 +273,251 @@ public machine test_source_replacements_and_blake3_fingerprints(
     assert_true(mres.status == |lim|::CMP_OK && mres.written == 2u64);
     |fp|::stamp_row_change_fingerprints(@mutable bufs.enc, @pkg_fp1, @mutable bufs.changes[..], mres.written);
     assert_true(|rep|::digest32_cmp(@bufs.changes[0u64].fingerprint, @bufs.changes[1u64].fingerprint) != 0i8);
+}
+
+public machine test_bfs_paths_shortest_diamond_and_step_limit(
+    bufs: @mutable ReviewCompareBufs
+)
+    satisfies ReviewCompareTests::run
+    crashes? Trap
+{
+    bufs.pkg_digests[0u64] = make_digest(10u8);
+    bufs.pkg_digests[1u64] = make_digest(11u8);
+    bufs.pkg_digests[2u64] = make_digest(12u8);
+    bufs.pkg_digests[3u64] = make_digest(13u8);
+    bufs.pkg_digests[4u64] = make_digest(14u8); // unreachable
+
+    mutable alias_a: [u8; 32];
+    alias_a[0u64] = 97u8;
+    mutable alias_b: [u8; 32];
+    alias_b[0u64] = 98u8;
+    mutable alias_c: [u8; 32];
+    alias_c[0u64] = 99u8;
+
+    // Edges sorted by requester_idx: 0->1 ("a"), 0->2 ("b"), 1->3 ("c"), 2->3 ("b").
+    // Canonical BFS selects 0 -> 1 -> 3 because requester 1 is queued before 2.
+    bufs.edges[0u64] = |pth|::DependencyEdgeRecord {
+        requester_idx: 0u32,
+        purpose: |mrg|::PURPOSE_PRODUCT,
+        dependency_index: 0u64,
+        alias_len: 1u64,
+        alias: alias_a,
+        selected_idx: 1u32
+    };
+    bufs.edges[1u64] = |pth|::DependencyEdgeRecord {
+        requester_idx: 0u32,
+        purpose: |mrg|::PURPOSE_PRODUCT,
+        dependency_index: 1u64,
+        alias_len: 1u64,
+        alias: alias_b,
+        selected_idx: 2u32
+    };
+    bufs.edges[2u64] = |pth|::DependencyEdgeRecord {
+        requester_idx: 1u32,
+        purpose: |mrg|::PURPOSE_BUILD,
+        dependency_index: 4u64,
+        alias_len: 1u64,
+        alias: alias_c,
+        selected_idx: 3u32
+    };
+    bufs.edges[3u64] = |pth|::DependencyEdgeRecord {
+        requester_idx: 2u32,
+        purpose: |mrg|::PURPOSE_PRODUCT,
+        dependency_index: 2u64,
+        alias_len: 1u64,
+        alias: alias_b,
+        selected_idx: 3u32
+    };
+
+    bufs.budget = |lim|::budget_new(|lim|::default_limits());
+    assert_true(|pth|::build_bfs_paths(5u64, 0u64, @bufs.edges[0u64..4u64], @mutable bufs.budget, @mutable bufs.paths_table) == |lim|::CMP_OK);
+
+    // Root path has 0 steps.
+    let r0: |pth|::ReconstructPathResult = |pth|::reconstruct_path(
+        @bufs.paths_table,
+        @bufs.pkg_digests[0u64..5u64],
+        @bufs.edges[0u64..4u64],
+        0u64,
+        @mutable bufs.budget,
+        @mutable bufs.path_steps[..]
+    );
+    assert_true(r0.status == |lim|::CMP_OK && r0.step_count == 0u64);
+
+    // Path to node 3 is [0 -> 1 ("a", idx 0), 1 -> 3 ("c", idx 4)].
+    let r3: |pth|::ReconstructPathResult = |pth|::reconstruct_path(
+        @bufs.paths_table,
+        @bufs.pkg_digests[0u64..5u64],
+        @bufs.edges[0u64..4u64],
+        3u64,
+        @mutable bufs.budget,
+        @mutable bufs.path_steps[..]
+    );
+    assert_true(r3.status == |lim|::CMP_OK && r3.step_count == 2u64);
+    assert_true(bufs.path_steps[0u64].alias[0u64] == 97u8 && bufs.path_steps[0u64].target_digest[0u64] == 11u8);
+    assert_true(bufs.path_steps[1u64].alias[0u64] == 99u8 && bufs.path_steps[1u64].dependency_index == 4u64 && bufs.path_steps[1u64].target_digest[0u64] == 13u8);
+
+    // Unreachable node 4 fails closed.
+    let r4: |pth|::ReconstructPathResult = |pth|::reconstruct_path(
+        @bufs.paths_table,
+        @bufs.pkg_digests[0u64..5u64],
+        @bufs.edges[0u64..4u64],
+        4u64,
+        @mutable bufs.budget,
+        @mutable bufs.path_steps[..]
+    );
+    assert_true(r4.status == |pth|::PATH_ERR_INVALID_SOURCE_PATH);
+
+    // Enforce maximum_dependency_path_steps = 1 ceiling.
+    mutable tight: |lim|::PackagePolicyChangeLimits = |lim|::default_limits();
+    tight.maximum_dependency_path_steps = 1u64;
+    bufs.budget = |lim|::budget_new(tight);
+    let r3_tight: |pth|::ReconstructPathResult = |pth|::reconstruct_path(
+        @bufs.paths_table,
+        @bufs.pkg_digests[0u64..5u64],
+        @bufs.edges[0u64..4u64],
+        3u64,
+        @mutable bufs.budget,
+        @mutable bufs.path_steps[..]
+    );
+    assert_true(r3_tight.status == |pth|::PATH_ERR_LIMIT_STEPS);
+}
+
+public machine test_candidate_projection_coverage_and_mismatches(
+    bufs: @mutable ReviewCompareBufs
+)
+    satisfies ReviewCompareTests::run
+    crashes? Trap
+{
+    let target_prod: [u8; 4] = "lx64";
+    mutable host_prof: [u8; 32];
+    host_prof[0u64] = 109u8;
+    host_prof[1u64] = 97u8;
+    host_prof[2u64] = 54u8;
+    host_prof[3u64] = 52u8;
+
+    mutable ctx_prod: |mrg|::CheckedContextSummary = make_ctx(|mrg|::PURPOSE_PRODUCT, 108u8);
+    ctx_prod.has_build_profile = true;
+    ctx_prod.build_profile_len = 4u64;
+    ctx_prod.build_profile = host_prof;
+
+    mutable ctx_build: |mrg|::CheckedContextSummary = |mrg|::empty_context();
+    ctx_build.present = true;
+    ctx_build.purpose = |mrg|::PURPOSE_BUILD;
+    ctx_build.target_len = 4u64;
+    ctx_build.target = host_prof;
+    ctx_build.has_build_profile = true;
+    ctx_build.build_profile_len = 4u64;
+    ctx_build.build_profile = host_prof;
+
+    let k1: [u8; 32] = make_digest(1u8);
+    let k2: [u8; 32] = make_digest(2u8);
+    let res1: [u8; 32] = make_digest(51u8);
+    let res2: [u8; 32] = make_digest(52u8);
+
+    // Unsorted reviews: (k2, Build) then (k1, Product).
+    bufs.reviews[0u64] = |prj|::CandidateReviewHeader {
+        key_digest: k2,
+        policy_owner_digest: k2,
+        resolution_digest: res2,
+        context: ctx_build,
+        policy_target_len: 4u64,
+        policy_target: host_prof,
+        build_machine_id_len: 12u64
+    };
+    bufs.reviews[1u64] = |prj|::CandidateReviewHeader {
+        key_digest: k1,
+        policy_owner_digest: k1,
+        resolution_digest: res1,
+        context: ctx_prod,
+        policy_target_len: 4u64,
+        policy_target: ctx_prod.target,
+        build_machine_id_len: 10u64
+    };
+    bufs.custodies[0u64] = |prj|::CustodyHeader { key_digest: k2, resolution_digest: res2 };
+    bufs.custodies[1u64] = |prj|::CustodyHeader { key_digest: k1, resolution_digest: res1 };
+    bufs.roster[0u64] = |prj|::RosterOccurrence { key_digest: k1, purpose: |mrg|::PURPOSE_PRODUCT };
+    bufs.roster[1u64] = |prj|::RosterOccurrence { key_digest: k2, purpose: |mrg|::PURPOSE_BUILD };
+
+    bufs.budget = |lim|::budget_new(|lim|::default_limits());
+    let ok_res: |prj|::CandidateProjectionResult = |prj|::validate_candidate_reviews(
+        @bufs.reviews[0u64..2u64],
+        @bufs.custodies[0u64..2u64],
+        @bufs.roster[0u64..2u64],
+        @target_prod[..],
+        @mutable bufs.budget,
+        @mutable bufs.rev_order[..]
+    );
+    assert_true(ok_res.status == |lim|::CMP_OK && ok_res.count == 2u64);
+    // Sorted order places k1 (index 1) before k2 (index 0).
+    assert_true(bufs.rev_order[0u64] == 1u64 && bufs.rev_order[1u64] == 0u64);
+
+    // Resolution mismatch fails closed.
+    bufs.custodies[0u64].resolution_digest = make_digest(99u8);
+    bufs.budget = |lim|::budget_new(|lim|::default_limits());
+    let bad_res: |prj|::CandidateProjectionResult = |prj|::validate_candidate_reviews(
+        @bufs.reviews[0u64..2u64],
+        @bufs.custodies[0u64..2u64],
+        @bufs.roster[0u64..2u64],
+        @target_prod[..],
+        @mutable bufs.budget,
+        @mutable bufs.rev_order[..]
+    );
+    assert_true(bad_res.status == |prj|::PROJ_ERR_RESOLUTION_MISMATCH);
+    bufs.custodies[0u64].resolution_digest = res2;
+
+    // Duplicate occurrence fails closed.
+    bufs.reviews[0u64] = bufs.reviews[1u64];
+    bufs.budget = |lim|::budget_new(|lim|::default_limits());
+    let dup_res: |prj|::CandidateProjectionResult = |prj|::validate_candidate_reviews(
+        @bufs.reviews[0u64..2u64],
+        @bufs.custodies[0u64..2u64],
+        @bufs.roster[0u64..2u64],
+        @target_prod[..],
+        @mutable bufs.budget,
+        @mutable bufs.rev_order[..]
+    );
+    assert_true(dup_res.status == |prj|::PROJ_ERR_DUPLICATE_OCCURRENCE);
+}
+
+public machine test_package_union_root_role_breaks_and_change_summary(
+    bufs: @mutable ReviewCompareBufs
+)
+    satisfies ReviewCompareTests::run
+    crashes? Trap
+{
+    // {1, 2, 4} U {2, 3, 4, 5} = 5 distinct packages.
+    bufs.old_pkgs[0u64] = make_digest(1u8);
+    bufs.old_pkgs[1u64] = make_digest(2u8);
+    bufs.old_pkgs[2u64] = make_digest(4u8);
+    bufs.new_pkgs[0u64] = make_digest(2u8);
+    bufs.new_pkgs[1u64] = make_digest(3u8);
+    bufs.new_pkgs[2u64] = make_digest(4u8);
+    bufs.new_pkgs[3u64] = make_digest(5u8);
+    assert_true(|asm|::count_sorted_package_union(@bufs.old_pkgs[0u64..3u64], @bufs.new_pkgs[0u64..4u64]) == 5u64);
+
+    let root_a: [u8; 32] = make_digest(1u8);
+    let root_b: [u8; 32] = make_digest(2u8);
+    assert_true(|asm|::detect_root_role_contract_break(true, @root_a, @root_a, |asm|::ROLE_PACKAGE, |asm|::ROLE_APPLICATION) == |asm|::BROKEN_CONTRACT_DEPENDENCY_COMPATIBILITY);
+    assert_true(|asm|::detect_root_role_contract_break(true, @root_a, @root_a, |asm|::ROLE_APPLICATION, |asm|::ROLE_PACKAGE) == |asm|::BROKEN_CONTRACT_APPLICATION_ACTIVATION);
+    assert_true(|asm|::detect_root_role_contract_break(true, @root_a, @root_b, |asm|::ROLE_PACKAGE, |asm|::ROLE_APPLICATION) == |asm|::BROKEN_CONTRACT_NONE);
+
+    // Without baseline, source_changed alone does NOT trigger audit; slack/repr demand DOES.
+    bufs.pkg_summaries[0u64] = |asm|::classify_package_change(false, true, false, false, false, @bufs.cand_rows[0u64..0u64], @bufs.changes[0u64..0u64]);
+    assert_true(!bufs.pkg_summaries[0u64].audit_recommended && !bufs.pkg_summaries[0u64].requires_decision);
+
+    bufs.pkg_summaries[1u64] = |asm|::classify_package_change(true, true, false, false, false, @bufs.cand_rows[0u64..0u64], @bufs.changes[0u64..0u64]);
+    assert_true(bufs.pkg_summaries[1u64].audit_recommended && !bufs.pkg_summaries[1u64].requires_decision);
+
+    let set_sum: |asm|::ChangeSetSummary = |asm|::summarize_change_set(
+        true,
+        @root_a,
+        @root_a,
+        |asm|::ROLE_PACKAGE,
+        |asm|::ROLE_APPLICATION,
+        false,
+        0u64,
+        @bufs.pkg_summaries[0u64..2u64]
+    );
+    assert_true(set_sum.root_changed && set_sum.broken_root_role_contract == |asm|::BROKEN_CONTRACT_DEPENDENCY_COMPATIBILITY);
+    assert_true(set_sum.requires_decision && set_sum.audit_recommended);
 }
