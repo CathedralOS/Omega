@@ -128,6 +128,7 @@ impl Field<i128> for I128 {
 pub struct Bytes;
 impl Field<Vec<u8>> for Bytes {
     fn write(writer: &mut Writer, value: &Vec<u8>) -> Result<(), CodecError> {
+        writer.reserve(4usize.saturating_add(value.len()));
         writer.len("byte-sequence literal bytes", value.len())?;
         writer.bytes(value);
         Ok(())

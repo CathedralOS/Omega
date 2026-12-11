@@ -17,15 +17,13 @@ public trait IntCrashTests {
     machine run(
         bufs: @mutable IntCrashTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data IntCrashTestFn = machine(bufs: @mutable IntCrashTestBufs) crashes? Trap terminates?;
+public data IntCrashTestFn = machine(bufs: @mutable IntCrashTestBufs) crashes? Trap;
 
 public machine with_int_crash_bufs<const Test: IntCrashTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: IntCrashTestBufs;
     Test(@mutable bufs);
@@ -51,7 +49,6 @@ public machine test_encoded_integer_types_record_merge_and_refusals(
 )
     satisfies IntCrashTests::run
     crashes? Trap
-    terminates?
 {
     bufs.ints_a = |it|::encoded_integer_types_new();
     bufs.ints_b = |it|::encoded_integer_types_new();
@@ -65,6 +62,11 @@ public machine test_encoded_integer_types_record_merge_and_refusals(
         sign: |it|::INT_SIGN_SIGNED,
         width_kind: |it|::INT_WIDTH_FIXED,
         bits: 32u16
+    };
+    let i128_t: |it|::IntegerTypeSpec = |it|::IntegerTypeSpec {
+        sign: |it|::INT_SIGN_SIGNED,
+        width_kind: |it|::INT_WIDTH_FIXED,
+        bits: 128u16
     };
     let usize_t: |it|::IntegerTypeSpec = |it|::IntegerTypeSpec {
         sign: |it|::INT_SIGN_UNSIGNED,
@@ -88,6 +90,10 @@ public machine test_encoded_integer_types_record_merge_and_refusals(
     assert_ok(|it|::encoded_integer_types_record(@mutable bufs.ints_a, unb_t) == |err|::CODEC_OK);
     assert_ok(bufs.ints_a.len == 1u64);
 
+    // Positive: empty-source merge is a no-op.
+    assert_ok(|it|::encoded_integer_types_merge(@mutable bufs.ints_a, @bufs.ints_b) == |err|::CODEC_OK);
+    assert_ok(bufs.ints_a.len == 1u64);
+
     // Negative 1: unsupported fixed bit width refused on record.
     assert_ok(|it|::encoded_integer_types_record(@mutable bufs.ints_a, bad_t) == |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE);
 
@@ -97,17 +103,25 @@ public machine test_encoded_integer_types_record_merge_and_refusals(
     // Negative 3: unrecorded fixed integer refused on lookup.
     assert_ok(|it|::encoded_integer_types_lookup(@bufs.ints_a, i32_t).status == |err|::CODEC_ERR_MALFORMED_STRUCTURAL);
 
-    // Positive: merge second table with i32 + usize + duplicate u64.
+    // Positive: merge second table with i32 + usize + duplicate u64 (two-pointer merge).
     assert_ok(|it|::encoded_integer_types_record(@mutable bufs.ints_b, i32_t) == |err|::CODEC_OK);
     assert_ok(|it|::encoded_integer_types_record(@mutable bufs.ints_b, usize_t) == |err|::CODEC_OK);
     assert_ok(|it|::encoded_integer_types_record(@mutable bufs.ints_b, u64_t) == |err|::CODEC_OK);
     assert_ok(|it|::encoded_integer_types_merge(@mutable bufs.ints_a, @bufs.ints_b) == |err|::CODEC_OK);
     assert_ok(bufs.ints_a.len == 3u64);
 
+    // Positive: disjoint tail-append fast path.
+    bufs.ints_b = |it|::encoded_integer_types_new();
+    assert_ok(|it|::encoded_integer_types_record(@mutable bufs.ints_b, i128_t) == |err|::CODEC_OK);
+    assert_ok(|it|::encoded_integer_types_merge(@mutable bufs.ints_a, @bufs.ints_b) == |err|::CODEC_OK);
+    assert_ok(bufs.ints_a.len == 4u64);
+
     let r_i32: |it|::IntegerLookupResult = |it|::encoded_integer_types_lookup(@bufs.ints_a, i32_t);
     let r_usize: |it|::IntegerLookupResult = |it|::encoded_integer_types_lookup(@bufs.ints_a, usize_t);
+    let r_i128: |it|::IntegerLookupResult = |it|::encoded_integer_types_lookup(@bufs.ints_a, i128_t);
     assert_ok(r_i32.status == |err|::CODEC_OK && r_i32.closed.bits == 32u16 && r_i32.closed.sign == |it|::INT_SIGN_SIGNED);
     assert_ok(r_usize.status == |err|::CODEC_OK && r_usize.closed.is_address);
+    assert_ok(r_i128.status == |err|::CODEC_OK && r_i128.closed.bits == 128u16 && r_i128.closed.sign == |it|::INT_SIGN_SIGNED);
 }
 
 public machine test_crash_routes_canonical_and_wire_roundtrip(
@@ -115,7 +129,6 @@ public machine test_crash_routes_canonical_and_wire_roundtrip(
 )
     satisfies IntCrashTests::run
     crashes? Trap
-    terminates?
 {
     // Positive: Trap -> [Predicate(10), Predicate(20)], Abort -> [Truth].
     bufs.routes.guards[0] = |cr|::CrashGuardSpec { tag: |cr|::GUARD_PREDICATE, predicate_key: 10u64 };

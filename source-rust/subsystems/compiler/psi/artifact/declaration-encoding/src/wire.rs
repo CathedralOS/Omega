@@ -158,6 +158,12 @@ impl Writer {
     }
 
     pub fn strings(&mut self, label: &'static str, values: &[String]) -> Result<(), CodecError> {
+        let payload_bytes = values.iter().fold(4usize, |total, value| {
+            total
+                .saturating_add(4)
+                .saturating_add(value.len().min(MAX_CONTENT_IDENTITY_BYTES))
+        });
+        self.reserve(payload_bytes);
         self.len(label, values.len())?;
         for value in values {
             self.string(label, value)?;
@@ -170,8 +176,8 @@ impl Writer {
         label: &'static str,
         values: &[I],
     ) -> Result<(), CodecError> {
+        self.reserve(4usize.saturating_add(values.len().saturating_mul(8)));
         self.len(label, values.len())?;
-        self.reserve(values.len().saturating_mul(8));
         for value in values {
             self.id(*value);
         }
@@ -297,7 +303,10 @@ impl<'bytes> Reader<'bytes> {
         if count == 0 {
             return Ok(Vec::new());
         }
-        let mut values = Vec::with_capacity(count);
+        let mut values = Vec::new();
+        values
+            .try_reserve_exact(count)
+            .map_err(|_| CodecError::CollectionTooLong(label))?;
         for _ in 0..count {
             values.push(self.string(label)?);
         }
@@ -363,12 +372,14 @@ pub fn decode_ids<I: NumericId>(
     if count == 0 {
         return Ok(Vec::new());
     }
+    let raw_bytes = reader.take(count * 8)?;
     let mut values = Vec::new();
     values
         .try_reserve_exact(count)
         .map_err(|_| CodecError::CollectionTooLong(label))?;
-    for _ in 0..count {
-        values.push(reader.id(label)?);
+    for chunk in raw_bytes.as_chunks::<8>().0 {
+        let raw = u64::from_le_bytes(*chunk);
+        values.push(I::new(raw).ok_or(CodecError::ZeroIdentity(label))?);
     }
     Ok(values)
 }

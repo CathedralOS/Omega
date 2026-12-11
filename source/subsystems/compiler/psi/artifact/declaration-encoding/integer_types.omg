@@ -45,7 +45,6 @@ public data IntegerLookupResult [copy] {
 public machine encoded_integer_types_new(
 ) -> EncodedIntegerTypesTable
     reaches none
-    terminates?
 {
     mutable tbl: EncodedIntegerTypesTable;
     tbl.len = 0u64;
@@ -53,42 +52,41 @@ public machine encoded_integer_types_new(
 }
 
 machine int_key_pack(
-    t: IntegerTypeSpec
+    spec: IntegerTypeSpec
 ) -> u32
     reaches none
-    terminates?
 {
-    (((t.sign as u32) <<% 24u32) | ((t.width_kind as u32) <<% 16u32)) | (t.bits as u32)
+    (((spec.sign as u32) <<% 24u32) | ((spec.width_kind as u32) <<% 16u32)) | (spec.bits as u32)
 }
 
 machine int_close(
-    t: IntegerTypeSpec
+    spec: IntegerTypeSpec
 ) -> IntegerLookupResult
     reaches none
-    terminates?
 {
-    transition t.width_kind == INT_WIDTH_UNBOUNDED {
+    transition spec.width_kind == INT_WIDTH_UNBOUNDED {
         true ->
             IntegerLookupResult {
                 status: |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE,
-                closed: ClosedIntegerSpec { sign: t.sign, bits: 0u16, is_address: false }
+                closed: ClosedIntegerSpec { sign: spec.sign, bits: 0u16, is_address: false }
             },
         _ -> {
-            transition t.width_kind == INT_WIDTH_ADDRESS {
+            transition spec.width_kind == INT_WIDTH_ADDRESS {
                 true -> IntegerLookupResult {
                         status: |err|::CODEC_OK,
-                        closed: ClosedIntegerSpec { sign: t.sign, bits: 0u16, is_address: true }
+                        closed: ClosedIntegerSpec { sign: spec.sign, bits: 0u16, is_address: true }
                     },
                 _ -> {
-                    transition t.bits == 8u16 || t.bits == 16u16 || t.bits == 32u16 || t.bits == 64u16 || t.bits == 128u16 {
-                        true -> IntegerLookupResult {
+                    transition spec.bits == 8u16 || spec.bits == 16u16 || spec.bits == 32u16 || spec.bits == 64u16 || spec.bits == 128u16 {
+                        true ->
+                            IntegerLookupResult {
                                 status: |err|::CODEC_OK,
-                                closed: ClosedIntegerSpec { sign: t.sign, bits: t.bits, is_address: false }
+                                closed: ClosedIntegerSpec { sign: spec.sign, bits: spec.bits, is_address: false }
                             },
                         _ ->
                             IntegerLookupResult {
                                 status: |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE,
-                                closed: ClosedIntegerSpec { sign: t.sign, bits: t.bits, is_address: false }
+                                closed: ClosedIntegerSpec { sign: spec.sign, bits: spec.bits, is_address: false }
                             }
                     }
                 }
@@ -97,42 +95,62 @@ machine int_close(
     }
 }
 
-machine int_lb(
-    tbl: @EncodedIntegerTypesTable,
-    lo: u64,
-    hi: u64,
+machine int_lower_bound(
+    entries: @[EncodedIntegerEntry],
+    entry_count: u64,
     packed: u32
 ) -> u64
-    requires lo <= hi && hi <= INT_MAX_TYPES
-    ensures result >= lo, result <= hi
+    requires entry_count <= entries.length
+    ensures result <= entry_count
     reaches none
-    terminates?
 {
-    transition lo < hi {
-        true -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            transition int_key_pack(tbl.entries[mid].key) < packed {
-                true -> int_lb(tbl, mid + 1u64, hi, packed),
-                _ -> int_lb(tbl, lo, mid, packed)
-            }
-        },
-        _ -> lo
+    binary_search(entries, entry_count, packed, 0u64, entry_count)
+
+    machine binary_search(
+        entries: @[EncodedIntegerEntry],
+        entry_count: u64,
+        packed: u32,
+        low_index: u64,
+        remaining_span: u64
+    ) -> u64
+        requires entry_count <= entries.length && low_index <= entry_count && remaining_span <= entry_count - low_index
+        ensures result <= entry_count
+        reaches none
+        terminates by remaining_span
+    {
+        transition remaining_span > 0u64 {
+            true -> {
+                let half_span: u64 = remaining_span / 2u64;
+                let tail_span: u64 = remaining_span - half_span;
+                match half_span < remaining_span && half_span <= entry_count - low_index && tail_span >= 1u64 {
+                    true -> {
+                        let middle_index: u64 = low_index + half_span;
+                        match int_key_pack(entries[middle_index].key) < packed {
+                            true -> binary_search(entries, entry_count, packed, middle_index + 1u64, tail_span - 1u64),
+                            _ -> binary_search(entries, entry_count, packed, low_index, half_span)
+                        }
+                    },
+                    _ -> low_index
+                }
+            },
+            _ -> low_index
+        }
     }
 }
 
 machine int_shift(
     tbl: @mutable EncodedIntegerTypesTable,
-    pos: u64,
-    idx: u64
+    insert_index: u64,
+    slot_index: u64
 )
-    requires pos <= idx && idx < INT_MAX_TYPES
+    requires insert_index <= slot_index && slot_index < INT_MAX_TYPES
     reaches none
-    terminates?
+    terminates by slot_index - insert_index
 {
-    transition idx > pos {
+    transition slot_index > insert_index {
         true -> {
-            tbl.entries[idx] = tbl.entries[idx - 1u64];
-            int_shift(tbl, pos, idx - 1u64)
+            tbl.entries[slot_index] = tbl.entries[slot_index - 1u64];
+            int_shift(tbl, insert_index, slot_index - 1u64)
         },
         _ -> {
         }
@@ -144,18 +162,17 @@ public machine encoded_integer_types_record(
     integer: IntegerTypeSpec
 ) -> u8
     reaches none
-    terminates?
 {
     transition integer.width_kind == INT_WIDTH_UNBOUNDED {
         true -> |err|::CODEC_OK,
         _ -> {
-            let n: u64 = tbl.len;
-            transition n <= INT_MAX_TYPES {
+            let entry_count: u64 = tbl.len;
+            transition entry_count <= INT_MAX_TYPES {
                 true -> {
                     let packed: u32 = int_key_pack(integer);
-                    let pos: u64 = int_lb(tbl, 0u64, n, packed);
-                    let exists: bool = match pos < n {
-                        true -> int_key_pack(tbl.entries[pos].key) == packed,
+                    let insert_index: u64 = int_lower_bound(@tbl.entries[..], entry_count, packed);
+                    let exists: bool = match insert_index < entry_count {
+                        true -> int_key_pack(tbl.entries[insert_index].key) == packed,
                         _ -> false
                     };
                     transition exists {
@@ -165,11 +182,11 @@ public machine encoded_integer_types_record(
                             transition closed_res.status != |err|::CODEC_OK {
                                 true -> closed_res.status,
                                 _ -> {
-                                    transition n < INT_MAX_TYPES {
+                                    transition entry_count < INT_MAX_TYPES {
                                         true -> {
-                                            int_shift(tbl, pos, n);
-                                            tbl.entries[pos] = EncodedIntegerEntry { key: integer, closed: closed_res.closed };
-                                            tbl.len = n + 1u64;
+                                            int_shift(tbl, insert_index, entry_count);
+                                            tbl.entries[insert_index] = EncodedIntegerEntry { key: integer, closed: closed_res.closed };
+                                            tbl.len = entry_count + 1u64;
                                             |err|::CODEC_OK
                                         },
                                         _ -> |err|::CODEC_ERR_COLLECTION_TOO_LONG
@@ -185,61 +202,162 @@ public machine encoded_integer_types_record(
     }
 }
 
-machine int_merge_loop(
+machine copy_integer_entries(
     dst: @mutable EncodedIntegerTypesTable,
-    src: @EncodedIntegerTypesTable,
-    i: u64,
-    n: u64
-) -> u8
-    requires n <= INT_MAX_TYPES && i <= n
+    src: @[EncodedIntegerEntry],
+    dst_start: u64,
+    entry_count: u64,
+    entry_index: u64
+)
+    requires dst_start <= INT_MAX_TYPES && entry_count <= INT_MAX_TYPES - dst_start && entry_count <= src.length && entry_index <= entry_count
     reaches none
-    terminates?
+    terminates by entry_count - entry_index
 {
-    transition i < n {
+    transition entry_index < entry_count {
         true -> {
-            let entry: EncodedIntegerEntry = src.entries[i];
-            let dlen: u64 = dst.len;
-            transition dlen <= INT_MAX_TYPES {
-                true -> {
-                    let packed: u32 = int_key_pack(entry.key);
-                    let pos: u64 = int_lb(dst, 0u64, dlen, packed);
-                    transition pos < dlen {
+            dst.entries[dst_start + entry_index] = src[entry_index];
+            copy_integer_entries(dst, src, dst_start, entry_count, entry_index + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+data MergeEntriesResult [copy] {
+    status: u8;
+    merged_count: u64;
+}
+
+machine merge_sorted_entries(
+    left: @EncodedIntegerTypesTable,
+    left_count: u64,
+    left_index: u64,
+    right: @EncodedIntegerTypesTable,
+    right_count: u64,
+    right_index: u64,
+    merged: @mutable [EncodedIntegerEntry; 16],
+    merged_count: u64,
+    remaining_steps: u64
+) -> MergeEntriesResult
+    requires left_count <= INT_MAX_TYPES
+        && left_index <= left_count
+        && right_count <= INT_MAX_TYPES
+        && right_index <= right_count
+        && merged_count <= INT_MAX_TYPES
+    ensures result.merged_count <= INT_MAX_TYPES
+    reaches none
+    terminates by remaining_steps
+{
+    transition remaining_steps > 0u64 && (left_index < left_count || right_index < right_count) {
+        true ->
+            match left_index < left_count && right_index < right_count {
+                true ->
+                    match merged_count < INT_MAX_TYPES {
                         true -> {
-                            transition int_key_pack(dst.entries[pos].key) == packed {
+                            let left_entry: EncodedIntegerEntry = left.entries[left_index];
+                            let right_entry: EncodedIntegerEntry = right.entries[right_index];
+                            let left_key: u32 = int_key_pack(left_entry.key);
+                            let right_key: u32 = int_key_pack(right_entry.key);
+                            match left_key < right_key {
                                 true -> {
-                                    dst.entries[pos].closed = entry.closed;
-                                    int_merge_loop(dst, src, i + 1u64, n)
+                                    merged[merged_count] = left_entry;
+                                    merge_sorted_entries(
+                                        left,
+                                        left_count,
+                                        left_index + 1u64,
+                                        right,
+                                        right_count,
+                                        right_index,
+                                        merged,
+                                        merged_count + 1u64,
+                                        remaining_steps - 1u64
+                                    )
                                 },
-                                _ -> {
-                                    transition dlen < INT_MAX_TYPES {
+                                _ ->
+                                    match left_key > right_key {
                                         true -> {
-                                            int_shift(dst, pos, dlen);
-                                            dst.entries[pos] = entry;
-                                            dst.len = dlen + 1u64;
-                                            int_merge_loop(dst, src, i + 1u64, n)
+                                            merged[merged_count] = right_entry;
+                                            merge_sorted_entries(
+                                                left,
+                                                left_count,
+                                                left_index,
+                                                right,
+                                                right_count,
+                                                right_index + 1u64,
+                                                merged,
+                                                merged_count + 1u64,
+                                                remaining_steps - 1u64
+                                            )
                                         },
-                                        _ -> |err|::CODEC_ERR_COLLECTION_TOO_LONG
+                                        _ -> {
+                                            merged[merged_count] = right_entry;
+                                            merge_sorted_entries(
+                                                left,
+                                                left_count,
+                                                left_index + 1u64,
+                                                right,
+                                                right_count,
+                                                right_index + 1u64,
+                                                merged,
+                                                merged_count + 1u64,
+                                                remaining_steps - 1u64
+                                            )
+                                        }
                                     }
-                                }
                             }
                         },
-                        _ -> {
-                            transition dlen < INT_MAX_TYPES {
-                                true -> {
-                                    int_shift(dst, pos, dlen);
-                                    dst.entries[pos] = entry;
-                                    dst.len = dlen + 1u64;
-                                    int_merge_loop(dst, src, i + 1u64, n)
-                                },
-                                _ -> |err|::CODEC_ERR_COLLECTION_TOO_LONG
+                        _ -> MergeEntriesResult {
+                                status: |err|::CODEC_ERR_COLLECTION_TOO_LONG,
+                                merged_count: merged_count
                             }
-                        }
+                    },
+                _ ->
+                    match left_index < left_count {
+                        true ->
+                            match merged_count < INT_MAX_TYPES {
+                                true -> {
+                                    merged[merged_count] = left.entries[left_index];
+                                    merge_sorted_entries(
+                                        left,
+                                        left_count,
+                                        left_index + 1u64,
+                                        right,
+                                        right_count,
+                                        right_index,
+                                        merged,
+                                        merged_count + 1u64,
+                                        remaining_steps - 1u64
+                                    )
+                                },
+                                _ -> MergeEntriesResult {
+                                        status: |err|::CODEC_ERR_COLLECTION_TOO_LONG,
+                                        merged_count: merged_count
+                                    }
+                            },
+                        _ ->
+                            match merged_count < INT_MAX_TYPES {
+                                true -> {
+                                    merged[merged_count] = right.entries[right_index];
+                                    merge_sorted_entries(
+                                        left,
+                                        left_count,
+                                        left_index,
+                                        right,
+                                        right_count,
+                                        right_index + 1u64,
+                                        merged,
+                                        merged_count + 1u64,
+                                        remaining_steps - 1u64
+                                    )
+                                },
+                                _ -> MergeEntriesResult {
+                                        status: |err|::CODEC_ERR_COLLECTION_TOO_LONG,
+                                        merged_count: merged_count
+                                    }
+                            }
                     }
-                },
-                _ -> |err|::CODEC_ERR_COLLECTION_TOO_LONG
-            }
-        },
-        _ -> |err|::CODEC_OK
+            },
+        _ -> MergeEntriesResult { status: |err|::CODEC_OK, merged_count: merged_count }
     }
 }
 
@@ -248,11 +366,57 @@ public machine encoded_integer_types_merge(
     src: @EncodedIntegerTypesTable
 ) -> u8
     reaches none
-    terminates?
 {
-    transition src.len <= INT_MAX_TYPES {
-        true -> int_merge_loop(dst, src, 0u64, src.len),
-        _ -> |err|::CODEC_ERR_COLLECTION_TOO_LONG
+    let dst_count: u64 = dst.len;
+    let src_count: u64 = src.len;
+    match dst_count <= INT_MAX_TYPES && src_count <= INT_MAX_TYPES {
+        false -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
+        true ->
+            match src_count == 0u64 {
+                true -> |err|::CODEC_OK,
+                _ ->
+                    match dst_count == 0u64 {
+                        true -> {
+                            copy_integer_entries(dst, @src.entries[..], 0u64, src_count, 0u64);
+                            dst.len = src_count;
+                            |err|::CODEC_OK
+                        },
+                        _ ->
+                            match int_key_pack(dst.entries[dst_count - 1u64].key) < int_key_pack(src.entries[0u64].key) {
+                                true ->
+                                    match src_count <= INT_MAX_TYPES - dst_count {
+                                        true -> {
+                                            copy_integer_entries(dst, @src.entries[..], dst_count, src_count, 0u64);
+                                            dst.len = dst_count + src_count;
+                                            |err|::CODEC_OK
+                                        },
+                                        _ -> |err|::CODEC_ERR_COLLECTION_TOO_LONG
+                                    },
+                                _ -> {
+                                    mutable merged: [EncodedIntegerEntry; 16];
+                                    let merge_result: MergeEntriesResult = merge_sorted_entries(
+                                        dst,
+                                        dst_count,
+                                        0u64,
+                                        src,
+                                        src_count,
+                                        0u64,
+                                        @mutable merged,
+                                        0u64,
+                                        dst_count + src_count
+                                    );
+                                    match merge_result.status != |err|::CODEC_OK {
+                                        true -> merge_result.status,
+                                        _ -> {
+                                            copy_integer_entries(dst, @merged[..], 0u64, merge_result.merged_count, 0u64);
+                                            dst.len = merge_result.merged_count;
+                                            |err|::CODEC_OK
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
     }
 }
 
@@ -261,7 +425,6 @@ public machine encoded_integer_types_lookup(
     integer: IntegerTypeSpec
 ) -> IntegerLookupResult
     reaches none
-    terminates?
 {
     transition integer.width_kind == INT_WIDTH_UNBOUNDED {
         true ->
@@ -270,15 +433,18 @@ public machine encoded_integer_types_lookup(
                 closed: ClosedIntegerSpec { sign: integer.sign, bits: 0u16, is_address: false }
             },
         _ -> {
-            let n: u64 = tbl.len;
-            transition n <= INT_MAX_TYPES {
+            let entry_count: u64 = tbl.len;
+            transition entry_count <= INT_MAX_TYPES {
                 true -> {
                     let packed: u32 = int_key_pack(integer);
-                    let pos: u64 = int_lb(tbl, 0u64, n, packed);
-                    transition pos < n {
+                    let entry_index: u64 = int_lower_bound(@tbl.entries[..], entry_count, packed);
+                    transition entry_index < entry_count {
                         true -> {
-                            transition int_key_pack(tbl.entries[pos].key) == packed {
-                                true -> IntegerLookupResult { status: |err|::CODEC_OK, closed: tbl.entries[pos].closed },
+                            transition int_key_pack(tbl.entries[entry_index].key) == packed {
+                                true -> IntegerLookupResult {
+                                        status: |err|::CODEC_OK,
+                                        closed: tbl.entries[entry_index].closed
+                                    },
                                 _ ->
                                     IntegerLookupResult {
                                         status: |err|::CODEC_ERR_MALFORMED_STRUCTURAL,

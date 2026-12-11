@@ -35,40 +35,39 @@ public data CrashRouteTable {
 }
 
 machine cr_guard_lt(
-    a: CrashGuardSpec,
-    b: CrashGuardSpec
+    left: CrashGuardSpec,
+    right: CrashGuardSpec
 ) -> bool
     reaches none
-    terminates?
 {
-    transition a.tag != b.tag {
+    transition left.tag != right.tag {
         true -> {
-            a.tag < b.tag
+            left.tag < right.tag
         },
         _ -> {
-            a.predicate_key < b.predicate_key
+            left.predicate_key < right.predicate_key
         }
     }
 }
 
 machine cr_guards_strictly_inc(
     tbl: @CrashRouteTable,
-    i: u64,
-    end: u64,
-    has_prev: bool,
-    prev: CrashGuardSpec
+    guard_index: u64,
+    guard_end: u64,
+    has_previous: bool,
+    previous: CrashGuardSpec
 ) -> bool
-    requires i <= end && end <= CR_MAX_GUARDS
+    requires guard_index <= guard_end && guard_end <= CR_MAX_GUARDS
     reaches none
-    terminates?
+    terminates by guard_end - guard_index
 {
-    transition i < end {
+    transition guard_index < guard_end {
         true -> {
-            let cur: CrashGuardSpec = tbl.guards[i];
-            let valid_tag: bool = cur.tag == GUARD_TRUTH || cur.tag == GUARD_PREDICATE;
-            transition !valid_tag || (has_prev && !cr_guard_lt(prev, cur)) {
+            let current: CrashGuardSpec = tbl.guards[guard_index];
+            let valid_tag: bool = current.tag == GUARD_TRUTH || current.tag == GUARD_PREDICATE;
+            transition !valid_tag || (has_previous && !cr_guard_lt(previous, current)) {
                 true -> false,
-                _ -> cr_guards_strictly_inc(tbl, i + 1u64, end, true, cur)
+                _ -> cr_guards_strictly_inc(tbl, guard_index + 1u64, guard_end, true, current)
             }
         },
         _ -> true
@@ -77,28 +76,30 @@ machine cr_guards_strictly_inc(
 
 machine cr_check_buckets(
     tbl: @CrashRouteTable,
-    i: u64,
-    has_prev: bool,
-    prev_cause: u8
+    bucket_count: u64,
+    bucket_index: u64,
+    has_previous: bool,
+    previous_cause: u8
 ) -> bool
-    requires tbl.buckets_len <= CR_MAX_BUCKETS && tbl.guards_len <= CR_MAX_GUARDS && i <= tbl.buckets_len
+    requires bucket_count <= CR_MAX_BUCKETS && tbl.guards_len <= CR_MAX_GUARDS && bucket_index <= bucket_count
     reaches none
-    terminates?
+    terminates by bucket_count - bucket_index
 {
-    transition i < tbl.buckets_len {
+    transition bucket_index < bucket_count {
         true -> {
-            let b: CrashBucketSpec = tbl.buckets[i];
-            let valid_cause: bool = b.cause == CRASH_CAUSE_TRAP || b.cause == CRASH_CAUSE_ABORT;
-            let gs: u64 = b.guards_start as u64;
-            let gl: u64 = b.guards_len as u64;
-            let ge: u64 = gs + gl;
-            transition !valid_cause || (has_prev && b.cause <= prev_cause) || gl == 0u64 || gs >= CR_MAX_GUARDS || ge > tbl.guards_len {
+            let bucket: CrashBucketSpec = tbl.buckets[bucket_index];
+            let valid_cause: bool = bucket.cause == CRASH_CAUSE_TRAP || bucket.cause == CRASH_CAUSE_ABORT;
+            let guard_start: u64 = bucket.guards_start as u64;
+            let guard_count: u64 = bucket.guards_len as u64;
+            let guard_end: u64 = guard_start + guard_count;
+            transition !valid_cause || (has_previous && bucket.cause <= previous_cause) || guard_count == 0u64 || guard_start >= CR_MAX_GUARDS
+                    || guard_end > tbl.guards_len {
                 true -> false,
                 _ -> {
-                    let first_guard: CrashGuardSpec = tbl.guards[gs];
-                    let truth_rule_ok: bool = first_guard.tag != GUARD_TRUTH || gl == 1u64;
-                    transition truth_rule_ok && cr_guards_strictly_inc(tbl, gs, ge, false, first_guard) {
-                        true -> cr_check_buckets(tbl, i + 1u64, true, b.cause),
+                    let first_guard: CrashGuardSpec = tbl.guards[guard_start];
+                    let truth_rule_ok: bool = first_guard.tag != GUARD_TRUTH || guard_count == 1u64;
+                    transition truth_rule_ok && cr_guards_strictly_inc(tbl, guard_start, guard_end, false, first_guard) {
+                        true -> cr_check_buckets(tbl, bucket_count, bucket_index + 1u64, true, bucket.cause),
                         _ -> false
                     }
                 }
@@ -112,11 +113,10 @@ public machine crash_routes_are_canonical(
     tbl: @CrashRouteTable
 ) -> bool
     reaches none
-    terminates?
 {
     transition tbl.buckets_len > CR_MAX_BUCKETS || tbl.guards_len > CR_MAX_GUARDS {
         true -> false,
-        _ -> cr_check_buckets(tbl, 0u64, false, 0u8)
+        _ -> cr_check_buckets(tbl, tbl.buckets_len, 0u64, false, 0u8)
     }
 }
 
@@ -124,29 +124,29 @@ machine cr_encode_guards(
     tbl: @CrashRouteTable,
     writer: @mutable |w|::WireWriter,
     buf: @mutable [u8],
-    i: u64,
-    end: u64
+    guard_index: u64,
+    guard_end: u64
 ) -> u8
-    requires i <= end && end <= CR_MAX_GUARDS
+    requires guard_index <= guard_end && guard_end <= CR_MAX_GUARDS
     reaches none
-    terminates?
+    terminates by guard_end - guard_index
 {
-    transition i < end {
+    transition guard_index < guard_end {
         true -> {
-            let g: CrashGuardSpec = tbl.guards[i];
-            let st1: u8 = |w|::write_u8(writer, buf, g.tag);
+            let guard_spec: CrashGuardSpec = tbl.guards[guard_index];
+            let st1: u8 = |w|::write_u8(writer, buf, guard_spec.tag);
             transition st1 != |err|::CODEC_OK {
                 true -> st1,
                 _ -> {
-                    transition g.tag == GUARD_PREDICATE {
+                    transition guard_spec.tag == GUARD_PREDICATE {
                         true -> {
-                            let st2: u8 = |w|::write_u64(writer, buf, g.predicate_key);
+                            let st2: u8 = |w|::write_u64(writer, buf, guard_spec.predicate_key);
                             transition st2 != |err|::CODEC_OK {
                                 true -> st2,
-                                _ -> cr_encode_guards(tbl, writer, buf, i + 1u64, end)
+                                _ -> cr_encode_guards(tbl, writer, buf, guard_index + 1u64, guard_end)
                             }
                         },
-                        _ -> cr_encode_guards(tbl, writer, buf, i + 1u64, end)
+                        _ -> cr_encode_guards(tbl, writer, buf, guard_index + 1u64, guard_end)
                     }
                 }
             }
@@ -159,32 +159,33 @@ machine cr_encode_buckets(
     tbl: @CrashRouteTable,
     writer: @mutable |w|::WireWriter,
     buf: @mutable [u8],
-    i: u64
+    bucket_count: u64,
+    bucket_index: u64
 ) -> u8
-    requires tbl.buckets_len <= CR_MAX_BUCKETS && tbl.guards_len <= CR_MAX_GUARDS && i <= tbl.buckets_len
+    requires bucket_count <= CR_MAX_BUCKETS && tbl.guards_len <= CR_MAX_GUARDS && bucket_index <= bucket_count
     reaches none
-    terminates?
+    terminates by bucket_count - bucket_index
 {
-    transition i < tbl.buckets_len {
+    transition bucket_index < bucket_count {
         true -> {
-            let b: CrashBucketSpec = tbl.buckets[i];
-            let gs: u64 = b.guards_start as u64;
-            let gl: u64 = b.guards_len as u64;
-            let ge: u64 = gs + gl;
-            transition gs <= ge && ge <= tbl.guards_len {
+            let bucket: CrashBucketSpec = tbl.buckets[bucket_index];
+            let guard_start: u64 = bucket.guards_start as u64;
+            let guard_count: u64 = bucket.guards_len as u64;
+            let guard_end: u64 = guard_start + guard_count;
+            transition guard_start <= guard_end && guard_end <= tbl.guards_len {
                 true -> {
-                    let st1: u8 = |w|::write_u8(writer, buf, b.cause);
+                    let st1: u8 = |w|::write_u8(writer, buf, bucket.cause);
                     transition st1 != |err|::CODEC_OK {
                         true -> st1,
                         _ -> {
-                            let st2: u8 = |w|::write_len(writer, buf, gl);
+                            let st2: u8 = |w|::write_len(writer, buf, guard_count);
                             transition st2 != |err|::CODEC_OK {
                                 true -> st2,
                                 _ -> {
-                                    let st3: u8 = cr_encode_guards(tbl, writer, buf, gs, ge);
+                                    let st3: u8 = cr_encode_guards(tbl, writer, buf, guard_start, guard_end);
                                     transition st3 != |err|::CODEC_OK {
                                         true -> st3,
-                                        _ -> cr_encode_buckets(tbl, writer, buf, i + 1u64)
+                                        _ -> cr_encode_buckets(tbl, writer, buf, bucket_count, bucket_index + 1u64)
                                     }
                                 }
                             }
@@ -204,7 +205,6 @@ public machine encode_crash_route_buckets(
     buf: @mutable [u8]
 ) -> u8
     reaches none
-    terminates?
 {
     transition !crash_routes_are_canonical(tbl) {
         true -> |err|::CODEC_ERR_NON_CANONICAL_ORDER,
@@ -214,7 +214,7 @@ public machine encode_crash_route_buckets(
                     let st0: u8 = |w|::write_len(writer, buf, tbl.buckets_len);
                     transition st0 != |err|::CODEC_OK {
                         true -> st0,
-                        _ -> cr_encode_buckets(tbl, writer, buf, 0u64)
+                        _ -> cr_encode_buckets(tbl, writer, buf, tbl.buckets_len, 0u64)
                     }
                 },
                 _ -> |err|::CODEC_ERR_COLLECTION_TOO_LONG
@@ -227,26 +227,26 @@ machine cr_decode_guards(
     reader: @mutable |w|::WireReader,
     bytes: @[u8],
     out: @mutable CrashRouteTable,
-    rem: u64
+    remaining_guards: u64
 ) -> u8
     requires out.guards_len <= CR_MAX_GUARDS
     reaches none
-    terminates?
+    terminates by remaining_guards
 {
-    transition rem > 0u64 {
+    transition remaining_guards > 0u64 {
         true -> {
             let r_tag: |w|::ReadU8Result = |w|::read_u8(reader, bytes);
             transition r_tag.status != |err|::CODEC_OK {
                 true -> r_tag.status,
                 _ -> {
-                    let idx: u64 = out.guards_len;
-                    transition idx < CR_MAX_GUARDS {
+                    let guard_slot: u64 = out.guards_len;
+                    transition guard_slot < CR_MAX_GUARDS {
                         true -> {
                             transition r_tag.value == GUARD_TRUTH {
                                 true -> {
-                                    out.guards[idx] = CrashGuardSpec { tag: GUARD_TRUTH, predicate_key: 0u64 };
-                                    out.guards_len = idx + 1u64;
-                                    cr_decode_guards(reader, bytes, out, rem - 1u64)
+                                    out.guards[guard_slot] = CrashGuardSpec { tag: GUARD_TRUTH, predicate_key: 0u64 };
+                                    out.guards_len = guard_slot + 1u64;
+                                    cr_decode_guards(reader, bytes, out, remaining_guards - 1u64)
                                 },
                                 _ -> {
                                     transition r_tag.value == GUARD_PREDICATE {
@@ -255,9 +255,9 @@ machine cr_decode_guards(
                                             transition r_pred.status != |err|::CODEC_OK {
                                                 true -> r_pred.status,
                                                 _ -> {
-                                                    out.guards[idx] = CrashGuardSpec { tag: GUARD_PREDICATE, predicate_key: r_pred.value };
-                                                    out.guards_len = idx + 1u64;
-                                                    cr_decode_guards(reader, bytes, out, rem - 1u64)
+                                                    out.guards[guard_slot] = CrashGuardSpec { tag: GUARD_PREDICATE, predicate_key: r_pred.value };
+                                                    out.guards_len = guard_slot + 1u64;
+                                                    cr_decode_guards(reader, bytes, out, remaining_guards - 1u64)
                                                 }
                                             }
                                         },
@@ -279,13 +279,13 @@ machine cr_decode_buckets(
     reader: @mutable |w|::WireReader,
     bytes: @[u8],
     out: @mutable CrashRouteTable,
-    rem: u64
+    remaining_buckets: u64
 ) -> u8
     requires out.buckets_len <= CR_MAX_BUCKETS && out.guards_len <= CR_MAX_GUARDS
     reaches none
-    terminates?
+    terminates by remaining_buckets
 {
-    transition rem > 0u64 {
+    transition remaining_buckets > 0u64 {
         true -> {
             let r_cause: |w|::ReadU8Result = |w|::read_u8(reader, bytes);
             transition r_cause.status != |err|::CODEC_OK {
@@ -298,22 +298,22 @@ machine cr_decode_buckets(
                             transition r_glen.status != |err|::CODEC_OK {
                                 true -> r_glen.status,
                                 _ -> {
-                                    let bidx: u64 = out.buckets_len;
-                                    let gstart: u32 = out.guards_len as u32;
-                                    transition bidx < CR_MAX_BUCKETS && r_glen.value <= CR_MAX_GUARDS {
+                                    let bucket_slot: u64 = out.buckets_len;
+                                    let guard_start: u32 = out.guards_len as u32;
+                                    transition bucket_slot < CR_MAX_BUCKETS && r_glen.value <= CR_MAX_GUARDS {
                                         true -> {
                                             let st_g: u8 = cr_decode_guards(reader, bytes, out, r_glen.value);
                                             transition st_g != |err|::CODEC_OK {
                                                 true -> st_g,
                                                 _ -> {
-                                                    out.buckets[bidx] = CrashBucketSpec {
+                                                    out.buckets[bucket_slot] = CrashBucketSpec {
                                                         cause: r_cause.value,
-                                                        guards_start: gstart,
+                                                        guards_start: guard_start,
                                                         guards_len: r_glen.value as u32
                                                     };
-                                                    out.buckets_len = bidx + 1u64;
+                                                    out.buckets_len = bucket_slot + 1u64;
                                                     transition out.guards_len <= CR_MAX_GUARDS {
-                                                        true -> cr_decode_buckets(reader, bytes, out, rem - 1u64),
+                                                        true -> cr_decode_buckets(reader, bytes, out, remaining_buckets - 1u64),
                                                         _ -> |err|::CODEC_ERR_COLLECTION_TOO_LONG
                                                     }
                                                 }
@@ -337,7 +337,6 @@ public machine decode_crash_route_buckets(
     out: @mutable CrashRouteTable
 ) -> u8
     reaches none
-    terminates?
 {
     out.buckets_len = 0u64;
     out.guards_len = 0u64;

@@ -28,8 +28,6 @@ public const CODEC_ERR_LOAD_WORK_EXHAUSTED: u8 = 22u8;
 
 public machine codec_error_is_resource_refusal(
     code: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     code == CODEC_ERR_INPUT_TOO_LARGE || code == CODEC_ERR_LOAD_WORK_EXHAUSTED
 }
