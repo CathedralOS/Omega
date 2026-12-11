@@ -449,3 +449,94 @@ public machine test_closure_debt_verification_and_restore_scope()
     require_true(|comp|::can_restore_completed_scope(true, 20u64, 555u64, @fresh, 556u64, true) == |comp|::COMP_ERR_INPUTS_CHANGED);
     require_true(|comp|::can_restore_completed_scope(true, 20u64, 555u64, @fresh, 555u64, true) == |comp|::COMP_OK);
 }
+
+public machine test_adaptive_sorted_lookup_and_extend_unique()
+    satisfies PsiScalarApplicationsTests::run
+    crashes? Trap
+    terminates?
+{
+    let sorted_members: [u64; 20] = [
+        2u64,
+        4u64,
+        6u64,
+        8u64,
+        10u64,
+        12u64,
+        14u64,
+        16u64,
+        18u64,
+        20u64,
+        22u64,
+        24u64,
+        26u64,
+        28u64,
+        30u64,
+        32u64,
+        34u64,
+        36u64,
+        38u64,
+        40u64
+    ];
+    let unsorted_members: [u64; 20] = [
+        40u64,
+        4u64,
+        6u64,
+        8u64,
+        10u64,
+        12u64,
+        14u64,
+        16u64,
+        18u64,
+        20u64,
+        22u64,
+        24u64,
+        26u64,
+        28u64,
+        30u64,
+        32u64,
+        34u64,
+        36u64,
+        38u64,
+        2u64
+    ];
+    require_true(|cond|::is_sorted_u64(@sorted_members[..]));
+    require_true(!|cond|::is_sorted_u64(@unsorted_members[..]));
+    require_true(|cond|::contains_u64_adaptive(@sorted_members[..], 2u64));
+    require_true(|cond|::contains_u64_adaptive(@sorted_members[..], 40u64));
+    require_true(!|cond|::contains_u64_adaptive(@sorted_members[..], 3u64));
+    require_true(|cond|::contains_u64_adaptive(@unsorted_members[..], 2u64));
+    require_true(|cond|::contains_u64_adaptive(@unsorted_members[..], 40u64));
+    require_true(!|cond|::contains_u64_adaptive(@unsorted_members[..], 3u64));
+    require_true(|cond|::admits_machine(|cond|::ENTRY_MEMBERSHIP_SELECTED, false, true, 38u64, @sorted_members[..]));
+    require_true(!|cond|::admits_machine(|cond|::ENTRY_MEMBERSHIP_SELECTED, false, true, 39u64, @sorted_members[..]));
+
+    mutable selected_buffer: [u64; 24] = [
+        2u64,
+        4u64,
+        6u64,
+        8u64,
+        10u64,
+        12u64,
+        14u64,
+        16u64,
+        18u64,
+        20u64,
+        22u64,
+        24u64,
+        26u64,
+        28u64,
+        30u64,
+        32u64,
+        34u64,
+        36u64,
+        38u64,
+        40u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let extra_items: [u64; 7] = [4u64, 41u64, 41u64, 1u64, 2u64, 1u64, 43u64];
+    let final_count: u64 = |cond|::extend_unique_u64(@mutable selected_buffer[..], 20u64, @extra_items[..]);
+    require_true(final_count == 23u64 && selected_buffer[20u64] == 41u64 && selected_buffer[21u64] == 1u64 && selected_buffer[22u64] == 43u64);
+}

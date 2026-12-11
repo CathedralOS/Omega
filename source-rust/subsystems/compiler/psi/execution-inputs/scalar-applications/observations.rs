@@ -216,7 +216,8 @@ impl<'artifact> ScalarApplicationObservations<'artifact> {
             .scalars
             .scalar_applications
             .proof_scope;
-        let mut declarations = Vec::with_capacity(roots.len());
+        let mut declarations =
+            super::conditions::UniqueProofDeclarations::with_capacity(roots.len());
         for &root in roots {
             if !matches!(
                 scope.declaration(root),
@@ -226,9 +227,7 @@ impl<'artifact> ScalarApplicationObservations<'artifact> {
                     "Build scalar application root has no exact checked proof declaration".into(),
                 );
             }
-            if !declarations.contains(&root) {
-                declarations.push(root);
-            }
+            declarations.push(root);
         }
         for callable in self
             .providers
@@ -238,11 +237,9 @@ impl<'artifact> ScalarApplicationObservations<'artifact> {
             let owner = scope
                 .callable_declaration(callable)
                 .ok_or("selected scalar provider has no retained proof declaration")?;
-            if !declarations.contains(&owner) {
-                declarations.push(owner);
-            }
+            declarations.push(owner);
         }
-        self.condition_scope = ScalarConditionScope::SourceRoots(declarations);
+        self.condition_scope = ScalarConditionScope::SourceRoots(declarations.into_vec());
         Ok(self)
     }
 
@@ -262,7 +259,8 @@ impl<'artifact> ScalarApplicationObservations<'artifact> {
             .scalars
             .scalar_applications
             .proof_scope;
-        let mut declarations = Vec::with_capacity(roots.len());
+        let mut declarations =
+            super::conditions::UniqueProofDeclarations::with_capacity(roots.len());
         for &root in roots {
             if !matches!(
                 scope.declaration(root),
@@ -270,11 +268,9 @@ impl<'artifact> ScalarApplicationObservations<'artifact> {
             ) {
                 return Err("scalar invocation root has no exact checked proof declaration".into());
             }
-            if !declarations.contains(&root) {
-                declarations.push(root);
-            }
+            declarations.push(root);
         }
-        self.condition_scope = ScalarConditionScope::Invocation(declarations);
+        self.condition_scope = ScalarConditionScope::Invocation(declarations.into_vec());
         Ok(self)
     }
 

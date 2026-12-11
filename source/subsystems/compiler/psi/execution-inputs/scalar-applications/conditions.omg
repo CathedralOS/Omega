@@ -33,6 +33,35 @@ public data SelectCounts [copy] {
     completions: u64;
 }
 
+const LINEAR_LOOKUP_LIMIT: u64 = 16u64;
+
+public machine is_sorted_u64(
+    items: @[u64]
+) -> bool {
+    transition items.length > 1u64 {
+        true -> check_order(items, 1u64),
+        _ -> true
+    }
+
+    machine check_order(
+        items: @[u64],
+        element_index: u64
+    ) -> bool
+        requires element_index >= 1u64
+        requires element_index <= items.length
+        terminates by items.length - element_index
+    {
+        transition element_index < items.length {
+            true ->
+                match items[element_index - 1u64] <= items[element_index] {
+                    true -> check_order(items, element_index + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
 public machine contains_u64(
     items: @[u64],
     needle: u64
@@ -42,16 +71,16 @@ public machine contains_u64(
     machine scan(
         items: @[u64],
         needle: u64,
-        i: u64
+        element_index: u64
     ) -> bool
-        requires i <= items.length
-        terminates by items.length - i
+        requires element_index <= items.length
+        terminates by items.length - element_index
     {
-        transition i < items.length {
+        transition element_index < items.length {
             true ->
-                match items[i] == needle {
+                match items[element_index] == needle {
                     true -> true,
-                    _ -> scan(items, needle, i + 1u64)
+                    _ -> scan(items, needle, element_index + 1u64)
                 },
             _ -> false
         }
@@ -62,37 +91,37 @@ public machine contains_sorted_u64(
     items: @[u64],
     needle: u64
 ) -> bool {
-    bsearch(items, needle, 0u64, items.length)
+    binary_search(items, needle, 0u64, items.length)
 
-    machine bsearch(
+    machine binary_search(
         items: @[u64],
         needle: u64,
-        lo: u64,
-        span: u64
+        low_index: u64,
+        remaining_span: u64
     ) -> bool
-        requires lo <= items.length
-        requires span <= items.length - lo
-        terminates by span
+        requires low_index <= items.length
+        requires remaining_span <= items.length - low_index
+        terminates by remaining_span
     {
-        transition span > 0u64 {
+        transition remaining_span > 0u64 {
             true -> {
-                let half: u64 = span / 2u64;
-                transition half < span && half <= items.length - lo {
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span < remaining_span && half_span <= items.length - low_index {
                     true -> {
-                        let mid: u64 = lo + half;
-                        let cur: u64 = items[mid];
-                        match cur == needle {
+                        let middle_index: u64 = low_index + half_span;
+                        let current_value: u64 = items[middle_index];
+                        match current_value == needle {
                             true -> true,
                             _ ->
-                                match cur < needle {
+                                match current_value < needle {
                                     true -> {
-                                        let rem: u64 = span - half;
-                                        transition rem > 0u64 && mid + 1u64 <= items.length && rem - 1u64 <= items.length - (mid + 1u64) {
-                                            true -> bsearch(items, needle, mid + 1u64, rem - 1u64),
+                                        let tail_span: u64 = remaining_span - half_span;
+                                        transition tail_span > 0u64 && middle_index + 1u64 <= items.length && tail_span - 1u64 <= items.length - (middle_index + 1u64) {
+                                            true -> binary_search(items, needle, middle_index + 1u64, tail_span - 1u64),
                                             _ -> false
                                         }
                                     },
-                                    _ -> bsearch(items, needle, lo, half)
+                                    _ -> binary_search(items, needle, low_index, half_span)
                                 }
                         }
                     },
@@ -101,6 +130,16 @@ public machine contains_sorted_u64(
             },
             _ -> false
         }
+    }
+}
+
+public machine contains_u64_adaptive(
+    items: @[u64],
+    needle: u64
+) -> bool {
+    match items.length > LINEAR_LOOKUP_LIMIT && is_sorted_u64(items) {
+        true -> contains_sorted_u64(items, needle),
+        _ -> contains_u64(items, needle)
     }
 }
 
@@ -119,11 +158,11 @@ public machine condition_row_applies(
         _ ->
             match row.subject_kind == SUBJECT_DECLARATION {
                 true ->
-                    contains_u64(machines, row.subject_id) || (row.address_model && (contains_u64(declarations, row.subject_id) || (source_formation
-                        && primary && contains_u64(all_declarations, row.subject_id)))),
+                    contains_u64_adaptive(machines, row.subject_id) || (row.address_model && (contains_u64_adaptive(declarations, row.subject_id)
+                        || (source_formation && primary && contains_u64_adaptive(all_declarations, row.subject_id)))),
                 _ ->
                     match row.subject_kind == SUBJECT_APPLICATION {
-                        true -> contains_u64(demanded, row.subject_id),
+                        true -> contains_u64_adaptive(demanded, row.subject_id),
                         _ -> false
                     }
             }
@@ -418,6 +457,57 @@ public machine merge_unique_sorted_u64(
     }
 }
 
+public machine extend_unique_u64(
+    selected: @mutable [u64],
+    initial_count: u64,
+    extra: @[u64]
+) -> u64
+    requires initial_count <= selected.length
+    ensures result <= selected.length
+{
+    let initial_sorted: bool = initial_count > LINEAR_LOOKUP_LIMIT && is_sorted_u64(@selected[0u64..initial_count]);
+    append_extra(selected, initial_count, initial_sorted, extra, 0u64, initial_count)
+
+    machine append_extra(
+        selected: @mutable [u64],
+        initial_count: u64,
+        initial_sorted: bool,
+        extra: @[u64],
+        extra_index: u64,
+        written_count: u64
+    ) -> u64
+        requires initial_count <= selected.length
+        requires initial_count <= written_count
+        requires written_count <= selected.length
+        requires extra_index <= extra.length
+        ensures result <= selected.length
+        terminates by extra.length - extra_index
+    {
+        transition extra_index < extra.length {
+            true -> {
+                let candidate: u64 = extra[extra_index];
+                let already_present: bool = match initial_sorted {
+                    true -> contains_sorted_u64(@selected[0u64..initial_count], candidate) || contains_u64(@selected[initial_count..written_count], candidate),
+                    _ -> contains_u64(@selected[0u64..written_count], candidate)
+                };
+                match already_present {
+                    true -> append_extra(selected, initial_count, initial_sorted, extra, extra_index + 1u64, written_count),
+                    _ -> {
+                        transition written_count < selected.length {
+                            true -> {
+                                selected[written_count] = candidate;
+                                append_extra(selected, initial_count, initial_sorted, extra, extra_index + 1u64, written_count + 1u64)
+                            },
+                            _ -> written_count
+                        }
+                    }
+                }
+            },
+            _ -> written_count
+        }
+    }
+}
+
 public machine admits_machine(
     entry_membership_kind: u8,
     conditions_empty: bool,
@@ -433,7 +523,7 @@ public machine admits_machine(
                 _ ->
                     match conditions_empty {
                         true -> true,
-                        _ -> has_owner && contains_u64(members, owner_id)
+                        _ -> has_owner && contains_u64_adaptive(members, owner_id)
                     }
             }
     }

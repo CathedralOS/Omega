@@ -68,46 +68,23 @@ impl<'artifact> ScalarConditionSelection<'artifact> {
             super::ScalarConditionScope::Invocation(_) | super::ScalarConditionScope::AbiStorage(_)
         );
         let all_declarations = applications.declarations();
-        let sorted_lookup = |slice: &[ProofDeclarationId]| {
-            if slice.len() > 16 {
-                let mut sorted = slice.to_vec();
-                sorted.sort_unstable();
-                Some(sorted)
-            } else {
-                None
-            }
-        };
-        let machines_sorted = sorted_lookup(&machines);
-        let declarations_sorted = sorted_lookup(&declarations);
-        let all_declarations_sorted = sorted_lookup(all_declarations);
-        let demanded_sorted = if demanded.len() > 16 {
-            let mut sorted = demanded.to_vec();
-            sorted.sort_unstable();
-            Some(sorted)
-        } else {
-            None
-        };
-        let has_decl = |slice: &[ProofDeclarationId],
-                        sorted: &Option<Vec<ProofDeclarationId>>,
-                        owner: &ProofDeclarationId| match sorted {
-            Some(sorted) => sorted.binary_search(owner).is_ok(),
-            None => slice.contains(owner),
-        };
-        let has_demanded = |application: &ScalarApplicationId| match &demanded_sorted {
-            Some(sorted) => sorted.binary_search(application).is_ok(),
-            None => demanded.contains(application),
-        };
+        let machines_lookup = LookupSlice::new(&machines);
+        let declarations_lookup = LookupSlice::new(&declarations);
+        let all_declarations_lookup = LookupSlice::new(all_declarations);
+        let demanded_lookup = LookupSlice::new(demanded);
         let applies = |subject, address_model| match subject {
             ScalarConditionSubject::Module => true,
             ScalarConditionSubject::Declaration(owner) => {
-                has_decl(&machines, &machines_sorted, &owner)
+                machines_lookup.contains(&owner)
                     || (address_model
-                        && (has_decl(&declarations, &declarations_sorted, &owner)
+                        && (declarations_lookup.contains(&owner)
                             || (source_formation
                                 && primary
-                                && has_decl(all_declarations, &all_declarations_sorted, &owner))))
+                                && all_declarations_lookup.contains(&owner))))
             }
-            ScalarConditionSubject::Application(application) => has_demanded(&application),
+            ScalarConditionSubject::Application(application) => {
+                demanded_lookup.contains(&application)
+            }
         };
         let mut ranges = Vec::new();
         let mut predicates = Vec::new();
@@ -145,15 +122,9 @@ impl<'artifact> ScalarConditionSelection<'artifact> {
     }
 
     pub(super) fn include_completed(&mut self, previous: &super::CompletedScalarConditions) {
-        self.ranges.extend(&previous.ranges);
-        self.predicates.extend(&previous.predicates);
-        self.completions.extend(&previous.completions);
-        self.ranges.sort_unstable();
-        self.predicates.sort_unstable();
-        self.completions.sort_unstable();
-        self.ranges.dedup();
-        self.predicates.dedup();
-        self.completions.dedup();
+        merge_completed_positions(&mut self.ranges, &previous.ranges);
+        merge_completed_positions(&mut self.predicates, &previous.predicates);
+        merge_completed_positions(&mut self.completions, &previous.completions);
     }
 
     pub fn include_evaluation_entry(&mut self, entry: MachineId) -> Result<(), String> {
@@ -232,48 +203,44 @@ impl<'artifact> ScalarConditionSelection<'artifact> {
         if demanded.is_empty() {
             return;
         }
-        let demanded_sorted = if demanded.len() > 16 {
-            let mut sorted = demanded.to_vec();
-            sorted.sort_unstable();
-            Some(sorted)
-        } else {
-            None
-        };
-        let is_demanded = |application: &ScalarApplicationId| match &demanded_sorted {
-            Some(sorted) => sorted.binary_search(application).is_ok(),
-            None => demanded.contains(application),
-        };
+        let demanded_lookup = LookupSlice::new(demanded);
         let initial_ranges = self.ranges.len();
         for (position, condition) in self.conditions.ranges().iter().enumerate() {
-            if matches!(condition, ScalarRangeCondition::Range { subject: ScalarConditionSubject::Application(application), .. } if is_demanded(application))
+            if matches!(condition, ScalarRangeCondition::Range { subject: ScalarConditionSubject::Application(application), .. } if demanded_lookup.contains(application))
             {
                 self.ranges.push(position);
             }
         }
         if self.ranges.len() > initial_ranges {
-            self.ranges.sort_unstable();
+            if !self.ranges.is_sorted() {
+                self.ranges.sort_unstable();
+            }
             self.ranges.dedup();
         }
         let initial_predicates = self.predicates.len();
         for (position, condition) in self.conditions.predicates().iter().enumerate() {
-            if matches!(condition.subject, ScalarConditionSubject::Application(application) if is_demanded(&application))
+            if matches!(condition.subject, ScalarConditionSubject::Application(application) if demanded_lookup.contains(&application))
             {
                 self.predicates.push(position);
             }
         }
         if self.predicates.len() > initial_predicates {
-            self.predicates.sort_unstable();
+            if !self.predicates.is_sorted() {
+                self.predicates.sort_unstable();
+            }
             self.predicates.dedup();
         }
         let initial_completions = self.completions.len();
         for (position, condition) in self.conditions.completions().iter().enumerate() {
-            if matches!(condition, ScalarCompletionCondition::Complete { subject: ScalarConditionSubject::Application(application), .. } if is_demanded(application))
+            if matches!(condition, ScalarCompletionCondition::Complete { subject: ScalarConditionSubject::Application(application), .. } if demanded_lookup.contains(application))
             {
                 self.completions.push(position);
             }
         }
         if self.completions.len() > initial_completions {
-            self.completions.sort_unstable();
+            if !self.completions.is_sorted() {
+                self.completions.sort_unstable();
+            }
             self.completions.dedup();
         }
     }
@@ -365,31 +332,12 @@ impl<'artifact> ScalarConditionSelection<'artifact> {
         let mut sparse_seen: Vec<ScalarApplicationId> = Vec::new();
         for row in self.rows() {
             visit_condition_applications(self.conditions, row, |application| {
-                let raw = application.get() - 1;
-                let inserted = if raw < DENSE_LIMIT as u64 {
-                    let index = raw as usize;
-                    if index >= dense_seen.len() {
-                        dense_seen.resize(index + 1, false);
-                    }
-                    if dense_seen[index] {
-                        false
-                    } else {
-                        dense_seen[index] = true;
-                        true
-                    }
-                } else if sparse_seen.last().is_some_and(|&last| last < application) {
-                    sparse_seen.push(application);
-                    true
-                } else {
-                    match sparse_seen.binary_search(&application) {
-                        Ok(_) => false,
-                        Err(slot) => {
-                            sparse_seen.insert(slot, application);
-                            true
-                        }
-                    }
-                };
-                if inserted {
+                if mark_seen_application(
+                    application,
+                    DENSE_LIMIT,
+                    &mut dense_seen,
+                    &mut sparse_seen,
+                ) {
                     applications.push(application);
                 }
             })?;
@@ -398,9 +346,158 @@ impl<'artifact> ScalarConditionSelection<'artifact> {
     }
 }
 
+const LINEAR_LOOKUP_LIMIT: usize = 16;
+
+pub(crate) enum LookupSlice<'slice, T> {
+    Linear(&'slice [T]),
+    Sorted(&'slice [T]),
+    OwnedSorted(Vec<T>),
+}
+
+impl<'slice, T: Copy + Ord> LookupSlice<'slice, T> {
+    pub(crate) fn new(slice: &'slice [T]) -> Self {
+        if slice.len() <= LINEAR_LOOKUP_LIMIT {
+            Self::Linear(slice)
+        } else if slice.is_sorted() {
+            Self::Sorted(slice)
+        } else {
+            let mut sorted = slice.to_vec();
+            sorted.sort_unstable();
+            Self::OwnedSorted(sorted)
+        }
+    }
+
+    pub(crate) fn contains(&self, target: &T) -> bool {
+        match self {
+            Self::Linear(slice) => slice.contains(target),
+            Self::Sorted(slice) => slice.binary_search(target).is_ok(),
+            Self::OwnedSorted(sorted) => sorted.binary_search(target).is_ok(),
+        }
+    }
+}
+
+pub(crate) fn mark_seen_application(
+    application: ScalarApplicationId,
+    dense_limit: usize,
+    dense_seen: &mut Vec<bool>,
+    sparse_seen: &mut Vec<ScalarApplicationId>,
+) -> bool {
+    let raw_slot = application.get() - 1;
+    if raw_slot < dense_limit as u64 {
+        let slot_index = raw_slot as usize;
+        if slot_index >= dense_seen.len() {
+            dense_seen.resize(slot_index + 1, false);
+        }
+        if dense_seen[slot_index] {
+            false
+        } else {
+            dense_seen[slot_index] = true;
+            true
+        }
+    } else if sparse_seen.last().is_some_and(|&last| last < application) {
+        sparse_seen.push(application);
+        true
+    } else {
+        match sparse_seen.binary_search(&application) {
+            Ok(_) => false,
+            Err(insert_slot) => {
+                sparse_seen.insert(insert_slot, application);
+                true
+            }
+        }
+    }
+}
+
+pub(crate) struct UniqueProofDeclarations {
+    declarations: Vec<ProofDeclarationId>,
+    dense_seen: Vec<bool>,
+    sparse_seen: Vec<ProofDeclarationId>,
+}
+
+impl UniqueProofDeclarations {
+    const DENSE_LIMIT: usize = 65_536;
+
+    pub(crate) fn with_capacity(capacity: usize) -> Self {
+        Self {
+            declarations: Vec::with_capacity(capacity),
+            dense_seen: Vec::new(),
+            sparse_seen: Vec::new(),
+        }
+    }
+
+    pub(crate) fn push(&mut self, declaration: ProofDeclarationId) {
+        let inserted = if self.declarations.len() < LINEAR_LOOKUP_LIMIT
+            && self.dense_seen.is_empty()
+            && self.sparse_seen.is_empty()
+        {
+            !self.declarations.contains(&declaration)
+        } else {
+            if self.dense_seen.is_empty() && self.sparse_seen.is_empty() {
+                for &existing in &self.declarations {
+                    Self::mark_seen(existing, &mut self.dense_seen, &mut self.sparse_seen);
+                }
+            }
+            Self::mark_seen(declaration, &mut self.dense_seen, &mut self.sparse_seen)
+        };
+        if inserted {
+            self.declarations.push(declaration);
+        }
+    }
+
+    fn mark_seen(
+        declaration: ProofDeclarationId,
+        dense_seen: &mut Vec<bool>,
+        sparse_seen: &mut Vec<ProofDeclarationId>,
+    ) -> bool {
+        let slot_index = declaration.0 as usize;
+        if slot_index < Self::DENSE_LIMIT {
+            if slot_index >= dense_seen.len() {
+                dense_seen.resize(slot_index + 1, false);
+            }
+            if dense_seen[slot_index] {
+                false
+            } else {
+                dense_seen[slot_index] = true;
+                true
+            }
+        } else if sparse_seen.last().is_some_and(|&last| last < declaration) {
+            sparse_seen.push(declaration);
+            true
+        } else {
+            match sparse_seen.binary_search(&declaration) {
+                Ok(_) => false,
+                Err(insert_slot) => {
+                    sparse_seen.insert(insert_slot, declaration);
+                    true
+                }
+            }
+        }
+    }
+
+    pub(crate) fn into_vec(self) -> Vec<ProofDeclarationId> {
+        self.declarations
+    }
+}
+
+fn merge_completed_positions(selected: &mut Vec<usize>, previous: &[usize]) {
+    if previous.is_empty() {
+        return;
+    }
+    selected.extend_from_slice(previous);
+    if selected.len() > 1 {
+        if !selected.is_sorted() {
+            selected.sort_unstable();
+        }
+        selected.dedup();
+    }
+}
+
 fn extend_unique<T: Copy + Ord>(selected: &mut Vec<T>, extra: impl IntoIterator<Item = T>) {
-    let extra = extra.into_iter();
-    if selected.len() <= 16 {
+    let mut extra = extra.into_iter().peekable();
+    if extra.peek().is_none() {
+        return;
+    }
+    if selected.len() <= LINEAR_LOOKUP_LIMIT {
         for value in extra {
             if !selected.contains(&value) {
                 selected.push(value);
@@ -408,18 +505,21 @@ fn extend_unique<T: Copy + Ord>(selected: &mut Vec<T>, extra: impl IntoIterator<
         }
         return;
     }
-    let mut existing = selected.clone();
-    existing.sort_unstable();
-    existing.dedup();
+    let existing_lookup = LookupSlice::new(selected);
     let mut added: Vec<T> = Vec::new();
     for value in extra {
-        if existing.binary_search(&value).is_err() {
+        if !existing_lookup.contains(&value) {
             added.push(value);
         }
     }
-    if added.len() <= 16 {
+    drop(existing_lookup);
+    if added.is_empty() {
+        return;
+    }
+    if added.len() <= LINEAR_LOOKUP_LIMIT {
+        let added_start = selected.len();
         for value in added {
-            if !selected.contains(&value) {
+            if !selected[added_start..].contains(&value) {
                 selected.push(value);
             }
         }
@@ -731,5 +831,39 @@ pub(crate) mod tests {
         assert!(!selected.predicates().contains(&4));
         assert!(selected.completions().is_empty());
         assert_eq!(selected.scope(), &abi_scope);
+    }
+
+    #[test]
+    fn lookup_slice_and_extend_unique_preserve_order_across_sorted_and_unsorted_inputs() {
+        let sorted: Vec<u64> = (1..=20).map(|step| step * 2).collect();
+        let sorted_lookup = LookupSlice::new(&sorted);
+        assert!(matches!(sorted_lookup, LookupSlice::Sorted(_)));
+        assert!(sorted_lookup.contains(&2));
+        assert!(sorted_lookup.contains(&40));
+        assert!(!sorted_lookup.contains(&3));
+
+        let mut unsorted = sorted.clone();
+        unsorted.swap(0, 19);
+        let unsorted_lookup = LookupSlice::new(&unsorted);
+        assert!(matches!(unsorted_lookup, LookupSlice::OwnedSorted(_)));
+        assert!(unsorted_lookup.contains(&2));
+        assert!(unsorted_lookup.contains(&40));
+        assert!(!unsorted_lookup.contains(&3));
+
+        let mut selected = sorted.clone();
+        extend_unique(&mut selected, [4, 41, 41, 1, 2, 1, 43]);
+        let mut expected = sorted;
+        expected.extend([41, 1, 43]);
+        assert_eq!(selected, expected);
+
+        let mut unique = UniqueProofDeclarations::with_capacity(24);
+        for raw_id in (1..=20).chain([5, 21, 70_000, 21, 70_000, 69_999]) {
+            unique.push(ProofDeclarationId(raw_id));
+        }
+        let expected_declarations: Vec<ProofDeclarationId> = (1..=21)
+            .chain([70_000, 69_999])
+            .map(ProofDeclarationId)
+            .collect();
+        assert_eq!(unique.into_vec(), expected_declarations);
     }
 }

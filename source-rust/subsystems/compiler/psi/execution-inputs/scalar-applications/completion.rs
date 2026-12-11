@@ -65,7 +65,13 @@ impl ScalarScopeInputs {
             .scalar_applications
             .proof_scope
             .callable_declaration(terminal_psi::TargetMachineCallable::Machine(machine))
-            .is_some_and(|owner| members.contains(&owner))
+            .is_some_and(|owner| {
+                if members.len() > 16 && members.is_sorted() {
+                    members.binary_search(&owner).is_ok()
+                } else {
+                    members.contains(&owner)
+                }
+            })
     }
 }
 
@@ -320,17 +326,16 @@ impl<'artifact> ScalarApplicationClosure<'artifact> {
     ) -> Self {
         let artifact = artifact.into();
         let primary = primary.into();
-        let mut declarations = Vec::with_capacity(roots.len());
+        let mut declarations =
+            super::conditions::UniqueProofDeclarations::with_capacity(roots.len());
         for &root in roots {
-            if !declarations.contains(&root) {
-                declarations.push(root);
-            }
+            declarations.push(root);
         }
         Self::with_scopes(
             artifact,
             primary,
             vec![(primary.map(str::to_owned), false)],
-            ScalarClosureKind::Invocation(declarations),
+            ScalarClosureKind::Invocation(declarations.into_vec()),
         )
     }
 
@@ -521,7 +526,7 @@ impl<'artifact> ScalarApplicationClosure<'artifact> {
                 geometry.push(resolved);
             }
         }
-        if geometry.len() > 1 {
+        if geometry.len() > 1 && !geometry.is_sorted_by_key(|declaration| declaration.id) {
             geometry.sort_unstable_by_key(|declaration| declaration.id);
         }
         for &position in conditions.predicates() {
