@@ -46,22 +46,26 @@ impl TypedTrees {
         let Some(schema) = self.static_record_schema(type_reference, declared_owner) else {
             return Ok(None);
         };
-        let visible = self.declaration_type_parameters(owner);
-        let mut occurrences = visible.iter().filter(|entry| entry.symbol == binder);
-        if occurrences.next() != Some(parameter) || occurrences.next().is_some() {
-            return Err("static record binder is outside its exact retained telescope".into());
-        }
-        let mut lexical = owner;
-        let mut visited = Vec::new();
-        while lexical != declared_owner {
-            if !lexical.is_valid()
-                || !self.symbols.symbols().nodes().is_valid(lexical)
-                || visited.contains(&lexical)
-            {
-                return Err("static record binder has no actual lexical inheritance path".into());
+        if owner != declared_owner {
+            let visible = self.declaration_type_parameters(owner);
+            let mut occurrences = visible.iter().filter(|entry| entry.symbol == binder);
+            if occurrences.next() != Some(parameter) || occurrences.next().is_some() {
+                return Err("static record binder is outside its exact retained telescope".into());
             }
-            visited.push(lexical);
-            lexical = self.symbols.get(lexical).parent;
+            let mut lexical = owner;
+            let mut visited = Vec::new();
+            while lexical != declared_owner {
+                if !lexical.is_valid()
+                    || !self.symbols.symbols().nodes().is_valid(lexical)
+                    || visited.contains(&lexical)
+                {
+                    return Err(
+                        "static record binder has no actual lexical inheritance path".into(),
+                    );
+                }
+                visited.push(lexical);
+                lexical = self.symbols.get(lexical).parent;
+            }
         }
         Ok(Some(schema))
     }
@@ -383,19 +387,22 @@ impl TypedTrees {
         let children = self
             .symbols
             .child_handles(binder)
-            .ok_or("evidence binder lost its requirement children")?
-            .collect::<Vec<_>>();
-        if children.len() != requirements.len()
-            || children
-                .iter()
-                .any(|child| self.symbols.get(*child).kind != symbols::SymbolKind::State)
-        {
+            .ok_or("evidence binder lost its requirement children")?;
+        let mut child_count = 0usize;
+        let mut ordinal = None;
+        for child in children {
+            if self.symbols.get(child).kind != symbols::SymbolKind::State {
+                return Err("evidence namespace disagrees with its declared requirements".into());
+            }
+            if child == target {
+                ordinal = Some(child_count);
+            }
+            child_count += 1;
+        }
+        if child_count != requirements.len() {
             return Err("evidence namespace disagrees with its declared requirements".into());
         }
-        let ordinal = children
-            .iter()
-            .position(|child| *child == target)
-            .ok_or("evidence requirement is not an exact binder child")?;
+        let ordinal = ordinal.ok_or("evidence requirement is not an exact binder child")?;
         Ok(Some(requirements[ordinal]))
     }
 
@@ -404,17 +411,20 @@ impl TypedTrees {
         machine: &Machine,
     ) -> Vec<crate::source_state::data::TypeParameter> {
         let mut parameters = self.machine_type_parameters(machine).to_vec();
-        for bound in &machine.conformance_bounds {
-            if !parameters
-                .iter()
-                .any(|parameter| parameter.symbol == bound.binder)
-            {
-                parameters.push(crate::source_state::data::TypeParameter {
-                    symbol: bound.binder,
-                    name: bound.binder_name.clone(),
-                    kind: crate::source_state::data::TypeParameterKind::Implementation,
-                    ..Default::default()
-                });
+        if !machine.conformance_bounds.is_empty() {
+            parameters.reserve(machine.conformance_bounds.len());
+            for bound in &machine.conformance_bounds {
+                if !parameters
+                    .iter()
+                    .any(|parameter| parameter.symbol == bound.binder)
+                {
+                    parameters.push(crate::source_state::data::TypeParameter {
+                        symbol: bound.binder,
+                        name: bound.binder_name.clone(),
+                        kind: crate::source_state::data::TypeParameterKind::Implementation,
+                        ..Default::default()
+                    });
+                }
             }
         }
         parameters
@@ -469,19 +479,20 @@ impl TypedTrees {
         };
         if !receiver.is_valid()
             || self.symbols.get(receiver).kind != symbols::SymbolKind::ConformanceParameter
-            || !bounds.iter().any(|bound| bound.binder == receiver)
         {
             return Ok(None);
         }
+        let mut matches = bounds.iter().filter(|bound| bound.binder == receiver);
+        let Some(bound) = matches.next() else {
+            return Ok(None);
+        };
         let failure = || {
             format!(
                 "declaration `{}` conformance-evidence call has no unique exact requirement",
                 self.symbols.name(owner)
             )
         };
-        let mut bounds = bounds.iter().filter(|bound| bound.binder == receiver);
-        let bound = bounds.next().ok_or_else(failure)?;
-        if bounds.next().is_some() {
+        if matches.next().is_some() {
             return Err(format!(
                 "{}: its receiver has multiple authored bounds",
                 failure()

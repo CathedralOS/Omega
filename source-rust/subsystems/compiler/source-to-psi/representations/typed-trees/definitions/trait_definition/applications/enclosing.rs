@@ -12,27 +12,43 @@ pub(crate) struct DataApplication<'program> {
 
 pub(crate) fn data_application(
     program: &TypedTrees,
-    mut reference: TypeReferenceHandle,
+    reference: TypeReferenceHandle,
 ) -> Option<DataApplication<'_>> {
     if !program.contains_type_reference(reference) {
         return None;
     }
-    if let TypeReferenceNode::Named { symbol, .. } =
-        program.type_reference_table.type_reference(reference)
-        && let Some(origin) = program.data_definition_by_symbol(*symbol)?.generic_instance
-    {
-        if origin == reference || !program.type_reference_table.contains_type_reference(origin) {
-            return None;
-        }
-        reference = origin;
-    }
     let (declaration, arguments, lifetimes) =
         match program.type_reference_table.type_reference(reference) {
-            TypeReferenceNode::Named { symbol, .. } => (
-                program.data_definition_by_symbol(*symbol)?,
-                &[][..],
-                &[][..],
-            ),
+            TypeReferenceNode::Named { symbol, .. } => {
+                let definition = program.data_definition_by_symbol(*symbol)?;
+                if let Some(origin) = definition.generic_instance {
+                    if origin == reference
+                        || !program.type_reference_table.contains_type_reference(origin)
+                    {
+                        return None;
+                    }
+                    match program.type_reference_table.type_reference(origin) {
+                        TypeReferenceNode::Named { symbol, .. } => (
+                            program.data_definition_by_symbol(*symbol)?,
+                            &[][..],
+                            &[][..],
+                        ),
+                        TypeReferenceNode::Generic {
+                            base_symbol,
+                            arguments,
+                            lifetime_arguments,
+                            ..
+                        } => (
+                            program.data_definition_by_symbol(*base_symbol)?,
+                            program.type_reference_handles(*arguments),
+                            lifetime_arguments.as_slice(),
+                        ),
+                        _ => return None,
+                    }
+                } else {
+                    (definition, &[][..], &[][..])
+                }
+            }
             TypeReferenceNode::Generic {
                 base_symbol,
                 arguments,
