@@ -352,9 +352,9 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         println!("{}", usage());
         return Ok(());
     }
-    let sub = args[0].as_str();
+    let subcommand = args[0].as_str();
     let root = repo_root()?;
-    if sub == "roll" {
+    if subcommand == "roll" {
         let only = match args.get(1).map(String::as_str) {
             Some("--only") => args.get(2).map(String::as_str),
             Some(pos) if !pos.starts_with('-') => Some(pos),
@@ -365,28 +365,28 @@ pub fn run(args: &[String]) -> Result<(), u8> {
             1u8
         });
     }
-    let parsed = parse_args(&args[1..]).map_err(|e| {
-        eprintln!("xtask bench {sub}: {e}\n\n{}", usage());
+    let bench_args = parse_args(&args[1..]).map_err(|e| {
+        eprintln!("xtask bench {subcommand}: {e}\n\n{}", usage());
         2u8
     })?;
-    let res = match sub {
-        "suite" => run_suite(&root, &parsed).map(|_| ()),
-        "apps" => run_apps(&root, &parsed).map(|_| ()),
-        "pillars" => run_pillars(&root, &parsed).map(|_| ()),
-        "runtime" => run_runtime(&root, &parsed).map(|_| ()),
-        "diff" => run_bench_diff(&root, &parsed, "diff"),
-        "runtime-diff" => run_bench_diff(&root, &parsed, "runtime-diff"),
-        "gate" => run_gate(&root, &parsed),
-        "collect" => run_collect(&root, &parsed),
-        "all" => run_all(&root, &parsed),
-        "validate" => run_validate(&root, &parsed),
+    let command_result = match subcommand {
+        "suite" => run_suite(&root, &bench_args).map(|_| ()),
+        "apps" => run_apps(&root, &bench_args).map(|_| ()),
+        "pillars" => run_pillars(&root, &bench_args).map(|_| ()),
+        "runtime" => run_runtime(&root, &bench_args).map(|_| ()),
+        "diff" => run_bench_diff(&root, &bench_args, "diff"),
+        "runtime-diff" => run_bench_diff(&root, &bench_args, "runtime-diff"),
+        "gate" => run_gate(&root, &bench_args),
+        "collect" => run_collect(&root, &bench_args),
+        "all" => run_all(&root, &bench_args),
+        "validate" => run_validate(&root, &bench_args),
         other => {
             eprintln!("xtask bench: unknown subcommand `{other}`\n\n{}", usage());
             return Err(2);
         }
     };
-    res.map_err(|e| {
-        eprintln!("xtask bench {sub}: {e}");
+    command_result.map_err(|e| {
+        eprintln!("xtask bench {subcommand}: {e}");
         1
     })
 }
