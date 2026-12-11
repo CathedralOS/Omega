@@ -222,17 +222,27 @@ pub(crate) fn validate_binding(artifact: &ObjectArtifact) -> Result<(), Diagnost
     )
 }
 
-pub(crate) fn prepare(artifact: &ObjectArtifact) -> Result<PreparedEntry, Diagnostic> {
+fn prepare_metadata(
+    artifact: &ObjectArtifact,
+) -> Result<
+    (
+        ObjectPlan,
+        PhysicalEntryPartitions,
+        native_object::RelocationPlan,
+        ObjectSymbolHandle,
+        usize,
+    ),
+    Diagnostic,
+> {
     let binding = artifact
         .physical_entry
         .as_ref()
         .ok_or_else(|| invalid("physical entry binding is missing"))?;
-    let (mut object, _partitions, saved_state, stack_top) = provision_stack(artifact, binding)?;
-    let mut text = artifact.text_bytes.clone();
-    let (symbol, offset) = crate::entries::hosted_unit_entry::install_entry_shim(
+    let (mut object, partitions, saved_state, stack_top) = provision_stack(artifact, binding)?;
+    let (symbol, offset) = crate::entries::hosted_unit_entry::install_entry_shim_metadata(
         &mut object,
-        &mut text,
-        &binding.stack_switch.bytes,
+        artifact.text_bytes.len(),
+        binding.stack_switch.bytes.len(),
         "omega_physical_entry",
         &|| invalid("object has no text section"),
     )?;
@@ -259,6 +269,18 @@ pub(crate) fn prepare(artifact: &ObjectArtifact) -> Result<PreparedEntry, Diagno
             kind: RelocationKind::X86_64Relative32,
         });
     }
+    Ok((object, partitions, relocations, symbol, offset))
+}
+
+pub(crate) fn prepare(artifact: &ObjectArtifact) -> Result<PreparedEntry, Diagnostic> {
+    let binding = artifact
+        .physical_entry
+        .as_ref()
+        .ok_or_else(|| invalid("physical entry binding is missing"))?;
+    let (object, _partitions, relocations, symbol, offset) = prepare_metadata(artifact)?;
+    let mut text = Vec::with_capacity(artifact.text_bytes.len() + binding.stack_switch.bytes.len());
+    text.extend_from_slice(&artifact.text_bytes);
+    text.extend_from_slice(&binding.stack_switch.bytes);
     Ok(PreparedEntry {
         object,
         text,
@@ -310,11 +332,14 @@ pub(crate) fn validate_image(
     {
         return Err(invalid("physical entry lost its exact executable region"));
     }
-    let prepared = prepare(artifact)?;
-    if prepared.object != *object || prepared.text != text || prepared.relocations != *relocations {
+    let (expected_object, partitions, expected_relocations, _, _) = prepare_metadata(artifact)?;
+    if expected_object != *object
+        || text.len() != end
+        || text.get(..offset) != Some(artifact.text_bytes.as_slice())
+        || expected_relocations != *relocations
+    {
         return Err(invalid("physical stack residences or relocations changed"));
     }
-    let partitions = binding.partitions(artifact.original_bss_bytes()?)?;
     let bss = output.final_image_layout.bss_address;
     let alignment = u64::from(binding.plan.call.stack_alignment);
     if partitions.end_offset != output.bss_bytes as u64

@@ -170,7 +170,9 @@ pub(super) fn derive(
         }
         installed_scopes.push((requirement.installation_machine, requirement.operation));
     }
-    installed_scopes.sort_unstable();
+    if !installed_scopes.is_sorted() {
+        installed_scopes.sort_unstable();
+    }
     installed_scopes.dedup();
     let installed_cpu = cpu::derive(artifact, &installed_scopes)?;
     Ok(PhysicalEntryRequirements {
