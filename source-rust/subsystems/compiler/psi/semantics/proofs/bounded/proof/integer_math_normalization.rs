@@ -110,14 +110,37 @@ pub(super) fn lower_integer_math_relation_with_carrier(
 /// a relation between two bare literals, such as `160 <= 0` derived under the
 /// impossible case `224 == 0`, names no carrier to lower into, and only the
 /// claimed `u8` relation does.
+fn is_fixed_relation(proposition: &Proposition) -> bool {
+    matches!(
+        proposition,
+        Proposition::Equal(..) | Proposition::LessThan(..) | Proposition::LessOrEqual(..)
+    )
+}
+
+fn is_math_relation(proposition: &Proposition) -> bool {
+    matches!(
+        proposition,
+        Proposition::IntegerMathEqual(..)
+            | Proposition::IntegerMathLessThan(..)
+            | Proposition::IntegerMathLessOrEqual(..)
+    )
+}
+
 pub(crate) fn propositions_match_under_integer_math_normalization(
     retained: &Proposition,
     requested: &Proposition,
 ) -> bool {
-    retained == requested
-        || lift_fixed_integer_relation(retained).as_ref() == Some(requested)
-        || lift_fixed_integer_relation(requested).as_ref() == Some(retained)
-        || lower_integer_math_relation(retained).as_ref() == Some(requested)
+    if retained == requested {
+        return true;
+    }
+    if is_fixed_relation(retained) && is_math_relation(requested) {
+        return lift_fixed_integer_relation(retained).as_ref() == Some(requested);
+    }
+    if is_math_relation(retained) && is_fixed_relation(requested) {
+        return lift_fixed_integer_relation(requested).as_ref() == Some(retained)
+            || lower_integer_math_relation(retained).as_ref() == Some(requested);
+    }
+    false
 }
 
 fn lift_fixed_integer_term(term: &ScalarTerm) -> Option<IntegerMathTerm> {
@@ -139,11 +162,11 @@ fn exact_cast_carrier(scalar_type: &IntegerType) -> bool {
 pub(crate) fn lift_exact_integer_relation(
     proposition: &Proposition,
 ) -> Option<(IntegerMathTerm, IntegerMathTerm)> {
-    crate::check_predicate_evaluation_size([proposition]).ok()?;
     let (left, right) = match proposition {
         semantic_vocabulary::ordered_comparison_operands!(left, right) => (left, right),
         _ => return None,
     };
+    crate::check_predicate_evaluation_size([proposition]).ok()?;
     Some((
         lift_exact_integer_term(left)?,
         lift_exact_integer_term(right)?,

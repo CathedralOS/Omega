@@ -139,13 +139,15 @@ pub fn closed_projection_comparison<'a>(
             (ScalarTerm::IeeeFloatLiteral(_), _) => (b, a),
             _ => return None,
         };
-        if !operands.contains(&subject) {
-            return None;
-        }
+        let mut matched = false;
         for operand in &mut operands {
             if *operand == subject {
                 *operand = literal;
+                matched = true;
             }
+        }
+        if !matched {
+            return None;
         }
     }
     let [left, right] = operands;
@@ -270,12 +272,10 @@ pub(crate) fn equality_transitivity_relation(
                         continue;
                     }
                     shared_middle = true;
-                    let composed = semantic_vocabulary::ContentConservation::new(
-                        left_equation.algebra().clone(),
-                        left_terms[1 - left_index].clone(),
-                        right_terms[1 - right_index].clone(),
-                    );
-                    if &composed == expected {
+                    let a = left_terms[1 - left_index];
+                    let b = right_terms[1 - right_index];
+                    let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+                    if lo == expected.left() && hi == expected.right() {
                         return Ok(());
                     }
                 }
