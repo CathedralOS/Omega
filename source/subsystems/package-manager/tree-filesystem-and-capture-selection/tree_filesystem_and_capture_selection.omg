@@ -1,0 +1,386 @@
+// Capability-relative filesystem primitives (`tree/filesystem.rs`) and scoped
+// capture selection budgets/batching (`tree/capture/selection.rs`), ported 1:1
+// from source-rust/subsystems/package-manager/source-acquisition/tree/.
+
+public const U64_MAX_VALUE: u64 = 18446744073709551615u64;
+public const LEAF_BATCH_SIZE: u64 = 8u64;
+public const PARALLEL_LEAF_THRESHOLD: u64 = 16u64;
+
+public const COMP_PREFIX: u64 = 1u64;
+public const COMP_ROOT_DIR: u64 = 2u64;
+public const COMP_CUR_DIR: u64 = 3u64;
+public const COMP_NORMAL: u64 = 4u64;
+public const COMP_PARENT_DIR: u64 = 5u64;
+
+public const OPEN_PLAN_OK: u64 = 0u64;
+public const OPEN_PLAN_ERR_PARENT_DIR: u64 = 1u64;
+public const OPEN_PLAN_ERR_NOT_ABSOLUTE: u64 = 2u64;
+
+public const UNCHANGED_OK: u64 = 0u64;
+public const UNCHANGED_ERR_IDENTITY: u64 = 1u64;
+public const UNCHANGED_ERR_LEN_OR_CTIME: u64 = 2u64;
+public const UNCHANGED_ERR_MTIME: u64 = 3u64;
+
+public const READ_STEP_CONTINUE: u64 = 0u64;
+public const READ_STEP_DONE: u64 = 1u64;
+public const READ_STEP_ERR_TOO_MANY_BYTES: u64 = 2u64;
+public const READ_STEP_ERR_DRIFT: u64 = 3u64;
+
+public const BUDGET_OK: u64 = 0u64;
+public const BUDGET_ERR_TOO_MANY_FILES: u64 = 1u64;
+public const BUDGET_ERR_NONCANONICAL_PATH: u64 = 2u64;
+public const BUDGET_ERR_PATH_BYTE_LIMIT: u64 = 3u64;
+public const BUDGET_ERR_TOO_MANY_BYTES: u64 = 4u64;
+
+public data PathOpenPlan [copy] {
+    status: u64;
+    normal_count: u64;
+    used_unix_root_fast_path: bool;
+}
+
+public data UnchangedResult [copy] {
+    status: u64;
+    checked_mtime: bool;
+}
+
+public data SharedBudgetState [copy] {
+    rows: u64;
+    row_limit: u64;
+    path_bytes: u64;
+    path_byte_limit: u64;
+    captured_bytes: u64;
+    max_bytes: u64;
+}
+
+public data BudgetUpdate [copy] {
+    status: u64;
+    remaining_bytes: u64;
+    state: SharedBudgetState;
+}
+
+machine cap_u64(
+    value: u64,
+    limit: u64
+) -> u64 {
+    transition (value > limit) {
+        true -> limit,
+        false -> value
+    }
+}
+
+machine scan_open_components_loop(
+    kinds: @[u64; 8],
+    count: u64,
+    idx: u64,
+    has_prefix: bool,
+    has_root_dir: bool,
+    normal_count: u64,
+    rem: u64
+) -> PathOpenPlan
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= count || idx >= 8u64) {
+        true -> {
+            transition (!has_prefix && !has_root_dir) {
+                true -> PathOpenPlan {
+                        status: OPEN_PLAN_ERR_NOT_ABSOLUTE,
+                        normal_count: normal_count,
+                        used_unix_root_fast_path: false
+                    },
+                false -> PathOpenPlan {
+                        status: OPEN_PLAN_OK,
+                        normal_count: normal_count,
+                        used_unix_root_fast_path: !has_prefix && has_root_dir
+                    }
+            }
+        },
+        false -> {
+            let kind: u64 = kinds[idx];
+            transition (kind == COMP_PARENT_DIR) {
+                true -> PathOpenPlan {
+                        status: OPEN_PLAN_ERR_PARENT_DIR,
+                        normal_count: normal_count,
+                        used_unix_root_fast_path: false
+                    },
+                false -> {
+                    transition (kind == COMP_PREFIX) {
+                        true -> scan_open_components_loop(kinds, count, idx + 1u64, true, has_root_dir, normal_count, rem - 1u64),
+                        false -> {
+                            transition (kind == COMP_ROOT_DIR) {
+                                true -> scan_open_components_loop(kinds, count, idx + 1u64, has_prefix, true, normal_count, rem - 1u64),
+                                false -> {
+                                    transition (kind == COMP_NORMAL) {
+                                        true ->
+                                            scan_open_components_loop(
+                                                kinds,
+                                                count,
+                                                idx + 1u64,
+                                                has_prefix,
+                                                has_root_dir,
+                                                (normal_count & 255u64) + 1u64,
+                                                rem - 1u64
+                                            ),
+                                        false -> scan_open_components_loop(kinds, count, idx + 1u64, has_prefix, has_root_dir, normal_count, rem - 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_absolute_nofollow_components(
+    kinds: @[u64; 8],
+    raw_count: u64
+) -> PathOpenPlan {
+    let count: u64 = cap_u64(raw_count, 8u64);
+    scan_open_components_loop(kinds, count, 0u64, false, false, 0u64, 8u64)
+}
+
+public machine check_unchanged_entry(
+    same_type: bool,
+    same_identity: bool,
+    same_perms: bool,
+    len_a: u64,
+    len_b: u64,
+    ctime_a: u64,
+    ctime_b: u64,
+    mtime_a: u64,
+    mtime_b: u64,
+    is_unix: bool
+) -> UnchangedResult {
+    transition (!same_type || !same_identity || !same_perms) {
+        true -> UnchangedResult { status: UNCHANGED_ERR_IDENTITY, checked_mtime: false },
+        false -> {
+            let ctime_differs: bool = is_unix && (ctime_a != ctime_b);
+            transition (len_a != len_b || ctime_differs) {
+                true -> UnchangedResult { status: UNCHANGED_ERR_LEN_OR_CTIME, checked_mtime: false },
+                false -> {
+                    transition (mtime_a != mtime_b) {
+                        true -> UnchangedResult { status: UNCHANGED_ERR_MTIME, checked_mtime: true },
+                        false -> UnchangedResult { status: UNCHANGED_OK, checked_mtime: true }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine check_bounded_read_step(
+    current_len: u64,
+    chunk_len: u64,
+    remaining: u64,
+    expected_len: u64,
+    is_eof: bool
+) -> u64 {
+    transition (is_eof) {
+        true -> {
+            transition (current_len == expected_len) {
+                true -> READ_STEP_DONE,
+                false -> READ_STEP_ERR_DRIFT
+            }
+        },
+        false -> {
+            transition (current_len > U64_MAX_VALUE - chunk_len) {
+                true -> READ_STEP_ERR_TOO_MANY_BYTES,
+                false -> {
+                    let next_len: u64 = current_len + chunk_len;
+                    transition (next_len > remaining) {
+                        true -> READ_STEP_ERR_TOO_MANY_BYTES,
+                        false -> READ_STEP_CONTINUE
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_canonical_unix_loop(
+    bytes: @[u8; 32],
+    len: u64,
+    idx: u64,
+    comp_len: u64,
+    dot_count: u64,
+    rem: u64
+) -> bool
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= len || idx >= 32u64) {
+        true -> {
+            comp_len > 0u64 && !(dot_count == comp_len && (comp_len == 1u64 || comp_len == 2u64))
+        },
+        false -> {
+            let b: u8 = bytes[idx];
+            transition (b == 0u8) {
+                true -> false,
+                false -> {
+                    transition (b == 47u8) {
+                        true -> {
+                            transition (comp_len == 0u64 || (dot_count == comp_len && (comp_len == 1u64 || comp_len == 2u64))) {
+                                true -> false,
+                                false -> check_canonical_unix_loop(bytes, len, idx + 1u64, 0u64, 0u64, rem - 1u64)
+                            }
+                        },
+                        false -> {
+                            let next_dots: u64 = transition_dot_inc(b, dot_count);
+                            check_canonical_unix_loop(bytes, len, idx + 1u64, (comp_len & 63u64) + 1u64, next_dots, rem - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine transition_dot_inc(
+    b: u8,
+    dot_count: u64
+) -> u64 {
+    transition (b == 46u8) {
+        true -> {
+            (dot_count & 63u64) + 1u64
+        },
+        false -> {
+            dot_count & 63u64
+        }
+    }
+}
+
+public machine native_capture_path_is_canonical_unix(
+    bytes: @[u8; 32],
+    raw_len: u64
+) -> bool {
+    let len: u64 = cap_u64(raw_len, 32u64);
+    transition (len == 0u64) {
+        true -> false,
+        false -> check_canonical_unix_loop(bytes, len, 0u64, 0u64, 0u64, 32u64)
+    }
+}
+
+public machine admit_path_budget(
+    state: SharedBudgetState,
+    path_is_canonical: bool,
+    path_len: u64
+) -> BudgetUpdate {
+    transition (state.rows >= state.row_limit) {
+        true -> BudgetUpdate {
+                status: BUDGET_ERR_TOO_MANY_FILES,
+                remaining_bytes: 0u64,
+                state: state
+            },
+        false -> {
+            let next_rows: u64 = state.rows + 1u64;
+            transition (path_is_canonical) {
+                false ->
+                    BudgetUpdate {
+                        status: BUDGET_ERR_NONCANONICAL_PATH,
+                        remaining_bytes: 0u64,
+                        state: SharedBudgetState {
+                            rows: next_rows,
+                            row_limit: state.row_limit,
+                            path_bytes: state.path_bytes,
+                            path_byte_limit: state.path_byte_limit,
+                            captured_bytes: state.captured_bytes,
+                            max_bytes: state.max_bytes
+                        }
+                    },
+                true -> {
+                    transition (state.path_bytes > U64_MAX_VALUE - path_len) {
+                        true -> BudgetUpdate {
+                                status: BUDGET_ERR_PATH_BYTE_LIMIT,
+                                remaining_bytes: 0u64,
+                                state: state
+                            },
+                        false -> {
+                            let next_path_bytes: u64 = state.path_bytes + path_len;
+                            transition (next_path_bytes > state.path_byte_limit) {
+                                true -> BudgetUpdate {
+                                        status: BUDGET_ERR_PATH_BYTE_LIMIT,
+                                        remaining_bytes: 0u64,
+                                        state: state
+                                    },
+                                false ->
+                                    BudgetUpdate {
+                                        status: BUDGET_OK,
+                                        remaining_bytes: 0u64,
+                                        state: SharedBudgetState {
+                                            rows: next_rows,
+                                            row_limit: state.row_limit,
+                                            path_bytes: next_path_bytes,
+                                            path_byte_limit: state.path_byte_limit,
+                                            captured_bytes: state.captured_bytes,
+                                            max_bytes: state.max_bytes
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine reserve_file_bytes_budget(
+    state: SharedBudgetState,
+    expected_len: u64
+) -> BudgetUpdate {
+    transition (state.captured_bytes > U64_MAX_VALUE - expected_len) {
+        true -> BudgetUpdate {
+                status: BUDGET_ERR_TOO_MANY_BYTES,
+                remaining_bytes: 0u64,
+                state: state
+            },
+        false -> {
+            let next_captured: u64 = state.captured_bytes + expected_len;
+            transition (next_captured > state.max_bytes) {
+                true -> BudgetUpdate {
+                        status: BUDGET_ERR_TOO_MANY_BYTES,
+                        remaining_bytes: 0u64,
+                        state: state
+                    },
+                false -> {
+                    let remaining: u64 = state.max_bytes - state.captured_bytes;
+                    BudgetUpdate {
+                        status: BUDGET_OK,
+                        remaining_bytes: remaining,
+                        state: SharedBudgetState {
+                            rows: state.rows,
+                            row_limit: state.row_limit,
+                            path_bytes: state.path_bytes,
+                            path_byte_limit: state.path_byte_limit,
+                            captured_bytes: next_captured,
+                            max_bytes: state.max_bytes
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine choose_capture_worker_count(
+    has_nested_dirs: bool,
+    pending_leaves: u64,
+    max_workers: u64
+) -> u64 {
+    transition (!has_nested_dirs && pending_leaves < PARALLEL_LEAF_THRESHOLD) {
+        true -> 1u64,
+        false -> max_workers
+    }
+}
+
+public machine batch_count_for_leaves(
+    leaf_count: u64
+) -> u64 {
+    transition (leaf_count == 0u64) {
+        true -> 0u64,
+        false -> {
+            let q: u64 = (leaf_count - 1u64) / LEAF_BATCH_SIZE;
+            q + 1u64
+        }
+    }
+}

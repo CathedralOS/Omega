@@ -1,0 +1,399 @@
+use tree_filesystem_and_capture_selection.omg as tfcs;
+
+public trait TreeFilesystemAndCaptureSelectionTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+    terminates?
+{
+    transition (actual == expected) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_open_nofollow_components_and_unchanged_entry()
+    satisfies TreeFilesystemAndCaptureSelectionTests::run
+    crashes? Trap
+    terminates?
+{
+    // Unix absolute path uses "/" fast path without PathBuf anchor
+    let unix_path: [u64; 8] = [
+        |tfcs|::COMP_ROOT_DIR,
+        |tfcs|::COMP_NORMAL,
+        |tfcs|::COMP_NORMAL,
+        |tfcs|::COMP_CUR_DIR,
+        |tfcs|::COMP_NORMAL,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let p_unix: |tfcs|::PathOpenPlan = |tfcs|::validate_absolute_nofollow_components(@unix_path, 5u64);
+    assert_eq_u64(p_unix.status, |tfcs|::OPEN_PLAN_OK);
+    assert_eq_u64(p_unix.normal_count, 3u64);
+    assert_true(p_unix.used_unix_root_fast_path);
+
+    // Windows prefix + root dir does not use Unix "/" fast path
+    let win_path: [u64; 8] = [
+        |tfcs|::COMP_PREFIX,
+        |tfcs|::COMP_ROOT_DIR,
+        |tfcs|::COMP_NORMAL,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let p_win: |tfcs|::PathOpenPlan = |tfcs|::validate_absolute_nofollow_components(@win_path, 3u64);
+    assert_eq_u64(p_win.status, |tfcs|::OPEN_PLAN_OK);
+    assert_eq_u64(p_win.normal_count, 1u64);
+    assert_true(!p_win.used_unix_root_fast_path);
+
+    // Parent component and relative path rejected
+    let bad_parent: [u64; 8] = [
+        |tfcs|::COMP_ROOT_DIR,
+        |tfcs|::COMP_NORMAL,
+        |tfcs|::COMP_PARENT_DIR,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    assert_eq_u64(|tfcs|::validate_absolute_nofollow_components(@bad_parent, 3u64).status, |tfcs|::OPEN_PLAN_ERR_PARENT_DIR);
+
+    let rel_path: [u64; 8] = [
+        |tfcs|::COMP_NORMAL,
+        |tfcs|::COMP_NORMAL,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    assert_eq_u64(|tfcs|::validate_absolute_nofollow_components(@rel_path, 2u64).status, |tfcs|::OPEN_PLAN_ERR_NOT_ABSOLUTE);
+
+    // Unchanged entry checks scalar len/ctime before mtime
+    let ctime_drift: |tfcs|::UnchangedResult = |tfcs|::check_unchanged_entry(true, true, true, 100u64, 100u64, 10u64, 11u64, 20u64, 20u64, true);
+    assert_eq_u64(ctime_drift.status, |tfcs|::UNCHANGED_ERR_LEN_OR_CTIME);
+    assert_true(!ctime_drift.checked_mtime);
+
+    let mtime_drift: |tfcs|::UnchangedResult = |tfcs|::check_unchanged_entry(true, true, true, 100u64, 100u64, 10u64, 10u64, 20u64, 21u64, true);
+    assert_eq_u64(mtime_drift.status, |tfcs|::UNCHANGED_ERR_MTIME);
+    assert_true(mtime_drift.checked_mtime);
+
+    let same_ok: |tfcs|::UnchangedResult = |tfcs|::check_unchanged_entry(true, true, true, 100u64, 100u64, 10u64, 10u64, 20u64, 20u64, true);
+    assert_eq_u64(same_ok.status, |tfcs|::UNCHANGED_OK);
+    assert_true(same_ok.checked_mtime);
+
+    // Bounded read step
+    assert_eq_u64(|tfcs|::check_bounded_read_step(50u64, 50u64, 100u64, 100u64, false), |tfcs|::READ_STEP_CONTINUE);
+    assert_eq_u64(|tfcs|::check_bounded_read_step(50u64, 51u64, 100u64, 100u64, false), |tfcs|::READ_STEP_ERR_TOO_MANY_BYTES);
+    assert_eq_u64(|tfcs|::check_bounded_read_step(100u64, 0u64, 100u64, 100u64, true), |tfcs|::READ_STEP_DONE);
+    assert_eq_u64(|tfcs|::check_bounded_read_step(99u64, 0u64, 100u64, 100u64, true), |tfcs|::READ_STEP_ERR_DRIFT);
+}
+
+public machine test_single_pass_canonical_unix_path_validation()
+    satisfies TreeFilesystemAndCaptureSelectionTests::run
+    crashes? Trap
+    terminates?
+{
+    // "a/b.omg" -> valid
+    let valid: [u8; 32] = [
+        97u8,
+        47u8,
+        98u8,
+        46u8,
+        111u8,
+        109u8,
+        103u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    assert_true(|tfcs|::native_capture_path_is_canonical_unix(@valid, 7u64));
+    assert_true(!|tfcs|::native_capture_path_is_canonical_unix(@valid, 0u64));
+
+    // "/a" -> leading slash rejected
+    let leading: [u8; 32] = [
+        47u8,
+        97u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    assert_true(!|tfcs|::native_capture_path_is_canonical_unix(@leading, 2u64));
+
+    // "a//b" -> double slash rejected
+    let dbl: [u8; 32] = [
+        97u8,
+        47u8,
+        47u8,
+        98u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    assert_true(!|tfcs|::native_capture_path_is_canonical_unix(@dbl, 4u64));
+
+    // "a/../b" -> parent component rejected
+    let dotdot: [u8; 32] = [
+        97u8,
+        47u8,
+        46u8,
+        46u8,
+        47u8,
+        98u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    assert_true(!|tfcs|::native_capture_path_is_canonical_unix(@dotdot, 6u64));
+
+    // "a/..." -> three dots is a normal filename, accepted
+    let three_dots: [u8; 32] = [
+        97u8,
+        47u8,
+        46u8,
+        46u8,
+        46u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    assert_true(|tfcs|::native_capture_path_is_canonical_unix(@three_dots, 5u64));
+
+    // Interior NUL rejected
+    let with_nul: [u8; 32] = [
+        97u8,
+        0u8,
+        98u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    assert_true(!|tfcs|::native_capture_path_is_canonical_unix(@with_nul, 3u64));
+}
+
+public machine test_shared_budget_and_worker_batching()
+    satisfies TreeFilesystemAndCaptureSelectionTests::run
+    crashes? Trap
+    terminates?
+{
+    let init: |tfcs|::SharedBudgetState = |tfcs|::SharedBudgetState {
+        rows: 1u64,
+        row_limit: 3u64,
+        path_bytes: 0u64,
+        path_byte_limit: 20u64,
+        captured_bytes: 0u64,
+        max_bytes: 500u64
+    };
+
+    let u1: |tfcs|::BudgetUpdate = |tfcs|::admit_path_budget(init, true, 12u64);
+    assert_eq_u64(u1.status, |tfcs|::BUDGET_OK);
+    assert_eq_u64(u1.state.rows, 2u64);
+    assert_eq_u64(u1.state.path_bytes, 12u64);
+
+    // Path byte limit exceeded
+    let u_path_cap: |tfcs|::BudgetUpdate = |tfcs|::admit_path_budget(u1.state, true, 9u64);
+    assert_eq_u64(u_path_cap.status, |tfcs|::BUDGET_ERR_PATH_BYTE_LIMIT);
+
+    // Admit second path up to row limit, third exceeds row limit
+    let u2: |tfcs|::BudgetUpdate = |tfcs|::admit_path_budget(u1.state, true, 8u64);
+    assert_eq_u64(u2.status, |tfcs|::BUDGET_OK);
+    let u3: |tfcs|::BudgetUpdate = |tfcs|::admit_path_budget(u2.state, true, 1u64);
+    assert_eq_u64(u3.status, |tfcs|::BUDGET_ERR_TOO_MANY_FILES);
+
+    // Reserve file bytes returns remaining before addition
+    let r1: |tfcs|::BudgetUpdate = |tfcs|::reserve_file_bytes_budget(u2.state, 200u64);
+    assert_eq_u64(r1.status, |tfcs|::BUDGET_OK);
+    assert_eq_u64(r1.remaining_bytes, 500u64);
+    assert_eq_u64(r1.state.captured_bytes, 200u64);
+
+    let r2: |tfcs|::BudgetUpdate = |tfcs|::reserve_file_bytes_budget(r1.state, 301u64);
+    assert_eq_u64(r2.status, |tfcs|::BUDGET_ERR_TOO_MANY_BYTES);
+
+    // Worker selection & batch counts
+    assert_eq_u64(|tfcs|::choose_capture_worker_count(false, 15u64, 8u64), 1u64);
+    assert_eq_u64(|tfcs|::choose_capture_worker_count(false, 16u64, 8u64), 8u64);
+    assert_eq_u64(|tfcs|::choose_capture_worker_count(true, 1u64, 8u64), 8u64);
+
+    assert_eq_u64(|tfcs|::batch_count_for_leaves(0u64), 0u64);
+    assert_eq_u64(|tfcs|::batch_count_for_leaves(1u64), 1u64);
+    assert_eq_u64(|tfcs|::batch_count_for_leaves(8u64), 1u64);
+    assert_eq_u64(|tfcs|::batch_count_for_leaves(9u64), 2u64);
+    assert_eq_u64(|tfcs|::batch_count_for_leaves(16u64), 2u64);
+}
