@@ -47,6 +47,12 @@ pub(crate) fn compute_function_with_avoided_views(
         return Err(RegisterHomeError::FunctionMismatch { function });
     }
     let domains = build_domains(function, legality, ranges)?;
+    if domains.is_empty() {
+        return Ok(FunctionRegisterHomes {
+            machine: legality.machine,
+            assignments: Vec::new(),
+        });
+    }
     let max_reg_id = legality
         .virtual_registers
         .iter()
@@ -104,10 +110,9 @@ pub(crate) fn compute_function_with_avoided_views(
     let mut degrees = (0..domains.len())
         .map(|domain_index| conflicts.degree(domain_index))
         .collect::<Vec<_>>();
-    let initial_keys = (0..domains.len())
-        .map(|domain_index| selection_key(domain_index, &viable, &degrees, &domains))
-        .collect::<Vec<_>>();
-    let mut unassigned = PackedSelectionTree::new(&initial_keys);
+    let mut unassigned = PackedSelectionTree::from_fn(domains.len(), |domain_index| {
+        selection_key(domain_index, &viable, &degrees, &domains)
+    });
     while let Some(domain_index) = unassigned.pop_first() {
         active[domain_index] = false;
         let view = preferred_view(
@@ -530,11 +535,12 @@ struct PackedSelectionTree<K: SelectionOrder> {
 }
 
 impl<K: SelectionOrder> PackedSelectionTree<K> {
-    fn new(keys: &[K]) -> Self {
-        let n = keys.len();
+    fn from_fn(n: usize, mut key_for: impl FnMut(usize) -> K) -> Self {
         let base = n.next_power_of_two().max(1);
         let mut tree = vec![K::EMPTY; 2 * base];
-        tree[base..base + n].copy_from_slice(keys);
+        for idx in 0..n {
+            tree[base + idx] = key_for(idx);
+        }
         for idx in (1..base).rev() {
             tree[idx] = tree[2 * idx].min(tree[2 * idx + 1]);
         }
@@ -694,16 +700,13 @@ fn place_packed<K: PackedSelectionKey>(
         .map(|mask| mask.count_ones())
         .collect::<Vec<_>>();
     let mut colorable_remaining = viable_counts.iter().filter(|&&count| count > 0).count();
-    let initial_keys = (0..domains.len())
-        .map(|domain_index| {
-            K::pack(
-                viable_counts[domain_index],
-                degrees[domain_index],
-                static_keys[domain_index],
-            )
-        })
-        .collect::<Vec<_>>();
-    let mut unassigned = PackedSelectionTree::<K>::new(&initial_keys);
+    let mut unassigned = PackedSelectionTree::<K>::from_fn(domains.len(), |domain_index| {
+        K::pack(
+            viable_counts[domain_index],
+            degrees[domain_index],
+            static_keys[domain_index],
+        )
+    });
     let mut used_preserved_mask = 0u128;
     while let Some(domain_index) = unassigned.pop_first() {
         active[domain_index] = false;
@@ -913,6 +916,7 @@ fn preferred_view_mask(
                 viable_masks,
                 active,
                 homes,
+                assigned_partner_mask,
                 affinities,
                 conflicts,
             );
@@ -1061,7 +1065,7 @@ impl PreparedConsecutiveTuples {
                 .map(|d| d as usize)
         };
         let mut tuples = Vec::with_capacity(raw_tuples.len());
-        let mut counts = vec![0u32; domain_count];
+        let mut offsets = vec![0u32; domain_count + 1];
         for t in raw_tuples {
             let count = usize::from(t.count).min(4);
             let mut doms = [None; 4];
@@ -1077,7 +1081,7 @@ impl PreparedConsecutiveTuples {
             }
             for &d in &doms[..count] {
                 if let Some(d) = d {
-                    counts[d] += 1;
+                    offsets[d + 1] += 1;
                 }
             }
             tuples.push(ConsecutiveTupleDomains {
@@ -1086,11 +1090,17 @@ impl PreparedConsecutiveTuples {
                 registers: t.registers,
             });
         }
-        let mut offsets = vec![0u32; domain_count + 1];
-        for i in 0..domain_count {
-            offsets[i + 1] = offsets[i] + counts[i];
+        if tuples.is_empty() {
+            return Self {
+                tuples: Vec::new(),
+                offsets: Vec::new(),
+                entries: Vec::new(),
+            };
         }
-        let mut cursors = offsets.clone();
+        for i in 0..domain_count {
+            offsets[i + 1] += offsets[i];
+        }
+        let mut cursors = offsets[..domain_count].to_vec();
         let mut entries = vec![
             DomainConsecutiveRef {
                 tuple_index: 0,
@@ -1156,14 +1166,10 @@ impl PreparedConsecutiveTuples {
         };
         let mut best_view = default_view;
         let mut best_score = (0usize, 0usize);
-        let mut sm = mask;
-        while sm != 0 {
-            let bit = sm.trailing_zeros() as u16;
-            sm &= sm - 1;
-            let view = RegisterViewId(bit);
-            let Some(pos) = class_views.iter().position(|&v| v == view) else {
+        for (pos, &view) in class_views.iter().enumerate() {
+            if usize::from(view.0) >= 128 || (mask & (1u128 << view.0)) == 0 {
                 continue;
-            };
+            }
             let mut matched = 0usize;
             let mut feasible = 0usize;
             for r in refs {
@@ -1202,7 +1208,7 @@ impl PreparedConsecutiveTuples {
                 }
             }
             let score = (matched, feasible);
-            if score > best_score {
+            if score > best_score || (score > (0, 0) && score == best_score && view < best_view) {
                 best_score = score;
                 best_view = view;
             }
@@ -1274,17 +1280,22 @@ impl PreparedConsecutiveTuples {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn narrow_by_partner_votes_mask(
     domain_index: usize,
     search_mask: u128,
     viable_masks: &[u128],
     active: &[bool],
     homes: &[Option<RegisterViewId>],
+    assigned_partner_mask: &[u128],
     affinities: &PreparedAffinities,
     conflicts: &PreparedConflicts,
 ) -> u128 {
     let domain_affinities = affinities.get_domain_affinities(domain_index);
-    let mut partners = Vec::<(usize, usize)>::new();
+    const INLINE_PARTNERS: usize = 16;
+    let mut inline_partners = [(0usize, 0usize); INLINE_PARTNERS];
+    let mut inline_len = 0usize;
+    let mut spill_partners = Vec::<(usize, usize)>::new();
     for affinity in domain_affinities {
         let Some(partner_domain) = affinity.partner_domain else {
             continue;
@@ -1293,13 +1304,35 @@ fn narrow_by_partner_votes_mask(
             && active[partner_domain]
             && !conflicts.constrained(partner_domain, domain_index)
         {
-            if let Some((_, pending)) = partners.iter_mut().find(|(d, _)| *d == partner_domain) {
+            if spill_partners.is_empty() {
+                if let Some((_, pending)) = inline_partners[..inline_len]
+                    .iter_mut()
+                    .find(|(d, _)| *d == partner_domain)
+                {
+                    *pending += 1;
+                } else if inline_len < INLINE_PARTNERS {
+                    inline_partners[inline_len] = (partner_domain, 1);
+                    inline_len += 1;
+                } else {
+                    spill_partners.reserve(INLINE_PARTNERS + 4);
+                    spill_partners.extend_from_slice(&inline_partners);
+                    spill_partners.push((partner_domain, 1));
+                }
+            } else if let Some((_, pending)) = spill_partners
+                .iter_mut()
+                .find(|(d, _)| *d == partner_domain)
+            {
                 *pending += 1;
             } else {
-                partners.push((partner_domain, 1));
+                spill_partners.push((partner_domain, 1));
             }
         }
     }
+    let partners: &[(usize, usize)] = if spill_partners.is_empty() {
+        &inline_partners[..inline_len]
+    } else {
+        &spill_partners
+    };
     if partners.is_empty() {
         return search_mask;
     }
@@ -1308,29 +1341,35 @@ fn narrow_by_partner_votes_mask(
     let mut best_votes_mask = search_mask;
     let mut max_votes = 0usize;
     let mut vote_counts = [0u16; 128];
-    let mut assigned = Vec::<(RegisterViewId, usize)>::new();
-    for (partner_domain, pending) in partners {
+    let mut assigned_counts = [0u16; 128];
+    for &(partner_domain, pending) in partners {
         let v_mask = viable_masks[partner_domain];
         let candidate_v_mask = v_mask & search_mask;
         if candidate_v_mask == 0 {
             continue;
         }
-        assigned.clear();
-        for affinity in affinities.get_domain_affinities(partner_domain) {
-            if let Some(home) = homes.get(affinity.partner.0 as usize).copied().flatten()
-                && (v_mask & (1u128 << home.0)) != 0
-            {
-                if let Some((_, count)) = assigned.iter_mut().find(|(v, _)| *v == home) {
-                    *count += 1;
-                } else {
-                    assigned.push((home, 1));
-                }
-            }
-        }
+        let assigned_in_v = assigned_partner_mask[partner_domain] & v_mask;
+        let mut assigned_mask = 0u128;
         let mut peak = 0usize;
-        for &(_, count) in &assigned {
-            if count > peak {
-                peak = count;
+        if assigned_in_v != 0 {
+            for affinity in affinities.get_domain_affinities(partner_domain) {
+                if let Some(home) = homes.get(affinity.partner.0 as usize).copied().flatten() {
+                    let bit = 1u128 << home.0;
+                    if (assigned_in_v & bit) != 0 {
+                        let idx = usize::from(home.0);
+                        let count = if (assigned_mask & bit) == 0 {
+                            assigned_mask |= bit;
+                            1u16
+                        } else {
+                            assigned_counts[idx].saturating_add(1)
+                        };
+                        assigned_counts[idx] = count;
+                        let count_usize = usize::from(count);
+                        if count_usize > peak {
+                            peak = count_usize;
+                        }
+                    }
+                }
             }
         }
         if single_partner {
@@ -1339,11 +1378,12 @@ fn narrow_by_partner_votes_mask(
             }
             let mut best_gain = 0usize;
             let mut best_mask = 0u128;
-            for &(av, count) in &assigned {
-                let bit_mask = 1u128 << av.0;
-                if (candidate_v_mask & bit_mask) == 0 {
-                    continue;
-                }
+            let mut am = assigned_mask & candidate_v_mask;
+            while am != 0 {
+                let bit = am.trailing_zeros() as u16;
+                am &= am - 1;
+                let bit_mask = 1u128 << bit;
+                let count = usize::from(assigned_counts[usize::from(bit)]);
                 let gain = (count + pending).saturating_sub(peak);
                 if gain > best_gain {
                     best_gain = gain;
@@ -1362,25 +1402,25 @@ fn narrow_by_partner_votes_mask(
             };
         }
         let base_gain = pending.saturating_sub(peak);
-        let mut assigned_in_candidates = 0u128;
-        for &(av, count) in &assigned {
-            let bit_mask = 1u128 << av.0;
-            if (candidate_v_mask & bit_mask) == 0 {
-                continue;
-            }
-            assigned_in_candidates |= bit_mask;
+        let assigned_in_candidates = assigned_mask & candidate_v_mask;
+        let mut am = assigned_in_candidates;
+        while am != 0 {
+            let bit = am.trailing_zeros() as u16;
+            am &= am - 1;
+            let bit_mask = 1u128 << bit;
+            let count = usize::from(assigned_counts[usize::from(bit)]);
             let gain = (count + pending).saturating_sub(peak);
             if gain == 0 {
                 continue;
             }
-            let idx = usize::from(av.0);
+            let idx = usize::from(bit);
             let total = if (voted_mask & bit_mask) == 0 {
                 voted_mask |= bit_mask;
                 gain
             } else {
                 usize::from(vote_counts[idx]) + gain
             };
-            vote_counts[idx] = total as u16;
+            vote_counts[idx] = total.min(u16::MAX as usize) as u16;
             if total > max_votes {
                 max_votes = total;
                 best_votes_mask = bit_mask;
@@ -1401,7 +1441,7 @@ fn narrow_by_partner_votes_mask(
                 } else {
                     usize::from(vote_counts[idx]) + base_gain
                 };
-                vote_counts[idx] = total as u16;
+                vote_counts[idx] = total.min(u16::MAX as usize) as u16;
                 if total > max_votes {
                     max_votes = total;
                     best_votes_mask = bit_mask;
@@ -2647,5 +2687,168 @@ mod tests {
             ),
             Some(v2)
         );
+    }
+
+    #[test]
+    fn partner_votes_inline_spill_and_consecutive_unmapped_agree_with_fallback() {
+        let env = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
+        let class = env.physical().model().views[0].class;
+        let gpr_views: Vec<RegisterViewId> = env
+            .physical()
+            .model()
+            .views
+            .iter()
+            .filter(|v| v.class == class)
+            .take(8)
+            .map(|v| v.id)
+            .collect();
+        let target_a = gpr_views[4];
+        let target_b = gpr_views[6];
+        let all_mask = gpr_views.iter().fold(0u128, |m, v| m | (1u128 << v.0));
+
+        // 20 domains:
+        // - d0: assigned target_a
+        // - d1: assigned target_b
+        // - d2: domain being placed
+        // - d3..d20 (18 active partners > INLINE_PARTNERS=16):
+        //     - d3..d10 (8 partners) have no assigned partners (peak == 0)
+        //     - d11..d14 (4 partners) have affinity to d0 (target_a)
+        //     - d15..d20 (6 partners) have affinity to d1 (target_b) -> target_b wins!
+        let count = 21usize;
+        let leg: Vec<_> = (0..count as u32)
+            .map(|id| VirtualRegisterAllocationLegality {
+                virtual_register: VirtualRegisterId(id),
+                class,
+                spans: Vec::new(),
+                early_clobber_points: Vec::new(),
+                entry_transitions: Vec::new(),
+            })
+            .collect();
+        let mut masks = vec![all_mask; count];
+        masks[0] = 1u128 << target_a.0;
+        masks[1] = 1u128 << target_b.0;
+        let domains = setup_domains(&leg, &masks);
+        let domain_of: Vec<u32> = (0..count as u32).collect();
+        let mut copy_affinities = Vec::new();
+        let mut cid = 0u32;
+        for p in 3..count as u32 {
+            copy_affinities.push(copy(cid, 2, p));
+            cid += 1;
+            if (11..15).contains(&p) {
+                copy_affinities.push(copy(cid, p, 0));
+                cid += 1;
+            } else if p >= 15 {
+                copy_affinities.push(copy(cid, p, 1));
+                cid += 1;
+            }
+        }
+        // Also verify unmapped consecutive tuples yield empty PreparedConsecutiveTuples.
+        let unmapped_tuple = ConsecutiveRegisterTuple {
+            count: 2,
+            registers: [
+                VirtualRegisterId(999),
+                VirtualRegisterId(1000),
+                VirtualRegisterId(0),
+                VirtualRegisterId(0),
+            ],
+        };
+        let consecutive =
+            PreparedConsecutiveTuples::new(domains.len(), &domain_of, &[unmapped_tuple]);
+        assert!(consecutive.is_empty());
+
+        let ranges = FunctionLiveRanges {
+            machine: MachineId::new(1).unwrap(),
+            block_domains: Vec::new(),
+            virtual_registers: Vec::new(),
+            architectural_units: Vec::new(),
+            interference: Vec::new().into(),
+            tied_pairs: Vec::new(),
+            edge_transfers: Vec::new(),
+            copy_affinities,
+            consecutive_tuples: Vec::new(),
+            early_clobbers: Vec::new(),
+        };
+        let affinities =
+            PreparedAffinities::new(domains.len(), &domain_of, &ranges.copy_affinities);
+        let conflicts = PreparedConflicts::new(
+            0,
+            &domains,
+            &domain_of,
+            &ranges,
+            env.physical(),
+            &affinities,
+        )
+        .unwrap();
+        let empty_two_addr = PreparedTwoAddressPreferences::empty();
+
+        let mut active = vec![true; count];
+        active[0] = false;
+        active[1] = false;
+        active[2] = false;
+        let mut homes = vec![None; count];
+        homes[0] = Some(target_a);
+        homes[1] = Some(target_b);
+        let mut assigned_partner_mask = vec![0u128; count];
+        for p in 11..15 {
+            assigned_partner_mask[p] |= 1u128 << target_a.0;
+        }
+        for p in 15..count {
+            assigned_partner_mask[p] |= 1u128 << target_b.0;
+        }
+        let viable: Vec<Vec<RegisterViewId>> = domains
+            .iter()
+            .map(AllocationDomain::materialize_candidates)
+            .collect();
+
+        let mask_choice = preferred_view_mask(
+            2,
+            &domains,
+            &masks,
+            &active,
+            &homes,
+            &assigned_partner_mask,
+            &affinities,
+            &empty_two_addr,
+            &consecutive,
+            &conflicts,
+            env.physical(),
+            ViewChoice::neutral(),
+        );
+        let fallback_choice = preferred_view(
+            2,
+            &domains,
+            &viable,
+            &active,
+            &homes,
+            &affinities,
+            &empty_two_addr,
+            &consecutive,
+            &conflicts,
+            env.physical(),
+            ViewChoice::neutral(),
+        );
+        assert_eq!(mask_choice, Some(target_b));
+        assert_eq!(fallback_choice, Some(target_b));
+
+        // Verify empty-domain fast return in compute_function.
+        let empty_leg = FunctionAllocationLegality {
+            machine: MachineId::new(1).unwrap(),
+            virtual_registers: Vec::new(),
+        };
+        let empty_ranges = FunctionLiveRanges {
+            machine: MachineId::new(1).unwrap(),
+            block_domains: Vec::new(),
+            virtual_registers: Vec::new(),
+            architectural_units: Vec::new(),
+            interference: Vec::new().into(),
+            tied_pairs: Vec::new(),
+            edge_transfers: Vec::new(),
+            copy_affinities: Vec::new(),
+            consecutive_tuples: Vec::new(),
+            early_clobbers: Vec::new(),
+        };
+        let empty_homes =
+            compute_function(0, &empty_leg, &empty_ranges, None, env.physical(), None).unwrap();
+        assert!(empty_homes.assignments.is_empty());
     }
 }
