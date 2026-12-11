@@ -518,7 +518,7 @@ public machine eval_simple_op(
             147 -> do_set(st, f, dst, imm),
             125 -> true, // TransformContent (erased custody step)
             126 -> true, // RegisterObservation / DMA barrier
-            127 -> do_set(st, f, dst, imm), // EstablishActivationClaim
+            127 -> true, // EstablishActivationClaim: backing and view are already in the frame.
             128 -> true, // ReleaseActivationClaim
             129 -> do_set(st, f, dst, a1), // SplitActivationClaim
             130 -> do_set(st, f, dst, a0), // MergeActivationClaim
@@ -1379,7 +1379,11 @@ public machine eval_simple_op(
             _ -> |pw_cod|::PSI_MAX_MEM
         };
         let eaddr: u64 = |pw_cod|::add_addr(|pw_cod|::add_addr(base, f_off), off);
-        transition in_bnd && elem_sz > 0 && eaddr <= |pw_cod|::PSI_MAX_MEM && elem_sz <= |pw_cod|::PSI_MAX_MEM - eaddr {
+        let extent: u64 = match rty == |fir|::TY_SLICE {
+            true -> dsz,
+            _ -> elem_sz
+        };
+        transition in_bnd && extent > 0 && extent <= elem_sz && eaddr <= |pw_cod|::PSI_MAX_MEM && extent <= |pw_cod|::PSI_MAX_MEM - eaddr {
             true ->
                 match rty == |fir|::TY_SLICE {
                     true -> do_set_ptr(st, f, dst, eaddr, 2),
@@ -1422,17 +1426,18 @@ public machine eval_simple_op(
         let arr_len: u64 = (raw >> 40) & 4194303u64;
         let is_agg: bool = |pw_cod|::get_val_agg(st, f, a1) != 0 || |pw_cod|::is_agg_ir_type_id(rty) || rty == |fir|::TY_SLICE;
         let sz: u64 = |fir|::scalar_byte_size(rty);
-        let dsz: u64 = match rty == |fir|::TY_SLICE {
-            true -> 16,
-            _ -> |pw_cod|::type_byte_size_m(m, rty)
-        };
+        let dsz: u64 = |pw_cod|::type_byte_size_m(m, rty);
         let elem_sz: u64 = match stride > 0 {
             true -> stride,
             _ -> dsz
         };
-        let csz: u64 = match elem_sz > 0 {
+        let step: u64 = match elem_sz > 0 {
             true -> elem_sz,
             _ -> |pw_cod|::get_val_agg_size(st, f, a1)
+        };
+        let extent: u64 = match rty == |fir|::TY_SLICE {
+            true -> dsz,
+            _ -> step
         };
         let in_bnd: bool = match has_bnd || arr_len > 0 {
             true -> idx < arr_len,
@@ -1442,15 +1447,15 @@ public machine eval_simple_op(
             true -> |pw_evl|::get_place(st, f, arr_p),
             _ -> |pw_cod|::place_addr(st, f, arr_p)
         };
-        let off: u64 = match csz > 0 && csz <= |pw_cod|::PSI_MAX_MEM && idx <= |pw_cod|::PSI_MAX_MEM {
-            true -> idx * csz,
+        let off: u64 = match step > 0 && step <= |pw_cod|::PSI_MAX_MEM && idx <= |pw_cod|::PSI_MAX_MEM {
+            true -> idx * step,
             _ -> |pw_cod|::PSI_MAX_MEM
         };
         let eaddr: u64 = |pw_cod|::add_addr(|pw_cod|::add_addr(base, f_off), off);
-        transition in_bnd && csz > 0 && eaddr <= |pw_cod|::PSI_MAX_MEM && csz <= |pw_cod|::PSI_MAX_MEM - eaddr {
+        transition in_bnd && extent > 0 && extent <= step && eaddr <= |pw_cod|::PSI_MAX_MEM && extent <= |pw_cod|::PSI_MAX_MEM - eaddr {
             true -> {
                 match is_agg {
-                    true -> |pw_cod|::mem_copy_n(st, eaddr, v, csz),
+                    true -> |pw_cod|::mem_copy_n(st, eaddr, v, extent),
                     _ -> |pw_cod|::mem_write_le(st, eaddr, sz, v)
                 };
                 true
