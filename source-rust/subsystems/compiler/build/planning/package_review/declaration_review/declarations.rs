@@ -180,7 +180,8 @@ impl<'a> PolicySource<'a> {
         let declaration = self.contract_declaration(owner);
         // A supplier schema establishes the meaning of a grant. Only an
         // owned declaration contributes a dependency use to this package.
-        if !self.owns(declaration, package)?
+        let product_declaration = self.owns(declaration, package)?;
+        if !product_declaration
             && !self.owns_in_scope(
                 declaration,
                 package,
@@ -227,6 +228,16 @@ impl<'a> PolicySource<'a> {
             }
             let dependency = self.nominal(symbol)?;
             if dependency_owner.is_some_and(|owner| owner != package) {
+                // The carried-type evidence is keyed to a Product handoff.
+                // A Build occurrence of the same package is a different supplier.
+                if !product_declaration
+                    || !symbols.symbol_is_in_dependency_scope(
+                        symbol,
+                        source_provenance::DependencyScope::Product,
+                    )
+                {
+                    return Err(unavailable("the checked Build supplier of a carried type"));
+                }
                 self.carried_types.retain(dependency, exposure)?;
             }
         }

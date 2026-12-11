@@ -130,11 +130,10 @@ impl PolicySource<'_> {
             }
             let (role, supply) = callable_role(declaration)?;
             let body = if declaration.supplies_checked_body() {
-                let nominal = self
+                let semantic = self
                     .typed()
-                    .exact_owner_nominal_identity(declaration.symbol, inventory.exact_sources)
-                    .and_then(|identity| self.typed().type_identity_text(identity))
-                    .ok_or_else(|| unavailable("a Build callable's exact identity"))?;
+                    .normalized_hermetic_symbol_identity(declaration.symbol)
+                    .map_err(unavailable)?;
                 let mut bodies = module.machines.iter().filter(|machine| {
                     machine
                         .contract
@@ -142,8 +141,8 @@ impl PolicySource<'_> {
                         .as_ref()
                         .is_some_and(|contract| {
                             contract.specialization.is_none()
-                                && module.identities.text(contract.machine.identity())
-                                    == Some(nominal.as_str())
+                                && module.identities.text(contract.semantic_declaration)
+                                    == Some(semantic.as_str())
                         })
                 });
                 let (Some(body), None) = (bodies.next(), bodies.next()) else {
