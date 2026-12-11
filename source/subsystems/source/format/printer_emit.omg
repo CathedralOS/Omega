@@ -106,24 +106,25 @@ public machine push_newline(
     ob: @mutable OutBuf
 ) {
     let init_len: u64 = ob.len;
-    trim_spaces(out, ob, init_len);
+    let clamped_len: u64 = match init_len <= out.length {
+        true -> init_len,
+        _ -> out.length
+    };
+    let trimmed_len: u64 = trim_spaces(out, clamped_len);
+    ob.len = trimmed_len;
     push_byte(out, ob, 10);
     ob.line_start = ob.len;
 
     machine trim_spaces(
-        out: @mutable [u8],
-        ob: @mutable OutBuf,
-        rem: u64
-    )
-        terminates by rem
+        out: @[u8],
+        n: u64
+    ) -> u64
+        requires n <= out.length
+        terminates by n
     {
-        transition rem > 0 && ob.len > 0 && last_byte(out, ob) == 32 {
-            true -> {
-                ob.len = ob.len - 1;
-                trim_spaces(out, ob, rem - 1)
-            },
-            _ -> {
-            }
+        transition n > 0 && out[n - 1] == 32 {
+            true -> trim_spaces(out, n - 1),
+            _ -> n
         }
     }
 }
@@ -133,18 +134,29 @@ public machine push_indent(
     ob: @mutable OutBuf,
     indent: u64
 ) {
-    walk(out, ob, indent)
-    machine walk(
+    let cur_len: u64 = ob.len;
+    transition !ob.overflow && cur_len <= out.length && indent <= out.length - cur_len {
+        true -> {
+            fill_spaces(out, cur_len, indent, 0);
+            ob.len = cur_len + indent;
+        },
+        _ -> {
+            ob.overflow = true;
+        }
+    }
+    machine fill_spaces(
         out: @mutable [u8],
-        ob: @mutable OutBuf,
-        rem: u64
+        base: u64,
+        count: u64,
+        i: u64
     )
-        terminates by rem
+        requires i <= count, base <= out.length, count <= out.length - base
+        terminates by count - i
     {
-        transition rem > 0 && !ob.overflow {
+        transition i < count {
             true -> {
-                push_byte(out, ob, 32);
-                walk(out, ob, rem - 1)
+                out[base + i] = 32;
+                fill_spaces(out, base, count, i + 1)
             },
             _ -> {
             }

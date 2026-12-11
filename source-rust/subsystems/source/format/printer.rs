@@ -3060,14 +3060,14 @@ fn is_keyword_like_space_before_bracket(text: &str) -> bool {
 
 /// Precompute 1-based matching delimiter indices for `( )`, `[ ]`, `{ }` in O(N),
 /// and record candidate generic-list opening `<` indices in the same pass.
-fn compute_matching_delimiter_indexes(tokens: &[CodeToken<'_>]) -> (Vec<u32>, Vec<usize>) {
+fn compute_matching_delimiter_indexes(tokens: &[CodeToken<'_>]) -> (Vec<u32>, Vec<u32>) {
     if tokens.is_empty() {
         return (Vec::new(), Vec::new());
     }
     let mut delimiter_partner_indexes = vec![0u32; tokens.len()];
     let mut unmatched_opening_delimiters: Vec<(usize, PunctuationKind)> =
         Vec::with_capacity(tokens.len().min(64));
-    let mut candidate_generic_less_indexes = Vec::new();
+    let mut candidate_generic_less_indexes: Vec<u32> = Vec::new();
     for (token_index, token) in tokens.iter().enumerate() {
         match token.kind {
             TokenKind::Punctuation(PunctuationKind::LeftParen) => {
@@ -3096,7 +3096,7 @@ fn compute_matching_delimiter_indexes(tokens: &[CodeToken<'_>]) -> (Vec<u32>, Ve
             TokenKind::Punctuation(PunctuationKind::Less)
                 if can_start_generic_list(tokens, token_index) =>
             {
-                candidate_generic_less_indexes.push(token_index);
+                candidate_generic_less_indexes.push(token_index as u32);
             }
             _ => {}
         }
@@ -3111,13 +3111,14 @@ fn compute_matching_delimiter_indexes(tokens: &[CodeToken<'_>]) -> (Vec<u32>, Ve
 fn compute_matching_generic_bracket_indexes(
     tokens: &[CodeToken<'_>],
     matching_delimiter_indexes: &[u32],
-    candidate_generic_less_indexes: &[usize],
+    candidate_generic_less_indexes: &[u32],
 ) -> Vec<u32> {
     if candidate_generic_less_indexes.is_empty() {
         return Vec::new();
     }
     let mut generic_bracket_partner_indexes = Vec::new();
     for &opening_angle_index in candidate_generic_less_indexes {
+        let opening_angle_index = opening_angle_index as usize;
         if let Some(closing_angle_index) = find_generic_closing_angle_bracket(
             tokens,
             matching_delimiter_indexes,
