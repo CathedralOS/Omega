@@ -1,4 +1,4 @@
-// Close the single-machine, unqualified unsigned scalar subset for inspection.
+// Close isolated unsigned scalar machines and a pair linked by one direct call.
 use {psi_artifact_wire}/scalar_module_declarations.omg as scope;
 use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/semantic_prefix.omg as prefix;
@@ -7,8 +7,14 @@ use {psi_publication_records}/published_entry.omg as publication;
 use inspection_records.omg as records;
 use closed_module.omg as closed;
 
+public data MachineSummary [copy] {
+    id: u64;
+    body: |scalar|::ScalarBodyResult;
+}
+
 public data Inspection {
     case Scalar(machine: u64, body: |scalar|::ScalarBodyResult, fingerprint: [u8; 32]);
+    case DirectCall(entry: u64, first: MachineSummary, second: MachineSummary, fingerprint: [u8; 32]);
     case RecordRefusal(reason: |records|::InspectionRecords);
     case UnsupportedShape;
 }
@@ -18,6 +24,19 @@ public machine read(
     limits: |closed|::PsiLoadLimits,
     parameters: @mutable [|scalar|::ScalarValue],
     operations: @mutable [|scalar|::ScalarOperation]
+) -> Inspection
+    terminates?
+{
+    mutable arguments: [u64; 1024];
+    read_with_arguments(bytes, limits, parameters, operations, @mutable arguments[..])
+}
+
+public machine read_with_arguments(
+    bytes: @[u8],
+    limits: |closed|::PsiLoadLimits,
+    parameters: @mutable [|scalar|::ScalarValue],
+    operations: @mutable [|scalar|::ScalarOperation],
+    arguments: @mutable [u64]
 ) -> Inspection
     terminates?
 {
@@ -33,7 +52,8 @@ public machine read(
                 layout.sections.has_debug || layout.seal_count != 0 -> Inspection::UnsupportedShape,
                 _ ->
                     match layout.entry {
-                        |prefix|::CallableEntry::Machine { id } -> close_scalar(@bytes[start..start + len], layout, @metadata, id, parameters, operations),
+                        |prefix|::CallableEntry::Machine { id } ->
+                            close_scalar(@bytes[start..start + len], layout, @metadata, id, parameters, operations, arguments),
                         _ -> Inspection::UnsupportedShape
                     }
             }
@@ -48,42 +68,27 @@ machine close_scalar(
     metadata: @|publication|::PublishedEntryMetadata,
     machine: u64,
     parameters: @mutable [|scalar|::ScalarValue],
-    operations: @mutable [|scalar|::ScalarOperation]
+    operations: @mutable [|scalar|::ScalarOperation],
+    arguments: @mutable [u64]
 ) -> Inspection
     terminates?
 {
     mutable types: [u32; 1024];
     mutable widths: [u16; 4096];
-    let known: [u64; 1] = [machine];
-    let empty: [u32; 1] = [0u32];
+    let none: |scalar|::DirectCallSite = |scalar|::DirectCallSite { block: 0, operation: 0, callee: 0 };
     transition {
         bytes.length == 0 -> Inspection::UnsupportedShape,
-        !within_work(layout.work, bytes.length, parameters.length, operations.length) ->
+        !within_work(layout.work, bytes.length, parameters.length, operations.length) || layout.identity_count > widths.length ->
             Inspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
-        layout.identity_count > widths.length -> Inspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+        !|scope|::fixed_unsigned_widths(bytes, layout.identity_count, @mutable widths[..]) -> Inspection::UnsupportedShape,
         _ ->
             match |scope|::read(bytes, layout.next_semantic_table, layout.identity_count, machine, @mutable types[..]) {
                 |scope|::ScalarDeclarationResult::Located { layout as decl } -> {
-                    let body: |scalar|::ScalarBodyResult = |scalar|::read(
-                        bytes,
-                        decl.machine_start,
-                        machine,
-                        decl.declaration_start,
-                        decl.declaration_end,
-                        @mutable types[..],
-                        parameters,
-                        operations
-                    );
-                    let result_index: u64 = decl.result_type as u64;
+                    let body: |scalar|::ScalarBodyResult = checked_body(bytes, decl, decl.machine_start, none, @widths[..], parameters, operations, arguments);
+                    let known: [u64; 1] = [machine];
                     transition {
                         !body.ok || !|scope|::complete_tail(bytes, body.next_offset) -> Inspection::UnsupportedShape,
-                        body.parameter_count != decl.parameter_count || body.parameter_count > parameters.length || body.operation_count > operations.length ->
-                            Inspection::UnsupportedShape,
-                        !|scope|::fixed_unsigned_widths(bytes, layout.identity_count, @mutable widths[..]) -> Inspection::UnsupportedShape,
-                        result_index >= widths.length || widths[result_index] != body.result.width -> Inspection::UnsupportedShape,
-                        !matching_parameters(@types[..], @widths[..], parameters, body.parameter_count, 0) -> Inspection::UnsupportedShape,
-                        layout.sections.has_publication && !|publication|::pub_validate_declarations(metadata, @empty[0..0], @empty[0..0], @known[..]) ->
-                            Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidDeclarations },
+                        !attached(layout, metadata, @known[..]) -> Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidDeclarations },
                         _ -> Inspection::Scalar {
                                 machine: machine,
                                 body: body,
@@ -91,8 +96,122 @@ machine close_scalar(
                             }
                     }
                 },
-                _ -> Inspection::UnsupportedShape
+                _ ->
+                    match |scope|::read_direct_call(bytes, layout.next_semantic_table, layout.identity_count, machine, @mutable types[..]) {
+                        |scope|::DirectCallResult::Located { layout as pair } ->
+                            close_pair(bytes, layout, metadata, machine, pair, @widths[..], parameters, operations, arguments),
+                        _ -> Inspection::UnsupportedShape
+                    }
             }
+    }
+}
+
+machine checked_body(
+    bytes: @[u8],
+    decl: |scope|::ScalarDeclarationLayout,
+    start: u64,
+    site: |scalar|::DirectCallSite,
+    widths: @[u16],
+    parameters: @mutable [|scalar|::ScalarValue],
+    operations: @mutable [|scalar|::ScalarOperation],
+    arguments: @mutable [u64]
+) -> |scalar|::ScalarBodyResult
+    terminates?
+{
+    mutable types: [u32; 1024];
+    mutable body: |scalar|::ScalarBodyResult = |scalar|::read_with_call(
+        bytes,
+        start,
+        decl.machine,
+        decl.declaration_start,
+        decl.declaration_end,
+        @mutable types[..],
+        parameters,
+        operations,
+        site,
+        arguments
+    );
+    let result: u64 = decl.result_type as u64;
+    body.ok = body.ok && body.parameter_count == decl.parameter_count && body.parameter_count <= parameters.length && body.operation_count <= operations.length
+        && result < widths.length && widths[result] == body.result.width && matching_parameters(@types[..], widths, parameters, body.parameter_count, 0);
+    body
+}
+
+machine attached(
+    layout: |records|::RecordLayout,
+    metadata: @|publication|::PublishedEntryMetadata,
+    known: @[u64]
+) -> bool
+    terminates?
+{
+    let empty: [u32; 1] = [0u32];
+    !layout.sections.has_publication || |publication|::pub_validate_declarations(metadata, @empty[0..0], @empty[0..0], known)
+}
+
+machine close_pair(
+    bytes: @[u8],
+    layout: |records|::RecordLayout,
+    metadata: @|publication|::PublishedEntryMetadata,
+    entry: u64,
+    pair: |scope|::DirectCallLayout,
+    widths: @[u16],
+    parameters: @mutable [|scalar|::ScalarValue],
+    operations: @mutable [|scalar|::ScalarOperation],
+    arguments: @mutable [u64]
+) -> Inspection
+    terminates?
+{
+    let none: |scalar|::DirectCallSite = |scalar|::DirectCallSite { block: 0, operation: 0, callee: 0 };
+    let site: |scalar|::DirectCallSite = |scalar|::DirectCallSite {
+        block: pair.block,
+        operation: pair.operation,
+        callee: pair.callee
+    };
+    let first_calls: bool = pair.first.
+    machine == pair.caller;
+    let first_site: |scalar|::DirectCallSite = match first_calls {
+        true -> site,
+        _ -> none
+    };
+    let second_site: |scalar|::DirectCallSite = match first_calls {
+        true -> none,
+        _ -> site
+    };
+    let first: |scalar|::ScalarBodyResult = checked_body(bytes, pair.first, pair.first.machine_start, first_site, widths, parameters, operations, arguments);
+    let p: u64 = first.parameter_count;
+    let o: u64 = first.operation_count;
+    let param_capacity: u64 = parameters.length;
+    let op_capacity: u64 = operations.length;
+    transition {
+        !first.ok || p > param_capacity || o > op_capacity -> Inspection::UnsupportedShape,
+        _ -> {
+            let second: |scalar|::ScalarBodyResult = checked_body(
+                bytes,
+                pair.second,
+                first.next_offset,
+                second_site,
+                widths,
+                @mutable parameters[p..param_capacity],
+                @mutable operations[o..op_capacity],
+                arguments
+            );
+            let known: [u64; 2] = [pair.first.machine, pair.second.machine];
+            transition {
+                !second.ok || !|scope|::complete_tail(bytes, second.next_offset) -> Inspection::UnsupportedShape,
+                first_calls && !|scalar|::call_matches(first, second, site, @parameters[0..p], @operations[0..o], @parameters[p..param_capacity], arguments) ->
+                    Inspection::UnsupportedShape,
+                !first_calls && !|scalar|::call_matches(second, first, site, @parameters[p..param_capacity], @operations[o..op_capacity], @parameters[0..p], arguments) ->
+                    Inspection::UnsupportedShape,
+                !attached(layout, metadata, @known[..]) -> Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidDeclarations },
+                _ ->
+                    Inspection::DirectCall {
+                        entry: entry,
+                        first: MachineSummary { id: pair.first.machine, body: first },
+                        second: MachineSummary { id: pair.second.machine, body: second },
+                        fingerprint: layout.semantic_identity.program_fingerprint
+                    }
+            }
+        }
     }
 }
 
