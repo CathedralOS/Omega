@@ -13,6 +13,7 @@ use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_alias.omg as lali
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_leaf_path.omg as llfp;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_indexing.omg as lidx;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_casts_borrow.omg as lcst;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_data_init.omg as ldin;
 
 public machine resolve_declared_field_type(
     src: @[u8],
@@ -2060,7 +2061,7 @@ public machine lower_nested_inline_rec_by_did(
         terminates?
     {
         transition {
-            |lcor|::tok_kind(ts, cur) == |lex|::TOK_RBRACE && cur < |lex|::TOK_LAST -> finish_nf(cur + 1, pid, ty, ck, pos, ir),
+            |lcor|::tok_kind(ts, cur) == |lex|::TOK_RBRACE && cur < |lex|::TOK_LAST -> finish_nf(src, prog, mono, cur + 1, pid, did, ty, ck, pos, ir),
             cur < 4092 && |lcor|::tok_kind(ts, cur) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_COLON ->
                 step_nf(src, prog, mono, ts, cur, pid, did, ty, ck, pos, base, ir),
             _ -> |lcor|::err_expr_d(ir, 130, pos)
@@ -2278,8 +2279,12 @@ public machine lower_nested_inline_rec_by_did(
         }
     }
     machine finish_nf(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        mono: @|mcor|::MonoTable,
         next_i: u64,
         pid: u64,
+        declaration: u64,
         ty: u16,
         ck: u8,
         pos: u64,
@@ -2295,7 +2300,10 @@ public machine lower_nested_inline_rec_by_did(
             true -> |psi|::FIELD_WHOLE,
             _ -> 0
         };
-        let vid: u64 = |lcor|::emit_val_inst_local(op, ty, pid, a1, 0, pos, ir);
+        let vid: u64 = match |ldin|::emit_data_construction_reqs(src, prog, mono, declaration, pid, pos, ir) {
+            true -> |lcor|::emit_val_inst_local(op, ty, pid, a1, 0, pos, ir),
+            _ -> 0
+        };
         transition vid > 0 {
             true -> |lcor|::ExprResult { val_id: vid, type_id: ty, next_tok: next_i },
             _ -> |lcor|::err_expr_d(ir, 130, pos)
@@ -5390,7 +5398,7 @@ public machine lower_field_read_ex_mono(
         |psi|::is_atomic_type(rec_ty) -> run_direct_atomic(src, prog, mono, ts, i + 1, v_pos, pid, rec_ty, is_deref, expected_ty, base, ir),
         rec_ty == |psi|::TY_FIELD_INFO -> run_field_info_proj(src, ts, i, v_pos, f_pos, f_len, pid, is_deref, expected_ty, base, ir),
         chain_carrier != 0 -> run_chain_atomic(src, prog, mono, ts, i + 1, v_pos, pid, rec_ty, is_deref, expected_ty, base, ir),
-        is_br_chain -> run_borrow_field_chain(src, prog, ts, pid, is_deref, br_fp, v_pos, expected_ty, base, 0, ir),
+        is_br_chain -> run_borrow_field_chain(src, prog, mono, ts, pid, is_deref, br_fp, v_pos, expected_ty, base, 0, ir),
         _ -> |lcst|::lower_field_read_ex(src, prog, ts, i, base, expected_ty, false, ir)
     }
     machine run_field_info_proj(
@@ -5470,7 +5478,8 @@ public machine lower_field_read_ex_mono(
     }
     machine run_borrow_field_chain(
         src: @[u8],
-        prog: @|pops|::ProgramArena,
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
         ts: @|lex|::TokenStream,
         cur_pid: u64,
         cur_deref: bool,
@@ -5501,9 +5510,16 @@ public machine lower_field_read_ex_mono(
             (raw_borrow_elem as u64) < |arena|::MAX_TYPES -> |lcor|::resolve_type_entry_to_psi(prog, raw_borrow_elem as u64),
             _ -> |psi|::TY_NONE
         };
-        let ety: u16 = match monomorphized_elem != |psi|::TY_NONE {
-            true -> monomorphized_elem,
-            _ -> |llfp|::resolve_member_borrow_elem_in_file(src, prog, fp.member_slot, owner_file)
+        let ety: u16 = match {
+            monomorphized_elem != |psi|::TY_NONE -> monomorphized_elem,
+            fp.owner_did > 0 && fp.owner_did < |arena|::MAX_DECLS && fp.member_slot > 0 && fp.member_slot < |arena|::MAX_MEMBERS -> {
+                let field_type: |lcor|::ParamTypeInfo = resolve_declared_field_type(src, prog, mono, fp.owner_did, fp.member_slot);
+                match |psi|::is_borrow_type(field_type.type_id) && field_type.elem_type != |psi|::TY_NONE {
+                    true -> field_type.elem_type,
+                    _ -> |llfp|::resolve_member_borrow_elem_in_file(src, prog, fp.member_slot, owner_file)
+                }
+            },
+            _ -> |psi|::TY_NONE
         };
         let rd_op: u8 = match cur_deref {
             true -> |psi|::OP_DEREF_FIELD_READ,
@@ -5579,7 +5595,7 @@ public machine lower_field_read_ex_mono(
         let more_br: bool = nfp.ok && |psi|::is_borrow_type(nfp.type_id) && nfp.next_tok < 4093 && |lcor|::tok_kind(ts, nfp.next_tok) == |lex|::TOK_DOT
             && |lcor|::is_field_name_tok(|lcor|::tok_kind(ts, nfp.next_tok + 1));
         transition {
-            addressable && more_br -> run_borrow_field_chain(src, prog, ts, br_p, true, nfp, pos, expected_ty, base, depth + 1, ir),
+            addressable && more_br -> run_borrow_field_chain(src, prog, mono, ts, br_p, true, nfp, pos, expected_ty, base, depth + 1, ir),
             addressable && nfp.ok && (expected_ty == |psi|::TY_NONE || nfp.type_id == expected_ty) -> {
                 let fv: u64 = |lcor|::emit_val_inst_local(|psi|::OP_DEREF_FIELD_READ, nfp.type_id, br_p, nfp.leaf_slot, nfp.byte_off, pos, ir);
                 match fv > 0 && layout_entry > 0 && layout_entry < 256 {

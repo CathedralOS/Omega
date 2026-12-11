@@ -3922,10 +3922,36 @@ public machine lower_one_simple_arg(
     let base_pti: u16 = |psi|::strip_domains(prog, pti.type_id);
     let at_record: bool = i < 4090 && |lcor|::tok_kind(ts, i) == |lex|::TOK_AT && |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_LBRACE;
     let at_call: bool = i < 4090 && |lcor|::tok_kind(ts, i) == |lex|::TOK_AT && is_nested_call_start(src, prog, ts, i + 1, base, ir);
+    let record_literal: bool = is_rec_lit && i < 4092 && match {
+        |lcor|::tok_kind(ts, i) == |lex|::TOK_PIPE || |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_LBRACE -> true,
+        _ -> {
+            let arguments: |lcor|::AngleCloseRes = |llfp|::scan_angle_close(ts, i + 2, base);
+            arguments.next_tok > i + 2 && |lcor|::tok_kind(ts, arguments.next_tok) == |lex|::TOK_LBRACE
+        }
+    };
+    let record_token: u64 = match {
+        record_literal -> i,
+        at_record && i < 4090 -> i + 1,
+        _ -> 0
+    };
     let raw_arg: |lcor|::ExprResult = match {
-        pti.type_id == |psi|::TY_BORROW && i < 4090 && (at_record || at_call) -> {
-            let value: |lcor|::ExprResult = match at_record {
-                true -> lower_inline_record_lit(src, prog, mono, prov, ts, i + 1, base, |psi|::TY_NONE, ir),
+        pti.type_id == |psi|::TY_BORROW && i < 4090 && (record_token > 0 || at_call) -> {
+            let value: |lcor|::ExprResult = match record_token > 0 {
+                true ->
+                    lower_inline_record_lit(
+                        src,
+                        prog,
+                        mono,
+                        prov,
+                        ts,
+                        record_token,
+                        base,
+                        match at_record {
+                            true -> |psi|::TY_NONE,
+                            _ -> pti.elem_type
+                        },
+                        ir
+                    ),
                 _ -> |lcac|::lower_acyclic_call(src, prog, mono, ts, i + 1, base, |psi|::TY_NONE, ir)
             };
             |lcst|::borrow_call_temporary(src, prog, ts, value, pti.elem_type, |lcor|::tok_abs_start(ts, i, base), base, ir)

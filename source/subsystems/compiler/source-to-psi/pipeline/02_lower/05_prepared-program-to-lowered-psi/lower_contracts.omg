@@ -5534,6 +5534,23 @@ public machine check_boundary_indirect_invokes(
     }
 }
 
+public machine domain_mask_has_predicates(
+    prog: @|pops|::ProgramArena,
+    mask: u64,
+    domain_bit: u64
+) -> bool
+    terminates?
+{
+    transition domain_bit >= 4 && domain_bit <= prog.domain_count && domain_bit < 64 {
+        true ->
+            match (mask & |arena|::bit_u64(domain_bit as u8)) != 0 && prog.domains[domain_bit].pred_len > 0 {
+                true -> true,
+                _ -> domain_mask_has_predicates(prog, mask, domain_bit + 1)
+            },
+        _ -> false
+    }
+}
+
 // Seed erased OP_ASSUME domain predicates for newly bound places `[start_p .. ir.place_count]` (e.g., match payload bindings).
 public machine emit_place_range_domain_assumes(
     src: @[u8],
@@ -5573,13 +5590,14 @@ public machine emit_place_range_domain_assumes(
         terminates?
     {
         let pl: |psi|::Place = ir.places[p];
-        let is_bor: bool = |psi|::is_borrow_type(|psi|::strip_domains(prog, pl.type_id));
+        let carrier_type: u16 = |psi|::strip_domains(prog, pl.type_id);
+        let is_bor: bool = |psi|::is_borrow_type(carrier_type);
         let dom_ty: u16 = match is_bor {
             true -> pl.elem_type,
             _ -> pl.type_id
         };
         let mask: u64 = |psi|::type_domain_mask(prog, dom_ty);
-        let ok: bool = match (mask & (~7u64)) != 0 {
+        let ok: bool = match carrier_type != |psi|::TY_BORROW_WRITE && domain_mask_has_predicates(prog, mask, 4) {
             true -> {
                 let old_em: u8 = ir.erased_mode;
                 ir.erased_mode = |psi|::INST_ERASED;

@@ -1831,9 +1831,8 @@ public machine lower_leaf_slice(
         _ -> 0
     };
     let is_qual_cast: bool = as_next == |lex|::TOK_PLUS || as_next == |lex|::TOK_MINUS || as_next == |lex|::TOK_EQ;
-    // A type cast consumes the operand's original carrier before checking its destination,
-    // while a domain/qualifier cast (+D, -D, =D) preserves the expected carrier type.
-    let leaf_ty: u16 = match is_as && !is_qual_cast {
+    // Type casts and domain removal consume the operand's original type.
+    let leaf_ty: u16 = match (is_as && !is_qual_cast) || as_next == |lex|::TOK_MINUS {
         true -> |psi|::TY_NONE,
         _ -> expected_ty
     };

@@ -27,13 +27,14 @@ machine assume_one_param_dom(
     terminates?
 {
     let pl: |psi|::Place = ir.places[p];
-    let is_bor: bool = |psi|::is_borrow_type(pl.type_id);
+    let carrier_type: u16 = |psi|::strip_domains(prog, pl.type_id);
+    let is_bor: bool = |psi|::is_borrow_type(carrier_type);
     let dom_ty: u16 = match is_bor {
         true -> pl.elem_type,
         _ -> pl.type_id
     };
     let mask: u64 = |psi|::type_domain_mask(prog, dom_ty);
-    transition pl.kind == |psi|::PLACE_PARAM && (mask & (~7u64)) != 0 {
+    transition pl.kind == |psi|::PLACE_PARAM && carrier_type != |psi|::TY_BORROW_WRITE && |lcon|::domain_mask_has_predicates(prog, mask, 4) {
         true -> do_a(src, prog, err_pos, p, dom_ty, is_bor, mask, ir),
         _ -> true
     }
@@ -92,7 +93,7 @@ public machine emit_atomic_rmw_checks_for_res(
         true -> |psi|::type_domain_mask(prog, ins.type_id),
         _ -> 0
     };
-    transition (mask & (~7u64)) != 0 && mask_has_preds(prog, mask, 4) {
+    transition |lcon|::domain_mask_has_predicates(prog, mask, 4) {
         true ->
             match is_rmw {
                 true -> emit_checks(src, prog, res, ins, mask, pos, ir),
@@ -117,22 +118,6 @@ public machine emit_atomic_rmw_checks_for_res(
         transition ok_a {
             true -> res,
             _ -> |lcor|::err_expr_d(ir, 158, pos)
-        }
-    }
-    machine mask_has_preds(
-        prog: @|pops|::ProgramArena,
-        mask: u64,
-        bit: u64
-    ) -> bool
-        terminates?
-    {
-        transition bit >= 4 && bit <= prog.domain_count && bit < 64 {
-            true ->
-                match (mask & |arena|::bit_u64(bit as u8)) != 0 && prog.domains[bit].pred_len > 0 {
-                    true -> true,
-                    _ -> mask_has_preds(prog, mask, bit + 1)
-                },
-            _ -> false
         }
     }
     machine emit_checks(
