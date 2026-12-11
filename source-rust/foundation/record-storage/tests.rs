@@ -42,22 +42,27 @@ fn an_external_value_is_supplied_by_the_reader_and_never_copied() {
 
 #[test]
 fn equal_hashed_collections_write_equal_bytes() {
-    let ascending: std::collections::HashMap<u64, String> =
+    let ascending_key_map: std::collections::HashMap<u64, String> =
         (0..64).map(|key| (key, key.to_string())).collect();
-    let descending: std::collections::HashMap<u64, String> =
+    let descending_key_map: std::collections::HashMap<u64, String> =
         (0..64).rev().map(|key| (key, key.to_string())).collect();
     let limits = RecordLimits::default();
-    let bytes = encode(&ascending, limits).unwrap();
-    assert_eq!(bytes, encode(&descending, limits).unwrap());
-    let restored: std::collections::HashMap<u64, String> = decode(&bytes, limits).unwrap();
-    assert_eq!(restored, ascending);
+    let encoded_map_bytes = encode(&ascending_key_map, limits).unwrap();
+    assert_eq!(
+        encoded_map_bytes,
+        encode(&descending_key_map, limits).unwrap()
+    );
+    let restored_map: std::collections::HashMap<u64, String> =
+        decode(&encoded_map_bytes, limits).unwrap();
+    assert_eq!(restored_map, ascending_key_map);
 
-    let left: std::collections::HashSet<String> = (0..64).map(|value| value.to_string()).collect();
-    let right: std::collections::HashSet<String> =
+    let ascending_value_set: std::collections::HashSet<String> =
+        (0..64).map(|value| value.to_string()).collect();
+    let descending_value_set: std::collections::HashSet<String> =
         (0..64).rev().map(|value| value.to_string()).collect();
     assert_eq!(
-        encode(&left, limits).unwrap(),
-        encode(&right, limits).unwrap()
+        encode(&ascending_value_set, limits).unwrap(),
+        encode(&descending_value_set, limits).unwrap()
     );
 }
 

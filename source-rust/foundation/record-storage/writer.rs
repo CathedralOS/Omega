@@ -108,7 +108,7 @@ impl RecordWriter {
         scratch
     }
 
-    pub(crate) fn reset_scratch(&mut self) {
+    pub(crate) fn reset_scratch_record(&mut self) {
         self.bytes.clear();
         self.remaining_elements = self.limits.elements;
         self.remaining_depth = self.limits.depth;
@@ -116,7 +116,7 @@ impl RecordWriter {
         self.external = None;
     }
 
-    pub(crate) fn written_bytes(&self) -> &[u8] {
+    pub(crate) fn encoded_record_bytes(&self) -> &[u8] {
         &self.bytes
     }
 
