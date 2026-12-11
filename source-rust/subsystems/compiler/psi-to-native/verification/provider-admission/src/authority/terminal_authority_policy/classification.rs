@@ -207,11 +207,46 @@ pub(super) fn classify_compiler_intrinsic(
     }
 }
 
-pub(super) fn classify_from_inventory(
-    inventory: &[CompilerIntrinsicExecutionIdentity],
+pub(super) fn is_committed_policy_mechanism(mechanism: CompilerIntrinsicExecutionIdentity) -> bool {
+    match mechanism {
+        CompilerIntrinsicExecutionIdentity::StaticInterrupt(_)
+        | CompilerIntrinsicExecutionIdentity::HostedExitProcessI32
+        | CompilerIntrinsicExecutionIdentity::HostedWriteByteI32
+        | CompilerIntrinsicExecutionIdentity::HostedReadByte
+        | CompilerIntrinsicExecutionIdentity::ProgramImageRetainedSuffixStart
+        | CompilerIntrinsicExecutionIdentity::WasmMemoryGrow
+        | CompilerIntrinsicExecutionIdentity::WasmAtomicWait32
+        | CompilerIntrinsicExecutionIdentity::WasmAtomicWait64
+        | CompilerIntrinsicExecutionIdentity::WasmAtomicNotify
+        | CompilerIntrinsicExecutionIdentity::ProgramStorageEntry
+        | CompilerIntrinsicExecutionIdentity::EmptyRunRelease
+        | CompilerIntrinsicExecutionIdentity::RunPartition(_)
+        | CompilerIntrinsicExecutionIdentity::RunSlice(_)
+        | CompilerIntrinsicExecutionIdentity::ByteRun(_)
+        | CompilerIntrinsicExecutionIdentity::ZeroedRun
+        | CompilerIntrinsicExecutionIdentity::FixedActivation(_)
+        | CompilerIntrinsicExecutionIdentity::TaskRegisterActivate
+        | CompilerIntrinsicExecutionIdentity::TaskRegisterRead
+        | CompilerIntrinsicExecutionIdentity::SegmentReload(_)
+        | CompilerIntrinsicExecutionIdentity::SegmentRead(_)
+        | CompilerIntrinsicExecutionIdentity::AccessLifecycle(_) => true,
+        CompilerIntrinsicExecutionIdentity::BuiltinFunction(function) => {
+            !function.is_source_special_form()
+        }
+        CompilerIntrinsicExecutionIdentity::PrimitiveFloatBinary { format, .. }
+        | CompilerIntrinsicExecutionIdentity::NamedFloatNegation(format) => {
+            matches!(format, FloatFormat::F32 | FloatFormat::F64)
+        }
+        CompilerIntrinsicExecutionIdentity::AccessorScalarAccess { .. }
+        | CompilerIntrinsicExecutionIdentity::PrimitiveIntegerComparison { .. }
+        | CompilerIntrinsicExecutionIdentity::NamedFloatConversion { .. } => false,
+    }
+}
+
+pub(super) fn classify_committed_intrinsic(
     mechanism: CompilerIntrinsicExecutionIdentity,
 ) -> Result<TerminalAuthorityDisposition, UnclassifiedTerminalMechanism> {
-    if !inventory.contains(&mechanism) {
+    if !is_committed_policy_mechanism(mechanism) {
         return Err(UnclassifiedTerminalMechanism {
             mechanism: mechanism.into(),
         });

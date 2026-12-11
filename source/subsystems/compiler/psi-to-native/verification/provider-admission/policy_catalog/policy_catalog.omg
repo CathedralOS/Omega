@@ -1,0 +1,207 @@
+// Compiler-intrinsic authority classification, explicit policy row validation,
+// filesystem/time host cohort permissions, and closed builtin catalog checks.
+// 1:1 port of provider-admission/src/authority/terminal_authority_policy/{classification,terminal_authority_policy,host_cohorts}.rs
+// and bindings/compiler_builtins/catalog.rs.
+
+public const CLASS_NONE: u64 = 0u64;
+public const CLASS_PROCESS_OUTPUT: u64 = 1u64;
+public const CLASS_PROCESS_TERMINATION: u64 = 2u64;
+public const CLASS_PROCESS_INPUT: u64 = 4u64;
+public const CLASS_MACHINE_CONTROL: u64 = 8u64;
+public const CLASS_INTERRUPT_CONTROL: u64 = 16u64;
+public const CLASS_PORT_IO: u64 = 32u64;
+
+public const FACET_CONTENT_READ: u64 = 1u64;
+public const FACET_CONTENT_WRITE: u64 = 2u64;
+public const FACET_META_QUERY: u64 = 4u64;
+public const FACET_DIR_ENUM: u64 = 8u64;
+public const FACET_NAMESPACE_MUTATE: u64 = 16u64;
+public const FACET_META_MUTATE: u64 = 32u64;
+public const FACET_ALL: u64 = 1u64 | 2u64 | 4u64 | 8u64 | 16u64 | 32u64;
+
+public const INTRINSIC_STATIC_INT_INSTALL: u64 = 0u64;
+public const INTRINSIC_STATIC_INT_HELPER: u64 = 1u64;
+public const INTRINSIC_HOSTED_EXIT: u64 = 2u64;
+public const INTRINSIC_HOSTED_WRITE: u64 = 3u64;
+public const INTRINSIC_HOSTED_READ: u64 = 4u64;
+public const INTRINSIC_TASK_OR_SEGMENT: u64 = 5u64;
+public const INTRINSIC_ASM_INT_MASK: u64 = 6u64;
+public const INTRINSIC_ASM_PRIVILEGE_EXIT: u64 = 7u64;
+public const INTRINSIC_ASM_PRIVILEGED_CTRL: u64 = 8u64;
+public const INTRINSIC_ASM_PORT_IO: u64 = 9u64;
+public const INTRINSIC_PURE_STORAGE_OR_ARITH: u64 = 10u64;
+
+public const MECH_COMPILER_INTRINSIC: u64 = 0u64;
+public const MECH_NORMALIZED_FOREIGN: u64 = 1u64;
+public const MECH_TABLE: u64 = 2u64;
+public const MECH_SYSCALL: u64 = 3u64;
+public const MECH_CHECKED_PORT_WRITE: u64 = 4u64;
+
+public const POLICY_ROW_OK: u64 = 0u64;
+public const POLICY_ERR_INTRINSIC_RESERVED: u64 = 1u64;
+public const POLICY_ERR_EMPTY_IMPL_CONTRACT: u64 = 2u64;
+public const POLICY_ERR_UNSUPPORTED_SYSCALL_TARGET: u64 = 3u64;
+public const POLICY_ERR_EMPTY_SYSCALL_ARG_CONTRACT: u64 = 4u64;
+public const POLICY_ERR_EMPTY_FOREIGN_ARG_CONTRACT: u64 = 5u64;
+public const POLICY_ERR_PORT_WRITE_NEEDS_PORT_IO: u64 = 6u64;
+
+public const FS_OP_CREATE: u64 = 0u64;
+public const FS_OP_OPEN: u64 = 1u64;
+public const FS_OP_READ: u64 = 2u64;
+public const FS_OP_WRITE: u64 = 3u64;
+public const FS_OP_REMOVE: u64 = 4u64;
+public const FS_OP_CREATE_DIR: u64 = 5u64;
+public const FS_OP_SET_PERMS: u64 = 6u64;
+public const FS_OP_READ_META: u64 = 7u64;
+public const FS_OP_READ_DIR: u64 = 8u64;
+public const FS_OP_SYNC_OR_CLOSE: u64 = 9u64;
+public const FS_OP_UNKNOWN: u64 = 10u64;
+
+public data FacetLookup [copy] {
+    known: bool;
+    facets: u64;
+}
+
+public machine classify_compiler_intrinsic_kind(
+    kind: u64
+) -> u64 {
+    match kind == INTRINSIC_STATIC_INT_INSTALL || kind == INTRINSIC_TASK_OR_SEGMENT || kind == INTRINSIC_ASM_PRIVILEGED_CTRL {
+        true -> CLASS_MACHINE_CONTROL,
+        false ->
+            match kind == INTRINSIC_HOSTED_EXIT {
+                true -> CLASS_PROCESS_TERMINATION,
+                false ->
+                    match kind == INTRINSIC_HOSTED_WRITE {
+                        true -> CLASS_PROCESS_OUTPUT,
+                        false ->
+                            match kind == INTRINSIC_HOSTED_READ {
+                                true -> CLASS_PROCESS_INPUT,
+                                false ->
+                                    match kind == INTRINSIC_ASM_INT_MASK {
+                                        true -> CLASS_INTERRUPT_CONTROL,
+                                        false ->
+                                            match kind == INTRINSIC_ASM_PRIVILEGE_EXIT {
+                                                true -> CLASS_MACHINE_CONTROL | CLASS_INTERRUPT_CONTROL,
+                                                false ->
+                                                    match kind == INTRINSIC_ASM_PORT_IO {
+                                                        true -> CLASS_PORT_IO,
+                                                        false -> CLASS_NONE
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine validate_explicit_policy_row(
+    mech_kind: u64,
+    impl_contract_nonzero: bool,
+    has_checked_arg_contract: bool,
+    checked_arg_contract_nonzero: bool,
+    is_linux_target: bool,
+    disposition_classes: u64
+) -> u64 {
+    match mech_kind == MECH_COMPILER_INTRINSIC {
+        true -> POLICY_ERR_INTRINSIC_RESERVED,
+        false ->
+            match mech_kind == MECH_NORMALIZED_FOREIGN {
+                true ->
+                    match !impl_contract_nonzero {
+                        true -> POLICY_ERR_EMPTY_IMPL_CONTRACT,
+                        false ->
+                            match has_checked_arg_contract && !checked_arg_contract_nonzero {
+                                true -> POLICY_ERR_EMPTY_FOREIGN_ARG_CONTRACT,
+                                false -> POLICY_ROW_OK
+                            }
+                    },
+                false ->
+                    match mech_kind == MECH_TABLE {
+                        true ->
+                            match !impl_contract_nonzero {
+                                true -> POLICY_ERR_EMPTY_IMPL_CONTRACT,
+                                false -> POLICY_ROW_OK
+                            },
+                        false ->
+                            match mech_kind == MECH_SYSCALL {
+                                true ->
+                                    match !is_linux_target {
+                                        true -> POLICY_ERR_UNSUPPORTED_SYSCALL_TARGET,
+                                        false ->
+                                            match !checked_arg_contract_nonzero {
+                                                true -> POLICY_ERR_EMPTY_SYSCALL_ARG_CONTRACT,
+                                                false -> POLICY_ROW_OK
+                                            }
+                                    },
+                                false ->
+                                    match mech_kind == MECH_CHECKED_PORT_WRITE {
+                                        true ->
+                                            match (disposition_classes & CLASS_PORT_IO) == 0u64 {
+                                                true -> POLICY_ERR_PORT_WRITE_NEEDS_PORT_IO,
+                                                false -> POLICY_ROW_OK
+                                            },
+                                        false -> POLICY_ERR_EMPTY_IMPL_CONTRACT
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine permitted_filesystem_facets(
+    fs_op: u64
+) -> FacetLookup {
+    match fs_op == FS_OP_CREATE {
+        true -> FacetLookup {
+                known: true,
+                facets: FACET_CONTENT_WRITE | FACET_NAMESPACE_MUTATE | FACET_META_MUTATE
+            },
+        false ->
+            match fs_op == FS_OP_OPEN {
+                true -> FacetLookup { known: true, facets: FACET_ALL },
+                false ->
+                    match fs_op == FS_OP_READ {
+                        true -> FacetLookup { known: true, facets: FACET_CONTENT_READ },
+                        false ->
+                            match fs_op == FS_OP_WRITE {
+                                true -> FacetLookup { known: true, facets: FACET_CONTENT_WRITE },
+                                false ->
+                                    match fs_op == FS_OP_REMOVE {
+                                        true -> FacetLookup { known: true, facets: FACET_NAMESPACE_MUTATE },
+                                        false ->
+                                            match fs_op == FS_OP_CREATE_DIR {
+                                                true -> FacetLookup {
+                                                        known: true,
+                                                        facets: FACET_NAMESPACE_MUTATE | FACET_META_MUTATE
+                                                    },
+                                                false ->
+                                                    match fs_op == FS_OP_SET_PERMS {
+                                                        true -> FacetLookup { known: true, facets: FACET_META_MUTATE },
+                                                        false ->
+                                                            match fs_op == FS_OP_READ_META {
+                                                                true -> FacetLookup { known: true, facets: FACET_META_QUERY },
+                                                                false ->
+                                                                    match fs_op == FS_OP_READ_DIR {
+                                                                        true -> FacetLookup { known: true, facets: FACET_DIR_ENUM },
+                                                                        false ->
+                                                                            match fs_op == FS_OP_SYNC_OR_CLOSE {
+                                                                                true -> FacetLookup { known: true, facets: 0u64 },
+                                                                                false -> FacetLookup { known: false, facets: 0u64 }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine is_settled_compiler_builtin_kind(
+    kind: u64
+) -> bool {
+    kind != INTRINSIC_TASK_OR_SEGMENT && kind <= INTRINSIC_PURE_STORAGE_OR_ARITH
+}
