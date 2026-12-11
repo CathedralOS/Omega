@@ -1,0 +1,62 @@
+use scalar_boundary_contracts.omg as sbc;
+
+public trait ScalarBoundaryContractsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    ensures cond
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_boundary_declarations_arguments_and_providers()
+    satisfies ScalarBoundaryContractsTests::run
+    crashes? Trap
+{
+    let domains: [|sbc|::ScalarDomainRow; 2] = [
+        |sbc|::ScalarDomainRow { id: 10u64, carrier_type: 64u64 },
+        |sbc|::ScalarDomainRow { id: 20u64, carrier_type: 32u64 }
+    ];
+    let sets: [|sbc|::QualSetRow; 2] = [
+        |sbc|::QualSetRow { id: 1u64, dom_start: 0u64, dom_count: 1u64 },
+        |sbc|::QualSetRow { id: 2u64, dom_start: 1u64, dom_count: 1u64 }
+    ];
+    let pool: [u64; 2] = [10u64, 20u64];
+    let param_types: [u64; 2] = [64u64, 32u64];
+    let reqs_ok: [|sbc|::ScalarReqRow; 1] = [|sbc|::ScalarReqRow { argument_index: 0u32, domain_id: 10u64 }];
+    let reqs_bad_carrier: [|sbc|::ScalarReqRow; 1] = [|sbc|::ScalarReqRow { argument_index: 1u32, domain_id: 10u64 }];
+    let boundaries_ok: [|sbc|::BoundaryScalarSpec; 1] = [|sbc|::BoundaryScalarSpec { has_scalar_result: true, result_scalar_type: 64u64, result_qual_set: 1u64, param_start: 0u64, param_count: 2u64, req_start: 0u64, req_count: 1u64 }];
+    let boundaries_bad_res: [|sbc|::BoundaryScalarSpec; 1] = [|sbc|::BoundaryScalarSpec { has_scalar_result: true, result_scalar_type: 32u64, result_qual_set: 1u64, param_start: 0u64, param_count: 2u64, req_start: 0u64, req_count: 1u64 }];
+    require_true(|sbc|::validate_declarations(@boundaries_ok[..], @param_types[..], @reqs_ok[..], @domains[..], @sets[..], @pool[..]) == |sbc|::ERR_OK);
+    require_true(|sbc|::validate_declarations(@boundaries_bad_res[..], @param_types[..], @reqs_ok[..], @domains[..], @sets[..], @pool[..]) == |sbc|::ERR_RESULT_CARRIER_MISMATCH);
+    require_true(|sbc|::validate_declarations(@boundaries_ok[..], @param_types[..], @reqs_bad_carrier[..], @domains[..], @sets[..], @pool[..]) == |sbc|::ERR_REQ_CARRIER_MISMATCH);
+
+    // Call-site argument checks
+    let args_ok: [u64; 1] = [100u64];
+    let args_unqual: [u64; 1] = [200u64];
+    let vals: [|sbc|::ValueDeclRow; 2] = [
+        |sbc|::ValueDeclRow { value_id: 100u64, qual_set: 1u64 },
+        |sbc|::ValueDeclRow { value_id: 200u64, qual_set: 0u64 }
+    ];
+    require_true(|sbc|::validate_arguments(@reqs_ok[..], @args_ok[..], @vals[..], @sets[..], @pool[..]) == |sbc|::ERR_OK);
+    require_true(|sbc|::validate_arguments(@reqs_ok[..], @args_unqual[..], @vals[..], @sets[..], @pool[..]) == |sbc|::ERR_ARG_LACKS_DOMAIN);
+
+    // Provider conformance checks
+    let prov_ok: [u64; 2] = [1u64, 0u64];
+    let prov_extra: [u64; 2] = [1u64, 2u64];
+    let empty_reqs: [|sbc|::ScalarReqRow; 0] = [];
+    require_true(|sbc|::validate_provider(@reqs_ok[..], @prov_ok[..], @sets[..], @pool[..]) == |sbc|::ERR_OK);
+    require_true(|sbc|::validate_provider(@reqs_ok[..], @prov_extra[..], @sets[..], @pool[..]) == |sbc|::ERR_PROVIDER_UNDECLARED_DOMAIN);
+    require_true(|sbc|::validate_provider(@empty_reqs[..], @prov_ok[..], @sets[..], @pool[..]) == |sbc|::ERR_PROVIDER_UNDECLARED_DOMAIN);
+}

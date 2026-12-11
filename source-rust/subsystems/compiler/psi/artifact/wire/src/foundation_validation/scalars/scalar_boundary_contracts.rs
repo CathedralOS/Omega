@@ -20,14 +20,12 @@ pub(crate) fn validate_declarations(module: &TerminalModule) -> Result<(), Codec
         .iter()
         .map(|boundary| &boundary.result)
     {
-        if let terminal_psi::BoundaryMachineResult::Scalar(result) = result {
+        if let terminal_psi::BoundaryMachineResult::Scalar(result) = result
+            && !result.qualifications.is_empty()
+        {
             for membership in domains(module, result.qualifications)? {
-                if !module
-                    .types
-                    .scalar_qualifications
-                    .domains
-                    .iter()
-                    .any(|domain| domain.id == *membership && domain.carrier == result.scalar_type)
+                if super::super::scalar_domain(module, *membership)
+                    .is_none_or(|domain| domain.carrier != result.scalar_type)
                 {
                     return malformed("boundary scalar result qualification changes its carrier");
                 }
@@ -35,6 +33,9 @@ pub(crate) fn validate_declarations(module: &TerminalModule) -> Result<(), Codec
         }
     }
     for boundary in &module.interfaces.boundary_machines {
+        if boundary.scalar_domain_requirements.is_empty() {
+            continue;
+        }
         for requirement in &boundary.scalar_domain_requirements {
             let carrier = boundary
                 .scalar_parameters
@@ -61,6 +62,9 @@ pub(crate) fn validate_arguments(
     boundary: &BoundaryMachineDeclaration,
     arguments: &[ValueId],
 ) -> Result<(), CodecError> {
+    if boundary.scalar_domain_requirements.is_empty() {
+        return Ok(());
+    }
     for requirement in &boundary.scalar_domain_requirements {
         let argument = arguments.get(requirement.argument_index as usize).ok_or(
             CodecError::MalformedStructuralFoundation(
@@ -72,7 +76,9 @@ pub(crate) fn validate_arguments(
             .ok_or(CodecError::MalformedStructuralFoundation(
                 "boundary scalar membership has no exact value declaration",
             ))?;
-        if !domains(module, actual.qualifications)?.contains(&requirement.domain) {
+        if actual.qualifications.is_empty()
+            || !domains(module, actual.qualifications)?.contains(&requirement.domain)
+        {
             return malformed("boundary scalar argument lacks its required domain identity");
         }
     }
@@ -85,7 +91,19 @@ pub(crate) fn validate_provider(
     parameters: &[ValueDeclaration],
 ) -> Result<(), CodecError> {
     for (argument_index, parameter) in parameters.iter().enumerate() {
-        for domain in domains(module, parameter.qualifications)? {
+        if parameter.qualifications.is_empty() {
+            continue;
+        }
+        let parameter_domains = domains(module, parameter.qualifications)?;
+        if parameter_domains.is_empty() {
+            continue;
+        }
+        if boundary.scalar_domain_requirements.is_empty() {
+            return malformed(
+                "provider candidate requires scalar membership absent from its boundary",
+            );
+        }
+        for domain in parameter_domains {
             if !boundary.scalar_domain_requirements.iter().any(|required| {
                 required.argument_index as usize == argument_index && required.domain == *domain
             }) {
