@@ -656,19 +656,23 @@ machine OmegaScalarCompiler::term_positive_entry(
 machine OmegaScalarCompiler::order_base(@mutable self, expression: i32) -> i32 {
     let origin: i32 = self.immutable_value_source(expression);
     transition self.value_kinds[origin] {
-        OmegaCheckedValueKind::ExactAddition -> addition(self.parser.binary_expressions[self.value_payloads[origin]])
-        OmegaCheckedValueKind::WidthBoundArithmetic -> width_addition(self.parser.binary_expressions[self.parser.expressions[origin].payload0])
-        OmegaCheckedValueKind::ExactWordArithmetic -> width_addition(self.parser.binary_expressions[self.parser.expressions[origin].payload0])
+        OmegaCheckedValueKind::ExactAddition -> addition(origin, self.parser.binary_expressions[self.value_payloads[origin]])
+        OmegaCheckedValueKind::WidthBoundArithmetic -> width_addition(origin, self.parser.binary_expressions[self.parser.expressions[origin].payload0])
+        OmegaCheckedValueKind::ExactWordArithmetic -> width_addition(origin, self.parser.binary_expressions[self.parser.expressions[origin].payload0])
         _ -> return expression
     }
-    machine width_addition(row: OmegaBinaryExpressionSyntax) {
+    machine width_addition(origin: i32, row: OmegaBinaryExpressionSyntax) {
         transition row.operator {
-            OmegaBinaryOperatorKind::Add -> addition(row)
+            OmegaBinaryOperatorKind::Add -> addition(origin, row)
             _ -> return expression
         }
     }
-    machine addition(row: OmegaBinaryExpressionSyntax) {
-        transition self.interval_literal(row.right) == 1 { true -> return row.left _ -> return expression }
+    machine addition(origin: i32, row: OmegaBinaryExpressionSyntax) {
+        transition (self.interval_literal(row.right) == 1) &&
+            ((origin == expression) || (self.stable_predicate(self.value_states[origin], row.left) == 1)) {
+            true -> return row.left
+            _ -> return expression
+        }
     }
 }
 
@@ -678,19 +682,23 @@ machine OmegaScalarCompiler::order_base(@mutable self, expression: i32) -> i32 {
 machine OmegaScalarCompiler::shifted_order_base(@mutable self, expression: i32) -> i32 {
     let origin: i32 = self.immutable_value_source(expression);
     transition self.value_kinds[origin] {
-        OmegaCheckedValueKind::ExactSubtraction -> difference(self.parser.binary_expressions[self.value_payloads[origin]])
-        OmegaCheckedValueKind::WidthBoundArithmetic -> width_difference(self.parser.binary_expressions[self.parser.expressions[origin].payload0])
-        OmegaCheckedValueKind::ExactWordArithmetic -> width_difference(self.parser.binary_expressions[self.parser.expressions[origin].payload0])
+        OmegaCheckedValueKind::ExactSubtraction -> difference(origin, self.parser.binary_expressions[self.value_payloads[origin]])
+        OmegaCheckedValueKind::WidthBoundArithmetic -> width_difference(origin, self.parser.binary_expressions[self.parser.expressions[origin].payload0])
+        OmegaCheckedValueKind::ExactWordArithmetic -> width_difference(origin, self.parser.binary_expressions[self.parser.expressions[origin].payload0])
         _ -> return self.order_base(expression)
     }
-    machine width_difference(row: OmegaBinaryExpressionSyntax) {
+    machine width_difference(origin: i32, row: OmegaBinaryExpressionSyntax) {
         transition row.operator {
-            OmegaBinaryOperatorKind::Subtract -> difference(row)
+            OmegaBinaryOperatorKind::Subtract -> difference(origin, row)
             _ -> return self.order_base(expression)
         }
     }
-    machine difference(row: OmegaBinaryExpressionSyntax) {
-        transition self.interval_literal(row.right) == 1 { true -> return row.left _ -> return expression }
+    machine difference(origin: i32, row: OmegaBinaryExpressionSyntax) {
+        transition (self.interval_literal(row.right) == 1) &&
+            ((origin == expression) || (self.stable_predicate(self.value_states[origin], row.left) == 1)) {
+            true -> return row.left
+            _ -> return expression
+        }
     }
 }
 
@@ -864,7 +872,7 @@ machine OmegaScalarCompiler::derived_scalar_order(
         OmegaCheckedValueKind::MatchExpr -> left_match(origin)
         OmegaCheckedValueKind::JoinedMatchValue ->
             return self.joined_match_scalar_upper(source, state_index, self.value_payloads[origin], right, strict)
-        OmegaCheckedValueKind::ExactSubtraction -> sub(self.parser.binary_expressions[self.value_payloads[origin]])
+        OmegaCheckedValueKind::ExactSubtraction -> sub(origin, self.parser.binary_expressions[self.value_payloads[origin]])
         OmegaCheckedValueKind::WordOperation -> word_op(origin, self.parser.binary_expressions[self.parser.expressions[origin].payload0])
         OmegaCheckedValueKind::ExactAddition -> midpoint_left(origin, self.parser.binary_expressions[self.value_payloads[origin]])
         OmegaCheckedValueKind::ExactWordArithmetic -> midpoint_word(origin, self.parser.binary_expressions[self.parser.expressions[origin].payload0])
@@ -887,6 +895,7 @@ machine OmegaScalarCompiler::derived_scalar_order(
     machine midpoint_word(origin: i32, row: OmegaBinaryExpressionSyntax) {
         transition row.operator {
             OmegaBinaryOperatorKind::Add -> midpoint_left(origin, row)
+            OmegaBinaryOperatorKind::Subtract -> sub(origin, row)
             _ -> right_sum(self.immutable_value_source(right))
         }
     }
@@ -943,9 +952,11 @@ machine OmegaScalarCompiler::derived_scalar_order(
             _ -> right_sum(self.immutable_value_source(right))
         }
     }
-    machine sub(row: OmegaBinaryExpressionSyntax) {
-        transition self.prove_actual_scalar_order(source, state_index, before, row.left, right, guard, truth, strict) {
-            1 -> return 1
+    machine sub(origin: i32, row: OmegaBinaryExpressionSyntax) {
+        transition (omega_unsigned_width(self.cell_types[49152 + origin]) > 0) &&
+            ((origin == left) || (self.stable_predicate(state_index, row.left) == 1)) &&
+            (self.prove_actual_scalar_order(source, state_index, before, row.left, right, guard, truth, strict) == 1) {
+            true -> return 1
             _ -> right_sum(self.immutable_value_source(right))
         }
     }
@@ -1648,7 +1659,7 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
     // similarly inherit slice-length bounds from their bounding operands.
     machine subtraction(expr: i32) {
         transition self.value_kinds[expr] {
-            OmegaCheckedValueKind::ExactSubtraction -> difference(self.parser.binary_expressions[self.value_payloads[expr]])
+            OmegaCheckedValueKind::ExactSubtraction -> difference(expr, self.parser.binary_expressions[self.value_payloads[expr]])
             OmegaCheckedValueKind::MatchExpr -> match_length(expr)
             OmegaCheckedValueKind::WordOperation -> word_op_length(expr, self.parser.binary_expressions[self.parser.expressions[expr].payload0])
             OmegaCheckedValueKind::ExactAddition -> midpoint_len_add(expr, self.parser.binary_expressions[self.value_payloads[expr]])
@@ -1697,6 +1708,7 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
     machine midpoint_len_word(expr: i32, row: OmegaBinaryExpressionSyntax) {
         transition row.operator {
             OmegaBinaryOperatorKind::Add -> midpoint_len_add(expr, row)
+            OmegaBinaryOperatorKind::Subtract -> difference(expr, row)
             _ -> entry_minimum()
         }
     }
@@ -1759,9 +1771,31 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
             _ -> entry_minimum()
         }
     }
-    machine difference(row: OmegaBinaryExpressionSyntax) {
+    machine difference(expr: i32, row: OmegaBinaryExpressionSyntax) {
+        transition (omega_unsigned_width(self.cell_types[49152 + expr]) > 0) &&
+            ((expr == index) ||
+             ((self.stable_predicate(state_index, row.left) == 1) && (self.stable_predicate(state_index, row.right) == 1))) {
+            true -> difference_slice(row)
+            _ -> entry_minimum()
+        }
+    }
+    machine difference_slice(row: OmegaBinaryExpressionSyntax) {
         transition self.slice_length_operand(row.left, slot) {
             1 -> difference_strict(row.right)
+            _ -> difference_minuend(row)
+        }
+    }
+    machine difference_minuend(row: OmegaBinaryExpressionSyntax) {
+        transition self.prove_index_at_length(source, state_index, before, row.left, slot, guard, truth, strict) {
+            1 -> return 1
+            _ -> difference_minuend_strict(row)
+        }
+    }
+    machine difference_minuend_strict(row: OmegaBinaryExpressionSyntax) {
+        transition (strict == 1) &&
+            (self.prove_bound(source, state_index, before, row.right, 1, -1, guard, truth) == 1) &&
+            (self.prove_index_at_length(source, state_index, before, row.left, slot, guard, truth, 0) == 1) {
+            true -> return 1
             _ -> entry_minimum()
         }
     }
