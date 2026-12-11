@@ -468,7 +468,7 @@ machine read_borrowed_array_element_field(
             );
             let carrier: u16 = |psi|::strip_domains(prog, field.type_id);
             let scalar: bool = |psi|::int_bit_width(carrier) > 0 || |psi|::is_float_type(carrier) || carrier == |psi|::TY_BOOL;
-            transition field.found && scalar && field.byte_off < stride {
+            transition field.found && scalar && field.byte_off < stride && stride <= 65535 && length <= 16777215 {
                 true ->
                     |llfp|::emit_array_field_read(
                         name_token + 1,

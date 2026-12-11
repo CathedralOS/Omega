@@ -1244,8 +1244,10 @@ machine lower_machine_core(
     {
         transition declaration > 0 && declaration < |arena|::MAX_DECLS {
             true -> {
+                let machine_declaration: |ptab|::Decl = prog.decls[declaration];
                 let guards: |ptab|::CrashGuardSpans = prog.effects.crash_guards[declaration];
-                emit_crash_guard_observation(guards.trap, ir) && emit_crash_guard_observation(guards.abort, ir)
+                (machine_declaration.gparam_count != 0 || machine_declaration.mono_origin_decl != 0) || (emit_crash_guard_observation(guards.trap, ir)
+                    && emit_crash_guard_observation(guards.abort, ir))
             },
             _ -> false
         }
