@@ -67,14 +67,14 @@ pub mod field_identities {
             self.by_key
                 .binary_search_by(|(existing, _)| existing.cmp(key))
                 .ok()
-                .map(|index| self.by_key[index].1.value)
+                .map(|field_index| self.by_key[field_index].1.value)
         }
 
         pub fn named(&self, name: &str) -> Option<&'fields Field> {
             self.by_name
                 .binary_search_by_key(&name, |&(existing, _)| existing)
                 .ok()
-                .map(|index| self.by_name[index].1)
+                .map(|field_index| self.by_name[field_index].1)
         }
 
         pub fn fields_by_key(
@@ -113,26 +113,28 @@ pub mod field_identities {
                 },
             ));
         }
-        indexed.by_name.sort_by(|left, right| left.0.cmp(right.0));
-        for pair in indexed.by_name.windows(2) {
-            if pair[0].0 == pair[1].0 {
-                let name = pair[1].0;
-                return Err(MaterializationDiagnostic(format!(
-                    "{kind} field `{name}` is {duplicate_verb} more than once"
-                )));
+        if indexed.by_name.len() > 1 {
+            indexed.by_name.sort_by(|left, right| left.0.cmp(right.0));
+            for pair in indexed.by_name.windows(2) {
+                if pair[0].0 == pair[1].0 {
+                    let name = pair[1].0;
+                    return Err(MaterializationDiagnostic(format!(
+                        "{kind} field `{name}` is {duplicate_verb} more than once"
+                    )));
+                }
             }
-        }
-        indexed.by_key.sort_by(|left, right| left.0.cmp(&right.0));
-        for pair in indexed.by_key.windows(2) {
-            if pair[0].0 == pair[1].0 {
-                let field = &pair[1].1;
-                return Err(MaterializationDiagnostic(format!(
-                    "{kind} field `{}` repeats stable member identity #{}",
-                    field.name,
-                    field
-                        .member_identity
-                        .expect("only numbered fields can collide after name validation")
-                )));
+            indexed.by_key.sort_by(|left, right| left.0.cmp(&right.0));
+            for pair in indexed.by_key.windows(2) {
+                if pair[0].0 == pair[1].0 {
+                    let field = &pair[1].1;
+                    return Err(MaterializationDiagnostic(format!(
+                        "{kind} field `{}` repeats stable member identity #{}",
+                        field.name,
+                        field
+                            .member_identity
+                            .expect("only numbered fields can collide after name validation")
+                    )));
+                }
             }
         }
         Ok(indexed)
@@ -146,7 +148,7 @@ pub mod field_identities {
     ) -> Result<(), MaterializationDiagnostic> {
         let mut covered = vec![false; supplied.by_key.len()];
         for entry in &layout.entries {
-            let Ok(index) = supplied.by_key.binary_search_by(|(existing, _)| {
+            let Ok(field_index) = supplied.by_key.binary_search_by(|(existing, _)| {
                 cmp_field_key_parts(existing, &entry.field, entry.member_identity)
             }) else {
                 let suffix = stable_identity_suffix(entry.member_identity);
@@ -155,7 +157,7 @@ pub mod field_identities {
                     entry.field
                 )));
             };
-            covered[index] = true;
+            covered[field_index] = true;
         }
         if let Some((_, (_, field))) = covered
             .iter()
@@ -202,6 +204,9 @@ pub mod field_identities {
             let key = (member_identity, member_identity.is_none().then_some(field));
             identity_names.push((key, field));
             name_identities.push((field, key));
+        }
+        if identity_names.len() <= 1 {
+            return Ok(());
         }
         identity_names.sort_by(|left, right| left.0.cmp(&right.0));
         for pair in identity_names.windows(2) {
@@ -469,7 +474,11 @@ pub mod scalar_fragments {
                 width,
             ),
         };
-        if container_width == 0 || container_width > 64 || container_width % 8 != 0 || width == 0 {
+        if container_width == 0
+            || container_width > 64
+            || !container_width.is_multiple_of(8)
+            || width == 0
+        {
             return Err(MaterializationDiagnostic(format!(
                 "{field_kind} field `{field_display}` uses a materializer-incompatible placement"
             )));
@@ -575,6 +584,8 @@ mod tests {
         MaterializationFieldKey, index_supplied_fields, validate_materialization_field_identities,
         validate_supplied_field_coverage,
     };
+    use super::field_values::{AggregateFieldSchema, ScalarFieldValue};
+    use super::scalar_fragments::{materializer_scalar_window, validate_fragment};
     use crate::layout_reports::{LayoutFieldEntryReport, LayoutPlacementReport, LayoutPlanReport};
 
     fn entry(field: &str, member_identity: Option<u64>) -> LayoutFieldEntryReport {
@@ -644,5 +655,90 @@ mod tests {
 
         let refragmented = report(vec![entry("a", Some(1)), entry("a", Some(2))]);
         assert!(validate_materialization_field_identities(&refragmented).is_err());
+    }
+
+    #[test]
+    fn scalar_values_repeated_aggregates_and_windows() {
+        assert!(ScalarFieldValue::new("byte", 8, 255).is_ok());
+        assert!(ScalarFieldValue::new("wide", 64, u64::MAX).is_ok());
+        assert!(ScalarFieldValue::new("zero", 0, 0).is_err());
+        assert!(ScalarFieldValue::new("overflow", 8, 256).is_err());
+
+        let repeated = AggregateFieldSchema::new_repeated("items", 12, 4, 5).unwrap();
+        assert_eq!(repeated.byte_size, 60);
+        assert!(AggregateFieldSchema::new_repeated("empty", 0, 4, 5).is_err());
+        assert!(AggregateFieldSchema::new_repeated("bad_align", 8, 6, 2).is_err());
+        assert!(AggregateFieldSchema::new_repeated("overflow", 1 << 32, 8, 1 << 32).is_err());
+
+        assert_eq!(
+            materializer_scalar_window(
+                LayoutPlacementReport::At { offset: 8 },
+                32,
+                "scalar",
+                "whole"
+            )
+            .unwrap(),
+            (8, 32, 0, 0, 32)
+        );
+        assert_eq!(
+            materializer_scalar_window(
+                LayoutPlacementReport::Bits {
+                    container: 4,
+                    container_width: 32,
+                    destination_lsb: 8,
+                    source_lsb: 16,
+                    width: 12,
+                },
+                32,
+                "scalar",
+                "split"
+            )
+            .unwrap(),
+            (4, 32, 8, 16, 12)
+        );
+        assert!(
+            materializer_scalar_window(
+                LayoutPlacementReport::At { offset: 0 },
+                12,
+                "scalar",
+                "bad"
+            )
+            .is_err()
+        );
+        assert!(
+            materializer_scalar_window(
+                LayoutPlacementReport::Bits {
+                    container: 0,
+                    container_width: 32,
+                    destination_lsb: 0,
+                    source_lsb: 24,
+                    width: 16,
+                },
+                32,
+                "scalar",
+                "src_oob"
+            )
+            .is_err()
+        );
+        assert!(
+            materializer_scalar_window(
+                LayoutPlacementReport::Bits {
+                    container: 0,
+                    container_width: 16,
+                    destination_lsb: 12,
+                    source_lsb: 0,
+                    width: 8,
+                },
+                32,
+                "scalar",
+                "dst_oob"
+            )
+            .is_err()
+        );
+
+        assert!(validate_fragment(16, "ok", 8, 32, 4, 0, 12).is_ok());
+        assert!(validate_fragment(16, "dst_oob", 8, 24, 20, 0, 8).is_err());
+        assert!(validate_fragment(16, "buf_oob", 14, 32, 0, 0, 32).is_err());
+        assert!(validate_fragment(16, "bad_width", 0, 12, 0, 0, 4).is_err());
     }
 }
