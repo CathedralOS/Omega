@@ -877,13 +877,16 @@ mod tests {
     fn chunks_mut_filter_flat_map_and_min_len_step_propagation() {
         let budget = ExecutionBudget::with_workers(4).unwrap();
         budget.run(|| {
-            let mut buf: Vec<usize> = (0..17).collect();
-            buf.par_chunks_mut(5).for_each(|chunk| {
+            let mut chunked_values: Vec<usize> = (0..17).collect();
+            chunked_values.par_chunks_mut(5).for_each(|chunk| {
                 for item in chunk {
                     *item *= 3;
                 }
             });
-            assert_eq!(buf, (0..17).map(|x| x * 3).collect::<Vec<_>>());
+            assert_eq!(
+                chunked_values,
+                (0..17).map(|value| value * 3).collect::<Vec<_>>()
+            );
 
             let evens: Vec<usize> = (0..64usize)
                 .into_par_iter()
