@@ -1,0 +1,1225 @@
+// Stage 05 bound callable shape formations and static contract indexing.
+// 1:1 port of source-rust/.../05_prepared-typed-trees-to-lowered-program/src/callables/
+// {formations.rs, static_contracts.rs} with stack-inline bitsets and sortedness fast paths.
+
+public data SymbolKey [copy] {
+    arena_index: u64;
+    generation: u64;
+}
+
+public data VisibleParameterOccurrence [copy] {
+    ordinal: u64;
+    symbol: SymbolKey;
+}
+
+public data SignatureParameterSpec [copy] {
+    symbol: SymbolKey;
+    mode_tag: u64;
+    type_id: u64;
+    is_access_view: bool;
+}
+
+public data CallableShapeSpec [copy] {
+    generic_arity: u64;
+    has_entry: bool;
+    has_return_type: bool;
+    return_type_id: u64;
+}
+
+public data FormationFailureRow [copy] {
+    // 1 = NoEntry, 2 = GenericArity, 3 = ParameterArity, 4 = ParameterMode,
+    // 5 = ParameterType, 6 = ReturnType.
+    cause_tag: u64;
+    position: u64;
+    actual_arity: u64;
+    expected_type_id: u64;
+    actual_type_id: u64;
+}
+
+public data FormationCheckResult [copy] {
+    // 0 = OK, 1 = NotBoundary, 2 = LostParameterOccurrence,
+    // 3 = NonAscendingProjection, 4 = UnresolvedType, 5 = CapacityExceeded.
+    defect_code: u64;
+    failure_count: u64;
+    unique_types_visited: u64;
+}
+
+public data FormedConformanceRow [copy] {
+    declaration: SymbolKey;
+    has_application: bool;
+    application_hash: u64;
+    questions_start: u64;
+    questions_end: u64;
+}
+
+public data RecordBindingLocation [copy] {
+    parameter: SymbolKey;
+    schema: SymbolKey;
+    binding_ordinal: u64;
+}
+
+public data SchemaHeaderRow [copy] {
+    declaration: SymbolKey;
+    binding_count: u64;
+}
+
+public data BinarySearchResult [copy] {
+    found: bool;
+    position: u64;
+}
+
+public data RecordBindingLookup [copy] {
+    found: bool;
+    schema_position: u64;
+    binding_ordinal: u64;
+}
+
+public data InsertBindingResult [copy] {
+    // 0 = OK, 1 = MissingSchema, 2 = DuplicateParameter, 3 = CapacityExceeded.
+    status: u64;
+    new_binding_count: u64;
+    assigned_ordinal: u64;
+}
+
+public data PublishInvocationsResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
+// Stack-inline 256-bit visited set for TypeResolution (replaces Vec<bool> for <= 256 nodes).
+public data TypeVisitBitset [copy] {
+    words: [u64; 4];
+    visited_count: u64;
+}
+
+public const DEFECT_OK: u64 = 0u64;
+public const DEFECT_NOT_BOUNDARY: u64 = 1u64;
+public const DEFECT_LOST_PARAMETER_OCCURRENCE: u64 = 2u64;
+public const DEFECT_NON_ASCENDING_PROJECTION: u64 = 3u64;
+public const DEFECT_UNRESOLVED_TYPE: u64 = 4u64;
+public const DEFECT_CAPACITY_EXCEEDED: u64 = 5u64;
+
+public const CAUSE_NO_ENTRY: u64 = 1u64;
+public const CAUSE_GENERIC_ARITY: u64 = 2u64;
+public const CAUSE_PARAMETER_ARITY: u64 = 3u64;
+public const CAUSE_PARAMETER_MODE: u64 = 4u64;
+public const CAUSE_PARAMETER_TYPE: u64 = 5u64;
+public const CAUSE_RETURN_TYPE: u64 = 6u64;
+
+public const BINDING_STATUS_OK: u64 = 0u64;
+public const BINDING_STATUS_MISSING_SCHEMA: u64 = 1u64;
+public const BINDING_STATUS_DUPLICATE_PARAMETER: u64 = 2u64;
+public const BINDING_STATUS_CAPACITY_EXCEEDED: u64 = 3u64;
+
+public machine empty_symbol_key(
+) -> SymbolKey {
+    SymbolKey { arena_index: 0u64, generation: 0u64 }
+}
+
+public machine symbol_keys_equal(
+    lhs: SymbolKey,
+    rhs: SymbolKey
+) -> bool {
+    lhs.arena_index == rhs.arena_index && lhs.generation == rhs.generation
+}
+
+// Returns 0 for <, 1 for ==, 2 for >.
+public machine compare_symbol_key(
+    lhs: SymbolKey,
+    rhs: SymbolKey
+) -> u64 {
+    match lhs.arena_index < rhs.arena_index {
+        true -> 0u64,
+        false -> {
+            match lhs.arena_index > rhs.arena_index {
+                true -> 2u64,
+                false -> {
+                    match lhs.generation < rhs.generation {
+                        true -> 0u64,
+                        false -> {
+                            match lhs.generation > rhs.generation {
+                                true -> 2u64,
+                                false -> 1u64
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine empty_param_spec(
+) -> SignatureParameterSpec {
+    SignatureParameterSpec {
+        symbol: empty_symbol_key(),
+        mode_tag: 0u64,
+        type_id: 0u64,
+        is_access_view: false
+    }
+}
+
+public machine empty_failure_row(
+) -> FormationFailureRow {
+    FormationFailureRow {
+        cause_tag: 0u64,
+        position: 0u64,
+        actual_arity: 0u64,
+        expected_type_id: 0u64,
+        actual_type_id: 0u64
+    }
+}
+
+public machine empty_type_visit_bitset(
+) -> TypeVisitBitset {
+    TypeVisitBitset { words: [0u64, 0u64, 0u64, 0u64], visited_count: 0u64 }
+}
+
+// Marks type_id in the 256-bit inline visited bitset.
+// type_id == 0 denotes an unresolved type and returns ok = false.
+public data MarkTypeResult [copy] {
+    ok: bool;
+    bitset: TypeVisitBitset;
+}
+
+const MAX_U64_COUNT: u64 = 18446744073709551615u64;
+
+machine saturating_inc_u64(
+    value: u64
+) -> u64 {
+    match value < MAX_U64_COUNT {
+        true -> value + 1u64,
+        false -> value
+    }
+}
+
+public machine mark_type_visited(
+    bitset: TypeVisitBitset,
+    type_id: u64
+) -> MarkTypeResult {
+    match type_id == 0u64 {
+        true -> MarkTypeResult { ok: false, bitset: bitset },
+        false -> {
+            let slot: u64 = type_id - 1u64;
+            let next_count: u64 = saturating_inc_u64(bitset.visited_count);
+            match slot < 256u64 {
+                false -> MarkTypeResult {
+                        ok: true,
+                        bitset: TypeVisitBitset { words: bitset.words, visited_count: next_count }
+                    },
+                true -> {
+                    let word_idx: u64 = slot / 64u64;
+                    let bit_idx: u64 = slot % 64u64;
+                    let mask: u64 = 1u64 << bit_idx;
+                    let mut_words: [u64; 4] = bitset.words;
+                    match word_idx {
+                        0u64 -> {
+                            match (mut_words[0u64] & mask) != 0u64 {
+                                true -> MarkTypeResult { ok: true, bitset: bitset },
+                                false ->
+                                    MarkTypeResult {
+                                        ok: true,
+                                        bitset: TypeVisitBitset {
+                                            words: [
+                                                mut_words[0u64] | mask,
+                                                mut_words[1u64],
+                                                mut_words[2u64],
+                                                mut_words[3u64]
+                                            ],
+                                            visited_count: next_count
+                                        }
+                                    }
+                            }
+                        },
+                        1u64 -> {
+                            match (mut_words[1u64] & mask) != 0u64 {
+                                true -> MarkTypeResult { ok: true, bitset: bitset },
+                                false ->
+                                    MarkTypeResult {
+                                        ok: true,
+                                        bitset: TypeVisitBitset {
+                                            words: [
+                                                mut_words[0u64],
+                                                mut_words[1u64] | mask,
+                                                mut_words[2u64],
+                                                mut_words[3u64]
+                                            ],
+                                            visited_count: next_count
+                                        }
+                                    }
+                            }
+                        },
+                        2u64 -> {
+                            match (mut_words[2u64] & mask) != 0u64 {
+                                true -> MarkTypeResult { ok: true, bitset: bitset },
+                                false ->
+                                    MarkTypeResult {
+                                        ok: true,
+                                        bitset: TypeVisitBitset {
+                                            words: [
+                                                mut_words[0u64],
+                                                mut_words[1u64],
+                                                mut_words[2u64] | mask,
+                                                mut_words[3u64]
+                                            ],
+                                            visited_count: next_count
+                                        }
+                                    }
+                            }
+                        },
+                        _ -> {
+                            match (mut_words[3u64] & mask) != 0u64 {
+                                true -> MarkTypeResult { ok: true, bitset: bitset },
+                                false ->
+                                    MarkTypeResult {
+                                        ok: true,
+                                        bitset: TypeVisitBitset {
+                                            words: [
+                                                mut_words[0u64],
+                                                mut_words[1u64],
+                                                mut_words[2u64],
+                                                mut_words[3u64] | mask
+                                            ],
+                                            visited_count: next_count
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine project_visible_parameters_step(
+    required_params: @[SignatureParameterSpec],
+    required_param_count: u64,
+    occurrences: @[VisibleParameterOccurrence],
+    occurrence_count: u64,
+    idx: u64,
+    has_prev: bool,
+    prev_ordinal: u64,
+    projected_out: @mutable [SignatureParameterSpec]
+) -> u64
+    requires required_param_count <= required_params.length
+    requires occurrence_count <= occurrences.length
+    requires idx <= occurrence_count
+    terminates by occurrence_count - idx
+{
+    match idx < occurrence_count {
+        false -> DEFECT_OK,
+        true -> {
+            match idx < projected_out.length {
+                false -> DEFECT_CAPACITY_EXCEEDED,
+                true -> {
+                    let occ: VisibleParameterOccurrence = occurrences[idx];
+                    match occ.ordinal < required_param_count {
+                        false -> DEFECT_LOST_PARAMETER_OCCURRENCE,
+                        true -> {
+                            let param: SignatureParameterSpec = required_params[occ.ordinal];
+                            match symbol_keys_equal(param.symbol, occ.symbol) {
+                                false -> DEFECT_LOST_PARAMETER_OCCURRENCE,
+                                true -> {
+                                    match has_prev && occ.ordinal <= prev_ordinal {
+                                        true -> DEFECT_NON_ASCENDING_PROJECTION,
+                                        false -> {
+                                            projected_out[idx] = param;
+                                            project_visible_parameters_step(
+                                                required_params,
+                                                required_param_count,
+                                                occurrences,
+                                                occurrence_count,
+                                                idx + 1u64,
+                                                true,
+                                                occ.ordinal,
+                                                projected_out
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data FilterVisibleResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
+machine filter_visible_actual_step(
+    actual_params: @[SignatureParameterSpec],
+    actual_param_count: u64,
+    idx: u64,
+    written: u64,
+    visible_out: @mutable [SignatureParameterSpec]
+) -> FilterVisibleResult
+    requires actual_param_count <= actual_params.length
+    requires idx <= actual_param_count
+    terminates by actual_param_count - idx
+{
+    match idx < actual_param_count {
+        false -> FilterVisibleResult { ok: true, count: written },
+        true -> {
+            let param: SignatureParameterSpec = actual_params[idx];
+            match param.is_access_view {
+                true -> filter_visible_actual_step(actual_params, actual_param_count, idx + 1u64, written, visible_out),
+                false -> {
+                    match written < visible_out.length {
+                        false -> FilterVisibleResult { ok: false, count: written },
+                        true -> {
+                            visible_out[written] = param;
+                            filter_visible_actual_step(actual_params, actual_param_count, idx + 1u64, written + 1u64, visible_out)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine resolve_param_types_step(
+    params: @[SignatureParameterSpec],
+    count: u64,
+    idx: u64,
+    bitset: TypeVisitBitset
+) -> MarkTypeResult
+    requires count <= params.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        false -> MarkTypeResult { ok: true, bitset: bitset },
+        true -> {
+            let res: MarkTypeResult = mark_type_visited(bitset, params[idx].type_id);
+            match res.ok {
+                false -> res,
+                true -> resolve_param_types_step(params, count, idx + 1u64, res.bitset)
+            }
+        }
+    }
+}
+
+public data CompareParamsResult [copy] {
+    defect_code: u64;
+    failure_count: u64;
+}
+
+machine compare_params_step(
+    projected: @[SignatureParameterSpec],
+    visible: @[SignatureParameterSpec],
+    count: u64,
+    idx: u64,
+    failure_count: u64,
+    failures_out: @mutable [FormationFailureRow]
+) -> CompareParamsResult
+    requires count <= projected.length
+    requires count <= visible.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        false -> CompareParamsResult { defect_code: DEFECT_OK, failure_count: failure_count },
+        true -> {
+            let req_p: SignatureParameterSpec = projected[idx];
+            let act_p: SignatureParameterSpec = visible[idx];
+            mutable next_failures: u64 = failure_count;
+            mutable cap_err: bool = false;
+            match req_p.mode_tag == act_p.mode_tag {
+                true -> {
+                },
+                false -> {
+                    match next_failures < failures_out.length {
+                        false -> {
+                            cap_err = true;
+                        },
+                        true -> {
+                            failures_out[next_failures] = FormationFailureRow {
+                                cause_tag: CAUSE_PARAMETER_MODE,
+                                position: idx,
+                                actual_arity: 0u64,
+                                expected_type_id: req_p.type_id,
+                                actual_type_id: act_p.type_id
+                            };
+                            next_failures = next_failures + 1u64;
+                        }
+                    };
+                }
+            };
+            match cap_err {
+                true -> CompareParamsResult {
+                        defect_code: DEFECT_CAPACITY_EXCEEDED,
+                        failure_count: next_failures
+                    },
+                false -> {
+                    match req_p.type_id == act_p.type_id {
+                        true -> compare_params_step(projected, visible, count, idx + 1u64, next_failures, failures_out),
+                        false -> {
+                            match next_failures < failures_out.length {
+                                false -> CompareParamsResult {
+                                        defect_code: DEFECT_CAPACITY_EXCEEDED,
+                                        failure_count: next_failures
+                                    },
+                                true -> {
+                                    failures_out[next_failures] = FormationFailureRow {
+                                        cause_tag: CAUSE_PARAMETER_TYPE,
+                                        position: idx,
+                                        actual_arity: 0u64,
+                                        expected_type_id: req_p.type_id,
+                                        actual_type_id: act_p.type_id
+                                    };
+                                    compare_params_step(projected, visible, count, idx + 1u64, next_failures + 1u64, failures_out)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Checks one bound callable's calling shape against its projected boundary requirement.
+public machine check_bound_callable_shape(
+    schema_is_boundary: bool,
+    required_spec: CallableShapeSpec,
+    required_params: @[SignatureParameterSpec],
+    required_param_count: u64,
+    visible_occurrences: @[VisibleParameterOccurrence],
+    occurrence_count: u64,
+    actual_spec: CallableShapeSpec,
+    actual_params: @[SignatureParameterSpec],
+    actual_param_count: u64,
+    projected_scratch: @mutable [SignatureParameterSpec],
+    visible_scratch: @mutable [SignatureParameterSpec],
+    failures_out: @mutable [FormationFailureRow]
+) -> FormationCheckResult
+    requires required_param_count <= required_params.length
+    requires occurrence_count <= visible_occurrences.length
+    requires actual_param_count <= actual_params.length
+    requires occurrence_count <= projected_scratch.length
+{
+    match schema_is_boundary {
+        false -> FormationCheckResult {
+                defect_code: DEFECT_NOT_BOUNDARY,
+                failure_count: 0u64,
+                unique_types_visited: 0u64
+            },
+        true -> {
+            let proj_defect: u64 = project_visible_parameters_step(
+                required_params,
+                required_param_count,
+                visible_occurrences,
+                occurrence_count,
+                0u64,
+                false,
+                0u64,
+                projected_scratch
+            );
+            match proj_defect == DEFECT_OK {
+                false -> FormationCheckResult {
+                        defect_code: proj_defect,
+                        failure_count: 0u64,
+                        unique_types_visited: 0u64
+                    },
+                true -> {
+                    match actual_spec.has_entry {
+                        false -> {
+                            match 0u64 < failures_out.length {
+                                false -> FormationCheckResult {
+                                        defect_code: DEFECT_CAPACITY_EXCEEDED,
+                                        failure_count: 0u64,
+                                        unique_types_visited: 0u64
+                                    },
+                                true -> {
+                                    failures_out[0u64] = FormationFailureRow {
+                                        cause_tag: CAUSE_NO_ENTRY,
+                                        position: 0u64,
+                                        actual_arity: 0u64,
+                                        expected_type_id: 0u64,
+                                        actual_type_id: 0u64
+                                    };
+                                    FormationCheckResult {
+                                        defect_code: DEFECT_OK,
+                                        failure_count: 1u64,
+                                        unique_types_visited: 0u64
+                                    }
+                                }
+                            }
+                        },
+                        true -> {
+                            let filtered: FilterVisibleResult = filter_visible_actual_step(actual_params, actual_param_count, 0u64, 0u64, visible_scratch);
+                            match filtered.ok {
+                                false -> FormationCheckResult {
+                                        defect_code: DEFECT_CAPACITY_EXCEEDED,
+                                        failure_count: 0u64,
+                                        unique_types_visited: 0u64
+                                    },
+                                true -> {
+                                    let bitset0: TypeVisitBitset = empty_type_visit_bitset();
+                                    let res_req: MarkTypeResult = resolve_param_types_step(projected_scratch, occurrence_count, 0u64, bitset0);
+                                    match res_req.ok {
+                                        false ->
+                                            FormationCheckResult {
+                                                defect_code: DEFECT_UNRESOLVED_TYPE,
+                                                failure_count: 0u64,
+                                                unique_types_visited: res_req.bitset.visited_count
+                                            },
+                                        true -> {
+                                            match filtered.count <= visible_scratch.length {
+                                                false ->
+                                                    FormationCheckResult {
+                                                        defect_code: DEFECT_CAPACITY_EXCEEDED,
+                                                        failure_count: 0u64,
+                                                        unique_types_visited: res_req.bitset.visited_count
+                                                    },
+                                                true -> {
+                                                    let res_act: MarkTypeResult = resolve_param_types_step(
+                                                        visible_scratch,
+                                                        filtered.count,
+                                                        0u64,
+                                                        res_req.bitset
+                                                    );
+                                                    match res_act.ok {
+                                                        false ->
+                                                            FormationCheckResult {
+                                                                defect_code: DEFECT_UNRESOLVED_TYPE,
+                                                                failure_count: 0u64,
+                                                                unique_types_visited: res_act.bitset.visited_count
+                                                            },
+                                                        true -> {
+                                                            mutable bitset_ret: TypeVisitBitset = res_act.bitset;
+                                                            mutable ret_ok: bool = true;
+                                                            match required_spec.has_return_type {
+                                                                false -> {
+                                                                },
+                                                                true -> {
+                                                                    let rr: MarkTypeResult = mark_type_visited(bitset_ret, required_spec.return_type_id);
+                                                                    ret_ok = rr.ok;
+                                                                    bitset_ret = rr.bitset;
+                                                                }
+                                                            };
+                                                            match ret_ok && actual_spec.has_return_type {
+                                                                false -> {
+                                                                },
+                                                                true -> {
+                                                                    let ra: MarkTypeResult = mark_type_visited(bitset_ret, actual_spec.return_type_id);
+                                                                    ret_ok = ra.ok;
+                                                                    bitset_ret = ra.bitset;
+                                                                }
+                                                            };
+                                                            match ret_ok {
+                                                                false ->
+                                                                    FormationCheckResult {
+                                                                        defect_code: DEFECT_UNRESOLVED_TYPE,
+                                                                        failure_count: 0u64,
+                                                                        unique_types_visited: bitset_ret.visited_count
+                                                                    },
+                                                                true -> {
+                                                                    mutable fail_count: u64 = 0u64;
+                                                                    mutable cap_err: bool = false;
+                                                                    match required_spec.generic_arity == actual_spec.generic_arity {
+                                                                        true -> {
+                                                                        },
+                                                                        false -> {
+                                                                            match fail_count < failures_out.length {
+                                                                                false -> {
+                                                                                    cap_err = true;
+                                                                                },
+                                                                                true -> {
+                                                                                    failures_out[fail_count] = FormationFailureRow {
+                                                                                        cause_tag: CAUSE_GENERIC_ARITY,
+                                                                                        position: 0u64,
+                                                                                        actual_arity: actual_spec.generic_arity,
+                                                                                        expected_type_id: 0u64,
+                                                                                        actual_type_id: 0u64
+                                                                                    };
+                                                                                    fail_count = fail_count + 1u64;
+                                                                                }
+                                                                            };
+                                                                        }
+                                                                    };
+                                                                    match cap_err {
+                                                                        true ->
+                                                                            FormationCheckResult {
+                                                                                defect_code: DEFECT_CAPACITY_EXCEEDED,
+                                                                                failure_count: fail_count,
+                                                                                unique_types_visited: bitset_ret.visited_count
+                                                                            },
+                                                                        false -> {
+                                                                            match filtered.count == occurrence_count {
+                                                                                false -> {
+                                                                                    match fail_count < failures_out.length {
+                                                                                        false -> {
+                                                                                            cap_err = true;
+                                                                                        },
+                                                                                        true -> {
+                                                                                            failures_out[fail_count] = FormationFailureRow {
+                                                                                                cause_tag: CAUSE_PARAMETER_ARITY,
+                                                                                                position: 0u64,
+                                                                                                actual_arity: filtered.count,
+                                                                                                expected_type_id: 0u64,
+                                                                                                actual_type_id: 0u64
+                                                                                            };
+                                                                                            fail_count = fail_count + 1u64;
+                                                                                        }
+                                                                                    };
+                                                                                },
+                                                                                true -> {
+                                                                                    let cmp_res: CompareParamsResult = compare_params_step(
+                                                                                        projected_scratch,
+                                                                                        visible_scratch,
+                                                                                        occurrence_count,
+                                                                                        0u64,
+                                                                                        fail_count,
+                                                                                        failures_out
+                                                                                    );
+                                                                                    fail_count = cmp_res.failure_count;
+                                                                                    match cmp_res.defect_code == DEFECT_OK {
+                                                                                        true -> {
+                                                                                        },
+                                                                                        false -> {
+                                                                                            cap_err = true;
+                                                                                        }
+                                                                                    };
+                                                                                }
+                                                                            };
+                                                                            match cap_err {
+                                                                                true ->
+                                                                                    FormationCheckResult {
+                                                                                        defect_code: DEFECT_CAPACITY_EXCEEDED,
+                                                                                        failure_count: fail_count,
+                                                                                        unique_types_visited: bitset_ret.visited_count
+                                                                                    },
+                                                                                false -> {
+                                                                                    let ret_match: bool = (required_spec.has_return_type == actual_spec.has_return_type)
+                                                                                        && (!required_spec.has_return_type || required_spec.return_type_id == actual_spec.return_type_id);
+                                                                                    match ret_match {
+                                                                                        true ->
+                                                                                            FormationCheckResult {
+                                                                                                defect_code: DEFECT_OK,
+                                                                                                failure_count: fail_count,
+                                                                                                unique_types_visited: bitset_ret.visited_count
+                                                                                            },
+                                                                                        false -> {
+                                                                                            match fail_count < failures_out.length {
+                                                                                                false ->
+                                                                                                    FormationCheckResult {
+                                                                                                        defect_code: DEFECT_CAPACITY_EXCEEDED,
+                                                                                                        failure_count: fail_count,
+                                                                                                        unique_types_visited: bitset_ret.visited_count
+                                                                                                    },
+                                                                                                true -> {
+                                                                                                    failures_out[fail_count] = FormationFailureRow {
+                                                                                                        cause_tag: CAUSE_RETURN_TYPE,
+                                                                                                        position: 0u64,
+                                                                                                        actual_arity: 0u64,
+                                                                                                        expected_type_id: required_spec.return_type_id,
+                                                                                                        actual_type_id: actual_spec.return_type_id
+                                                                                                    };
+                                                                                                    FormationCheckResult {
+                                                                                                        defect_code: DEFECT_OK,
+                                                                                                        failure_count: fail_count + 1u64,
+                                                                                                        unique_types_visited: bitset_ret.visited_count
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---- StaticContracts binary-search indexes and sorted invocation publication ----
+
+machine compare_formed_key(
+    row: FormedConformanceRow,
+    declaration: SymbolKey,
+    has_application: bool,
+    application_hash: u64
+) -> u64 {
+    let decl_cmp: u64 = compare_symbol_key(row.declaration, declaration);
+    match decl_cmp {
+        0u64 -> 0u64,
+        2u64 -> 2u64,
+        _ -> {
+            match row.has_application == has_application {
+                false -> {
+                    match row.has_application {
+                        false -> 0u64,
+                        true -> 2u64
+                    }
+                },
+                true -> {
+                    match has_application {
+                        false -> 1u64,
+                        true -> {
+                            match row.application_hash < application_hash {
+                                true -> 0u64,
+                                false -> {
+                                    match row.application_hash > application_hash {
+                                        true -> 2u64,
+                                        false -> 1u64
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine conformance_bsearch_step(
+    formed: @[FormedConformanceRow],
+    lo: u64,
+    span: u64,
+    declaration: SymbolKey,
+    has_application: bool,
+    application_hash: u64
+) -> BinarySearchResult
+    requires lo <= formed.length
+    requires span <= formed.length - lo
+    terminates by span
+{
+    match span > 0u64 {
+        false -> BinarySearchResult { found: false, position: lo },
+        true -> {
+            let half: u64 = span / 2u64;
+            match half < span {
+                false -> BinarySearchResult { found: false, position: lo },
+                true -> {
+                    let mid: u64 = lo + half;
+                    let rem: u64 = span - half;
+                    match rem >= 1u64 {
+                        false -> BinarySearchResult { found: false, position: lo },
+                        true -> {
+                            match half <= formed.length - lo {
+                                false -> BinarySearchResult { found: false, position: lo },
+                                true -> {
+                                    let cmp: u64 = compare_formed_key(formed[mid], declaration, has_application, application_hash);
+                                    match cmp {
+                                        1u64 -> BinarySearchResult { found: true, position: mid },
+                                        0u64 -> conformance_bsearch_step(formed, mid + 1u64, rem - 1u64, declaration, has_application, application_hash),
+                                        _ -> conformance_bsearch_step(formed, lo, half, declaration, has_application, application_hash)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine conformance_position(
+    formed: @[FormedConformanceRow],
+    formed_count: u64,
+    declaration: SymbolKey,
+    has_application: bool,
+    application_hash: u64
+) -> BinarySearchResult
+    requires formed_count <= formed.length
+{
+    conformance_bsearch_step(formed, 0u64, formed_count, declaration, has_application, application_hash)
+}
+
+machine schema_bsearch_step(
+    schemas: @[SchemaHeaderRow],
+    lo: u64,
+    span: u64,
+    declaration: SymbolKey
+) -> BinarySearchResult
+    requires lo <= schemas.length
+    requires span <= schemas.length - lo
+    terminates by span
+{
+    match span > 0u64 {
+        false -> BinarySearchResult { found: false, position: lo },
+        true -> {
+            let half: u64 = span / 2u64;
+            match half < span {
+                false -> BinarySearchResult { found: false, position: lo },
+                true -> {
+                    let mid: u64 = lo + half;
+                    let rem: u64 = span - half;
+                    match rem >= 1u64 {
+                        false -> BinarySearchResult { found: false, position: lo },
+                        true -> {
+                            match half <= schemas.length - lo {
+                                false -> BinarySearchResult { found: false, position: lo },
+                                true -> {
+                                    let cmp: u64 = compare_symbol_key(schemas[mid].declaration, declaration);
+                                    match cmp {
+                                        1u64 -> BinarySearchResult { found: true, position: mid },
+                                        0u64 -> schema_bsearch_step(schemas, mid + 1u64, rem - 1u64, declaration),
+                                        _ -> schema_bsearch_step(schemas, lo, half, declaration)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine binding_bsearch_step(
+    bindings: @[RecordBindingLocation],
+    lo: u64,
+    span: u64,
+    parameter: SymbolKey
+) -> BinarySearchResult
+    requires lo <= bindings.length
+    requires span <= bindings.length - lo
+    terminates by span
+{
+    match span > 0u64 {
+        false -> BinarySearchResult { found: false, position: lo },
+        true -> {
+            let half: u64 = span / 2u64;
+            match half < span {
+                false -> BinarySearchResult { found: false, position: lo },
+                true -> {
+                    let mid: u64 = lo + half;
+                    let rem: u64 = span - half;
+                    match rem >= 1u64 {
+                        false -> BinarySearchResult { found: false, position: lo },
+                        true -> {
+                            match half <= bindings.length - lo {
+                                false -> BinarySearchResult { found: false, position: lo },
+                                true -> {
+                                    let cmp: u64 = compare_symbol_key(bindings[mid].parameter, parameter);
+                                    match cmp {
+                                        1u64 -> BinarySearchResult { found: true, position: mid },
+                                        0u64 -> binding_bsearch_step(bindings, mid + 1u64, rem - 1u64, parameter),
+                                        _ -> binding_bsearch_step(bindings, lo, half, parameter)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine record_binding_position(
+    schemas: @[SchemaHeaderRow],
+    schema_count: u64,
+    record_bindings: @[RecordBindingLocation],
+    binding_count: u64,
+    parameter: SymbolKey
+) -> RecordBindingLookup
+    requires schema_count <= schemas.length
+    requires binding_count <= record_bindings.length
+{
+    let bind_res: BinarySearchResult = binding_bsearch_step(record_bindings, 0u64, binding_count, parameter);
+    match bind_res.found {
+        false -> RecordBindingLookup { found: false, schema_position: 0u64, binding_ordinal: 0u64 },
+        true -> {
+            match bind_res.position < binding_count {
+                false -> RecordBindingLookup { found: false, schema_position: 0u64, binding_ordinal: 0u64 },
+                true -> {
+                    let loc: RecordBindingLocation = record_bindings[bind_res.position];
+                    let schema_res: BinarySearchResult = schema_bsearch_step(schemas, 0u64, schema_count, loc.schema);
+                    match schema_res.found {
+                        false -> RecordBindingLookup { found: false, schema_position: 0u64, binding_ordinal: 0u64 },
+                        true -> RecordBindingLookup {
+                                found: true,
+                                schema_position: schema_res.position,
+                                binding_ordinal: loc.binding_ordinal
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine shift_bindings_right_step(
+    record_bindings: @mutable [RecordBindingLocation],
+    cursor: u64,
+    insert_pos: u64
+)
+    requires insert_pos <= cursor
+    requires cursor < record_bindings.length
+    terminates by cursor - insert_pos
+{
+    match cursor > insert_pos {
+        false -> {
+        },
+        true -> {
+            record_bindings[cursor] = record_bindings[cursor - 1u64];
+            shift_bindings_right_step(record_bindings, cursor - 1u64, insert_pos)
+        }
+    }
+}
+
+public machine insert_record_binding(
+    schemas: @mutable [SchemaHeaderRow],
+    schema_count: u64,
+    record_bindings: @mutable [RecordBindingLocation],
+    binding_count: u64,
+    declaration: SymbolKey,
+    parameter: SymbolKey
+) -> InsertBindingResult
+    requires schema_count <= schemas.length
+    requires binding_count <= record_bindings.length
+{
+    let schema_res: BinarySearchResult = schema_bsearch_step(schemas, 0u64, schema_count, declaration);
+    match schema_res.found {
+        false -> InsertBindingResult {
+                status: BINDING_STATUS_MISSING_SCHEMA,
+                new_binding_count: binding_count,
+                assigned_ordinal: 0u64
+            },
+        true -> {
+            match schema_res.position < schema_count {
+                false -> InsertBindingResult {
+                        status: BINDING_STATUS_MISSING_SCHEMA,
+                        new_binding_count: binding_count,
+                        assigned_ordinal: 0u64
+                    },
+                true -> {
+                    let bind_res: BinarySearchResult = binding_bsearch_step(record_bindings, 0u64, binding_count, parameter);
+                    match bind_res.found {
+                        true -> InsertBindingResult {
+                                status: BINDING_STATUS_DUPLICATE_PARAMETER,
+                                new_binding_count: binding_count,
+                                assigned_ordinal: 0u64
+                            },
+                        false -> {
+                            match binding_count < record_bindings.length && bind_res.position <= binding_count {
+                                false ->
+                                    InsertBindingResult {
+                                        status: BINDING_STATUS_CAPACITY_EXCEEDED,
+                                        new_binding_count: binding_count,
+                                        assigned_ordinal: 0u64
+                                    },
+                                true -> {
+                                    let current_schema: SchemaHeaderRow = schemas[schema_res.position];
+                                    let assigned_ordinal: u64 = current_schema.binding_count;
+                                    match assigned_ordinal < MAX_U64_COUNT {
+                                        false ->
+                                            InsertBindingResult {
+                                                status: BINDING_STATUS_CAPACITY_EXCEEDED,
+                                                new_binding_count: binding_count,
+                                                assigned_ordinal: 0u64
+                                            },
+                                        true -> {
+                                            schemas[schema_res.position] = SchemaHeaderRow {
+                                                declaration: current_schema.declaration,
+                                                binding_count: assigned_ordinal + 1u64
+                                            };
+                                            shift_bindings_right_step(record_bindings, binding_count, bind_res.position);
+                                            record_bindings[bind_res.position] = RecordBindingLocation {
+                                                parameter: parameter,
+                                                schema: declaration,
+                                                binding_ordinal: assigned_ordinal
+                                            };
+                                            InsertBindingResult {
+                                                status: BINDING_STATUS_OK,
+                                                new_binding_count: binding_count + 1u64,
+                                                assigned_ordinal: assigned_ordinal
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine map_invocations_step(
+    source_invocations: @[u64],
+    count: u64,
+    idx: u64,
+    service_map: @[u64],
+    out_invocations: @mutable [u64]
+) -> bool
+    requires count <= source_invocations.length
+    requires count <= out_invocations.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        false -> true,
+        true -> {
+            let reach_id: u64 = source_invocations[idx];
+            match reach_id < service_map.length {
+                false -> false,
+                true -> {
+                    out_invocations[idx] = service_map[reach_id];
+                    map_invocations_step(source_invocations, count, idx + 1u64, service_map, out_invocations)
+                }
+            }
+        }
+    }
+}
+
+machine is_sorted_u64_step(
+    values: @[u64],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= values.length
+    requires idx >= 1u64
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        false -> true,
+        true -> {
+            match values[idx - 1u64] <= values[idx] {
+                false -> false,
+                true -> is_sorted_u64_step(values, count, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine insertion_shift_u64_step(
+    values: @mutable [u64],
+    pos: u64,
+    key: u64
+)
+    requires pos < values.length
+    terminates by pos
+{
+    match pos > 0u64 {
+        false -> {
+            values[0u64] = key;
+        },
+        true -> {
+            let prev: u64 = values[pos - 1u64];
+            match prev > key {
+                true -> {
+                    values[pos] = prev;
+                    insertion_shift_u64_step(values, pos - 1u64, key)
+                },
+                false -> {
+                    values[pos] = key;
+                }
+            }
+        }
+    }
+}
+
+machine insertion_sort_u64_step(
+    values: @mutable [u64],
+    count: u64,
+    idx: u64
+)
+    requires count <= values.length
+    requires idx >= 1u64
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        false -> {
+        },
+        true -> {
+            let key: u64 = values[idx];
+            insertion_shift_u64_step(values, idx, key);
+            insertion_sort_u64_step(values, count, idx + 1u64)
+        }
+    }
+}
+
+machine dedup_sorted_u64_step(
+    values: @mutable [u64],
+    count: u64,
+    read_idx: u64,
+    write_idx: u64
+) -> u64
+    requires count <= values.length
+    requires write_idx >= 1u64
+    requires write_idx <= read_idx
+    requires read_idx <= count
+    terminates by count - read_idx
+{
+    match read_idx < count {
+        false -> write_idx,
+        true -> {
+            let candidate: u64 = values[read_idx];
+            let last_kept: u64 = values[write_idx - 1u64];
+            match candidate == last_kept {
+                true -> dedup_sorted_u64_step(values, count, read_idx + 1u64, write_idx),
+                false -> {
+                    values[write_idx] = candidate;
+                    dedup_sorted_u64_step(values, count, read_idx + 1u64, write_idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Maps source invocation reach IDs to published service IDs, checks sortedness
+// first (fast path), sorts only when unsorted, and deduplicates in-place.
+public machine publish_static_invocations(
+    source_invocations: @[u64],
+    count: u64,
+    service_map: @[u64],
+    out_invocations: @mutable [u64]
+) -> PublishInvocationsResult
+    requires count <= source_invocations.length
+    requires count <= out_invocations.length
+{
+    match count == 0u64 {
+        true -> PublishInvocationsResult { ok: true, count: 0u64 },
+        false -> {
+            let mapped: bool = map_invocations_step(source_invocations, count, 0u64, service_map, out_invocations);
+            match mapped {
+                false -> PublishInvocationsResult { ok: false, count: 0u64 },
+                true -> {
+                    match count <= 1u64 {
+                        true -> PublishInvocationsResult { ok: true, count: count },
+                        false -> {
+                            match is_sorted_u64_step(out_invocations, count, 1u64) {
+                                true -> {
+                                },
+                                false -> {
+                                    insertion_sort_u64_step(out_invocations, count, 1u64);
+                                }
+                            };
+                            let deduped: u64 = dedup_sorted_u64_step(out_invocations, count, 1u64, 1u64);
+                            PublishInvocationsResult { ok: true, count: deduped }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

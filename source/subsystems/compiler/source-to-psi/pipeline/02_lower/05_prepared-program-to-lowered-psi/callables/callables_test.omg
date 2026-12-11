@@ -1,0 +1,530 @@
+use callable_namespace.omg as ns;
+use formations_and_static.omg as fs;
+
+public trait CallablesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_namespace_bindings_and_generation_checks()
+    satisfies CallablesTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable envelopes: [|ns|::EnvelopeSlot; 4] = [
+        |ns|::empty_envelope_slot(),
+        |ns|::empty_envelope_slot(),
+        |ns|::empty_envelope_slot(),
+        |ns|::empty_envelope_slot()
+    ];
+    let env_a: |ns|::SourceEnvelope = |ns|::SourceEnvelope {
+        service_reach_mask: 5u64,
+        suspends: false,
+        blocks: false,
+        terminates: true,
+        progress_premises_mask: 0u64
+    };
+    let env_b: |ns|::SourceEnvelope = |ns|::SourceEnvelope {
+        service_reach_mask: 7u64,
+        suspends: true,
+        blocks: false,
+        terminates: true,
+        progress_premises_mask: 0u64
+    };
+
+    // Machine 0 is invalid; machine 2 binds cleanly and idempotently, conflicts reject.
+    assert_eq_u64(|ns|::bind_machine_envelope(@mutable envelopes[..], 0u64, env_a), |ns|::STATUS_LOST_MACHINE_COORDINATE);
+    assert_eq_u64(|ns|::bind_machine_envelope(@mutable envelopes[..], 2u64, env_a), |ns|::STATUS_OK);
+    assert_eq_u64(|ns|::bind_machine_envelope(@mutable envelopes[..], 2u64, env_a), |ns|::STATUS_OK);
+    assert_eq_u64(|ns|::bind_machine_envelope(@mutable envelopes[..], 2u64, env_b), |ns|::STATUS_CHANGED_OPERATIONAL_CONTRACT);
+
+    // Generational source binding and O(1) reverse lookup.
+    mutable sources: [|ns|::SourceBindingSlot; 4] = [
+        |ns|::empty_source_slot(),
+        |ns|::empty_source_slot(),
+        |ns|::empty_source_slot(),
+        |ns|::empty_source_slot()
+    ];
+    mutable reverse: [|ns|::ReverseSourceSlot; 4] = [
+        |ns|::empty_reverse_slot(),
+        |ns|::empty_reverse_slot(),
+        |ns|::empty_reverse_slot(),
+        |ns|::empty_reverse_slot()
+    ];
+    let h1: |ns|::RuntimeCallableContractHandle = |ns|::RuntimeCallableContractHandle { arena_index: 1u64, generation: 3u64 };
+    let h1_stale: |ns|::RuntimeCallableContractHandle = |ns|::RuntimeCallableContractHandle { arena_index: 1u64, generation: 4u64 };
+    let h2: |ns|::RuntimeCallableContractHandle = |ns|::RuntimeCallableContractHandle { arena_index: 2u64, generation: 1u64 };
+
+    assert_eq_u64(|ns|::bind_source(@mutable sources[..], @mutable reverse[..], h1, 1u64), |ns|::STATUS_OK);
+    assert_eq_u64(|ns|::bind_source(@mutable sources[..], @mutable reverse[..], h2, 1u64), |ns|::STATUS_OK);
+    assert_eq_u64(|ns|::bind_source(@mutable sources[..], @mutable reverse[..], h1, 2u64), |ns|::STATUS_CHANGED_CONTRACT_ASSOCIATION);
+
+    let ok_lookup: |ns|::SourceContractLookup = |ns|::source_contract(@sources[..], h1);
+    assert_eq_u64(ok_lookup.status, |ns|::STATUS_OK);
+    assert_true(ok_lookup.found);
+    assert_eq_u64(ok_lookup.contract_id, 1u64);
+
+    let stale_lookup: |ns|::SourceContractLookup = |ns|::source_contract(@sources[..], h1_stale);
+    assert_eq_u64(stale_lookup.status, |ns|::STATUS_STALE_SIGNATURE_GENERATION);
+    assert_true(!stale_lookup.found);
+
+    // Reverse lookup retains the first source handle registered for contract 1.
+    let rev_lookup: |ns|::ReverseSourceLookup = |ns|::source_for_contract(@reverse[..], 1u64);
+    assert_true(rev_lookup.found);
+    assert_eq_u64(rev_lookup.source.arena_index, 1u64);
+    assert_eq_u64(rev_lookup.source.generation, 3u64);
+}
+
+public machine test_callable_catalog_publication()
+    satisfies CallablesTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable envelopes: [|ns|::EnvelopeSlot; 4] = [
+        |ns|::empty_envelope_slot(),
+        |ns|::empty_envelope_slot(),
+        |ns|::empty_envelope_slot(),
+        |ns|::empty_envelope_slot()
+    ];
+    let term_env: |ns|::SourceEnvelope = |ns|::SourceEnvelope {
+        service_reach_mask: 1u64,
+        suspends: false,
+        blocks: false,
+        terminates: true,
+        progress_premises_mask: 0u64
+    };
+    let div_env: |ns|::SourceEnvelope = |ns|::SourceEnvelope {
+        service_reach_mask: 2u64,
+        suspends: false,
+        blocks: true,
+        terminates: false,
+        progress_premises_mask: 0u64
+    };
+    assert_eq_u64(|ns|::bind_machine_envelope(@mutable envelopes[..], 1u64, term_env), |ns|::STATUS_OK);
+
+    let contracts: [|ns|::CallableContractEntry; 2] = [
+        |ns|::CallableContractEntry {
+            contract_id: 1u64,
+            identity_hash: 101u64,
+            has_requirement: false,
+            requirement_hash: 0u64,
+            ensures_count: 2u64,
+            result_kind: |ns|::RESULT_SCALAR,
+            has_result_lifetimes: true,
+            termination_premises_mask: 12u64,
+            envelope: term_env
+        },
+        |ns|::CallableContractEntry {
+            contract_id: 2u64,
+            identity_hash: 202u64,
+            has_requirement: true,
+            requirement_hash: 303u64,
+            ensures_count: 1u64,
+            result_kind: |ns|::RESULT_STRUCTURAL,
+            has_result_lifetimes: true,
+            termination_premises_mask: 12u64,
+            envelope: div_env
+        }
+    ];
+    let descriptors: [|ns|::MachineSelectionEntry; 1] = [|ns|::MachineSelectionEntry { descriptor_id: 1u64, contract_id: 1u64, machine_id: 1u64, application_hash: 55u64, refinement_goal_count: 3u64 }];
+    mutable out_contracts: [|ns|::PublishedContractRow; 2] = [
+        |ns|::empty_published_contract(),
+        |ns|::empty_published_contract()
+    ];
+    mutable out_descriptors: [|ns|::PublishedDescriptorRow; 1] = [|ns|::empty_published_descriptor()];
+
+    // Already-published refusal.
+    let dup_res: |ns|::PublishCatalogResult = |ns|::publish_callable_catalog(
+        true,
+        10u64,
+        5u64,
+        @contracts[..],
+        2u64,
+        @descriptors[..],
+        1u64,
+        @envelopes[..],
+        @mutable out_contracts[..],
+        @mutable out_descriptors[..]
+    );
+    assert_eq_u64(dup_res.status, |ns|::STATUS_CATALOG_ALREADY_PUBLISHED);
+
+    // Clean publication assigns proof_contract_id = machine_count + contract_id and
+    // monotonic obligations starting at max_existing_obligation + 1 = 11.
+    let ok_res: |ns|::PublishCatalogResult = |ns|::publish_callable_catalog(
+        false,
+        10u64,
+        5u64,
+        @contracts[..],
+        2u64,
+        @descriptors[..],
+        1u64,
+        @envelopes[..],
+        @mutable out_contracts[..],
+        @mutable out_descriptors[..]
+    );
+    assert_eq_u64(ok_res.status, |ns|::STATUS_OK);
+    assert_eq_u64(ok_res.published_contracts, 2u64);
+    assert_eq_u64(ok_res.published_descriptors, 1u64);
+    assert_eq_u64(ok_res.next_obligation, 17u64);
+
+    assert_eq_u64(out_contracts[0u64].proof_contract_id, 6u64);
+    assert_eq_u64(out_contracts[0u64].first_ensures_obligation, 11u64);
+    assert_eq_u64(out_contracts[0u64].boundary_result_kind, |ns|::RESULT_SCALAR);
+    assert_eq_u64(out_contracts[0u64].effective_progress_premises_mask, 12u64);
+
+    // Non-terminating envelope ignores termination_premises_mask.
+    assert_eq_u64(out_contracts[1u64].proof_contract_id, 7u64);
+    assert_eq_u64(out_contracts[1u64].first_ensures_obligation, 13u64);
+    assert_eq_u64(out_contracts[1u64].effective_progress_premises_mask, 0u64);
+
+    // Refinement obligations follow contract ensures obligations: 14, 15, 16.
+    assert_eq_u64(out_descriptors[0u64].first_refinement_obligation, 14u64);
+    assert_eq_u64(out_descriptors[0u64].refinement_count, 3u64);
+
+    // Descriptor pointing at unbound machine 3 refuses with STATUS_MISSING_MACHINE_ENVELOPE.
+    let bad_descriptors: [|ns|::MachineSelectionEntry; 1] = [|ns|::MachineSelectionEntry { descriptor_id: 1u64, contract_id: 1u64, machine_id: 3u64, application_hash: 55u64, refinement_goal_count: 1u64 }];
+    let missing_env: |ns|::PublishCatalogResult = |ns|::publish_callable_catalog(
+        false,
+        10u64,
+        5u64,
+        @contracts[..],
+        2u64,
+        @bad_descriptors[..],
+        1u64,
+        @envelopes[..],
+        @mutable out_contracts[..],
+        @mutable out_descriptors[..]
+    );
+    assert_eq_u64(missing_env.status, |ns|::STATUS_MISSING_MACHINE_ENVELOPE);
+}
+
+public machine test_bound_callable_shape_formations()
+    satisfies CallablesTests::run
+    crashes? Trap
+    terminates?
+{
+    let required_params: [|fs|::SignatureParameterSpec; 3] = [
+        |fs|::SignatureParameterSpec {
+            symbol: |fs|::SymbolKey { arena_index: 10u64, generation: 1u64 },
+            mode_tag: 1u64,
+            type_id: 11u64,
+            is_access_view: false
+        },
+        |fs|::SignatureParameterSpec {
+            symbol: |fs|::SymbolKey { arena_index: 11u64, generation: 1u64 },
+            mode_tag: 2u64,
+            type_id: 12u64,
+            is_access_view: false
+        },
+        |fs|::SignatureParameterSpec {
+            symbol: |fs|::SymbolKey { arena_index: 12u64, generation: 1u64 },
+            mode_tag: 1u64,
+            type_id: 13u64,
+            is_access_view: false
+        }
+    ];
+    let occurrences: [|fs|::VisibleParameterOccurrence; 2] = [
+        |fs|::VisibleParameterOccurrence {
+            ordinal: 0u64,
+            symbol: |fs|::SymbolKey { arena_index: 10u64, generation: 1u64 }
+        },
+        |fs|::VisibleParameterOccurrence {
+            ordinal: 2u64,
+            symbol: |fs|::SymbolKey { arena_index: 12u64, generation: 1u64 }
+        }
+    ];
+    // Actual has 3 parameters where the middle one is an access view (excluded from visible).
+    let actual_ok_params: [|fs|::SignatureParameterSpec; 3] = [
+        |fs|::SignatureParameterSpec {
+            symbol: |fs|::SymbolKey { arena_index: 20u64, generation: 1u64 },
+            mode_tag: 1u64,
+            type_id: 11u64,
+            is_access_view: false
+        },
+        |fs|::SignatureParameterSpec {
+            symbol: |fs|::SymbolKey { arena_index: 21u64, generation: 1u64 },
+            mode_tag: 9u64,
+            type_id: 99u64,
+            is_access_view: true
+        },
+        |fs|::SignatureParameterSpec {
+            symbol: |fs|::SymbolKey { arena_index: 22u64, generation: 1u64 },
+            mode_tag: 1u64,
+            type_id: 13u64,
+            is_access_view: false
+        }
+    ];
+    let req_spec: |fs|::CallableShapeSpec = |fs|::CallableShapeSpec {
+        generic_arity: 0u64,
+        has_entry: true,
+        has_return_type: true,
+        return_type_id: 14u64
+    };
+    let act_ok_spec: |fs|::CallableShapeSpec = |fs|::CallableShapeSpec {
+        generic_arity: 0u64,
+        has_entry: true,
+        has_return_type: true,
+        return_type_id: 14u64
+    };
+    mutable projected_scratch: [|fs|::SignatureParameterSpec; 4] = [
+        |fs|::empty_param_spec(),
+        |fs|::empty_param_spec(),
+        |fs|::empty_param_spec(),
+        |fs|::empty_param_spec()
+    ];
+    mutable visible_scratch: [|fs|::SignatureParameterSpec; 4] = [
+        |fs|::empty_param_spec(),
+        |fs|::empty_param_spec(),
+        |fs|::empty_param_spec(),
+        |fs|::empty_param_spec()
+    ];
+    mutable failures: [|fs|::FormationFailureRow; 6] = [
+        |fs|::empty_failure_row(),
+        |fs|::empty_failure_row(),
+        |fs|::empty_failure_row(),
+        |fs|::empty_failure_row(),
+        |fs|::empty_failure_row(),
+        |fs|::empty_failure_row()
+    ];
+
+    // Exact match after excluding access view; bitset deduplicates types {11, 13, 14} -> 3 unique.
+    let ok_res: |fs|::FormationCheckResult = |fs|::check_bound_callable_shape(
+        true,
+        req_spec,
+        @required_params[..],
+        3u64,
+        @occurrences[..],
+        2u64,
+        act_ok_spec,
+        @actual_ok_params[..],
+        3u64,
+        @mutable projected_scratch[..],
+        @mutable visible_scratch[..],
+        @mutable failures[..]
+    );
+    assert_eq_u64(ok_res.defect_code, |fs|::DEFECT_OK);
+    assert_eq_u64(ok_res.failure_count, 0u64);
+    assert_eq_u64(ok_res.unique_types_visited, 3u64);
+
+    // Non-ascending projection is rejected as a defect.
+    let bad_occ: [|fs|::VisibleParameterOccurrence; 2] = [
+        |fs|::VisibleParameterOccurrence {
+            ordinal: 2u64,
+            symbol: |fs|::SymbolKey { arena_index: 12u64, generation: 1u64 }
+        },
+        |fs|::VisibleParameterOccurrence {
+            ordinal: 0u64,
+            symbol: |fs|::SymbolKey { arena_index: 10u64, generation: 1u64 }
+        }
+    ];
+    let bad_proj: |fs|::FormationCheckResult = |fs|::check_bound_callable_shape(
+        true,
+        req_spec,
+        @required_params[..],
+        3u64,
+        @bad_occ[..],
+        2u64,
+        act_ok_spec,
+        @actual_ok_params[..],
+        3u64,
+        @mutable projected_scratch[..],
+        @mutable visible_scratch[..],
+        @mutable failures[..]
+    );
+    assert_eq_u64(bad_proj.defect_code, |fs|::DEFECT_NON_ASCENDING_PROJECTION);
+
+    // Generic arity + parameter mode + parameter type + return type mismatches reported together.
+    let actual_mismatch_params: [|fs|::SignatureParameterSpec; 2] = [
+        |fs|::SignatureParameterSpec {
+            symbol: |fs|::SymbolKey { arena_index: 20u64, generation: 1u64 },
+            mode_tag: 2u64,
+            type_id: 11u64,
+            is_access_view: false
+        },
+        |fs|::SignatureParameterSpec {
+            symbol: |fs|::SymbolKey { arena_index: 22u64, generation: 1u64 },
+            mode_tag: 1u64,
+            type_id: 19u64,
+            is_access_view: false
+        }
+    ];
+    let act_bad_spec: |fs|::CallableShapeSpec = |fs|::CallableShapeSpec {
+        generic_arity: 1u64,
+        has_entry: true,
+        has_return_type: false,
+        return_type_id: 0u64
+    };
+    let mismatch_res: |fs|::FormationCheckResult = |fs|::check_bound_callable_shape(
+        true,
+        req_spec,
+        @required_params[..],
+        3u64,
+        @occurrences[..],
+        2u64,
+        act_bad_spec,
+        @actual_mismatch_params[..],
+        2u64,
+        @mutable projected_scratch[..],
+        @mutable visible_scratch[..],
+        @mutable failures[..]
+    );
+    assert_eq_u64(mismatch_res.defect_code, |fs|::DEFECT_OK);
+    assert_eq_u64(mismatch_res.failure_count, 4u64);
+    assert_eq_u64(failures[0u64].cause_tag, |fs|::CAUSE_GENERIC_ARITY);
+    assert_eq_u64(failures[1u64].cause_tag, |fs|::CAUSE_PARAMETER_MODE);
+    assert_eq_u64(failures[1u64].position, 0u64);
+    assert_eq_u64(failures[2u64].cause_tag, |fs|::CAUSE_PARAMETER_TYPE);
+    assert_eq_u64(failures[2u64].position, 1u64);
+    assert_eq_u64(failures[3u64].cause_tag, |fs|::CAUSE_RETURN_TYPE);
+}
+
+public machine test_static_contracts_index_and_invocations()
+    satisfies CallablesTests::run
+    crashes? Trap
+    terminates?
+{
+    let formed: [|fs|::FormedConformanceRow; 3] = [
+        |fs|::FormedConformanceRow {
+            declaration: |fs|::SymbolKey { arena_index: 2u64, generation: 1u64 },
+            has_application: false,
+            application_hash: 0u64,
+            questions_start: 0u64,
+            questions_end: 2u64
+        },
+        |fs|::FormedConformanceRow {
+            declaration: |fs|::SymbolKey { arena_index: 2u64, generation: 1u64 },
+            has_application: true,
+            application_hash: 500u64,
+            questions_start: 2u64,
+            questions_end: 5u64
+        },
+        |fs|::FormedConformanceRow {
+            declaration: |fs|::SymbolKey { arena_index: 9u64, generation: 2u64 },
+            has_application: true,
+            application_hash: 100u64,
+            questions_start: 5u64,
+            questions_end: 6u64
+        }
+    ];
+    let found_conf: |fs|::BinarySearchResult = |fs|::conformance_position(
+        @formed[..],
+        3u64,
+        |fs|::SymbolKey { arena_index: 2u64, generation: 1u64 },
+        true,
+        500u64
+    );
+    assert_true(found_conf.found);
+    assert_eq_u64(found_conf.position, 1u64);
+
+    let miss_conf: |fs|::BinarySearchResult = |fs|::conformance_position(
+        @formed[..],
+        3u64,
+        |fs|::SymbolKey { arena_index: 5u64, generation: 1u64 },
+        false,
+        0u64
+    );
+    assert_true(!miss_conf.found);
+    assert_eq_u64(miss_conf.position, 2u64);
+
+    // Two-level record binding insert + lookup + duplicate/missing-schema rejection.
+    mutable schemas: [|fs|::SchemaHeaderRow; 2] = [
+        |fs|::SchemaHeaderRow {
+            declaration: |fs|::SymbolKey { arena_index: 10u64, generation: 1u64 },
+            binding_count: 0u64
+        },
+        |fs|::SchemaHeaderRow {
+            declaration: |fs|::SymbolKey { arena_index: 20u64, generation: 1u64 },
+            binding_count: 0u64
+        }
+    ];
+    mutable bindings: [|fs|::RecordBindingLocation; 4] = [
+        |fs|::RecordBindingLocation {
+            parameter: |fs|::empty_symbol_key(),
+            schema: |fs|::empty_symbol_key(),
+            binding_ordinal: 0u64
+        },
+        |fs|::RecordBindingLocation {
+            parameter: |fs|::empty_symbol_key(),
+            schema: |fs|::empty_symbol_key(),
+            binding_ordinal: 0u64
+        },
+        |fs|::RecordBindingLocation {
+            parameter: |fs|::empty_symbol_key(),
+            schema: |fs|::empty_symbol_key(),
+            binding_ordinal: 0u64
+        },
+        |fs|::RecordBindingLocation {
+            parameter: |fs|::empty_symbol_key(),
+            schema: |fs|::empty_symbol_key(),
+            binding_ordinal: 0u64
+        }
+    ];
+    let p_hi: |fs|::SymbolKey = |fs|::SymbolKey { arena_index: 30u64, generation: 1u64 };
+    let p_lo: |fs|::SymbolKey = |fs|::SymbolKey { arena_index: 5u64, generation: 1u64 };
+    let s10: |fs|::SymbolKey = |fs|::SymbolKey { arena_index: 10u64, generation: 1u64 };
+    let s20: |fs|::SymbolKey = |fs|::SymbolKey { arena_index: 20u64, generation: 1u64 };
+    let s99: |fs|::SymbolKey = |fs|::SymbolKey { arena_index: 99u64, generation: 1u64 };
+
+    let ins1: |fs|::InsertBindingResult = |fs|::insert_record_binding(@mutable schemas[..], 2u64, @mutable bindings[..], 0u64, s20, p_hi);
+    assert_eq_u64(ins1.status, |fs|::BINDING_STATUS_OK);
+    assert_eq_u64(ins1.new_binding_count, 1u64);
+    assert_eq_u64(ins1.assigned_ordinal, 0u64);
+
+    let ins2: |fs|::InsertBindingResult = |fs|::insert_record_binding(@mutable schemas[..], 2u64, @mutable bindings[..], 1u64, s10, p_lo);
+    assert_eq_u64(ins2.status, |fs|::BINDING_STATUS_OK);
+    assert_eq_u64(ins2.new_binding_count, 2u64);
+    assert_eq_u64(ins2.assigned_ordinal, 0u64);
+
+    let dup_ins: |fs|::InsertBindingResult = |fs|::insert_record_binding(@mutable schemas[..], 2u64, @mutable bindings[..], 2u64, s20, p_lo);
+    assert_eq_u64(dup_ins.status, |fs|::BINDING_STATUS_DUPLICATE_PARAMETER);
+
+    let miss_schema: |fs|::InsertBindingResult = |fs|::insert_record_binding(@mutable schemas[..], 2u64, @mutable bindings[..], 2u64, s99, p_lo);
+    assert_eq_u64(miss_schema.status, |fs|::BINDING_STATUS_MISSING_SCHEMA);
+
+    let look: |fs|::RecordBindingLookup = |fs|::record_binding_position(@schemas[..], 2u64, @bindings[..], 2u64, p_hi);
+    assert_true(look.found);
+    assert_eq_u64(look.schema_position, 1u64);
+    assert_eq_u64(look.binding_ordinal, 0u64);
+
+    // Static invocations map, sort-if-unsorted, and deduplicate.
+    let service_map: [u64; 5] = [10u64, 40u64, 20u64, 20u64, 30u64];
+    let src_inv: [u64; 5] = [1u64, 2u64, 3u64, 0u64, 4u64];
+    mutable out_inv: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    let pub_inv: |fs|::PublishInvocationsResult = |fs|::publish_static_invocations(@src_inv[..], 5u64, @service_map[..], @mutable out_inv[..]);
+    assert_true(pub_inv.ok);
+    assert_eq_u64(pub_inv.count, 4u64);
+    assert_eq_u64(out_inv[0u64], 10u64);
+    assert_eq_u64(out_inv[1u64], 20u64);
+    assert_eq_u64(out_inv[2u64], 30u64);
+    assert_eq_u64(out_inv[3u64], 40u64);
+}
