@@ -1,0 +1,8 @@
+use array_storage_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage05_array_storage" };
+    _ = builder.tests.group::<|tests|::Stage05ArrayStorageTests::run>();
+}
