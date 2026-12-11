@@ -596,7 +596,11 @@ public machine check_move_inst(
             true -> cs.place_loan_id[pid] as u64,
             _ -> find_carrier_loan(cs, pid, 1)
         };
-        match is_whole && plid > 0 {
+        // A move out of a single-field wrapper transfers the complete carrier.
+        // A partial projection cannot take a sibling's retained loan.
+        let moves_carrier: bool = is_whole || (f_idx == 0 && ir.places[pid].field_count <= 16 && (ir.place_flags[pid] & |psi|::PLACE_COLLAPSE_SLOTS) == 0
+            && mask == |cown|::all_fields_mask(ir, pid) && |cown|::type_is_linear(prog, ins.type_id) && plid > 0 && plid < 32 && (cs.loan_carrier[plid] as u64) == pid);
+        match moves_carrier && plid > 0 {
             true -> transfer_loan(dst, pid, plid, cs),
             _ -> {
             }
@@ -2376,13 +2380,10 @@ public machine check_field_write_inst(
             },
             _ -> {
                 cs.place_init_mask[pid] = cs.place_init_mask[pid] | mask;
-                let claims: u64 = match ir.places[pid].copy_kind == |arena|::COPY_LINEAR {
-                    true -> mask & |cown|::linear_fields_mask(prog, ir, pid),
-                    _ ->
-                        match |cown|::type_is_linear(prog, ins.type_id) {
-                            true -> mask,
-                            _ -> 0
-                        }
+                let claims: u64 = match {
+                    |cown|::type_is_linear(prog, ins.type_id) -> mask,
+                    ir.places[pid].copy_kind == |arena|::COPY_LINEAR -> mask & |cown|::linear_fields_mask(prog, ir, pid),
+                    _ -> 0
                 };
                 cs.place_linear_mask[pid] = cs.place_linear_mask[pid] | claims;
             }
@@ -2550,6 +2551,7 @@ public machine check_field_write_inst(
             true -> {
                 let source: u64 = record_source_slot(prog, ir, vid, idx, span);
                 _ = write_record_bounds(slot, source, span, 0, cs);
+                copy_fw_loan_root(pid, vid, cs);
             },
             false -> {
                 store_scalar_bounds(slot, vid, cs);

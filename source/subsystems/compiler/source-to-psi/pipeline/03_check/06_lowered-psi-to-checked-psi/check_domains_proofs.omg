@@ -455,6 +455,16 @@ public machine check_deref_field_read_inst(
             _ -> {
             }
         };
+        // A shared input cannot have its stored descriptor replaced. Its
+        // projection retains the input's lifetime across forwarding calls.
+        match ok && (ty == |psi|::TY_SLICE || ty == |psi|::TY_BORROW) && root == pid && ir.places[pid].kind == |psi|::PLACE_PARAM && cs.loan_kind[lid] == (|psi|::ACCESS_SHARED as u8)
+                && cs.loan_parent[lid] == 0 && cs.loan_origin_param[lid] > 0 && cs.loan_root_is_recast[lid] == 0 {
+            true -> {
+                cs.val_loan_id[dst] = lid as u8;
+            },
+            _ -> {
+            }
+        };
         |ccal|::apply_nested_field_bounds(prog, ir, idx, dst, pid, f_idx, byte_off, cs);
         ok
     }

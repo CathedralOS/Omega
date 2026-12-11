@@ -4841,7 +4841,6 @@ public machine lower_let(
         }
     }
 
-    // Scan type tokens until `=` at angle/bracket depth 0 (handles `Pair<u64, u8>`, `Box<Pair<u64, u8>>`, `u<13>`, `u32 in Wrapping`).
     // A domain after the closing bracket qualifies the view, not its element.
     // Resolve the full type just as for a cast that produces a qualified view.
     machine qualified_slice(
@@ -4858,6 +4857,7 @@ public machine lower_let(
         }
     }
 
+    // Scan type tokens until `=` at angle/bracket depth 0 (handles `Pair<u64, u8>`, `Box<Pair<u64, u8>>`, `u<13>`, `u32 in Wrapping`).
     machine find_eq_tok(
         ts: @|lex|::TokenStream,
         cur: u64,

@@ -2462,7 +2462,8 @@ public machine check_call_inst(
         let bty: u16 = |psi|::strip_domains(prog, ins.type_id);
         let is_ref: bool = |psi|::is_borrow_type(bty) || bty == |psi|::TY_SLICE;
         let cid: u64 = ins.arg0;
-        let is_br_data: bool = !is_ref && |psi|::is_data_type(bty) && (data_contains_borrow(prog, bty) || data_has_lifetime_param(prog, bty));
+        let is_br_data: bool = !is_ref && |psi|::is_data_type(bty) && (data_contains_borrow(prog, bty) || (data_has_lifetime_param(prog, bty)
+            && !(cid > 0 && cid < |arena|::MAX_DECLS && cs.result_independent[cid])));
         transition (is_ref || is_br_data) && ins.dst > 0 && ins.dst < |psi|::MAX_VALS && cid > 0 && cid < |arena|::MAX_DECLS {
             true -> resolve_rl(prog, ir, first_a, argc, cid, ins.dst, ins.type_id, is_br_data, cs),
             _ -> 0
@@ -2554,11 +2555,15 @@ public machine check_call_inst(
             true -> prog.ret_lifetime_mask[cid],
             _ -> prog.ret_lifetime_mask[orig_cid]
         };
+        let input_origin: u8 = match rorig == 0 && !is_br_data {
+            true -> cs.returned_input[cid],
+            _ -> rorig
+        };
         let base_mask: u16 = match rmask0 != 0 {
             true -> rmask0,
             _ ->
-                match rorig > 0 && rorig < 255 && rorig <= 16 {
-                    true -> ((1u64 << ((rorig - 1) as u64)) as u16),
+                match input_origin > 0 && input_origin <= 16 {
+                    true -> ((1u64 << ((input_origin - 1) as u64)) as u16),
                     _ -> 0
                 }
         };
