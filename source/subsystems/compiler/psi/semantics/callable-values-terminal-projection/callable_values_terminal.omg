@@ -1,0 +1,201 @@
+// 1:1 port of `invocations/callable_values/terminal/terminal.rs`:
+// Reached boundary-call validation, operation & terminator invocation
+// classification, scalar callable definition projection, retained owned
+// cleanup verification, and unique stored-read matching.
+
+public const REACH_TARGET_MACHINE: u64 = 0u64;
+public const REACH_TARGET_CALLABLE: u64 = 1u64;
+public const REACH_TARGET_OPAQUE: u64 = 2u64;
+
+public const REACH_ROW_OK: u64 = 0u64;
+public const REACH_ROW_ERR_MISSING_BOUNDARY: u64 = 1u64;
+public const REACH_ROW_ERR_MISSING_CONTRACT: u64 = 2u64;
+public const REACH_ROW_ERR_NONEMPTY_ENVELOPE: u64 = 3u64;
+public const REACH_ROW_ERR_OPAQUE_NO_BOUNDARY: u64 = 4u64;
+
+public const OP_OTHER: u64 = 0u64;
+public const OP_CALL: u64 = 1u64;
+public const OP_CALL_UNIT: u64 = 2u64;
+public const OP_CALL_STRUCTURAL_SCALAR: u64 = 3u64;
+public const OP_CALL_STRUCTURAL_WITH_SCALARS: u64 = 4u64;
+public const OP_CALL_STRUCTURAL: u64 = 5u64;
+public const OP_CALL_MACHINE: u64 = 6u64;
+public const OP_BOUNDARY_CALL: u64 = 7u64;
+
+public const INV_TARGET_NONE: u64 = 0u64;
+public const INV_TARGET_MACHINE: u64 = 1u64;
+public const INV_TARGET_VALUE: u64 = 2u64;
+public const INV_TARGET_OPAQUE: u64 = 3u64;
+
+public const DEF_OP_OTHER: u64 = 0u64;
+public const DEF_OP_SELECT_MACHINE: u64 = 1u64;
+public const DEF_OP_PRIMITIVE_READ: u64 = 2u64;
+public const DEF_OP_ELEMENT_VIEW_READ: u64 = 3u64;
+public const DEF_OP_BOUNDARY_CALL: u64 = 4u64;
+
+public const CALLABLE_DEF_CONSTRUCTED: u64 = 0u64;
+public const CALLABLE_DEF_OPENED_STORED: u64 = 1u64;
+public const CALLABLE_DEF_ELEMENT_STORED: u64 = 2u64;
+public const CALLABLE_DEF_INVOCATION: u64 = 3u64;
+public const CALLABLE_DEF_OPAQUE: u64 = 4u64;
+public const CALLABLE_DEF_STORED: u64 = 5u64;
+public const CALLABLE_DEF_UNSUPPORTED: u64 = 6u64;
+
+public data InvocationShape [copy] {
+    target_kind: u64;
+    has_scalars: bool;
+    has_structurals: bool;
+    carries_boundary: bool;
+}
+
+// 1:1 with `boundary_call_reach_in` per-row validation.
+public machine validate_reached_invocation_row(
+    has_boundary: bool,
+    boundary_declared: bool,
+    target_kind: u64,
+    unresolved_ceiling_present: bool,
+    ceiling_contract_found: bool,
+    ceiling_envelope_nonempty: bool
+) -> u64 {
+    transition has_boundary && !boundary_declared {
+        true -> REACH_ROW_ERR_MISSING_BOUNDARY,
+        false -> {
+            transition target_kind == REACH_TARGET_CALLABLE {
+                true -> {
+                    transition unresolved_ceiling_present {
+                        false -> REACH_ROW_OK,
+                        true -> {
+                            transition !ceiling_contract_found {
+                                true -> REACH_ROW_ERR_MISSING_CONTRACT,
+                                false -> {
+                                    transition ceiling_envelope_nonempty {
+                                        true -> REACH_ROW_ERR_NONEMPTY_ENVELOPE,
+                                        false -> REACH_ROW_OK
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition target_kind == REACH_TARGET_OPAQUE && !has_boundary {
+                        true -> REACH_ROW_ERR_OPAQUE_NO_BOUNDARY,
+                        false -> REACH_ROW_OK
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with `invocation(kind)`.
+public machine classify_operation_invocation(
+    op_kind: u64
+) -> InvocationShape {
+    transition op_kind == OP_CALL {
+        true -> InvocationShape {
+                target_kind: INV_TARGET_MACHINE,
+                has_scalars: true,
+                has_structurals: false,
+                carries_boundary: false
+            },
+        false -> {
+            transition op_kind == OP_CALL_UNIT || op_kind == OP_CALL_STRUCTURAL_SCALAR || op_kind == OP_CALL_STRUCTURAL_WITH_SCALARS {
+                true -> InvocationShape {
+                        target_kind: INV_TARGET_MACHINE,
+                        has_scalars: true,
+                        has_structurals: true,
+                        carries_boundary: false
+                    },
+                false -> {
+                    transition op_kind == OP_CALL_STRUCTURAL {
+                        true -> InvocationShape {
+                                target_kind: INV_TARGET_MACHINE,
+                                has_scalars: false,
+                                has_structurals: true,
+                                carries_boundary: false
+                            },
+                        false -> {
+                            transition op_kind == OP_CALL_MACHINE {
+                                true -> InvocationShape {
+                                        target_kind: INV_TARGET_VALUE,
+                                        has_scalars: true,
+                                        has_structurals: true,
+                                        carries_boundary: false
+                                    },
+                                false -> {
+                                    transition op_kind == OP_BOUNDARY_CALL {
+                                        true ->
+                                            InvocationShape {
+                                                target_kind: INV_TARGET_OPAQUE,
+                                                has_scalars: true,
+                                                has_structurals: true,
+                                                carries_boundary: true
+                                            },
+                                        false ->
+                                            InvocationShape {
+                                                target_kind: INV_TARGET_NONE,
+                                                has_scalars: false,
+                                                has_structurals: false,
+                                                carries_boundary: false
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with scalar callable definition resolution in `project_machine`.
+public machine classify_scalar_callable_def(
+    def_op: u64,
+    has_projected_package_field: bool,
+    result_is_callable: bool,
+    has_primary_invocation: bool,
+    stored_read_count: u64
+) -> u64 {
+    transition def_op == DEF_OP_SELECT_MACHINE {
+        true -> CALLABLE_DEF_CONSTRUCTED,
+        false -> {
+            transition def_op == DEF_OP_PRIMITIVE_READ && has_projected_package_field {
+                true -> CALLABLE_DEF_OPENED_STORED,
+                false -> {
+                    transition def_op == DEF_OP_ELEMENT_VIEW_READ && result_is_callable {
+                        true -> CALLABLE_DEF_ELEMENT_STORED,
+                        false -> {
+                            transition has_primary_invocation {
+                                true -> CALLABLE_DEF_INVOCATION,
+                                false -> {
+                                    transition def_op == DEF_OP_BOUNDARY_CALL {
+                                        true -> CALLABLE_DEF_OPAQUE,
+                                        false -> {
+                                            transition stored_read_count == 1u64 {
+                                                true -> CALLABLE_DEF_STORED,
+                                                false -> CALLABLE_DEF_UNSUPPORTED
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with `project_owned_cleanup_invocation_with` retained-call check.
+public machine verify_retained_cleanup_call(
+    retained_found: bool,
+    callee_matches: bool,
+    scalars_empty: bool,
+    struct_args_match: bool,
+    single_owned_type_matches: bool
+) -> bool {
+    retained_found && callee_matches && scalars_empty && struct_args_match && single_owned_type_matches
+}

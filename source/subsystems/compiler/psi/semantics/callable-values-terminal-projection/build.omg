@@ -1,0 +1,8 @@
+use callable_values_terminal_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "callable_values_terminal_projection" };
+    _ = builder.tests.group::<|tests|::CallableValuesTerminalTests::run>();
+}
