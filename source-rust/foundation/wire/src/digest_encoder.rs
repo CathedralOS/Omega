@@ -88,10 +88,10 @@ pub fn content_identity(content: &[u8]) -> [u8; 32] {
 
 pub fn hex(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut hex_bytes = Vec::with_capacity(bytes.len() * 2);
+    let mut hex_text = String::with_capacity(bytes.len() * 2);
     for &byte in bytes {
-        hex_bytes.push(DIGITS[(byte >> 4) as usize]);
-        hex_bytes.push(DIGITS[(byte & 0xf) as usize]);
+        hex_text.push(DIGITS[(byte >> 4) as usize] as char);
+        hex_text.push(DIGITS[(byte & 0xf) as usize] as char);
     }
-    String::from_utf8(hex_bytes).expect("hex digest is valid ASCII")
+    hex_text
 }

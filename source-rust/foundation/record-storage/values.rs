@@ -7,10 +7,34 @@ use std::hash::{BuildHasher, Hash};
 use std::marker::PhantomData;
 use std::sync::Arc;
 
+impl Record for u8 {
+    #[inline]
+    fn write(&self, output: &mut RecordWriter) -> Result<(), RecordError> {
+        output.push(*self)
+    }
+    #[inline]
+    fn read<Context>(input: &mut RecordReader<'_, Context>) -> Result<Self, RecordError> {
+        input.take_byte()
+    }
+}
+
+impl Record for i8 {
+    #[inline]
+    fn write(&self, output: &mut RecordWriter) -> Result<(), RecordError> {
+        output.push(*self as u8)
+    }
+    #[inline]
+    fn read<Context>(input: &mut RecordReader<'_, Context>) -> Result<Self, RecordError> {
+        Ok(input.take_byte()? as Self)
+    }
+}
+
 macro_rules! integer {
     ($($kind:ty),*) => {$ (
         impl Record for $kind {
+            #[inline]
             fn write(&self, output: &mut RecordWriter) -> Result<(), RecordError> { output.extend(&self.to_le_bytes()) }
+            #[inline]
             fn read<Context>(input: &mut RecordReader<'_, Context>) -> Result<Self, RecordError> {
                 let mut bytes = [0u8; std::mem::size_of::<Self>()];
                 bytes.copy_from_slice(input.take(std::mem::size_of::<Self>())?);
@@ -19,7 +43,7 @@ macro_rules! integer {
         }
     )*};
 }
-integer!(u8, u16, u32, u64, u128, i8, i16, i32, i64, i128, f32, f64);
+integer!(u16, u32, u64, u128, i16, i32, i64, i128, f32, f64);
 
 impl Record for usize {
     fn write(&self, output: &mut RecordWriter) -> Result<(), RecordError> {
@@ -624,7 +648,10 @@ impl Record for Box<str> {
         output.extend(self.as_bytes())
     }
     fn read<Context>(input: &mut RecordReader<'_, Context>) -> Result<Self, RecordError> {
-        String::read(input).map(String::into_boxed_str)
+        let length = input.sequence::<u8>()?;
+        let text =
+            std::str::from_utf8(input.take(length)?).map_err(|_| input.error("invalid UTF-8"))?;
+        Ok(Self::from(text))
     }
 }
 

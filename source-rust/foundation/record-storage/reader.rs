@@ -75,6 +75,17 @@ impl<'bytes, Context> RecordReader<'bytes, Context> {
         })
     }
 
+    #[inline]
+    pub fn take_byte(&mut self) -> Result<u8, RecordError> {
+        let &byte = self
+            .bytes
+            .get(self.position)
+            .ok_or_else(|| self.error("truncated value"))?;
+        self.position += 1;
+        Ok(byte)
+    }
+
+    #[inline]
     pub fn take(&mut self, byte_count: usize) -> Result<&'bytes [u8], RecordError> {
         let slice_end = self
             .position
@@ -88,6 +99,7 @@ impl<'bytes, Context> RecordReader<'bytes, Context> {
         Ok(record_slice)
     }
 
+    #[inline]
     pub fn allocate(&mut self, bytes: usize) -> Result<(), RecordError> {
         self.remaining_allocation = self
             .remaining_allocation
@@ -98,22 +110,14 @@ impl<'bytes, Context> RecordReader<'bytes, Context> {
 
     #[inline]
     pub fn read_var_u64(&mut self) -> Result<u64, RecordError> {
-        let first_byte = *self
-            .bytes
-            .get(self.position)
-            .ok_or_else(|| self.error("truncated value"))?;
-        self.position += 1;
+        let first_byte = self.take_byte()?;
         if first_byte < 0x80 {
             return Ok(u64::from(first_byte));
         }
         let mut decoded_value = u64::from(first_byte & 0x7f);
         let mut bit_shift = 7u32;
         loop {
-            let encoded_byte = *self
-                .bytes
-                .get(self.position)
-                .ok_or_else(|| self.error("truncated value"))?;
-            self.position += 1;
+            let encoded_byte = self.take_byte()?;
             if bit_shift == 63 {
                 if encoded_byte > 1 {
                     return Err(self.error("varint overflow"));

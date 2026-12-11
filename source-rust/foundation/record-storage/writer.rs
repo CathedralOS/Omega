@@ -130,8 +130,15 @@ impl RecordWriter {
         numbers: std::sync::Arc<[u32]>,
     ) {
         let value_type = TypeId::of::<T>();
-        self.renumberings
-            .retain(|renumbering| renumbering.value_type != value_type);
+        if let Some(existing) = self
+            .renumberings
+            .iter_mut()
+            .find(|renumbering| renumbering.value_type == value_type)
+        {
+            existing.owner = owner as usize;
+            existing.numbers = numbers;
+            return;
+        }
         self.renumberings.push(Renumbering {
             value_type,
             owner: owner as usize,
@@ -188,6 +195,16 @@ impl RecordWriter {
         !self.renumberings.is_empty()
     }
 
+    #[inline]
+    pub fn push(&mut self, byte: u8) -> Result<(), RecordError> {
+        if self.bytes.len() >= self.limits.bytes {
+            return Err(self.error("encoded byte limit exceeded"));
+        }
+        self.bytes.push(byte);
+        Ok(())
+    }
+
+    #[inline]
     pub fn extend(&mut self, bytes: &[u8]) -> Result<(), RecordError> {
         if self
             .bytes
@@ -204,7 +221,7 @@ impl RecordWriter {
     #[inline]
     pub fn write_var_u64(&mut self, mut remaining_value: u64) -> Result<(), RecordError> {
         if remaining_value < 0x80 {
-            return self.extend(&[remaining_value as u8]);
+            return self.push(remaining_value as u8);
         }
         let mut encoded_bytes = [0u8; 10];
         let mut next_byte_index = 0;
