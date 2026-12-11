@@ -936,7 +936,9 @@ or `abort()`). Omission always means no crash routes. Guards are total proof
 expressions—trapping runtime math cannot run inside a guard to create a route.
 Fixed integers and addresses use proof-integer embedding, floats use
 `FloatMeaning`, and the body operation creates the crash site under its
-compiler-defined semantics.
+compiler-defined semantics. Optional CPU-extension instructions use ordinary
+guarded `Trap` routes on `!|<isa>|::cpu_supports(...)` rather than introducing
+separate crash causes ([CPU-feature obligations](assembly.md#cpu-feature-obligations)).
 
 For every derived site guard `SiteGuard`, same-cause published guards `PublishedGuard_index` must prove
 `SiteGuard implies OR_index(PublishedGuard_index)`. Across calls, substitute actuals, conjoin current path
