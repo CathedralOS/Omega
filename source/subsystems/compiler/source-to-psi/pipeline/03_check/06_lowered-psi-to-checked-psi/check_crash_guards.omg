@@ -105,14 +105,17 @@ machine boundary_indexed_causes(
     let required: |ptab|::CrashGuardSpans = prog.effects.crash_guards[contract];
     let provider: |ptab|::CrashGuardSpans = prog.effects.crash_guards[callee];
     let checked: u8 = guarded_causes(prog, callee);
-    let declared: u8 = prog.effects.decl_crashes[callee];
-    let indexed_trap: u8 = match required.trap.selector_parameter != 0 && (callee == contract || (declared & |arena|::CRASH_TRAP) == 0 || ((checked & |arena|::CRASH_TRAP) != 0
-            && |ptab|::same_indexed_crash_guard(required.trap, provider.trap))) {
+    let indexed_trap: u8 = match required.trap.selector_parameter != 0 && (callee == contract || ((checked & |arena|::CRASH_TRAP) != 0 && |ptab|::same_indexed_crash_guard(
+            required.trap,
+            provider.trap
+        ))) {
         true -> |arena|::CRASH_TRAP,
         _ -> 0
     };
-    let indexed_abort: u8 = match required.abort.selector_parameter != 0 && (callee == contract || (declared & |arena|::CRASH_ABORT) == 0 || ((checked & |arena|::CRASH_ABORT) != 0
-            && |ptab|::same_indexed_crash_guard(required.abort, provider.abort))) {
+    let indexed_abort: u8 = match required.abort.selector_parameter != 0 && (callee == contract || ((checked & |arena|::CRASH_ABORT) != 0 && |ptab|::same_indexed_crash_guard(
+            required.abort,
+            provider.abort
+        ))) {
         true -> |arena|::CRASH_ABORT,
         _ -> 0
     };
