@@ -1385,11 +1385,19 @@ fn promote_function(
                 .constraint(key)
                 .and_then(|row| row.operands.first().map(|op| (key, row, op.class)))
         });
+        let copy_512 = keys.packed_copy_512_reg.and_then(|key| {
+            environment.constraint(key).and_then(|row| {
+                row.operands
+                    .first()
+                    .map(|operand| (key, row, operand.class))
+            })
+        });
         let edge_copy_rows = crate::selected_rewrites::call_inlining::EdgeCopyRows {
             copy_i64_row,
             copy_i64_class: gpr64_class,
             copy_128,
             copy_256,
+            copy_512,
         };
         reconcile_memory_accesses_with(function, |_| None, |_| false);
         prune_dead_metadata(function);
@@ -2326,11 +2334,19 @@ fn promote_function(
             .constraint(key)
             .and_then(|row| row.operands.first().map(|op| (key, row, op.class)))
     });
+    let copy_512 = keys.packed_copy_512_reg.and_then(|key| {
+        environment.constraint(key).and_then(|row| {
+            row.operands
+                .first()
+                .map(|operand| (key, row, operand.class))
+        })
+    });
     let edge_copy_rows = crate::selected_rewrites::call_inlining::EdgeCopyRows {
         copy_i64_row,
         copy_i64_class: gpr64_class,
         copy_128,
         copy_256,
+        copy_512,
     };
     let blocks_before = function.blocks.len();
     let threaded = crate::selected_rewrites::call_inlining::thread_trivial_jump_blocks(function);

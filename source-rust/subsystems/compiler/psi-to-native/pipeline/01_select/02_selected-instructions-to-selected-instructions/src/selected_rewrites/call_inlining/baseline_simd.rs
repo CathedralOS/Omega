@@ -199,6 +199,11 @@ fn build_inline_env<'a>(
         let class = validate_copy_row(row, key).ok()?;
         Some((key, row, class))
     });
+    let copy_512 = keys.packed_copy_512_reg.and_then(|key| {
+        let row = environment.constraint(key)?;
+        let class = validate_copy_row(row, key).ok()?;
+        Some((key, row, class))
+    });
     Ok(InlineEnv {
         environment,
         copy_row,
@@ -206,6 +211,7 @@ fn build_inline_env<'a>(
         copy_class,
         copy_128,
         copy_256,
+        copy_512,
         load64_row: keys
             .load64
             .and_then(|key| environment.constraint(key))
@@ -355,6 +361,7 @@ pub(super) fn inline_with_policy(
                 copy_i64_class: env.copy_class,
                 copy_128: env.copy_128,
                 copy_256: env.copy_256,
+                copy_512: env.copy_512,
             };
             fold_edge_transfer_chains(&mut functions[caller_idx], &edge_copy_rows)?;
             merge_single_predecessor_blocks(&mut functions[caller_idx]);

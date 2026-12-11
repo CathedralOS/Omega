@@ -73,6 +73,7 @@ pub(super) fn derive(
                 SelectedInstructionKind::CopyI64
                 | SelectedInstructionKind::CopyFloat64
                 | SelectedInstructionKind::PackedCopy128Reg
+                | SelectedInstructionKind::PackedCopy512Reg
                 | SelectedInstructionKind::PackedCopy256Reg => {
                     let [source, destination] = instruction.operands.as_slice() else {
                         return Err(LiveRangeError::FunctionMismatch {
@@ -88,7 +89,9 @@ pub(super) fn derive(
                         });
                     }
                 }
-                SelectedInstructionKind::PackedFmaF32x4Reg
+                SelectedInstructionKind::PackedFmaF32x16
+                | SelectedInstructionKind::PackedUsdotAddU8I8x64ToI32x16
+                | SelectedInstructionKind::PackedFmaF32x4Reg
                 | SelectedInstructionKind::PackedFmaF64x2Reg
                 | SelectedInstructionKind::PackedMulAddI32x4Reg
                 | SelectedInstructionKind::PackedMulAddI16x8Reg

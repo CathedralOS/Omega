@@ -1,6 +1,6 @@
 use super::*;
 
-const MAX_VEC256_PARAMS_PER_BLOCK: usize = 8;
+const MAX_WIDE_PARAMETERS_PER_BLOCK: usize = 8;
 
 /// The scalar type of every `VECTOR256` register this pass creates. A promoted
 /// register holds 32 raw bytes of lanes, so it carries an unsigned 256-bit type:
@@ -112,9 +112,9 @@ impl<'a> WideVectorKeys<'a> {
     fn resolve(
         environment: &'a ValidatedTargetRegisterEnvironment,
         keys: &SelectedConstraintKeys,
-        wide: bool,
+        use_zmm: bool,
     ) -> Option<Self> {
-        let (load_key, store_key, copy_key) = if wide {
+        let (load_key, store_key, copy_key) = if use_zmm {
             (
                 keys.packed_load_512?,
                 keys.packed_store_512?,
@@ -136,7 +136,7 @@ impl<'a> WideVectorKeys<'a> {
         let materialize_zero_256_key = keys.packed_materialize_zero_256;
         let materialize_zero_256_row =
             materialize_zero_256_key.and_then(|k| environment.constraint(k));
-        if !wide {
+        if !use_zmm {
             environment.constraint(keys.packed_splat_f32x8_reg?)?;
             environment.constraint(keys.packed_add_f32x8_reg?)?;
             environment.constraint(keys.packed_sub_f32x8_reg?)?;
@@ -234,22 +234,22 @@ fn sorted_map_remove<K: Copy + Ord, V>(map: &mut Vec<(K, V)>, key: K) -> Option<
         .map(|pos| map.remove(pos).1)
 }
 
-struct Vec256SlotAnalysis {
+struct WideSlotAnalysis {
     non_escaping_slots: Vec<LocalStorageSlotId>,
     ptr_to_slot_global: VregMap<(usize, LocalStorageSlotId, u32)>,
     structural_edge_read_slots: Vec<Vec<LocalStorageSlotId>>,
     structural_edge_written_slots: Vec<Vec<LocalStorageSlotId>>,
 }
 
-/// Analyze local slots that can safely be promoted to `VECTOR256` registers.
+/// Analyze local slots that can safely be promoted to wide registers.
 /// Unlike the 128-bit slot analysis, this also admits `StructuralBlockParameter`
 /// and `EdgeSnapshot` slots so loop-carried `[f32; 8]` state parameters and
-/// edge-transfer copies stay in `ymm` registers across loop backedges.
-fn analyze_vec256_slots(
+/// edge-transfer copies stay in registers across loop backedges.
+fn analyze_wide_slots(
     function: &SelectedFunction,
     slot_sizes: &SlotMap<usize>,
     multi_def_vregs: &VregSet,
-) -> Vec256SlotAnalysis {
+) -> WideSlotAnalysis {
     let n = function.blocks.len();
     let mut touched_slots: Vec<LocalStorageSlotId> = Vec::new();
     let mut escaped: Vec<LocalStorageSlotId> = Vec::new();
@@ -514,7 +514,7 @@ fn analyze_vec256_slots(
         .collect();
     ptr_to_slot_global.retain(|_, (_, s, _)| sorted_set_contains(&non_escaping_slots, *s));
 
-    Vec256SlotAnalysis {
+    WideSlotAnalysis {
         non_escaping_slots,
         ptr_to_slot_global,
         structural_edge_read_slots,
@@ -538,7 +538,7 @@ fn compute_wide_chunk_liveness(
     vector_bytes: u32,
     function: &SelectedFunction,
     slot_sizes: &SlotMap<usize>,
-    analysis: &Vec256SlotAnalysis,
+    analysis: &WideSlotAnalysis,
     cfg: &CfgInfo,
 ) -> (Vec<(LocalStorageSlotId, u32)>, Vec<bool>) {
     let mut chunks: Vec<(LocalStorageSlotId, u32)> = Vec::new();
@@ -716,7 +716,7 @@ fn compute_wide_chunk_liveness(
 }
 
 #[derive(Clone)]
-struct Vec256BlockParam {
+struct WideBlockParameter {
     slot: LocalStorageSlotId,
     offset: u32,
     param_vreg: VirtualRegisterId,
@@ -758,7 +758,7 @@ fn splat_full_mask(lane_bytes: u8) -> u32 {
 
 #[derive(Clone)]
 struct SavedVectorState<const WORDS: usize> {
-    slot_vec256: Vec<((LocalStorageSlotId, u32), VirtualRegisterId)>,
+    slot_vectors: Vec<((LocalStorageSlotId, u32), VirtualRegisterId)>,
     slot_qwords: Vec<(
         (LocalStorageSlotId, u32),
         [Option<VirtualRegisterId>; WORDS],
@@ -823,11 +823,11 @@ fn build_inst(
     }
 }
 
-/// Promote 256-bit `VECTOR256` (`f32x8`) local slots and loop-carried `[f32; 8]`
-/// parameters to `ymm` registers and `BlockParameter`s, forwarding values through
-/// `PackedStore256`/`PackedLoad256` and 4x8-byte `Load64`/`Store` copy chains.
+/// Promote loop-carried slots to YMM or ZMM block parameters. Each pass
+/// tracks one vector width and treats accesses at other widths as overlapping
+/// memory operations. WORDS counts the eight-byte transfers in a full copy.
 ///
-/// Returns the set of non-escaping 256-bit local slots (including
+/// Returns the set of non-escaping local slots (including
 /// `StructuralBlockParameter` and `EdgeSnapshot` slots) so the subsequent
 /// `dce_and_copy_prop` pass can eliminate dead local stores into them.
 #[allow(clippy::too_many_arguments)]
@@ -842,26 +842,26 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
     next_value_id: &mut u64,
     mem_delete: &mut InstSet,
 ) -> Result<(Vec<LocalStorageSlotId>, Vec<Vec<LocalStorageSlotId>>), StructuralRewriteError> {
-    let wide = WORDS == 8;
+    let use_zmm = WORDS == 8;
     let vector_bytes = (WORDS * 8) as u32;
-    let vector_type = if wide {
+    let vector_type = if use_zmm {
         ScalarType::Integer(
             IntegerType::new(IntegerSign::Unsigned, 512).expect("u512 integer type"),
         )
     } else {
         packed_vec256_scalar_type()
     };
-    let copy_kind = if wide {
+    let copy_kind = if use_zmm {
         SelectedInstructionKind::PackedCopy512Reg
     } else {
         SelectedInstructionKind::PackedCopy256Reg
     };
-    let Some(vector_keys) = WideVectorKeys::resolve(environment, keys, wide) else {
+    let Some(vector_keys) = WideVectorKeys::resolve(environment, keys, use_zmm) else {
         return Ok((Vec::new(), Vec::new()));
     };
     if !function.blocks.iter().any(|block| {
         block.instructions.iter().any(|instruction| {
-            if wide {
+            if use_zmm {
                 matches!(
                     instruction.kind,
                     SelectedInstructionKind::PackedLoad512 { .. }
@@ -875,14 +875,14 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
         return Ok((Vec::new(), Vec::new()));
     }
 
-    let analysis = analyze_vec256_slots(function, slot_sizes, multi_def_vregs);
+    let analysis = analyze_wide_slots(function, slot_sizes, multi_def_vregs);
     let cfg = analyze_cfg(function);
     let n = function.blocks.len();
     let entry_idx = function.block_index(function.entry_block).unwrap_or(0);
 
     // Any reachable non-entry block with a single incoming edge (even from a
     // ConditionalBranch) is strictly dominated by its unique predecessor and can
-    // inherit its symbolic VECTOR256 state directly without BlockParameters.
+    // inherit its symbolic vector state directly without BlockParameters.
     let mut inherits_from_pred: Vec<Option<usize>> = vec![None; n];
     for p in 0..n {
         if !cfg.reachable[p] {
@@ -917,7 +917,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
     let m = chunks.len();
 
     let mut added_vregs: Vec<VirtualRegister> = Vec::new();
-    let mut block_vec256_params: Vec<Vec<Vec256BlockParam>> = vec![Vec::new(); n];
+    let mut block_vector_parameters: Vec<Vec<WideBlockParameter>> = vec![Vec::new(); n];
     let mut param_chunk_by_vreg: Vec<(VirtualRegisterId, (LocalStorageSlotId, u32))> = Vec::new();
 
     if !chunks.is_empty() {
@@ -988,7 +988,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
             let mut param_idx = base_len;
             let row_base = b * m;
             for (ci, &(slot, offset)) in chunks.iter().enumerate() {
-                if block_vec256_params[b].len() >= MAX_VEC256_PARAMS_PER_BLOCK {
+                if block_vector_parameters[b].len() >= MAX_WIDE_PARAMETERS_PER_BLOCK {
                     break;
                 }
                 if !chunk_live_in[row_base + ci] || sorted_set_contains(written_on_entry, slot) {
@@ -1014,7 +1014,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                     }),
                     entry_fixed_view: None,
                 });
-                block_vec256_params[b].push(Vec256BlockParam {
+                block_vector_parameters[b].push(WideBlockParameter {
                     slot,
                     offset,
                     param_vreg,
@@ -1057,7 +1057,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
     let mut last_use: StampMap<usize> = StampMap::new();
 
     for &block_idx in &cfg.rpo {
-        let mut slot_vec256: Vec<((LocalStorageSlotId, u32), VirtualRegisterId)> = Vec::new();
+        let mut slot_vectors: Vec<((LocalStorageSlotId, u32), VirtualRegisterId)> = Vec::new();
         let mut slot_qwords: Vec<(
             (LocalStorageSlotId, u32),
             [Option<VirtualRegisterId>; WORDS],
@@ -1065,12 +1065,12 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
         let mut slot_splats: Vec<((LocalStorageSlotId, u32), SlotSplatRun)> = Vec::new();
         let mut gpr_qword: Vec<(VirtualRegisterId, (VirtualRegisterId, u8))> = Vec::new();
         let mut pending_flush: Vec<(LocalStorageSlotId, u32)> = Vec::new();
-        let mut ext_vec256: Vec<((VirtualRegisterId, u32), VirtualRegisterId)> = Vec::new();
+        let mut external_vectors: Vec<((VirtualRegisterId, u32), VirtualRegisterId)> = Vec::new();
         let mut ptr_origin: Vec<(VirtualRegisterId, (LocalStorageSlotId, u32))> = Vec::new();
         let mut local_addr: Vec<((LocalStorageSlotId, u32), VirtualRegisterId)> = Vec::new();
 
         if let Some(saved) = forwarded_state[block_idx].take() {
-            slot_vec256 = saved.slot_vec256;
+            slot_vectors = saved.slot_vectors;
             slot_qwords = saved.slot_qwords;
             slot_splats = saved.slot_splats;
             gpr_qword = saved.gpr_qword;
@@ -1083,8 +1083,8 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                     ptr_origin.push((vreg, (slot, offset)));
                 }
             }
-            for vp in &block_vec256_params[block_idx] {
-                sorted_map_insert(&mut slot_vec256, (vp.slot, vp.offset), vp.param_vreg);
+            for vp in &block_vector_parameters[block_idx] {
+                sorted_map_insert(&mut slot_vectors, (vp.slot, vp.offset), vp.param_vreg);
                 sorted_set_insert(&mut pending_flush, (vp.slot, vp.offset));
             }
         }
@@ -1101,8 +1101,8 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
              next_vreg_id: &mut u32,
              added_vregs: &mut Vec<VirtualRegister>|
              -> VirtualRegisterId {
-                if let Some(&addr) = sorted_map_get(local_addr, (slot, offset)) {
-                    return addr;
+                if let Some(&address) = sorted_map_get(local_addr, (slot, offset)) {
+                    return address;
                 }
                 let id = SelectedInstructionId(*next_inst_id);
                 *next_inst_id = next_inst_id.saturating_add(1);
@@ -1132,7 +1132,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
         let flush_chunk = |slot: LocalStorageSlotId,
                            off: u32,
                            out: &mut Vec<SelectedInstruction>,
-                           slot_vec256: &[((LocalStorageSlotId, u32), VirtualRegisterId)],
+                           slot_vectors: &[((LocalStorageSlotId, u32), VirtualRegisterId)],
                            pending_flush: &mut Vec<(LocalStorageSlotId, u32)>,
                            local_addr: &mut Vec<((LocalStorageSlotId, u32), VirtualRegisterId)>,
                            next_inst_id: &mut u32,
@@ -1141,10 +1141,10 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
             if !sorted_set_remove(pending_flush, (slot, off)) {
                 return;
             }
-            let Some(&ymm) = sorted_map_get(slot_vec256, (slot, off)) else {
+            let Some(&vector_register) = sorted_map_get(slot_vectors, (slot, off)) else {
                 return;
             };
-            let addr = emit_local_addr(
+            let address = emit_local_addr(
                 slot,
                 off,
                 out,
@@ -1157,14 +1157,14 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
             *next_inst_id = next_inst_id.saturating_add(1);
             out.push(build_inst(
                 store_id,
-                if wide {
+                if use_zmm {
                     SelectedInstructionKind::PackedStore512 { byte_offset: 0 }
                 } else {
                     SelectedInstructionKind::PackedStore256 { byte_offset: 0 }
                 },
                 vector_keys.store_key,
                 vector_keys.store_row,
-                &[addr, ymm],
+                &[address, vector_register],
                 SelectedInstructionProvenance::default(),
             ));
         };
@@ -1174,7 +1174,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
              start: u32,
              len: u32,
              out: &mut Vec<SelectedInstruction>,
-             slot_vec256: &[((LocalStorageSlotId, u32), VirtualRegisterId)],
+             slot_vectors: &[((LocalStorageSlotId, u32), VirtualRegisterId)],
              pending_flush: &mut Vec<(LocalStorageSlotId, u32)>,
              local_addr: &mut Vec<((LocalStorageSlotId, u32), VirtualRegisterId)>,
              next_inst_id: &mut u32,
@@ -1197,7 +1197,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                         slot,
                         off,
                         out,
-                        slot_vec256,
+                        slot_vectors,
                         pending_flush,
                         local_addr,
                         next_inst_id,
@@ -1211,7 +1211,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
             |slot: LocalStorageSlotId,
              start: u32,
              len: u32,
-             slot_vec256: &mut Vec<((LocalStorageSlotId, u32), VirtualRegisterId)>,
+             slot_vectors: &mut Vec<((LocalStorageSlotId, u32), VirtualRegisterId)>,
              slot_qwords: &mut Vec<(
                 (LocalStorageSlotId, u32),
                 [Option<VirtualRegisterId>; WORDS],
@@ -1219,7 +1219,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
              slot_splats: &mut Vec<((LocalStorageSlotId, u32), SlotSplatRun)>,
              pending_flush: &mut Vec<(LocalStorageSlotId, u32)>| {
                 let end = start.saturating_add(len);
-                slot_vec256.retain(|&((s, off), _)| {
+                slot_vectors.retain(|&((s, off), _)| {
                     !(s == slot && off < end && start < off.saturating_add(vector_bytes))
                 });
                 slot_qwords.retain(|&((s, off), _)| {
@@ -1239,7 +1239,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
              lane_bytes: u8,
              val: VirtualRegisterId,
              out: &mut Vec<SelectedInstruction>,
-             slot_vec256: &mut Vec<((LocalStorageSlotId, u32), VirtualRegisterId)>,
+             slot_vectors: &mut Vec<((LocalStorageSlotId, u32), VirtualRegisterId)>,
              slot_qwords: &mut Vec<(
                 (LocalStorageSlotId, u32),
                 [Option<VirtualRegisterId>; WORDS],
@@ -1250,12 +1250,12 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
              next_vreg_id: &mut u32,
              added_vregs: &mut Vec<VirtualRegister>| {
                 // Only the 256-bit forms have scalar broadcast constraints.
-                if wide {
+                if use_zmm {
                     invalidate_overlapping(
                         slot,
                         total_off,
                         u32::from(lane_bytes),
-                        slot_vec256,
+                        slot_vectors,
                         slot_qwords,
                         slot_splats,
                         pending_flush,
@@ -1290,14 +1290,14 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                             slot,
                             base_off,
                             vector_bytes,
-                            slot_vec256,
+                            slot_vectors,
                             slot_qwords,
                             slot_splats,
                             pending_flush,
                         );
                         let synth_id = SelectedInstructionId(*next_inst_id);
                         *next_inst_id = next_inst_id.saturating_add(1);
-                        let ymm = if is_zero
+                        let vector_register = if is_zero
                             && let (Some(z_key), Some(z_row)) = (
                                 vector_keys.materialize_zero_256_key,
                                 vector_keys.materialize_zero_256_row,
@@ -1338,14 +1338,14 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                             ));
                             vreg
                         };
-                        sorted_map_insert(slot_vec256, (slot, base_off), ymm);
+                        sorted_map_insert(slot_vectors, (slot, base_off), vector_register);
                     }
                 } else {
                     invalidate_overlapping(
                         slot,
                         total_off,
                         u32::from(lane_bytes),
-                        slot_vec256,
+                        slot_vectors,
                         slot_qwords,
                         slot_splats,
                         pending_flush,
@@ -1371,7 +1371,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
         for mut inst in std::mem::take(&mut function.blocks[block_idx].instructions) {
             if !has_fixed_or_tied(&inst) {
                 #[allow(clippy::wildcard_enum_match_arm)]
-                // Specialized vec256 fast-paths; unmatched instructions fall through to general direct_frame_access/pointer_access/effect fallback below.
+                // Specialized wide vector fast paths; unmatched instructions fall through to general direct_frame_access/pointer_access/effect fallback below.
                 match inst.kind {
                     SelectedInstructionKind::FrameAddress {
                         slot: FrameStorageSlotId::Local(slot),
@@ -1427,7 +1427,8 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                         if let Some(&(slot, base_off)) = sorted_map_get(&ptr_origin, ptr)
                             && let Some(total_off) = base_off.checked_add(byte_offset)
                         {
-                            if let Some(&cached) = sorted_map_get(&slot_vec256, (slot, total_off)) {
+                            if let Some(&cached) = sorted_map_get(&slot_vectors, (slot, total_off))
+                            {
                                 inst.kind = copy_kind;
                                 inst.constraint = vector_keys.copy_key;
                                 inst.operands = make_operands(vector_keys.copy_row, &[cached, dst]);
@@ -1443,7 +1444,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                                 total_off,
                                 vector_bytes,
                                 &mut out,
-                                &slot_vec256,
+                                &slot_vectors,
                                 &mut pending_flush,
                                 &mut local_addr,
                                 next_inst_id,
@@ -1451,13 +1452,15 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                                 &mut added_vregs,
                             );
                             if !multi_def_vregs.contains(&dst) {
-                                sorted_map_insert(&mut slot_vec256, (slot, total_off), dst);
+                                sorted_map_insert(&mut slot_vectors, (slot, total_off), dst);
                             }
                             out.push(inst);
                             continue;
                         }
                         if !multi_def_vregs.contains(&ptr) {
-                            if let Some(&cached) = sorted_map_get(&ext_vec256, (ptr, byte_offset)) {
+                            if let Some(&cached) =
+                                sorted_map_get(&external_vectors, (ptr, byte_offset))
+                            {
                                 inst.kind = copy_kind;
                                 inst.constraint = vector_keys.copy_key;
                                 inst.operands = make_operands(vector_keys.copy_row, &[cached, dst]);
@@ -1469,7 +1472,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                                 continue;
                             }
                             if !multi_def_vregs.contains(&dst) {
-                                sorted_map_insert(&mut ext_vec256, (ptr, byte_offset), dst);
+                                sorted_map_insert(&mut external_vectors, (ptr, byte_offset), dst);
                             }
                         }
                         out.push(inst);
@@ -1502,7 +1505,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                                         slot,
                                         off,
                                         &mut out,
-                                        &slot_vec256,
+                                        &slot_vectors,
                                         &mut pending_flush,
                                         &mut local_addr,
                                         next_inst_id,
@@ -1515,16 +1518,16 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                                 slot,
                                 total_off,
                                 vector_bytes,
-                                &mut slot_vec256,
+                                &mut slot_vectors,
                                 &mut slot_qwords,
                                 &mut slot_splats,
                                 &mut pending_flush,
                             );
                             if !multi_def_vregs.contains(&val) {
-                                sorted_map_insert(&mut slot_vec256, (slot, total_off), val);
+                                sorted_map_insert(&mut slot_vectors, (slot, total_off), val);
                             }
                         } else {
-                            ext_vec256.clear();
+                            external_vectors.clear();
                         }
                         out.push(inst);
                         continue;
@@ -1537,17 +1540,19 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                             && let Some(total_off) = base_off.checked_add(byte_offset)
                         {
                             if !multi_def_vregs.contains(&dst) {
-                                let matched = slot_vec256.iter().find_map(|&((s, c_off), ymm)| {
-                                    if s == slot
-                                        && total_off >= c_off
-                                        && total_off < c_off.saturating_add(vector_bytes)
-                                        && (total_off - c_off).is_multiple_of(8)
-                                    {
-                                        Some((ymm, ((total_off - c_off) / 8) as u8))
-                                    } else {
-                                        None
-                                    }
-                                });
+                                let matched = slot_vectors.iter().find_map(
+                                    |&((s, c_off), vector_register)| {
+                                        if s == slot
+                                            && total_off >= c_off
+                                            && total_off < c_off.saturating_add(vector_bytes)
+                                            && (total_off - c_off).is_multiple_of(8)
+                                        {
+                                            Some((vector_register, ((total_off - c_off) / 8) as u8))
+                                        } else {
+                                            None
+                                        }
+                                    },
+                                );
                                 if let Some(qw) = matched {
                                     sorted_map_insert(&mut gpr_qword, dst, qw);
                                 }
@@ -1557,7 +1562,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                                 total_off,
                                 8,
                                 &mut out,
-                                &slot_vec256,
+                                &slot_vectors,
                                 &mut pending_flush,
                                 &mut local_addr,
                                 next_inst_id,
@@ -1582,7 +1587,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                                 total_off,
                                 u32::from(byte_size),
                                 &mut out,
-                                &slot_vec256,
+                                &slot_vectors,
                                 &mut pending_flush,
                                 &mut local_addr,
                                 next_inst_id,
@@ -1591,13 +1596,13 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                             );
                             out.push(inst);
                             if byte_size == 8
-                                && let Some(&(ymm, q)) = sorted_map_get(&gpr_qword, val)
+                                && let Some(&(vector_register, q)) = sorted_map_get(&gpr_qword, val)
                                 && let Some(chunk_off) = total_off.checked_sub(u32::from(q) * 8)
                                 && (chunk_off as usize) + vector_bytes as usize
                                     <= slot_sizes.get(&slot).copied().unwrap_or(0)
                             {
                                 let end = total_off.saturating_add(8);
-                                slot_vec256.retain(|&((s, off), _)| {
+                                slot_vectors.retain(|&((s, off), _)| {
                                     !(s == slot
                                         && off < end
                                         && total_off < off.saturating_add(vector_bytes))
@@ -1618,9 +1623,13 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                                     (slot, chunk_off),
                                     [None; WORDS],
                                 );
-                                entry[q as usize] = Some(ymm);
-                                if *entry == [Some(ymm); WORDS] {
-                                    sorted_map_insert(&mut slot_vec256, (slot, chunk_off), ymm);
+                                entry[q as usize] = Some(vector_register);
+                                if *entry == [Some(vector_register); WORDS] {
+                                    sorted_map_insert(
+                                        &mut slot_vectors,
+                                        (slot, chunk_off),
+                                        vector_register,
+                                    );
                                 }
                             } else {
                                 record_splat_store(
@@ -1629,7 +1638,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                                     byte_size,
                                     val,
                                     &mut out,
-                                    &mut slot_vec256,
+                                    &mut slot_vectors,
                                     &mut slot_qwords,
                                     &mut slot_splats,
                                     &mut pending_flush,
@@ -1639,7 +1648,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                                 );
                             }
                         } else {
-                            ext_vec256.clear();
+                            external_vectors.clear();
                             out.push(inst);
                         }
                         continue;
@@ -1673,7 +1682,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                                 byte_offset,
                                 u32::from(byte_size),
                                 &mut out,
-                                &slot_vec256,
+                                &slot_vectors,
                                 &mut pending_flush,
                                 &mut local_addr,
                                 next_inst_id,
@@ -1682,13 +1691,13 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                             );
                             out.push(inst);
                             if byte_size == 8
-                                && let Some(&(ymm, q)) = sorted_map_get(&gpr_qword, val)
+                                && let Some(&(vector_register, q)) = sorted_map_get(&gpr_qword, val)
                                 && let Some(chunk_off) = byte_offset.checked_sub(u32::from(q) * 8)
                                 && (chunk_off as usize) + vector_bytes as usize
                                     <= slot_sizes.get(&slot).copied().unwrap_or(0)
                             {
                                 let end = byte_offset.saturating_add(8);
-                                slot_vec256.retain(|&((s, off), _)| {
+                                slot_vectors.retain(|&((s, off), _)| {
                                     !(s == slot
                                         && off < end
                                         && byte_offset < off.saturating_add(vector_bytes))
@@ -1709,9 +1718,13 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                                     (slot, chunk_off),
                                     [None; WORDS],
                                 );
-                                entry[q as usize] = Some(ymm);
-                                if *entry == [Some(ymm); WORDS] {
-                                    sorted_map_insert(&mut slot_vec256, (slot, chunk_off), ymm);
+                                entry[q as usize] = Some(vector_register);
+                                if *entry == [Some(vector_register); WORDS] {
+                                    sorted_map_insert(
+                                        &mut slot_vectors,
+                                        (slot, chunk_off),
+                                        vector_register,
+                                    );
                                 }
                             } else {
                                 record_splat_store(
@@ -1720,7 +1733,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                                     byte_size,
                                     val,
                                     &mut out,
-                                    &mut slot_vec256,
+                                    &mut slot_vectors,
                                     &mut slot_qwords,
                                     &mut slot_splats,
                                     &mut pending_flush,
@@ -1749,7 +1762,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                         byte_offset,
                         width as u32,
                         &mut out,
-                        &slot_vec256,
+                        &slot_vectors,
                         &mut pending_flush,
                         &mut local_addr,
                         next_inst_id,
@@ -1761,7 +1774,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                             slot,
                             byte_offset,
                             width as u32,
-                            &mut slot_vec256,
+                            &mut slot_vectors,
                             &mut slot_qwords,
                             &mut slot_splats,
                             &mut pending_flush,
@@ -1779,7 +1792,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                         total_off,
                         width as u32,
                         &mut out,
-                        &slot_vec256,
+                        &slot_vectors,
                         &mut pending_flush,
                         &mut local_addr,
                         next_inst_id,
@@ -1791,14 +1804,14 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                             slot,
                             total_off,
                             width as u32,
-                            &mut slot_vec256,
+                            &mut slot_vectors,
                             &mut slot_qwords,
                             &mut slot_splats,
                             &mut pending_flush,
                         );
                     }
                 } else if writes {
-                    ext_vec256.clear();
+                    external_vectors.clear();
                 }
             } else if matches!(
                 inst.kind,
@@ -1809,14 +1822,14 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                 // x86-64 has no callee-saved YMM registers and every call / VZeroUpper
                 // clobbers all YMM upper halves. Flush every pending promoted chunk to
                 // its stack slot before the call and drop all cached YMM registers so no
-                // VECTOR256 live range crosses a call or VZeroUpper.
+                // wide vector live range crosses a call or VZeroUpper.
                 let pending_all: Vec<(LocalStorageSlotId, u32)> = pending_flush.clone();
                 for (slot, off) in pending_all {
                     flush_chunk(
                         slot,
                         off,
                         &mut out,
-                        &slot_vec256,
+                        &slot_vectors,
                         &mut pending_flush,
                         &mut local_addr,
                         next_inst_id,
@@ -1824,15 +1837,15 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                         &mut added_vregs,
                     );
                 }
-                slot_vec256.clear();
+                slot_vectors.clear();
                 slot_qwords.clear();
                 slot_splats.clear();
                 gpr_qword.clear();
-                ext_vec256.clear();
+                external_vectors.clear();
             } else if register_op_purity(&inst.kind).is_none() {
                 // Any call or unknown memory op invalidates external vector cache, and
                 // defensively flushes any local slot whose pointer it consumes.
-                ext_vec256.clear();
+                external_vectors.clear();
                 for op in &inst.operands {
                     if !matches!(op.access, RegisterOperandAccess::Def)
                         && let Some(&(slot, _)) = sorted_map_get(&ptr_origin, op.virtual_register)
@@ -1843,7 +1856,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                             0,
                             sz,
                             &mut out,
-                            &slot_vec256,
+                            &slot_vectors,
                             &mut pending_flush,
                             &mut local_addr,
                             next_inst_id,
@@ -1854,7 +1867,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                             slot,
                             0,
                             sz,
-                            &mut slot_vec256,
+                            &mut slot_vectors,
                             &mut slot_qwords,
                             &mut slot_splats,
                             &mut pending_flush,
@@ -1869,7 +1882,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                     RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
                 ) {
                     sorted_map_remove(&mut gpr_qword, op.virtual_register);
-                    ext_vec256.retain(|&((base, _), v)| {
+                    external_vectors.retain(|&((base, _), v)| {
                         base != op.virtual_register && v != op.virtual_register
                     });
                 }
@@ -1886,7 +1899,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
 
         if all_succs_inherit {
             let saved = SavedVectorState {
-                slot_vec256,
+                slot_vectors,
                 slot_qwords,
                 slot_splats,
                 gpr_qword,
@@ -1901,53 +1914,54 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                 }
             }
         } else {
-            // 1. Resolve incoming `VECTOR256` BlockParameter arguments for every promoted successor.
-            let mut resolved_edges: Vec<(usize, Vec<(&Vec256BlockParam, VirtualRegisterId)>)> =
+            // 1. Resolve incoming vector BlockParameter arguments for every promoted successor.
+            let mut resolved_edges: Vec<(usize, Vec<(&WideBlockParameter, VirtualRegisterId)>)> =
                 Vec::new();
             for &(edge_ord, succ_idx) in &cfg.succs[block_idx] {
-                if block_vec256_params[succ_idx].is_empty() {
+                if block_vector_parameters[succ_idx].is_empty() {
                     continue;
                 }
-                let mut pairs = Vec::with_capacity(block_vec256_params[succ_idx].len());
-                for vp in &block_vec256_params[succ_idx] {
-                    let arg_vreg =
-                        if let Some(&cached) = sorted_map_get(&slot_vec256, (vp.slot, vp.offset)) {
-                            cached
-                        } else {
-                            let addr = emit_local_addr(
-                                vp.slot,
-                                vp.offset,
-                                &mut out,
-                                &mut local_addr,
-                                next_inst_id,
-                                next_vreg_id,
-                                &mut added_vregs,
-                            );
-                            let load_id = SelectedInstructionId(*next_inst_id);
-                            *next_inst_id = next_inst_id.saturating_add(1);
-                            let vreg = alloc_scratch_vreg(
-                                next_vreg_id,
-                                &mut added_vregs,
-                                vector_type,
-                                vector_keys.vector_class,
-                                load_id,
-                                1,
-                            );
-                            out.push(build_inst(
-                                load_id,
-                                if wide {
-                                    SelectedInstructionKind::PackedLoad512 { byte_offset: 0 }
-                                } else {
-                                    SelectedInstructionKind::PackedLoad256 { byte_offset: 0 }
-                                },
-                                vector_keys.load_key,
-                                vector_keys.load_row,
-                                &[addr, vreg],
-                                SelectedInstructionProvenance::default(),
-                            ));
-                            sorted_map_insert(&mut slot_vec256, (vp.slot, vp.offset), vreg);
-                            vreg
-                        };
+                let mut pairs = Vec::with_capacity(block_vector_parameters[succ_idx].len());
+                for vp in &block_vector_parameters[succ_idx] {
+                    let arg_vreg = if let Some(&cached) =
+                        sorted_map_get(&slot_vectors, (vp.slot, vp.offset))
+                    {
+                        cached
+                    } else {
+                        let address = emit_local_addr(
+                            vp.slot,
+                            vp.offset,
+                            &mut out,
+                            &mut local_addr,
+                            next_inst_id,
+                            next_vreg_id,
+                            &mut added_vregs,
+                        );
+                        let load_id = SelectedInstructionId(*next_inst_id);
+                        *next_inst_id = next_inst_id.saturating_add(1);
+                        let vreg = alloc_scratch_vreg(
+                            next_vreg_id,
+                            &mut added_vregs,
+                            vector_type,
+                            vector_keys.vector_class,
+                            load_id,
+                            1,
+                        );
+                        out.push(build_inst(
+                            load_id,
+                            if use_zmm {
+                                SelectedInstructionKind::PackedLoad512 { byte_offset: 0 }
+                            } else {
+                                SelectedInstructionKind::PackedLoad256 { byte_offset: 0 }
+                            },
+                            vector_keys.load_key,
+                            vector_keys.load_row,
+                            &[address, vreg],
+                            SelectedInstructionProvenance::default(),
+                        ));
+                        sorted_map_insert(&mut slot_vectors, (vp.slot, vp.offset), vreg);
+                        vreg
+                    };
                     pairs.push((vp, arg_vreg));
                 }
                 resolved_edges.push((edge_ord, pairs));
@@ -1967,7 +1981,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                                 continue;
                             }
                             if chunk_live_in[succ_idx * m + ci]
-                                && !block_vec256_params[succ_idx]
+                                && !block_vector_parameters[succ_idx]
                                     .iter()
                                     .any(|vp| vp.slot == slot && vp.offset == offset)
                             {
@@ -1987,7 +2001,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                         slot,
                         offset,
                         &mut out,
-                        &slot_vec256,
+                        &slot_vectors,
                         &mut pending_flush,
                         &mut local_addr,
                         next_inst_id,
@@ -1997,7 +2011,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                 }
             }
 
-            // 3. Attach edge bindings, inserting at most one `PackedCopy256Reg` per
+            // 3. Attach edge bindings, inserting at most one register copy per
             //    `(slot, offset)` chunk across all outgoing edges when needed to avoid
             //    duplicate edge arguments, `early_clobber`, or `SameHomeComponents`
             //    interference.
@@ -2020,7 +2034,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                         }
                     }
                 }
-                let block_params = &block_vec256_params[block_idx];
+                let block_params = &block_vector_parameters[block_idx];
                 let mut chunk_final_arg: Vec<((LocalStorageSlotId, u32), VirtualRegisterId)> =
                     Vec::new();
                 let mut used_arg_chunk: Vec<(VirtualRegisterId, (LocalStorageSlotId, u32))> =
@@ -2091,7 +2105,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                                     &[raw_arg_vreg, copied],
                                     SelectedInstructionProvenance::default(),
                                 ));
-                                sorted_map_insert(&mut slot_vec256, chunk_key, copied);
+                                sorted_map_insert(&mut slot_vectors, chunk_key, copied);
                                 copied
                             } else {
                                 sorted_map_insert(&mut used_arg_chunk, raw_arg_vreg, chunk_key);
@@ -2134,7 +2148,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
 
             if !inheriting_succs.is_empty() {
                 let saved = SavedVectorState {
-                    slot_vec256,
+                    slot_vectors,
                     slot_qwords,
                     slot_splats,
                     gpr_qword,

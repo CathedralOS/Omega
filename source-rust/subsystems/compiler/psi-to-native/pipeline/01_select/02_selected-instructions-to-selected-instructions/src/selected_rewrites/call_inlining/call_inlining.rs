@@ -201,6 +201,11 @@ pub(super) struct InlineEnv<'a> {
         &'a RegisterInstructionConstraint,
         RegisterClassId,
     )>,
+    pub(super) copy_512: Option<(
+        register_model::RegisterConstraintKey,
+        &'a RegisterInstructionConstraint,
+        RegisterClassId,
+    )>,
     pub(super) load64_row: Option<&'a RegisterInstructionConstraint>,
     pub(super) store_row: Option<&'a RegisterInstructionConstraint>,
     pub(super) frame_address_row: Option<&'a RegisterInstructionConstraint>,
@@ -305,6 +310,9 @@ fn can_copy_value(env: &InlineEnv<'_>, scalar_type: ScalarType, class: RegisterC
         || env
             .copy_256
             .is_some_and(|(_, _, vec_class)| vec_class == class)
+        || env
+            .copy_512
+            .is_some_and(|(_, _, vector_class)| vector_class == class)
 }
 
 fn alloc_gp_scratch(
@@ -366,13 +374,19 @@ fn emit_value_copy(
         )?);
         return Ok(id);
     }
-    if let Some((_, row, vec_class)) = env.copy_256
-        && class == vec_class
-    {
+    if let Some((row, kind)) = [
+        (env.copy_256, SelectedInstructionKind::PackedCopy256Reg),
+        (env.copy_512, SelectedInstructionKind::PackedCopy512Reg),
+    ]
+    .into_iter()
+    .find_map(|(constraint, kind)| {
+        let (_, row, vector_class) = constraint?;
+        (class == vector_class).then_some((row, kind))
+    }) {
         let id = alloc_inst_id();
         out.push(instruction_from_row(
             id,
-            SelectedInstructionKind::PackedCopy256Reg,
+            kind,
             &[src, dst],
             provenance,
             row,
