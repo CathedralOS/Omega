@@ -2,8 +2,7 @@ use compiler_input_and_build_resolution.omg as cibr;
 
 public trait CompilerInputAndBuildResolutionTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_eq_u64(
@@ -11,7 +10,6 @@ machine assert_eq_u64(
     expected: u64
 )
     crashes? Trap
-    terminates?
 {
     transition (actual == expected) {
         true -> {
@@ -26,7 +24,6 @@ machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -40,7 +37,6 @@ machine assert_true(
 public machine test_compilation_scope_reachability_and_roles()
     satisfies CompilerInputAndBuildResolutionTests::run
     crashes? Trap
-    terminates?
 {
     let blank: |cibr|::ScopeEdge = |cibr|::ScopeEdge { requester: 0u64, target: 0u64, is_product: false };
     // Graph:
@@ -73,7 +69,6 @@ public machine test_compilation_scope_reachability_and_roles()
 public machine test_root_binding_reuse_and_select_conflict_order()
     satisfies CompilerInputAndBuildResolutionTests::run
     crashes? Trap
-    terminates?
 {
     assert_eq_u64(|cibr|::plan_root_binding_reuse(true, true, true, true), |cibr|::BIND_REUSE_CACHED_ROOT);
     assert_eq_u64(|cibr|::plan_root_binding_reuse(true, true, false, true), |cibr|::BIND_CAPTURE_ROOT_WITH_TREE);
@@ -100,7 +95,6 @@ public machine test_root_binding_reuse_and_select_conflict_order()
 public machine test_rooted_at_fast_path_and_stage_build_edit_plan()
     satisfies CompilerInputAndBuildResolutionTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|cibr|::plan_rooted_at_fast_path(true, true, true));
     assert_true(!|cibr|::plan_rooted_at_fast_path(true, false, true));

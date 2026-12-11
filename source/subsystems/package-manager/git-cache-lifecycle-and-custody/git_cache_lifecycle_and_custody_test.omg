@@ -2,8 +2,7 @@ use git_cache_lifecycle_and_custody.omg as gclc;
 
 public trait GitCacheLifecycleAndCustodyTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_eq_u64(
@@ -11,7 +10,6 @@ machine assert_eq_u64(
     expected: u64
 )
     crashes? Trap
-    terminates?
 {
     transition (actual == expected) {
         true -> {
@@ -27,7 +25,6 @@ machine assert_eq_bool(
     expected: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (actual == expected) {
         true -> {
@@ -41,7 +38,6 @@ machine assert_eq_bool(
 public machine test_remote_object_format_discovery()
     satisfies GitCacheLifecycleAndCustodyTests::run
     crashes? Trap
-    terminates?
 {
     let empty_row: |gclc|::LsRemoteRow = |gclc|::LsRemoteRow {
         is_empty: true,
@@ -124,7 +120,6 @@ public machine test_remote_object_format_discovery()
 public machine test_repository_tree_custody_and_ceilings()
     satisfies GitCacheLifecycleAndCustodyTests::run
     crashes? Trap
-    terminates?
 {
     let pad: |gclc|::RepoTreeEntry = |gclc|::RepoTreeEntry { kind: |gclc|::NODE_FILE, nlink: 1u64, depth: 1u64 };
     let clean_entries: [|gclc|::RepoTreeEntry; 8] = [
@@ -174,7 +169,6 @@ public machine test_repository_tree_custody_and_ceilings()
 public machine test_indirection_rejection_and_cache_preservation()
     satisfies GitCacheLifecycleAndCustodyTests::run
     crashes? Trap
-    terminates?
 {
     // Direct leaf (`commondir`) absent vs present
     assert_eq_u64(|gclc|::verify_forbidden_indirection_absent(false, |gclc|::NODE_ABSENT, |gclc|::NODE_ABSENT), |gclc|::STATUS_OK);

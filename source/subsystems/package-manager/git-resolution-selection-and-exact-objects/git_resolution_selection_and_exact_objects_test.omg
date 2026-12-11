@@ -2,8 +2,7 @@ use git_resolution_selection_and_exact_objects.omg as grse;
 
 public trait GitResolutionSelectionAndExactObjectsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_eq_u64(
@@ -11,7 +10,6 @@ machine assert_eq_u64(
     expected: u64
 )
     crashes? Trap
-    terminates?
 {
     transition (actual == expected) {
         true -> {
@@ -27,7 +25,6 @@ machine assert_eq_bool(
     expected: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (actual == expected) {
         true -> {
@@ -41,7 +38,6 @@ machine assert_eq_bool(
 public machine test_selection_validation_and_acquisition_policy()
     satisfies GitResolutionSelectionAndExactObjectsTests::run
     crashes? Trap
-    terminates?
 {
     assert_eq_u64(
         |grse|::validate_exact_git_revision_spec(|grse|::ExactRevisionInput {
@@ -88,7 +84,6 @@ public machine test_selection_validation_and_acquisition_policy()
 public machine test_exact_objects_fetch_gating_and_kind_checks()
     satisfies GitResolutionSelectionAndExactObjectsTests::run
     crashes? Trap
-    terminates?
 {
     // Both commit and tree present -> no fetch needed
     let present: |grse|::ExactFetchDecision = |grse|::decide_exact_revision_fetch(|grse|::ExactObjectProbeInput {
@@ -150,7 +145,6 @@ public machine test_exact_objects_fetch_gating_and_kind_checks()
 public machine test_bounded_git_fetch_sentinel_plan()
     satisfies GitResolutionSelectionAndExactObjectsTests::run
     crashes? Trap
-    terminates?
 {
     let ok: |grse|::BoundedFetchPlan = |grse|::plan_bounded_git_fetch(1048576u64);
     assert_eq_u64(ok.status, |grse|::STATUS_OK);

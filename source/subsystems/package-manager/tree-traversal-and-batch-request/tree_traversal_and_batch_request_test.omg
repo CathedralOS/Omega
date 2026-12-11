@@ -2,8 +2,7 @@ use tree_traversal_and_batch_request.omg as ttbr;
 
 public trait TreeTraversalAndBatchRequestTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_eq_u64(
@@ -11,7 +10,6 @@ machine assert_eq_u64(
     expected: u64
 )
     crashes? Trap
-    terminates?
 {
     transition (actual == expected) {
         true -> {
@@ -27,7 +25,6 @@ machine assert_eq_bool(
     expected: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (actual == expected) {
         true -> {
@@ -41,7 +38,6 @@ machine assert_eq_bool(
 public machine test_worker_sizing_and_work_queue_lifecycle()
     satisfies TreeTraversalAndBatchRequestTests::run
     crashes? Trap
-    terminates?
 {
     // Below 32 total work items -> single-threaded local stack path
     assert_eq_u64(|ttbr|::verify_sweep_workers(31u64, 16u64, false), 1u64);
@@ -67,7 +63,6 @@ public machine test_worker_sizing_and_work_queue_lifecycle()
 public machine test_directory_handle_eviction_and_closing_sweep_names()
     satisfies TreeTraversalAndBatchRequestTests::run
     crashes? Trap
-    terminates?
 {
     assert_eq_u64(|ttbr|::directory_cache_size_after_insert(10u64, true), 10u64);
     assert_eq_u64(|ttbr|::directory_cache_size_after_insert(10u64, false), 11u64);
@@ -84,7 +79,6 @@ public machine test_directory_handle_eviction_and_closing_sweep_names()
 public machine test_batch_request_identity_and_retry_budget()
     satisfies TreeTraversalAndBatchRequestTests::run
     crashes? Trap
-    terminates?
 {
     let good: |ttbr|::BatchRequestIdentity = |ttbr|::BatchRequestIdentity {
         named_is_symlink: false,

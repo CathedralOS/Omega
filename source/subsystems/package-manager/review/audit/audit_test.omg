@@ -16,15 +16,13 @@ public trait ReviewAuditTests {
     machine run(
         bufs: @mutable ReviewAuditTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data ReviewAuditTestFn = machine(bufs: @mutable ReviewAuditTestBufs) crashes? Trap terminates?;
+public data ReviewAuditTestFn = machine(bufs: @mutable ReviewAuditTestBufs) crashes? Trap;
 
 public machine with_review_audit_bufs<const Test: ReviewAuditTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: ReviewAuditTestBufs;
     Test(@mutable bufs);
@@ -50,7 +48,6 @@ public machine test_escaped_output_line_splitting_and_utf8_classification(
 )
     satisfies ReviewAuditTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Escaped output: printable ASCII, backslash doubling, control/high-byte \xHH, and ceiling refusal.
     mutable st: |au|::BoundedOutputState = |au|::bounded_output_new(64u64);
@@ -143,7 +140,6 @@ public machine test_myers_diff_hunk_splitting_and_budgets(
 )
     satisfies ReviewAuditTests::run
     crashes? Trap
-    terminates?
 {
     // Two separated edits with 7 unchanged lines between them must produce TWO distinct hunks
     // because CONTEXT_LINES = 3 leaves line 5 outside both [0..4] and [6..10].
@@ -230,7 +226,6 @@ public machine test_snapshot_merge_and_render_entry_text_binary_symlink(
 )
     satisfies ReviewAuditTests::run
     crashes? Trap
-    terminates?
 {
     // Baseline pool:
     //   "a.txt" (0..5)  file exec=false "hi\n" (5..8)

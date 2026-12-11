@@ -107,8 +107,8 @@ pub(super) fn resolution(
         } => writeln!(
             output,
             "{prefix} git commit {} tree {} content {}",
-            commit.to_hex(),
-            tree.to_hex(),
+            Hex(commit.as_bytes()),
+            Hex(tree.as_bytes()),
             Hex(content.digest())
         ),
         ImmutableSourceResolution::Bundled { content } => {

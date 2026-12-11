@@ -22,15 +22,13 @@ public trait ReviewInspectTests {
     machine run(
         bufs: @mutable ReviewInspectTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data ReviewInspectTestFn = machine(bufs: @mutable ReviewInspectTestBufs) crashes? Trap terminates?;
+public data ReviewInspectTestFn = machine(bufs: @mutable ReviewInspectTestBufs) crashes? Trap;
 
 public machine with_review_inspect_bufs<const Test: ReviewInspectTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: ReviewInspectTestBufs;
     Test(@mutable bufs);
@@ -55,7 +53,6 @@ public machine test_git_lineage_positional_and_labelled_rendering_and_context(
 )
     satisfies ReviewInspectTests::run
     crashes? Trap
-    terminates?
 {
     // Mirrors `rendering.rs::tests::git_lineage_keeps_each_callers_field_labels`.
     let pool_exact: [u8; 29] = "gitexample.comteam/kernel.git";
@@ -100,7 +97,6 @@ public machine test_source_inspection_request_parsing_and_report_rendering(
 )
     satisfies ReviewInspectTests::run
     crashes? Trap
-    terminates?
 {
     let a_local: [u8; 5] = "local";
     let a_git: [u8; 3] = "git";
@@ -155,7 +151,6 @@ public machine test_package_change_gates_and_restricted_build_grants(
 )
     satisfies ReviewInspectTests::run
     crashes? Trap
-    terminates?
 {
     bufs.out_buf[0u64] = 0u8;
     mutable comp_a: [u8; 32];
@@ -220,7 +215,6 @@ public machine test_restricted_build_grant_formatting_origin_matching_and_admiss
 )
     satisfies ReviewInspectTests::run
     crashes? Trap
-    terminates?
 {
     let pool: [u8; 46] = "linux_x86_64run:/bin/shbuild.omgmacos_arm64dep";
     let req_view: |rbg|::UngrantedRestrictedBuildRequestView = |rbg|::UngrantedRestrictedBuildRequestView {
@@ -315,7 +309,6 @@ public machine test_package_report_context_validation_owner_names_and_snapshots(
 )
     satisfies ReviewInspectTests::run
     crashes? Trap
-    terminates?
 {
     let pool: [u8; 40] = "linux_x86_64macos_arm64alphaalphaout/app";
     let tgt_lx: |ren|::TextSpan = |ren|::TextSpan { start: 0u64, len: 12u64 };

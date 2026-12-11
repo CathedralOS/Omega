@@ -55,7 +55,7 @@ machine validate_bucket_alternatives_single_pass_loop(
 ) -> bool
     requires alternative_end_index <= alternatives.length
     requires alternative_index <= alternative_end_index
-    terminates?
+    terminates by alternative_end_index - alternative_index
 {
     match alternative_index < alternative_end_index {
         false -> true,
@@ -89,7 +89,7 @@ machine validate_crash_route_buckets_loop(
 ) -> bool
     requires bucket_count <= buckets.length
     requires bucket_index <= bucket_count
-    terminates?
+    terminates by bucket_count - bucket_index
 {
     match bucket_index < bucket_count {
         false -> true,
@@ -132,12 +132,13 @@ machine binary_search_crash_bucket_loop(
     sorted_buckets: @[CrashRouteBucket],
     target_cause_id: u32,
     low_index: u64,
-    high_index: u64
+    high_index: u64,
+    remaining: u64
 ) -> BucketLookup
     requires high_index <= sorted_buckets.length
     requires low_index <= high_index
     ensures !result.found || result.bucket_index < high_index
-    terminates?
+    terminates by remaining
 {
     match low_index < high_index {
         false -> BucketLookup { found: false, bucket_index: 0u64 },
@@ -149,8 +150,21 @@ machine binary_search_crash_bucket_loop(
                 true -> BucketLookup { found: true, bucket_index: middle_index },
                 false ->
                     match middle_cause_id < target_cause_id {
-                        true -> binary_search_crash_bucket_loop(sorted_buckets, target_cause_id, middle_index + 1u64, high_index),
-                        false -> binary_search_crash_bucket_loop(sorted_buckets, target_cause_id, low_index, middle_index)
+                        true -> {
+                            let next_low: u64 = middle_index + 1u64;
+                            let next_remaining: u64 = high_index - next_low;
+                            match next_remaining < remaining {
+                                true -> binary_search_crash_bucket_loop(sorted_buckets, target_cause_id, next_low, high_index, next_remaining),
+                                false -> BucketLookup { found: false, bucket_index: 0u64 }
+                            }
+                        },
+                        false -> {
+                            let next_remaining: u64 = middle_index - low_index;
+                            match next_remaining < remaining {
+                                true -> binary_search_crash_bucket_loop(sorted_buckets, target_cause_id, low_index, middle_index, next_remaining),
+                                false -> BucketLookup { found: false, bucket_index: 0u64 }
+                            }
+                        }
                     }
             }
         }
@@ -166,7 +180,7 @@ machine evaluate_bucket_alternatives_loop(
 ) -> u8
     requires alternative_end_index <= alternatives.length
     requires alternative_index <= alternative_end_index
-    terminates?
+    terminates by alternative_end_index - alternative_index
 {
     match alternative_index < alternative_end_index {
         false ->
@@ -200,7 +214,6 @@ public machine validate_boundary_crash_outcome(
     target_cause_id: u32
 ) -> u8
     requires bucket_count <= buckets.length
-    terminates?
 {
     match validate_crash_route_buckets_loop(buckets, bucket_count, 0u64, alternatives, false, 0u32) {
         false -> CRASH_OUTCOME_INVALID_DECLARATION,
@@ -208,7 +221,7 @@ public machine validate_boundary_crash_outcome(
             match arguments_valid {
                 false -> CRASH_OUTCOME_INVALID_ARGUMENTS,
                 true -> {
-                    let lookup: BucketLookup = binary_search_crash_bucket_loop(buckets, target_cause_id, 0u64, bucket_count);
+                    let lookup: BucketLookup = binary_search_crash_bucket_loop(buckets, target_cause_id, 0u64, bucket_count, bucket_count);
                     match lookup.found {
                         false -> CRASH_OUTCOME_UNDECLARED_CAUSE,
                         true -> {

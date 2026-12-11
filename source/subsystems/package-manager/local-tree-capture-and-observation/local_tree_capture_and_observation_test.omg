@@ -2,8 +2,7 @@ use local_tree_capture_and_observation.omg as ltco;
 
 public trait LocalTreeCaptureAndObservationTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_eq_u64(
@@ -11,7 +10,6 @@ machine assert_eq_u64(
     expected: u64
 )
     crashes? Trap
-    terminates?
 {
     transition (actual == expected) {
         true -> {
@@ -27,7 +25,6 @@ machine assert_eq_bool(
     expected: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (actual == expected) {
         true -> {
@@ -41,7 +38,6 @@ machine assert_eq_bool(
 public machine test_policy_entry_stability_and_root_bookends()
     satisfies LocalTreeCaptureAndObservationTests::run
     crashes? Trap
-    terminates?
 {
     let opening_dir: |ltco|::MetadataSnapshot = |ltco|::MetadataSnapshot {
         is_dir: true,
@@ -82,7 +78,6 @@ public machine test_policy_entry_stability_and_root_bookends()
 public machine test_captured_entries_accounting_and_sort_detection()
     satisfies LocalTreeCaptureAndObservationTests::run
     crashes? Trap
-    terminates?
 {
     let pad: |ltco|::CapturedEntry = |ltco|::CapturedEntry {
         sort_key: 0u64,
@@ -155,7 +150,6 @@ public machine test_captured_entries_accounting_and_sort_detection()
 public machine test_local_observation_envelope_framing()
     satisfies LocalTreeCaptureAndObservationTests::run
     crashes? Trap
-    terminates?
 {
     let unix_env: |ltco|::ObservationEnvelope = |ltco|::build_observation_envelope(|ltco|::PLATFORM_UNIX, 24u64, 3u64, 200u64);
     assert_eq_u64(unix_env.schema_version, |ltco|::LOCAL_OBSERVATION_SCHEMA_VERSION);

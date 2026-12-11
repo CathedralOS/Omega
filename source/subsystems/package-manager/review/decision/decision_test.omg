@@ -15,15 +15,13 @@ public trait PackageReviewDecisionTests {
     machine run(
         bufs: @mutable ReviewDecisionTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data ReviewDecisionTestFn = machine(bufs: @mutable ReviewDecisionTestBufs) crashes? Trap terminates?;
+public data ReviewDecisionTestFn = machine(bufs: @mutable ReviewDecisionTestBufs) crashes? Trap;
 
 public machine with_review_decision_bufs<const Test: ReviewDecisionTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: ReviewDecisionTestBufs;
     Test(@mutable bufs);
@@ -63,7 +61,6 @@ public machine test_resolve_policy_decisions_and_refusals(
 )
     satisfies PackageReviewDecisionTests::run
     crashes? Trap
-    terminates?
 {
     bufs.pad = 1u64;
     let fp: [u8; 32] = make_digest(1u8);
@@ -173,7 +170,6 @@ public machine test_compare_rows_replacements_and_budget(
 )
     satisfies PackageReviewDecisionTests::run
     crashes? Trap
-    terminates?
 {
     bufs.pad = 1u64;
     let limits: |cmp|::PackagePolicyChangeLimits = |cmp|::default_change_limits();
@@ -321,7 +317,6 @@ public machine test_shortest_dependency_paths_and_limits(
 )
     satisfies PackageReviewDecisionTests::run
     crashes? Trap
-    terminates?
 {
     bufs.pad = 2u64;
     let limits: |cmp|::PackagePolicyChangeLimits = |cmp|::default_change_limits();
@@ -397,7 +392,6 @@ public machine test_recover_review_document_and_tamper_refusals(
 )
     satisfies PackageReviewDecisionTests::run
     crashes? Trap
-    terminates?
 {
     bufs.pad = 3u64;
     let fp: [u8; 32] = make_digest(7u8);

@@ -2,8 +2,7 @@ use git_resolution_acquisition.omg as gra;
 
 public trait GitResolutionAcquisitionTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_eq_u64(
@@ -11,7 +10,6 @@ machine assert_eq_u64(
     expected: u64
 )
     crashes? Trap
-    terminates?
 {
     transition (actual == expected) {
         true -> {
@@ -26,7 +24,6 @@ machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -40,7 +37,6 @@ machine assert_true(
 public machine test_selection_fetch_rules_and_missing_entry_policy()
     satisfies GitResolutionAcquisitionTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|gra|::permits_new_acquisition(|gra|::SEL_ORDINARY_FLOATING));
     assert_true(!|gra|::permits_new_acquisition(|gra|::SEL_ORDINARY_PINNED));
@@ -67,7 +63,6 @@ public machine test_selection_fetch_rules_and_missing_entry_policy()
 public machine test_error_preservation_short_circuit_and_invalidation()
     satisfies GitResolutionAcquisitionTests::run
     crashes? Trap
-    terminates?
 {
     // Exact unavailable preserves cache WITHOUT reopening repository
     let exact_miss: |gra|::PreservationPlan = |gra|::plan_error_preservation(|gra|::SEL_EXACT_OFFLINE, true, true, true, false);
@@ -93,7 +88,6 @@ public machine test_error_preservation_short_circuit_and_invalidation()
 public machine test_single_pre_inspect_lock_verification_flow()
     satisfies GitResolutionAcquisitionTests::run
     crashes? Trap
-    terminates?
 {
     // Existing healthy entry runs exactly 1 pre-inspect lock check and succeeds
     let hit: |gra|::AcquisitionOutcome = |gra|::plan_git_cache_acquisition(|gra|::SEL_ORDINARY_FLOATING, true, false, true, true, true, true, false);

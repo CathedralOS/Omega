@@ -2,8 +2,7 @@ use bundled_artifact_store_and_storage.omg as store;
 
 public trait BundledArtifactStoreAndStorageTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_eq_u64(
@@ -11,7 +10,6 @@ machine assert_eq_u64(
     expected: u64
 )
     crashes? Trap
-    terminates?
 {
     transition (actual == expected) {
         true -> {
@@ -27,7 +25,6 @@ machine assert_eq_u8(
     expected: u8
 )
     crashes? Trap
-    terminates?
 {
     transition (actual == expected) {
         true -> {
@@ -42,7 +39,6 @@ machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -56,7 +52,6 @@ machine assert_true(
 public machine test_budget_parsing_and_hex_formatting()
     satisfies BundledArtifactStoreAndStorageTests::run
     crashes? Trap
-    terminates?
 {
     assert_eq_u64(|store|::cache_high_water_bytes(0u64), 0u64);
     assert_eq_u64(|store|::cache_high_water_bytes(4096u64), 3072u64);
@@ -364,7 +359,6 @@ public machine test_budget_parsing_and_hex_formatting()
 public machine test_lru_eviction_and_mtime_refresh()
     satisfies BundledArtifactStoreAndStorageTests::run
     crashes? Trap
-    terminates?
 {
     let blank: |store|::LruEntry = |store|::LruEntry {
         mtime_secs: 0u64,
@@ -509,7 +503,6 @@ public machine test_lru_eviction_and_mtime_refresh()
 public machine test_storage_base_resolution_and_read_custody()
     satisfies BundledArtifactStoreAndStorageTests::run
     crashes? Trap
-    terminates?
 {
     assert_eq_u64(|store|::resolve_user_storage_base(true, 12u64, true, true, true).kind, |store|::STORAGE_BASE_USE_OVERRIDE);
     assert_eq_u64(|store|::resolve_user_storage_base(true, 12u64, false, true, true).kind, |store|::STORAGE_BASE_REJECT_RELATIVE_OVERRIDE);

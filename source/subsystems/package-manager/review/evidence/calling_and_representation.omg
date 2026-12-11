@@ -1233,19 +1233,14 @@ public machine validate_representation_policy(
             true -> {
                 let first: ReprDemandSummary = demands[idx];
                 let end: u64 = group_end(demands, first.calling_group_id, idx + 1u64);
-                match end > idx && end <= demands.length {
-                    false -> CALL_ERR_REPR_DEMAND_COVERAGE,
-                    true -> {
-                        let count: u64 = end - idx;
-                        match count != first.calling_opaque_use_count || count > remaining {
-                            true -> CALL_ERR_REPR_DEMAND_COVERAGE,
-                            false -> {
-                                let g_err: u8 = check_group_items(selections, demands, idx, end);
-                                match g_err != CALL_OK {
-                                    true -> g_err,
-                                    false -> validate_demands(selections, demands, end, remaining - count)
-                                }
-                            }
+                let count: u64 = end - idx;
+                match count != first.calling_opaque_use_count || count > remaining {
+                    true -> CALL_ERR_REPR_DEMAND_COVERAGE,
+                    false -> {
+                        let g_err: u8 = check_group_items(selections, demands, idx, end);
+                        match g_err != CALL_OK {
+                            true -> g_err,
+                            false -> validate_demands(selections, demands, end, remaining - count)
                         }
                     }
                 }

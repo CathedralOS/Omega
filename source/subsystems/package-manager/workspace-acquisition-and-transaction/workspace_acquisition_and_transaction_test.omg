@@ -2,8 +2,7 @@ use workspace_acquisition_and_transaction.omg as wat;
 
 public trait WorkspaceAcquisitionAndTransactionTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_eq_u64(
@@ -11,7 +10,6 @@ machine assert_eq_u64(
     expected: u64
 )
     crashes? Trap
-    terminates?
 {
     transition (actual == expected) {
         true -> {
@@ -26,7 +24,6 @@ machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -40,7 +37,6 @@ machine assert_true(
 public machine test_single_pass_workspace_member_projection()
     satisfies WorkspaceAcquisitionAndTransactionTests::run
     crashes? Trap
-    terminates?
 {
     let blank: |wat|::CapturedTreeRow = |wat|::CapturedTreeRow {
         parent_dir_id: 0u64,
@@ -99,7 +95,6 @@ public machine test_single_pass_workspace_member_projection()
 public machine test_workspace_roster_and_declaration_kind_validation()
     satisfies WorkspaceAcquisitionAndTransactionTests::run
     crashes? Trap
-    terminates?
 {
     assert_eq_u64(|wat|::validate_workspace_roster_alignment(3u64, 3u64, true, true), |wat|::ROSTER_OK);
     assert_eq_u64(|wat|::validate_workspace_roster_alignment(3u64, 2u64, true, true), |wat|::ROSTER_ERR_MISMATCH);
@@ -115,7 +110,6 @@ public machine test_workspace_roster_and_declaration_kind_validation()
 public machine test_transaction_forward_recovery_and_inspection_open()
     satisfies WorkspaceAcquisitionAndTransactionTests::run
     crashes? Trap
-    terminates?
 {
     // Initial publish: build exists (1->2), lock absent (0->3)
     let init: |wat|::ApplyPlan = |wat|::plan_transaction_apply(true, 1u64, 0u64, 1u64, 2u64, 0u64, 3u64);
