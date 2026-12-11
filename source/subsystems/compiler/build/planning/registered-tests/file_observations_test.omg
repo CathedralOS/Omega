@@ -1,4 +1,5 @@
 use bindings_inventory.omg as bi;
+use execution_scheduling.omg as es;
 use file_observations.omg as fo;
 use plan_and_wasm.omg as pw;
 use result_assessment.omg as ra;
@@ -570,4 +571,72 @@ public machine test_binding_inventory_receipt_and_canonical_order()
     // Empty bindings list reports `is_none = true` ("bindings: none").
     let empty_ok: |bi|::CollectBindingsOutcome = |bi|::collect_binding_inventory(true, true, @raw[0u64..0u64], @mutable out[..]);
     require_true(empty_ok.status == |bi|::INVENTORY_OK && empty_ok.count == 0u64 && empty_ok.is_none);
+}
+
+public machine test_execution_scheduling_capture_and_psi_adapters()
+    satisfies FileObservationsTests::run
+    crashes? Trap
+{
+    // Worker count respects active budget, 16-worker ceiling, and bucket length
+    require_true(|es|::cohort_worker_count(259u64, true, 2u64, 32u64) == 2u64);
+    require_true(|es|::cohort_worker_count(1u64, true, 2u64, 32u64) == 1u64);
+    require_true(|es|::cohort_worker_count(100u64, false, 0u64, 64u64) == 16u64);
+    require_true(|es|::cohort_worker_count(0u64, false, 0u64, 8u64) == 1u64);
+
+    // Cohort grouping: non-Wasm promotes size >= 2 groups, leaves size-1 as singles; Wasm keeps all singles
+    let keys: [u64; 5] = [10u64, 20u64, 10u64, 30u64, 20u64];
+    mutable cohort_ids: [u64; 5];
+    mutable is_cohort: [bool; 5];
+    let native_summary: |es|::CohortPlanSummary = |es|::partition_tests_into_cohorts(@keys[..], false, @mutable cohort_ids[..], @mutable is_cohort[..]);
+    require_true(native_summary.cohort_count == 2u64 && native_summary.cohort_test_count == 4u64 && native_summary.single_test_count == 1u64);
+    require_true(is_cohort[0u64] && is_cohort[2u64] && cohort_ids[0u64] == cohort_ids[2u64] && cohort_ids[0u64] == 0u64);
+    require_true(is_cohort[1u64] && is_cohort[4u64] && cohort_ids[1u64] == cohort_ids[4u64] && cohort_ids[1u64] == 1u64);
+    require_true(!is_cohort[3u64]);
+
+    let wasm_summary: |es|::CohortPlanSummary = |es|::partition_tests_into_cohorts(@keys[..], true, @mutable cohort_ids[..], @mutable is_cohort[..]);
+    require_true(wasm_summary.cohort_count == 0u64 && wasm_summary.cohort_test_count == 0u64 && wasm_summary.single_test_count == 5u64);
+    require_true(!is_cohort[0u64] && !is_cohort[4u64]);
+
+    // Standard input sourcing & native capture error mapping
+    require_true(|es|::resolve_standard_input_mode(true, |pw|::TARGET_PROFILE_WASM32_FREESTANDING) == |es|::STDIN_EXPLICIT);
+    require_true(|es|::resolve_standard_input_mode(false, |pw|::TARGET_PROFILE_LINUX_X64) == |es|::STDIN_EMPTY_PIPE);
+    require_true(|es|::resolve_standard_input_mode(false, |pw|::TARGET_PROFILE_WASM32_FREESTANDING) == |es|::STDIN_NONE);
+    require_true(|es|::classify_native_capture_error(|es|::CAPTURE_ERR_SPAWN, false) == |ra|::ENGINE_UNAVAILABLE);
+    require_true(|es|::classify_native_capture_error(|es|::CAPTURE_ERR_INVALID_LIMITS, false) == |ra|::ENGINE_FAILED);
+    require_true(|es|::classify_native_capture_error(|es|::CAPTURE_ERR_TIMED_OUT, false) == |ra|::ENGINE_INCOMPLETE);
+    require_true(|es|::classify_native_capture_error(|es|::CAPTURE_ERR_NONE, true) == |ra|::ENGINE_INCOMPLETE);
+    require_true(|es|::classify_native_capture_error(|es|::CAPTURE_ERR_NONE, false) == |ra|::ENGINE_OK);
+
+    // Psi runtime error & execution status mapping
+    require_true(|es|::map_psi_runtime_error(true, false, true) == |ra|::ENGINE_INCOMPLETE);
+    require_true(|es|::map_psi_runtime_error(false, true, true) == |ra|::ENGINE_INCOMPLETE);
+    require_true(|es|::map_psi_runtime_error(false, false, true) == |ra|::ENGINE_UNAVAILABLE);
+    require_true(|es|::map_psi_runtime_error(false, false, false) == |ra|::ENGINE_FAILED);
+
+    let psi_ret: |es|::PsiExecutionClassification = |es|::classify_psi_execution_status(|es|::PSI_STATUS_COMPLETE_UNIT, 0i32, 0u8);
+    require_true(psi_ret.engine_status == |ra|::ENGINE_OK && psi_ret.termination_kind == |ra|::PSI_TERM_RETURNED);
+    let psi_exit: |es|::PsiExecutionClassification = |es|::classify_psi_execution_status(|es|::PSI_STATUS_EXTERNAL_COMPLETION, 42i32, 0u8);
+    require_true(psi_exit.engine_status == |ra|::ENGINE_OK && psi_exit.termination_kind == |ra|::PSI_TERM_EXITED && psi_exit.exit_code == 42i32);
+    require_true(|es|::classify_psi_execution_status(|es|::PSI_STATUS_SPONSOR_EXHAUSTED, 0i32, 0u8).engine_status == |ra|::ENGINE_INCOMPLETE);
+    require_true(|es|::classify_psi_execution_status(|es|::PSI_STATUS_NON_UNIT_OR_OTHER, 0i32, 0u8).engine_status == |ra|::ENGINE_FAILED);
+
+    // Psi private filesystem mode selection & Windows private path validation
+    require_true(|es|::select_psi_filesystem_mode(false, |pw|::TARGET_PROFILE_LINUX_X64, |pw|::TARGET_PROFILE_LINUX_X64, false) == |es|::FS_MODE_STANDARD_STREAMS_ONLY);
+    require_true(|es|::select_psi_filesystem_mode(true, |pw|::TARGET_PROFILE_WASM32_WASI, |pw|::TARGET_PROFILE_LINUX_X64, false) == |es|::FS_MODE_PRIVATE_IN_MEMORY);
+    require_true(|es|::select_psi_filesystem_mode(true, |pw|::TARGET_PROFILE_WINDOWS_X64, |pw|::TARGET_PROFILE_WINDOWS_X64, true) == |es|::FS_MODE_WINDOWS_MAPPED_PRIVATE);
+    require_true(|es|::select_psi_filesystem_mode(true, |pw|::TARGET_PROFILE_WINDOWS_X64, |pw|::TARGET_PROFILE_LINUX_X64, false) == |es|::FS_MODE_UNAVAILABLE);
+
+    let good_win: [u8; 11] = "dir/out.txt";
+    require_true(|es|::validate_windows_private_path(@good_win[..]) == |es|::WIN_PATH_OK);
+    let dotdot_win: [u8; 6] = "a/../b";
+    require_true(|es|::validate_windows_private_path(@dotdot_win[..]) == |es|::WIN_PATH_ERR_NOT_CANONICAL);
+    let drive_win: [u8; 5] = "C:out";
+    require_true(|es|::validate_windows_private_path(@drive_win[..]) == |es|::WIN_PATH_ERR_SEPARATOR_OR_DRIVE);
+    let bad_utf8: [u8; 2] = [255u8, 65u8];
+    require_true(|es|::validate_windows_private_path(@bad_utf8[..]) == |es|::WIN_PATH_ERR_INVALID_UTF8);
+
+    require_true(|es|::classify_windows_private_walk_step(false, |es|::FILE_ATTRIBUTE_REPARSE_POINT, false, true, true) == |es|::WIN_WALK_ERR_NOT_REGULAR_FILE);
+    require_true(|es|::classify_windows_private_walk_step(false, 0u32, false, true, false) == |es|::WIN_WALK_ABSENT);
+    require_true(|es|::classify_windows_private_walk_step(false, 0u32, true, false, true) == |es|::WIN_WALK_ERR_NOT_REGULAR_FILE);
+    require_true(|es|::classify_windows_private_walk_step(false, 0u32, false, true, true) == |es|::WIN_WALK_CONTINUE);
 }

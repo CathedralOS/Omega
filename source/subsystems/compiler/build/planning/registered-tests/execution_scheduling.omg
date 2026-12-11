@@ -1,0 +1,544 @@
+// Registered-test cohort scheduling, worker-budget capping, native capture error
+// classification, Psi execution-status mapping, and private filesystem adapters.
+// Mirrors `source-rust/subsystems/compiler/build/planning/registered_tests/{registered_tests,native,psi}.rs` 1:1.
+
+use plan_and_wasm.omg as pw;
+use result_assessment.omg as ra;
+
+public const TEST_FILE_CAPTURE_BYTES: u64 = 67108864u64;
+public const TEST_PSI_WORK_ALLOWANCE: u64 = 100000000u64;
+public const COHORT_MAX_WORKERS: u64 = 16u64;
+public const WIN_PRIVATE_PATH_MAX_LEN: u64 = 4096u64;
+public const WIN_PRIVATE_SEGMENT_MAX_LEN: u64 = 255u64;
+public const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 1024u32;
+
+// Standard input sourcing (`registered_tests.rs:standard_input`).
+public const STDIN_NONE: u8 = 0u8;
+public const STDIN_EXPLICIT: u8 = 1u8;
+public const STDIN_EMPTY_PIPE: u8 = 2u8;
+
+// Bounded-process capture error kinds (`native.rs:192-219`).
+public const CAPTURE_ERR_NONE: u8 = 0u8;
+public const CAPTURE_ERR_SPAWN: u8 = 1u8;
+public const CAPTURE_ERR_TIMED_OUT: u8 = 2u8;
+public const CAPTURE_ERR_OUTPUT_OVERFLOW: u8 = 3u8;
+public const CAPTURE_ERR_AGGREGATE_OVERFLOW: u8 = 4u8;
+public const CAPTURE_ERR_INVALID_LIMITS: u8 = 5u8;
+public const CAPTURE_ERR_OTHER: u8 = 6u8;
+
+// Psi terminal execution status kinds (`psi.rs:318-334`).
+public const PSI_STATUS_COMPLETE_UNIT: u8 = 0u8;
+public const PSI_STATUS_CRASHED: u8 = 1u8;
+public const PSI_STATUS_EXTERNAL_COMPLETION: u8 = 2u8;
+public const PSI_STATUS_SPONSOR_EXHAUSTED: u8 = 3u8;
+public const PSI_STATUS_NON_UNIT_OR_OTHER: u8 = 4u8;
+
+// Psi private filesystem adapter modes (`psi.rs:351-395`).
+public const FS_MODE_STANDARD_STREAMS_ONLY: u8 = 0u8;
+public const FS_MODE_PRIVATE_IN_MEMORY: u8 = 1u8;
+public const FS_MODE_WINDOWS_MAPPED_PRIVATE: u8 = 2u8;
+public const FS_MODE_UNAVAILABLE: u8 = 3u8;
+
+// Windows private path validation status (`psi.rs:462-485`).
+public const WIN_PATH_OK: u8 = 0u8;
+public const WIN_PATH_ERR_NOT_CANONICAL: u8 = 1u8;
+public const WIN_PATH_ERR_INVALID_UTF8: u8 = 2u8;
+public const WIN_PATH_ERR_SEPARATOR_OR_DRIVE: u8 = 3u8;
+
+// Windows private output walk outcome (`psi.rs:531-547`).
+public const WIN_WALK_CONTINUE: u8 = 0u8;
+public const WIN_WALK_ABSENT: u8 = 1u8;
+public const WIN_WALK_ERR_NOT_REGULAR_FILE: u8 = 2u8;
+
+public data CohortPlanSummary [copy] {
+    cohort_count: u64;
+    cohort_test_count: u64;
+    single_test_count: u64;
+}
+
+public data PsiExecutionClassification [copy] {
+    engine_status: u8;
+    termination_kind: u8;
+    exit_code: i32;
+    crash_cause: u8;
+}
+
+// Mirrors `cohort_worker_count` (`registered_tests.rs:338-347`).
+public machine cohort_worker_count(
+    bucket_len: u64,
+    on_budget_worker: bool,
+    budget_workers: u64,
+    available_parallelism: u64
+) -> u64 {
+    let base: u64 = match on_budget_worker {
+        true -> budget_workers,
+        false ->
+            match available_parallelism > 0u64 {
+                true -> available_parallelism,
+                false -> 1u64
+            }
+    };
+    let capped_max: u64 = match base < COHORT_MAX_WORKERS {
+        true -> base,
+        false -> COHORT_MAX_WORKERS
+    };
+    let capped_bucket: u64 = match capped_max < bucket_len {
+        true -> capped_max,
+        false -> bucket_len
+    };
+    match capped_bucket > 0u64 {
+        true -> capped_bucket,
+        false -> 1u64
+    }
+}
+
+// Mirrors `registered_tests.rs:117-157`: groups tests with identical cohort keys when
+// non-Wasm and promotes groups of size >= 2 to shared cohorts while leaving size-1 groups as singles.
+public machine partition_tests_into_cohorts(
+    cohort_keys: @[u64],
+    is_wasm: bool,
+    out_cohort_ids: @mutable [u64],
+    out_is_cohort: @mutable [bool]
+) -> CohortPlanSummary
+    requires cohort_keys.length == out_cohort_ids.length && cohort_keys.length == out_is_cohort.length
+{
+    match is_wasm {
+        true -> {
+            mark_all_singles(out_cohort_ids, out_is_cohort, 0u64);
+            CohortPlanSummary {
+                cohort_count: 0u64,
+                cohort_test_count: 0u64,
+                single_test_count: cohort_keys.length
+            }
+        },
+        false -> assign_groups(cohort_keys, out_cohort_ids, out_is_cohort, 0u64, 0u64, 0u64, 0u64)
+    }
+
+    machine mark_all_singles(
+        ids: @mutable [u64],
+        flags: @mutable [bool],
+        idx: u64
+    )
+        requires ids.length == flags.length && idx <= ids.length
+        terminates by ids.length - idx
+    {
+        match idx < ids.length {
+            true -> {
+                ids[idx] = 0u64;
+                flags[idx] = false;
+                mark_all_singles(ids, flags, idx + 1u64)
+            },
+            false -> {
+            }
+        }
+    }
+
+    machine count_matching_key(
+        keys: @[u64],
+        target_key: u64,
+        idx: u64,
+        acc: u64
+    ) -> u64
+        requires idx <= keys.length && acc <= idx
+        ensures result <= keys.length
+        terminates by keys.length - idx
+    {
+        match idx < keys.length {
+            true -> {
+                let next_acc: u64 = match keys[idx] == target_key {
+                    true -> acc + 1u64,
+                    false -> acc
+                };
+                count_matching_key(keys, target_key, idx + 1u64, next_acc)
+            },
+            false -> acc
+        }
+    }
+
+    machine find_earlier_key(
+        keys: @[u64],
+        target_key: u64,
+        limit: u64,
+        idx: u64
+    ) -> u64
+        requires limit <= keys.length && idx <= limit
+        ensures result <= limit
+        terminates by limit - idx
+    {
+        match idx < limit {
+            true ->
+                match keys[idx] == target_key {
+                    true -> idx,
+                    false -> find_earlier_key(keys, target_key, limit, idx + 1u64)
+                },
+            false -> limit
+        }
+    }
+
+    machine assign_groups(
+        keys: @[u64],
+        ids: @mutable [u64],
+        flags: @mutable [bool],
+        idx: u64,
+        next_cohort_id: u64,
+        cohort_tests: u64,
+        single_tests: u64
+    ) -> CohortPlanSummary
+        requires keys.length == ids.length && keys.length == flags.length && idx <= keys.length
+        requires next_cohort_id <= idx && cohort_tests <= idx && single_tests <= idx
+        terminates by keys.length - idx
+    {
+        match idx < keys.length {
+            true -> {
+                let key: u64 = keys[idx];
+                let earlier: u64 = find_earlier_key(keys, key, idx, 0u64);
+                match earlier < idx {
+                    true -> {
+                        let cid: u64 = ids[earlier];
+                        let is_c: bool = flags[earlier];
+                        ids[idx] = cid;
+                        flags[idx] = is_c;
+                        let next_ct: u64 = match is_c {
+                            true -> cohort_tests + 1u64,
+                            false -> cohort_tests
+                        };
+                        let next_st: u64 = match is_c {
+                            true -> single_tests,
+                            false -> single_tests + 1u64
+                        };
+                        assign_groups(keys, ids, flags, idx + 1u64, next_cohort_id, next_ct, next_st)
+                    },
+                    false -> {
+                        let total_with_key: u64 = count_matching_key(keys, key, 0u64, 0u64);
+                        match total_with_key >= 2u64 {
+                            true -> {
+                                ids[idx] = next_cohort_id;
+                                flags[idx] = true;
+                                assign_groups(keys, ids, flags, idx + 1u64, next_cohort_id + 1u64, cohort_tests + 1u64, single_tests)
+                            },
+                            false -> {
+                                ids[idx] = 0u64;
+                                flags[idx] = false;
+                                assign_groups(keys, ids, flags, idx + 1u64, next_cohort_id, cohort_tests, single_tests + 1u64)
+                            }
+                        }
+                    }
+                }
+            },
+            false -> CohortPlanSummary {
+                    cohort_count: next_cohort_id,
+                    cohort_test_count: cohort_tests,
+                    single_test_count: single_tests
+                }
+        }
+    }
+}
+
+// Mirrors `standard_input` (`registered_tests.rs:385-401`):
+// hosted targets (Linux, macOS, Windows, WASI) receive an empty EOF pipe when stdin is omitted.
+public machine resolve_standard_input_mode(
+    has_explicit_stdin: bool,
+    target_profile: u8
+) -> u8 {
+    match has_explicit_stdin {
+        true -> STDIN_EXPLICIT,
+        false ->
+            match target_profile == |pw|::TARGET_PROFILE_LINUX_X64 || target_profile == |pw|::TARGET_PROFILE_LINUX_ARM64 || target_profile == |pw|::TARGET_PROFILE_MACOS_ARM64
+                    || target_profile == |pw|::TARGET_PROFILE_MACOS_X64 || target_profile == |pw|::TARGET_PROFILE_WINDOWS_X64 || target_profile == |pw|::TARGET_PROFILE_WINDOWS_ARM64
+                    || target_profile == |pw|::TARGET_PROFILE_WASM32_WASI || target_profile == |pw|::TARGET_PROFILE_WASM64_WASI || target_profile == |pw|::TARGET_PROFILE_WASM32_WASI_P2 {
+                true -> STDIN_EMPTY_PIPE,
+                false -> STDIN_NONE
+            }
+    }
+}
+
+// Mirrors `native.rs:192-219`: maps bounded-process capture errors and limits_reached to EngineError.
+public machine classify_native_capture_error(
+    capture_err_kind: u8,
+    has_limit_reached: bool
+) -> u8 {
+    match capture_err_kind == CAPTURE_ERR_SPAWN {
+        true -> |ra|::ENGINE_UNAVAILABLE,
+        false ->
+            match capture_err_kind == CAPTURE_ERR_INVALID_LIMITS {
+                true -> |ra|::ENGINE_FAILED,
+                false ->
+                    match capture_err_kind != CAPTURE_ERR_NONE || has_limit_reached {
+                        true -> |ra|::ENGINE_INCOMPLETE,
+                        false -> |ra|::ENGINE_OK
+                    }
+            }
+    }
+}
+
+// Mirrors `psi.rs:189-199` (`map_runtime_error`).
+public machine map_psi_runtime_error(
+    has_sponsor_exhaustion: bool,
+    is_file_observation_error: bool,
+    unavailable_before_guest_effects: bool
+) -> u8 {
+    match has_sponsor_exhaustion || is_file_observation_error {
+        true -> |ra|::ENGINE_INCOMPLETE,
+        false ->
+            match unavailable_before_guest_effects {
+                true -> |ra|::ENGINE_UNAVAILABLE,
+                false -> |ra|::ENGINE_FAILED
+            }
+    }
+}
+
+// Mirrors `psi.rs:318-334`: classifies `TerminalExecutionStatus` into `EngineRun` / `PsiTermination`.
+public machine classify_psi_execution_status(
+    exec_status: u8,
+    exit_code: i32,
+    crash_cause: u8
+) -> PsiExecutionClassification {
+    match exec_status == PSI_STATUS_COMPLETE_UNIT {
+        true -> PsiExecutionClassification {
+                engine_status: |ra|::ENGINE_OK,
+                termination_kind: |ra|::PSI_TERM_RETURNED,
+                exit_code: 0i32,
+                crash_cause: 0u8
+            },
+        false ->
+            match exec_status == PSI_STATUS_CRASHED {
+                true ->
+                    PsiExecutionClassification {
+                        engine_status: |ra|::ENGINE_OK,
+                        termination_kind: |ra|::PSI_TERM_CRASHED,
+                        exit_code: 0i32,
+                        crash_cause: crash_cause
+                    },
+                false ->
+                    match exec_status == PSI_STATUS_EXTERNAL_COMPLETION {
+                        true ->
+                            PsiExecutionClassification {
+                                engine_status: |ra|::ENGINE_OK,
+                                termination_kind: |ra|::PSI_TERM_EXITED,
+                                exit_code: exit_code,
+                                crash_cause: 0u8
+                            },
+                        false ->
+                            match exec_status == PSI_STATUS_SPONSOR_EXHAUSTED {
+                                true ->
+                                    PsiExecutionClassification {
+                                        engine_status: |ra|::ENGINE_INCOMPLETE,
+                                        termination_kind: |ra|::PSI_TERM_RETURNED,
+                                        exit_code: 0i32,
+                                        crash_cause: 0u8
+                                    },
+                                false ->
+                                    PsiExecutionClassification {
+                                        engine_status: |ra|::ENGINE_FAILED,
+                                        termination_kind: |ra|::PSI_TERM_RETURNED,
+                                        exit_code: 0i32,
+                                        crash_cause: 0u8
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `psi.rs:351-395` (`prepare_filesystem`).
+public machine select_psi_filesystem_mode(
+    private_filesystem: bool,
+    target_profile: u8,
+    host_profile: u8,
+    host_is_windows: bool
+) -> u8 {
+    match !private_filesystem {
+        true -> FS_MODE_STANDARD_STREAMS_ONLY,
+        false ->
+            match target_profile == |pw|::TARGET_PROFILE_LINUX_X64 || target_profile == |pw|::TARGET_PROFILE_LINUX_ARM64 || target_profile == |pw|::TARGET_PROFILE_MACOS_ARM64
+                    || target_profile == |pw|::TARGET_PROFILE_MACOS_X64 || target_profile == |pw|::TARGET_PROFILE_WASM32_WASI || target_profile == |pw|::TARGET_PROFILE_WASM64_WASI
+                    || target_profile == |pw|::TARGET_PROFILE_WASM32_WASI_P2 {
+                true -> FS_MODE_PRIVATE_IN_MEMORY,
+                false ->
+                    match host_is_windows && (target_profile == |pw|::TARGET_PROFILE_WINDOWS_X64 || target_profile == |pw|::TARGET_PROFILE_WINDOWS_ARM64)
+                            && target_profile == host_profile {
+                        true -> FS_MODE_WINDOWS_MAPPED_PRIVATE,
+                        false -> FS_MODE_UNAVAILABLE
+                    }
+            }
+    }
+}
+
+// Mirrors `psi.rs:462-485` (`validate_windows_private_path`).
+public machine validate_windows_private_path(
+    path: @[u8]
+) -> u8 {
+    match path.length == 0u64 || path.length >= WIN_PRIVATE_PATH_MAX_LEN {
+        true -> WIN_PATH_ERR_NOT_CANONICAL,
+        false ->
+            match check_canonical_segments(path, 0u64, 0u64) {
+                false -> WIN_PATH_ERR_NOT_CANONICAL,
+                true ->
+                    match is_valid_utf8(path, 0u64) {
+                        false -> WIN_PATH_ERR_INVALID_UTF8,
+                        true ->
+                            match has_backslash_or_colon(path, 0u64) {
+                                true -> WIN_PATH_ERR_SEPARATOR_OR_DRIVE,
+                                false -> WIN_PATH_OK
+                            }
+                    }
+            }
+    }
+
+    machine segment_is_valid(
+        bytes: @[u8],
+        seg_start: u64,
+        seg_end: u64
+    ) -> bool
+        requires seg_start <= seg_end && seg_end <= bytes.length
+    {
+        match seg_start >= seg_end {
+            true -> false,
+            false -> {
+                let seg_len: u64 = seg_end - seg_start;
+                match seg_len > WIN_PRIVATE_SEGMENT_MAX_LEN {
+                    true -> false,
+                    false ->
+                        match seg_len == 1u64 && bytes[seg_start] == 46u8 {
+                            true -> false,
+                            false -> !(seg_start + 1u64 < seg_end && seg_len == 2u64 && bytes[seg_start] == 46u8 && bytes[seg_start + 1u64] == 46u8)
+                        }
+                }
+            }
+        }
+    }
+
+    machine check_canonical_segments(
+        bytes: @[u8],
+        pos: u64,
+        seg_start: u64
+    ) -> bool
+        requires seg_start <= pos && pos <= bytes.length
+        terminates by bytes.length - pos
+    {
+        match pos >= bytes.length {
+            true -> segment_is_valid(bytes, seg_start, pos),
+            false -> {
+                let b: u8 = bytes[pos];
+                match b == 0u8 {
+                    true -> false,
+                    false ->
+                        match b == 47u8 {
+                            true ->
+                                match segment_is_valid(bytes, seg_start, pos) {
+                                    true -> check_canonical_segments(bytes, pos + 1u64, pos + 1u64),
+                                    false -> false
+                                },
+                            false -> check_canonical_segments(bytes, pos + 1u64, seg_start)
+                        }
+                }
+            }
+        }
+    }
+
+    machine is_cont(
+        b: u8
+    ) -> bool {
+        (b & 192u8) == 128u8
+    }
+
+    machine is_valid_utf8(
+        bytes: @[u8],
+        pos: u64
+    ) -> bool
+        requires bytes.length < WIN_PRIVATE_PATH_MAX_LEN && pos <= bytes.length
+        terminates by bytes.length - pos
+    {
+        match pos >= bytes.length {
+            true -> true,
+            false -> {
+                let b0: u8 = bytes[pos];
+                match b0 < 128u8 {
+                    true -> is_valid_utf8(bytes, pos + 1u64),
+                    false ->
+                        match b0 >= 194u8 && b0 <= 223u8 {
+                            true ->
+                                match pos + 1u64 < bytes.length && is_cont(bytes[pos + 1u64]) {
+                                    true -> is_valid_utf8(bytes, pos + 2u64),
+                                    false -> false
+                                },
+                            false ->
+                                match b0 >= 224u8 && b0 <= 239u8 {
+                                    true ->
+                                        match pos + 2u64 < bytes.length {
+                                            false -> false,
+                                            true -> {
+                                                let b1: u8 = bytes[pos + 1u64];
+                                                let b2: u8 = bytes[pos + 2u64];
+                                                let ok3: bool = is_cont(b1) && is_cont(b2) && !(b0 == 224u8 && b1 < 160u8) && !(b0 == 237u8 && b1 >= 160u8);
+                                                match ok3 {
+                                                    true -> is_valid_utf8(bytes, pos + 3u64),
+                                                    false -> false
+                                                }
+                                            }
+                                        },
+                                    false ->
+                                        match b0 >= 240u8 && b0 <= 244u8 {
+                                            true ->
+                                                match pos + 3u64 < bytes.length {
+                                                    false -> false,
+                                                    true -> {
+                                                        let b1: u8 = bytes[pos + 1u64];
+                                                        let b2: u8 = bytes[pos + 2u64];
+                                                        let b3: u8 = bytes[pos + 3u64];
+                                                        let ok4: bool = is_cont(b1) && is_cont(b2) && is_cont(b3) && !(b0 == 240u8 && b1 < 144u8)
+                                                            && !(b0 == 244u8 && b1 >= 144u8);
+                                                        match ok4 {
+                                                            true -> is_valid_utf8(bytes, pos + 4u64),
+                                                            false -> false
+                                                        }
+                                                    }
+                                                },
+                                            false -> false
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine has_backslash_or_colon(
+        bytes: @[u8],
+        pos: u64
+    ) -> bool
+        requires pos <= bytes.length
+        terminates by bytes.length - pos
+    {
+        match pos < bytes.length {
+            true ->
+                match bytes[pos] == 92u8 || bytes[pos] == 58u8 {
+                    true -> true,
+                    false -> has_backslash_or_colon(bytes, pos + 1u64)
+                },
+            false -> false
+        }
+    }
+}
+
+// Mirrors `psi.rs:531-547`: rejects symlinks, reparse points, and non-regular output leaves.
+public machine classify_windows_private_walk_step(
+    is_symlink: bool,
+    file_attributes: u32,
+    is_dir: bool,
+    is_file: bool,
+    is_last: bool
+) -> u8 {
+    match is_symlink || (file_attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0u32 {
+        true -> WIN_WALK_ERR_NOT_REGULAR_FILE,
+        false ->
+            match !is_last && !is_dir {
+                true -> WIN_WALK_ABSENT,
+                false ->
+                    match is_last && !is_file {
+                        true -> WIN_WALK_ERR_NOT_REGULAR_FILE,
+                        false -> WIN_WALK_CONTINUE
+                    }
+            }
+    }
+}
