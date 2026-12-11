@@ -1,0 +1,1626 @@
+// Stage 06 control-flow topology, virtual entries, cycle detection, and dominance.
+// 1:1 port of `06_lowered-program-to-checked-program/src/control_flow/graph/{graph.rs,roots.rs}`
+// using flat CSR successor and predecessor arrays instead of nested per-block vectors.
+
+public const POINT_BLOCK_ENTRY: u8 = 0u8;
+public const POINT_AFTER_OP: u8 = 1u8;
+public const POINT_BEFORE_CLEANUP: u8 = 2u8;
+public const POINT_AFTER_CLEANUP: u8 = 3u8;
+public const POINT_EDGE: u8 = 4u8;
+
+public const DOM_OK_TRUE: u8 = 1u8;
+public const DOM_OK_FALSE: u8 = 0u8;
+public const DOM_ERR_FOREIGN: u8 = 2u8;
+
+public const TOPO_OK: u8 = 0u8;
+public const TOPO_ERR_BLOCK_OUT_OF_RANGE: u8 = 1u8;
+public const TOPO_ERR_EDGE_CAPACITY: u8 = 2u8;
+
+public const UNASSIGNED_COMPONENT: u64 = 18446744073709551615u64;
+
+public data DominanceInterval [copy] {
+    start: u64;
+    end: u64;
+    depth: u64;
+}
+
+public data ProgramPoint [copy] {
+    kind: u8;
+    // BlockEntry -> block_id (1-based)
+    // AfterOperation -> op_id (1-based)
+    // BeforeCleanup / AfterCleanup / Edge -> edge_id (1-based)
+    primary_id: u64;
+    // BeforeCleanup / AfterCleanup -> action_ordinal
+    ordinal: u64;
+}
+
+public data LocatedPoint [copy] {
+    ok: bool;
+    block_slot: u64;
+    pos: u64;
+}
+
+public data EdgeRow [copy] {
+    source_block: u64;
+    // 0 means non-block destination (Return/Crash/Diverge)
+    target_block: u64;
+}
+
+public data OpLocation [copy] {
+    present: bool;
+    block_slot: u64;
+    pos: u64;
+}
+
+public data DfsFrame [copy] {
+    slot: u64;
+    next_edge: u64;
+}
+
+public machine interval_dominates(
+    outer: DominanceInterval,
+    inner: DominanceInterval
+) -> bool {
+    match outer.start <= inner.start && inner.end <= outer.end {
+        true -> true,
+        false -> false
+    }
+}
+
+// Counts outgoing and incoming block edges in pass 1 and scatters CSR targets in pass 2.
+public machine build_csr_topology(
+    block_count: u64,
+    edge_count: u64,
+    edges: @[EdgeRow],
+    succ_offsets: @mutable [u64],
+    succ_targets: @mutable [u64],
+    pred_offsets: @mutable [u64],
+    pred_sources: @mutable [u64],
+    incoming_edges: @mutable [u64],
+    succ_cursor: @mutable [u64],
+    pred_cursor: @mutable [u64]
+) -> u8
+    requires block_count <= 1048576u64
+    requires edge_count <= edges.length
+    requires succ_offsets.length > 0u64
+    requires block_count <= succ_offsets.length - 1u64
+    requires pred_offsets.length > 0u64
+    requires block_count <= pred_offsets.length - 1u64
+    requires block_count <= succ_cursor.length
+    requires block_count <= pred_cursor.length
+{
+    zero_u64_prefix(succ_offsets, block_count + 1u64);
+    zero_u64_prefix(pred_offsets, block_count + 1u64);
+
+    let count_rc: u8 = count_csr_degrees(block_count, edge_count, edges, succ_offsets, pred_offsets);
+    match count_rc != TOPO_OK {
+        true -> count_rc,
+        false -> {
+            let total_succ: u64 = prefix_sum_offsets(block_count, succ_offsets, succ_cursor);
+            let total_pred: u64 = prefix_sum_offsets(block_count, pred_offsets, pred_cursor);
+            match total_succ > succ_targets.length || total_pred > pred_sources.length || total_pred > incoming_edges.length {
+                true -> TOPO_ERR_EDGE_CAPACITY,
+                false -> {
+                    scatter_csr_edges(block_count, edge_count, edges, succ_cursor, succ_targets, pred_cursor, pred_sources, incoming_edges);
+                    TOPO_OK
+                }
+            }
+        }
+    }
+}
+
+machine zero_u64_prefix(
+    buf: @mutable [u64],
+    count: u64
+)
+    requires count <= buf.length
+{
+    zero_u64_step(buf, 0u64, count);
+}
+
+machine zero_u64_step(
+    buf: @mutable [u64],
+    idx: u64,
+    count: u64
+)
+    requires idx <= count
+    requires count <= buf.length
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> {
+        },
+        false -> {
+            buf[idx] = 0u64;
+            zero_u64_step(buf, idx + 1u64, count)
+        }
+    }
+}
+
+machine count_csr_degrees(
+    block_count: u64,
+    edge_count: u64,
+    edges: @[EdgeRow],
+    succ_offsets: @mutable [u64],
+    pred_offsets: @mutable [u64]
+) -> u8
+    requires block_count <= 1048576u64
+    requires edge_count <= edges.length
+    requires succ_offsets.length > 0u64
+    requires block_count <= succ_offsets.length - 1u64
+    requires pred_offsets.length > 0u64
+    requires block_count <= pred_offsets.length - 1u64
+{
+    count_csr_step(0u64, block_count, edge_count, edges, succ_offsets, pred_offsets)
+}
+
+machine count_csr_step(
+    idx: u64,
+    block_count: u64,
+    edge_count: u64,
+    edges: @[EdgeRow],
+    succ_offsets: @mutable [u64],
+    pred_offsets: @mutable [u64]
+) -> u8
+    requires idx <= edge_count
+    requires block_count <= 1048576u64
+    requires edge_count <= edges.length
+    requires succ_offsets.length > 0u64
+    requires block_count <= succ_offsets.length - 1u64
+    requires pred_offsets.length > 0u64
+    requires block_count <= pred_offsets.length - 1u64
+    terminates by edge_count - idx
+{
+    match idx >= edge_count {
+        true -> TOPO_OK,
+        false -> {
+            let row: EdgeRow = edges[idx];
+            match row.source_block == 0u64 || row.source_block > block_count {
+                true -> TOPO_ERR_BLOCK_OUT_OF_RANGE,
+                false -> {
+                    match row.target_block == 0u64 {
+                        true -> count_csr_step(idx + 1u64, block_count, edge_count, edges, succ_offsets, pred_offsets),
+                        false -> {
+                            match row.target_block > block_count {
+                                true -> TOPO_ERR_BLOCK_OUT_OF_RANGE,
+                                false -> {
+                                    let s_next: u64 = row.source_block;
+                                    let t_next: u64 = row.target_block;
+                                    match succ_offsets[s_next] < 1048576u64 && pred_offsets[t_next] < 1048576u64 {
+                                        true -> {
+                                            succ_offsets[s_next] = succ_offsets[s_next] + 1u64;
+                                            pred_offsets[t_next] = pred_offsets[t_next] + 1u64;
+                                            count_csr_step(idx + 1u64, block_count, edge_count, edges, succ_offsets, pred_offsets)
+                                        },
+                                        false -> TOPO_ERR_EDGE_CAPACITY
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine prefix_sum_offsets(
+    block_count: u64,
+    offsets: @mutable [u64],
+    cursor: @mutable [u64]
+) -> u64
+    requires block_count <= 1048576u64
+    requires offsets.length > 0u64
+    requires block_count <= offsets.length - 1u64
+    requires block_count <= cursor.length
+{
+    offsets[0u64] = 0u64;
+    prefix_sum_step(0u64, block_count, 0u64, offsets, cursor)
+}
+
+machine prefix_sum_step(
+    slot: u64,
+    block_count: u64,
+    running: u64,
+    offsets: @mutable [u64],
+    cursor: @mutable [u64]
+) -> u64
+    requires slot <= block_count
+    requires block_count <= 1048576u64
+    requires offsets.length > 0u64
+    requires block_count <= offsets.length - 1u64
+    requires block_count <= cursor.length
+    terminates by block_count - slot
+{
+    match slot >= block_count {
+        true -> running,
+        false -> {
+            let deg: u64 = offsets[slot + 1u64];
+            cursor[slot] = running;
+            let next_running: u64 = match running <= 18446744073709551615u64 - deg {
+                true -> {
+                    running + deg
+                },
+                false -> 18446744073709551615u64
+            };
+            offsets[slot + 1u64] = next_running;
+            prefix_sum_step(slot + 1u64, block_count, next_running, offsets, cursor)
+        }
+    }
+}
+
+machine scatter_csr_edges(
+    block_count: u64,
+    edge_count: u64,
+    edges: @[EdgeRow],
+    succ_cursor: @mutable [u64],
+    succ_targets: @mutable [u64],
+    pred_cursor: @mutable [u64],
+    pred_sources: @mutable [u64],
+    incoming_edges: @mutable [u64]
+)
+    requires block_count <= 1048576u64
+    requires edge_count <= edges.length
+    requires block_count <= succ_cursor.length
+    requires block_count <= pred_cursor.length
+{
+    scatter_csr_step(0u64, block_count, edge_count, edges, succ_cursor, succ_targets, pred_cursor, pred_sources, incoming_edges);
+}
+
+machine scatter_csr_step(
+    idx: u64,
+    block_count: u64,
+    edge_count: u64,
+    edges: @[EdgeRow],
+    succ_cursor: @mutable [u64],
+    succ_targets: @mutable [u64],
+    pred_cursor: @mutable [u64],
+    pred_sources: @mutable [u64],
+    incoming_edges: @mutable [u64]
+)
+    requires idx <= edge_count
+    requires block_count <= 1048576u64
+    requires edge_count <= edges.length
+    requires block_count <= succ_cursor.length
+    requires block_count <= pred_cursor.length
+    terminates by edge_count - idx
+{
+    match idx >= edge_count {
+        true -> {
+        },
+        false -> {
+            let row: EdgeRow = edges[idx];
+            match row.source_block > 0u64 && row.source_block <= block_count && row.target_block > 0u64 && row.target_block <= block_count {
+                true -> {
+                    let s_slot: u64 = row.source_block - 1u64;
+                    let t_slot: u64 = row.target_block - 1u64;
+                    let s_pos: u64 = succ_cursor[s_slot];
+                    let p_pos: u64 = pred_cursor[t_slot];
+                    match s_pos < succ_targets.length && p_pos < pred_sources.length && p_pos < incoming_edges.length && idx < 18446744073709551615u64 {
+                        true -> {
+                            succ_targets[s_pos] = t_slot;
+                            succ_cursor[s_slot] = s_pos + 1u64;
+                            pred_sources[p_pos] = s_slot;
+                            incoming_edges[p_pos] = idx + 1u64;
+                            pred_cursor[t_slot] = p_pos + 1u64;
+                        },
+                        false -> {
+                        }
+                    };
+                },
+                false -> {
+                }
+            };
+            scatter_csr_step(idx + 1u64, block_count, edge_count, edges, succ_cursor, succ_targets, pred_cursor, pred_sources, incoming_edges)
+        }
+    }
+}
+
+// Entry-first iterative DFS reverse postorder (matches `ordered_blocks` in `graph.rs`).
+public machine ordered_blocks(
+    block_count: u64,
+    entry_slot: u64,
+    succ_offsets: @[u64],
+    succ_targets: @[u64],
+    visited: @mutable [u8],
+    stack: @mutable [DfsFrame],
+    out_order: @mutable [u64]
+) -> u64
+    requires block_count <= 1048576u64
+    requires succ_offsets.length > 0u64
+    requires block_count <= succ_offsets.length - 1u64
+    requires block_count <= visited.length
+    requires block_count <= stack.length
+    requires block_count <= out_order.length
+{
+    zero_u8_prefix(visited, block_count);
+    let after_entry: u64 = match entry_slot < block_count {
+        true -> dfs_from_root(entry_slot, 0u64, block_count, succ_offsets, succ_targets, visited, stack, out_order),
+        false -> 0u64
+    };
+    let post_len: u64 = ordered_remaining_roots(0u64, after_entry, block_count, succ_offsets, succ_targets, visited, stack, out_order);
+    match post_len <= out_order.length {
+        true -> {
+            reverse_u64_prefix(out_order, post_len);
+            post_len
+        },
+        false -> 0u64
+    }
+}
+
+machine zero_u8_prefix(
+    buf: @mutable [u8],
+    count: u64
+)
+    requires count <= buf.length
+{
+    zero_u8_step(buf, 0u64, count);
+}
+
+machine zero_u8_step(
+    buf: @mutable [u8],
+    idx: u64,
+    count: u64
+)
+    requires idx <= count
+    requires count <= buf.length
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> {
+        },
+        false -> {
+            buf[idx] = 0u8;
+            zero_u8_step(buf, idx + 1u64, count)
+        }
+    }
+}
+
+machine ordered_remaining_roots(
+    root: u64,
+    post_len: u64,
+    block_count: u64,
+    succ_offsets: @[u64],
+    succ_targets: @[u64],
+    visited: @mutable [u8],
+    stack: @mutable [DfsFrame],
+    out_order: @mutable [u64]
+) -> u64
+    requires root <= block_count
+    requires block_count <= 1048576u64
+    requires succ_offsets.length > 0u64
+    requires block_count <= succ_offsets.length - 1u64
+    requires block_count <= visited.length
+    requires block_count <= stack.length
+    requires block_count <= out_order.length
+    terminates by block_count - root
+{
+    match root >= block_count {
+        true -> post_len,
+        false -> {
+            let next_len: u64 = match visited[root] == 0u8 {
+                true -> dfs_from_root(root, post_len, block_count, succ_offsets, succ_targets, visited, stack, out_order),
+                false -> post_len
+            };
+            ordered_remaining_roots(root + 1u64, next_len, block_count, succ_offsets, succ_targets, visited, stack, out_order)
+        }
+    }
+}
+
+machine dfs_from_root(
+    root: u64,
+    post_len: u64,
+    block_count: u64,
+    succ_offsets: @[u64],
+    succ_targets: @[u64],
+    visited: @mutable [u8],
+    stack: @mutable [DfsFrame],
+    out_order: @mutable [u64]
+) -> u64
+    requires root < block_count
+    requires block_count <= 1048576u64
+    requires succ_offsets.length > 0u64
+    requires block_count <= succ_offsets.length - 1u64
+    requires block_count <= visited.length
+    requires block_count <= stack.length
+    requires block_count <= out_order.length
+{
+    match visited[root] != 0u8 {
+        true -> post_len,
+        false -> {
+            visited[root] = 1u8;
+            stack[0u64] = DfsFrame { slot: root, next_edge: succ_offsets[root] };
+            // Each step either advances an edge cursor or pops a frame, bounded by total edges + nodes.
+            let budget: u64 = match succ_targets.length <= 1048576u64 {
+                true -> {
+                    succ_targets.length + block_count + 1u64
+                },
+                false -> 2097153u64
+            };
+            dfs_loop(1u64, post_len, budget, block_count, succ_offsets, succ_targets, visited, stack, out_order)
+        }
+    }
+}
+
+machine dfs_loop(
+    sp: u64,
+    post_len: u64,
+    budget: u64,
+    block_count: u64,
+    succ_offsets: @[u64],
+    succ_targets: @[u64],
+    visited: @mutable [u8],
+    stack: @mutable [DfsFrame],
+    out_order: @mutable [u64]
+) -> u64
+    requires block_count <= 1048576u64
+    requires succ_offsets.length > 0u64
+    requires block_count <= succ_offsets.length - 1u64
+    requires block_count <= visited.length
+    requires block_count <= stack.length
+    requires block_count <= out_order.length
+    terminates by budget
+{
+    match sp == 0u64 || budget == 0u64 {
+        true -> post_len,
+        false -> {
+            let top_idx: u64 = sp - 1u64;
+            match top_idx >= stack.length {
+                true -> post_len,
+                false -> {
+                    let frame: DfsFrame = stack[top_idx];
+                    match frame.slot >= block_count || frame.slot + 1u64 >= succ_offsets.length {
+                        true -> post_len,
+                        false -> {
+                            let end_edge: u64 = succ_offsets[frame.slot + 1u64];
+                            match frame.next_edge < end_edge && frame.next_edge < succ_targets.length {
+                                true -> {
+                                    let target: u64 = succ_targets[frame.next_edge];
+                                    stack[top_idx] = DfsFrame { slot: frame.slot, next_edge: frame.next_edge + 1u64 };
+                                    match target < block_count && target < visited.length && target < succ_offsets.length && sp < stack.length {
+                                        true -> {
+                                            match visited[target] == 0u8 {
+                                                true -> {
+                                                    visited[target] = 1u8;
+                                                    stack[sp] = DfsFrame { slot: target, next_edge: succ_offsets[target] };
+                                                    dfs_loop(
+                                                        sp + 1u64,
+                                                        post_len,
+                                                        budget - 1u64,
+                                                        block_count,
+                                                        succ_offsets,
+                                                        succ_targets,
+                                                        visited,
+                                                        stack,
+                                                        out_order
+                                                    )
+                                                },
+                                                false ->
+                                                    dfs_loop(sp, post_len, budget - 1u64, block_count, succ_offsets, succ_targets, visited, stack, out_order)
+                                            }
+                                        },
+                                        false -> dfs_loop(sp, post_len, budget - 1u64, block_count, succ_offsets, succ_targets, visited, stack, out_order)
+                                    }
+                                },
+                                false -> {
+                                    let next_post: u64 = match post_len < out_order.length {
+                                        true -> {
+                                            out_order[post_len] = frame.slot;
+                                            post_len + 1u64
+                                        },
+                                        false -> post_len
+                                    };
+                                    dfs_loop(top_idx, next_post, budget - 1u64, block_count, succ_offsets, succ_targets, visited, stack, out_order)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine reverse_u64_prefix(
+    buf: @mutable [u64],
+    count: u64
+)
+    requires count <= buf.length
+{
+    match count <= 1u64 {
+        true -> {
+        },
+        false -> reverse_u64_step(buf, 0u64, count - 1u64)
+    }
+}
+
+machine reverse_u64_step(
+    buf: @mutable [u64],
+    left: u64,
+    right: u64
+)
+    requires right < buf.length
+    terminates by right
+{
+    match left >= right {
+        true -> {
+        },
+        false -> {
+            let tmp: u64 = buf[left];
+            buf[left] = buf[right];
+            buf[right] = tmp;
+            match left + 1u64 < right {
+                true -> reverse_u64_step(buf, left + 1u64, right - 1u64),
+                false -> {
+                }
+            }
+        }
+    }
+}
+
+// Identifies conservative virtual entry roots for disconnected source SCCs
+// (1:1 port of `control_flow/graph/roots.rs::virtual_entries`).
+public machine virtual_entries(
+    block_count: u64,
+    entry_slot: u64,
+    succ_offsets: @[u64],
+    succ_targets: @[u64],
+    pred_offsets: @[u64],
+    pred_sources: @[u64],
+    ordered: @[u64],
+    reachable: @mutable [u8],
+    components: @mutable [u64],
+    source_comp: @mutable [u8],
+    pending: @mutable [u64],
+    out_roots: @mutable [u8]
+) -> u64
+    requires block_count <= 1048576u64
+    requires succ_offsets.length > 0u64
+    requires block_count <= succ_offsets.length - 1u64
+    requires pred_offsets.length > 0u64
+    requires block_count <= pred_offsets.length - 1u64
+    requires block_count <= ordered.length
+    requires block_count <= reachable.length
+    requires block_count <= components.length
+    requires block_count <= source_comp.length
+    requires block_count <= pending.length
+    requires block_count <= out_roots.length
+{
+    zero_u8_prefix(reachable, block_count);
+    zero_u8_prefix(out_roots, block_count);
+    match entry_slot >= block_count {
+        true -> 0u64,
+        false -> {
+            reachable[entry_slot] = 1u8;
+            pending[0u64] = entry_slot;
+            mark_reachable_loop(1u64, block_count, succ_offsets, succ_targets, reachable, pending);
+            let all_reached: bool = all_u8_nonzero(reachable, 0u64, block_count);
+            match all_reached {
+                true -> {
+                    out_roots[entry_slot] = 1u8;
+                    1u64
+                },
+                false -> {
+                    fill_u64_prefix(components, 0u64, block_count, UNASSIGNED_COMPONENT);
+                    let comp_count: u64 = assign_unreachable_sccs(0u64, 0u64, block_count, pred_offsets, pred_sources, ordered, reachable, components, pending);
+                    let bounded_comps: u64 = match comp_count <= source_comp.length {
+                        true -> comp_count,
+                        false -> source_comp.length
+                    };
+                    fill_u8_prefix(source_comp, 0u64, bounded_comps, 1u8);
+                    clear_non_source_sccs(0u64, block_count, bounded_comps, pred_offsets, pred_sources, reachable, components, source_comp);
+                    out_roots[entry_slot] = 1u8;
+                    mark_virtual_roots(0u64, 1u64, block_count, entry_slot, bounded_comps, reachable, components, source_comp, out_roots)
+                }
+            }
+        }
+    }
+}
+
+machine mark_reachable_loop(
+    sp: u64,
+    block_count: u64,
+    succ_offsets: @[u64],
+    succ_targets: @[u64],
+    reachable: @mutable [u8],
+    pending: @mutable [u64]
+)
+    requires block_count <= 1048576u64
+    requires succ_offsets.length > 0u64
+    requires block_count <= succ_offsets.length - 1u64
+    requires block_count <= reachable.length
+    requires block_count <= pending.length
+{
+    let budget: u64 = block_count + 1u64;
+    mark_reachable_step(sp, budget, block_count, succ_offsets, succ_targets, reachable, pending);
+}
+
+machine mark_reachable_step(
+    sp: u64,
+    budget: u64,
+    block_count: u64,
+    succ_offsets: @[u64],
+    succ_targets: @[u64],
+    reachable: @mutable [u8],
+    pending: @mutable [u64]
+)
+    requires block_count <= 1048576u64
+    requires succ_offsets.length > 0u64
+    requires block_count <= succ_offsets.length - 1u64
+    requires block_count <= reachable.length
+    requires block_count <= pending.length
+    terminates by budget
+{
+    match sp == 0u64 || budget == 0u64 {
+        true -> {
+        },
+        false -> {
+            let next_sp: u64 = sp - 1u64;
+            match next_sp < pending.length {
+                true -> {
+                    let slot: u64 = pending[next_sp];
+                    match slot < block_count {
+                        true -> {
+                            let start: u64 = succ_offsets[slot];
+                            let end: u64 = succ_offsets[slot + 1u64];
+                            let pushed_sp: u64 = match start <= end && end <= succ_targets.length {
+                                true -> push_unvisited_neighbors(start, end, next_sp, block_count, succ_targets, reachable, pending),
+                                false -> next_sp
+                            };
+                            mark_reachable_step(pushed_sp, budget - 1u64, block_count, succ_offsets, succ_targets, reachable, pending)
+                        },
+                        false -> {
+                        }
+                    }
+                },
+                false -> {
+                }
+            }
+        }
+    }
+}
+
+machine push_unvisited_neighbors(
+    idx: u64,
+    end: u64,
+    sp: u64,
+    block_count: u64,
+    targets: @[u64],
+    visited: @mutable [u8],
+    pending: @mutable [u64]
+) -> u64
+    requires idx <= end
+    requires end <= targets.length
+    requires block_count <= visited.length
+    requires block_count <= pending.length
+    terminates by end - idx
+{
+    match idx >= end {
+        true -> sp,
+        false -> {
+            let next: u64 = targets[idx];
+            let next_sp: u64 = match next < block_count && next < visited.length && sp < pending.length {
+                true -> {
+                    match visited[next] == 0u8 {
+                        true -> {
+                            visited[next] = 1u8;
+                            pending[sp] = next;
+                            sp + 1u64
+                        },
+                        false -> sp
+                    }
+                },
+                false -> sp
+            };
+            push_unvisited_neighbors(idx + 1u64, end, next_sp, block_count, targets, visited, pending)
+        }
+    }
+}
+
+machine all_u8_nonzero(
+    buf: @[u8],
+    idx: u64,
+    count: u64
+) -> bool
+    requires idx <= count
+    requires count <= buf.length
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> true,
+        false -> {
+            match buf[idx] == 0u8 {
+                true -> false,
+                false -> all_u8_nonzero(buf, idx + 1u64, count)
+            }
+        }
+    }
+}
+
+machine fill_u64_prefix(
+    buf: @mutable [u64],
+    idx: u64,
+    count: u64,
+    val: u64
+)
+    requires idx <= count
+    requires count <= buf.length
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> {
+        },
+        false -> {
+            buf[idx] = val;
+            fill_u64_prefix(buf, idx + 1u64, count, val)
+        }
+    }
+}
+
+machine fill_u8_prefix(
+    buf: @mutable [u8],
+    idx: u64,
+    count: u64,
+    val: u8
+)
+    requires idx <= count
+    requires count <= buf.length
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> {
+        },
+        false -> {
+            buf[idx] = val;
+            fill_u8_prefix(buf, idx + 1u64, count, val)
+        }
+    }
+}
+
+machine assign_unreachable_sccs(
+    idx: u64,
+    comp_count: u64,
+    block_count: u64,
+    pred_offsets: @[u64],
+    pred_sources: @[u64],
+    ordered: @[u64],
+    reachable: @[u8],
+    components: @mutable [u64],
+    pending: @mutable [u64]
+) -> u64
+    requires idx <= block_count
+    requires block_count <= 1048576u64
+    requires pred_offsets.length > 0u64
+    requires block_count <= pred_offsets.length - 1u64
+    requires block_count <= ordered.length
+    requires block_count <= reachable.length
+    requires block_count <= components.length
+    requires block_count <= pending.length
+    terminates by block_count - idx
+{
+    match idx >= block_count {
+        true -> comp_count,
+        false -> {
+            let root: u64 = ordered[idx];
+            let next_comp: u64 = match root < block_count && root < reachable.length && root < components.length && comp_count < block_count && pending.length > 0u64 {
+                true -> {
+                    match reachable[root] == 0u8 && components[root] == UNASSIGNED_COMPONENT {
+                        true -> {
+                            components[root] = comp_count;
+                            pending[0u64] = root;
+                            flood_unreachable_scc(1u64, block_count + 1u64, comp_count, block_count, pred_offsets, pred_sources, reachable, components, pending);
+                            comp_count + 1u64
+                        },
+                        false -> comp_count
+                    }
+                },
+                false -> comp_count
+            };
+            assign_unreachable_sccs(idx + 1u64, next_comp, block_count, pred_offsets, pred_sources, ordered, reachable, components, pending)
+        }
+    }
+}
+
+machine flood_unreachable_scc(
+    sp: u64,
+    budget: u64,
+    comp_id: u64,
+    block_count: u64,
+    pred_offsets: @[u64],
+    pred_sources: @[u64],
+    reachable: @[u8],
+    components: @mutable [u64],
+    pending: @mutable [u64]
+)
+    requires block_count <= 1048576u64
+    requires pred_offsets.length > 0u64
+    requires block_count <= pred_offsets.length - 1u64
+    requires block_count <= reachable.length
+    requires block_count <= components.length
+    requires block_count <= pending.length
+    terminates by budget
+{
+    match sp == 0u64 || budget == 0u64 {
+        true -> {
+        },
+        false -> {
+            let next_sp: u64 = sp - 1u64;
+            match next_sp < pending.length {
+                true -> {
+                    let slot: u64 = pending[next_sp];
+                    match slot < block_count {
+                        true -> {
+                            let start: u64 = pred_offsets[slot];
+                            let end: u64 = pred_offsets[slot + 1u64];
+                            let pushed_sp: u64 = match start <= end && end <= pred_sources.length {
+                                true -> push_unreachable_preds(start, end, next_sp, comp_id, block_count, pred_sources, reachable, components, pending),
+                                false -> next_sp
+                            };
+                            flood_unreachable_scc(pushed_sp, budget - 1u64, comp_id, block_count, pred_offsets, pred_sources, reachable, components, pending)
+                        },
+                        false -> {
+                        }
+                    }
+                },
+                false -> {
+                }
+            }
+        }
+    }
+}
+
+machine push_unreachable_preds(
+    idx: u64,
+    end: u64,
+    sp: u64,
+    comp_id: u64,
+    block_count: u64,
+    pred_sources: @[u64],
+    reachable: @[u8],
+    components: @mutable [u64],
+    pending: @mutable [u64]
+) -> u64
+    requires idx <= end
+    requires end <= pred_sources.length
+    requires block_count <= reachable.length
+    requires block_count <= components.length
+    requires block_count <= pending.length
+    terminates by end - idx
+{
+    match idx >= end {
+        true -> sp,
+        false -> {
+            let src: u64 = pred_sources[idx];
+            let next_sp: u64 = match src < block_count && src < reachable.length && src < components.length && sp < pending.length {
+                true -> {
+                    match reachable[src] == 0u8 && components[src] == UNASSIGNED_COMPONENT {
+                        true -> {
+                            components[src] = comp_id;
+                            pending[sp] = src;
+                            sp + 1u64
+                        },
+                        false -> sp
+                    }
+                },
+                false -> sp
+            };
+            push_unreachable_preds(idx + 1u64, end, next_sp, comp_id, block_count, pred_sources, reachable, components, pending)
+        }
+    }
+}
+
+machine clear_non_source_sccs(
+    slot: u64,
+    block_count: u64,
+    comp_count: u64,
+    pred_offsets: @[u64],
+    pred_sources: @[u64],
+    reachable: @[u8],
+    components: @[u64],
+    source_comp: @mutable [u8]
+)
+    requires slot <= block_count
+    requires block_count <= 1048576u64
+    requires pred_offsets.length > 0u64
+    requires block_count <= pred_offsets.length - 1u64
+    requires block_count <= reachable.length
+    requires block_count <= components.length
+    requires comp_count <= source_comp.length
+    terminates by block_count - slot
+{
+    match slot >= block_count {
+        true -> {
+        },
+        false -> {
+            match reachable[slot] == 0u8 {
+                true -> {
+                    let my_comp: u64 = components[slot];
+                    let start: u64 = pred_offsets[slot];
+                    let end: u64 = pred_offsets[slot + 1u64];
+                    match my_comp < comp_count && my_comp < source_comp.length && start <= end && end <= pred_sources.length {
+                        true -> {
+                            check_pred_cross_comp(start, end, my_comp, block_count, pred_sources, reachable, components, source_comp);
+                        },
+                        false -> {
+                        }
+                    };
+                },
+                false -> {
+                }
+            };
+            clear_non_source_sccs(slot + 1u64, block_count, comp_count, pred_offsets, pred_sources, reachable, components, source_comp)
+        }
+    }
+}
+
+machine check_pred_cross_comp(
+    idx: u64,
+    end: u64,
+    my_comp: u64,
+    block_count: u64,
+    pred_sources: @[u64],
+    reachable: @[u8],
+    components: @[u64],
+    source_comp: @mutable [u8]
+)
+    requires idx <= end
+    requires end <= pred_sources.length
+    requires block_count <= reachable.length
+    requires block_count <= components.length
+    requires my_comp < source_comp.length
+    terminates by end - idx
+{
+    match idx >= end {
+        true -> {
+        },
+        false -> {
+            let src: u64 = pred_sources[idx];
+            match src < block_count && src < reachable.length && src < components.length {
+                true -> {
+                    match reachable[src] == 0u8 && components[src] != my_comp {
+                        true -> {
+                            source_comp[my_comp] = 0u8;
+                        },
+                        false -> {
+                        }
+                    };
+                },
+                false -> {
+                }
+            };
+            check_pred_cross_comp(idx + 1u64, end, my_comp, block_count, pred_sources, reachable, components, source_comp)
+        }
+    }
+}
+
+machine mark_virtual_roots(
+    slot: u64,
+    root_count: u64,
+    block_count: u64,
+    entry_slot: u64,
+    comp_count: u64,
+    reachable: @[u8],
+    components: @[u64],
+    source_comp: @[u8],
+    out_roots: @mutable [u8]
+) -> u64
+    requires slot <= block_count
+    requires block_count <= 1048576u64
+    requires block_count <= reachable.length
+    requires block_count <= components.length
+    requires comp_count <= source_comp.length
+    requires block_count <= out_roots.length
+    terminates by block_count - slot
+{
+    match slot >= block_count {
+        true -> root_count,
+        false -> {
+            let next_count: u64 = match slot != entry_slot && reachable[slot] == 0u8 {
+                true -> {
+                    let comp: u64 = components[slot];
+                    match comp < comp_count && comp < source_comp.length && root_count < block_count {
+                        true -> {
+                            match source_comp[comp] != 0u8 {
+                                true -> {
+                                    out_roots[slot] = 1u8;
+                                    root_count + 1u64
+                                },
+                                false -> root_count
+                            }
+                        },
+                        false -> root_count
+                    }
+                },
+                false -> root_count
+            };
+            mark_virtual_roots(slot + 1u64, next_count, block_count, entry_slot, comp_count, reachable, components, source_comp, out_roots)
+        }
+    }
+}
+
+// Marks every block belonging to a control-flow cycle via Kosaraju reverse walk
+// (1:1 port of `control_flow/graph/graph.rs::cyclic_blocks`).
+public machine cyclic_blocks(
+    block_count: u64,
+    succ_offsets: @[u64],
+    succ_targets: @[u64],
+    pred_offsets: @[u64],
+    pred_sources: @[u64],
+    ordered: @[u64],
+    assigned: @mutable [u8],
+    component_buf: @mutable [u64],
+    pending: @mutable [u64],
+    out_cyclic: @mutable [u8]
+)
+    requires block_count <= 1048576u64
+    requires succ_offsets.length > 0u64
+    requires block_count <= succ_offsets.length - 1u64
+    requires pred_offsets.length > 0u64
+    requires block_count <= pred_offsets.length - 1u64
+    requires block_count <= ordered.length
+    requires block_count <= assigned.length
+    requires block_count <= component_buf.length
+    requires block_count <= pending.length
+    requires block_count <= out_cyclic.length
+{
+    zero_u8_prefix(assigned, block_count);
+    zero_u8_prefix(out_cyclic, block_count);
+    cyclic_blocks_step(0u64, block_count, succ_offsets, succ_targets, pred_offsets, pred_sources, ordered, assigned, component_buf, pending, out_cyclic);
+}
+
+machine cyclic_blocks_step(
+    idx: u64,
+    block_count: u64,
+    succ_offsets: @[u64],
+    succ_targets: @[u64],
+    pred_offsets: @[u64],
+    pred_sources: @[u64],
+    ordered: @[u64],
+    assigned: @mutable [u8],
+    component_buf: @mutable [u64],
+    pending: @mutable [u64],
+    out_cyclic: @mutable [u8]
+)
+    requires idx <= block_count
+    requires block_count <= 1048576u64
+    requires succ_offsets.length > 0u64
+    requires block_count <= succ_offsets.length - 1u64
+    requires pred_offsets.length > 0u64
+    requires block_count <= pred_offsets.length - 1u64
+    requires block_count <= ordered.length
+    requires block_count <= assigned.length
+    requires block_count <= component_buf.length
+    requires block_count <= pending.length
+    requires block_count <= out_cyclic.length
+    terminates by block_count - idx
+{
+    match idx >= block_count {
+        true -> {
+        },
+        false -> {
+            let root: u64 = ordered[idx];
+            match root < block_count && root < assigned.length && root < succ_offsets.length - 1u64 && component_buf.length > 0u64 && pending.length > 0u64 {
+                true -> {
+                    match assigned[root] == 0u8 {
+                        true -> {
+                            assigned[root] = 1u8;
+                            component_buf[0u64] = root;
+                            pending[0u64] = root;
+                            let comp_len: u64 = collect_kosaraju_scc(
+                                1u64,
+                                1u64,
+                                block_count + 1u64,
+                                block_count,
+                                pred_offsets,
+                                pred_sources,
+                                assigned,
+                                component_buf,
+                                pending
+                            );
+                            let has_self_loop: bool = slot_has_edge_to(root, root, succ_offsets, succ_targets);
+                            match (comp_len > 1u64 || has_self_loop) && comp_len <= component_buf.length {
+                                true -> {
+                                    mark_component_cyclic(0u64, comp_len, block_count, component_buf, out_cyclic);
+                                },
+                                false -> {
+                                }
+                            };
+                        },
+                        false -> {
+                        }
+                    };
+                },
+                false -> {
+                }
+            };
+            cyclic_blocks_step(
+                idx + 1u64,
+                block_count,
+                succ_offsets,
+                succ_targets,
+                pred_offsets,
+                pred_sources,
+                ordered,
+                assigned,
+                component_buf,
+                pending,
+                out_cyclic
+            )
+        }
+    }
+}
+
+machine collect_kosaraju_scc(
+    sp: u64,
+    comp_len: u64,
+    budget: u64,
+    block_count: u64,
+    pred_offsets: @[u64],
+    pred_sources: @[u64],
+    assigned: @mutable [u8],
+    component_buf: @mutable [u64],
+    pending: @mutable [u64]
+) -> u64
+    requires block_count <= 1048576u64
+    requires pred_offsets.length > 0u64
+    requires block_count <= pred_offsets.length - 1u64
+    requires block_count <= assigned.length
+    requires block_count <= component_buf.length
+    requires block_count <= pending.length
+    terminates by budget
+{
+    match sp == 0u64 || budget == 0u64 {
+        true -> comp_len,
+        false -> {
+            let next_sp: u64 = sp - 1u64;
+            match next_sp < pending.length {
+                true -> {
+                    let slot: u64 = pending[next_sp];
+                    match slot < block_count {
+                        true -> {
+                            let start: u64 = pred_offsets[slot];
+                            let end: u64 = pred_offsets[slot + 1u64];
+                            match start <= end && end <= pred_sources.length {
+                                true -> {
+                                    let res: KosarajuPush = push_kosaraju_preds(
+                                        start,
+                                        end,
+                                        next_sp,
+                                        comp_len,
+                                        block_count,
+                                        pred_sources,
+                                        assigned,
+                                        component_buf,
+                                        pending
+                                    );
+                                    collect_kosaraju_scc(
+                                        res.sp,
+                                        res.comp_len,
+                                        budget - 1u64,
+                                        block_count,
+                                        pred_offsets,
+                                        pred_sources,
+                                        assigned,
+                                        component_buf,
+                                        pending
+                                    )
+                                },
+                                false ->
+                                    collect_kosaraju_scc(
+                                        next_sp,
+                                        comp_len,
+                                        budget - 1u64,
+                                        block_count,
+                                        pred_offsets,
+                                        pred_sources,
+                                        assigned,
+                                        component_buf,
+                                        pending
+                                    )
+                            }
+                        },
+                        false -> comp_len
+                    }
+                },
+                false -> comp_len
+            }
+        }
+    }
+}
+
+data KosarajuPush [copy] {
+    sp: u64;
+    comp_len: u64;
+}
+
+machine push_kosaraju_preds(
+    idx: u64,
+    end: u64,
+    sp: u64,
+    comp_len: u64,
+    block_count: u64,
+    pred_sources: @[u64],
+    assigned: @mutable [u8],
+    component_buf: @mutable [u64],
+    pending: @mutable [u64]
+) -> KosarajuPush
+    requires idx <= end
+    requires end <= pred_sources.length
+    requires block_count <= assigned.length
+    requires block_count <= component_buf.length
+    requires block_count <= pending.length
+    terminates by end - idx
+{
+    match idx >= end {
+        true -> KosarajuPush { sp: sp, comp_len: comp_len },
+        false -> {
+            let src: u64 = pred_sources[idx];
+            match src < block_count && src < assigned.length && sp < pending.length && comp_len < component_buf.length {
+                true -> {
+                    match assigned[src] == 0u8 {
+                        true -> {
+                            assigned[src] = 1u8;
+                            pending[sp] = src;
+                            component_buf[comp_len] = src;
+                            push_kosaraju_preds(idx + 1u64, end, sp + 1u64, comp_len + 1u64, block_count, pred_sources, assigned, component_buf, pending)
+                        },
+                        false -> push_kosaraju_preds(idx + 1u64, end, sp, comp_len, block_count, pred_sources, assigned, component_buf, pending)
+                    }
+                },
+                false -> push_kosaraju_preds(idx + 1u64, end, sp, comp_len, block_count, pred_sources, assigned, component_buf, pending)
+            }
+        }
+    }
+}
+
+machine slot_has_edge_to(
+    src_slot: u64,
+    dst_slot: u64,
+    succ_offsets: @[u64],
+    succ_targets: @[u64]
+) -> bool
+    requires succ_offsets.length > 0u64
+    requires src_slot < succ_offsets.length - 1u64
+{
+    let start: u64 = succ_offsets[src_slot];
+    let end: u64 = succ_offsets[src_slot + 1u64];
+    match start <= end && end <= succ_targets.length {
+        true -> slice_contains_u64(succ_targets, start, end, dst_slot),
+        false -> false
+    }
+}
+
+machine slice_contains_u64(
+    buf: @[u64],
+    idx: u64,
+    end: u64,
+    needle: u64
+) -> bool
+    requires idx <= end
+    requires end <= buf.length
+    terminates by end - idx
+{
+    match idx >= end {
+        true -> false,
+        false -> {
+            match buf[idx] == needle {
+                true -> true,
+                false -> slice_contains_u64(buf, idx + 1u64, end, needle)
+            }
+        }
+    }
+}
+
+machine mark_component_cyclic(
+    idx: u64,
+    comp_len: u64,
+    block_count: u64,
+    component_buf: @[u64],
+    out_cyclic: @mutable [u8]
+)
+    requires idx <= comp_len
+    requires comp_len <= component_buf.length
+    requires block_count <= out_cyclic.length
+    terminates by comp_len - idx
+{
+    match idx >= comp_len {
+        true -> {
+        },
+        false -> {
+            let slot: u64 = component_buf[idx];
+            match slot < block_count && slot < out_cyclic.length {
+                true -> {
+                    out_cyclic[slot] = 1u8;
+                },
+                false -> {
+                }
+            };
+            mark_component_cyclic(idx + 1u64, comp_len, block_count, component_buf, out_cyclic)
+        }
+    }
+}
+
+public machine locate_program_point(
+    point: ProgramPoint,
+    block_count: u64,
+    op_locations: @[OpLocation],
+    edges: @[EdgeRow],
+    cleanup_counts: @[u64],
+    block_ends: @[u64]
+) -> LocatedPoint
+    requires block_count <= block_ends.length
+{
+    match point.kind {
+        0u8 -> {
+            match point.primary_id > 0u64 && point.primary_id <= block_count {
+                true -> LocatedPoint { ok: true, block_slot: point.primary_id - 1u64, pos: 0u64 },
+                false -> LocatedPoint { ok: false, block_slot: 0u64, pos: 0u64 }
+            }
+        },
+        1u8 -> {
+            match point.primary_id > 0u64 && point.primary_id - 1u64 < op_locations.length {
+                true -> {
+                    let loc: OpLocation = op_locations[point.primary_id - 1u64];
+                    match loc.present && loc.block_slot < block_count && loc.pos < 18446744073709551615u64 {
+                        true -> LocatedPoint { ok: true, block_slot: loc.block_slot, pos: loc.pos + 1u64 },
+                        false -> LocatedPoint { ok: false, block_slot: 0u64, pos: 0u64 }
+                    }
+                },
+                false -> LocatedPoint { ok: false, block_slot: 0u64, pos: 0u64 }
+            }
+        },
+        2u8 -> locate_cleanup_point(point, block_count, edges, cleanup_counts, block_ends),
+        3u8 -> locate_cleanup_point(point, block_count, edges, cleanup_counts, block_ends),
+        4u8 -> {
+            match point.primary_id > 0u64 && point.primary_id - 1u64 < edges.length {
+                true -> {
+                    let edge: EdgeRow = edges[point.primary_id - 1u64];
+                    match edge.source_block > 0u64 && edge.source_block <= block_count {
+                        true -> LocatedPoint {
+                                ok: true,
+                                block_slot: edge.source_block - 1u64,
+                                pos: 18446744073709551615u64
+                            },
+                        false -> LocatedPoint { ok: false, block_slot: 0u64, pos: 0u64 }
+                    }
+                },
+                false -> LocatedPoint { ok: false, block_slot: 0u64, pos: 0u64 }
+            }
+        },
+        _ -> LocatedPoint { ok: false, block_slot: 0u64, pos: 0u64 }
+    }
+}
+
+machine locate_cleanup_point(
+    point: ProgramPoint,
+    block_count: u64,
+    edges: @[EdgeRow],
+    cleanup_counts: @[u64],
+    block_ends: @[u64]
+) -> LocatedPoint
+    requires block_count <= block_ends.length
+{
+    match point.primary_id > 0u64 && point.primary_id - 1u64 < edges.length && point.primary_id - 1u64 < cleanup_counts.length {
+        true -> {
+            let e_slot: u64 = point.primary_id - 1u64;
+            match point.ordinal < cleanup_counts[e_slot] {
+                true -> {
+                    let edge: EdgeRow = edges[e_slot];
+                    match edge.source_block > 0u64 && edge.source_block <= block_count {
+                        true -> {
+                            let b_slot: u64 = edge.source_block - 1u64;
+                            LocatedPoint { ok: true, block_slot: b_slot, pos: block_ends[b_slot] }
+                        },
+                        false -> LocatedPoint { ok: false, block_slot: 0u64, pos: 0u64 }
+                    }
+                },
+                false -> LocatedPoint { ok: false, block_slot: 0u64, pos: 0u64 }
+            }
+        },
+        false -> LocatedPoint { ok: false, block_slot: 0u64, pos: 0u64 }
+    }
+}
+
+// Returns 1-based target block if `edge_id` is the sole incoming edge to a non-virtual-root block, else 0.
+public machine edge_dominator(
+    edge_id: u64,
+    block_count: u64,
+    edges: @[EdgeRow],
+    pred_offsets: @[u64],
+    dominance: @[DominanceInterval]
+) -> u64
+    requires pred_offsets.length > 0u64
+    requires block_count <= pred_offsets.length - 1u64
+    requires block_count <= dominance.length
+{
+    match edge_id == 0u64 || edge_id - 1u64 >= edges.length {
+        true -> 0u64,
+        false -> {
+            let edge: EdgeRow = edges[edge_id - 1u64];
+            match edge.target_block == 0u64 || edge.target_block > block_count {
+                true -> 0u64,
+                false -> {
+                    let t_slot: u64 = edge.target_block - 1u64;
+                    let p_start: u64 = pred_offsets[t_slot];
+                    let p_end: u64 = pred_offsets[t_slot + 1u64];
+                    let pred_count: u64 = match p_end >= p_start {
+                        true -> {
+                            p_end - p_start
+                        },
+                        false -> 0u64
+                    };
+                    match pred_count == 1u64 && dominance[t_slot].depth != 1u64 {
+                        true -> edge.target_block,
+                        false -> 0u64
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine is_cleanup_kind(
+    kind: u8
+) -> bool {
+    match kind == POINT_BEFORE_CLEANUP || kind == POINT_AFTER_CLEANUP {
+        true -> true,
+        false -> false
+    }
+}
+
+machine points_equal(
+    a: ProgramPoint,
+    b: ProgramPoint
+) -> bool {
+    match a.kind == b.kind && a.primary_id == b.primary_id && a.ordinal == b.ordinal {
+        true -> true,
+        false -> false
+    }
+}
+
+// Exact program-point dominance check (1:1 port of `Graph::dominates` in `graph.rs`).
+public machine dominates_program_point(
+    available: ProgramPoint,
+    used: ProgramPoint,
+    block_count: u64,
+    op_locations: @[OpLocation],
+    edges: @[EdgeRow],
+    cleanup_counts: @[u64],
+    block_ends: @[u64],
+    pred_offsets: @[u64],
+    dominance: @[DominanceInterval]
+) -> u8
+    requires block_count <= block_ends.length
+    requires pred_offsets.length > 0u64
+    requires block_count <= pred_offsets.length - 1u64
+    requires block_count <= dominance.length
+{
+    let used_loc: LocatedPoint = locate_program_point(used, block_count, op_locations, edges, cleanup_counts, block_ends);
+    let avail_loc: LocatedPoint = locate_program_point(available, block_count, op_locations, edges, cleanup_counts, block_ends);
+    match !used_loc.ok || !avail_loc.ok || used_loc.block_slot >= block_count || avail_loc.block_slot >= block_count {
+        true -> DOM_ERR_FOREIGN,
+        false -> {
+            match points_equal(available, used) {
+                true -> DOM_OK_TRUE,
+                false -> {
+                    let used_dom: DominanceInterval = dominance[used_loc.block_slot];
+                    let avail_dom: DominanceInterval = dominance[avail_loc.block_slot];
+                    match is_cleanup_kind(available.kind) {
+                        true ->
+                            dominates_from_cleanup(
+                                available,
+                                used,
+                                avail_loc.block_slot,
+                                used_loc.block_slot,
+                                used_dom,
+                                block_count,
+                                edges,
+                                pred_offsets,
+                                dominance
+                            ),
+                        false -> {
+                            match available.kind == POINT_EDGE && is_cleanup_kind(used.kind) && (available.primary_id == used.primary_id || avail_loc.block_slot == used_loc.block_slot) {
+                                true -> DOM_OK_FALSE,
+                                false -> {
+                                    match available.kind == POINT_EDGE {
+                                        true -> dominates_from_edge(available.primary_id, used_dom, block_count, edges, pred_offsets, dominance),
+                                        false -> {
+                                            match avail_loc.block_slot == used_loc.block_slot {
+                                                true -> {
+                                                    match avail_loc.pos <= used_loc.pos {
+                                                        true -> DOM_OK_TRUE,
+                                                        false -> DOM_OK_FALSE
+                                                    }
+                                                },
+                                                false -> {
+                                                    match interval_dominates(avail_dom, used_dom) {
+                                                        true -> DOM_OK_TRUE,
+                                                        false -> DOM_OK_FALSE
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine dominates_from_cleanup(
+    available: ProgramPoint,
+    used: ProgramPoint,
+    avail_block: u64,
+    used_block: u64,
+    used_dom: DominanceInterval,
+    block_count: u64,
+    edges: @[EdgeRow],
+    pred_offsets: @[u64],
+    dominance: @[DominanceInterval]
+) -> u8
+    requires pred_offsets.length > 0u64
+    requires block_count <= pred_offsets.length - 1u64
+    requires block_count <= dominance.length
+{
+    match is_cleanup_kind(used.kind) && available.primary_id == used.primary_id {
+        true -> {
+            let avail_after: bool = available.kind == POINT_AFTER_CLEANUP;
+            let used_after: bool = used.kind == POINT_AFTER_CLEANUP;
+            let ordered_ok: bool = match available.ordinal < used.ordinal {
+                true -> true,
+                false -> {
+                    match available.ordinal == used.ordinal {
+                        true -> {
+                            !avail_after || used_after
+                        },
+                        false -> false
+                    }
+                }
+            };
+            match ordered_ok {
+                true -> DOM_OK_TRUE,
+                false -> DOM_OK_FALSE
+            }
+        },
+        false -> {
+            match used.kind == POINT_EDGE && available.primary_id == used.primary_id {
+                true -> DOM_OK_TRUE,
+                false -> {
+                    match avail_block == used_block {
+                        true -> DOM_OK_FALSE,
+                        false -> dominates_from_edge(available.primary_id, used_dom, block_count, edges, pred_offsets, dominance)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine dominates_from_edge(
+    edge_id: u64,
+    used_dom: DominanceInterval,
+    block_count: u64,
+    edges: @[EdgeRow],
+    pred_offsets: @[u64],
+    dominance: @[DominanceInterval]
+) -> u8
+    requires pred_offsets.length > 0u64
+    requires block_count <= pred_offsets.length - 1u64
+    requires block_count <= dominance.length
+{
+    let dom_target: u64 = edge_dominator(edge_id, block_count, edges, pred_offsets, dominance);
+    match dom_target == 0u64 || dom_target > block_count {
+        true -> DOM_OK_FALSE,
+        false -> {
+            let t_dom: DominanceInterval = dominance[dom_target - 1u64];
+            match interval_dominates(t_dom, used_dom) {
+                true -> DOM_OK_TRUE,
+                false -> DOM_OK_FALSE
+            }
+        }
+    }
+}

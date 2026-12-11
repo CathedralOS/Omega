@@ -1,0 +1,917 @@
+// Stage 06 natural integer ranking admission, Kahn's preserving-cycle check,
+// strict-to-preserving settlement, and lexicographic comparison goal formation.
+// 1:1 port of `06_lowered-program-to-checked-program/src/control_flow/rankings.rs`.
+
+public const RANK_STRICT: u8 = 0u8;
+public const RANK_PRESERVING: u8 = 1u8;
+
+public const COMP_CLAIMED: u8 = 0u8;
+public const COMP_PRESERVING: u8 = 1u8;
+public const COMP_EQUAL: u8 = 2u8;
+
+public const EDGE_VERDICT_PROVED: u8 = 0u8;
+public const EDGE_VERDICT_UNPROVED_MISSING: u8 = 1u8;
+public const EDGE_VERDICT_OTHER_ERR: u8 = 2u8;
+public const EDGE_VERDICT_EQUAL_CIRCUIT: u8 = 3u8;
+
+public const SETTLE_UNCHANGED: u8 = 0u8;
+public const SETTLE_DOWNGRADED: u8 = 1u8;
+public const SETTLE_EQUAL_CIRCUIT: u8 = 2u8;
+public const SETTLE_ERR_GRAPH: u8 = 3u8;
+
+public const CALLEE_OK: u8 = 0u8;
+public const CALLEE_ERR_SELF: u8 = 1u8;
+public const CALLEE_ERR_MISSING: u8 = 2u8;
+public const CALLEE_ERR_IMPURE: u8 = 3u8;
+
+public const TERM_TERMINATES: u8 = 0u8;
+public const TERM_MAY_DIVERGE: u8 = 1u8;
+
+public const GOAL_LT: u8 = 0u8;
+public const GOAL_LE: u8 = 1u8;
+public const GOAL_EQ: u8 = 2u8;
+public const GOAL_AND: u8 = 3u8;
+public const GOAL_OR: u8 = 4u8;
+
+public data BindingRow [copy] {
+    obligation_id: u64;
+    component_id: u64;
+    cycle_index: u64;
+    has_comparison: bool;
+    comparison_index: u64;
+}
+
+public data BindingLookup [copy] {
+    found: bool;
+    cycle_index: u64;
+    has_comparison: bool;
+    comparison_index: u64;
+}
+
+public data CalleeContractSummary [copy] {
+    machine_id: u64;
+    structural_param_count: u64;
+    termination: u8;
+    published_may_suspend: bool;
+    published_may_block: bool;
+    crash_route_count: u64;
+    service_ceiling_count: u64;
+    sync_entry_count: u64;
+}
+
+public data RankEdgeRow [copy] {
+    edge_id: u64;
+    source_block: u64;
+    target_block: u64;
+    comparison: u8;
+}
+
+public data GoalNode [copy] {
+    kind: u8;
+    // For leaf LT/LE/EQ: after_val_id / before_val_id.
+    // For binary AND/OR: left_node_idx / right_node_idx.
+    left: u64;
+    right: u64;
+}
+
+public data GoalBuildResult [copy] {
+    ok: bool;
+    root_idx: u64;
+    node_count: u64;
+}
+
+// Binary search over sorted `BindingRow`s (matches `Bindings::get`).
+public machine lookup_binding(
+    bindings_machine: u64,
+    query_machine: u64,
+    obligation_id: u64,
+    component_id: u64,
+    rows: @[BindingRow],
+    row_count: u64
+) -> BindingLookup
+    requires row_count <= rows.length
+{
+    match bindings_machine != query_machine {
+        true -> BindingLookup {
+                found: false,
+                cycle_index: 0u64,
+                has_comparison: false,
+                comparison_index: 0u64
+            },
+        false -> lookup_binding_bsearch(0u64, row_count, row_count, obligation_id, component_id, rows)
+    }
+}
+
+machine lookup_binding_bsearch(
+    lo: u64,
+    hi: u64,
+    budget: u64,
+    obligation_id: u64,
+    component_id: u64,
+    rows: @[BindingRow]
+) -> BindingLookup
+    requires lo <= hi
+    requires hi <= rows.length
+    terminates by budget
+{
+    match lo >= hi || budget == 0u64 {
+        true -> BindingLookup {
+                found: false,
+                cycle_index: 0u64,
+                has_comparison: false,
+                comparison_index: 0u64
+            },
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match mid >= lo && mid < hi {
+                true -> {
+                    let row: BindingRow = rows[mid];
+                    match row.obligation_id < obligation_id {
+                        true -> lookup_binding_bsearch(mid + 1u64, hi, budget - 1u64, obligation_id, component_id, rows),
+                        false -> {
+                            match row.obligation_id > obligation_id {
+                                true -> lookup_binding_bsearch(lo, mid, budget - 1u64, obligation_id, component_id, rows),
+                                false -> {
+                                    match row.component_id == component_id {
+                                        true ->
+                                            BindingLookup {
+                                                found: true,
+                                                cycle_index: row.cycle_index,
+                                                has_comparison: row.has_comparison,
+                                                comparison_index: row.comparison_index
+                                            },
+                                        false -> BindingLookup {
+                                                found: false,
+                                                cycle_index: 0u64,
+                                                has_comparison: false,
+                                                comparison_index: 0u64
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> BindingLookup {
+                        found: false,
+                        cycle_index: 0u64,
+                        has_comparison: false,
+                        comparison_index: 0u64
+                    }
+            }
+        }
+    }
+}
+
+// Pure-callee admission for ranking observations (matches `Plan::admit` in `rankings.rs`).
+public machine admit_pure_callee(
+    owner_machine: u64,
+    callee_id: u64,
+    machines: @[CalleeContractSummary],
+    machine_count: u64
+) -> u8
+    requires machine_count <= machines.length
+{
+    match callee_id == owner_machine {
+        true -> CALLEE_ERR_SELF,
+        false -> find_and_check_callee(0u64, machine_count, callee_id, machines)
+    }
+}
+
+machine find_and_check_callee(
+    idx: u64,
+    count: u64,
+    callee_id: u64,
+    machines: @[CalleeContractSummary]
+) -> u8
+    requires idx <= count
+    requires count <= machines.length
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> CALLEE_ERR_MISSING,
+        false -> {
+            let target: CalleeContractSummary = machines[idx];
+            match target.machine_id == callee_id {
+                true -> {
+                    let is_pure: bool = target.structural_param_count == 0u64 && target.termination == TERM_TERMINATES && !target.published_may_suspend
+                        && !target.published_may_block && target.crash_route_count == 0u64 && target.service_ceiling_count == 0u64 && target.sync_entry_count == 0u64;
+                    match is_pure {
+                        true -> CALLEE_OK,
+                        false -> CALLEE_ERR_IMPURE
+                    }
+                },
+                false -> find_and_check_callee(idx + 1u64, count, callee_id, machines)
+            }
+        }
+    }
+}
+
+// Binary search in sorted `rank_blocks` to map block_id -> rank slot [0..rank_count).
+// Returns rank_count if not found.
+machine find_rank_slot(
+    rank_blocks: @[u64],
+    lo: u64,
+    hi: u64,
+    budget: u64,
+    rank_count: u64,
+    block_id: u64
+) -> u64
+    requires lo <= hi
+    requires hi <= rank_count
+    requires rank_count <= rank_blocks.length
+    terminates by budget
+{
+    match lo >= hi || budget == 0u64 {
+        true -> rank_count,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match mid >= lo && mid < hi {
+                true -> {
+                    let cur: u64 = rank_blocks[mid];
+                    match cur < block_id {
+                        true -> find_rank_slot(rank_blocks, mid + 1u64, hi, budget - 1u64, rank_count, block_id),
+                        false -> {
+                            match cur > block_id {
+                                true -> find_rank_slot(rank_blocks, lo, mid, budget - 1u64, rank_count, block_id),
+                                false -> mid
+                            }
+                        }
+                    }
+                },
+                false -> rank_count
+            }
+        }
+    }
+}
+
+// Kahn's topological sort over the retained rank-edge subgraph using flat CSR arrays
+// (zero heap allocation; 1:1 port of `rankings.rs::acyclic`).
+// Returns 1u8 if acyclic, 0u8 if cyclic, 2u8 if an edge names a block outside `rank_blocks`.
+public machine is_acyclic_rank_subgraph(
+    rank_count: u64,
+    rank_blocks: @[u64],
+    edge_count: u64,
+    edges: @[RankEdgeRow],
+    edge_mask: @[u8],
+    in_degree: @mutable [u64],
+    out_offsets: @mutable [u64],
+    out_cursor: @mutable [u64],
+    out_targets: @mutable [u64],
+    queue: @mutable [u64]
+) -> u8
+    requires rank_count <= 1048576u64
+    requires rank_count <= rank_blocks.length
+    requires edge_count <= edges.length
+    requires edge_count <= edge_mask.length
+    requires rank_count <= in_degree.length
+    requires out_offsets.length > 0u64
+    requires rank_count <= out_offsets.length - 1u64
+    requires rank_count <= out_cursor.length
+    requires edge_count <= out_targets.length
+    requires rank_count <= queue.length
+{
+    zero_u64(in_degree, 0u64, rank_count);
+    zero_u64(out_offsets, 0u64, rank_count + 1u64);
+
+    let count_ok: bool = count_filtered_edges(0u64, rank_count, rank_blocks, edge_count, edges, edge_mask, in_degree, out_offsets);
+    match !count_ok {
+        true -> 2u8,
+        false -> {
+            let total_kept: u64 = prefix_sum_rank_offsets(0u64, rank_count, 0u64, out_offsets, out_cursor);
+            match total_kept > out_targets.length {
+                true -> 2u8,
+                false -> {
+                    scatter_filtered_edges(0u64, rank_count, rank_blocks, edge_count, edges, edge_mask, out_cursor, out_targets);
+                    let q_tail: u64 = seed_zero_indegree(0u64, 0u64, rank_count, in_degree, queue);
+                    let removed: u64 = kahn_drain(0u64, q_tail, 0u64, rank_count, in_degree, out_offsets, out_targets, queue);
+                    match removed == rank_count {
+                        true -> 1u8,
+                        false -> 0u8
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine zero_u64(
+    buf: @mutable [u64],
+    idx: u64,
+    count: u64
+)
+    requires idx <= count
+    requires count <= buf.length
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> {
+        },
+        false -> {
+            buf[idx] = 0u64;
+            zero_u64(buf, idx + 1u64, count)
+        }
+    }
+}
+
+machine count_filtered_edges(
+    idx: u64,
+    rank_count: u64,
+    rank_blocks: @[u64],
+    edge_count: u64,
+    edges: @[RankEdgeRow],
+    edge_mask: @[u8],
+    in_degree: @mutable [u64],
+    out_offsets: @mutable [u64]
+) -> bool
+    requires idx <= edge_count
+    requires rank_count <= 1048576u64
+    requires rank_count <= rank_blocks.length
+    requires edge_count <= edges.length
+    requires edge_count <= edge_mask.length
+    requires rank_count <= in_degree.length
+    requires out_offsets.length > 0u64
+    requires rank_count <= out_offsets.length - 1u64
+    terminates by edge_count - idx
+{
+    match idx >= edge_count {
+        true -> true,
+        false -> {
+            match edge_mask[idx] == 0u8 {
+                true -> count_filtered_edges(idx + 1u64, rank_count, rank_blocks, edge_count, edges, edge_mask, in_degree, out_offsets),
+                false -> {
+                    let row: RankEdgeRow = edges[idx];
+                    let src: u64 = find_rank_slot(rank_blocks, 0u64, rank_count, rank_count, rank_count, row.source_block);
+                    let dst: u64 = find_rank_slot(rank_blocks, 0u64, rank_count, rank_count, rank_count, row.target_block);
+                    match src < rank_count && src < 1048576u64 && src + 1u64 < out_offsets.length && dst < rank_count && dst < in_degree.length {
+                        true -> {
+                            let cur_in: u64 = in_degree[dst];
+                            let cur_out: u64 = out_offsets[src + 1u64];
+                            match cur_in < 1048576u64 && cur_out < 1048576u64 {
+                                true -> {
+                                    in_degree[dst] = cur_in + 1u64;
+                                    out_offsets[src + 1u64] = cur_out + 1u64;
+                                    count_filtered_edges(idx + 1u64, rank_count, rank_blocks, edge_count, edges, edge_mask, in_degree, out_offsets)
+                                },
+                                false -> false
+                            }
+                        },
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine prefix_sum_rank_offsets(
+    slot: u64,
+    rank_count: u64,
+    running: u64,
+    out_offsets: @mutable [u64],
+    out_cursor: @mutable [u64]
+) -> u64
+    requires slot <= rank_count
+    requires rank_count <= 1048576u64
+    requires out_offsets.length > 0u64
+    requires rank_count <= out_offsets.length - 1u64
+    requires rank_count <= out_cursor.length
+    terminates by rank_count - slot
+{
+    match slot >= rank_count {
+        true -> running,
+        false -> {
+            let deg: u64 = out_offsets[slot + 1u64];
+            out_cursor[slot] = running;
+            let next_running: u64 = match running <= 18446744073709551615u64 - deg {
+                true -> {
+                    running + deg
+                },
+                false -> 18446744073709551615u64
+            };
+            out_offsets[slot + 1u64] = next_running;
+            prefix_sum_rank_offsets(slot + 1u64, rank_count, next_running, out_offsets, out_cursor)
+        }
+    }
+}
+
+machine scatter_filtered_edges(
+    idx: u64,
+    rank_count: u64,
+    rank_blocks: @[u64],
+    edge_count: u64,
+    edges: @[RankEdgeRow],
+    edge_mask: @[u8],
+    out_cursor: @mutable [u64],
+    out_targets: @mutable [u64]
+)
+    requires idx <= edge_count
+    requires rank_count <= 1048576u64
+    requires rank_count <= rank_blocks.length
+    requires edge_count <= edges.length
+    requires edge_count <= edge_mask.length
+    requires rank_count <= out_cursor.length
+    terminates by edge_count - idx
+{
+    match idx >= edge_count {
+        true -> {
+        },
+        false -> {
+            match edge_mask[idx] != 0u8 {
+                true -> {
+                    let row: RankEdgeRow = edges[idx];
+                    let src: u64 = find_rank_slot(rank_blocks, 0u64, rank_count, rank_count, rank_count, row.source_block);
+                    let dst: u64 = find_rank_slot(rank_blocks, 0u64, rank_count, rank_count, rank_count, row.target_block);
+                    match src < rank_count && src < out_cursor.length && dst < rank_count {
+                        true -> {
+                            let pos: u64 = out_cursor[src];
+                            match pos < out_targets.length && pos < 18446744073709551615u64 {
+                                true -> {
+                                    out_targets[pos] = dst;
+                                    out_cursor[src] = pos + 1u64;
+                                },
+                                false -> {
+                                }
+                            };
+                        },
+                        false -> {
+                        }
+                    };
+                },
+                false -> {
+                }
+            };
+            scatter_filtered_edges(idx + 1u64, rank_count, rank_blocks, edge_count, edges, edge_mask, out_cursor, out_targets)
+        }
+    }
+}
+
+machine seed_zero_indegree(
+    slot: u64,
+    q_tail: u64,
+    rank_count: u64,
+    in_degree: @[u64],
+    queue: @mutable [u64]
+) -> u64
+    requires slot <= rank_count
+    requires rank_count <= in_degree.length
+    requires rank_count <= queue.length
+    terminates by rank_count - slot
+{
+    match slot >= rank_count {
+        true -> q_tail,
+        false -> {
+            let next_tail: u64 = match in_degree[slot] == 0u64 && q_tail < queue.length {
+                true -> {
+                    queue[q_tail] = slot;
+                    q_tail + 1u64
+                },
+                false -> q_tail
+            };
+            seed_zero_indegree(slot + 1u64, next_tail, rank_count, in_degree, queue)
+        }
+    }
+}
+
+machine kahn_drain(
+    q_head: u64,
+    q_tail: u64,
+    removed: u64,
+    rank_count: u64,
+    in_degree: @mutable [u64],
+    out_offsets: @[u64],
+    out_targets: @[u64],
+    queue: @mutable [u64]
+) -> u64
+    requires rank_count <= 1048576u64
+    requires rank_count <= in_degree.length
+    requires out_offsets.length > 0u64
+    requires rank_count <= out_offsets.length - 1u64
+    requires rank_count <= queue.length
+    requires q_head <= rank_count
+    terminates by rank_count - q_head
+{
+    match q_head >= q_tail || q_head >= rank_count {
+        true -> removed,
+        false -> {
+            let node: u64 = queue[q_head];
+            let next_tail: u64 = match node < rank_count && node < 1048576u64 && node + 1u64 < out_offsets.length {
+                true -> {
+                    let start: u64 = out_offsets[node];
+                    let end: u64 = out_offsets[node + 1u64];
+                    match start <= end && end <= out_targets.length {
+                        true -> decrement_neighbors(start, end, q_tail, rank_count, in_degree, out_targets, queue),
+                        false -> q_tail
+                    }
+                },
+                false -> q_tail
+            };
+            let next_removed: u64 = match removed < rank_count {
+                true -> {
+                    removed + 1u64
+                },
+                false -> removed
+            };
+            kahn_drain(q_head + 1u64, next_tail, next_removed, rank_count, in_degree, out_offsets, out_targets, queue)
+        }
+    }
+}
+
+machine decrement_neighbors(
+    idx: u64,
+    end: u64,
+    q_tail: u64,
+    rank_count: u64,
+    in_degree: @mutable [u64],
+    out_targets: @[u64],
+    queue: @mutable [u64]
+) -> u64
+    requires idx <= end
+    requires end <= out_targets.length
+    requires rank_count <= in_degree.length
+    requires rank_count <= queue.length
+    terminates by end - idx
+{
+    match idx >= end {
+        true -> q_tail,
+        false -> {
+            let target: u64 = out_targets[idx];
+            let next_tail: u64 = match target < rank_count && target < in_degree.length {
+                true -> {
+                    match in_degree[target] > 0u64 {
+                        true -> {
+                            let dec: u64 = in_degree[target] - 1u64;
+                            in_degree[target] = dec;
+                            match dec == 0u64 && q_tail < queue.length {
+                                true -> {
+                                    queue[q_tail] = target;
+                                    q_tail + 1u64
+                                },
+                                false -> q_tail
+                            }
+                        },
+                        false -> q_tail
+                    }
+                },
+                false -> q_tail
+            };
+            decrement_neighbors(idx + 1u64, end, next_tail, rank_count, in_degree, out_targets, queue)
+        }
+    }
+}
+
+// Settles strict-vs-preserving rank comparisons for one cycle using dense masks
+// instead of BTreeMap/BTreeSet (1:1 port of `rankings.rs::settle_comparisons`).
+public machine settle_cycle_comparisons(
+    rank_count: u64,
+    rank_blocks: @[u64],
+    edge_count: u64,
+    edges: @mutable [RankEdgeRow],
+    edge_verdicts: @mutable [u8],
+    can_preserve: @[u8],
+    can_equal: @[u8],
+    weak_mask: @mutable [u8],
+    work_mask: @mutable [u8],
+    in_degree: @mutable [u64],
+    out_offsets: @mutable [u64],
+    out_cursor: @mutable [u64],
+    out_targets: @mutable [u64],
+    queue: @mutable [u64]
+) -> u8
+    requires rank_count <= 1048576u64
+    requires rank_count <= rank_blocks.length
+    requires edge_count <= edges.length
+    requires edge_count <= edge_verdicts.length
+    requires edge_count <= can_preserve.length
+    requires edge_count <= can_equal.length
+    requires edge_count <= weak_mask.length
+    requires edge_count <= work_mask.length
+    requires rank_count <= in_degree.length
+    requires out_offsets.length > 0u64
+    requires rank_count <= out_offsets.length - 1u64
+    requires rank_count <= out_cursor.length
+    requires edge_count <= out_targets.length
+    requires rank_count <= queue.length
+{
+    let weak_count: u64 = mark_weak_candidates(0u64, 0u64, edge_count, edges, edge_verdicts, can_preserve, weak_mask, work_mask);
+    match weak_count == 0u64 {
+        true -> SETTLE_UNCHANGED,
+        false -> {
+            let acyclic_rc: u8 = is_acyclic_rank_subgraph(
+                rank_count,
+                rank_blocks,
+                edge_count,
+                edges,
+                work_mask,
+                in_degree,
+                out_offsets,
+                out_cursor,
+                out_targets,
+                queue
+            );
+            match acyclic_rc {
+                2u8 -> SETTLE_ERR_GRAPH,
+                1u8 -> {
+                    apply_weak_downgrades(0u64, edge_count, weak_mask, edges, edge_verdicts);
+                    SETTLE_DOWNGRADED
+                },
+                _ -> {
+                    // Preserving + weak contains a cycle: check whether provably equal edges form a circuit.
+                    build_fixed_mask(0u64, edge_count, work_mask, can_equal);
+                    let fixed_acyclic: u8 = is_acyclic_rank_subgraph(
+                        rank_count,
+                        rank_blocks,
+                        edge_count,
+                        edges,
+                        work_mask,
+                        in_degree,
+                        out_offsets,
+                        out_cursor,
+                        out_targets,
+                        queue
+                    );
+                    match fixed_acyclic {
+                        2u8 -> SETTLE_ERR_GRAPH,
+                        0u8 -> {
+                            mark_equal_circuit_refusals(0u64, edge_count, weak_mask, work_mask, edge_verdicts);
+                            SETTLE_EQUAL_CIRCUIT
+                        },
+                        _ -> SETTLE_UNCHANGED
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine mark_weak_candidates(
+    idx: u64,
+    weak_count: u64,
+    edge_count: u64,
+    edges: @[RankEdgeRow],
+    edge_verdicts: @[u8],
+    can_preserve: @[u8],
+    weak_mask: @mutable [u8],
+    preserves_mask: @mutable [u8]
+) -> u64
+    requires idx <= edge_count
+    requires edge_count <= edges.length
+    requires edge_count <= edge_verdicts.length
+    requires edge_count <= can_preserve.length
+    requires edge_count <= weak_mask.length
+    requires edge_count <= preserves_mask.length
+    terminates by edge_count - idx
+{
+    match idx >= edge_count {
+        true -> weak_count,
+        false -> {
+            let row: RankEdgeRow = edges[idx];
+            let is_weak: bool = row.comparison == RANK_STRICT && edge_verdicts[idx] == EDGE_VERDICT_UNPROVED_MISSING && can_preserve[idx] != 0u8;
+            let next_count: u64 = match is_weak {
+                true -> {
+                    weak_mask[idx] = 1u8;
+                    preserves_mask[idx] = 1u8;
+                    match weak_count < edge_count {
+                        true -> {
+                            weak_count + 1u64
+                        },
+                        false -> weak_count
+                    }
+                },
+                false -> {
+                    weak_mask[idx] = 0u8;
+                    preserves_mask[idx] = match row.comparison == RANK_PRESERVING {
+                        true -> 1u8,
+                        false -> 0u8
+                    };
+                    weak_count
+                }
+            };
+            mark_weak_candidates(idx + 1u64, next_count, edge_count, edges, edge_verdicts, can_preserve, weak_mask, preserves_mask)
+        }
+    }
+}
+
+machine apply_weak_downgrades(
+    idx: u64,
+    edge_count: u64,
+    weak_mask: @[u8],
+    edges: @mutable [RankEdgeRow],
+    edge_verdicts: @mutable [u8]
+)
+    requires idx <= edge_count
+    requires edge_count <= weak_mask.length
+    requires edge_count <= edges.length
+    requires edge_count <= edge_verdicts.length
+    terminates by edge_count - idx
+{
+    match idx >= edge_count {
+        true -> {
+        },
+        false -> {
+            match weak_mask[idx] != 0u8 {
+                true -> {
+                    let row: RankEdgeRow = edges[idx];
+                    edges[idx] = RankEdgeRow {
+                        edge_id: row.edge_id,
+                        source_block: row.source_block,
+                        target_block: row.target_block,
+                        comparison: RANK_PRESERVING
+                    };
+                    edge_verdicts[idx] = EDGE_VERDICT_PROVED;
+                },
+                false -> {
+                }
+            };
+            apply_weak_downgrades(idx + 1u64, edge_count, weak_mask, edges, edge_verdicts)
+        }
+    }
+}
+
+machine build_fixed_mask(
+    idx: u64,
+    edge_count: u64,
+    work_mask: @mutable [u8],
+    can_equal: @[u8]
+)
+    requires idx <= edge_count
+    requires edge_count <= work_mask.length
+    requires edge_count <= can_equal.length
+    terminates by edge_count - idx
+{
+    match idx >= edge_count {
+        true -> {
+        },
+        false -> {
+            let keep: u8 = match work_mask[idx] != 0u8 && can_equal[idx] != 0u8 {
+                true -> 1u8,
+                false -> 0u8
+            };
+            work_mask[idx] = keep;
+            build_fixed_mask(idx + 1u64, edge_count, work_mask, can_equal)
+        }
+    }
+}
+
+machine mark_equal_circuit_refusals(
+    idx: u64,
+    edge_count: u64,
+    weak_mask: @[u8],
+    fixed_mask: @[u8],
+    edge_verdicts: @mutable [u8]
+)
+    requires idx <= edge_count
+    requires edge_count <= weak_mask.length
+    requires edge_count <= fixed_mask.length
+    requires edge_count <= edge_verdicts.length
+    terminates by edge_count - idx
+{
+    match idx >= edge_count {
+        true -> {
+        },
+        false -> {
+            match weak_mask[idx] != 0u8 && fixed_mask[idx] != 0u8 {
+                true -> {
+                    edge_verdicts[idx] = EDGE_VERDICT_EQUAL_CIRCUIT;
+                },
+                false -> {
+                }
+            };
+            mark_equal_circuit_refusals(idx + 1u64, edge_count, weak_mask, fixed_mask, edge_verdicts)
+        }
+    }
+}
+
+// Builds the flat lexicographic rank-comparison proposition tree
+// (1:1 port of `rankings.rs::goal`).
+public machine build_lexicographic_goal(
+    arity: u64,
+    after_vals: @[u64],
+    before_vals: @[u64],
+    edge_claimed_comparison: u8,
+    query_comparison: u8,
+    out_nodes: @mutable [GoalNode]
+) -> GoalBuildResult
+    requires arity <= after_vals.length
+    requires arity <= before_vals.length
+{
+    match arity == 0u64 || out_nodes.length == 0u64 {
+        true -> GoalBuildResult { ok: false, root_idx: 0u64, node_count: 0u64 },
+        false -> {
+            match query_comparison == COMP_EQUAL {
+                true -> build_equal_conjunction(arity, after_vals, before_vals, out_nodes),
+                false -> {
+                    let strength: u8 = match query_comparison == COMP_PRESERVING {
+                        true -> RANK_PRESERVING,
+                        false -> edge_claimed_comparison
+                    };
+                    let last: u64 = arity - 1u64;
+                    let leaf_kind: u8 = match strength == RANK_STRICT {
+                        true -> GOAL_LT,
+                        false -> GOAL_LE
+                    };
+                    out_nodes[0u64] = GoalNode {
+                        kind: leaf_kind,
+                        left: after_vals[last],
+                        right: before_vals[last]
+                    };
+                    build_lex_prefix(last, 0u64, 1u64, after_vals, before_vals, out_nodes)
+                }
+            }
+        }
+    }
+}
+
+machine build_equal_conjunction(
+    arity: u64,
+    after_vals: @[u64],
+    before_vals: @[u64],
+    out_nodes: @mutable [GoalNode]
+) -> GoalBuildResult
+    requires arity > 0u64
+    requires arity <= after_vals.length
+    requires arity <= before_vals.length
+    requires out_nodes.length > 0u64
+{
+    out_nodes[0u64] = GoalNode {
+        kind: GOAL_EQ,
+        left: after_vals[0u64],
+        right: before_vals[0u64]
+    };
+    build_equal_step(1u64, arity, 0u64, 1u64, after_vals, before_vals, out_nodes)
+}
+
+machine build_equal_step(
+    idx: u64,
+    arity: u64,
+    cur_root: u64,
+    next_slot: u64,
+    after_vals: @[u64],
+    before_vals: @[u64],
+    out_nodes: @mutable [GoalNode]
+) -> GoalBuildResult
+    requires idx <= arity
+    requires arity <= after_vals.length
+    requires arity <= before_vals.length
+    terminates by arity - idx
+{
+    match idx >= arity {
+        true -> GoalBuildResult { ok: true, root_idx: cur_root, node_count: next_slot },
+        false -> {
+            match next_slot <= 18446744073709551613u64 && next_slot + 1u64 < out_nodes.length {
+                true -> {
+                    out_nodes[next_slot] = GoalNode {
+                        kind: GOAL_EQ,
+                        left: after_vals[idx],
+                        right: before_vals[idx]
+                    };
+                    out_nodes[next_slot + 1u64] = GoalNode { kind: GOAL_AND, left: cur_root, right: next_slot };
+                    build_equal_step(idx + 1u64, arity, next_slot + 1u64, next_slot + 2u64, after_vals, before_vals, out_nodes)
+                },
+                false -> GoalBuildResult { ok: false, root_idx: 0u64, node_count: next_slot }
+            }
+        }
+    }
+}
+
+machine build_lex_prefix(
+    remaining: u64,
+    tail_root: u64,
+    next_slot: u64,
+    after_vals: @[u64],
+    before_vals: @[u64],
+    out_nodes: @mutable [GoalNode]
+) -> GoalBuildResult
+    requires remaining <= after_vals.length
+    requires remaining <= before_vals.length
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> GoalBuildResult { ok: true, root_idx: tail_root, node_count: next_slot },
+        false -> {
+            let idx: u64 = remaining - 1u64;
+            match next_slot <= 18446744073709551611u64 && next_slot + 3u64 < out_nodes.length {
+                true -> {
+                    let lt_idx: u64 = next_slot;
+                    let eq_idx: u64 = next_slot + 1u64;
+                    let and_idx: u64 = next_slot + 2u64;
+                    let or_idx: u64 = next_slot + 3u64;
+                    out_nodes[lt_idx] = GoalNode {
+                        kind: GOAL_LT,
+                        left: after_vals[idx],
+                        right: before_vals[idx]
+                    };
+                    out_nodes[eq_idx] = GoalNode {
+                        kind: GOAL_EQ,
+                        left: after_vals[idx],
+                        right: before_vals[idx]
+                    };
+                    out_nodes[and_idx] = GoalNode { kind: GOAL_AND, left: eq_idx, right: tail_root };
+                    out_nodes[or_idx] = GoalNode { kind: GOAL_OR, left: lt_idx, right: and_idx };
+                    build_lex_prefix(idx, or_idx, next_slot + 4u64, after_vals, before_vals, out_nodes)
+                },
+                false -> GoalBuildResult { ok: false, root_idx: 0u64, node_count: next_slot }
+            }
+        }
+    }
+}
