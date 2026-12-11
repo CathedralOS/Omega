@@ -8,6 +8,7 @@
 mod aarch64_decode;
 mod aarch64_ldpstp;
 mod scheduler;
+mod spill_reload;
 mod x86_decode;
 mod x86_peephole;
 
@@ -38,6 +39,7 @@ pub(crate) fn optimize_function_fragment(
     }
 
     let mut changed = false;
+    changed |= spill_reload::eliminate_redundant_spill_reloads(fragment, architecture);
     for block in &mut fragment.blocks {
         changed |= optimize_block(&mut block.instructions, architecture);
     }
