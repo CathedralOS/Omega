@@ -1,0 +1,342 @@
+// Stage 06 block-invariant scope and exact-once arrival admission.
+// 1:1 port of `06_lowered-program-to-checked-program/src/control_flow/arrivals.rs`.
+
+public const ORIGIN_MACHINE_PARAM: u8 = 0u8;
+public const ORIGIN_BLOCK_PARAM: u8 = 1u8;
+public const ORIGIN_OTHER: u8 = 2u8;
+
+public const OBLIGATION_ARRIVAL_INVARIANT: u8 = 1u8;
+public const OBLIGATION_OTHER: u8 = 0u8;
+
+public const ARRIVAL_OK: u8 = 0u8;
+public const ARRIVAL_ERR_BAD_HEADER: u8 = 1u8;
+public const ARRIVAL_ERR_OUT_OF_SCOPE: u8 = 2u8;
+public const ARRIVAL_ERR_EDGE_COVERAGE: u8 = 3u8;
+public const ARRIVAL_ERR_MISMATCHED_OBLIGATION: u8 = 4u8;
+
+public data ValueOriginRow [copy] {
+    kind: u8;
+    // Only meaningful when kind == ORIGIN_BLOCK_PARAM (1-based block id).
+    owner_block: u64;
+}
+
+public data ObligationRow [copy] {
+    kind: u8;
+    // Only meaningful when kind == OBLIGATION_ARRIVAL_INVARIANT (1-based edge id).
+    edge_id: u64;
+}
+
+public data ArrivalRow [copy] {
+    edge_id: u64;
+    obligation_id: u64;
+}
+
+public machine admit_block_invariant(
+    header_block: u64,
+    entry_block: u64,
+    block_count: u64,
+    predicate_values: @[u64],
+    predicate_value_count: u64,
+    value_origins: @[ValueOriginRow],
+    incoming_edges: @[u64],
+    incoming_count: u64,
+    arrivals: @[ArrivalRow],
+    arrival_count: u64,
+    obligations: @[ObligationRow],
+    edge_dest_blocks: @[u64],
+    scratch_edges: @mutable [u64]
+) -> u8
+    requires predicate_value_count <= predicate_values.length
+    requires incoming_count <= incoming_edges.length
+    requires arrival_count <= arrivals.length
+    requires arrival_count <= scratch_edges.length
+{
+    match header_block == 0u64 || header_block > block_count || header_block == entry_block {
+        true -> ARRIVAL_ERR_BAD_HEADER,
+        false -> {
+            let scoped_ok: bool = check_predicate_scope(0u64, predicate_value_count, header_block, predicate_values, value_origins);
+            match !scoped_ok {
+                true -> ARRIVAL_ERR_OUT_OF_SCOPE,
+                false -> {
+                    let coverage_ok: bool = check_arrival_edge_coverage(incoming_edges, incoming_count, arrivals, arrival_count, scratch_edges);
+                    match !coverage_ok {
+                        true -> ARRIVAL_ERR_EDGE_COVERAGE,
+                        false -> {
+                            let binding_ok: bool = check_arrival_bindings(0u64, arrival_count, header_block, arrivals, obligations, edge_dest_blocks);
+                            match binding_ok {
+                                true -> ARRIVAL_OK,
+                                false -> ARRIVAL_ERR_MISMATCHED_OBLIGATION
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_predicate_scope(
+    idx: u64,
+    count: u64,
+    header_block: u64,
+    predicate_values: @[u64],
+    value_origins: @[ValueOriginRow]
+) -> bool
+    requires idx <= count
+    requires count <= predicate_values.length
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> true,
+        false -> {
+            let val_id: u64 = predicate_values[idx];
+            let ok: bool = match val_id > 0u64 && val_id - 1u64 < value_origins.length {
+                true -> {
+                    let origin: ValueOriginRow = value_origins[val_id - 1u64];
+                    match origin.kind {
+                        0u8 -> true,
+                        1u8 -> {
+                            origin.owner_block == header_block
+                        },
+                        _ -> false
+                    }
+                },
+                false -> false
+            };
+            match ok {
+                true -> check_predicate_scope(idx + 1u64, count, header_block, predicate_values, value_origins),
+                false -> false
+            }
+        }
+    }
+}
+
+// Fast path: arrivals already match incoming_edges in exact order.
+// Fallback: copy & sort declared edges and verify every incoming edge appears
+// exactly once (matching `arrivals.rs` fast path + sorted `partition_point`).
+machine check_arrival_edge_coverage(
+    incoming_edges: @[u64],
+    incoming_count: u64,
+    arrivals: @[ArrivalRow],
+    arrival_count: u64,
+    scratch_edges: @mutable [u64]
+) -> bool
+    requires incoming_count <= incoming_edges.length
+    requires arrival_count <= arrivals.length
+    requires arrival_count <= scratch_edges.length
+{
+    let fast_match: bool = match incoming_count == arrival_count {
+        true -> arrivals_match_incoming_exact(0u64, incoming_count, incoming_edges, arrivals),
+        false -> false
+    };
+    match fast_match {
+        true -> true,
+        false -> {
+            copy_arrival_edges(0u64, arrival_count, arrivals, scratch_edges);
+            sort_u64_insertion(scratch_edges, arrival_count);
+            verify_incoming_each_once(0u64, incoming_count, incoming_edges, scratch_edges, arrival_count)
+        }
+    }
+}
+
+machine arrivals_match_incoming_exact(
+    idx: u64,
+    count: u64,
+    incoming_edges: @[u64],
+    arrivals: @[ArrivalRow]
+) -> bool
+    requires idx <= count
+    requires count <= incoming_edges.length
+    requires count <= arrivals.length
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> true,
+        false -> {
+            match arrivals[idx].edge_id == incoming_edges[idx] {
+                true -> arrivals_match_incoming_exact(idx + 1u64, count, incoming_edges, arrivals),
+                false -> false
+            }
+        }
+    }
+}
+
+machine copy_arrival_edges(
+    idx: u64,
+    count: u64,
+    arrivals: @[ArrivalRow],
+    out_edges: @mutable [u64]
+)
+    requires idx <= count
+    requires count <= arrivals.length
+    requires count <= out_edges.length
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> {
+        },
+        false -> {
+            out_edges[idx] = arrivals[idx].edge_id;
+            copy_arrival_edges(idx + 1u64, count, arrivals, out_edges)
+        }
+    }
+}
+
+machine sort_u64_insertion(
+    buf: @mutable [u64],
+    count: u64
+)
+    requires count <= buf.length
+{
+    match count <= 1u64 {
+        true -> {
+        },
+        false -> sort_u64_outer(buf, 1u64, count)
+    }
+}
+
+machine sort_u64_outer(
+    buf: @mutable [u64],
+    idx: u64,
+    count: u64
+)
+    requires idx <= count
+    requires count <= buf.length
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> {
+        },
+        false -> {
+            let key: u64 = buf[idx];
+            sort_u64_inner(buf, idx, key);
+            sort_u64_outer(buf, idx + 1u64, count)
+        }
+    }
+}
+
+machine sort_u64_inner(
+    buf: @mutable [u64],
+    pos: u64,
+    key: u64
+)
+    requires pos < buf.length
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> {
+            buf[0u64] = key;
+        },
+        false -> {
+            let prev: u64 = buf[pos - 1u64];
+            match prev > key {
+                true -> {
+                    buf[pos] = prev;
+                    sort_u64_inner(buf, pos - 1u64, key)
+                },
+                false -> {
+                    buf[pos] = key;
+                }
+            }
+        }
+    }
+}
+
+machine partition_point_u64(
+    buf: @[u64],
+    lo: u64,
+    hi: u64,
+    budget: u64,
+    target: u64
+) -> u64
+    requires lo <= hi
+    requires hi <= buf.length
+    terminates by budget
+{
+    match lo >= hi || budget == 0u64 {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match mid >= lo && mid < hi {
+                true -> {
+                    match buf[mid] < target {
+                        true -> partition_point_u64(buf, mid + 1u64, hi, budget - 1u64, target),
+                        false -> partition_point_u64(buf, lo, mid, budget - 1u64, target)
+                    }
+                },
+                false -> lo
+            }
+        }
+    }
+}
+
+machine verify_incoming_each_once(
+    idx: u64,
+    incoming_count: u64,
+    incoming_edges: @[u64],
+    sorted_declared: @[u64],
+    declared_count: u64
+) -> bool
+    requires idx <= incoming_count
+    requires incoming_count <= incoming_edges.length
+    requires declared_count <= sorted_declared.length
+    terminates by incoming_count - idx
+{
+    match idx >= incoming_count {
+        true -> true,
+        false -> {
+            let edge: u64 = incoming_edges[idx];
+            let start: u64 = partition_point_u64(sorted_declared, 0u64, declared_count, declared_count, edge);
+            let found_exact_once: bool = match start < declared_count && start < sorted_declared.length && sorted_declared[start] == edge {
+                true -> {
+                    match start < 18446744073709551615u64 && start + 1u64 < declared_count && start + 1u64 < sorted_declared.length && sorted_declared[start + 1u64] == edge {
+                        true -> false,
+                        false -> true
+                    }
+                },
+                false -> false
+            };
+            match found_exact_once {
+                true -> verify_incoming_each_once(idx + 1u64, incoming_count, incoming_edges, sorted_declared, declared_count),
+                false -> false
+            }
+        }
+    }
+}
+
+machine check_arrival_bindings(
+    idx: u64,
+    arrival_count: u64,
+    header_block: u64,
+    arrivals: @[ArrivalRow],
+    obligations: @[ObligationRow],
+    edge_dest_blocks: @[u64]
+) -> bool
+    requires idx <= arrival_count
+    requires arrival_count <= arrivals.length
+    terminates by arrival_count - idx
+{
+    match idx >= arrival_count {
+        true -> true,
+        false -> {
+            let arr: ArrivalRow = arrivals[idx];
+            let obl_ok: bool = match arr.obligation_id > 0u64 && arr.obligation_id - 1u64 < obligations.length {
+                true -> {
+                    let row: ObligationRow = obligations[arr.obligation_id - 1u64];
+                    row.kind == OBLIGATION_ARRIVAL_INVARIANT && row.edge_id == arr.edge_id
+                },
+                false -> false
+            };
+            let dest_ok: bool = match arr.edge_id > 0u64 && arr.edge_id - 1u64 < edge_dest_blocks.length {
+                true -> {
+                    edge_dest_blocks[arr.edge_id - 1u64] == header_block
+                },
+                false -> false
+            };
+            match obl_ok && dest_ok {
+                true -> check_arrival_bindings(idx + 1u64, arrival_count, header_block, arrivals, obligations, edge_dest_blocks),
+                false -> false
+            }
+        }
+    }
+}
