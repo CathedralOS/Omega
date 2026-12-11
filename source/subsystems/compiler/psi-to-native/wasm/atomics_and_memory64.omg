@@ -133,6 +133,12 @@ public const OP_I32_WRAP_I64: u8 = 29u8;
 public const OP_I64_EXTEND_I32_S: u8 = 30u8;
 public const OP_I64_EXTEND_I32_U: u8 = 31u8;
 public const OP_PREFIXED: u8 = 32u8;
+public const OP_I32_LE_S: u8 = 33u8;
+public const OP_I32_LE_U: u8 = 34u8;
+public const OP_I32_LT_U: u8 = 35u8;
+public const OP_I64_XOR: u8 = 36u8;
+public const OP_I64_SHR_U: u8 = 37u8;
+public const OP_MEMORY_COPY: u8 = 38u8;
 
 public data AtomicsCapabilities [copy] {
     shared_memory: bool;
@@ -263,6 +269,30 @@ public machine wasm_op_block(
         imm_len: 0u8,
         imm0: 0u8,
         imm1: 0u8,
+        imm2: 0u8,
+        imm3: 0u8,
+        imm4: 0u8,
+        imm5: 0u8
+    }
+}
+
+public machine wasm_op_memory_copy(
+    dst_mem: u8,
+    src_mem: u8
+) -> WasmOp {
+    WasmOp {
+        kind: OP_MEMORY_COPY,
+        prefix: PREFIX_MISC_FC,
+        block_type: 0u8,
+        has_memarg: false,
+        mem_align: 0u32,
+        mem_offset: 0u64,
+        subopcode: 10u32,
+        imm_u32: 0u32,
+        imm_u64: 0u64,
+        imm_len: 2u8,
+        imm0: dst_mem,
+        imm1: src_mem,
         imm2: 0u8,
         imm3: 0u8,
         imm4: 0u8,

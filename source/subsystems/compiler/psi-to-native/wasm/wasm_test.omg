@@ -1,11 +1,12 @@
 use atomics_and_memory64.omg as am;
+use cabi_realloc.omg as cr;
 use memory_arena_and_validator.omg as mav;
 use wit_and_wasi_p2.omg as wwp;
 
 public data WasmTestBufs {
     blobs: [|mav|::StaticBlobEntry; 8];
     topo_order: [u64; 8];
-    ops: [|am|::WasmOp; 96];
+    ops: [|am|::WasmOp; 128];
 }
 
 public data WasmTestFn = machine(bufs: @mutable WasmTestBufs) crashes? Trap;
@@ -328,4 +329,46 @@ public machine test_wasm_memory64_checked_narrowing_and_grow(
     // Fail-closed when output buffer capacity is exhausted.
     let short_res: |am|::EmitStreamResult = |am|::emit_checked_u64_to_i32(4u32, @mutable bufs.ops[0..4], 0u64);
     require_ok(!short_res.ok);
+}
+
+public machine test_wasm_cabi_realloc_synthesis(
+    bufs: @mutable WasmTestBufs
+)
+    satisfies WasmTests::run
+    crashes? Trap
+{
+    let sig: |cr|::CabiReallocSignature = |cr|::cabi_realloc_signature();
+    require_ok(sig.param_types[0u64] == |am|::VALTYPE_I32);
+    require_ok(sig.param_types[1u64] == |am|::VALTYPE_I32);
+    require_ok(sig.param_types[2u64] == |am|::VALTYPE_I32);
+    require_ok(sig.param_types[3u64] == |am|::VALTYPE_I32);
+    require_ok(sig.result_type == |am|::VALTYPE_I32);
+    require_ok(sig.local_types[0u64] == |am|::VALTYPE_I32);
+    require_ok(sig.local_types[2u64] == |am|::VALTYPE_I32);
+    require_ok(sig.local_types[3u64] == |am|::VALTYPE_I64);
+    require_ok(sig.local_types[6u64] == |am|::VALTYPE_I64);
+
+    let res: |am|::EmitStreamResult = |cr|::build_cabi_realloc_body(@mutable bufs.ops[..]);
+    require_ok(res.ok && res.count == |cr|::CABI_REALLOC_OP_COUNT);
+
+    // Alignment clamp, zero-size early return, and in-place reuse fast paths.
+    require_ok(bufs.ops[0u64].kind == |am|::OP_LOCAL_GET && bufs.ops[0u64].imm_u32 == |cr|::CABI_PARAM_ALIGN);
+    require_ok(bufs.ops[8u64].kind == |am|::OP_LOCAL_SET && bufs.ops[8u64].imm_u32 == |cr|::CABI_LOCAL_EFF_ALIGN);
+    require_ok(bufs.ops[13u64].kind == |am|::OP_RETURN);
+    require_ok(bufs.ops[24u64].kind == |am|::OP_RETURN);
+
+    // Heap cursor alignment, 32-bit overflow trap, page-ceil memory.grow, cursor update, and memory.copy.
+    require_ok(bufs.ops[31u64].kind == |am|::OP_GLOBAL_GET && bufs.ops[31u64].imm_u32 == |am|::GLOBAL_HEAP_CURSOR);
+    require_ok(bufs.ops[36u64].kind == |am|::OP_I64_CONST && bufs.ops[36u64].imm_u64 == 0xFFFFFFFFFFFFFFFFu64);
+    require_ok(bufs.ops[44u64].kind == |am|::OP_I64_CONST && bufs.ops[44u64].imm_u64 == 0xFFFFFFFFu64);
+    require_ok(bufs.ops[47u64].kind == |am|::OP_UNREACHABLE);
+    require_ok(bufs.ops[49u64].kind == |am|::OP_MEMORY_SIZE && bufs.ops[49u64].imm_u32 == 0u32);
+    require_ok(bufs.ops[66u64].kind == |am|::OP_MEMORY_GROW && bufs.ops[66u64].imm_u32 == 0u32);
+    require_ok(bufs.ops[75u64].kind == |am|::OP_GLOBAL_SET && bufs.ops[75u64].imm_u32 == |am|::GLOBAL_HEAP_CURSOR);
+    require_ok(bufs.ops[99u64].kind == |am|::OP_MEMORY_COPY && bufs.ops[99u64].imm0 == 0u8 && bufs.ops[99u64].imm1 == 0u8);
+    require_ok(bufs.ops[101u64].kind == |am|::OP_LOCAL_GET && bufs.ops[101u64].imm_u32 == |cr|::CABI_LOCAL_ALIGNED_PTR);
+
+    // Fail-closed when output buffer is shorter than CABI_REALLOC_OP_COUNT.
+    let short_res: |am|::EmitStreamResult = |cr|::build_cabi_realloc_body(@mutable bufs.ops[0..64]);
+    require_ok(!short_res.ok && short_res.count == 0u64);
 }
