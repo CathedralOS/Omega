@@ -36,7 +36,7 @@ machine find_matching_establish_loop(
     member_record: u64
 ) -> bool
     requires idx <= sites.length
-    terminates?
+    terminates by sites.length - idx
 {
     transition idx < sites.length {
         true -> {
@@ -59,9 +59,7 @@ public machine resolve_local_mutable_field_homes(
     member_path_has_runtime_index: bool,
     member_record: u64,
     sites: @[EstablishSiteRow]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition schemas_empty || path_empty || !has_hidden_member {
         true -> false,
         false -> {
@@ -79,7 +77,7 @@ machine any_arg_writes_location_loop(
     location_root: u64
 ) -> bool
     requires idx <= args.length
-    terminates?
+    terminates by args.length - idx
 {
     transition idx < args.length {
         true -> {
@@ -104,9 +102,7 @@ public machine local_call_write_origins_resolved(
     call_args: @[CallWriteArgRow],
     homes_found: bool,
     any_home_has_runtime_index: bool
-) -> bool
-    terminates?
-{
+) -> bool {
     transition schemas_empty || !path_ends_with_referent || !carrier_has_field_tail {
         true -> false,
         false -> {
@@ -122,7 +118,7 @@ machine count_opened_call_homes_loop(
 ) -> u64
     requires idx <= args.length
     requires acc <= idx
-    terminates?
+    terminates by args.length - idx
 {
     transition idx < args.length {
         true -> {
@@ -142,9 +138,7 @@ machine count_opened_call_homes_loop(
 public machine count_opened_call_homes(
     has_invocation_contract: bool,
     args: @[OpenedCallArgRow]
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition has_invocation_contract {
         false -> 0u64,
         true -> count_opened_call_homes_loop(args, 0u64, 0u64)

@@ -41,27 +41,21 @@ public data ByteQualPredicatesResult [copy] {
 public machine byte_predicate_missing_mask(
     required_mask: u64,
     established_mask: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     required_mask & (~established_mask)
 }
 
 public machine byte_predicates_implied(
     required_mask: u64,
     established_mask: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     (established_mask & required_mask) == required_mask
 }
 
 // Mirrors zero-allocation `primitive_byte_domain_theory_matches(domain)`.
 public machine primitive_byte_domain_theory_matches(
     domain: ByteDomainRow
-) -> bool
-    terminates?
-{
+) -> bool {
     transition !domain.complete_predicate_theory || !domain.has_byte_predicate {
         true -> false,
         false -> {
@@ -84,7 +78,7 @@ machine find_byte_domain_step(
 ) -> u64
     requires idx <= len
     requires len <= domains.length
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> domains.length,
@@ -111,7 +105,7 @@ machine collect_qual_preds_step(
     requires domains_len <= domains.length
     requires idx <= quals_len
     requires quals_len <= quals.length
-    terminates?
+    terminates by quals_len - idx
 {
     transition idx == quals_len {
         true -> ByteQualPredicatesResult { ok: true, predicates_mask: acc_mask },
@@ -160,7 +154,6 @@ public machine byte_qualification_predicates_in(
 ) -> ByteQualPredicatesResult
     requires domains_len <= domains.length
     requires quals_len <= quals.length
-    terminates?
 {
     transition quals_len == 0u64 {
         true -> ByteQualPredicatesResult { ok: true, predicates_mask: 0u64 },
@@ -183,7 +176,7 @@ machine find_unique_byte_type_step(
 ) -> UniqueByteType
     requires idx <= len
     requires len <= types.length
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> UniqueByteType { unique: count == 1u64, index: first_idx },
@@ -208,7 +201,6 @@ public machine byte_predicate_carrier(
     carrier_id: u32
 ) -> bool
     requires types_len <= types.length
-    terminates?
 {
     let u: UniqueByteType = find_unique_byte_type_step(types, 0u64, types_len, carrier_id, 0u64, 0u64);
     transition u.unique && u.index < types_len {

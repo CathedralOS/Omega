@@ -5,15 +5,13 @@ use prepared_owner.omg as po;
 
 public trait PsiSemanticsBoundaryInvocationsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition cond {
         true -> {
@@ -27,7 +25,6 @@ machine assert_true(
 machine boundary_write_effect_classification_test()
     satisfies PsiSemanticsBoundaryInvocationsTests::run
     crashes? Trap
-    terminates?
 {
     // Pure run custody with empty ceiling & owned args -> EFFECT_NONE even with completion receipts.
     assert_true(|bnd|::classify_boundary_write_effect(
@@ -143,7 +140,6 @@ machine boundary_write_effect_classification_test()
 machine boundary_completion_and_provider_consensus_test()
     satisfies PsiSemanticsBoundaryInvocationsTests::run
     crashes? Trap
-    terminates?
 {
     let args_ok: [|bnd|::CompletionArgRow; 2] = [
         |bnd|::CompletionArgRow {
@@ -188,7 +184,6 @@ machine boundary_completion_and_provider_consensus_test()
 machine prepared_owner_transfer_and_park_test()
     satisfies PsiSemanticsBoundaryInvocationsTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|po|::transfer_argument_forwarding(|po|::XFER_PREPARE, 0u64, false) == |po|::SLOT_FORWARD);
     assert_true(|po|::transfer_argument_forwarding(|po|::XFER_PREPARE, 2u64, false) == |po|::SLOT_INVALID);

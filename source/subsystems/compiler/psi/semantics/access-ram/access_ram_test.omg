@@ -4,8 +4,7 @@ use flat_origin_index.omg as foi;
 
 public trait PsiSemanticsAccessRamTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine expect(
@@ -25,7 +24,6 @@ machine expect(
 machine access_reference_and_scalar_correspondence_test()
     satisfies PsiSemanticsAccessRamTests::run
     crashes? Trap
-    terminates?
 {
     let shared_ref: |arc|::AccessTypeRow = |arc|::AccessTypeRow {
         type_id: 1u32,
@@ -171,7 +169,6 @@ machine access_reference_and_scalar_correspondence_test()
 machine access_ram_region_resident_correspondence_test()
     satisfies PsiSemanticsAccessRamTests::run
     crashes? Trap
-    terminates?
 {
     // FixedArray[4] of Record (type_id 20, byte_length 16)
     mutable types: [|arc|::AccessTypeRow; 2];
@@ -281,7 +278,6 @@ machine access_ram_region_resident_correspondence_test()
 machine access_ram_origins_prefix_and_cycle_test()
     satisfies PsiSemanticsAccessRamTests::run
     crashes? Trap
-    terminates?
 {
     // Prefix search skips Case step at index 1 and matches accessor type 77 at index 2.
     mutable steps: [|aro|::PrefixStep; 3];

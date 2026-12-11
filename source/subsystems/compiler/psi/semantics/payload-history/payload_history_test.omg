@@ -3,15 +3,13 @@ use replay_cut.omg as cut;
 
 public trait PsiSemanticsPayloadHistoryTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -25,7 +23,6 @@ machine assert_true(
 machine history_publish_and_materialize_test()
     satisfies PsiSemanticsPayloadHistoryTests::run
     crashes? Trap
-    terminates?
 {
     let es: |hist|::ContractSlot = |hist|::empty_slot();
     mutable slots: [|hist|::ContractSlot; 2] = [
@@ -58,7 +55,6 @@ machine history_publish_and_materialize_test()
 machine history_state_meet_test()
     satisfies PsiSemanticsPayloadHistoryTests::run
     crashes? Trap
-    terminates?
 {
     // Identical revision + identical shared_req_mask takes unchanged fast path!
     mutable dst_same: [|hist|::ContractSlot; 1] = [|hist|::ContractSlot { present: true, place_id: 1u64, carrier_id: 10u64, revision_id: 42u64, req_mask: 8u64, qual_mask: 7u64, obs_mask: 3u64 }];
@@ -95,7 +91,6 @@ machine history_state_meet_test()
 machine replay_cut_dispatch_and_retire_test()
     satisfies PsiSemanticsPayloadHistoryTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|cut|::classify_call_write_effect(|cut|::CallEffectQuery {
         has_exact_writes: false,

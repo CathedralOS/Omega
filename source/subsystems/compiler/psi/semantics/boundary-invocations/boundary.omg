@@ -54,9 +54,7 @@ public machine classify_boundary_write_effect(
     plain_read_only_ok: bool,
     allow_checked_provider: bool,
     has_checked_provider: bool
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition !ref_outputs_empty || !arity_matches {
         true -> EFFECT_OPAQUE,
         false -> {
@@ -121,7 +119,7 @@ machine check_completion_args_step(
     ref_outputs_empty: bool
 ) -> bool
     requires idx <= args.length
-    terminates?
+    terminates by args.length - idx
 {
     transition idx == args.length {
         true -> true,
@@ -168,9 +166,7 @@ public machine boundary_completion_preserves_storage(
     has_result_lifetimes: bool,
     ref_outputs_empty: bool,
     args: @[CompletionArgRow]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition has_completion_receipts || !arity_matches || has_retained_borrow_guarantee || !result_valid {
         true -> false,
         false -> check_completion_args_step(args, 0u64, plain_result, has_result_lifetimes, ref_outputs_empty)
@@ -184,7 +180,7 @@ machine unique_choice_step(
     first_decl: u32
 ) -> UniqueChoiceResult
     requires idx <= choices.length
-    terminates?
+    terminates by choices.length - idx
 {
     transition idx == choices.length {
         true -> UniqueChoiceResult { ok: true, provider_id: first_id, provider_decl: first_decl },
@@ -201,9 +197,7 @@ machine unique_choice_step(
 // Mirrors `selected_checked_provider_body` unique provider consensus across targets.
 public machine select_unique_provider_choice(
     choices: @[ProviderChoiceRow]
-) -> UniqueChoiceResult
-    terminates?
-{
+) -> UniqueChoiceResult {
     transition choices.length == 0u64 {
         true -> UniqueChoiceResult { ok: false, provider_id: 0u32, provider_decl: 0u32 },
         false -> {

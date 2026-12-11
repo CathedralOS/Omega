@@ -19,9 +19,7 @@ public data EndpointSubstPlan [copy] {
 public machine can_apply_discreteness(
     premise_kind: u8,
     goal_kind: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     (premise_kind == PROP_LESS_OR_EQUAL && goal_kind == PROP_LESS_THAN) || (premise_kind == PROP_LESS_THAN && goal_kind == PROP_LESS_OR_EQUAL)
 }
 
@@ -29,9 +27,7 @@ public machine can_apply_discreteness(
 public machine plan_endpoint_substitution(
     original_key: u64,
     replacement_key: u64
-) -> EndpointSubstPlan
-    terminates?
-{
+) -> EndpointSubstPlan {
     transition original_key == replacement_key {
         true -> EndpointSubstPlan { needs_subst: false, eq_left: 0u64, eq_right: 0u64 },
         false -> {
@@ -59,9 +55,7 @@ public machine classify_order_derivation(
     size_ok: bool,
     fixed_lift_ok: bool,
     upper_primitive_ok: bool
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition can_apply_discreteness(premise_kind, goal_kind) && discreteness_cert_ok {
         true -> DERIVE_DISCRETENESS,
         false -> {

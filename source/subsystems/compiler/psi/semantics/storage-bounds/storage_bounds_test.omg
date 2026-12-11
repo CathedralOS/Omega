@@ -2,8 +2,7 @@ use storage_bounds.omg as sb;
 
 public trait PsiStorageBoundsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -24,7 +23,6 @@ machine require_true(
 public machine test_aligned_claim_bound_and_committed_check()
     satisfies PsiStorageBoundsTests::run
     crashes? Trap
-    terminates?
 {
     require_true(|sb|::aligned_claim_bound(8u64, 0u64).status == |sb|::BOUND_ERR_INVALID_ALIGNMENT);
     require_true(|sb|::aligned_claim_bound(8u64, 3u64).status == |sb|::BOUND_ERR_INVALID_ALIGNMENT);
@@ -51,7 +49,6 @@ public machine test_aligned_claim_bound_and_committed_check()
 public machine test_branch_covering_and_composition()
     satisfies PsiStorageBoundsTests::run
     crashes? Trap
-    terminates?
 {
     // Pool layout: [1, 0, 2]
     // trunk = [] (0..0)

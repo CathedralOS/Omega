@@ -4,15 +4,13 @@ use numeric_primitives.omg as np;
 
 public trait PsiSemanticsNumericPrimitivesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition cond {
         true -> {
@@ -26,7 +24,6 @@ machine assert_true(
 machine comparison_and_predicate_normalization_test()
     satisfies PsiSemanticsNumericPrimitivesTests::run
     crashes? Trap
-    terminates?
 {
     // Symmetric Equal swaps (9, 3) -> (3, 9).
     let eq_res: |np|::NormalizedComparison = |np|::build_comparison_predicate(|np|::BIN_EQ, |np|::FMT_F64, |np|::FMT_F64, |np|::FMT_F64, 9u64, 3u64);
@@ -54,7 +51,6 @@ machine comparison_and_predicate_normalization_test()
 machine checked_machine_candidate_and_crash_routes_test()
     satisfies PsiSemanticsNumericPrimitivesTests::run
     crashes? Trap
-    terminates?
 {
     let candidates: [|np|::ProviderCandidateRow; 3] = [
         // User fake declaration with wrong decl id -> rejected.
@@ -153,7 +149,6 @@ machine checked_machine_candidate_and_crash_routes_test()
 machine conversion_policies_and_boundary_contract_test()
     satisfies PsiSemanticsNumericPrimitivesTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|np|::conversion_result_policy(|np|::FMT_F64, |np|::FMT_INT, |np|::DOMAIN_EXACT) == |np|::POLICY_NONE);
     assert_true(|np|::conversion_result_policy(|np|::FMT_F64, |np|::FMT_INT, |np|::DOMAIN_SATURATING) == |np|::POLICY_SATURATING);

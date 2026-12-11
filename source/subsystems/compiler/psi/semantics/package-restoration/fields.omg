@@ -39,9 +39,7 @@ public data StorageUseRow [copy] {
 // 1:1 with `fields::field_needs_opening`.
 public machine field_needs_opening(
     inp: FieldOpeningInput
-) -> bool
-    terminates?
-{
+) -> bool {
     transition inp.has_package_schema {
         false -> false,
         true -> {
@@ -68,9 +66,7 @@ public machine enters_package_fast_skip(
     schemas_empty: bool,
     path_empty: bool,
     has_explicit_field: bool
-) -> bool
-    terminates?
-{
+) -> bool {
     schemas_empty || (path_empty && !has_explicit_field)
 }
 
@@ -81,7 +77,7 @@ machine check_uses_loop(
     has_checked_store_type: bool
 ) -> u8
     requires idx <= uses.length
-    terminates?
+    terminates by uses.length - idx
 {
     transition idx < uses.length {
         true -> {
@@ -127,9 +123,7 @@ public machine check_field_accesses(
     event_kind: u8,
     has_checked_store_type: bool,
     uses: @[StorageUseRow]
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition schemas_empty || is_release_ref_hidden_field {
         true -> ACCESS_CHECK_OK,
         false -> check_uses_loop(uses, 0u64, event_kind, has_checked_store_type)

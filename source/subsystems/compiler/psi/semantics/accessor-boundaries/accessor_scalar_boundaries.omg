@@ -49,9 +49,7 @@ public machine validate_region_leaf_projection(
     region_byte_offset: u64,
     region_byte_length: u64,
     rel_byte_offset: u64
-) -> RegionProjectionResult
-    terminates?
-{
+) -> RegionProjectionResult {
     let bad: RegionProjectionResult = RegionProjectionResult { ok: false, byte_offset: 0u64 };
     transition logical_scalar == stored_scalar {
         false -> bad,
@@ -95,7 +93,7 @@ machine find_unique_op_step(
     found_kind: u8
 ) -> UniqueOpResult
     requires idx <= rows.length
-    terminates?
+    terminates by rows.length - idx
 {
     transition idx == rows.length {
         true -> {
@@ -123,9 +121,7 @@ machine find_unique_op_step(
 public machine find_unique_boundary_operation(
     rows: @[BoundaryOpRow],
     boundary: u32
-) -> UniqueOpResult
-    terminates?
-{
+) -> UniqueOpResult {
     transition rows.length == 0u64 {
         true -> UniqueOpResult { ok: false, row_idx: 0u64, op_kind: 0u8 },
         false -> find_unique_op_step(rows, 0u64, boundary, 0u64, 0u64, 0u8)
@@ -142,9 +138,7 @@ public machine select_slot_transfer(
     reg_offset: u64,
     reg_bits: u32,
     reg_obs: u8
-) -> SlotTransferResult
-    terminates?
-{
+) -> SlotTransferResult {
     transition has_descriptor && !has_region {
         true -> SlotTransferResult {
                 ok: true,
@@ -186,9 +180,7 @@ public machine resolve_accessor_boundary_demand(
     reg_obs: u8,
     has_extent: bool,
     extent: u64
-) -> AccessorDemandResult
-    terminates?
-{
+) -> AccessorDemandResult {
     let bad: AccessorDemandResult = AccessorDemandResult {
         ok: false,
         access: 0u8,

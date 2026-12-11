@@ -146,9 +146,7 @@ public data SelectionResult [copy] {
 // 1:1 with `fixed_image::no_additional_obligations`.
 public machine no_additional_obligations(
     obs: ObligationFlags
-) -> bool
-    terminates?
-{
+) -> bool {
     obs.unconditional_termination && !obs.has_numeric_intrinsic && !obs.has_attachment && obs.result_lifetimes_empty_some && obs.result_reference_regions_empty
         && obs.scalar_ensures_empty && obs.normal_qualifications_empty && obs.scalar_domain_requirements_empty && obs.membership_requires_empty
         && obs.membership_ensures_empty && obs.reference_outputs_empty && obs.content_guarantees_empty && obs.program_local_root_introductions_empty
@@ -160,9 +158,7 @@ public machine no_additional_obligations(
 public machine fixed_image_cheap_header_ok(
     hdr: FixedImageHeaderFlags,
     obs: ObligationFlags
-) -> bool
-    terminates?
-{
+) -> bool {
     hdr.binding_is_compiler_intrinsic && !hdr.has_numeric_intrinsic && !hdr.has_requirement_schema && !hdr.has_owner_package && !hdr.has_realization_package
         && !hdr.has_requirement_package && hdr.declared_machine_eq_req && hdr.boundary_owner_eq_req && hdr.declared_callable_eq_boundary && hdr.execution_is_provider
         && hdr.method_arguments_empty && !hdr.declared_has_specialization && !hdr.declared_may_suspend && !hdr.declared_may_block && no_additional_obligations(obs)
@@ -174,9 +170,7 @@ public machine fixed_image_cheap_header_ok(
 public machine fixed_image_operation_matches(
     op: u8,
     shape: FixedImageOpShape
-) -> bool
-    terminates?
-{
+) -> bool {
     transition op {
         0u8 -> {
             shape.declared_param_count == 0u64 && shape.param_order_count == 0u64 && shape.structural_param_count == 0u64 && shape.requires_empty
@@ -195,9 +189,7 @@ public machine fixed_image_operation_matches(
 public machine wasm_signature_matches(
     op: u8,
     sig: WasmSignatureShape
-) -> bool
-    terminates?
-{
+) -> bool {
     transition op {
         0u8 -> {
             sig.structural_param_count == 0u64 && sig.scalar_param_count == 1u64 && sig.scalar_param0 == SCALAR_U64 && sig.result_is_scalar && sig.result_scalar == SCALAR_I64
@@ -232,18 +224,14 @@ machine package_matches(
     a_val: u64,
     b_has: bool,
     b_val: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     a_has == b_has && (!a_has || a_val == b_val)
 }
 
 machine row_matches_choice(
     choice: ProviderChoice,
     row: ExternalSupplyRow
-) -> bool
-    terminates?
-{
+) -> bool {
     // Check sealed_kind first (O(1) tag check) before owner/requirement fields.
     transition row.sealed_kind == SEALED_NONE {
         true -> false,
@@ -266,7 +254,7 @@ machine select_loop(
     matched_pos: u64
 ) -> SelectionResult
     requires idx <= supplies.length
-    terminates?
+    terminates by supplies.length - idx
 {
     transition idx < supplies.length {
         true -> {
@@ -337,8 +325,6 @@ machine select_loop(
 public machine select_sealed_supply(
     choice: ProviderChoice,
     supplies: @[ExternalSupplyRow]
-) -> SelectionResult
-    terminates?
-{
+) -> SelectionResult {
     select_loop(choice, supplies, 0u64, false, 0u64)
 }

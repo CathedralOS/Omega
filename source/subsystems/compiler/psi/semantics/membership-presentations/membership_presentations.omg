@@ -35,7 +35,7 @@ machine find_domain_by_id_step(
 ) -> u64
     requires idx <= len
     requires len <= domains.length
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> domains.length,
@@ -59,7 +59,7 @@ machine resolve_unique_domain_step(
 ) -> UniqueDomainHit
     requires idx <= len
     requires len <= domains.length
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> UniqueDomainHit { unique: count == 1u64, index: first_idx },
@@ -92,7 +92,7 @@ machine reqs_equal_and_strict_step(
     requires len <= reqs.length - s_start
     requires d_start <= reqs.length
     requires len <= reqs.length - d_start
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> true,
@@ -112,9 +112,7 @@ machine domains_local_match(
     src: DomainDeclRow,
     dst: DomainDeclRow,
     reqs: @[u32]
-) -> bool
-    terminates?
-{
+) -> bool {
     let basic: bool = src.semantic_domain_id == dst.semantic_domain_id && src.theory_digest == dst.theory_digest && src.has_required_memberships
         && dst.has_required_memberships && src.req_len == dst.req_len;
     transition !basic {
@@ -156,7 +154,7 @@ machine u32_contains_step(
 ) -> bool
     requires idx <= len
     requires len <= arr.length
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> false,
@@ -189,7 +187,7 @@ machine push_parent_pairs_step(
     requires idx <= end
     requires end <= reqs.length
     requires sp <= pending.length
-    terminates?
+    terminates by end - idx
 {
     transition idx == end {
         true -> PushParentsResult { ok: true, sp: sp },
@@ -224,7 +222,7 @@ machine same_theory_dfs_step(
     requires sp <= pending.length
     requires active_len <= active.length
     requires visited_len <= visited.length
-    terminates?
+    terminates by fuel
 {
     transition fuel == 0u64 {
         true -> false,
@@ -373,7 +371,6 @@ public machine same_presented_theory(
     requires domains_len <= domains.length
     requires src_idx < domains_len
     requires dst_idx < domains_len
-    terminates?
 {
     let src: DomainDeclRow = domains[src_idx];
     let dst: DomainDeclRow = domains[dst_idx];
@@ -432,7 +429,7 @@ machine find_dest_match_step(
     requires idx <= len
     requires len <= domains.length
     requires src_idx < len
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> {
@@ -474,7 +471,6 @@ public machine present_domain_for_carrier(
     presentation_unchanged: bool
 ) -> PresentDomainResult
     requires domains_len <= domains.length
-    terminates?
 {
     let spos: u64 = find_domain_by_id_step(domains, 0u64, domains_len, domain_id);
     transition spos < domains_len {

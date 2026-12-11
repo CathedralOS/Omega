@@ -35,9 +35,7 @@ public data NativeBorrowCheck [copy] {
 machine segments_match(
     left: CoordPathSeg,
     right: CoordPathSeg
-) -> bool
-    terminates?
-{
+) -> bool {
     transition (left.kind != right.kind) {
         true -> false,
         false -> {
@@ -61,7 +59,7 @@ machine coords_path_loop(
 ) -> bool
     requires left.length == right.length
     requires idx <= left.length
-    terminates?
+    terminates by left.length - idx
 {
     transition (idx == left.length) {
         true -> true,
@@ -81,9 +79,7 @@ public machine same_descriptor_coordinate(
     right_place: u64,
     right_access: u8,
     right_path: @[CoordPathSeg]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition (left_place != right_place || left_access != right_access || left_path.length != right_path.length) {
         true -> false,
         false -> coords_path_loop(left_path, right_path, 0u64)
@@ -93,9 +89,7 @@ public machine same_descriptor_coordinate(
 public machine check_native_borrow_result(
     frontier: u8,
     res: NativeBorrowResultSpec
-) -> NativeBorrowCheck
-    terminates?
-{
+) -> NativeBorrowCheck {
     let req_mult: u8 = |se|::required_result_multiplicity(frontier);
     transition (!res.has_structural_result || req_mult == |se|::MULT_ANY || res.multiplicity != req_mult || res.qual_count != 0u64 || res.proj_qual_count != 0u64
             || res.extra_input_qual_count != 0u64 || res.estab_qual_count != 0u64 || res.claim_count != 0u64) {

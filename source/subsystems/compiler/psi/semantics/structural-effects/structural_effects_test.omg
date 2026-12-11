@@ -4,15 +4,13 @@ use observation.omg as obs;
 
 public trait PsiSemanticsStructuralEffectsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -26,7 +24,6 @@ machine assert_true(
 machine structural_effect_schema_and_result_test()
     satisfies PsiSemanticsStructuralEffectsTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|se|::required_result_multiplicity(|se|::FRONTIER_NATIVE_REF_CARRIER) == |se|::MULT_AFFINE);
     assert_true(|se|::required_result_multiplicity(|se|::FRONTIER_LOAN_REF_CARRIER) == |se|::MULT_AFFINE);
@@ -48,7 +45,6 @@ machine structural_effect_schema_and_result_test()
 machine byte_predicate_equation_test()
     satisfies PsiSemanticsStructuralEffectsTests::run
     crashes? Trap
-    terminates?
 {
     let fields: [|se|::LiveFieldEntry; 2] = [
         |se|::LiveFieldEntry {
@@ -109,7 +105,6 @@ machine byte_predicate_equation_test()
 machine observation_coordinate_and_borrow_result_test()
     satisfies PsiSemanticsStructuralEffectsTests::run
     crashes? Trap
-    terminates?
 {
     let p_left: [|obs|::CoordPathSeg; 2] = [
         |obs|::CoordPathSeg { kind: |obs|::SEG_FIELD, id: 7u64, obligation_id: 0u64 },

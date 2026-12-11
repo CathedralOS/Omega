@@ -5,15 +5,13 @@ use order.omg as ord;
 
 public trait PsiSemanticsDescriptorDefinitionsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition cond {
         true -> {
@@ -27,7 +25,6 @@ machine assert_true(
 machine dense_and_sparse_definition_rows_test()
     satisfies PsiSemanticsDescriptorDefinitionsTests::run
     crashes? Trap
-    terminates?
 {
     let dense_ids: [u64; 4] = [10u64, 11u64, 12u64, 13u64];
     let dinfo: |defs|::DenseInfo = |defs|::detect_dense_start(@dense_ids[..]);
@@ -50,7 +47,6 @@ machine dense_and_sparse_definition_rows_test()
 machine place_needs_and_resolution_test()
     satisfies PsiSemanticsDescriptorDefinitionsTests::run
     crashes? Trap
-    terminates?
 {
     let kinds: [u8; 3] = [
         |defs|::PLACE_PARAM,
@@ -143,7 +139,6 @@ machine place_needs_and_resolution_test()
 machine order_discreteness_and_translation_test()
     satisfies PsiSemanticsDescriptorDefinitionsTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|ord|::can_apply_discreteness(|ord|::PROP_LESS_OR_EQUAL, |ord|::PROP_LESS_THAN));
     assert_true(|ord|::can_apply_discreteness(|ord|::PROP_LESS_THAN, |ord|::PROP_LESS_OR_EQUAL));
