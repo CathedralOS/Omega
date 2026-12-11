@@ -87,9 +87,7 @@ public machine evaluated_binding_receipt_new(
     locator_identity_digest: [u8; 32],
     enc: @mutable |dde|::DomainDigestEncoder,
     out: @mutable EvaluatedBindingReceipt
-) -> u8
-    terminates?
-{
+) -> u8 {
     let zero_digests: bool = |acc|::digest32_is_zero(@producer_closure_digest[..]) || |acc|::digest32_is_zero(@evaluation_digest[..]) || |acc|::digest32_is_zero(@materialization_digest[..]);
     match zero_digests {
         true -> EVAL_BIND_ERR_ZERO_DIGEST,
@@ -156,9 +154,7 @@ public machine evaluated_binding_receipt_with_build_origin(
     origin: BuildNativeBindingOrigin,
     requirement_text: @[u8],
     enc: @mutable |dde|::DomainDigestEncoder
-) -> u8
-    terminates?
-{
+) -> u8 {
     let origin_invalid: bool = requirement_text.length == 0u64 || |acc|::digest32_is_zero(@origin.source_occurrence_digest[..]) || |acc|::digest32_is_zero(@origin.program_fingerprint[..])
         || origin.work_schedule == 0u32 || origin.storage_schedule == 0u32 || |acc|::digest32_is_zero(@origin.observation_digest[..]);
     match origin_invalid {
@@ -190,9 +186,7 @@ public machine evaluated_function_field_identity(
     target_name: @[u8],
     selector_digest: [u8; 32],
     enc: @mutable |dde|::DomainDigestEncoder
-) -> [u8; 32]
-    terminates?
-{
+) -> [u8; 32] {
     |dde|::dde_init(enc, @DOMAIN_EVAL_FUNC_FIELD_V1[..]);
     |dde|::dde_byte(enc, 0u8);
     |dde|::dde_bytes(enc, target_name);

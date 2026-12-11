@@ -351,9 +351,7 @@ public machine selection_order_with_fingerprints(
 machine encode_short_text(
     enc: @mutable |dde|::DomainDigestEncoder,
     t: @ShortText
-)
-    terminates?
-{
+) {
     let n: u64 = match t.len <= MAX_SHORT_TEXT {
         true -> t.len,
         _ -> MAX_SHORT_TEXT
@@ -364,9 +362,7 @@ machine encode_short_text(
 machine encode_optional_package_identity(
     enc: @mutable |dde|::DomainDigestEncoder,
     id: @OptionalDigest32
-)
-    terminates?
-{
+) {
     match id.present {
         true -> {
             |dde|::dde_byte(enc, 1u8);
@@ -379,9 +375,7 @@ machine encode_optional_package_identity(
 machine encode_table_field_storage(
     enc: @mutable |dde|::DomainDigestEncoder,
     b: @ProviderBindingRecord
-)
-    terminates?
-{
+) {
     match b.storage_ok {
         true -> {
             |dde|::dde_byte(enc, 1u8);
@@ -399,9 +393,7 @@ machine encode_table_field_storage(
 public machine encode_provider_binding_full(
     enc: @mutable |dde|::DomainDigestEncoder,
     b: @ProviderBindingRecord
-)
-    terminates?
-{
+) {
     match b.kind {
         0u8 -> {
             |dde|::dde_byte(enc, 0u8);
@@ -578,9 +570,7 @@ machine sort_row_indices(
 public machine provider_plan_identity_digest(
     plan: @ProviderPlanRecord,
     enc: @mutable |dde|::DomainDigestEncoder
-) -> [u8; 32]
-    terminates?
-{
+) -> [u8; 32] {
     |ss|::provider_plan_encoder_init(enc);
     encode_short_text(enc, @plan.name);
     encode_short_text(enc, @plan.provider_type);
@@ -607,7 +597,7 @@ public machine provider_plan_identity_digest(
         enc: @mutable |dde|::DomainDigestEncoder
     )
         requires len <= parts.length && i <= len
-        terminates?
+        terminates by len - i
     {
         transition i < len {
             true -> {
@@ -628,7 +618,7 @@ public machine provider_plan_identity_digest(
         enc: @mutable |dde|::DomainDigestEncoder
     )
         requires n <= rows.length && n <= ord.length && i <= n
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {
@@ -669,9 +659,7 @@ public machine provider_plan_identity_digest(
 machine fnv_short_text(
     hash: @mutable |fnv|::Fnv1a,
     t: @ShortText
-)
-    terminates?
-{
+) {
     let n: u64 = match t.len <= MAX_SHORT_TEXT {
         true -> t.len,
         _ -> MAX_SHORT_TEXT
@@ -685,7 +673,6 @@ machine fnv_hex_digest32(
     digest: @[u8]
 )
     requires digest.length == 32u64
-    terminates?
 {
     mutable hex: [u8; 64];
     fill_hex(digest, @mutable hex[..], 0u64);
@@ -719,9 +706,7 @@ machine fnv_package_identity(
     hash: @mutable |fnv|::Fnv1a,
     label: @[u8],
     id: @OptionalDigest32
-)
-    terminates?
-{
+) {
     |fnv|::fnv1a_byte(hash, 10u8); // '\n'
     |fnv|::fnv1a_bytes(hash, label);
     |fnv|::fnv1a_byte(hash, 58u8); // ':'
@@ -735,9 +720,7 @@ machine fnv_package_identity(
 // plan header, package identities, order-independent sorted rows, and schema digest.
 public machine provider_plan_report_fingerprint(
     plan: @ProviderPlanRecord
-) -> u64
-    terminates?
-{
+) -> u64 {
     let lbl_ptp: [u8; 21] = "provider-type-package";
     let lbl_sp: [u8; 14] = "schema-package";
     let lbl_pkg: [u8; 7] = "package";
@@ -771,7 +754,7 @@ public machine provider_plan_report_fingerprint(
         hash: @mutable |fnv|::Fnv1a
     )
         requires len <= parts.length && i <= len
-        terminates?
+        terminates by len - i
     {
         transition i < len {
             true -> {
@@ -793,7 +776,7 @@ public machine provider_plan_report_fingerprint(
         hash: @mutable |fnv|::Fnv1a
     )
         requires n <= rows.length && n <= ord.length && i <= n
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {
