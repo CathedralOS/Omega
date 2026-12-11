@@ -83,14 +83,7 @@ impl Program<'_> {
                 catalog,
             )?
         };
-        let contracts = self.callables.contracts.keys().collect::<Vec<_>>();
-        for contract in contracts {
-            let row = self.callables.contracts.get_mut(contract).ok_or_else(|| {
-                foreign(
-                    context,
-                    "callable contract disappeared while projecting its envelope",
-                )
-            })?;
+        for (_, row) in self.callables.contracts.iter_mut() {
             row.signature.reaches =
                 crate::Ceiling::Authored(services.row(context, &row.envelope.service_reach)?);
             row.signature.invokes = crate::Ceiling::Authored(
@@ -108,14 +101,7 @@ impl Program<'_> {
                     .collect(),
             );
         }
-        let boundaries = self.boundaries.rows.keys().collect::<Vec<_>>();
-        for boundary in boundaries {
-            let row = self.boundaries.rows.get_mut(boundary).ok_or_else(|| {
-                foreign(
-                    context,
-                    "boundary disappeared while projecting its envelope",
-                )
-            })?;
+        for (_, row) in self.boundaries.rows.iter_mut() {
             row.signature.reaches =
                 crate::Ceiling::Authored(services.row(context, &row.envelope.service_reach)?);
             row.signature.invokes = crate::Ceiling::Authored(
@@ -229,8 +215,10 @@ impl<'t> Program<'t> {
         })();
         self.resolving_services.pop();
         let mut parents = parents?;
-        parents.sort_unstable();
-        parents.dedup();
+        if parents.len() > 1 {
+            parents.sort_unstable();
+            parents.dedup();
+        }
         // Service lineage retains the exact application as metadata. Contract
         // readers separately admit the source headers they actually check.
         Ok(self.services.push((scope, parents)))
@@ -320,18 +308,21 @@ impl<'t> Program<'t> {
         // `Identity<field::Value>`, not `Identity<forward::Value>`
         // (wiki/spec/language/effects.md#boundary-services-with-parameters).
         // The application's bindings are the innermost source frame.
-        let arguments = self
-            .source_scope
-            .substitutions
-            .iter()
-            .copied()
-            .filter(|(binder, _)| {
-                self.typed
-                    .declaration_type_parameters(owner)
-                    .iter()
-                    .any(|parameter| parameter.symbol == *binder)
-            })
-            .collect::<Vec<_>>();
+        let arguments = if self.source_scope.substitutions.is_empty() {
+            Vec::new()
+        } else {
+            self.source_scope
+                .substitutions
+                .iter()
+                .copied()
+                .filter(|(binder, _)| {
+                    self.typed
+                        .declaration_type_parameters(owner)
+                        .iter()
+                        .any(|parameter| parameter.symbol == *binder)
+                })
+                .collect::<Vec<_>>()
+        };
         let mut services = Vec::with_capacity(sources.len());
         for source in sources {
             if arguments.is_empty() {
@@ -385,8 +376,10 @@ impl<'t> Program<'t> {
             }
             services.push(service);
         }
-        services.sort_unstable();
-        services.dedup();
+        if services.len() > 1 {
+            services.sort_unstable();
+            services.dedup();
+        }
         Ok(crate::Ceiling::Authored(services))
     }
 
@@ -534,8 +527,10 @@ impl<'t> Program<'t> {
                 }
             }
         }
-        entries.sort_unstable();
-        entries.dedup();
+        if entries.len() > 1 {
+            entries.sort_unstable();
+            entries.dedup();
+        }
         Ok(crate::Ceiling::Authored(entries))
     }
 
