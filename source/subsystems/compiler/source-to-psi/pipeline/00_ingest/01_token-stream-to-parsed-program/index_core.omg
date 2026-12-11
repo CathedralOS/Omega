@@ -1639,329 +1639,225 @@ public machine tag_file_entries(
 // Returns the exclusive end offset of a complete top-level item starting at `start`,
 // or `0` if the item is truncated before `end` (sliding-window refill signal).
 public machine find_top_item_end_exact(
-    src: @[u8],
+    source: @[u8],
     start: u64,
     end: u64
 ) -> u64
-    requires start <= end, end <= src.length
+    requires start <= end, end <= source.length
     terminates?
 {
-    transition start < 1000000000 && start + 4 <= end {
-        true -> chk_use(src, start, end),
-        _ -> scan(src, start, end, 0, 0, false)
+    transition start < 1000000000 && start + 4 <= end && span_eq_lit(source, start, 3, "use") && source[start + 3] <= 32 {
+        true -> scan_import_semicolon(source, start + 4, end),
+        _ -> scan_item_braces(source, start, end, 0, 0, false, false, false, false)
     }
 
-    machine chk_use(
-        src: @[u8],
-        start: u64,
+    machine scan_import_semicolon(
+        source: @[u8],
+        offset: u64,
         end: u64
     ) -> u64
-        requires start < 1000000000, start + 4 <= end, end <= src.length
+        requires end <= source.length
         terminates?
     {
-        transition src[start] == 117 && src[start + 1] == 115 && src[start + 2] == 101 && src[start + 3] <= 32 {
-            true -> scan_use_semi(src, start + 4, end),
-            _ -> scan(src, start, end, 0, 0, false)
-        }
-    }
-
-    machine scan_use_semi(
-        src: @[u8],
-        i: u64,
-        end: u64
-    ) -> u64
-        requires end <= src.length
-        terminates?
-    {
-        transition i < end {
-            true -> step_use(src, i, end),
-            _ -> 0
-        }
-    }
-    machine step_use(
-        src: @[u8],
-        i: u64,
-        end: u64
-    ) -> u64
-        requires i < end, end <= src.length
-        terminates?
-    {
-        transition src[i] == 59 {
-            true -> (i + 1),
-            _ -> scan_use_semi(src, i + 1, end)
-        }
-    }
-
-    machine scan(
-        src: @[u8],
-        i: u64,
-        end: u64,
-        depth: u64,
-        bdepth: u64,
-        in_str: bool
-    ) -> u64
-        requires end <= src.length
-        terminates?
-    {
-        transition i < end {
-            true -> step(src, i, end, depth, bdepth, in_str),
-            _ -> 0
-        }
-    }
-    machine step(
-        src: @[u8],
-        i: u64,
-        end: u64,
-        depth: u64,
-        bdepth: u64,
-        in_str: bool
-    ) -> u64
-        requires i < end, end <= src.length
-        terminates?
-    {
-        let c: u8 = src[i];
         transition {
-            in_str && c == 92 && i + 1 < end -> scan(src, i + 2, end, depth, bdepth, true),
-            in_str && c == 34 -> scan(src, i + 1, end, depth, bdepth, false),
-            in_str -> scan(src, i + 1, end, depth, bdepth, true),
-            c == 34 -> scan(src, i + 1, end, depth, bdepth, true),
-            c == 47 && i + 1 < end && src[i + 1] == 47 -> skip_c(src, i + 2, end, depth, bdepth),
-            c == 47 && i + 1 < end && src[i + 1] == 42 -> skip_blk(src, i + 2, end, 1, depth, bdepth),
-            c == 123 && depth < 1000000 -> scan(src, i + 1, end, depth + 1, bdepth, false),
-            c == 125 && depth == 1 && bdepth == 0 -> after_rbrace(src, i + 1, end),
-            c == 125 && depth > 0 -> scan(src, i + 1, end, depth - 1, bdepth, false),
-            (c == 91 || c == 40) && bdepth < 1000000 -> scan(src, i + 1, end, depth, bdepth + 1, false),
-            (c == 93 || c == 41) && bdepth > 0 -> scan(src, i + 1, end, depth, bdepth - 1, false),
-            c == 59 && depth == 0 && bdepth == 0 -> (i + 1),
-            _ -> scan(src, i + 1, end, depth, bdepth, false)
-        }
-    }
-    machine after_rbrace(
-        src: @[u8],
-        i: u64,
-        end: u64
-    ) -> u64
-        requires end <= src.length
-        terminates?
-    {
-        transition i < end {
-            true -> chk_semi(src, i, end),
-            _ -> i
-        }
-        machine chk_semi(
-            src: @[u8],
-            i: u64,
-            end: u64
-        ) -> u64
-            requires i < end, end <= src.length
-            terminates?
-        {
-            let c: u8 = src[i];
-            transition {
-                c == 59 -> (i + 1),
-                c == 32 || c == 9 -> after_rbrace(src, i + 1, end),
-                _ -> i
-            }
-        }
-    }
-    machine skip_c(
-        src: @[u8],
-        i: u64,
-        end: u64,
-        depth: u64,
-        bdepth: u64
-    ) -> u64
-        requires end <= src.length
-        terminates?
-    {
-        transition i < end {
-            true -> step_c(src, i, end, depth, bdepth),
-            _ -> 0
-        }
-    }
-    machine step_c(
-        src: @[u8],
-        i: u64,
-        end: u64,
-        depth: u64,
-        bdepth: u64
-    ) -> u64
-        requires i < end, end <= src.length
-        terminates?
-    {
-        transition src[i] == 10 {
-            true -> scan(src, i + 1, end, depth, bdepth, false),
-            _ -> skip_c(src, i + 1, end, depth, bdepth)
-        }
-    }
-    machine skip_blk(
-        src: @[u8],
-        i: u64,
-        end: u64,
-        cdepth: u64,
-        depth: u64,
-        bdepth: u64
-    ) -> u64
-        requires end <= src.length
-        terminates?
-    {
-        transition i < end {
-            true -> step_blk(src, i, end, cdepth, depth, bdepth),
-            _ -> 0
-        }
-    }
-    machine step_blk(
-        src: @[u8],
-        i: u64,
-        end: u64,
-        cdepth: u64,
-        depth: u64,
-        bdepth: u64
-    ) -> u64
-        requires i < end, end <= src.length
-        terminates?
-    {
-        let c: u8 = src[i];
-        transition {
-            c == 47 && i + 1 < end && src[i + 1] == 42 && cdepth < 1000000 -> skip_blk(src, i + 2, end, cdepth + 1, depth, bdepth),
-            c == 42 && i + 1 < end && src[i + 1] == 47 && cdepth == 1 -> scan(src, i + 2, end, depth, bdepth, false),
-            c == 42 && i + 1 < end && src[i + 1] == 47 && cdepth > 1 -> skip_blk(src, i + 2, end, cdepth - 1, depth, bdepth),
-            _ -> skip_blk(src, i + 1, end, cdepth, depth, bdepth)
+            offset >= end -> 0,
+            source[offset] == 59 -> (offset + 1),
+            _ -> scan_import_semicolon(source, offset + 1, end)
         }
     }
 }
 
 public machine find_top_item_end(
-    src: @[u8],
+    source: @[u8],
     start: u64,
     end: u64
 ) -> u64
-    requires start <= end, end <= src.length
+    requires start <= end, end <= source.length
     terminates?
 {
-    let e: u64 = find_top_item_end_exact(src, start, end);
-    match e > start {
-        true -> e,
+    let item_end: u64 = find_top_item_end_exact(source, start, end);
+    match item_end > start {
+        true -> item_end,
         _ -> end
     }
 }
 
-// Find the opening `{` of a top-level machine body inside `[start .. end)`, skipping comments/strings/parens/brackets.
 public machine find_first_top_lbrace(
-    src: @[u8],
+    source: @[u8],
     start: u64,
     end: u64
 ) -> u64
-    requires start <= end, end <= src.length
+    requires start <= end, end <= source.length
     terminates?
 {
-    scan(src, start, end, 0, 0, false)
-    machine scan(
-        src: @[u8],
-        i: u64,
+    let body_start: u64 = scan_item_braces(source, start, end, 0, 0, false, false, false, true);
+    match body_start >= start && body_start < end && source[body_start] == 123 {
+        true -> body_start,
+        _ -> end
+    }
+}
+
+// The brace after a top-level arrow opens a contract evidence group. Keep
+// scanning after its closing brace to find the declaration body or semicolon.
+machine scan_item_braces(
+    source: @[u8],
+    offset: u64,
+    end: u64,
+    brace_depth: u64,
+    delimiter_depth: u64,
+    in_string: bool,
+    after_arrow: bool,
+    in_evidence: bool,
+    stop_at_body: bool
+) -> u64
+    requires end <= source.length
+    terminates?
+{
+    transition offset < end {
+        true -> scan_byte(source, offset, end, brace_depth, delimiter_depth, in_string, after_arrow, in_evidence, stop_at_body),
+        _ -> end_of_input(end, stop_at_body)
+    }
+
+    machine end_of_input(
         end: u64,
-        pdepth: u64,
-        bdepth: u64,
-        in_str: bool
+        stop_at_body: bool
     ) -> u64
-        requires end <= src.length
         terminates?
     {
-        transition i < end {
-            true -> step(src, i, end, pdepth, bdepth, in_str),
-            _ -> end
+        match stop_at_body {
+            true -> end,
+            _ -> 0
         }
     }
-    machine step(
-        src: @[u8],
-        i: u64,
+
+    machine scan_byte(
+        source: @[u8],
+        offset: u64,
         end: u64,
-        pdepth: u64,
-        bdepth: u64,
-        in_str: bool
+        brace_depth: u64,
+        delimiter_depth: u64,
+        in_string: bool,
+        after_arrow: bool,
+        in_evidence: bool,
+        stop_at_body: bool
     ) -> u64
-        requires i < end, end <= src.length
+        requires offset < end, end <= source.length
         terminates?
     {
-        let c: u8 = src[i];
+        let byte: u8 = source[offset];
+        let at_header: bool = brace_depth == 0 && delimiter_depth == 0;
         transition {
-            in_str && c == 92 && i + 1 < end -> scan(src, i + 2, end, pdepth, bdepth, true),
-            in_str && c == 34 -> scan(src, i + 1, end, pdepth, bdepth, false),
-            in_str -> scan(src, i + 1, end, pdepth, bdepth, true),
-            c == 34 -> scan(src, i + 1, end, pdepth, bdepth, true),
-            c == 47 && i + 1 < end && src[i + 1] == 47 -> skip_c(src, i + 2, end, pdepth, bdepth),
-            c == 47 && i + 1 < end && src[i + 1] == 42 -> skip_blk(src, i + 2, end, 1, pdepth, bdepth),
-            c == 40 && pdepth < 1000000 -> scan(src, i + 1, end, pdepth + 1, bdepth, false),
-            c == 41 && pdepth > 0 -> scan(src, i + 1, end, pdepth - 1, bdepth, false),
-            c == 91 && bdepth < 1000000 -> scan(src, i + 1, end, pdepth, bdepth + 1, false),
-            c == 93 && bdepth > 0 -> scan(src, i + 1, end, pdepth, bdepth - 1, false),
-            c == 123 && pdepth == 0 && bdepth == 0 -> i,
-            _ -> scan(src, i + 1, end, pdepth, bdepth, false)
+            in_string && byte == 92 && offset + 1 < end ->
+                scan_item_braces(source, offset + 2, end, brace_depth, delimiter_depth, true, false, in_evidence, stop_at_body),
+            byte == 34 -> scan_item_braces(source, offset + 1, end, brace_depth, delimiter_depth, !in_string, false, in_evidence, stop_at_body),
+            in_string -> scan_item_braces(source, offset + 1, end, brace_depth, delimiter_depth, true, false, in_evidence, stop_at_body),
+            byte == 47 && offset + 1 < end && source[offset + 1] == 47 ->
+                skip_line_comment(source, offset + 2, end, brace_depth, delimiter_depth, after_arrow, in_evidence, stop_at_body),
+            byte == 47 && offset + 1 < end && source[offset + 1] == 42 ->
+                skip_block_comment(source, offset + 2, end, 1, brace_depth, delimiter_depth, after_arrow, in_evidence, stop_at_body),
+            at_header && byte == 45 && offset + 1 < end && source[offset + 1] == 62 ->
+                scan_item_braces(source, offset + 2, end, brace_depth, delimiter_depth, false, true, false, stop_at_body),
+            at_header && byte == 123 && after_arrow -> scan_item_braces(source, offset + 1, end, 1, 0, false, false, true, stop_at_body),
+            at_header && byte == 123 && stop_at_body -> offset,
+            byte == 123 && brace_depth < 1000000 ->
+                scan_item_braces(source, offset + 1, end, brace_depth + 1, delimiter_depth, false, false, in_evidence, stop_at_body),
+            byte == 125 && brace_depth == 1 && delimiter_depth == 0 && in_evidence ->
+                scan_item_braces(source, offset + 1, end, 0, 0, false, false, false, stop_at_body),
+            byte == 125 && brace_depth == 1 && delimiter_depth == 0 -> include_optional_semicolon(source, offset + 1, end),
+            byte == 125 && brace_depth > 0 ->
+                scan_item_braces(source, offset + 1, end, brace_depth - 1, delimiter_depth, false, false, in_evidence, stop_at_body),
+            (byte == 91 || byte == 40) && delimiter_depth < 1000000 ->
+                scan_item_braces(source, offset + 1, end, brace_depth, delimiter_depth + 1, false, false, in_evidence, stop_at_body),
+            (byte == 93 || byte == 41) && delimiter_depth > 0 ->
+                scan_item_braces(source, offset + 1, end, brace_depth, delimiter_depth - 1, false, false, in_evidence, stop_at_body),
+            at_header && byte == 59 ->
+                match stop_at_body {
+                    true -> end,
+                    _ -> (offset + 1)
+                },
+            _ -> scan_item_braces(source, offset + 1, end, brace_depth, delimiter_depth, false, after_arrow && byte <= 32, in_evidence, stop_at_body)
         }
     }
-    machine skip_c(
-        src: @[u8],
-        i: u64,
-        end: u64,
-        pdepth: u64,
-        bdepth: u64
+
+    machine include_optional_semicolon(
+        source: @[u8],
+        offset: u64,
+        end: u64
     ) -> u64
-        requires end <= src.length
+        requires end <= source.length
         terminates?
     {
-        transition i < end {
-            true -> step_c(src, i, end, pdepth, bdepth),
-            _ -> end
-        }
-    }
-    machine step_c(
-        src: @[u8],
-        i: u64,
-        end: u64,
-        pdepth: u64,
-        bdepth: u64
-    ) -> u64
-        requires i < end, end <= src.length
-        terminates?
-    {
-        transition src[i] == 10 {
-            true -> scan(src, i + 1, end, pdepth, bdepth, false),
-            _ -> skip_c(src, i + 1, end, pdepth, bdepth)
-        }
-    }
-    machine skip_blk(
-        src: @[u8],
-        i: u64,
-        end: u64,
-        cdepth: u64,
-        pdepth: u64,
-        bdepth: u64
-    ) -> u64
-        requires end <= src.length
-        terminates?
-    {
-        transition i < end {
-            true -> step_blk(src, i, end, cdepth, pdepth, bdepth),
-            _ -> end
-        }
-    }
-    machine step_blk(
-        src: @[u8],
-        i: u64,
-        end: u64,
-        cdepth: u64,
-        pdepth: u64,
-        bdepth: u64
-    ) -> u64
-        requires i < end, end <= src.length
-        terminates?
-    {
-        let c: u8 = src[i];
         transition {
-            c == 47 && i + 1 < end && src[i + 1] == 42 && cdepth < 1000000 -> skip_blk(src, i + 2, end, cdepth + 1, pdepth, bdepth),
-            c == 42 && i + 1 < end && src[i + 1] == 47 && cdepth == 1 -> scan(src, i + 2, end, pdepth, bdepth, false),
-            c == 42 && i + 1 < end && src[i + 1] == 47 && cdepth > 1 -> skip_blk(src, i + 2, end, cdepth - 1, pdepth, bdepth),
-            _ -> skip_blk(src, i + 1, end, cdepth, pdepth, bdepth)
+            offset >= end -> offset,
+            source[offset] == 59 -> (offset + 1),
+            source[offset] == 32 || source[offset] == 9 -> include_optional_semicolon(source, offset + 1, end),
+            _ -> offset
+        }
+    }
+
+    machine skip_line_comment(
+        source: @[u8],
+        offset: u64,
+        end: u64,
+        brace_depth: u64,
+        delimiter_depth: u64,
+        after_arrow: bool,
+        in_evidence: bool,
+        stop_at_body: bool
+    ) -> u64
+        requires end <= source.length
+        terminates?
+    {
+        transition {
+            offset >= end -> end_of_input(end, stop_at_body),
+            source[offset] == 10 -> scan_item_braces(source, offset + 1, end, brace_depth, delimiter_depth, false, after_arrow, in_evidence, stop_at_body),
+            _ -> skip_line_comment(source, offset + 1, end, brace_depth, delimiter_depth, after_arrow, in_evidence, stop_at_body)
+        }
+    }
+
+    machine skip_block_comment(
+        source: @[u8],
+        offset: u64,
+        end: u64,
+        comment_depth: u64,
+        brace_depth: u64,
+        delimiter_depth: u64,
+        after_arrow: bool,
+        in_evidence: bool,
+        stop_at_body: bool
+    ) -> u64
+        requires end <= source.length
+        terminates?
+    {
+        transition offset < end {
+            true -> scan_comment_byte(source, offset, end, comment_depth, brace_depth, delimiter_depth, after_arrow, in_evidence, stop_at_body),
+            _ -> end_of_input(end, stop_at_body)
+        }
+    }
+
+    machine scan_comment_byte(
+        source: @[u8],
+        offset: u64,
+        end: u64,
+        comment_depth: u64,
+        brace_depth: u64,
+        delimiter_depth: u64,
+        after_arrow: bool,
+        in_evidence: bool,
+        stop_at_body: bool
+    ) -> u64
+        requires offset < end, end <= source.length
+        terminates?
+    {
+        let byte: u8 = source[offset];
+        transition {
+            byte == 47 && offset + 1 < end && source[offset + 1] == 42 && comment_depth < 1000000 ->
+                skip_block_comment(source, offset + 2, end, comment_depth + 1, brace_depth, delimiter_depth, after_arrow, in_evidence, stop_at_body),
+            byte == 42 && offset + 1 < end && source[offset + 1] == 47 && comment_depth == 1 ->
+                scan_item_braces(source, offset + 2, end, brace_depth, delimiter_depth, false, after_arrow, in_evidence, stop_at_body),
+            byte == 42 && offset + 1 < end && source[offset + 1] == 47 && comment_depth > 1 ->
+                skip_block_comment(source, offset + 2, end, comment_depth - 1, brace_depth, delimiter_depth, after_arrow, in_evidence, stop_at_body),
+            _ -> skip_block_comment(source, offset + 1, end, comment_depth, brace_depth, delimiter_depth, after_arrow, in_evidence, stop_at_body)
         }
     }
 }
