@@ -48,25 +48,30 @@ pub(super) fn package_context(
     );
     row_set(hash, rows);
     if let Some(candidate) = candidate {
+        let source_commitment = candidate.source_consumption_commitment().digest();
+        let policy_commitment = candidate.policy_commitment();
+        let observation_commitment = candidate
+            .build_observation_summary()
+            .map(build_observation_commitment);
         crate::review::timings::note(|| {
             format!(
                 "policy_comparison package={} source={} policy={} build={:?} observation={}",
                 key.name().as_str(),
-                crate::Hex(&candidate.source_consumption_commitment().digest()),
-                crate::Hex(&candidate.policy_commitment()),
+                crate::Hex(&source_commitment),
+                crate::Hex(&policy_commitment),
                 candidate.selected_build_machine_identity(),
-                candidate
-                    .build_observation_summary()
-                    .map(|summary| crate::Hex(&build_observation_commitment(summary)).to_string())
+                observation_commitment
+                    .as_ref()
+                    .map(|digest| crate::Hex(digest).to_string())
                     .unwrap_or_else(|| "none".to_owned()),
             )
         });
-        field(hash, &candidate.source_consumption_commitment().digest());
-        field(hash, &candidate.policy_commitment());
+        field(hash, &source_commitment);
+        field(hash, &policy_commitment);
         field(hash, candidate.selected_build_machine_identity().as_bytes());
-        hash.update(&[u8::from(candidate.build_observation_summary().is_some())]);
-        if let Some(summary) = candidate.build_observation_summary() {
-            field(hash, &build_observation_commitment(summary));
+        hash.update(&[u8::from(observation_commitment.is_some())]);
+        if let Some(observation) = observation_commitment {
+            field(hash, &observation);
         }
     }
 }
@@ -90,11 +95,15 @@ pub(super) fn finish_package(
         u8::from(package.audit_recommended),
     ]);
     package.fingerprint = PackagePolicyChangeFingerprint(hash.finalize().into());
+    if package.rows.is_empty() {
+        return;
+    }
+    let mut row_prefix = wire::crypto::blake3::Hasher::new();
+    field(&mut row_prefix, b"OMEGA-PACKAGE-POLICY-ROW-CHANGE\0");
+    row_prefix.update(&2_u16.to_le_bytes());
+    field(&mut row_prefix, &package.fingerprint.digest());
     for delta in &mut package.rows {
-        let mut hash = wire::crypto::blake3::Hasher::new();
-        field(&mut hash, b"OMEGA-PACKAGE-POLICY-ROW-CHANGE\0");
-        hash.update(&2_u16.to_le_bytes());
-        field(&mut hash, &package.fingerprint.digest());
+        let mut hash = row_prefix.clone();
         checked_context(&mut hash, delta.baseline_context);
         checked_context(&mut hash, delta.candidate_context);
         hash.update(&[match delta.change {

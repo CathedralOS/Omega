@@ -1,0 +1,260 @@
+use comparison_fingerprints.omg as fp;
+use review_rendering.omg as rend;
+
+public trait ReviewFingerprintsAndRenderingTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine empty_row(
+) -> |fp|::AcceptanceRowInput {
+    |fp|::AcceptanceRowInput {
+        kind_tag: 1u64,
+        key_digest: 11u64,
+        bytes_digest: 22u64,
+        text_digest: 33u64,
+        initial_decision: true,
+        update_decision: false,
+        audit_present: false,
+        audit_change: true
+    }
+}
+
+machine empty_ctx(
+) -> |fp|::CheckedContextInput {
+    |fp|::CheckedContextInput {
+        present: true,
+        is_build: false,
+        target_id: 901u64,
+        has_profile: false,
+        profile_id: 0u64
+    }
+}
+
+machine tok2(
+    a: u8,
+    b: u8
+) -> |rend|::ShortToken {
+    |rend|::ShortToken { bytes: [a, b, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8], len: 2u64 }
+}
+
+machine tok3(
+    a: u8,
+    b: u8,
+    c: u8
+) -> |rend|::ShortToken {
+    |rend|::ShortToken { bytes: [a, b, c, 0u8, 0u8, 0u8, 0u8, 0u8], len: 3u64 }
+}
+
+machine tok4(
+    a: u8,
+    b: u8,
+    c: u8,
+    d: u8
+) -> |rend|::ShortToken {
+    |rend|::ShortToken { bytes: [a, b, c, d, 0u8, 0u8, 0u8, 0u8], len: 4u64 }
+}
+
+public machine test_package_context_single_compute_and_row_prefix_reuse()
+    satisfies ReviewFingerprintsAndRenderingTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable ctx_no_timings: |fp|::HashState = |fp|::comparison_context(true, 100u64, 200u64);
+    mutable ctx_with_timings: |fp|::HashState = |fp|::comparison_context(true, 100u64, 200u64);
+    let r0: |fp|::AcceptanceRowInput = empty_row();
+    let rows4: [|fp|::AcceptanceRowInput; 4] = [r0, r0, r0, r0];
+    let cand: |fp|::CandidateReviewInput = |fp|::CandidateReviewInput {
+        present: true,
+        checked: empty_ctx(),
+        source_commitment: 401u64,
+        policy_seed: 501u64,
+        build_machine_id: 601u64,
+        has_observation: true,
+        observation_seed: 701u64
+    };
+
+    let m0: |fp|::PackageContextMetrics = |fp|::package_context(@mutable ctx_no_timings, 801u64, empty_ctx(), rows4, 1u64, cand, rows4, 1u64, false);
+    let m1: |fp|::PackageContextMetrics = |fp|::package_context(@mutable ctx_with_timings, 801u64, empty_ctx(), rows4, 1u64, cand, rows4, 1u64, true);
+    assert_true(m0.digest == m1.digest);
+    assert_true(m0.policy_computes == 1u64);
+    assert_true(m1.policy_computes == 1u64);
+    assert_true(m0.observation_computes == 1u64);
+    assert_true(m1.observation_computes == 1u64);
+    assert_true(!m0.timing_logged);
+    assert_true(m1.timing_logged);
+
+    let d0: |fp|::RowDeltaInput = |fp|::RowDeltaInput {
+        baseline_ctx: empty_ctx(),
+        candidate_ctx: empty_ctx(),
+        change_kind: |fp|::CHANGE_ADDED,
+        requires_decision: true,
+        audit_recommended: false,
+        has_baseline: false,
+        baseline_row: r0,
+        has_candidate: true,
+        candidate_row: r0
+    };
+    let d1: |fp|::RowDeltaInput = |fp|::RowDeltaInput {
+        baseline_ctx: empty_ctx(),
+        candidate_ctx: empty_ctx(),
+        change_kind: |fp|::CHANGE_REMOVED,
+        requires_decision: false,
+        audit_recommended: true,
+        has_baseline: true,
+        baseline_row: r0,
+        has_candidate: false,
+        candidate_row: r0
+    };
+    let deltas: [|fp|::RowDeltaInput; 8] = [d0, d1, d0, d0, d0, d0, d0, d0];
+
+    let empty_fin: |fp|::FinishPackageResult = |fp|::finish_package(
+        m0.digest,
+        801u64,
+        false,
+        0u64,
+        true,
+        99u64,
+        11u64,
+        12u64,
+        false,
+        false,
+        false,
+        deltas,
+        0u64
+    );
+    assert_true(empty_fin.prefix_hashes == 0u64);
+    assert_true(empty_fin.row_count == 0u64);
+
+    let two_fin: |fp|::FinishPackageResult = |fp|::finish_package(m0.digest, 801u64, false, 0u64, true, 99u64, 11u64, 12u64, false, false, false, deltas, 2u64);
+    assert_true(two_fin.package_fingerprint == empty_fin.package_fingerprint);
+    assert_true(two_fin.prefix_hashes == 1u64);
+    assert_true(two_fin.row_count == 2u64);
+    assert_true(two_fin.row_fingerprints[0u64] != two_fin.row_fingerprints[1u64]);
+}
+
+public machine test_source_replacement_distinguishes_root_and_dependency()
+    satisfies ReviewFingerprintsAndRenderingTests::run
+    crashes? Trap
+    terminates?
+{
+    let root_site: |fp|::ReplacementSiteInput = |fp|::ReplacementSiteInput {
+        kind: |fp|::SITE_ROOT,
+        requester_id: 0u64,
+        is_build: false,
+        alias_id: 0u64
+    };
+    let dep_prod: |fp|::ReplacementSiteInput = |fp|::ReplacementSiteInput {
+        kind: |fp|::SITE_DEPENDENCY,
+        requester_id: 42u64,
+        is_build: false,
+        alias_id: 7u64
+    };
+    let dep_build: |fp|::ReplacementSiteInput = |fp|::ReplacementSiteInput {
+        kind: |fp|::SITE_DEPENDENCY,
+        requester_id: 42u64,
+        is_build: true,
+        alias_id: 7u64
+    };
+    let fp_root: u64 = |fp|::source_replacement(1234u64, root_site, 10u64, 20u64);
+    let fp_prod: u64 = |fp|::source_replacement(1234u64, dep_prod, 10u64, 20u64);
+    let fp_build: u64 = |fp|::source_replacement(1234u64, dep_build, 10u64, 20u64);
+    assert_true(fp_root != fp_prod);
+    assert_true(fp_prod != fp_build);
+    assert_true(fp_root != fp_build);
+}
+
+public machine test_git_lineage_labels_and_streaming_hex_rendering()
+    satisfies ReviewFingerprintsAndRenderingTests::run
+    crashes? Trap
+    terminates?
+{
+    let git_lineage: |rend|::LineageRenderInput = |rend|::LineageRenderInput {
+        kind: |rend|::LINEAGE_GIT,
+        transport: |rend|::TRANSPORT_SSH,
+        field_a: tok3(103u8, 105u8, 116u8),
+        field_b: tok2(104u8, 49u8),
+        field_c: tok2(50u8, 50u8),
+        field_d: tok2(114u8, 49u8),
+        library_digest: [0u8, 0u8, 0u8, 0u8]
+    };
+
+    mutable pos: |rend|::RenderBuf = |rend|::buf_new();
+    |rend|::render_source_lineage(@mutable pos, git_lineage, |rend|::GIT_FIELDS_POSITIONAL);
+    mutable lab: |rend|::RenderBuf = |rend|::buf_new();
+    |rend|::render_source_lineage(@mutable lab, git_lineage, |rend|::GIT_FIELDS_LABELLED);
+
+    // "git ssh \"git\" \"h1\" \"22\" \"r1\"\n" => 29 bytes
+    // "git ssh user \"git\" host \"h1\" port \"22\" path \"r1\"\n" => 49 bytes (+20 bytes of labels)
+    assert_true(!pos.overflow);
+    assert_true(!lab.overflow);
+    assert_true(pos.len == 29u64);
+    assert_true(lab.len == 49u64);
+    assert_true(pos.bytes[8u64] == 34u8);
+    assert_true(lab.bytes[8u64] == 117u8);
+    assert_true(lab.bytes[13u64] == 34u8);
+
+    let bundled_lineage: |rend|::LineageRenderInput = |rend|::LineageRenderInput {
+        kind: |rend|::LINEAGE_BUNDLED,
+        transport: 0u64,
+        field_a: tok3(115u8, 116u8, 100u8),
+        field_b: tok2(0u8, 0u8),
+        field_c: tok2(0u8, 0u8),
+        field_d: tok2(0u8, 0u8),
+        library_digest: [10u8, 188u8, 222u8, 240u8]
+    };
+    mutable bbuf: |rend|::RenderBuf = |rend|::buf_new();
+    |rend|::render_package_key(
+        @mutable bbuf,
+        tok3(112u8, 107u8, 103u8),
+        tok3(115u8, 116u8, 100u8),
+        [18u8, 52u8, 86u8, 120u8],
+        bundled_lineage,
+        |rend|::GIT_FIELDS_POSITIONAL
+    );
+    // "pkg \"std\" 12345678 bundled \"std\" library 0abcdef0\n" => 50 bytes, 0 temp hex allocs
+    assert_true(!bbuf.overflow);
+    assert_true(bbuf.temp_hex_allocs == 0u64);
+    assert_true(bbuf.len == 50u64);
+    assert_true(bbuf.bytes[10u64] == 49u8);
+    assert_true(bbuf.bytes[41u64] == 48u8);
+    assert_true(bbuf.bytes[42u64] == 97u8);
+    assert_true(bbuf.bytes[48u64] == 48u8);
+
+    let res: |rend|::ResolutionRenderInput = |rend|::ResolutionRenderInput {
+        kind: |rend|::RESOLUTION_WORKSPACE,
+        commit_digest: [0u8, 0u8, 0u8, 0u8],
+        tree_digest: [0u8, 0u8, 0u8, 0u8],
+        content_digest: [254u8, 220u8, 186u8, 152u8]
+    };
+    mutable rbuf: |rend|::RenderBuf = |rend|::buf_new();
+    |rend|::render_resolution(@mutable rbuf, tok3(114u8, 101u8, 115u8), res);
+    // "res workspace content fedcba98\n" => 31 bytes, 0 temp hex allocs
+    assert_true(!rbuf.overflow);
+    assert_true(rbuf.temp_hex_allocs == 0u64);
+    assert_true(rbuf.len == 31u64);
+    assert_true(rbuf.bytes[22u64] == 102u8);
+    assert_true(rbuf.bytes[23u64] == 101u8);
+
+    mutable cbuf: |rend|::RenderBuf = |rend|::buf_new();
+    |rend|::render_checked_context(@mutable cbuf, tok3(99u8, 116u8, 120u8), true, tok4(97u8, 114u8, 109u8, 54u8), false, tok2(0u8, 0u8));
+    // "ctx occurrence build target arm6 execution none\n" => 48 bytes
+    assert_true(!cbuf.overflow);
+    assert_true(cbuf.len == 48u64);
+}
