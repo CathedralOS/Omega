@@ -60,24 +60,38 @@ impl<'expected> Writer<'expected> {
 
     pub(super) fn row(&mut self, label: &str, values: &[&[u8]]) -> Result<(), Error> {
         self.append(label)?;
-        const HEX: &[u8] = b"0123456789abcdef";
+        const HEX: &[u8; 16] = b"0123456789abcdef";
         for value in values {
             self.append(" \"")?;
-            for byte in *value {
-                match byte {
-                    b'"' => self.append("\\\"")?,
-                    b'\\' => self.append("\\\\")?,
-                    0x20..=0x7e => self.append(
-                        std::str::from_utf8(std::slice::from_ref(byte)).expect("ASCII byte"),
-                    )?,
-                    _ => {
-                        let escaped = [
-                            b'\\',
-                            b'x',
-                            HEX[usize::from(byte >> 4)],
-                            HEX[usize::from(byte & 15)],
-                        ];
-                        self.append(std::str::from_utf8(&escaped).expect("ASCII escape"))?;
+            let mut cursor = 0usize;
+            while cursor < value.len() {
+                let run_start = cursor;
+                while cursor < value.len()
+                    && matches!(value[cursor], 0x20..=0x7e)
+                    && !matches!(value[cursor], b'"' | b'\\')
+                {
+                    cursor += 1;
+                }
+                if cursor > run_start {
+                    self.append(
+                        std::str::from_utf8(&value[run_start..cursor]).expect("ASCII byte run"),
+                    )?;
+                }
+                if cursor < value.len() {
+                    let byte = value[cursor];
+                    cursor += 1;
+                    match byte {
+                        b'"' => self.append("\\\"")?,
+                        b'\\' => self.append("\\\\")?,
+                        _ => {
+                            let escaped = [
+                                b'\\',
+                                b'x',
+                                HEX[usize::from(byte >> 4)],
+                                HEX[usize::from(byte & 15)],
+                            ];
+                            self.append(std::str::from_utf8(&escaped).expect("ASCII escape"))?;
+                        }
                     }
                 }
             }
@@ -177,12 +191,28 @@ impl<'text> Reader<'text> {
 
     pub(super) fn number(&mut self, maximum: usize) -> Result<usize, Error> {
         let token = self.atom()?;
-        if token.is_empty() || !token.bytes().all(|byte| byte.is_ascii_digit()) {
+        if token.is_empty() {
             return Err(Error::new("invalid source-closure text count"));
         }
-        let value = token
-            .parse::<usize>()
-            .map_err(|_| Error::new("source-closure text count overflows"))?;
+        let mut value = 0usize;
+        let mut overflowed = false;
+        for byte in token.bytes() {
+            if !byte.is_ascii_digit() {
+                return Err(Error::new("invalid source-closure text count"));
+            }
+            if !overflowed {
+                match value
+                    .checked_mul(10)
+                    .and_then(|shifted| shifted.checked_add(usize::from(byte - b'0')))
+                {
+                    Some(next) => value = next,
+                    None => overflowed = true,
+                }
+            }
+        }
+        if overflowed {
+            return Err(Error::new("source-closure text count overflows"));
+        }
         if value > maximum {
             return Err(Error::new("source-closure text count exceeds its limit"));
         }
@@ -215,10 +245,15 @@ impl<'text> Reader<'text> {
             }
             length += 1;
         }
+        let end = self.position;
         let mut bytes = self.budget.reserve(length)?;
-        self.position = start;
-        while let Some(byte) = self.decoded_byte()? {
-            bytes.push(byte);
+        if end - 1 - start == length {
+            bytes.extend_from_slice(&self.text[start..start + length]);
+        } else {
+            self.position = start;
+            while let Some(byte) = self.decoded_byte()? {
+                bytes.push(byte);
+            }
         }
         Ok(bytes)
     }
@@ -265,6 +300,16 @@ impl<'text> Reader<'text> {
             Err(Error::new("trailing source-closure text"))
         }
     }
+}
+
+pub(super) fn encode_hex32(digest: &[u8; 32]) -> [u8; 64] {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut encoded = [0u8; 64];
+    for (index, &byte) in digest.iter().enumerate() {
+        encoded[index * 2] = HEX[usize::from(byte >> 4)];
+        encoded[index * 2 + 1] = HEX[usize::from(byte & 0x0f)];
+    }
+    encoded
 }
 
 fn hex(byte: u8) -> Result<u8, Error> {

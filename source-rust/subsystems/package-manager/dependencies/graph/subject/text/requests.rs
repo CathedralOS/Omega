@@ -4,7 +4,7 @@
 use super::super::{
     CanonicalDependencySourceRequest, CanonicalRootSourceRequest, CanonicalRootSourceSelection,
 };
-use super::framing::{Reader, Writer};
+use super::framing::{Reader, Writer, encode_hex32};
 use super::source::{read_lineage, read_source, write_lineage, write_source};
 use super::{Error, Limits};
 use crate::declarations::BuildDeclarationKind;
@@ -57,10 +57,8 @@ pub(super) fn write_root(
             source_context,
         } => {
             writer.budget.charge(64)?;
-            writer.row(
-                "request external-local",
-                &[requested_root, source_context.to_hex().as_bytes()],
-            )?;
+            let context_hex = encode_hex32(source_context.digest());
+            writer.row("request external-local", &[requested_root, &context_hex])?;
         }
     }
     writer.row("selected", &[])?;

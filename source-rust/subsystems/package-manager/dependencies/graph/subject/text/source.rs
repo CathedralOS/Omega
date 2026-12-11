@@ -2,7 +2,7 @@
 // immutable resolutions in canonical source-closure text records.
 
 use super::super::hex_length;
-use super::framing::{Reader, Writer};
+use super::framing::{Reader, Writer, encode_hex32};
 use super::{Error, Limits};
 use crate::declarations::PackageKey;
 use crate::resolution::graph::ResolvedSourceIdentity;
@@ -34,26 +34,30 @@ pub(super) fn write_resolution(
             writer
                 .budget
                 .charge(hex_length(commit.algorithm()) + hex_length(tree.algorithm()) + 64)?;
+            let content_hex = encode_hex32(content.digest());
             writer.row(
                 "resolution git",
                 &[
                     commit.to_hex().as_bytes(),
                     tree.to_hex().as_bytes(),
-                    content.to_hex().as_bytes(),
+                    &content_hex,
                 ],
             )
         }
         ImmutableSourceResolution::Bundled { content } => {
             writer.budget.charge(64)?;
-            writer.row("resolution bundled", &[content.to_hex().as_bytes()])
+            let content_hex = encode_hex32(content.digest());
+            writer.row("resolution bundled", &[&content_hex])
         }
         ImmutableSourceResolution::Workspace { content } => {
             writer.budget.charge(64)?;
-            writer.row("resolution workspace", &[content.to_hex().as_bytes()])
+            let content_hex = encode_hex32(content.digest());
+            writer.row("resolution workspace", &[&content_hex])
         }
         ImmutableSourceResolution::ExternalLocal { content } => {
             writer.budget.charge(64)?;
-            writer.row("resolution external-local", &[content.to_hex().as_bytes()])
+            let content_hex = encode_hex32(content.digest());
+            writer.row("resolution external-local", &[&content_hex])
         }
     }
 }
@@ -152,27 +156,27 @@ pub(super) fn write_lineage(writer: &mut Writer, lineage: &SourceLineage) -> Res
         }
         SourceLineage::Bundled { library, directory } => {
             writer.budget.charge(64)?;
+            let library_hex = encode_hex32(library.digest());
             writer.row(
                 "lineage bundled",
-                &[library.to_hex().as_bytes(), directory.as_str().as_bytes()],
+                &[&library_hex, directory.as_str().as_bytes()],
             )
         }
         SourceLineage::Workspace(lineage) => {
             writer.budget.charge(64)?;
+            let workspace_hex = encode_hex32(lineage.workspace_identity().digest());
             writer.row(
                 "lineage workspace",
-                &[
-                    lineage.workspace_identity().to_hex().as_bytes(),
-                    lineage.member_path().as_str().as_bytes(),
-                ],
+                &[&workspace_hex, lineage.member_path().as_str().as_bytes()],
             )
         }
         SourceLineage::ExternalLocal(lineage) => {
             writer.budget.charge(64)?;
+            let context_hex = encode_hex32(lineage.source_context().digest());
             writer.row(
                 "lineage external-local",
                 &[
-                    lineage.source_context().to_hex().as_bytes(),
+                    &context_hex,
                     lineage
                         .canonical_absolute_path()
                         .to_str()

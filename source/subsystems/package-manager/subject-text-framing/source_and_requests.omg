@@ -1,0 +1,928 @@
+// Canonical source-closure text formatting and parsing for resolutions, lineages, root
+// requests, dependency requests, package selections, and navigation, ported 1:1 from
+// source-rust/subsystems/package-manager/dependencies/graph/subject/text/{source.rs, requests.rs}.
+//
+// Encodes fixed 32-byte digests onto the stack (zero heap hex Strings) while preserving
+// exact recovery-budget charge accounting.
+
+use text_framing.omg as fr;
+
+public const RES_GIT: u64 = 1u64;
+public const RES_BUNDLED: u64 = 2u64;
+public const RES_WORKSPACE: u64 = 3u64;
+public const RES_EXTERNAL_LOCAL: u64 = 4u64;
+
+public const ROLE_PACKAGE: u64 = 1u64;
+public const ROLE_APPLICATION: u64 = 2u64;
+public const ROLE_SHARED_LIBRARY: u64 = 3u64;
+public const ROLE_WORKSPACE: u64 = 4u64;
+
+public const REQ_BUNDLED: u64 = 1u64;
+public const REQ_PATH: u64 = 2u64;
+public const REQ_GIT: u64 = 3u64;
+
+public const SEL_ROOT: u64 = 0u64;
+public const SEL_NAMED: u64 = 1u64;
+
+public const NAV_ROOT: u64 = 0u64;
+public const NAV_MEMBER: u64 = 1u64;
+
+public data ResolutionRecord [copy] {
+    kind: u64;
+    commit: [u8; 4];
+    tree: [u8; 4];
+    content: [u8; 4];
+}
+
+public data DepRequestRecord [copy] {
+    kind: u64;
+    field_a: |fr|::Bytes32;
+    field_b: |fr|::Bytes32;
+    selection_kind: u64;
+    selection_name: |fr|::Bytes32;
+    has_alias: bool;
+    alias_name: |fr|::Bytes32;
+}
+
+public data ReadDepRequestResult [copy] {
+    record: DepRequestRecord;
+    err: u64;
+}
+
+public data ReadResolutionResult [copy] {
+    kind: u64;
+    content_hex: |fr|::Bytes32;
+    err: u64;
+}
+
+machine label_res_bundled(
+) -> |fr|::Bytes32 {
+    |fr|::Bytes32 {
+        bytes: [
+            114u8,
+            101u8,
+            115u8,
+            111u8,
+            108u8,
+            117u8,
+            116u8,
+            105u8,
+            111u8,
+            110u8,
+            32u8,
+            98u8,
+            117u8,
+            110u8,
+            100u8,
+            108u8,
+            101u8,
+            100u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8
+        ],
+        len: 18u64
+    }
+}
+
+machine label_res_workspace(
+) -> |fr|::Bytes32 {
+    |fr|::Bytes32 {
+        bytes: [
+            114u8,
+            101u8,
+            115u8,
+            111u8,
+            108u8,
+            117u8,
+            116u8,
+            105u8,
+            111u8,
+            110u8,
+            32u8,
+            119u8,
+            111u8,
+            114u8,
+            107u8,
+            115u8,
+            112u8,
+            97u8,
+            99u8,
+            101u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8
+        ],
+        len: 20u64
+    }
+}
+
+machine label_res_local(
+) -> |fr|::Bytes32 {
+    |fr|::Bytes32 {
+        bytes: [
+            114u8,
+            101u8,
+            115u8,
+            111u8,
+            108u8,
+            117u8,
+            116u8,
+            105u8,
+            111u8,
+            110u8,
+            32u8,
+            101u8,
+            120u8,
+            116u8,
+            101u8,
+            114u8,
+            110u8,
+            97u8,
+            108u8,
+            45u8,
+            108u8,
+            111u8,
+            99u8,
+            97u8,
+            108u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8
+        ],
+        len: 25u64
+    }
+}
+
+machine word_resolution(
+) -> |fr|::Bytes32 {
+    |fr|::Bytes32 {
+        bytes: [
+            114u8,
+            101u8,
+            115u8,
+            111u8,
+            108u8,
+            117u8,
+            116u8,
+            105u8,
+            111u8,
+            110u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8
+        ],
+        len: 10u64
+    }
+}
+
+machine word_bundled(
+) -> |fr|::Bytes32 {
+    |fr|::Bytes32 {
+        bytes: [
+            98u8,
+            117u8,
+            110u8,
+            100u8,
+            108u8,
+            101u8,
+            100u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8
+        ],
+        len: 7u64
+    }
+}
+
+machine word_workspace(
+) -> |fr|::Bytes32 {
+    |fr|::Bytes32 {
+        bytes: [
+            119u8,
+            111u8,
+            114u8,
+            107u8,
+            115u8,
+            112u8,
+            97u8,
+            99u8,
+            101u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8
+        ],
+        len: 9u64
+    }
+}
+
+machine word_external_local(
+) -> |fr|::Bytes32 {
+    |fr|::Bytes32 {
+        bytes: [
+            101u8,
+            120u8,
+            116u8,
+            101u8,
+            114u8,
+            110u8,
+            97u8,
+            108u8,
+            45u8,
+            108u8,
+            111u8,
+            99u8,
+            97u8,
+            108u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8
+        ],
+        len: 14u64
+    }
+}
+
+machine label_req_bundled(
+) -> |fr|::Bytes32 {
+    |fr|::Bytes32 {
+        bytes: [
+            114u8,
+            101u8,
+            113u8,
+            117u8,
+            101u8,
+            115u8,
+            116u8,
+            32u8,
+            98u8,
+            117u8,
+            110u8,
+            100u8,
+            108u8,
+            101u8,
+            100u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8
+        ],
+        len: 15u64
+    }
+}
+
+machine label_req_path(
+) -> |fr|::Bytes32 {
+    |fr|::Bytes32 {
+        bytes: [
+            114u8,
+            101u8,
+            113u8,
+            117u8,
+            101u8,
+            115u8,
+            116u8,
+            32u8,
+            112u8,
+            97u8,
+            116u8,
+            104u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8
+        ],
+        len: 12u64
+    }
+}
+
+machine label_alias_none(
+) -> |fr|::Bytes32 {
+    |fr|::Bytes32 {
+        bytes: [
+            97u8,
+            108u8,
+            105u8,
+            97u8,
+            115u8,
+            32u8,
+            110u8,
+            111u8,
+            110u8,
+            101u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8
+        ],
+        len: 10u64
+    }
+}
+
+machine label_alias_named(
+) -> |fr|::Bytes32 {
+    |fr|::Bytes32 {
+        bytes: [
+            97u8,
+            108u8,
+            105u8,
+            97u8,
+            115u8,
+            32u8,
+            110u8,
+            97u8,
+            109u8,
+            101u8,
+            100u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8
+        ],
+        len: 11u64
+    }
+}
+
+machine word_request(
+) -> |fr|::Bytes32 {
+    |fr|::Bytes32 {
+        bytes: [
+            114u8,
+            101u8,
+            113u8,
+            117u8,
+            101u8,
+            115u8,
+            116u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8
+        ],
+        len: 7u64
+    }
+}
+
+machine word_path(
+) -> |fr|::Bytes32 {
+    |fr|::Bytes32 {
+        bytes: [
+            112u8,
+            97u8,
+            116u8,
+            104u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8
+        ],
+        len: 4u64
+    }
+}
+
+machine word_alias(
+) -> |fr|::Bytes32 {
+    |fr|::Bytes32 {
+        bytes: [
+            97u8,
+            108u8,
+            105u8,
+            97u8,
+            115u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8
+        ],
+        len: 5u64
+    }
+}
+
+machine word_none(
+) -> |fr|::Bytes32 {
+    |fr|::Bytes32 {
+        bytes: [
+            110u8,
+            111u8,
+            110u8,
+            101u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8
+        ],
+        len: 4u64
+    }
+}
+
+machine word_named(
+) -> |fr|::Bytes32 {
+    |fr|::Bytes32 {
+        bytes: [
+            110u8,
+            97u8,
+            109u8,
+            101u8,
+            100u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8
+        ],
+        len: 5u64
+    }
+}
+
+public machine write_resolution(
+    w: @mutable |fr|::WriterState,
+    res: ResolutionRecord
+) {
+    |fr|::writer_charge(w, 64u64);
+    let content_hex: |fr|::Bytes32 = |fr|::encode_hex4(res.content);
+    transition (res.kind == RES_BUNDLED) {
+        true -> {
+            |fr|::writer_row1(w, label_res_bundled(), content_hex);
+        },
+        false -> {
+            transition (res.kind == RES_WORKSPACE) {
+                true -> {
+                    |fr|::writer_row1(w, label_res_workspace(), content_hex);
+                },
+                false -> {
+                    |fr|::writer_row1(w, label_res_local(), content_hex);
+                }
+            }
+        }
+    }
+}
+
+public machine read_resolution(
+    r: @mutable |fr|::ReaderState
+) -> ReadResolutionResult {
+    let e0: u64 = |fr|::reader_expect(r, word_resolution());
+    transition (e0 != |fr|::ERR_OK) {
+        true -> ReadResolutionResult { kind: 0u64, content_hex: |fr|::empty_bytes32(), err: e0 },
+        false -> {
+            let tag: |fr|::BytesResult = |fr|::reader_atom(r);
+            transition (tag.err != |fr|::ERR_OK) {
+                true -> ReadResolutionResult { kind: 0u64, content_hex: |fr|::empty_bytes32(), err: tag.err },
+                false -> {
+                    let kind: u64 = classify_resolution_tag(tag.bytes);
+                    transition (kind == 0u64) {
+                        true -> {
+                            r.err = |fr|::ERR_UNEXPECTED_FIELD;
+                            ReadResolutionResult {
+                                kind: 0u64,
+                                content_hex: |fr|::empty_bytes32(),
+                                err: |fr|::ERR_UNEXPECTED_FIELD
+                            }
+                        },
+                        false -> {
+                            let hex_field: |fr|::BytesResult = |fr|::reader_bytes(r, 8u64);
+                            ReadResolutionResult { kind: kind, content_hex: hex_field.bytes, err: hex_field.err }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine classify_resolution_tag(
+    tag: |fr|::Bytes32
+) -> u64 {
+    transition (|fr|::bytes32_eq(tag, word_bundled())) {
+        true -> RES_BUNDLED,
+        false -> {
+            transition (|fr|::bytes32_eq(tag, word_workspace())) {
+                true -> RES_WORKSPACE,
+                false -> {
+                    transition (|fr|::bytes32_eq(tag, word_external_local())) {
+                        true -> RES_EXTERNAL_LOCAL,
+                        false -> 0u64
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine write_request_body(
+    w: @mutable |fr|::WriterState,
+    req: DepRequestRecord
+) {
+    transition (req.kind == REQ_BUNDLED) {
+        true -> {
+            |fr|::writer_row1(w, label_req_bundled(), req.field_a);
+        },
+        false -> {
+            |fr|::writer_row1(w, label_req_path(), req.field_a);
+        }
+    }
+}
+
+public machine write_request(
+    w: @mutable |fr|::WriterState,
+    req: DepRequestRecord
+) {
+    write_request_body(w, req);
+    transition (req.has_alias) {
+        true -> {
+            |fr|::writer_row1(w, label_alias_named(), req.alias_name);
+        },
+        false -> {
+            |fr|::writer_row0(w, label_alias_none());
+        }
+    }
+}
+
+machine empty_dep_request(
+) -> DepRequestRecord {
+    DepRequestRecord {
+        kind: 0u64,
+        field_a: |fr|::empty_bytes32(),
+        field_b: |fr|::empty_bytes32(),
+        selection_kind: SEL_ROOT,
+        selection_name: |fr|::empty_bytes32(),
+        has_alias: false,
+        alias_name: |fr|::empty_bytes32()
+    }
+}
+
+machine read_alias_tail(
+    r: @mutable |fr|::ReaderState,
+    kind: u64,
+    field_a: |fr|::Bytes32,
+    max_id: u64
+) -> ReadDepRequestResult {
+    let ea: u64 = |fr|::reader_expect(r, word_alias());
+    transition (ea != |fr|::ERR_OK) {
+        true -> ReadDepRequestResult { record: empty_dep_request(), err: ea },
+        false -> {
+            let opt: |fr|::BytesResult = |fr|::reader_atom(r);
+            transition (opt.err != |fr|::ERR_OK) {
+                true -> ReadDepRequestResult { record: empty_dep_request(), err: opt.err },
+                false -> {
+                    transition (|fr|::bytes32_eq(opt.bytes, word_none())) {
+                        true ->
+                            ReadDepRequestResult {
+                                record: DepRequestRecord {
+                                    kind: kind,
+                                    field_a: field_a,
+                                    field_b: |fr|::empty_bytes32(),
+                                    selection_kind: SEL_ROOT,
+                                    selection_name: |fr|::empty_bytes32(),
+                                    has_alias: false,
+                                    alias_name: |fr|::empty_bytes32()
+                                },
+                                err: |fr|::ERR_OK
+                            },
+                        false -> {
+                            transition (|fr|::bytes32_eq(opt.bytes, word_named())) {
+                                true -> {
+                                    let alias_res: |fr|::BytesResult = |fr|::reader_bytes(r, max_id);
+                                    ReadDepRequestResult {
+                                        record: DepRequestRecord {
+                                            kind: kind,
+                                            field_a: field_a,
+                                            field_b: |fr|::empty_bytes32(),
+                                            selection_kind: SEL_ROOT,
+                                            selection_name: |fr|::empty_bytes32(),
+                                            has_alias: true,
+                                            alias_name: alias_res.bytes
+                                        },
+                                        err: alias_res.err
+                                    }
+                                },
+                                false -> {
+                                    r.err = |fr|::ERR_UNEXPECTED_FIELD;
+                                    ReadDepRequestResult { record: empty_dep_request(), err: |fr|::ERR_UNEXPECTED_FIELD }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine read_request(
+    r: @mutable |fr|::ReaderState,
+    max_id: u64
+) -> ReadDepRequestResult {
+    let e0: u64 = |fr|::reader_expect(r, word_request());
+    transition (e0 != |fr|::ERR_OK) {
+        true -> ReadDepRequestResult { record: empty_dep_request(), err: e0 },
+        false -> {
+            let tag: |fr|::BytesResult = |fr|::reader_atom(r);
+            transition (tag.err != |fr|::ERR_OK) {
+                true -> ReadDepRequestResult { record: empty_dep_request(), err: tag.err },
+                false -> {
+                    transition (|fr|::bytes32_eq(tag.bytes, word_bundled())) {
+                        true -> {
+                            let val: |fr|::BytesResult = |fr|::reader_bytes(r, max_id);
+                            transition (val.err != |fr|::ERR_OK) {
+                                true -> ReadDepRequestResult { record: empty_dep_request(), err: val.err },
+                                false -> read_alias_tail(r, REQ_BUNDLED, val.bytes, max_id)
+                            }
+                        },
+                        false -> {
+                            transition (|fr|::bytes32_eq(tag.bytes, word_path())) {
+                                true -> {
+                                    let val: |fr|::BytesResult = |fr|::reader_bytes(r, max_id);
+                                    transition (val.err != |fr|::ERR_OK) {
+                                        true -> ReadDepRequestResult { record: empty_dep_request(), err: val.err },
+                                        false -> read_alias_tail(r, REQ_PATH, val.bytes, max_id)
+                                    }
+                                },
+                                false -> {
+                                    r.err = |fr|::ERR_UNEXPECTED_FIELD;
+                                    ReadDepRequestResult { record: empty_dep_request(), err: |fr|::ERR_UNEXPECTED_FIELD }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
