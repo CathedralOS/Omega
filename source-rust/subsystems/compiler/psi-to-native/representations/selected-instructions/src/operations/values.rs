@@ -121,97 +121,97 @@ impl VirtualRegisterOrigin {
                 instruction,
                 operand,
             } => {
-                let mut buf = [0u8; 7];
-                buf[0] = 9;
-                buf[1..5].copy_from_slice(&instruction.0.to_le_bytes());
-                buf[5..7].copy_from_slice(&operand.to_le_bytes());
-                bytes.extend_from_slice(&buf);
+                let mut encoded_origin = [0u8; 7];
+                encoded_origin[0] = 9;
+                encoded_origin[1..5].copy_from_slice(&instruction.0.to_le_bytes());
+                encoded_origin[5..7].copy_from_slice(&operand.to_le_bytes());
+                bytes.extend_from_slice(&encoded_origin);
             }
             VirtualRegisterOrigin::StructuralObservation {
                 instruction,
                 place,
                 byte_offset,
             } => {
-                let mut buf = [0u8; 17];
-                buf[0] = 8;
-                buf[1..5].copy_from_slice(&instruction.0.to_le_bytes());
-                buf[5..13].copy_from_slice(&place.get().to_le_bytes());
-                buf[13..17].copy_from_slice(&byte_offset.to_le_bytes());
-                bytes.extend_from_slice(&buf);
+                let mut encoded_origin = [0u8; 17];
+                encoded_origin[0] = 8;
+                encoded_origin[1..5].copy_from_slice(&instruction.0.to_le_bytes());
+                encoded_origin[5..13].copy_from_slice(&place.get().to_le_bytes());
+                encoded_origin[13..17].copy_from_slice(&byte_offset.to_le_bytes());
+                bytes.extend_from_slice(&encoded_origin);
             }
             VirtualRegisterOrigin::ScalarAbiAddress {
                 instruction,
                 source_value,
             } => {
-                let mut buf = [0u8; 13];
-                buf[0] = 7;
-                buf[1..5].copy_from_slice(&instruction.0.to_le_bytes());
-                buf[5..13].copy_from_slice(&source_value.get().to_le_bytes());
-                bytes.extend_from_slice(&buf);
+                let mut encoded_origin = [0u8; 13];
+                encoded_origin[0] = 7;
+                encoded_origin[1..5].copy_from_slice(&instruction.0.to_le_bytes());
+                encoded_origin[5..13].copy_from_slice(&source_value.get().to_le_bytes());
+                bytes.extend_from_slice(&encoded_origin);
             }
             VirtualRegisterOrigin::SpillAddress {
                 instruction,
                 register,
             } => {
-                let mut buf = [0u8; 9];
-                buf[0] = 6;
-                buf[1..5].copy_from_slice(&instruction.0.to_le_bytes());
-                buf[5..9].copy_from_slice(&register.0.to_le_bytes());
-                bytes.extend_from_slice(&buf);
+                let mut encoded_origin = [0u8; 9];
+                encoded_origin[0] = 6;
+                encoded_origin[1..5].copy_from_slice(&instruction.0.to_le_bytes());
+                encoded_origin[5..9].copy_from_slice(&register.0.to_le_bytes());
+                bytes.extend_from_slice(&encoded_origin);
             }
             VirtualRegisterOrigin::StructuralParameter {
                 place,
                 parameter_index,
             } => {
-                let mut buf = [0u8; 17];
-                buf[0] = 4;
-                buf[1..9].copy_from_slice(&place.get().to_le_bytes());
-                buf[9..17].copy_from_slice(&(parameter_index as u64).to_le_bytes());
-                bytes.extend_from_slice(&buf);
+                let mut encoded_origin = [0u8; 17];
+                encoded_origin[0] = 4;
+                encoded_origin[1..9].copy_from_slice(&place.get().to_le_bytes());
+                encoded_origin[9..17].copy_from_slice(&(parameter_index as u64).to_le_bytes());
+                bytes.extend_from_slice(&encoded_origin);
             }
             VirtualRegisterOrigin::AbiTransport {
                 instruction,
                 place,
                 byte_offset,
             } => {
-                let mut buf = [0u8; 17];
-                buf[0] = 5;
-                buf[1..5].copy_from_slice(&instruction.0.to_le_bytes());
-                buf[5..13].copy_from_slice(&place.get().to_le_bytes());
-                buf[13..17].copy_from_slice(&byte_offset.to_le_bytes());
-                bytes.extend_from_slice(&buf);
+                let mut encoded_origin = [0u8; 17];
+                encoded_origin[0] = 5;
+                encoded_origin[1..5].copy_from_slice(&instruction.0.to_le_bytes());
+                encoded_origin[5..13].copy_from_slice(&place.get().to_le_bytes());
+                encoded_origin[13..17].copy_from_slice(&byte_offset.to_le_bytes());
+                bytes.extend_from_slice(&encoded_origin);
             }
             VirtualRegisterOrigin::BlockParameter {
                 source_value,
                 block,
                 parameter_index,
             } => {
-                let mut buf = [0u8; 21];
-                buf[0] = 3;
-                buf[1..9].copy_from_slice(&source_value.get().to_le_bytes());
-                buf[9..13].copy_from_slice(&block.0.to_le_bytes());
-                buf[13..21].copy_from_slice(&(parameter_index as u64).to_le_bytes());
-                bytes.extend_from_slice(&buf);
+                let mut encoded_origin = [0u8; 21];
+                encoded_origin[0] = 3;
+                encoded_origin[1..9].copy_from_slice(&source_value.get().to_le_bytes());
+                encoded_origin[9..13].copy_from_slice(&block.0.to_le_bytes());
+                encoded_origin[13..21].copy_from_slice(&(parameter_index as u64).to_le_bytes());
+                bytes.extend_from_slice(&encoded_origin);
             }
             VirtualRegisterOrigin::EntryParameter {
                 source_value,
                 parameter_index,
             } => {
-                let mut buf = [0u8; 17];
-                buf[0] = 0;
-                buf[1..9].copy_from_slice(&source_value.get().to_le_bytes());
-                buf[9..17].copy_from_slice(&(parameter_index as u64).to_le_bytes());
-                bytes.extend_from_slice(&buf);
+                let mut encoded_origin = [0u8; 17];
+                encoded_origin[0] = 0;
+                encoded_origin[1..9].copy_from_slice(&source_value.get().to_le_bytes());
+                encoded_origin[9..17].copy_from_slice(&(parameter_index as u64).to_le_bytes());
+                bytes.extend_from_slice(&encoded_origin);
             }
             VirtualRegisterOrigin::InstructionResult {
                 instruction,
                 source_value,
             } => {
-                let mut buf = [0u8; 13];
-                buf[0] = 1;
-                buf[1..5].copy_from_slice(&instruction.0.to_le_bytes());
-                buf[5..13].copy_from_slice(&source_value.get().to_le_bytes());
-                bytes.extend_from_slice(&buf);
+                let mut encoded_origin = [0u8; 13];
+                encoded_origin[0] = 1;
+                encoded_origin[1..5].copy_from_slice(&instruction.0.to_le_bytes());
+                encoded_origin[5..13].copy_from_slice(&source_value.get().to_le_bytes());
+                bytes.extend_from_slice(&encoded_origin);
             }
         }
     }
