@@ -3,92 +3,200 @@ use configuration/configuration.omg;
 use control/pursuit/pursuit.omg;
 use control/state/state.omg as control_state;
 use simulation/clock/clock.omg;
-use {omega}/language/core/collections/iteration.omg;
 use {omega}/language/core/math/nat.omg;
 
-public machine clear_intents<const Actors: u64>(intents: @mutable |control_state|::IntentSet<Actors>)
-requires Actors >= 1 {
-    |iteration|::for_each::<|control_state|::Command, clear_command>(@mutable intents.items[..]);
+public machine clear_intents<const Actors: u64>(
+    intents: @mutable |control_state|::IntentSet<Actors>
+)
+    requires Actors >= 1
+{
+    clear_remaining::<Actors>(intents, 0);
 }
 
-machine clear_command(command: @mutable |control_state|::Command)
-satisfies |iteration|::ElementStep<|control_state|::Command>::apply {
-    command.direction = -1;
-    command.attack = false;
+machine clear_remaining<const Actors: u64>(
+    intents: @mutable |control_state|::IntentSet<Actors>,
+    actor_index: u64
+)
+    requires Actors >= 1 && actor_index <= Actors
+    terminates by Actors - actor_index -> |nat|::Nat::Descending
+{
+    match actor_index < Actors {
+        true -> {
+            intents.items[actor_index] = |control_state|::Command { direction: -1, attack: false };
+            clear_remaining::<Actors>(intents, actor_index + 1)
+        },
+        false -> {
+        }
+    }
 }
 
-public machine route_autonomy(controls: @|control_state|::ControllerSet<|configuration|::CONTROLLER_CAPACITY, |configuration|::ACTOR_CAPACITY>, actors: @|state_state|::ActorSet<|configuration|::ACTOR_CAPACITY, |configuration|::ROOM_COUNT>, intents: @mutable |control_state|::IntentSet<|configuration|::ACTOR_CAPACITY>, clock: |clock|::FrameClock)
- {
+public machine route_autonomy(
+    controls: @|control_state|::ControllerSet<|configuration|::CONTROLLER_CAPACITY, |configuration|::ACTOR_CAPACITY>,
+    actors: @|state_state|::ActorSet<|configuration|::ACTOR_CAPACITY, |configuration|::ROOM_COUNT>,
+    intents: @mutable |control_state|::IntentSet<|configuration|::ACTOR_CAPACITY>,
+    clock: |clock|::FrameClock
+) {
     route_autonomous_bindings(controls, actors, intents, clock, 0, controls.count);
 }
 
-machine route_autonomous_bindings(controls: @|control_state|::ControllerSet<|configuration|::CONTROLLER_CAPACITY, |configuration|::ACTOR_CAPACITY>, actors: @|state_state|::ActorSet<|configuration|::ACTOR_CAPACITY, |configuration|::ROOM_COUNT>, intents: @mutable |control_state|::IntentSet<|configuration|::ACTOR_CAPACITY>, clock: |clock|::FrameClock, index: u64, remaining: u64)
-terminates by remaining -> |nat|::Nat::Descending {
-    transition remaining > 0 && index < |configuration|::CONTROLLER_CAPACITY { true -> head(controls, actors, intents, clock, index, remaining), _ -> done() }
-    machine head(controls: @|control_state|::ControllerSet<|configuration|::CONTROLLER_CAPACITY, |configuration|::ACTOR_CAPACITY>, actors: @|state_state|::ActorSet<|configuration|::ACTOR_CAPACITY, |configuration|::ROOM_COUNT>, intents: @mutable |control_state|::IntentSet<|configuration|::ACTOR_CAPACITY>, clock: |clock|::FrameClock, index: u64, remaining: u64)
-    requires remaining > 0 && index < |configuration|::CONTROLLER_CAPACITY {
+machine route_autonomous_bindings(
+    controls: @|control_state|::ControllerSet<|configuration|::CONTROLLER_CAPACITY, |configuration|::ACTOR_CAPACITY>,
+    actors: @|state_state|::ActorSet<|configuration|::ACTOR_CAPACITY, |configuration|::ROOM_COUNT>,
+    intents: @mutable |control_state|::IntentSet<|configuration|::ACTOR_CAPACITY>,
+    clock: |clock|::FrameClock,
+    index: u64,
+    remaining: u64
+)
+    terminates by remaining -> |nat|::Nat::Descending
+{
+    transition remaining > 0 && index < |configuration|::CONTROLLER_CAPACITY {
+        true -> head(controls, actors, intents, clock, index, remaining),
+        _ -> done()
+    }
+    machine head(
+        controls: @|control_state|::ControllerSet<|configuration|::CONTROLLER_CAPACITY, |configuration|::ACTOR_CAPACITY>,
+        actors: @|state_state|::ActorSet<|configuration|::ACTOR_CAPACITY, |configuration|::ROOM_COUNT>,
+        intents: @mutable |control_state|::IntentSet<|configuration|::ACTOR_CAPACITY>,
+        clock: |clock|::FrameClock,
+        index: u64,
+        remaining: u64
+    )
+        requires remaining > 0 && index < |configuration|::CONTROLLER_CAPACITY
+    {
         let binding: |control_state|::ControllerBinding<|configuration|::ACTOR_CAPACITY> = controls.bindings[index];
         transition binding.source {
             |control_state|::ControlSource::Input { device } -> next(controls, actors, intents, clock, index, remaining),
             |control_state|::ControlSource::Pursuit { target } -> pursuit(controls, actors, intents, clock, index, remaining, binding.actor, target)
         }
     }
-    machine pursuit(controls: @|control_state|::ControllerSet<|configuration|::CONTROLLER_CAPACITY, |configuration|::ACTOR_CAPACITY>, actors: @|state_state|::ActorSet<|configuration|::ACTOR_CAPACITY, |configuration|::ROOM_COUNT>, intents: @mutable |control_state|::IntentSet<|configuration|::ACTOR_CAPACITY>, clock: |clock|::FrameClock, index: u64, remaining: u64, actor: u64, target: u64)
-    requires remaining > 0 && index < |configuration|::CONTROLLER_CAPACITY {
+    machine pursuit(
+        controls: @|control_state|::ControllerSet<|configuration|::CONTROLLER_CAPACITY, |configuration|::ACTOR_CAPACITY>,
+        actors: @|state_state|::ActorSet<|configuration|::ACTOR_CAPACITY, |configuration|::ROOM_COUNT>,
+        intents: @mutable |control_state|::IntentSet<|configuration|::ACTOR_CAPACITY>,
+        clock: |clock|::FrameClock,
+        index: u64,
+        remaining: u64,
+        actor: u64,
+        target: u64
+    )
+        requires remaining > 0 && index < |configuration|::CONTROLLER_CAPACITY
+    {
         transition actor < |configuration|::ACTOR_CAPACITY && target < |configuration|::ACTOR_CAPACITY {
             true -> write(controls, actors, intents, clock, index, remaining, actor, target),
             _ -> next(controls, actors, intents, clock, index, remaining)
         }
     }
-    machine write(controls: @|control_state|::ControllerSet<|configuration|::CONTROLLER_CAPACITY, |configuration|::ACTOR_CAPACITY>, actors: @|state_state|::ActorSet<|configuration|::ACTOR_CAPACITY, |configuration|::ROOM_COUNT>, intents: @mutable |control_state|::IntentSet<|configuration|::ACTOR_CAPACITY>, clock: |clock|::FrameClock, index: u64, remaining: u64, actor: u64, target: u64)
-    requires remaining > 0 && index < |configuration|::CONTROLLER_CAPACITY && actor < |configuration|::ACTOR_CAPACITY && target < |configuration|::ACTOR_CAPACITY {
+    machine write(
+        controls: @|control_state|::ControllerSet<|configuration|::CONTROLLER_CAPACITY, |configuration|::ACTOR_CAPACITY>,
+        actors: @|state_state|::ActorSet<|configuration|::ACTOR_CAPACITY, |configuration|::ROOM_COUNT>,
+        intents: @mutable |control_state|::IntentSet<|configuration|::ACTOR_CAPACITY>,
+        clock: |clock|::FrameClock,
+        index: u64,
+        remaining: u64,
+        actor: u64,
+        target: u64
+    )
+        requires remaining > 0
+            && index < |configuration|::CONTROLLER_CAPACITY
+            && actor < |configuration|::ACTOR_CAPACITY
+            && target < |configuration|::ACTOR_CAPACITY
+    {
         let chaser: |state_state|::Actor<|configuration|::ROOM_COUNT> = actors.items[actor];
         let prey: |state_state|::Actor<|configuration|::ROOM_COUNT> = actors.items[target];
         intents.items[actor] = |pursuit|::pursue::<|configuration|::ROOM_COUNT>(chaser, prey, clock.ticks);
-        transition { _ -> next(controls, actors, intents, clock, index, remaining) }
+        transition {
+            _ -> next(controls, actors, intents, clock, index, remaining)
+        }
     }
-    machine next(controls: @|control_state|::ControllerSet<|configuration|::CONTROLLER_CAPACITY, |configuration|::ACTOR_CAPACITY>, actors: @|state_state|::ActorSet<|configuration|::ACTOR_CAPACITY, |configuration|::ROOM_COUNT>, intents: @mutable |control_state|::IntentSet<|configuration|::ACTOR_CAPACITY>, clock: |clock|::FrameClock, index: u64, remaining: u64)
-    requires remaining > 0 && index < |configuration|::CONTROLLER_CAPACITY {
-        transition { _ -> route_autonomous_bindings(controls, actors, intents, clock, index + 1, remaining - 1) }
+    machine next(
+        controls: @|control_state|::ControllerSet<|configuration|::CONTROLLER_CAPACITY, |configuration|::ACTOR_CAPACITY>,
+        actors: @|state_state|::ActorSet<|configuration|::ACTOR_CAPACITY, |configuration|::ROOM_COUNT>,
+        intents: @mutable |control_state|::IntentSet<|configuration|::ACTOR_CAPACITY>,
+        clock: |clock|::FrameClock,
+        index: u64,
+        remaining: u64
+    )
+        requires remaining > 0 && index < |configuration|::CONTROLLER_CAPACITY
+    {
+        transition {
+            _ -> route_autonomous_bindings(controls, actors, intents, clock, index + 1, remaining - 1)
+        }
     }
-    machine done() {}
+    machine done() {
+    }
 }
 
-public machine route_input<const Bindings: u64, const Actors: u64>(controls: @|control_state|::ControllerSet<Bindings, Actors>, intents: @mutable |control_state|::IntentSet<Actors>, device: u32, command: |control_state|::Command)
-requires Bindings >= 1 && Actors >= 1 {
+public machine route_input<const Bindings: u64, const Actors: u64>(
+    controls: @|control_state|::ControllerSet<Bindings, Actors>,
+    intents: @mutable |control_state|::IntentSet<Actors>,
+    device: u32,
+    command: |control_state|::Command
+)
+    requires Bindings >= 1 && Actors >= 1
+{
     transition controls.count > 0 {
         true -> route_bindings::<Actors>(@controls.bindings[..controls.count], intents, device, command),
         _ -> done()
     }
-    machine done() {}
+    machine done() {
+    }
 }
 
-machine route_bindings<const Actors: u64>(bindings: @[|control_state|::ControllerBinding<Actors>], intents: @mutable |control_state|::IntentSet<Actors>, device: u32, command: |control_state|::Command)
-terminates by bindings -> Slice::Length
-requires Actors >= 1 && bindings.length > 0 {
+machine route_bindings<const Actors: u64>(
+    bindings: @[|control_state|::ControllerBinding<Actors>],
+    intents: @mutable |control_state|::IntentSet<Actors>,
+    device: u32,
+    command: |control_state|::Command
+)
+    terminates by bindings -> Slice::Length
+    requires Actors >= 1 && bindings.length > 0
+{
     let binding: |control_state|::ControllerBinding<Actors> = bindings[0];
     route_binding::<Actors>(binding, intents, device, command);
     transition bindings.length > 1 {
         true -> route_bindings::<Actors>(@bindings[1..], intents, device, command),
         _ -> done()
     }
-    machine done() {}
+    machine done() {
+    }
 }
 
-machine route_binding<const Actors: u64>(binding: |control_state|::ControllerBinding<Actors>, intents: @mutable |control_state|::IntentSet<Actors>, device: u32, command: |control_state|::Command)
-requires Actors >= 1 {
+machine route_binding<const Actors: u64>(
+    binding: |control_state|::ControllerBinding<Actors>,
+    intents: @mutable |control_state|::IntentSet<Actors>,
+    device: u32,
+    command: |control_state|::Command
+)
+    requires Actors >= 1
+{
     let source: |control_state|::ControlSource<Actors> = binding.source;
     transition source {
         |control_state|::ControlSource::Input { device as selected } -> manual(binding.actor, intents, device, command, selected),
         |control_state|::ControlSource::Pursuit { target } -> done()
     }
-    machine manual(actor: u64, intents: @mutable |control_state|::IntentSet<Actors>, device: u32, command: |control_state|::Command, selected: u32)
-    requires Actors >= 1 {
-        transition selected == device && actor < Actors { true -> write(actor, intents, command), _ -> done() }
+    machine manual(
+        actor: u64,
+        intents: @mutable |control_state|::IntentSet<Actors>,
+        device: u32,
+        command: |control_state|::Command,
+        selected: u32
+    )
+        requires Actors >= 1
+    {
+        transition selected == device && actor < Actors {
+            true -> write(actor, intents, command),
+            _ -> done()
+        }
     }
-    machine write(actor: u64, intents: @mutable |control_state|::IntentSet<Actors>, command: |control_state|::Command)
-    requires Actors >= 1 && actor < Actors {
+    machine write(
+        actor: u64,
+        intents: @mutable |control_state|::IntentSet<Actors>,
+        command: |control_state|::Command
+    )
+        requires Actors >= 1 && actor < Actors
+    {
         intents.items[actor] = command;
     }
-    machine done() {}
+    machine done() {
+    }
 }

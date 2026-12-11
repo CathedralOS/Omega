@@ -179,9 +179,6 @@ open a concrete bug in `TASKS.md` for that failure.
 - **Linux AArch64 (`linux_arm64`):** run
   `linux_cli_entry_receives_kernel_argument_bytes` with the Build launcher
   (`source-rust/application/tests/fixtures/arguments/run/launcher_round_trip/build_launcher/build.omg`).
-- **Desktop GUI programs (for example [Hollow](../../../samples/programs/gui/dungeon_crawler/README.md)):**
-  verify movement and rendering via an automated input/framebuffer test harness
-  rather than manual window-focus checks.
 
 ## Closure rule
 

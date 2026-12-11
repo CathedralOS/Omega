@@ -62,6 +62,21 @@ target/release/omega --build-dir build/hollow samples/programs/gui/dungeon_crawl
 Launch the path printed by the compiler. The Linux window uses an X11 display
 on a local Unix socket.
 
+## Headless input and framebuffer test
+
+Run the registered tests from the repository root. This staged build compares
+the Psi and native runs on Linux x86-64.
+
+```sh
+env -u DISPLAY -u WAYLAND_DISPLAY target/release/omega build --compare-tests --target linux_x86_64 samples/programs/gui/dungeon_crawler/build.omg
+```
+
+One test checks the initial HUD and sprite pixels in the rasterized framebuffer.
+The other feeds eight east-input ticks and one release tick into the same control
+and simulation machines the window backends use. It checks position, facing,
+the sprite at its new location, and the restored floor at the old location. Both
+tests run without a window, a clock, or host keyboard events.
+
 ## Acceptance
 
 Check the Linux x86-64 game, engine, campaign and component sources together

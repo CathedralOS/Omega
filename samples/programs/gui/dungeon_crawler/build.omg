@@ -1,3 +1,4 @@
+use headless_test.omg;
 use linux.omg;
 use macos.omg;
 use windows.omg;
@@ -11,7 +12,9 @@ use {omega}/language/core/process/process_exit.omg as process;
 use {omega}/language/core/authority/time_authority.omg as time;
 use {omega}/language/core/memory/unsafe.omg as trust;
 
-machine build(builder: @mutable BuildPlan) {
+machine build(
+    builder: @mutable BuildPlan
+) {
     builder.product = BuildProduct::Application { name: "dungeon_crawler" };
     builder.identifier = "com.omega.dungeon-crawler";
     Build::enable_unsafe::<|trust|::ForeignCodeExecution>(builder);
@@ -44,15 +47,27 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, macos_x86_64::ProgramEntry, |linux|::entry_start);
     Build::bind(builder, linux_x86_64::ProgramEntry, |linux|::entry_start);
     Build::bind(builder, linux_arm64::ProgramEntry, |linux|::entry_start);
-    Build::bind_native::<|windows|::WindowsDisplaySync::flush>(builder, windows_x86_64, |native|::ForeignBinding::DllImport {
-        import: |native|::DllImport::PeByName { library: "dwmapi.dll", export: "DwmFlush" }
-    });
-    Build::bind_native::<|windows|::WindowsDisplaySync::query_counter>(builder, windows_x86_64, |native|::ForeignBinding::DllImport {
-        import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "QueryPerformanceCounter" }
-    });
-    Build::bind_native::<|windows|::WindowsDisplaySync::query_frequency>(builder, windows_x86_64, |native|::ForeignBinding::DllImport {
-        import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "QueryPerformanceFrequency" }
-    });
+    Build::bind_native::<|windows|::WindowsDisplaySync::flush>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "dwmapi.dll", export: "DwmFlush" }
+        }
+    );
+    Build::bind_native::<|windows|::WindowsDisplaySync::query_counter>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "QueryPerformanceCounter" }
+        }
+    );
+    Build::bind_native::<|windows|::WindowsDisplaySync::query_frequency>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "QueryPerformanceFrequency" }
+        }
+    );
     // Linux x86-64 direct syscalls for X11 Unix socket + monotonic clock.
     Build::select_provider::<|linux|::LinuxX11Syscall, |linux|::LinuxX86X11>(builder, linux_x86_64);
     Build::bind_native::<|linux|::LinuxX86X11Syscall::socket>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 41 });
@@ -73,5 +88,6 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind_native::<|linux|::LinuxArm64X11Syscall::ppoll>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 73 });
     Build::bind_native::<|linux|::LinuxArm64X11Syscall::close>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 57 });
     Build::bind_native::<|linux|::LinuxArm64X11Syscall::clock_gettime>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 113 });
+    _ = builder.tests.group::<|headless_test|::HeadlessTests::run>();
     builder.subsystem = Subsystem::Gui;
 }
