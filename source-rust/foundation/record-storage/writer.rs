@@ -202,19 +202,19 @@ impl RecordWriter {
     }
 
     #[inline]
-    pub fn write_var_u64(&mut self, mut value: u64) -> Result<(), RecordError> {
-        if value < 0x80 {
-            return self.extend(&[value as u8]);
+    pub fn write_var_u64(&mut self, mut remaining_value: u64) -> Result<(), RecordError> {
+        if remaining_value < 0x80 {
+            return self.extend(&[remaining_value as u8]);
         }
-        let mut buf = [0u8; 10];
-        let mut len = 0;
-        while value >= 0x80 {
-            buf[len] = (value as u8) | 0x80;
-            value >>= 7;
-            len += 1;
+        let mut encoded_bytes = [0u8; 10];
+        let mut encoded_byte_count = 0;
+        while remaining_value >= 0x80 {
+            encoded_bytes[encoded_byte_count] = (remaining_value as u8) | 0x80;
+            remaining_value >>= 7;
+            encoded_byte_count += 1;
         }
-        buf[len] = value as u8;
-        self.extend(&buf[..=len])
+        encoded_bytes[encoded_byte_count] = remaining_value as u8;
+        self.extend(&encoded_bytes[..=encoded_byte_count])
     }
 
     #[inline]

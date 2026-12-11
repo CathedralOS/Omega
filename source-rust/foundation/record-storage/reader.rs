@@ -98,33 +98,33 @@ impl<'bytes, Context> RecordReader<'bytes, Context> {
 
     #[inline]
     pub fn read_var_u64(&mut self) -> Result<u64, RecordError> {
-        let first = *self
+        let first_byte = *self
             .bytes
             .get(self.position)
             .ok_or_else(|| self.error("truncated value"))?;
         self.position += 1;
-        if first < 0x80 {
-            return Ok(u64::from(first));
+        if first_byte < 0x80 {
+            return Ok(u64::from(first_byte));
         }
-        let mut value = u64::from(first & 0x7f);
-        let mut shift = 7u32;
+        let mut decoded_value = u64::from(first_byte & 0x7f);
+        let mut bit_shift = 7u32;
         loop {
-            let byte = *self
+            let encoded_byte = *self
                 .bytes
                 .get(self.position)
                 .ok_or_else(|| self.error("truncated value"))?;
             self.position += 1;
-            if shift == 63 {
-                if byte > 1 {
+            if bit_shift == 63 {
+                if encoded_byte > 1 {
                     return Err(self.error("varint overflow"));
                 }
-                return Ok(value | (u64::from(byte) << 63));
+                return Ok(decoded_value | (u64::from(encoded_byte) << 63));
             }
-            value |= u64::from(byte & 0x7f) << shift;
-            if byte < 0x80 {
-                return Ok(value);
+            decoded_value |= u64::from(encoded_byte & 0x7f) << bit_shift;
+            if encoded_byte < 0x80 {
+                return Ok(decoded_value);
             }
-            shift += 7;
+            bit_shift += 7;
         }
     }
 
