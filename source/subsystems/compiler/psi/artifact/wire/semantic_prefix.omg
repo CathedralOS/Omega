@@ -4,9 +4,13 @@
 // slots per encoded identity, reused on each invocation.
 use {psi_declaration_encoding}/wire.omg as records;
 use {psi_declaration_encoding}/error.omg as err;
+use {wire}/codec_bytes.omg as bytes;
 use {wire}/cursor.omg;
 use {wire}/fnv1a.omg as fnv;
 use loading_and_sections.omg as loading;
+
+const SEMANTIC_MAGIC: [u8; 8] = "PSITERM\0";
+const SEMANTIC_MARKERS: u32 = 322u32 | (143u32 << 16u32);
 
 public data CallableEntry [copy] {
     case None;
@@ -26,6 +30,80 @@ public data IdentitySlot [copy] {
     end: u64;
 }
 
+// The intern table owns UTF-8 validation and uniqueness. Its live rows
+// exclude the empty identity at index zero, which is always emitted first.
+public machine encode_semantic_prefix(
+    out: @mutable [u8],
+    entry: CallableEntry,
+    identity_text: @[u8],
+    live_identities: @[IdentitySlot]
+) -> |bytes|::WriteResult
+    terminates?
+{
+    let header: |bytes|::WriteResult = |bytes|::encode_header(out, 0, @SEMANTIC_MAGIC, SEMANTIC_MARKERS);
+    mutable writer: |records|::WireWriter = |records|::writer_new();
+    writer.offset = header.next_pos;
+    transition {
+        !header.ok || live_identities.length >= |records|::U32_MAX_U64 -> |bytes|::WriteResult { ok: false, next_pos: 0 },
+        !write_entry(out, @mutable writer, entry) -> |bytes|::WriteResult { ok: false, next_pos: 0 },
+        |records|::write_len(@mutable writer, out, live_identities.length + 1) != |err|::CODEC_OK -> |bytes|::WriteResult { ok: false, next_pos: 0 },
+        |records|::write_u32(@mutable writer, out, 0) != |err|::CODEC_OK -> |bytes|::WriteResult { ok: false, next_pos: 0 },
+        !write_identities(out, @mutable writer, identity_text, live_identities, 0) -> |bytes|::WriteResult { ok: false, next_pos: 0 },
+        _ -> |bytes|::WriteResult { ok: true, next_pos: writer.offset }
+    }
+}
+
+machine write_entry(
+    out: @mutable [u8],
+    writer: @mutable |records|::WireWriter,
+    entry: CallableEntry
+) -> bool
+    terminates?
+{
+    match entry {
+        CallableEntry::None -> (|records|::write_u8(writer, out, 0) == |err|::CODEC_OK),
+        CallableEntry::Machine { id } -> write_callable(out, writer, 1, id),
+        CallableEntry::Boundary { id } -> write_callable(out, writer, 2, id)
+    }
+}
+
+machine write_callable(
+    out: @mutable [u8],
+    writer: @mutable |records|::WireWriter,
+    tag: u8,
+    id: u64
+) -> bool
+    terminates?
+{
+    id != 0 && |records|::write_u8(writer, out, 1) == |err|::CODEC_OK && |records|::write_u8(writer, out, tag) == |err|::CODEC_OK && |records|::write_id(
+        writer,
+        out,
+        id
+    ) == |err|::CODEC_OK
+}
+
+machine write_identities(
+    out: @mutable [u8],
+    writer: @mutable |records|::WireWriter,
+    identity_text: @[u8],
+    live_identities: @[IdentitySlot],
+    identity_index: u64
+) -> bool
+    terminates?
+{
+    transition identity_index < live_identities.length {
+        true -> {
+            let row: IdentitySlot = live_identities[identity_index];
+            transition {
+                row.start >= row.end || row.end > identity_text.length -> false,
+                |records|::write_string(writer, out, @identity_text[row.start..row.end]) != |err|::CODEC_OK -> false,
+                _ -> write_identities(out, writer, identity_text, live_identities, identity_index + 1)
+            }
+        },
+        _ -> true
+    }
+}
+
 public machine decode_semantic_prefix(
     encoded: @[u8],
     slots: @mutable [IdentitySlot],
@@ -34,10 +112,8 @@ public machine decode_semantic_prefix(
     terminates?
 {
     mutable pos: |cursor|::Cursor = |cursor|::cursor_new();
-    let magic: [u8; 8] = "PSITERM\0";
     // The generic header reads one little-endian u32. Here it contains two u16 markers.
-    let markers: u32 = 321u32 | (143u32 << 16u32);
-    let header: |cursor|::HeaderResult = |cursor|::decode_header(encoded, @mutable pos, @magic, markers);
+    let header: |cursor|::HeaderResult = |cursor|::decode_header(encoded, @mutable pos, @SEMANTIC_MAGIC, SEMANTIC_MARKERS);
     transition header.status {
         |cursor|::HEADER_OK -> {
             mutable records_pos: |records|::WireReader = |records|::WireReader { offset: pos.offset };

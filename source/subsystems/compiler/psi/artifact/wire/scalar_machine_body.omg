@@ -1,16 +1,18 @@
 // Canonical Terminal Machine, BlockRow, OperationRow and Contract for an
-// effect-free, single-block scalar machine.
+// effect-free, single-block machine using scalar values.
 use {wire}/cursor.omg;
 use {psi_declaration_encoding}/places.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as err;
 use {psi_callable_encoding}/machine_declarations.omg as declaration;
 use {psi_callable_encoding}/contracts.omg as contract;
+use terminator_wire/terminator_wire.omg as terminator;
 
 public const INTEGER_CONSTANT: u8 = 1;
 public const WRAPPING_INTEGER_ADD: u8 = 3;
 public const INTEGER_EQUAL: u8 = 11;
 public const SCALAR_CALL: u8 = 33;
+const UNIT_RESULT: u8 = 255;
 
 public data DirectCallSite [copy] {
     block: u64;
@@ -18,7 +20,7 @@ public data DirectCallSite [copy] {
     callee: u64;
 }
 
-// Only these scalar forms are admitted into the checked, effect-free graph.
+// The checked graph models scalar values and unit results.
 public data ScalarType [copy] {
     tag: u8;
     width: u16;
@@ -50,6 +52,11 @@ public machine signed_type(
 public machine unknown_type(
 ) -> ScalarType {
     ScalarType { tag: 0, width: 0, signed: false }
+}
+
+public machine unit_result_type(
+) -> ScalarType {
+    ScalarType { tag: UNIT_RESULT, width: 0, signed: false }
 }
 
 public machine is_boolean(
@@ -323,18 +330,34 @@ machine block(
                     body.operation_count = count.value as u64;
                     transition {
                         !count.ok || body.operation_count > ops.length -> false,
-                        !read_operations(bytes, pos, ops, sites, 0, body, arguments, count.value as u64, 0) || !byte_is(bytes, pos, 2) -> false,
-                        _ -> {
-                            let edge: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
-                            let value: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
-                            body.return_edge = edge.value;
-                            body.return_value = value.value;
-                            edge.value != 0 && value.value != 0 && count_is(bytes, pos, 0) && byte_is(bytes, pos, 0)
-                        }
+                        !read_operations(bytes, pos, ops, sites, 0, body, arguments, count.value as u64, 0) -> false,
+                        _ -> read_return(bytes, pos, body)
                     }
                 }
             }
         }
+    }
+}
+
+machine read_return(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    body: @mutable ScalarBodyResult
+) -> bool
+    terminates?
+{
+    let tag: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
+    let edge: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+    body.return_edge = edge.value;
+    transition {
+        !tag.ok || !edge.ok || edge.value == 0 -> false,
+        tag.value == |terminator|::TAG_RETURN -> {
+            let value: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+            body.return_value = value.value;
+            value.ok && value.value != 0 && count_is(bytes, pos, 0) && byte_is(bytes, pos, 0)
+        },
+        tag.value == |terminator|::TAG_RETURN_UNIT -> (count_is(bytes, pos, 0) && byte_is(bytes, pos, 0)),
+        _ -> false
     }
 }
 
@@ -444,6 +467,10 @@ machine signature(
                 !equal_fields(bytes, first, start, size) || !byte_is(bytes, pos, 0) -> false,
                 body.parameter_count > values.length || !count_is(bytes, pos, body.parameter_count) -> false,
                 !parameters_and_order(bytes, pos, values, body.parameter_count, 0) || !count_is(bytes, pos, 0) -> false,
+                body.return_value == 0 -> {
+                    body.result = ScalarValue { id: 0, scalar_type: unit_result_type() };
+                    byte_is(bytes, pos, |contract|::MACHINE_RESULT_UNIT) && contract_tail(bytes, pos)
+                },
                 !byte_is(bytes, pos, |contract|::MACHINE_RESULT_SCALAR) -> false,
                 _ -> {
                     body.result = value_decl(bytes, pos);
@@ -509,7 +536,7 @@ machine check_values(
 {
     transition {
         i == body.operation_count -> {
-            same_type(value_type(params, body.parameter_count, ops, i, body.return_value), body.result.scalar_type)
+            body.return_value == 0 || same_type(value_type(params, body.parameter_count, ops, i, body.return_value), body.result.scalar_type)
         },
         i >= ops.length -> false,
         _ -> {

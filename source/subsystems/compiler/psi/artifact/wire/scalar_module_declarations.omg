@@ -314,6 +314,7 @@ machine scalar_identity(
         width != 0 && text.length > 32 && text[32] == 105 -> |body|::signed_type(width),
         width != 0 -> |body|::unsigned_type(width),
         text.length == boolean.length && piece(text, 0, @boolean[..], 0) -> |body|::boolean_type(),
+        text.length == 4 && piece(text, 0, "unit", 0) -> |body|::unit_result_type(),
         _ -> |body|::unknown_type()
     }
 }
