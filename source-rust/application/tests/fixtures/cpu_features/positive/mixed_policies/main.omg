@@ -1,20 +1,17 @@
 use {omega}/language/core/hardware/x86_64.omg as x86;
 
-machine main()
+trait CpuQueries {
+    machine check()
+        crashes? Trap;
+}
+
+machine guaranteed_feature()
+    satisfies CpuQueries::check
     crashes? Trap
 {
     transition |x86|::cpu_supports(|x86|::Feature::Avx) {
-        true -> check_disabled(),
+        true -> done(),
         false -> unexpected()
-    }
-
-    machine check_disabled()
-        crashes? Trap
-    {
-        transition |x86|::cpu_supports(|x86|::Feature::CompareExchange16Bytes) {
-            true -> unexpected(),
-            false -> done()
-        }
     }
 
     machine done() {}
@@ -25,3 +22,23 @@ machine main()
         crash Trap;
     }
 }
+
+machine disabled_feature()
+    satisfies CpuQueries::check
+    crashes? Trap
+{
+    transition |x86|::cpu_supports(|x86|::Feature::CompareExchange16Bytes) {
+        true -> unexpected(),
+        false -> done()
+    }
+
+    machine done() {}
+
+    machine unexpected()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
+
+machine main() {}

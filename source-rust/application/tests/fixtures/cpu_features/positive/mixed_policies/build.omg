@@ -23,4 +23,5 @@ machine build(
         policy: CpuFeaturePolicy::Runtime
     };
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    _ = builder.tests.group::<|app|::CpuQueries::check>();
 }
