@@ -1,0 +1,8 @@
+use domain_predicates_and_numeric_contracts_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage05_domain_predicates_and_numeric_contracts" };
+    _ = builder.tests.group::<|tests|::Stage05DomainPredicatesAndNumericContractsTests::run>();
+}

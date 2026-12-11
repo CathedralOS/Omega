@@ -1,0 +1,376 @@
+// Stage 05 indexed domain predicate formation and carrier-family admission.
+// Mirrors `read/clauses/domain_predicate_forms.rs` with O(1) header pre-filters,
+// single-fact zero-stack fast paths, and flat input registration.
+
+public const STATUS_OK: u64 = 0u64;
+public const STATUS_FOREIGN: u64 = 1u64;
+
+public const CARRIER_BINDING_NONE: u64 = 0u64;
+public const CARRIER_BINDING_INTEGER_WIDTH: u64 = 1u64;
+public const CARRIER_BINDING_GENERIC_TYPE: u64 = 2u64;
+
+public const FAMILY_OTHER: u64 = 0u64;
+public const FAMILY_FIXED_SIGNED: u64 = 1u64;
+public const FAMILY_FIXED_UNSIGNED: u64 = 2u64;
+public const FAMILY_UNBOUNDED_SIGNED: u64 = 3u64;
+public const FAMILY_UNBOUNDED_UNSIGNED: u64 = 4u64;
+
+public const FACT_EXPRESSION: u64 = 0u64;
+public const FACT_MEMBERSHIP: u64 = 1u64;
+public const FACT_PROPOSITION: u64 = 2u64;
+
+public const EXPR_OTHER: u64 = 0u64;
+public const EXPR_AND: u64 = 1u64;
+
+public data DomainHeaderRow [copy] {
+    symbol: u64;
+    subject_symbol: u64;
+    carrier_binding: u64;
+    has_direct_index_telescope: bool;
+    index_param_count: u64;
+    has_access_policy: bool;
+    content_projection_count: u64;
+    has_cleanup_selection: bool;
+    operator_count: u64;
+    has_alias: bool;
+    has_classification: bool;
+    has_semantic_roles: bool;
+    target_is_scalar: bool;
+}
+
+public data DomainBinderRow [copy] {
+    symbol: u64;
+    parent_symbol: u64;
+    is_const: bool;
+    has_bounds: bool;
+    scalar_type_tag: u64;
+}
+
+public data DomainFactRow [copy] {
+    kind: u64;
+    reads_any_binder: bool;
+}
+
+public data CarrierAdmissionResult [copy] {
+    admitted: bool;
+    use_integer_families: bool;
+}
+
+public data ExprNodeRow [copy] {
+    kind: u64;
+    has_clause_truth: bool;
+    left_idx: u64;
+    right_idx: u64;
+}
+
+public data FlattenResult [copy] {
+    status: u64;
+    count: u64;
+    used_stack: bool;
+}
+
+public data PredicateParamOut [copy] {
+    symbol: u64;
+    value_id: u64;
+    scalar_type_tag: u64;
+}
+
+public data RegisterInputsResult [copy] {
+    status: u64;
+    count: u64;
+}
+
+machine header_is_plain_predicate(
+    h: DomainHeaderRow
+) -> bool {
+    !h.has_access_policy && h.content_projection_count == 0u64 && !h.has_cleanup_selection && h.operator_count == 0u64 && !h.has_alias && !h.has_classification
+        && !h.has_semantic_roles
+}
+
+machine all_const_unbound_loop(
+    binders: @[DomainBinderRow],
+    idx: u64
+) -> bool
+    requires idx <= binders.length
+    terminates?
+{
+    match idx >= binders.length {
+        true -> true,
+        false -> {
+            let b: DomainBinderRow = binders[idx];
+            match !b.is_const || b.has_bounds {
+                true -> false,
+                false -> all_const_unbound_loop(binders, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine scan_bound_facts_loop(
+    facts: @[DomainFactRow],
+    idx: u64,
+    any_reads_binder: bool
+) -> u64
+    requires idx <= facts.length
+    terminates?
+{
+    // Returns 0 if invalid fact kind, 1 if valid and no binder read, 2 if valid and binder read.
+    match idx >= facts.length {
+        true ->
+            match any_reads_binder {
+                true -> 2u64,
+                false -> 1u64
+            },
+        false -> {
+            let f: DomainFactRow = facts[idx];
+            match f.kind != FACT_EXPRESSION && f.kind != FACT_MEMBERSHIP {
+                true -> 0u64,
+                false -> scan_bound_facts_loop(facts, idx + 1u64, any_reads_binder || f.reads_any_binder)
+            }
+        }
+    }
+}
+
+// Mirrors Program::has_bound_scalar_predicate, checking O(1) header fields
+// before binder/fact/telescope checks.
+public machine has_bound_scalar_predicate(
+    header: DomainHeaderRow,
+    binders: @[DomainBinderRow],
+    facts: @[DomainFactRow]
+) -> bool
+    terminates?
+{
+    match binders.length == 0u64 || facts.length == 0u64 || !header_is_plain_predicate(header) {
+        true -> false,
+        false -> {
+            let width_carrier: bool = header.carrier_binding == CARRIER_BINDING_INTEGER_WIDTH;
+            match !all_const_unbound_loop(binders, 0u64) || !header.has_direct_index_telescope || (!width_carrier && !header.target_is_scalar) {
+                true -> false,
+                false -> {
+                    let scan: u64 = scan_bound_facts_loop(facts, 0u64, false);
+                    match width_carrier {
+                        true -> scan > 0u64,
+                        false -> scan == 2u64
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine all_expression_facts_loop(
+    facts: @[DomainFactRow],
+    idx: u64
+) -> bool
+    requires idx <= facts.length
+    terminates?
+{
+    match idx >= facts.length {
+        true -> true,
+        false ->
+            match facts[idx].kind != FACT_EXPRESSION {
+                true -> false,
+                false -> all_expression_facts_loop(facts, idx + 1u64)
+            }
+    }
+}
+
+// Mirrors Program::admitted_domain_carrier_families, checking O(1) header
+// fields, binder count, and non-empty facts before carrier-family analysis.
+public machine classify_admitted_carrier_families(
+    header: DomainHeaderRow,
+    binders: @[DomainBinderRow],
+    facts: @[DomainFactRow],
+    has_admitted_integer_families: bool
+) -> CarrierAdmissionResult
+    terminates?
+{
+    match !header_is_plain_predicate(header) || binders.length != 1u64 || facts.length == 0u64 || header.carrier_binding != CARRIER_BINDING_GENERIC_TYPE
+            || header.index_param_count > 0u64 || !header.has_direct_index_telescope {
+        true -> CarrierAdmissionResult { admitted: false, use_integer_families: false },
+        false ->
+            match binders[0u64].has_bounds || !all_expression_facts_loop(facts, 0u64) {
+                true -> CarrierAdmissionResult { admitted: false, use_integer_families: false },
+                false -> CarrierAdmissionResult {
+                        admitted: true,
+                        use_integer_families: has_admitted_integer_families
+                    }
+            }
+    }
+}
+
+machine flatten_and_stack_loop(
+    nodes: @[ExprNodeRow],
+    stack: @mutable [u64],
+    sp: u64,
+    out_conjuncts: @mutable [u64],
+    out_count: u64,
+    steps_left: u64
+) -> FlattenResult
+    requires sp <= stack.length && stack.length <= 64u64
+    requires out_count <= out_conjuncts.length
+    ensures result.count <= out_conjuncts.length
+    terminates?
+{
+    match sp == 0u64 {
+        true -> FlattenResult { status: STATUS_OK, count: out_count, used_stack: true },
+        false ->
+            match steps_left == 0u64 {
+                true -> FlattenResult { status: STATUS_FOREIGN, count: 0u64, used_stack: true },
+                false -> {
+                    let cur: u64 = stack[sp - 1u64];
+                    let next_sp: u64 = sp - 1u64;
+                    match cur >= nodes.length {
+                        true -> flatten_and_stack_loop(nodes, stack, next_sp, out_conjuncts, out_count, steps_left - 1u64),
+                        false -> {
+                            let node: ExprNodeRow = nodes[cur];
+                            match node.kind == EXPR_AND && !node.has_clause_truth {
+                                true ->
+                                    match next_sp + 2u64 > stack.length {
+                                        true -> FlattenResult { status: STATUS_FOREIGN, count: 0u64, used_stack: true },
+                                        false -> {
+                                            stack[next_sp] = node.right_idx;
+                                            stack[next_sp + 1u64] = node.left_idx;
+                                            flatten_and_stack_loop(nodes, stack, next_sp + 2u64, out_conjuncts, out_count, steps_left - 1u64)
+                                        }
+                                    },
+                                false ->
+                                    match out_count >= out_conjuncts.length {
+                                        true -> FlattenResult { status: STATUS_FOREIGN, count: 0u64, used_stack: true },
+                                        false -> {
+                                            out_conjuncts[out_count] = cur;
+                                            flatten_and_stack_loop(nodes, stack, next_sp, out_conjuncts, out_count + 1u64, steps_left - 1u64)
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors conjunction splitting in form_domain_predicate_for_carrier with a
+// zero-stack fast path for single non-And facts.
+public machine flatten_and_conjuncts(
+    nodes: @[ExprNodeRow],
+    root_idx: u64,
+    out_conjuncts: @mutable [u64]
+) -> FlattenResult
+    ensures result.count <= out_conjuncts.length
+    terminates?
+{
+    match root_idx >= nodes.length {
+        true -> FlattenResult { status: STATUS_OK, count: 0u64, used_stack: false },
+        false -> {
+            let root: ExprNodeRow = nodes[root_idx];
+            match root.kind != EXPR_AND || root.has_clause_truth {
+                true ->
+                    match out_conjuncts.length == 0u64 {
+                        true -> FlattenResult { status: STATUS_FOREIGN, count: 0u64, used_stack: false },
+                        false -> {
+                            out_conjuncts[0u64] = root_idx;
+                            FlattenResult { status: STATUS_OK, count: 1u64, used_stack: false }
+                        }
+                    },
+                false -> {
+                    mutable stack: [u64; 16] = [
+                        root.right_idx,
+                        root.left_idx,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64
+                    ];
+                    flatten_and_stack_loop(nodes, @mutable stack[..], 2u64, out_conjuncts, 0u64, 64u64)
+                }
+            }
+        }
+    }
+}
+
+machine contains_param_symbol_loop(
+    out_params: @[PredicateParamOut],
+    count: u64,
+    idx: u64,
+    sym: u64
+) -> bool
+    requires idx <= count && count <= out_params.length
+    terminates?
+{
+    match idx >= count {
+        true -> false,
+        false ->
+            match out_params[idx].symbol == sym {
+                true -> true,
+                false -> contains_param_symbol_loop(out_params, count, idx + 1u64, sym)
+            }
+    }
+}
+
+machine register_binders_loop(
+    domain_symbol: u64,
+    binders: @[DomainBinderRow],
+    idx: u64,
+    out_params: @mutable [PredicateParamOut],
+    count: u64
+) -> RegisterInputsResult
+    requires idx <= binders.length
+    requires count <= out_params.length
+    ensures result.count <= out_params.length
+    terminates?
+{
+    match idx >= binders.length {
+        true -> RegisterInputsResult { status: STATUS_OK, count: count },
+        false -> {
+            let b: DomainBinderRow = binders[idx];
+            let dup: bool = contains_param_symbol_loop(@out_params[..], count, 0u64, b.symbol);
+            match b.symbol == 0u64 || b.parent_symbol != domain_symbol || dup || count >= out_params.length {
+                true -> RegisterInputsResult { status: STATUS_FOREIGN, count: 0u64 },
+                false -> {
+                    out_params[count] = PredicateParamOut {
+                        symbol: b.symbol,
+                        value_id: count + 1u64,
+                        scalar_type_tag: b.scalar_type_tag
+                    };
+                    register_binders_loop(domain_symbol, binders, idx + 1u64, out_params, count + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors Program::form_domain_predicate parameter registration.
+public machine register_domain_predicate_inputs(
+    domain_symbol: u64,
+    subject_symbol: u64,
+    subject_parent: u64,
+    subject_scalar_tag: u64,
+    binders: @[DomainBinderRow],
+    out_params: @mutable [PredicateParamOut]
+) -> RegisterInputsResult
+    ensures result.count <= out_params.length
+    terminates?
+{
+    match subject_symbol == 0u64 || subject_parent != domain_symbol || out_params.length == 0u64 {
+        true -> RegisterInputsResult { status: STATUS_FOREIGN, count: 0u64 },
+        false -> {
+            out_params[0u64] = PredicateParamOut {
+                symbol: subject_symbol,
+                value_id: 1u64,
+                scalar_type_tag: subject_scalar_tag
+            };
+            register_binders_loop(domain_symbol, binders, 0u64, out_params, 1u64)
+        }
+    }
+}

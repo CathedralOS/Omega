@@ -1,0 +1,256 @@
+// Stage 05 numeric source contract validation against the catalog signature.
+// Mirrors `read/clauses/numeric_contracts.rs` with upfront result/roster
+// checks and empty-requires/empty-routes fast paths.
+
+use domain_predicate_forms.omg as dpf;
+
+public const CONTRACT_REQUIRES: u64 = 0u64;
+public const CONTRACT_ENSURES: u64 = 1u64;
+public const CONTRACT_CRASHES: u64 = 2u64;
+public const CONTRACT_ENSURES_FOR_CASE: u64 = 3u64;
+
+public const CRASH_CEILING_DECLARED_NONE: u64 = 0u64;
+public const CRASH_CEILING_AUTHORED: u64 = 1u64;
+public const CRASH_CEILING_INFERRED: u64 = 2u64;
+
+public data NumericContractRow [copy] {
+    kind: u64;
+    has_binding: bool;
+    facts_span_valid: bool;
+    fact_count: u64;
+    cause_id: u64;
+    clauses_hash: u64;
+}
+
+public data NumericSourceInput [copy] {
+    has_scalar_result: bool;
+    has_contract_roster: bool;
+    catalog_requires_count: u64;
+    catalog_requires_hash: u64;
+    crash_ceiling_kind: u64;
+    catalog_routes_count: u64;
+    catalog_routes_hash: u64;
+}
+
+public data NumericValidationResult [copy] {
+    status: u64;
+    requires_count: u64;
+    ensures_checked: u64;
+    routes_count: u64;
+    skipped_empty_requires_canon: bool;
+    skipped_empty_routes_canon: bool;
+}
+
+machine scan_numeric_contracts_loop(
+    contracts: @[NumericContractRow],
+    idx: u64,
+    req_count: u64,
+    req_hash: u64,
+    ens_count: u64,
+    route_count: u64,
+    route_hash: u64
+) -> NumericValidationResult
+    requires idx <= contracts.length
+    requires req_count <= 1000000u64
+    requires ens_count <= 1000000u64
+    requires route_count <= 1000000u64
+    terminates?
+{
+    match idx >= contracts.length {
+        true ->
+            NumericValidationResult {
+                status: |dpf|::STATUS_OK,
+                requires_count: req_count,
+                ensures_checked: ens_count,
+                routes_count: route_count,
+                skipped_empty_requires_canon: false,
+                skipped_empty_routes_canon: false
+            },
+        false -> {
+            let c: NumericContractRow = contracts[idx];
+            match c.has_binding || !c.facts_span_valid {
+                true ->
+                    NumericValidationResult {
+                        status: |dpf|::STATUS_FOREIGN,
+                        requires_count: 0u64,
+                        ensures_checked: 0u64,
+                        routes_count: 0u64,
+                        skipped_empty_requires_canon: false,
+                        skipped_empty_routes_canon: false
+                    },
+                false ->
+                    match c.kind == CONTRACT_REQUIRES {
+                        true -> {
+                            let add_r: u64 = match c.fact_count <= 1000000u64 - req_count {
+                                true -> req_count + c.fact_count,
+                                false -> 1000000u64
+                            };
+                            scan_numeric_contracts_loop(contracts, idx + 1u64, add_r, req_hash ^ c.clauses_hash, ens_count, route_count, route_hash)
+                        },
+                        false ->
+                            match c.kind == CONTRACT_ENSURES {
+                                true -> {
+                                    let add_e: u64 = match c.fact_count <= 1000000u64 - ens_count {
+                                        true -> ens_count + c.fact_count,
+                                        false -> 1000000u64
+                                    };
+                                    scan_numeric_contracts_loop(contracts, idx + 1u64, req_count, req_hash, add_e, route_count, route_hash)
+                                },
+                                false ->
+                                    match c.kind == CONTRACT_CRASHES {
+                                        true -> {
+                                            // Empty facts produce a single Truth crash route.
+                                            let delta: u64 = match c.fact_count == 0u64 {
+                                                true -> 1u64,
+                                                false -> c.fact_count
+                                            };
+                                            let add_rt: u64 = match delta <= 1000000u64 - route_count {
+                                                true -> route_count + delta,
+                                                false -> 1000000u64
+                                            };
+                                            scan_numeric_contracts_loop(
+                                                contracts,
+                                                idx + 1u64,
+                                                req_count,
+                                                req_hash,
+                                                ens_count,
+                                                add_rt,
+                                                route_hash ^ c.clauses_hash ^ c.cause_id
+                                            )
+                                        },
+                                        false ->
+                                            NumericValidationResult {
+                                                status: |dpf|::STATUS_FOREIGN,
+                                                requires_count: 0u64,
+                                                ensures_checked: 0u64,
+                                                routes_count: 0u64,
+                                                skipped_empty_requires_canon: false,
+                                                skipped_empty_routes_canon: false
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine accum_hashes_loop(
+    contracts: @[NumericContractRow],
+    idx: u64,
+    for_routes: bool,
+    acc: u64
+) -> u64
+    requires idx <= contracts.length
+    terminates?
+{
+    match idx >= contracts.length {
+        true -> acc,
+        false -> {
+            let c: NumericContractRow = contracts[idx];
+            match for_routes {
+                true ->
+                    match c.kind == CONTRACT_CRASHES {
+                        true -> accum_hashes_loop(contracts, idx + 1u64, true, acc ^ c.clauses_hash ^ c.cause_id),
+                        false -> accum_hashes_loop(contracts, idx + 1u64, true, acc)
+                    },
+                false ->
+                    match c.kind == CONTRACT_REQUIRES {
+                        true -> accum_hashes_loop(contracts, idx + 1u64, false, acc ^ c.clauses_hash),
+                        false -> accum_hashes_loop(contracts, idx + 1u64, false, acc)
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors Program::numeric_contract_sources: validates scalar result and
+// contract roster upfront, then compares requires and crash routes with
+// zero-work fast paths when both sides are empty.
+public machine validate_numeric_contract_sources(
+    input: NumericSourceInput,
+    contracts: @[NumericContractRow]
+) -> NumericValidationResult
+    terminates?
+{
+    match !input.has_scalar_result || !input.has_contract_roster {
+        true ->
+            NumericValidationResult {
+                status: |dpf|::STATUS_FOREIGN,
+                requires_count: 0u64,
+                ensures_checked: 0u64,
+                routes_count: 0u64,
+                skipped_empty_requires_canon: false,
+                skipped_empty_routes_canon: false
+            },
+        false -> {
+            let scanned: NumericValidationResult = scan_numeric_contracts_loop(contracts, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+            match scanned.status != |dpf|::STATUS_OK {
+                true -> scanned,
+                false -> {
+                    let both_req_empty: bool = scanned.requires_count == 0u64 && input.catalog_requires_count == 0u64;
+                    let req_ok: bool = match both_req_empty {
+                        true -> true,
+                        false ->
+                            scanned.requires_count == input.catalog_requires_count && accum_hashes_loop(contracts, 0u64, false, 0u64) == input.catalog_requires_hash
+                    };
+                    match !req_ok {
+                        true ->
+                            NumericValidationResult {
+                                status: |dpf|::STATUS_FOREIGN,
+                                requires_count: scanned.requires_count,
+                                ensures_checked: scanned.ensures_checked,
+                                routes_count: scanned.routes_count,
+                                skipped_empty_requires_canon: both_req_empty,
+                                skipped_empty_routes_canon: false
+                            },
+                        false ->
+                            match input.crash_ceiling_kind == CRASH_CEILING_INFERRED {
+                                true ->
+                                    NumericValidationResult {
+                                        status: |dpf|::STATUS_FOREIGN,
+                                        requires_count: scanned.requires_count,
+                                        ensures_checked: scanned.ensures_checked,
+                                        routes_count: scanned.routes_count,
+                                        skipped_empty_requires_canon: both_req_empty,
+                                        skipped_empty_routes_canon: false
+                                    },
+                                false -> {
+                                    let expected_routes_count: u64 = match input.crash_ceiling_kind == CRASH_CEILING_DECLARED_NONE {
+                                        true -> 0u64,
+                                        false -> input.catalog_routes_count
+                                    };
+                                    let both_routes_empty: bool = scanned.routes_count == 0u64 && expected_routes_count == 0u64;
+                                    let routes_ok: bool = match both_routes_empty {
+                                        true -> true,
+                                        false ->
+                                            scanned.routes_count == expected_routes_count && accum_hashes_loop(contracts, 0u64, true, 0u64) == input.catalog_routes_hash
+                                    };
+                                    match !routes_ok {
+                                        true ->
+                                            NumericValidationResult {
+                                                status: |dpf|::STATUS_FOREIGN,
+                                                requires_count: scanned.requires_count,
+                                                ensures_checked: scanned.ensures_checked,
+                                                routes_count: scanned.routes_count,
+                                                skipped_empty_requires_canon: both_req_empty,
+                                                skipped_empty_routes_canon: both_routes_empty
+                                            },
+                                        false ->
+                                            NumericValidationResult {
+                                                status: |dpf|::STATUS_OK,
+                                                requires_count: scanned.requires_count,
+                                                ensures_checked: scanned.ensures_checked,
+                                                routes_count: scanned.routes_count,
+                                                skipped_empty_requires_canon: both_req_empty,
+                                                skipped_empty_routes_canon: both_routes_empty
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
