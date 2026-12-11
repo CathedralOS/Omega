@@ -1,0 +1,535 @@
+// 1:1 Omega port of
+// source-rust/subsystems/compiler/psi/artifact/wire/src/codecs/structural_wire/structural_result_wire.rs
+//
+// Encodes and decodes RouteIndex (u32 widened to u64 LE on wire),
+// ResultQualificationEstablishment, StructuralQualificationChange headers,
+// StructuralOperationResult prefixes, and reference-source validation rules.
+
+public const OK: u32 = 0u32;
+public const ERR_BUFFER_TOO_SMALL: u32 = 1u32;
+public const ERR_UNEXPECTED_END: u32 = 2u32;
+public const ERR_ZERO_IDENTITY: u32 = 3u32;
+public const ERR_ROUTE_INDEX_OUT_OF_RANGE: u32 = 4u32;
+public const ERR_INVALID_MULTIPLICITY: u32 = 5u32;
+public const ERR_COLLECTION_TOO_LONG: u32 = 6u32;
+public const ERR_NOT_REFERENCE_LEAF: u32 = 7u32;
+public const ERR_MISSING_FORMAL_INGRESS: u32 = 8u32;
+public const ERR_MISMATCHED_REFERENT_OR_ACCESS: u32 = 9u32;
+
+public const TAG_MULTIPLICITY_SINGLE: u8 = 1u8;
+public const TAG_MULTIPLICITY_MANY: u8 = 2u8;
+public const TAG_MULTIPLICITY_OPTIONAL: u8 = 3u8;
+
+public const EXTENT_WHOLE: u8 = 1u8;
+public const EXTENT_PROJECTED: u8 = 2u8;
+
+public const ESTABLISHMENT_WIRE_BYTES: u64 = 16u64;
+
+public data WireCursor [copy] {
+    code: u32;
+    offset: u64;
+}
+
+public data ReadU8 [copy] {
+    code: u32;
+    offset: u64;
+    value: u8;
+}
+
+public data ReadU32 [copy] {
+    code: u32;
+    offset: u64;
+    value: u32;
+}
+
+public data ReadU64 [copy] {
+    code: u32;
+    offset: u64;
+    value: u64;
+}
+
+public data Establishment [copy] {
+    domain: u64;
+    route: u32;
+}
+
+public data DecodeEstablishment [copy] {
+    code: u32;
+    offset: u64;
+    value: Establishment;
+}
+
+public data QualificationChangeHeader [copy] {
+    machine_id: u64;
+    edge_id: u64;
+    argument_ordinal: u32;
+    source_id: u64;
+    destination_id: u64;
+    establishment_count: u32;
+}
+
+public data DecodeQualificationChangeHeader [copy] {
+    code: u32;
+    offset: u64;
+    value: QualificationChangeHeader;
+}
+
+public data OperationResultPrefix [copy] {
+    slot_id: u64;
+    structural_type: u64;
+    multiplicity: u8;
+}
+
+public data DecodeOperationResultPrefix [copy] {
+    code: u32;
+    offset: u64;
+    value: OperationResultPrefix;
+}
+
+public data ReferenceSourceOutcome [copy] {
+    code: u32;
+    needs_package_replay: bool;
+}
+
+public machine write_u8(
+    buf: @mutable [u8],
+    offset: u64,
+    value: u8
+) -> WireCursor {
+    match offset >= buf.length {
+        true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
+        false -> {
+            buf[offset] = value;
+            WireCursor { code: OK, offset: offset + 1u64 }
+        }
+    }
+}
+
+public machine write_u32_le(
+    buf: @mutable [u8],
+    offset: u64,
+    value: u32
+) -> WireCursor {
+    match buf.length < 4u64 {
+        true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
+        false ->
+            match offset > buf.length - 4u64 {
+                true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
+                false -> {
+                    buf[offset] = (value & 255u32) as u8;
+                    buf[offset + 1u64] = ((value >> 8u32) & 255u32) as u8;
+                    buf[offset + 2u64] = ((value >> 16u32) & 255u32) as u8;
+                    buf[offset + 3u64] = ((value >> 24u32) & 255u32) as u8;
+                    WireCursor { code: OK, offset: offset + 4u64 }
+                }
+            }
+    }
+}
+
+public machine write_u64_le(
+    buf: @mutable [u8],
+    offset: u64,
+    value: u64
+) -> WireCursor {
+    let lo: u32 = (value & 4294967295u64) as u32;
+    let hi: u32 = ((value >> 32u64) & 4294967295u64) as u32;
+    let r0: WireCursor = write_u32_le(buf, offset, lo);
+    match r0.code == OK {
+        false -> r0,
+        true -> write_u32_le(buf, r0.offset, hi)
+    }
+}
+
+public machine read_u8(
+    buf: @[u8],
+    offset: u64
+) -> ReadU8 {
+    match offset >= buf.length {
+        true -> ReadU8 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u8 },
+        false -> ReadU8 { code: OK, offset: offset + 1u64, value: buf[offset] }
+    }
+}
+
+public machine read_u32_le(
+    buf: @[u8],
+    offset: u64
+) -> ReadU32 {
+    match buf.length < 4u64 {
+        true -> ReadU32 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u32 },
+        false ->
+            match offset > buf.length - 4u64 {
+                true -> ReadU32 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u32 },
+                false -> {
+                    let b0: u32 = buf[offset] as u32;
+                    let b1: u32 = (buf[offset + 1u64] as u32) << 8u32;
+                    let b2: u32 = (buf[offset + 2u64] as u32) << 16u32;
+                    let b3: u32 = (buf[offset + 3u64] as u32) << 24u32;
+                    ReadU32 { code: OK, offset: offset + 4u64, value: b0 | b1 | b2 | b3 }
+                }
+            }
+    }
+}
+
+public machine read_u64_le(
+    buf: @[u8],
+    offset: u64
+) -> ReadU64 {
+    let r0: ReadU32 = read_u32_le(buf, offset);
+    match r0.code == OK {
+        false -> ReadU64 { code: r0.code, offset: offset, value: 0u64 },
+        true -> {
+            let r1: ReadU32 = read_u32_le(buf, r0.offset);
+            match r1.code == OK {
+                false -> ReadU64 { code: r1.code, offset: offset, value: 0u64 },
+                true -> {
+                    let lo: u64 = r0.value as u64;
+                    let hi: u64 = (r1.value as u64) << 32u64;
+                    ReadU64 { code: OK, offset: r1.offset, value: lo | hi }
+                }
+            }
+        }
+    }
+}
+
+public machine encode_route_index(
+    buf: @mutable [u8],
+    offset: u64,
+    route: u32
+) -> WireCursor {
+    write_u64_le(buf, offset, route as u64)
+}
+
+public machine decode_route_index(
+    buf: @[u8],
+    offset: u64
+) -> ReadU32 {
+    let r: ReadU64 = read_u64_le(buf, offset);
+    match r.code == OK {
+        false -> ReadU32 { code: r.code, offset: offset, value: 0u32 },
+        true ->
+            match r.value > 4294967295u64 {
+                true -> ReadU32 {
+                        code: ERR_ROUTE_INDEX_OUT_OF_RANGE,
+                        offset: offset,
+                        value: 0u32
+                    },
+                false -> ReadU32 { code: OK, offset: r.offset, value: r.value as u32 }
+            }
+    }
+}
+
+public machine encode_establishment(
+    buf: @mutable [u8],
+    offset: u64,
+    est: Establishment
+) -> WireCursor {
+    match est.domain == 0u64 {
+        true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
+        false -> {
+            let r0: WireCursor = write_u64_le(buf, offset, est.domain);
+            match r0.code == OK {
+                false -> r0,
+                true -> encode_route_index(buf, r0.offset, est.route)
+            }
+        }
+    }
+}
+
+public machine decode_establishment(
+    buf: @[u8],
+    offset: u64
+) -> DecodeEstablishment {
+    let fallback: Establishment = Establishment { domain: 0u64, route: 0u32 };
+    let r0: ReadU64 = read_u64_le(buf, offset);
+    match r0.code == OK {
+        false -> DecodeEstablishment { code: r0.code, offset: offset, value: fallback },
+        true ->
+            match r0.value == 0u64 {
+                true -> DecodeEstablishment { code: ERR_ZERO_IDENTITY, offset: offset, value: fallback },
+                false -> {
+                    let r1: ReadU32 = decode_route_index(buf, r0.offset);
+                    match r1.code == OK {
+                        false -> DecodeEstablishment { code: r1.code, offset: offset, value: fallback },
+                        true -> DecodeEstablishment {
+                                code: OK,
+                                offset: r1.offset,
+                                value: Establishment { domain: r0.value, route: r1.value }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine encode_operation_result_prefix(
+    buf: @mutable [u8],
+    offset: u64,
+    prefix: OperationResultPrefix
+) -> WireCursor {
+    match prefix.slot_id == 0u64 || prefix.structural_type == 0u64 {
+        true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
+        false ->
+            match prefix.multiplicity < TAG_MULTIPLICITY_SINGLE || prefix.multiplicity > TAG_MULTIPLICITY_OPTIONAL {
+                true -> WireCursor { code: ERR_INVALID_MULTIPLICITY, offset: offset },
+                false -> {
+                    let r0: WireCursor = write_u64_le(buf, offset, prefix.slot_id);
+                    match r0.code == OK {
+                        false -> r0,
+                        true -> {
+                            let r1: WireCursor = write_u64_le(buf, r0.offset, prefix.structural_type);
+                            match r1.code == OK {
+                                false -> r1,
+                                true -> write_u8(buf, r1.offset, prefix.multiplicity)
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine decode_operation_result_prefix(
+    buf: @[u8],
+    offset: u64
+) -> DecodeOperationResultPrefix {
+    let fallback: OperationResultPrefix = OperationResultPrefix {
+        slot_id: 0u64,
+        structural_type: 0u64,
+        multiplicity: TAG_MULTIPLICITY_SINGLE
+    };
+    let r0: ReadU64 = read_u64_le(buf, offset);
+    match r0.code == OK {
+        false -> DecodeOperationResultPrefix { code: r0.code, offset: offset, value: fallback },
+        true ->
+            match r0.value == 0u64 {
+                true -> DecodeOperationResultPrefix { code: ERR_ZERO_IDENTITY, offset: offset, value: fallback },
+                false -> {
+                    let r1: ReadU64 = read_u64_le(buf, r0.offset);
+                    match r1.code == OK {
+                        false -> DecodeOperationResultPrefix { code: r1.code, offset: offset, value: fallback },
+                        true ->
+                            match r1.value == 0u64 {
+                                true -> DecodeOperationResultPrefix { code: ERR_ZERO_IDENTITY, offset: offset, value: fallback },
+                                false -> {
+                                    let r2: ReadU8 = read_u8(buf, r1.offset);
+                                    match r2.code == OK {
+                                        false -> DecodeOperationResultPrefix { code: r2.code, offset: offset, value: fallback },
+                                        true ->
+                                            match r2.value < TAG_MULTIPLICITY_SINGLE || r2.value > TAG_MULTIPLICITY_OPTIONAL {
+                                                true -> DecodeOperationResultPrefix {
+                                                        code: ERR_INVALID_MULTIPLICITY,
+                                                        offset: offset,
+                                                        value: fallback
+                                                    },
+                                                false ->
+                                                    DecodeOperationResultPrefix {
+                                                        code: OK,
+                                                        offset: r2.offset,
+                                                        value: OperationResultPrefix {
+                                                            slot_id: r0.value,
+                                                            structural_type: r1.value,
+                                                            multiplicity: r2.value
+                                                        }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine encode_qualification_change_header(
+    buf: @mutable [u8],
+    offset: u64,
+    hdr: QualificationChangeHeader
+) -> WireCursor {
+    match hdr.machine_id == 0u64 || hdr.edge_id == 0u64 || hdr.source_id == 0u64 || hdr.destination_id == 0u64 {
+        true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
+        false -> {
+            let r0: WireCursor = write_u64_le(buf, offset, hdr.machine_id);
+            match r0.code == OK {
+                false -> r0,
+                true -> {
+                    let r1: WireCursor = write_u64_le(buf, r0.offset, hdr.edge_id);
+                    match r1.code == OK {
+                        false -> r1,
+                        true -> {
+                            let r2: WireCursor = write_u32_le(buf, r1.offset, hdr.argument_ordinal);
+                            match r2.code == OK {
+                                false -> r2,
+                                true -> {
+                                    let r3: WireCursor = write_u64_le(buf, r2.offset, hdr.source_id);
+                                    match r3.code == OK {
+                                        false -> r3,
+                                        true -> {
+                                            let r4: WireCursor = write_u64_le(buf, r3.offset, hdr.destination_id);
+                                            match r4.code == OK {
+                                                false -> r4,
+                                                true -> write_u32_le(buf, r4.offset, hdr.establishment_count)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine decode_qualification_change_header(
+    buf: @[u8],
+    offset: u64
+) -> DecodeQualificationChangeHeader {
+    let fallback: QualificationChangeHeader = QualificationChangeHeader {
+        machine_id: 0u64,
+        edge_id: 0u64,
+        argument_ordinal: 0u32,
+        source_id: 0u64,
+        destination_id: 0u64,
+        establishment_count: 0u32
+    };
+    let r0: ReadU64 = read_u64_le(buf, offset);
+    match r0.code == OK {
+        false -> DecodeQualificationChangeHeader { code: r0.code, offset: offset, value: fallback },
+        true ->
+            match r0.value == 0u64 {
+                true -> DecodeQualificationChangeHeader { code: ERR_ZERO_IDENTITY, offset: offset, value: fallback },
+                false -> {
+                    let r1: ReadU64 = read_u64_le(buf, r0.offset);
+                    match r1.code == OK {
+                        false -> DecodeQualificationChangeHeader { code: r1.code, offset: offset, value: fallback },
+                        true ->
+                            match r1.value == 0u64 {
+                                true -> DecodeQualificationChangeHeader { code: ERR_ZERO_IDENTITY, offset: offset, value: fallback },
+                                false -> {
+                                    let r2: ReadU32 = read_u32_le(buf, r1.offset);
+                                    match r2.code == OK {
+                                        false -> DecodeQualificationChangeHeader { code: r2.code, offset: offset, value: fallback },
+                                        true -> {
+                                            let r3: ReadU64 = read_u64_le(buf, r2.offset);
+                                            match r3.code == OK {
+                                                false -> DecodeQualificationChangeHeader { code: r3.code, offset: offset, value: fallback },
+                                                true ->
+                                                    match r3.value == 0u64 {
+                                                        true -> DecodeQualificationChangeHeader { code: ERR_ZERO_IDENTITY, offset: offset, value: fallback },
+                                                        false -> {
+                                                            let r4: ReadU64 = read_u64_le(buf, r3.offset);
+                                                            match r4.code == OK {
+                                                                false -> DecodeQualificationChangeHeader { code: r4.code, offset: offset, value: fallback },
+                                                                true ->
+                                                                    match r4.value == 0u64 {
+                                                                        true ->
+                                                                            DecodeQualificationChangeHeader {
+                                                                                code: ERR_ZERO_IDENTITY,
+                                                                                offset: offset,
+                                                                                value: fallback
+                                                                            },
+                                                                        false -> {
+                                                                            let r5: ReadU32 = read_u32_le(buf, r4.offset);
+                                                                            match r5.code == OK {
+                                                                                false ->
+                                                                                    DecodeQualificationChangeHeader {
+                                                                                        code: r5.code,
+                                                                                        offset: offset,
+                                                                                        value: fallback
+                                                                                    },
+                                                                                true -> {
+                                                                                    let cnt: u64 = r5.value as u64;
+                                                                                    match r5.offset > buf.length {
+                                                                                        true ->
+                                                                                            DecodeQualificationChangeHeader {
+                                                                                                code: ERR_UNEXPECTED_END,
+                                                                                                offset: offset,
+                                                                                                value: fallback
+                                                                                            },
+                                                                                        false ->
+                                                                                            match cnt >(buf.length - r5.offset) / ESTABLISHMENT_WIRE_BYTES {
+                                                                                                true ->
+                                                                                                    DecodeQualificationChangeHeader {
+                                                                                                        code: ERR_UNEXPECTED_END,
+                                                                                                        offset: offset,
+                                                                                                        value: fallback
+                                                                                                    },
+                                                                                                false ->
+                                                                                                    DecodeQualificationChangeHeader {
+                                                                                                        code: OK,
+                                                                                                        offset: r5.offset,
+                                                                                                        value: QualificationChangeHeader {
+                                                                                                            machine_id: r0.value,
+                                                                                                            edge_id: r1.value,
+                                                                                                            argument_ordinal: r2.value,
+                                                                                                            source_id: r3.value,
+                                                                                                            destination_id: r4.value,
+                                                                                                            establishment_count: r5.value
+                                                                                                        }
+                                                                                                    }
+                                                                                            }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors Rust `validate_reference_sources` decision checks:
+// fast-paths empty reference sources, checks leaf & access match before
+// referent/hidden-package replay classification.
+public machine evaluate_reference_source_entry(
+    is_reference_leaf: bool,
+    has_formal_ingress: bool,
+    leaf_access: u8,
+    source_access: u8,
+    source_extent: u8,
+    leaf_referent: u64,
+    endpoint_type: u64,
+    has_hidden_referent: bool,
+    hidden_referent: u64
+) -> ReferenceSourceOutcome {
+    match is_reference_leaf {
+        false -> ReferenceSourceOutcome { code: ERR_NOT_REFERENCE_LEAF, needs_package_replay: false },
+        true ->
+            match has_formal_ingress {
+                false -> ReferenceSourceOutcome {
+                        code: ERR_MISSING_FORMAL_INGRESS,
+                        needs_package_replay: false
+                    },
+                true ->
+                    match leaf_access != source_access {
+                        true -> ReferenceSourceOutcome {
+                                code: ERR_MISMATCHED_REFERENT_OR_ACCESS,
+                                needs_package_replay: false
+                            },
+                        false ->
+                            match source_extent == EXTENT_PROJECTED && leaf_referent != endpoint_type {
+                                false -> ReferenceSourceOutcome { code: OK, needs_package_replay: false },
+                                true ->
+                                    match has_hidden_referent && hidden_referent == leaf_referent {
+                                        true -> ReferenceSourceOutcome { code: OK, needs_package_replay: true },
+                                        false -> ReferenceSourceOutcome {
+                                                code: ERR_MISMATCHED_REFERENT_OR_ACCESS,
+                                                needs_package_replay: false
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
