@@ -4,7 +4,6 @@ from `lower_wasm.omg` to keep each compiler file under the 3,000-line ceiling
 while preserving 1:1 parity with `source-rust/.../wasm/src/lower/`.
 */
 
-use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_psi}/psi.omg;
@@ -40,9 +39,7 @@ machine emit_vget(
     wty: u8,
     ov: @mutable |slab|::OutputView,
     ob: @mutable [u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition wty != 0 {
         true -> |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, loc),
         _ -> true
@@ -54,9 +51,7 @@ machine emit_vset(
     wty: u8,
     ov: @mutable |slab|::OutputView,
     ob: @mutable [u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition wty != 0 {
         true -> |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_SET, loc),
         _ -> true
@@ -67,9 +62,7 @@ public machine push_name_pool(
     wprog: @mutable |tp|::WasmProgramTable,
     s: @[u8],
     s_len: u64
-) -> u32
-    terminates?
-{
+) -> u32 {
     let off: u32 = wprog.name_pool_len;
     transition s_len <= 4096 && off <= 4096 && (off as u64) <= 4096 - s_len && s_len <= s.length {
         true -> copy_n(wprog, off, s, s_len, 0),
@@ -86,8 +79,8 @@ public machine push_name_pool(
         s_len: u64,
         i: u64
     ) -> u32
-        requires off <= 4096, s_len <= 4096, (off as u64) <= 4096 - s_len, s_len <= s.length
-        terminates?
+        requires off <= 4096, s_len <= 4096, (off as u64) <= 4096 - s_len, s_len <= s.length, i <= s_len
+        terminates by s_len - i
     {
         transition i < s_len && i < 4096 {
             true -> step_n(wprog, off, s, s_len, i),
@@ -105,7 +98,6 @@ public machine push_name_pool(
         i: u64
     ) -> u32
         requires off <= 4096, s_len <= 4096, (off as u64) <= 4096 - s_len, s_len <= s.length, i < s_len, i < 4096
-        terminates?
     {
         let idx: u64 = (off as u64) + i;
         match idx < 4096 && i < s.length {
@@ -122,16 +114,15 @@ public machine push_name_pool(
 public machine intern_func_type(
     wprog: @mutable |tp|::WasmProgramTable,
     ft: |tp|::WasmFuncType
-) -> u32
-    terminates?
-{
+) -> u32 {
     find_t(wprog, ft, 0)
     machine find_t(
         wprog: @mutable |tp|::WasmProgramTable,
         ft: |tp|::WasmFuncType,
         i: u32
     ) -> u32
-        terminates?
+        requires i <= 64
+        terminates by 64 - i
     {
         transition i < wprog.type_count && i < 64 {
             true -> chk_t(wprog, ft, i),
@@ -144,7 +135,6 @@ public machine intern_func_type(
         i: u32
     ) -> u32
         requires i < 64
-        terminates?
     {
         transition type_eq(wprog.types[i], ft) {
             true -> i,
@@ -154,9 +144,7 @@ public machine intern_func_type(
     machine add_t(
         wprog: @mutable |tp|::WasmProgramTable,
         ft: |tp|::WasmFuncType
-    ) -> u32
-        terminates?
-    {
+    ) -> u32 {
         let idx: u32 = wprog.type_count;
         transition idx < 64 {
             true -> {
@@ -174,9 +162,7 @@ public machine intern_func_type(
     machine type_eq(
         a: |tp|::WasmFuncType,
         b: |tp|::WasmFuncType
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition a.param_count == b.param_count && a.result_count == b.result_count {
             true -> {
                 eq_p(a, b, 0) && eq_r(a, b, 0)
@@ -189,7 +175,8 @@ public machine intern_func_type(
         b: |tp|::WasmFuncType,
         k: u8
     ) -> bool
-        terminates?
+        requires k <= 16
+        terminates by 16 - k
     {
         transition k < a.param_count && k < 16 {
             true -> step_p(a, b, k),
@@ -201,7 +188,6 @@ public machine intern_func_type(
             k: u8
         ) -> bool
             requires k < 16
-            terminates?
         {
             transition a.params[k] == b.params[k] {
                 true -> eq_p(a, b, k + 1),
@@ -214,7 +200,8 @@ public machine intern_func_type(
         b: |tp|::WasmFuncType,
         k: u8
     ) -> bool
-        terminates?
+        requires k <= 4
+        terminates by 4 - k
     {
         transition k < a.result_count && k < 4 {
             true -> step_r(a, b, k),
@@ -226,7 +213,6 @@ public machine intern_func_type(
             k: u8
         ) -> bool
             requires k < 4
-            terminates?
         {
             transition a.results[k] == b.results[k] {
                 true -> eq_r(a, b, k + 1),
@@ -244,9 +230,7 @@ public machine register_wasm_export(
     name_len: u64,
     wit_kind: u8,
     decl_id: u32
-) -> bool
-    terminates?
-{
+) -> bool {
     let idx: u32 = wprog.export_count;
     transition idx < 32 && name_len <= 4096 {
         true -> {
@@ -283,9 +267,7 @@ public machine register_wasm_import(
     field_len: u64,
     ft: |tp|::WasmFuncType,
     wasi_tag: u8
-) -> u32
-    terminates?
-{
+) -> u32 {
     find_imp(wprog, mod_name, mod_len, field_name, field_len, ft, wasi_tag, 0)
     machine find_imp(
         wprog: @mutable |tp|::WasmProgramTable,
@@ -297,7 +279,8 @@ public machine register_wasm_import(
         tag: u8,
         i: u32
     ) -> u32
-        terminates?
+        requires i <= 32
+        terminates by 32 - i
     {
         transition i < wprog.import_count && i < 32 {
             true -> chk_imp(wprog, mn, ml, fnm, fl, ft, tag, i),
@@ -315,7 +298,6 @@ public machine register_wasm_import(
         i: u32
     ) -> u32
         requires i < 32
-        terminates?
     {
         let e: |tp|::WasmImportEntry = wprog.imports[i];
         let same_tag: bool = tag != 0 && e.wasi_tag == tag;
@@ -337,9 +319,7 @@ public machine register_wasm_import(
         plen: u64,
         s: @[u8],
         slen: u64
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition plen == slen && slen <= s.length && poff <= pool.length && slen <= pool.length - poff {
             true -> cmp_b(pool, poff, s, slen, 0),
             _ -> false
@@ -351,8 +331,8 @@ public machine register_wasm_import(
             slen: u64,
             k: u64
         ) -> bool
-            requires slen <= s.length, poff <= pool.length, slen <= pool.length - poff
-            terminates?
+            requires slen <= s.length, poff <= pool.length, slen <= pool.length - poff, k <= slen
+            terminates by slen - k
         {
             transition k < slen {
                 true -> step_cb(pool, poff, s, slen, k),
@@ -367,7 +347,6 @@ public machine register_wasm_import(
             k: u64
         ) -> bool
             requires k < slen, slen <= s.length, poff <= pool.length, slen <= pool.length - poff
-            terminates?
         {
             transition pool[poff + k] == s[k] {
                 true -> cmp_b(pool, poff, s, slen, k + 1),
@@ -383,9 +362,7 @@ public machine register_wasm_import(
         fl: u64,
         ft: |tp|::WasmFuncType,
         tag: u8
-    ) -> u32
-        terminates?
-    {
+    ) -> u32 {
         let idx: u32 = wprog.import_count;
         transition idx < 32 && ml <= 4096 && fl <= 4096 {
             true -> {
@@ -421,9 +398,7 @@ public machine register_wasm_import(
 public machine type_to_wasm_val(
     ty: u16,
     is_m64: bool
-) -> u8
-    terminates?
-{
+) -> u8 {
     let bw: u64 = |psi|::int_bit_width(ty);
     transition {
         ty == |psi|::TY_NONE || ty == |psi|::TY_UNIT || ty == |psi|::TY_NEVER || (ty >= |psi|::TY_PROP && ty <= |psi|::TY_SQUASH) -> 0u8,
@@ -449,18 +424,14 @@ public machine type_to_wasm_val(
 
 public machine type_is_signed_int(
     ty: u16
-) -> bool
-    terminates?
-{
+) -> bool {
     ty == |psi|::TY_I8 || ty == |psi|::TY_I16 || ty == |psi|::TY_I32 || ty == |psi|::TY_I64 || (ty >= |psi|::TY_SINT_BASE && ty < |psi|::TY_QUAL_BASE)
 }
 
 public machine type_int_bits(
     ty: u16,
     is_m64: bool
-) -> u32
-    terminates?
-{
+) -> u32 {
     transition {
         ty == |psi|::TY_BOOL -> 1u32,
         ty == |psi|::TY_I8 || ty == |psi|::TY_U8 -> 8u32,
@@ -487,9 +458,7 @@ public machine prepare_wasm_imports_and_exports(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
     wprog: @mutable |tp|::WasmProgramTable
-) -> bool
-    terminates?
-{
+) -> bool {
     scan_insts(src, prog, ir, wprog, 1)
     machine scan_insts(
         src: @[u8],
@@ -498,7 +467,8 @@ public machine prepare_wasm_imports_and_exports(
         wprog: @mutable |tp|::WasmProgramTable,
         i: u64
     ) -> bool
-        terminates?
+        requires i <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - i
     {
         transition i <= ir.inst_count && i < |psi|::MAX_INSTS {
             true -> step_sc(src, prog, ir, wprog, i),
@@ -513,7 +483,6 @@ public machine prepare_wasm_imports_and_exports(
         i: u64
     ) -> bool
         requires i < |psi|::MAX_INSTS
-        terminates?
     {
         let inst: |psi|::Inst = ir.insts[i];
         let ok: bool = match inst.op {
@@ -546,9 +515,7 @@ public machine prepare_wasm_imports_and_exports(
 
 machine wasi_p1_mod_name(
     buf: @mutable [u8; 22]
-) -> u64
-    terminates?
-{
+) -> u64 {
     let s: [u8; 22] = "wasi_snapshot_preview1";
     copy22(buf, @s[..], 0);
     22
@@ -557,7 +524,8 @@ machine wasi_p1_mod_name(
         src: @[u8],
         i: u64
     )
-        terminates?
+        requires i <= 22
+        terminates by 22 - i
     {
         transition i < 22 && i < src.length {
             true -> step_c22(dst, src, i),
@@ -570,7 +538,6 @@ machine wasi_p1_mod_name(
             i: u64
         )
             requires i < 22, i < src.length
-            terminates?
         {
             dst[i] = src[i];
             transition {
@@ -582,18 +549,14 @@ machine wasi_p1_mod_name(
 
 public machine ensure_wasi_proc_exit(
     wprog: @mutable |tp|::WasmProgramTable
-) -> bool
-    terminates?
-{
+) -> bool {
     transition |tp|::target_is_wasm_freestanding(wprog.target_id) {
         true -> true,
         _ -> reg_pe(wprog)
     }
     machine reg_pe(
         wprog: @mutable |tp|::WasmProgramTable
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         mutable mn: [u8; 22];
         let ml: u64 = wasi_p1_mod_name(@mutable mn);
         let fn_s: [u8; 9] = "proc_exit";
@@ -604,18 +567,14 @@ public machine ensure_wasi_proc_exit(
 
 public machine ensure_wasi_fd_write(
     wprog: @mutable |tp|::WasmProgramTable
-) -> u32
-    terminates?
-{
+) -> u32 {
     transition |tp|::target_is_wasm_freestanding(wprog.target_id) {
         true -> 4294967295u32,
         _ -> reg_fw(wprog)
     }
     machine reg_fw(
         wprog: @mutable |tp|::WasmProgramTable
-    ) -> u32
-        terminates?
-    {
+    ) -> u32 {
         mutable mn: [u8; 22];
         let ml: u64 = wasi_p1_mod_name(@mutable mn);
         let fn_s: [u8; 8] = "fd_write";
@@ -633,18 +592,14 @@ public machine ensure_wasi_fd_write(
 
 public machine ensure_wasi_fd_read(
     wprog: @mutable |tp|::WasmProgramTable
-) -> u32
-    terminates?
-{
+) -> u32 {
     transition |tp|::target_is_wasm_freestanding(wprog.target_id) {
         true -> 4294967295u32,
         _ -> reg_fr(wprog)
     }
     machine reg_fr(
         wprog: @mutable |tp|::WasmProgramTable
-    ) -> u32
-        terminates?
-    {
+    ) -> u32 {
         mutable mn: [u8; 22];
         let ml: u64 = wasi_p1_mod_name(@mutable mn);
         let fn_s: [u8; 7] = "fd_read";
@@ -663,9 +618,7 @@ public machine ensure_wasi_fd_read(
 machine ensure_wasi_io_import(
     wprog: @mutable |tp|::WasmProgramTable,
     io_kind: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     transition {
         io_kind == |psi|::IO_CONSOLE_WRITE || io_kind == |psi|::IO_CONSOLE_WRITE_LINE || io_kind == |psi|::IO_ERROR_WRITE || io_kind == |psi|::IO_ERROR_WRITE_LINE -> {
             ensure_wasi_fd_write(wprog) != 4294967295
@@ -682,9 +635,7 @@ machine ensure_wasi_io_import(
 
 public machine make_ft0(
     res: u8
-) -> |tp|::WasmFuncType
-    terminates?
-{
+) -> |tp|::WasmFuncType {
     mutable ft: |tp|::WasmFuncType;
     ft.param_count = 0;
     ft.result_count = match res == 0 {
@@ -698,9 +649,7 @@ public machine make_ft0(
 public machine make_ft1(
     p0: u8,
     res: u8
-) -> |tp|::WasmFuncType
-    terminates?
-{
+) -> |tp|::WasmFuncType {
     mutable ft: |tp|::WasmFuncType;
     ft.param_count = 1;
     ft.params[0] = p0;
@@ -715,9 +664,7 @@ public machine make_ft1(
 public machine emit_trap_if_nz(
     ov: @mutable |slab|::OutputView,
     ob: @mutable [u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     |codec|::emit_block(ov, ob, |codec|::OP_IF, |codec|::BLOCK_EMPTY) && |codec|::emit_u8(ov, ob, |codec|::OP_UNREACHABLE) && |codec|::emit_u8(
         ov,
         ob,
@@ -730,9 +677,7 @@ public machine emit_trap_binop(
     op: u8,
     ov: @mutable |slab|::OutputView,
     ob: @mutable [u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     let bits: u32 = type_int_bits(ctx.dst_raw_ty, ctx.is_m64);
     let signed: bool = type_is_signed_int(ctx.dst_raw_ty);
     let wty: u8 = type_to_wasm_val(ctx.dst_raw_ty, ctx.is_m64);
@@ -747,9 +692,7 @@ public machine emit_trap_binop(
         signed: bool,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         emit_vget(loc, lw, ov, ob) && match wty == |tp|::WASM_VAL_I32 {
             true ->
                 |codec|::emit_u8(
@@ -771,9 +714,7 @@ public machine emit_trap_binop(
         op: u8,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let tc: u32 = ctx.s_i64_c;
         let alu: u8 = match op {
             0 -> |codec|::OP_I64_ADD,
@@ -794,9 +735,7 @@ public machine emit_trap_binop(
         tc: u32,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition bits >= 2 && bits <= 63 {
             true -> do_rti(bits, signed, tc, ov, ob),
             _ -> true
@@ -809,7 +748,6 @@ public machine emit_trap_binop(
             ob: @mutable [u8]
         ) -> bool
             requires bits >= 2, bits <= 63
-            terminates?
         {
             let sh: u32 = bits - 1;
             let max_s: u64 = (1u64 << sh) - 1;
@@ -843,9 +781,7 @@ public machine emit_trap_binop(
         op: u8,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let ta: u32 = ctx.s_i64_a;
         let tb: u32 = ctx.s_i64_b;
         let tc: u32 = ctx.s_i64_c;
@@ -937,9 +873,7 @@ public machine emit_div_mod_trap(
     is_mod: bool,
     ov: @mutable |slab|::OutputView,
     ob: @mutable [u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     let wty: u8 = type_to_wasm_val(ctx.dst_raw_ty, ctx.is_m64);
     let signed: bool = type_is_signed_int(ctx.dst_raw_ty);
     let op: u8 = match {
@@ -964,9 +898,7 @@ public machine emit_neg_trap(
     ctx: WasmValCtx,
     ov: @mutable |slab|::OutputView,
     ob: @mutable [u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     let wty: u8 = type_to_wasm_val(ctx.dst_raw_ty, ctx.is_m64);
     transition wty == |tp|::WASM_VAL_I64 {
         true -> {
@@ -986,9 +918,7 @@ public machine emit_wrap_binop(
     is_add: bool,
     ov: @mutable |slab|::OutputView,
     ob: @mutable [u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     let op: u8 = match {
         dw == |tp|::WASM_VAL_I64 && is_add -> |codec|::OP_I64_ADD,
         dw == |tp|::WASM_VAL_I64 && !is_add -> |codec|::OP_I64_SUB,
@@ -1009,9 +939,7 @@ public machine emit_bit_binop(
     kind: u8,
     ov: @mutable |slab|::OutputView,
     ob: @mutable [u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     let op: u8 = match {
         dw == |tp|::WASM_VAL_I64 && kind == 0 -> |codec|::OP_I64_AND,
         dw == |tp|::WASM_VAL_I64 && kind == 1 -> |codec|::OP_I64_OR,
@@ -1033,9 +961,7 @@ public machine emit_bit_not(
     dw: u8,
     ov: @mutable |slab|::OutputView,
     ob: @mutable [u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob) && match dw == |tp|::WASM_VAL_I64 {
         true -> |codec|::emit_i64_const(ov, ob, 18446744073709551615) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_XOR),
         _ -> |codec|::emit_i32_const(ov, ob, 4294967295) && |codec|::emit_u8(ov, ob, |codec|::OP_I32_XOR)
@@ -1048,9 +974,7 @@ public machine emit_shift_op(
     is_shr: bool,
     ov: @mutable |slab|::OutputView,
     ob: @mutable [u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     let signed: bool = type_is_signed_int(ctx.dst_raw_ty);
     let rty: u8 = match ctx.rhs_wty != 0 {
         true -> ctx.rhs_wty,
@@ -1076,9 +1000,7 @@ public machine emit_cmp_op(
     cmp_op: u8,
     ov: @mutable |slab|::OutputView,
     ob: @mutable [u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     let lty: u16 = match ctx.lhs_raw_ty == 0 {
         true -> |psi|::TY_I64,
         _ -> ctx.lhs_raw_ty
@@ -1111,9 +1033,7 @@ public machine emit_cast(
     ctx: WasmValCtx,
     ov: @mutable |slab|::OutputView,
     ob: @mutable [u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     let sty: u16 = match ctx.lhs_raw_ty == 0 {
         true -> |psi|::TY_I64,
         _ -> ctx.lhs_raw_ty
@@ -1143,9 +1063,7 @@ public machine emit_be_swap_i64(
     w: u64,
     ov: @mutable |slab|::OutputView,
     ob: @mutable [u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition w {
         2 ->
             |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_TEE, x) && |codec|::emit_i64_const(ov, ob, 8) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_SHR_U)
@@ -1218,9 +1136,7 @@ public machine emit_be_swap_i64(
         sh_left: bool,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         match is_get_first > 0 {
             true -> |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, x),
             _ -> true
@@ -1240,9 +1156,7 @@ public machine emit_atomic_load(
     ctx: WasmValCtx,
     ov: @mutable |slab|::OutputView,
     ob: @mutable [u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     let is64: bool = type_to_wasm_val(ctx.dst_raw_ty, ctx.is_m64) == |tp|::WASM_VAL_I64;
     emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob) && |codec|::emit_atomic_mem(
         ov,
@@ -1263,9 +1177,7 @@ public machine emit_atomic_store(
     ctx: WasmValCtx,
     ov: @mutable |slab|::OutputView,
     ob: @mutable [u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     let vty: u16 = match ctx.rhs_raw_ty == 0 {
         true -> |psi|::TY_I32,
         _ -> ctx.rhs_raw_ty
@@ -1292,9 +1204,7 @@ public machine emit_atomic_rmw(
     op64: u32,
     ov: @mutable |slab|::OutputView,
     ob: @mutable [u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     let is64: bool = type_to_wasm_val(ctx.dst_raw_ty, ctx.is_m64) == |tp|::WASM_VAL_I64;
     emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob) && emit_vget(ctx.rhs_loc, ctx.rhs_wty, ov, ob) && |codec|::emit_atomic_mem(
         ov,
@@ -1316,9 +1226,7 @@ public machine emit_atomic_rmw_op(
     imm: u64,
     ov: @mutable |slab|::OutputView,
     ob: @mutable [u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     let rkind: u64 = (imm >> 4) & 15;
     let op32: u32 = match rkind {
         0 -> |codec|::ATOMIC_I32_RMW_ADD,
@@ -1341,9 +1249,7 @@ public machine emit_atomic_cas(
     ctx: WasmValCtx,
     ov: @mutable |slab|::OutputView,
     ob: @mutable [u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     let is64: bool = type_to_wasm_val(ctx.dst_raw_ty, ctx.is_m64) == |tp|::WASM_VAL_I64;
     emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob) && emit_vget(ctx.rhs_loc, ctx.rhs_wty, ov, ob) && emit_vget(ctx.imm_loc, ctx.imm_wty, ov, ob)
         && |codec|::emit_atomic_mem(
@@ -1368,7 +1274,8 @@ public machine resolve_val_scalar_ty(
     fallback_ty: u16,
     depth: u64
 ) -> u16
-    terminates?
+    requires depth <= 6
+    terminates by 6 - depth
 {
     let fb: u16 = |psi|::strip_domains(prog, fallback_ty);
     transition depth < 6 && vid >= 1 && vid <= ir.val_count && vid < 1024 {
@@ -1383,7 +1290,6 @@ public machine resolve_val_scalar_ty(
         depth: u64
     ) -> u16
         requires vid < 1024, depth < 6
-        terminates?
     {
         let ty: u16 = |psi|::strip_domains(prog, ir.vals[vid].type_id);
         let di: u64 = ir.vals[vid].def_inst;
@@ -1401,7 +1307,6 @@ public machine resolve_val_scalar_ty(
         depth: u64
     ) -> u16
         requires depth < 6
-        terminates?
     {
         transition {
             ins.op == |psi|::OP_ADMIT_DOMAIN || ins.op == |psi|::OP_STRIP_DOMAIN || ins.op == |psi|::OP_CAST ->
@@ -1423,9 +1328,7 @@ machine emit_float_is_finite_top(
     is_f64: bool,
     ov: @mutable |slab|::OutputView,
     ob: @mutable [u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition is_f64 {
         true -> {
             |codec|::emit_u8(ov, ob, |codec|::OP_I64_REINTERPRET_F64) && |codec|::emit_i64_const(ov, ob, 9223372036854775807u64) && |codec|::emit_u8(
@@ -1450,9 +1353,7 @@ public machine emit_float_binop(
     imm: u64,
     ov: @mutable |slab|::OutputView,
     ob: @mutable [u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     let f64: bool = ctx.dst_sty == |psi|::TY_F64;
     let pol: u64 = imm & 15;
     let op: u8 = match {
@@ -1484,9 +1385,7 @@ public machine emit_float_binop(
         ctx: WasmValCtx,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let sf: u32 = match f64 {
             true -> ctx.s_f64_a,
             _ -> ctx.s_f32_a
@@ -1570,9 +1469,7 @@ public machine emit_float_neg(
     ctx: WasmValCtx,
     ov: @mutable |slab|::OutputView,
     ob: @mutable [u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob) && |codec|::emit_u8(
         ov,
         ob,
@@ -1587,9 +1484,7 @@ public machine emit_float_fma(
     ctx: WasmValCtx,
     ov: @mutable |slab|::OutputView,
     ob: @mutable [u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     let f64: bool = ctx.dst_sty == |psi|::TY_F64;
     emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob) && emit_vget(ctx.rhs_loc, ctx.rhs_wty, ov, ob) && |codec|::emit_u8(
         ov,
@@ -1613,9 +1508,7 @@ public machine emit_float_cmp(
     imm: u64,
     ov: @mutable |slab|::OutputView,
     ob: @mutable [u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     let f64: bool = ctx.lhs_sty == |psi|::TY_F64;
     let cmp_k: u64 = imm & 15;
     let op: u8 = match {
@@ -1645,9 +1538,7 @@ public machine emit_float_cvt(
     imm: u64,
     ov: @mutable |slab|::OutputView,
     ob: @mutable [u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     let kind: u64 = (imm >> 4) & 15;
     let pol: u64 = imm & 15;
     let sty: u16 = match ctx.lhs_sty == 0 {
@@ -1701,9 +1592,7 @@ public machine emit_float_cvt(
         f64_dst: bool,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let ok0: bool = emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob);
         let ok1: bool = ok0 && match sty {
             |psi|::TY_I8 ->
@@ -1818,9 +1707,7 @@ public machine emit_float_cvt(
         pol: u64,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let sat: bool = pol == |psi|::ARITH_SAT;
         let dst_w: u8 = type_to_wasm_val(rty, ctx.is_m64);
         let is_sig: bool = type_is_signed_int(rty);
@@ -1865,9 +1752,7 @@ public machine emit_float_cvt(
         sat: bool,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition sat {
             true -> {
                 |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_SET, s32) && |codec|::emit_i32_const(ov, ob, max_v) && |codec|::emit_u32_op(
@@ -1897,9 +1782,7 @@ public machine emit_float_cvt(
         sat: bool,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition sat {
             true -> {
                 |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_SET, s32) && |codec|::emit_i32_const(ov, ob, min_v) && |codec|::emit_u32_op(
@@ -1941,9 +1824,7 @@ public machine emit_float_class(
     imm: u64,
     ov: @mutable |slab|::OutputView,
     ob: @mutable [u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     let is_f64: bool = ctx.lhs_sty == |psi|::TY_F64 || ctx.lhs_sty == 0;
     let fc: u64 = imm & 255;
     let ok0: bool = emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob);
@@ -2050,9 +1931,7 @@ public machine emit_float_class(
         a32: u32,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, a32) && |codec|::emit_i32_const(ov, ob, 2139095040u32) && |codec|::emit_u8(
             ov,
             ob,
@@ -2076,9 +1955,7 @@ public machine emit_float_class(
         a64: u32,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, a64) && |codec|::emit_i64_const(ov, ob, 9218868437227405312u64) && |codec|::emit_u8(
             ov,
             ob,
@@ -2104,9 +1981,7 @@ public machine emit_simd_splat(
     ctx: WasmValCtx,
     ov: @mutable |slab|::OutputView,
     ob: @mutable [u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     let sty: u16 = match ctx.lhs_raw_ty == 0 {
         true -> |psi|::TY_I16,
         _ -> ctx.lhs_raw_ty
@@ -2130,9 +2005,7 @@ public machine emit_simd_binop(
     imm: u64,
     ov: @mutable |slab|::OutputView,
     ob: @mutable [u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     let sub: u32 = match imm {
         |psi|::SIMD_BIN_ADD_WRAP -> |codec|::SIMD_I16X8_ADD,
         |psi|::SIMD_BIN_SUB_WRAP -> |codec|::SIMD_I16X8_SUB,
@@ -2158,9 +2031,7 @@ public machine emit_simd_unop(
     imm: u64,
     ov: @mutable |slab|::OutputView,
     ob: @mutable [u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     let kind: u64 = (imm >> 8) & 255;
     let param: u32 = (imm & 255) as u32;
     emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob) && match kind {
@@ -2176,9 +2047,7 @@ public machine emit_simd_shuffle(
     imm: u64,
     ov: @mutable |slab|::OutputView,
     ob: @mutable [u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob) && emit_vget(ctx.rhs_loc, ctx.rhs_wty, ov, ob) && |codec|::emit_simd_op(ov, ob, |codec|::SIMD_I8X16_SHUFFLE)
         && emit_lanes_8x2(imm, ov, ob, 0) && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
     machine emit_lanes_8x2(
@@ -2187,7 +2056,8 @@ public machine emit_simd_shuffle(
         ob: @mutable [u8],
         k: u64
     ) -> bool
-        terminates?
+        requires k <= 8
+        terminates by 8 - k
     {
         transition k < 8 {
             true -> do_l8(imm, ov, ob, k),
@@ -2200,7 +2070,6 @@ public machine emit_simd_shuffle(
             k: u64
         ) -> bool
             requires k < 8
-            terminates?
         {
             let lane: u8 = (((imm >>(k * 8)) & 15) * 2) as u8;
             transition |codec|::emit_u8(ov, ob, lane) && |codec|::emit_u8(ov, ob, lane + 1) {
@@ -2216,9 +2085,7 @@ public machine emit_simd_lane(
     imm: u64,
     ov: @mutable |slab|::OutputView,
     ob: @mutable [u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     let is_ins: bool = (imm >> 8) != 0;
     let lane: u8 = (imm & 15) as u8;
     emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob) && match is_ins {
@@ -2231,9 +2098,7 @@ public machine finalize_wasm_wrappers(
     wprog: @mutable |tp|::WasmProgramTable,
     body_bytes: @mutable [u8],
     data_bytes: @mutable [u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     let mem_s: [u8; 6] = "memory";
     let hc_s: [u8; 13] = "__heap_cursor";
     let ok0: bool = register_wasm_export(wprog, |tp|::WASM_EXP_MEMORY, 0, @mem_s[..], 6, 0, 0) && register_wasm_export(
@@ -2265,9 +2130,7 @@ public machine finalize_wasm_wrappers(
         wprog: @mutable |tp|::WasmProgramTable,
         body_bytes: @mutable [u8],
         main_idx: u32
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let rel: u32 = match main_idx >= wprog.import_count {
             true -> main_idx - wprog.import_count,
             _ -> 64u32
@@ -2287,7 +2150,6 @@ public machine finalize_wasm_wrappers(
             off: u64
         ) -> bool
             requires rel < 64, frel < 64, off < body_bytes.length, wprog.import_count <= 32
-            terminates?
         {
             let ft: |tp|::WasmFuncType = make_ft0(|tp|::WASM_VAL_I32);
             let tidx: u32 = intern_func_type(wprog, ft);
@@ -2338,7 +2200,8 @@ public machine finalize_wasm_wrappers(
         wprog: @|tp|::WasmProgramTable,
         i: u32
     ) -> u32
-        terminates?
+        requires i <= 64
+        terminates by 64 - i
     {
         transition i < wprog.func_count && i < 64 {
             true -> chk_m(wprog, i),
@@ -2353,7 +2216,6 @@ public machine finalize_wasm_wrappers(
             i: u32
         ) -> u32
             requires i < 64
-            terminates?
         {
             transition wprog.funcs[i].is_main && wprog.import_count <= 32 {
                 true -> {
@@ -2367,9 +2229,7 @@ public machine finalize_wasm_wrappers(
     machine emit_cabi_realloc_fn(
         wprog: @mutable |tp|::WasmProgramTable,
         body_bytes: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let frel: u32 = wprog.func_count;
         let off: u64 = wprog.body_pool_len;
         transition frel < 64 && off < body_bytes.length && wprog.import_count <= 32 {
@@ -2383,7 +2243,6 @@ public machine finalize_wasm_wrappers(
             off: u64
         ) -> bool
             requires frel < 64, off < body_bytes.length, wprog.import_count <= 32
-            terminates?
         {
             mutable ft: |tp|::WasmFuncType;
             ft.param_count = 4;
@@ -2651,9 +2510,7 @@ public machine finalize_wasm_wrappers(
     machine emit_shared_init_fn(
         wprog: @mutable |tp|::WasmProgramTable,
         body_bytes: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let frel: u32 = wprog.func_count;
         let off: u64 = wprog.body_pool_len;
         transition frel < 64 && off < body_bytes.length && wprog.import_count <= 32 {
@@ -2667,7 +2524,6 @@ public machine finalize_wasm_wrappers(
             off: u64
         ) -> bool
             requires frel < 64, off < body_bytes.length, wprog.import_count <= 32
-            terminates?
         {
             let ft: |tp|::WasmFuncType = make_ft0(0);
             let tidx: u32 = intern_func_type(wprog, ft);
@@ -2725,7 +2581,8 @@ public machine finalize_wasm_wrappers(
             b: @mutable [u8],
             i: u32
         ) -> bool
-            terminates?
+            requires i <= 32
+            terminates by 32 - i
         {
             transition i < wprog.data_count && i < 32 {
                 true -> step_ps(wprog, is_m64, bv, b, i),
@@ -2739,7 +2596,6 @@ public machine finalize_wasm_wrappers(
                 i: u32
             ) -> bool
                 requires i < 32
-                terminates?
             {
                 let ds: |tp|::WasmDataSeg = wprog.data_segs[i];
                 let ok: bool = match ds.passive {
@@ -2763,9 +2619,7 @@ public machine finalize_wasm_wrappers(
         wprog: @mutable |tp|::WasmProgramTable,
         body_bytes: @mutable [u8],
         main_idx: u32
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition main_idx == 4294967295 {
             true -> true,
             _ -> do_ee(wprog, body_bytes, main_idx)
@@ -2774,9 +2628,7 @@ public machine finalize_wasm_wrappers(
             wprog: @mutable |tp|::WasmProgramTable,
             body_bytes: @mutable [u8],
             main_idx: u32
-        ) -> bool
-            terminates?
-        {
+        ) -> bool {
             let main_s: [u8; 4] = "main";
             let md: u32 = wprog.main_decl_id;
             let ok0: bool = register_wasm_export(wprog, |tp|::WASM_EXP_FUNC, main_idx, @main_s[..], 4, 1, md);
@@ -2799,7 +2651,6 @@ public machine finalize_wasm_wrappers(
             rel: u32
         ) -> bool
             requires rel < 64
-            terminates?
         {
             let tidx: u32 = wprog.funcs[rel].type_idx;
             tidx < 64 && (wprog.types[tidx].result_count > 0 || wprog.types[tidx].param_count > 0)
@@ -2812,7 +2663,6 @@ public machine finalize_wasm_wrappers(
             st_s: @[u8]
         ) -> bool
             requires rel < 64
-            terminates?
         {
             let frel: u32 = wprog.func_count;
             let off: u64 = wprog.body_pool_len;
@@ -2831,7 +2681,6 @@ public machine finalize_wasm_wrappers(
             off: u64
         ) -> bool
             requires rel < 64, frel < 64, off < body_bytes.length, wprog.import_count <= 32
-            terminates?
         {
             let ft: |tp|::WasmFuncType = make_ft0(0);
             let tidx: u32 = intern_func_type(wprog, ft);
@@ -2881,9 +2730,7 @@ public machine emit_int_bit_op(
     bop: u64,
     ov: @mutable |slab|::OutputView,
     ob: @mutable [u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     let is_64: bool = ctx.dst_sty == |psi|::TY_U64 || ctx.dst_sty == |psi|::TY_U64_WRAP;
     let want_wty: u8 = match is_64 {
         true -> 126u8,
@@ -2899,9 +2746,7 @@ public machine emit_int_bit_op(
         bop: u64,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let kind: u64 = bop & 255;
         let sh: u64 = (bop >> 8) & 63;
         transition {
@@ -2941,9 +2786,7 @@ public machine emit_int_bit_op(
         ctx: WasmValCtx,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         // ((x & 0x00FF00FF) rotr 8) | ((x & 0xFF00FF00) rotl 8)
         let t: u32 = ctx.s_i32_a;
         emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob) && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_TEE, t) && |codec|::emit_i32_const(ov, ob, 16711935u32)
@@ -2959,9 +2802,7 @@ public machine emit_int_bit_op(
         ctx: WasmValCtx,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         // 3-step logarithmic byte swap: swap adjacent bytes -> swap 16-bit pairs -> rotr 32.
         let t: u32 = ctx.s_i64_a;
         let ok1: bool = emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob) && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_TEE, t) && |codec|::emit_i64_const(
@@ -2995,9 +2836,7 @@ public machine emit_int_bit_op(
 // Binary packed-SIMD (`SIMD_PK_*`) -> Wasm 0xFD sub-opcode table (matches Rust wasm/src/simd.rs).
 public machine simd_pk_wasm_binop(
     pk: u64
-) -> u32
-    terminates?
-{
+) -> u32 {
     transition pk {
         1 -> |codec|::SIMD_I16X8_ADD,
         2 -> |codec|::SIMD_I16X8_SUB,
@@ -3081,9 +2920,7 @@ public machine simd_pk_wasm_binop(
 // Unary packed-SIMD (`SIMD_PK_*`) -> Wasm 0xFD sub-opcode table.
 public machine simd_pk_wasm_unop(
     pk: u64
-) -> u32
-    terminates?
-{
+) -> u32 {
     transition pk {
         8 -> |codec|::SIMD_I16X8_ABS,
         16 -> |codec|::SIMD_I32X4_EXTEND_LOW_I16X8_S,
@@ -3105,9 +2942,7 @@ public machine simd_pk_wasm_unop(
 // Immediate-shift packed-SIMD (`SIMD_PK_*`) -> Wasm 0xFD sub-opcode table.
 public machine simd_pk_wasm_shift_op(
     pk: u64
-) -> u32
-    terminates?
-{
+) -> u32 {
     transition pk {
         15 -> |codec|::SIMD_I32X4_SHR_S,
         21 -> |codec|::SIMD_I16X8_SHR_S,
@@ -3123,9 +2958,7 @@ public machine simd_pk_wasm_shift_op(
 
 public machine simd_pk_wasm_shift_mask(
     pk: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition pk {
         21 -> 15,
         112 -> 15,
