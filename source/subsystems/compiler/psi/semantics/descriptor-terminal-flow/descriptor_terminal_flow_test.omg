@@ -1,0 +1,199 @@
+use block_lookup_and_privacy.omg as flow_core;
+use native_borrows.omg as borrows;
+
+public trait PsiSemanticsDescriptorTerminalFlowTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_block_lookup_modes_duplicates_and_privacy_flags()
+    satisfies PsiSemanticsDescriptorTerminalFlowTests::run
+    crashes? Trap
+{
+    // RowPurpose derivation.
+    let write_purpose: |flow_core|::PurposeConfig = |flow_core|::derive_row_purpose(|flow_core|::PURPOSE_WRITE_FRAME, 9u32);
+    require_true(write_purpose.effective_slot_kind == |flow_core|::SLOT_KIND_BORROWED_STORAGE && !write_purpose.tracks_scalar_premises);
+    let analysis_purpose: |flow_core|::PurposeConfig = |flow_core|::derive_row_purpose(|flow_core|::PURPOSE_ANALYSIS, 3u32);
+    require_true(analysis_purpose.effective_slot_kind == 3u32 && analysis_purpose.tracks_scalar_premises);
+
+    // Linear mode (<= 8 blocks) with duplicate rejection.
+    let small_ids: [u64; 4] = [10u64, 20u64, 10u64, 30u64];
+    let empty_pairs: [|flow_core|::BlockIndexPair; 1] = [|flow_core|::BlockIndexPair { block_id: 0u64, slot_index: 0u64 }];
+    require_true(|flow_core|::classify_block_lookup_mode(@small_ids[..]) == |flow_core|::LOOKUP_MODE_LINEAR);
+    let unique_hit: |flow_core|::BlockLookupResult = |flow_core|::lookup_unique_block(|flow_core|::LOOKUP_MODE_LINEAR, @small_ids[..], @empty_pairs[..], 30u64);
+    require_true(unique_hit.found && unique_hit.slot_index == 3u64);
+    let duplicate_miss: |flow_core|::BlockLookupResult = |flow_core|::lookup_unique_block(
+        |flow_core|::LOOKUP_MODE_LINEAR,
+        @small_ids[..],
+        @empty_pairs[..],
+        10u64
+    );
+    require_true(!duplicate_miss.found);
+
+    // Dense mode (9 blocks numbered 1..=9).
+    let dense_ids: [u64; 9] = [1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64];
+    require_true(|flow_core|::classify_block_lookup_mode(@dense_ids[..]) == |flow_core|::LOOKUP_MODE_DENSE);
+    let dense_hit: |flow_core|::BlockLookupResult = |flow_core|::lookup_unique_block(|flow_core|::LOOKUP_MODE_DENSE, @dense_ids[..], @empty_pairs[..], 7u64);
+    require_true(dense_hit.found && dense_hit.slot_index == 6u64);
+    require_true(!|flow_core|::lookup_unique_block(|flow_core|::LOOKUP_MODE_DENSE, @dense_ids[..], @empty_pairs[..], 0u64).found);
+    require_true(!|flow_core|::lookup_unique_block(|flow_core|::LOOKUP_MODE_DENSE, @dense_ids[..], @empty_pairs[..], 10u64).found);
+
+    // Sorted mode (sparse/reordered > 8 blocks) with neighbor duplicate rejection.
+    let sparse_ids: [u64; 9] = [50u64, 10u64, 30u64, 20u64, 40u64, 60u64, 30u64, 80u64, 90u64];
+    require_true(|flow_core|::classify_block_lookup_mode(@sparse_ids[..]) == |flow_core|::LOOKUP_MODE_SORTED);
+    let sorted_pairs: [|flow_core|::BlockIndexPair; 9] = [
+        |flow_core|::BlockIndexPair { block_id: 10u64, slot_index: 1u64 },
+        |flow_core|::BlockIndexPair { block_id: 20u64, slot_index: 3u64 },
+        |flow_core|::BlockIndexPair { block_id: 30u64, slot_index: 2u64 },
+        |flow_core|::BlockIndexPair { block_id: 30u64, slot_index: 6u64 },
+        |flow_core|::BlockIndexPair { block_id: 40u64, slot_index: 4u64 },
+        |flow_core|::BlockIndexPair { block_id: 50u64, slot_index: 0u64 },
+        |flow_core|::BlockIndexPair { block_id: 60u64, slot_index: 5u64 },
+        |flow_core|::BlockIndexPair { block_id: 80u64, slot_index: 7u64 },
+        |flow_core|::BlockIndexPair { block_id: 90u64, slot_index: 8u64 }
+    ];
+    let sorted_hit: |flow_core|::BlockLookupResult = |flow_core|::lookup_unique_block(
+        |flow_core|::LOOKUP_MODE_SORTED,
+        @sparse_ids[..],
+        @sorted_pairs[..],
+        50u64
+    );
+    require_true(sorted_hit.found && sorted_hit.slot_index == 0u64);
+    require_true(!|flow_core|::lookup_unique_block(|flow_core|::LOOKUP_MODE_SORTED, @sparse_ids[..], @sorted_pairs[..], 30u64).found);
+
+    // Privacy flags: typed_memory and no_native_write_reach.
+    let clean_ops: [|flow_core|::OperationPrivacySample; 2] = [
+        |flow_core|::OperationPrivacySample {
+            requires_native_authority: false,
+            is_port_write: false,
+            is_register_access: false
+        },
+        |flow_core|::OperationPrivacySample {
+            requires_native_authority: false,
+            is_port_write: false,
+            is_register_access: false
+        }
+    ];
+    let unsafe_ops: [|flow_core|::OperationPrivacySample; 2] = [
+        |flow_core|::OperationPrivacySample {
+            requires_native_authority: false,
+            is_port_write: false,
+            is_register_access: false
+        },
+        |flow_core|::OperationPrivacySample {
+            requires_native_authority: false,
+            is_port_write: true,
+            is_register_access: false
+        }
+    ];
+    require_true(|flow_core|::is_machine_typed_memory(@clean_ops[..]));
+    require_true(!|flow_core|::is_machine_typed_memory(@unsafe_ops[..]));
+
+    let ceiling: [u64; 3] = [10u64, 25u64, 40u64];
+    require_true(|flow_core|::has_no_native_write_reach(@ceiling[..], true, 15u64, true, 30u64));
+    require_true(!|flow_core|::has_no_native_write_reach(@ceiling[..], true, 25u64, true, 30u64));
+    require_true(!|flow_core|::has_no_native_write_reach(@ceiling[..], false, 0u64, true, 40u64));
+}
+
+public machine test_captured_storage_source_and_native_address_borrows()
+    satisfies PsiSemanticsDescriptorTerminalFlowTests::run
+    crashes? Trap
+{
+    // 1. Plain static path -> StorageAddress with no projection.
+    let static_path: [u32; 2] = [|borrows|::SEGMENT_FIELD, |borrows|::SEGMENT_FIXED_INDEX];
+    let plain_facts: |borrows|::PrefixShapeFacts = |borrows|::PrefixShapeFacts {
+        is_fixed_array: false,
+        is_byte_sequence: false,
+        is_plain_owned: true,
+        is_descriptor: false,
+        is_access_projection: false,
+        has_runtime_path_tip: true,
+        has_primitive_projection: false
+    };
+    let static_capture: |borrows|::CaptureClassification = |borrows|::classify_captured_storage_source(@static_path[..], plain_facts);
+    require_true(static_capture.valid && !static_capture.has_projection && static_capture.prefix_length == 2u64 && static_capture.backing == |borrows|::BACKING_STORAGE_ADDRESS);
+
+    // 2. Trailing FixedRange on plain-owned FixedArray -> StorageAddress with projection; non-array refused.
+    let range_path: [u32; 2] = [|borrows|::SEGMENT_FIELD, |borrows|::SEGMENT_FIXED_RANGE];
+    let array_facts: |borrows|::PrefixShapeFacts = |borrows|::PrefixShapeFacts {
+        is_fixed_array: true,
+        is_byte_sequence: false,
+        is_plain_owned: true,
+        is_descriptor: false,
+        is_access_projection: false,
+        has_runtime_path_tip: true,
+        has_primitive_projection: false
+    };
+    let range_ok: |borrows|::CaptureClassification = |borrows|::classify_captured_storage_source(@range_path[..], array_facts);
+    require_true(range_ok.valid && range_ok.has_projection && range_ok.prefix_length == 1u64 && range_ok.backing == |borrows|::BACKING_STORAGE_ADDRESS);
+    require_true(!|borrows|::classify_captured_storage_source(@range_path[..], plain_facts).valid);
+
+    // 3. ByteWindow with runtime index + fixed index allowed; ByteWindow with field suffix refused!
+    let byte_valid_path: [u32; 3] = [
+        |borrows|::SEGMENT_FIELD,
+        |borrows|::SEGMENT_RUNTIME_INDEX,
+        |borrows|::SEGMENT_FIXED_INDEX
+    ];
+    let byte_invalid_path: [u32; 3] = [
+        |borrows|::SEGMENT_FIELD,
+        |borrows|::SEGMENT_RUNTIME_INDEX,
+        |borrows|::SEGMENT_FIELD
+    ];
+    let byte_facts: |borrows|::PrefixShapeFacts = |borrows|::PrefixShapeFacts {
+        is_fixed_array: false,
+        is_byte_sequence: true,
+        is_plain_owned: false,
+        is_descriptor: false,
+        is_access_projection: false,
+        has_runtime_path_tip: false,
+        has_primitive_projection: true
+    };
+    let byte_ok: |borrows|::CaptureClassification = |borrows|::classify_captured_storage_source(@byte_valid_path[..], byte_facts);
+    require_true(byte_ok.valid && byte_ok.has_projection && byte_ok.prefix_length == 1u64 && byte_ok.backing == |borrows|::BACKING_BYTE_WINDOW);
+    require_true(!|borrows|::classify_captured_storage_source(@byte_invalid_path[..], byte_facts).valid);
+
+    // 4. Native address borrow: exact pointee match needs no formation origin; mismatch or opaque needs origin.
+    let exact_sources: [|borrows|::ObservedAddressSource; 1] = [|borrows|::ObservedAddressSource { has_pointee: true, pointee_type_id: 42u32, has_projection: false }];
+    let mismatch_sources: [|borrows|::ObservedAddressSource; 2] = [
+        |borrows|::ObservedAddressSource {
+            has_pointee: true,
+            pointee_type_id: 42u32,
+            has_projection: false
+        },
+        |borrows|::ObservedAddressSource {
+            has_pointee: true,
+            pointee_type_id: 99u32,
+            has_projection: false
+        }
+    ];
+    let exact_decision: |borrows|::NativeBorrowDecision = |borrows|::evaluate_native_address_borrow(true, 42u32, @exact_sources[..], true, 0u64, false);
+    require_true(exact_decision.valid && exact_decision.records_native_borrow && !exact_decision.needs_native_formation_origin && exact_decision.enclosing_source_count == 0u64);
+
+    let enclosing_decision: |borrows|::NativeBorrowDecision = |borrows|::evaluate_native_address_borrow(true, 42u32, @mismatch_sources[..], true, 0u64, false);
+    require_true(enclosing_decision.valid && enclosing_decision.records_native_borrow && enclosing_decision.needs_native_formation_origin && enclosing_decision.enclosing_source_count == 1u64);
+
+    let opaque_decision: |borrows|::NativeBorrowDecision = |borrows|::evaluate_native_address_borrow(true, 42u32, @exact_sources[..], true, 0u64, true);
+    require_true(opaque_decision.valid && opaque_decision.records_native_borrow && opaque_decision.needs_native_formation_origin);
+
+    let non_ref_decision: |borrows|::NativeBorrowDecision = |borrows|::evaluate_native_address_borrow(false, 42u32, @exact_sources[..], true, 0u64, false);
+    require_true(!non_ref_decision.valid);
+}

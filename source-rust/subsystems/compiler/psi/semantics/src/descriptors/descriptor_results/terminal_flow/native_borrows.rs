@@ -1,6 +1,193 @@
 use super::*;
-use crate::descriptors::descriptor_lifetimes::{descriptor_location, descriptor_location_type};
+use crate::descriptors::descriptor_lifetimes::{
+    StructuralTypeIndex, descriptor_location, descriptor_location_type,
+};
 use terminal_psi::{element_view_establish_pair_pattern, find_structural_type};
+
+/// Unified zero-cost type lookup across a raw structural-type slice and a
+/// pre-built [`StructuralTypeIndex`], sharing capture classification,
+/// native-address borrow derivation, and mutability-upgrade lowering cleanly.
+trait StructuralTypeLookup<'t>: Copy {
+    fn find_type(self, type_id: StructuralTypeId) -> Option<&'t StructuralTypeDeclaration>;
+
+    fn resolve_location(
+        self,
+        source: PlaceId,
+        root_type: StructuralTypeId,
+        path: &[StructuralPathSegment],
+    ) -> Option<DescriptorLocation>;
+
+    fn resolve_location_type(
+        self,
+        root_type: StructuralTypeId,
+        path: &[DescriptorPathSegment],
+    ) -> Option<StructuralTypeId>;
+
+    fn is_plain_owned_shape(self, type_id: StructuralTypeId) -> bool;
+
+    fn is_descriptor_type(self, type_id: StructuralTypeId) -> bool;
+
+    fn is_access_projection_type(self, type_id: StructuralTypeId) -> bool;
+
+    fn runtime_path_tip(
+        self,
+        root_type: StructuralTypeId,
+        path: &[StructuralPathSegment],
+    ) -> Option<&'t StructuralTypeDeclaration>;
+
+    fn has_primitive_projection(
+        self,
+        prefix_type: StructuralTypeId,
+        suffix: &[StructuralPathSegment],
+    ) -> bool;
+
+    fn contents_query(
+        self,
+        source: PlaceId,
+        root_type: StructuralTypeId,
+        path: &[StructuralPathSegment],
+    ) -> Option<DescriptorContentsQuery>;
+}
+
+impl<'t> StructuralTypeLookup<'t> for &'t [StructuralTypeDeclaration] {
+    #[inline]
+    fn find_type(self, type_id: StructuralTypeId) -> Option<&'t StructuralTypeDeclaration> {
+        find_structural_type(self, type_id)
+    }
+
+    #[inline]
+    fn resolve_location(
+        self,
+        source: PlaceId,
+        root_type: StructuralTypeId,
+        path: &[StructuralPathSegment],
+    ) -> Option<DescriptorLocation> {
+        descriptor_location(self, source, root_type, path, None)
+    }
+
+    #[inline]
+    fn resolve_location_type(
+        self,
+        root_type: StructuralTypeId,
+        path: &[DescriptorPathSegment],
+    ) -> Option<StructuralTypeId> {
+        descriptor_location_type(self, root_type, path)
+    }
+
+    #[inline]
+    fn is_plain_owned_shape(self, type_id: StructuralTypeId) -> bool {
+        plain_owned_shape(self.iter(), type_id)
+    }
+
+    #[inline]
+    fn is_descriptor_type(self, type_id: StructuralTypeId) -> bool {
+        is_descriptor(self.iter(), type_id)
+    }
+
+    #[inline]
+    fn is_access_projection_type(self, type_id: StructuralTypeId) -> bool {
+        crate::access::access_view_plans::is_access_projection_shape(self, type_id)
+    }
+
+    #[inline]
+    fn runtime_path_tip(
+        self,
+        root_type: StructuralTypeId,
+        path: &[StructuralPathSegment],
+    ) -> Option<&'t StructuralTypeDeclaration> {
+        crate::runtime_structural_path_tip(self.iter(), root_type, path)
+    }
+
+    #[inline]
+    fn has_primitive_projection(
+        self,
+        prefix_type: StructuralTypeId,
+        suffix: &[StructuralPathSegment],
+    ) -> bool {
+        crate::primitive_projection_type(self.iter(), prefix_type, suffix).is_some()
+    }
+
+    #[inline]
+    fn contents_query(
+        self,
+        source: PlaceId,
+        root_type: StructuralTypeId,
+        path: &[StructuralPathSegment],
+    ) -> Option<DescriptorContentsQuery> {
+        descriptor_contents_query(self, source, root_type, path, None)
+    }
+}
+
+impl<'t> StructuralTypeLookup<'t> for &'t StructuralTypeIndex<'t> {
+    #[inline]
+    fn find_type(self, type_id: StructuralTypeId) -> Option<&'t StructuralTypeDeclaration> {
+        self.find(type_id)
+    }
+
+    #[inline]
+    fn resolve_location(
+        self,
+        source: PlaceId,
+        root_type: StructuralTypeId,
+        path: &[StructuralPathSegment],
+    ) -> Option<DescriptorLocation> {
+        self.descriptor_location(source, root_type, path, None)
+    }
+
+    #[inline]
+    fn resolve_location_type(
+        self,
+        root_type: StructuralTypeId,
+        path: &[DescriptorPathSegment],
+    ) -> Option<StructuralTypeId> {
+        self.descriptor_location_type(root_type, path)
+    }
+
+    #[inline]
+    fn is_plain_owned_shape(self, type_id: StructuralTypeId) -> bool {
+        plain_owned_shape_indexed(self, type_id)
+    }
+
+    #[inline]
+    fn is_descriptor_type(self, type_id: StructuralTypeId) -> bool {
+        self.is_descriptor(type_id)
+    }
+
+    #[inline]
+    fn is_access_projection_type(self, type_id: StructuralTypeId) -> bool {
+        crate::access::access_view_plans::is_access_projection_shape_indexed(self, type_id)
+    }
+
+    #[inline]
+    fn runtime_path_tip(
+        self,
+        root_type: StructuralTypeId,
+        path: &[StructuralPathSegment],
+    ) -> Option<&'t StructuralTypeDeclaration> {
+        crate::runtime_structural_path_tip(self, root_type, path)
+    }
+
+    #[inline]
+    fn has_primitive_projection(
+        self,
+        prefix_type: StructuralTypeId,
+        suffix: &[StructuralPathSegment],
+    ) -> bool {
+        crate::primitive_projection_type(self, prefix_type, suffix).is_some()
+    }
+
+    #[inline]
+    fn contents_query(
+        self,
+        source: PlaceId,
+        root_type: StructuralTypeId,
+        path: &[StructuralPathSegment],
+    ) -> Option<DescriptorContentsQuery> {
+        super::super::contents::descriptor_contents_query_indexed(
+            self, source, root_type, path, None,
+        )
+    }
+}
 
 pub(crate) fn residence_rules(
     module: &TerminalModule,
@@ -60,8 +247,8 @@ pub(crate) enum CapturedBacking {
     ByteWindow,
 }
 
-pub(crate) fn captured_storage_source(
-    types: &[StructuralTypeDeclaration],
+fn classify_captured_storage_source<'t, L: StructuralTypeLookup<'t>>(
+    lookup: L,
     source: PlaceId,
     path: &[StructuralPathSegment],
     root_type: StructuralTypeId,
@@ -76,11 +263,11 @@ pub(crate) fn captured_storage_source(
     if prefix_length == path.len()
         && let Some((window @ StructuralPathSegment::FixedRange { .. }, array)) = path.split_last()
     {
-        let location = descriptor_location(types, source, root_type, array, None)?;
-        let array_type = descriptor_location_type(types, root_type, &location.path)?;
-        if !plain_owned_shape(types.iter(), array_type)
+        let location = lookup.resolve_location(source, root_type, array)?;
+        let array_type = lookup.resolve_location_type(root_type, &location.path)?;
+        if !lookup.is_plain_owned_shape(array_type)
             || !matches!(
-                find_structural_type(types, array_type)?.shape,
+                lookup.find_type(array_type)?.shape,
                 StructuralTypeShape::FixedArray { .. }
             )
         {
@@ -92,20 +279,20 @@ pub(crate) fn captured_storage_source(
             CapturedBacking::StorageAddress,
         ));
     }
-    let location = descriptor_location(types, source, root_type, &path[..prefix_length], None)?;
+    let location = lookup.resolve_location(source, root_type, &path[..prefix_length])?;
     if prefix_length == path.len() {
         return Some((location, None, CapturedBacking::StorageAddress));
     }
-    let prefix_type = descriptor_location_type(types, root_type, &location.path)?;
+    let prefix_type = lookup.resolve_location_type(root_type, &location.path)?;
     let suffix = &path[prefix_length..];
-    let prefix_shape = &find_structural_type(types, prefix_type)?.shape;
+    let prefix_shape = &lookup.find_type(prefix_type)?.shape;
     let capture = if matches!(prefix_shape, StructuralTypeShape::ByteSequence(_)) {
         CapturedBacking::ByteWindow
-    } else if plain_owned_shape(types.iter(), prefix_type) {
+    } else if lookup.is_plain_owned_shape(prefix_type) {
         CapturedBacking::StorageAddress
-    } else if is_descriptor(types.iter(), prefix_type) {
+    } else if lookup.is_descriptor_type(prefix_type) {
         CapturedBacking::DescriptorPayload
-    } else if crate::access::access_view_plans::is_access_projection_shape(types, prefix_type) {
+    } else if lookup.is_access_projection_type(prefix_type) {
         CapturedBacking::AccessInterpretation
     } else {
         return None;
@@ -120,8 +307,8 @@ pub(crate) fn captured_storage_source(
     {
         return None;
     }
-    if crate::runtime_structural_path_tip(types.iter(), prefix_type, suffix).is_none()
-        && crate::primitive_projection_type(types.iter(), prefix_type, suffix).is_none()
+    if lookup.runtime_path_tip(prefix_type, suffix).is_none()
+        && !lookup.has_primitive_projection(prefix_type, suffix)
     {
         return None;
     }
@@ -133,85 +320,40 @@ pub(crate) fn captured_storage_source(
 }
 
 pub(crate) fn captured_storage_source_indexed(
-    types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    types: &StructuralTypeIndex<'_>,
     source: PlaceId,
     path: &[StructuralPathSegment],
     root_type: StructuralTypeId,
     position: DescriptorPosition,
 ) -> Option<(DescriptorLocation, Option<Projection>, CapturedBacking)> {
-    let prefix_length = path
-        .iter()
-        .position(|segment| matches!(segment, StructuralPathSegment::RuntimeIndex { .. }))
-        .unwrap_or(path.len());
-    if prefix_length == path.len()
-        && let Some((window @ StructuralPathSegment::FixedRange { .. }, array)) = path.split_last()
-    {
-        let location = types.descriptor_location(source, root_type, array, None)?;
-        let array_type = types.descriptor_location_type(root_type, &location.path)?;
-        if !plain_owned_shape_indexed(types, array_type)
-            || !matches!(
-                types.find(array_type)?.shape,
-                StructuralTypeShape::FixedArray { .. }
-            )
-        {
-            return None;
-        }
-        return Some((
-            location,
-            Some(Projection::new(std::slice::from_ref(window)).at(position)),
-            CapturedBacking::StorageAddress,
-        ));
-    }
-    let location = types.descriptor_location(source, root_type, &path[..prefix_length], None)?;
-    if prefix_length == path.len() {
-        return Some((location, None, CapturedBacking::StorageAddress));
-    }
-    let prefix_type = types.descriptor_location_type(root_type, &location.path)?;
-    let suffix = &path[prefix_length..];
-    let prefix_shape = &types.find(prefix_type)?.shape;
-    let capture = if matches!(prefix_shape, StructuralTypeShape::ByteSequence(_)) {
-        CapturedBacking::ByteWindow
-    } else if plain_owned_shape_indexed(types, prefix_type) {
-        CapturedBacking::StorageAddress
-    } else if types.is_descriptor(prefix_type) {
-        CapturedBacking::DescriptorPayload
-    } else if crate::access::access_view_plans::is_access_projection_shape_indexed(
-        types,
-        prefix_type,
-    ) {
-        CapturedBacking::AccessInterpretation
-    } else {
-        return None;
-    };
-    if matches!(capture, CapturedBacking::ByteWindow)
-        && suffix.iter().any(|segment| {
-            !matches!(
-                segment,
-                StructuralPathSegment::RuntimeIndex { .. } | StructuralPathSegment::FixedIndex(_)
-            )
-        })
-    {
-        return None;
-    }
-    if crate::runtime_structural_path_tip(types, prefix_type, suffix).is_none()
-        && crate::primitive_projection_type(types, prefix_type, suffix).is_none()
-    {
-        return None;
-    }
-    Some((
-        location,
-        Some(Projection::new(suffix).at(position)),
-        capture,
-    ))
+    classify_captured_storage_source(types, source, path, root_type, position)
 }
 
 impl DescriptorMachine {
-    /// Bind a scalar actual using the cut where its address was exposed. Remaining scalar
-    /// formals are carried to the enclosing caller until backing becomes known.
-    pub fn native_address_actual<'a>(
+    fn native_observation_with<'t, L: StructuralTypeLookup<'t>>(
         &self,
-        types: &[StructuralTypeDeclaration],
-        _position: DescriptorPosition,
+        lookup: L,
+        at: DescriptorPosition,
+        source: &StructuralArgument,
+    ) -> Option<NativeAddressObservation> {
+        let root = *self.place_types.get(&source.place)?;
+        let (location, projection, capture) =
+            classify_captured_storage_source(lookup, source.place, &source.path, root, at)?;
+        Some(NativeAddressObservation {
+            at,
+            location,
+            projection,
+            storage_address: capture == CapturedBacking::StorageAddress,
+            pointee: lookup
+                .runtime_path_tip(root, &source.path)
+                .map(|row| row.id),
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn native_address_actual_with<'a, 't, L: StructuralTypeLookup<'t>>(
+        &self,
+        lookup: L,
         parameter: ValueId,
         sources: impl IntoIterator<Item = (DescriptorPosition, &'a StructuralArgument)>,
         exact: bool,
@@ -225,28 +367,111 @@ impl DescriptorMachine {
             opaque,
             sources: sources
                 .into_iter()
-                .map(|(at, source)| self.native_observation(types, at, source))
+                .map(|(at, source)| self.native_observation_with(lookup, at, source))
                 .collect::<Option<Vec<_>>>()?,
         })
     }
 
-    fn native_observation(
+    #[allow(clippy::too_many_arguments)]
+    fn native_address_borrow_with<'a, 't, L: StructuralTypeLookup<'t>>(
+        &mut self,
+        lookup: L,
+        position: DescriptorPosition,
+        step: &mut DescriptorFlowStep,
+        operation: semantic_vocabulary::OperationId,
+        result: &terminal_psi::StructuralOperationResult,
+        sources: impl IntoIterator<Item = (DescriptorPosition, &'a StructuralArgument)>,
+        exact: bool,
+        parameters: Vec<ValueId>,
+        opaque: bool,
+    ) -> Option<()> {
+        let destination = DescriptorLocation::whole(result.place);
+        let StructuralTypeShape::Reference { referent, .. } =
+            lookup.find_type(result.structural_type)?.shape
+        else {
+            return None;
+        };
+        let mut known = false;
+        let mut needs_native_formation = false;
+        let mut reads = Vec::new();
+        for (at, source) in sources {
+            known = true;
+            let mut observed = self.native_observation_with(lookup, at, source)?;
+            let enclosing = !exact || observed.pointee != Some(referent);
+            needs_native_formation |= enclosing;
+            if enclosing {
+                observed.projection = Some(
+                    observed
+                        .projection
+                        .unwrap_or_else(|| Projection::new(&[]))
+                        .into_native_enclosing_storage(),
+                );
+            }
+            reads.push(observed);
+        }
+        if known {
+            step.native_borrow = Some(Box::new((destination.clone(), reads)));
+        }
+        let origins = self.originations.entry(position).or_default();
+        origins.retain(|(location, _)| location != &destination);
+        if !known || opaque || needs_native_formation || !parameters.is_empty() {
+            origins.push((
+                destination,
+                DescriptorCallOrigin::NativeAddress {
+                    opaque,
+                    exact_parameters: exact,
+                    parameters,
+                    machine: self.id,
+                    operation,
+                    place: result.place,
+                    carrier: result.structural_type,
+                    projection: Projection::new(&[]),
+                },
+            ));
+        }
+        Some(())
+    }
+
+    fn mutability_upgrade_with<'t, L: StructuralTypeLookup<'t>>(
+        &mut self,
+        lookup: L,
+        position: DescriptorPosition,
+        step: &mut DescriptorFlowStep,
+        source: &StructuralArgument,
+        result: &terminal_psi::StructuralOperationResult,
+    ) -> Option<()> {
+        let query = lookup.contents_query(
+            source.place,
+            *self.place_types.get(&source.place)?,
+            &source.path,
+        )?;
+        let source = query.observation();
+        let destination = DescriptorLocation::whole(result.place);
+        step.replace_value_inputs([source.clone()]);
+        step.derivations.push((source.clone(), destination.clone()));
+        if let Some(origins) = self.originations.get_mut(&position) {
+            origins.retain(|(location, _)| location != &destination);
+        }
+        self.contents_queries
+            .insert((position, source.clone(), destination.clone()), query);
+        self.projections
+            .insert((position, source, destination), Projection::upgraded());
+        Some(())
+    }
+
+    /// Bind a scalar actual using the cut where its address was exposed. Remaining scalar
+    /// formals are carried to the enclosing caller until backing becomes known.
+    pub fn native_address_actual<'a>(
         &self,
         types: &[StructuralTypeDeclaration],
-        at: DescriptorPosition,
-        source: &StructuralArgument,
-    ) -> Option<NativeAddressObservation> {
-        let root = *self.place_types.get(&source.place)?;
-        let (location, projection, capture) =
-            captured_storage_source(types, source.place, &source.path, root, at)?;
-        Some(NativeAddressObservation {
-            at,
-            location,
-            projection,
-            storage_address: capture == CapturedBacking::StorageAddress,
-            pointee: crate::runtime_structural_path_tip(types.iter(), root, &source.path)
-                .map(|row| row.id),
-        })
+        _position: DescriptorPosition,
+        parameter: ValueId,
+        sources: impl IntoIterator<Item = (DescriptorPosition, &'a StructuralArgument)>,
+        exact: bool,
+        parameters: Vec<ValueId>,
+        opaque: bool,
+    ) -> Option<NativeAddressActual> {
+        self.native_address_actual_with(types, parameter, sources, exact, parameters, opaque)
     }
 
     /// A known address follows the storage that produced it. A native address
@@ -264,51 +489,9 @@ impl DescriptorMachine {
         parameters: Vec<ValueId>,
         opaque: bool,
     ) -> Option<()> {
-        let destination = DescriptorLocation::whole(result.place);
-        let StructuralTypeShape::Reference { referent, .. } =
-            find_structural_type(types, result.structural_type)?.shape
-        else {
-            return None;
-        };
-        let mut known = false;
-        let mut needs_native_formation = false;
-        let mut reads = Vec::new();
-        for (at, source) in sources {
-            known = true;
-            let mut observed = self.native_observation(types, at, source)?;
-            let enclosing = !exact || observed.pointee != Some(referent);
-            needs_native_formation |= enclosing;
-            if enclosing {
-                observed.projection = Some(
-                    observed
-                        .projection
-                        .unwrap_or_else(|| Projection::new(&[]))
-                        .into_native_enclosing_storage(),
-                );
-            }
-            reads.push(observed);
-        }
-        if known {
-            step.native_borrow = Some(Box::new((destination.clone(), reads)));
-        }
-        let origins = self.originations.entry(position).or_default();
-        origins.retain(|(location, _)| location != &destination);
-        if !known || opaque || needs_native_formation || !parameters.is_empty() {
-            origins.push((
-                destination,
-                DescriptorCallOrigin::NativeAddress {
-                    opaque,
-                    exact_parameters: exact,
-                    parameters,
-                    machine: self.id,
-                    operation,
-                    place: result.place,
-                    carrier: result.structural_type,
-                    projection: Projection::new(&[]),
-                },
-            ));
-        }
-        Some(())
+        self.native_address_borrow_with(
+            types, position, step, operation, result, sources, exact, parameters, opaque,
+        )
     }
 
     /// A mutability upgrade derives a new exclusive loan of the same referent.
@@ -321,30 +504,12 @@ impl DescriptorMachine {
         source: &StructuralArgument,
         result: &terminal_psi::StructuralOperationResult,
     ) -> Option<()> {
-        let query = descriptor_contents_query(
-            types,
-            source.place,
-            *self.place_types.get(&source.place)?,
-            &source.path,
-            None,
-        )?;
-        let source = query.observation();
-        let destination = DescriptorLocation::whole(result.place);
-        step.replace_value_inputs([source.clone()]);
-        step.derivations.push((source.clone(), destination.clone()));
-        if let Some(origins) = self.originations.get_mut(&position) {
-            origins.retain(|(location, _)| location != &destination);
-        }
-        self.contents_queries
-            .insert((position, source.clone(), destination.clone()), query);
-        self.projections
-            .insert((position, source, destination), Projection::upgraded());
-        Some(())
+        self.mutability_upgrade_with(types, position, step, source, result)
     }
 
     pub(crate) fn native_address_actual_indexed<'a>(
         &self,
-        types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
+        types: &StructuralTypeIndex<'_>,
         _position: DescriptorPosition,
         parameter: ValueId,
         sources: impl IntoIterator<Item = (DescriptorPosition, &'a StructuralArgument)>,
@@ -352,41 +517,13 @@ impl DescriptorMachine {
         parameters: Vec<ValueId>,
         opaque: bool,
     ) -> Option<NativeAddressActual> {
-        Some(NativeAddressActual {
-            parameter,
-            exact,
-            parameters,
-            opaque,
-            sources: sources
-                .into_iter()
-                .map(|(at, source)| self.native_observation_indexed(types, at, source))
-                .collect::<Option<Vec<_>>>()?,
-        })
-    }
-
-    fn native_observation_indexed(
-        &self,
-        types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
-        at: DescriptorPosition,
-        source: &StructuralArgument,
-    ) -> Option<NativeAddressObservation> {
-        let root = *self.place_types.get(&source.place)?;
-        let (location, projection, capture) =
-            captured_storage_source_indexed(types, source.place, &source.path, root, at)?;
-        Some(NativeAddressObservation {
-            at,
-            location,
-            projection,
-            storage_address: capture == CapturedBacking::StorageAddress,
-            pointee: crate::runtime_structural_path_tip(types, root, &source.path)
-                .map(|row| row.id),
-        })
+        self.native_address_actual_with(types, parameter, sources, exact, parameters, opaque)
     }
 
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn native_address_borrow_indexed<'a>(
         &mut self,
-        types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
+        types: &StructuralTypeIndex<'_>,
         position: DescriptorPosition,
         step: &mut DescriptorFlowStep,
         operation: semantic_vocabulary::OperationId,
@@ -396,79 +533,19 @@ impl DescriptorMachine {
         parameters: Vec<ValueId>,
         opaque: bool,
     ) -> Option<()> {
-        let destination = DescriptorLocation::whole(result.place);
-        let StructuralTypeShape::Reference { referent, .. } =
-            types.find(result.structural_type)?.shape
-        else {
-            return None;
-        };
-        let mut known = false;
-        let mut needs_native_formation = false;
-        let mut reads = Vec::new();
-        for (at, source) in sources {
-            known = true;
-            let mut observed = self.native_observation_indexed(types, at, source)?;
-            let enclosing = !exact || observed.pointee != Some(referent);
-            needs_native_formation |= enclosing;
-            if enclosing {
-                observed.projection = Some(
-                    observed
-                        .projection
-                        .unwrap_or_else(|| Projection::new(&[]))
-                        .into_native_enclosing_storage(),
-                );
-            }
-            reads.push(observed);
-        }
-        if known {
-            step.native_borrow = Some(Box::new((destination.clone(), reads)));
-        }
-        let origins = self.originations.entry(position).or_default();
-        origins.retain(|(location, _)| location != &destination);
-        if !known || opaque || needs_native_formation || !parameters.is_empty() {
-            origins.push((
-                destination,
-                DescriptorCallOrigin::NativeAddress {
-                    opaque,
-                    exact_parameters: exact,
-                    parameters,
-                    machine: self.id,
-                    operation,
-                    place: result.place,
-                    carrier: result.structural_type,
-                    projection: Projection::new(&[]),
-                },
-            ));
-        }
-        Some(())
+        self.native_address_borrow_with(
+            types, position, step, operation, result, sources, exact, parameters, opaque,
+        )
     }
 
     pub(crate) fn mutability_upgrade_indexed(
         &mut self,
-        types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
+        types: &StructuralTypeIndex<'_>,
         position: DescriptorPosition,
         step: &mut DescriptorFlowStep,
         source: &StructuralArgument,
         result: &terminal_psi::StructuralOperationResult,
     ) -> Option<()> {
-        let query = super::super::contents::descriptor_contents_query_indexed(
-            types,
-            source.place,
-            *self.place_types.get(&source.place)?,
-            &source.path,
-            None,
-        )?;
-        let source = query.observation();
-        let destination = DescriptorLocation::whole(result.place);
-        step.replace_value_inputs([source.clone()]);
-        step.derivations.push((source.clone(), destination.clone()));
-        if let Some(origins) = self.originations.get_mut(&position) {
-            origins.retain(|(location, _)| location != &destination);
-        }
-        self.contents_queries
-            .insert((position, source.clone(), destination.clone()), query);
-        self.projections
-            .insert((position, source, destination), Projection::upgraded());
-        Some(())
+        self.mutability_upgrade_with(types, position, step, source, result)
     }
 }
