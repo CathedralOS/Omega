@@ -97,6 +97,7 @@ pub(crate) fn build_domains<'a>(
     }
     tied_components(function, legality, ranges)?
         .into_iter()
+        .flatten()
         .filter(|(leader, extra)| {
             !leader.spans.is_empty() || extra.iter().any(|member| !member.spans.is_empty())
         })
@@ -134,17 +135,16 @@ pub(crate) fn build_domains<'a>(
         .collect()
 }
 
+type TiedComponentSlot<'a> = Option<(
+    &'a VirtualRegisterAllocationLegality,
+    Vec<&'a VirtualRegisterAllocationLegality>,
+)>;
+
 fn tied_components<'a>(
     function: usize,
     legality: &'a FunctionAllocationLegality,
     ranges: &FunctionLiveRanges,
-) -> Result<
-    Vec<(
-        &'a VirtualRegisterAllocationLegality,
-        Vec<&'a VirtualRegisterAllocationLegality>,
-    )>,
-    RegisterHomeError,
-> {
+) -> Result<Vec<TiedComponentSlot<'a>>, RegisterHomeError> {
     let max_reg_id = legality
         .virtual_registers
         .iter()
@@ -194,12 +194,7 @@ fn tied_components<'a>(
     }
     let components =
         crate::allocation::assignment::same_home::SameHomeComponents::from_ranges(ranges);
-    let mut grouped: Vec<
-        Option<(
-            &'a VirtualRegisterAllocationLegality,
-            Vec<&'a VirtualRegisterAllocationLegality>,
-        )>,
-    > = vec![None; legality.virtual_registers.len()];
+    let mut grouped: Vec<TiedComponentSlot<'a>> = vec![None; legality.virtual_registers.len()];
     for (pos, register) in legality.virtual_registers.iter().enumerate() {
         let leader = components.leader(register.virtual_register);
         let leader_pos = if leader == register.virtual_register {
@@ -213,74 +208,75 @@ fn tied_components<'a>(
             grouped[leader_pos] = Some((register, Vec::new()));
         }
     }
-    let grouped: Vec<_> = grouped.into_iter().flatten().collect();
     let mut clobbered_leaders = Vec::new();
-    for early in &ranges.early_clobbers {
-        let def_leader = components.leader(early.def_virtual_register);
-        if early
-            .uses
-            .iter()
-            .any(|used| components.leader(used.virtual_register) == def_leader)
-        {
-            clobbered_leaders.push(def_leader);
+    if !ranges.edge_transfers.is_empty() && !ranges.early_clobbers.is_empty() {
+        for early in &ranges.early_clobbers {
+            let def_leader = components.leader(early.def_virtual_register);
+            if early
+                .uses
+                .iter()
+                .any(|used| components.leader(used.virtual_register) == def_leader)
+            {
+                clobbered_leaders.push(def_leader);
+            }
+        }
+        if clobbered_leaders.len() > 1 {
+            clobbered_leaders.sort_unstable();
+            clobbered_leaders.dedup();
         }
     }
-    if !clobbered_leaders.is_empty() {
-        clobbered_leaders.sort_unstable();
-        clobbered_leaders.dedup();
-    }
-    for (leader, extra) in &grouped {
-        if !extra.is_empty() {
-            let has_member = |reg: VirtualRegisterId| {
-                leader.virtual_register == reg
-                    || extra.iter().any(|member| member.virtual_register == reg)
-            };
-            let member_leader = components.leader(leader.virtual_register);
-            if clobbered_leaders.binary_search(&member_leader).is_ok()
-                && ranges.early_clobbers.iter().any(|early| {
-                    has_member(early.def_virtual_register)
-                        && early
-                            .uses
+    let check_interference = !ranges.interference.is_empty();
+    if !clobbered_leaders.is_empty() || check_interference {
+        for (leader, extra) in grouped.iter().flatten() {
+            if !extra.is_empty() {
+                let has_member = |reg: VirtualRegisterId| {
+                    leader.virtual_register == reg
+                        || extra.iter().any(|member| member.virtual_register == reg)
+                };
+                if !clobbered_leaders.is_empty() {
+                    let member_leader = components.leader(leader.virtual_register);
+                    if clobbered_leaders.binary_search(&member_leader).is_ok()
+                        && let Some(edge) = ranges
+                            .edge_transfers
                             .iter()
-                            .any(|used| has_member(used.virtual_register))
-                })
-                && let Some(edge) = ranges
-                    .edge_transfers
-                    .iter()
-                    .find(|edge| has_member(edge.parameter))
-            {
-                return Err(RegisterHomeError::UnsupportedEdgeTransfer {
-                    function,
-                    edge: edge.psi_edge.get(),
-                });
-            }
-            let reject = |left: VirtualRegisterId, right: VirtualRegisterId| {
-                if !registers_interfere(left, right, &ranges.interference) {
-                    return Ok(());
+                            .find(|edge| has_member(edge.parameter))
+                    {
+                        return Err(RegisterHomeError::UnsupportedEdgeTransfer {
+                            function,
+                            edge: edge.psi_edge.get(),
+                        });
+                    }
                 }
-                let (lower, higher) = ordered_pair(left, right);
-                if let Some(edge) = ranges
-                    .edge_transfers
-                    .iter()
-                    .find(|edge| has_member(edge.parameter))
-                {
-                    return Err(RegisterHomeError::UnsupportedEdgeTransfer {
-                        function,
-                        edge: edge.psi_edge.get(),
-                    });
-                }
-                Err(RegisterHomeError::TiedRegistersInterfere {
-                    function,
-                    lower: lower.0,
-                    higher: higher.0,
-                })
-            };
-            for right in extra {
-                reject(leader.virtual_register, right.virtual_register)?;
-            }
-            for (index, left) in extra.iter().enumerate() {
-                for right in extra.iter().skip(index + 1) {
-                    reject(left.virtual_register, right.virtual_register)?;
+                if check_interference {
+                    let reject = |left: VirtualRegisterId, right: VirtualRegisterId| {
+                        if !registers_interfere(left, right, &ranges.interference) {
+                            return Ok(());
+                        }
+                        let (lower, higher) = ordered_pair(left, right);
+                        if let Some(edge) = ranges
+                            .edge_transfers
+                            .iter()
+                            .find(|edge| has_member(edge.parameter))
+                        {
+                            return Err(RegisterHomeError::UnsupportedEdgeTransfer {
+                                function,
+                                edge: edge.psi_edge.get(),
+                            });
+                        }
+                        Err(RegisterHomeError::TiedRegistersInterfere {
+                            function,
+                            lower: lower.0,
+                            higher: higher.0,
+                        })
+                    };
+                    for right in extra {
+                        reject(leader.virtual_register, right.virtual_register)?;
+                    }
+                    for (index, left) in extra.iter().enumerate() {
+                        for right in extra.iter().skip(index + 1) {
+                            reject(left.virtual_register, right.virtual_register)?;
+                        }
+                    }
                 }
             }
         }
@@ -293,10 +289,21 @@ fn build_domain<'a>(
     leader: &mut &'a VirtualRegisterAllocationLegality,
     extra: &mut Vec<&'a VirtualRegisterAllocationLegality>,
 ) -> Result<(LiveRangePoint, DomainCandidates), RegisterHomeError> {
-    if !extra.is_empty() {
-        extra.push(*leader);
+    if extra.len() == 1 {
+        if extra[0].virtual_register < leader.virtual_register {
+            std::mem::swap(leader, &mut extra[0]);
+        }
+    } else if extra.len() > 1 {
+        let mut min_idx = 0usize;
+        for idx in 1..extra.len() {
+            if extra[idx].virtual_register < extra[min_idx].virtual_register {
+                min_idx = idx;
+            }
+        }
+        if extra[min_idx].virtual_register < leader.virtual_register {
+            std::mem::swap(leader, &mut extra[min_idx]);
+        }
         extra.sort_unstable_by_key(|member| member.virtual_register);
-        *leader = extra.remove(0);
     }
     let mut first_point = None;
     let mut shared_mask = u128::MAX;
@@ -575,3 +582,123 @@ fn unsupported_tie(function: usize, instruction: u32) -> RegisterHomeError {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod fast_path_tests {
+    use super::*;
+    use register_homes::VirtualLegalitySpan;
+    use register_model::RegisterClassId;
+    use semantic_vocabulary::MachineId;
+    use std::sync::Arc;
+
+    fn mk_legality(id: u32, start: u32, views: &[u16]) -> VirtualRegisterAllocationLegality {
+        VirtualRegisterAllocationLegality {
+            virtual_register: VirtualRegisterId(id),
+            class: RegisterClassId(0),
+            spans: vec![VirtualLegalitySpan {
+                block: selected_instructions::SelectedBlockId(0),
+                start: LiveRangePoint(start),
+                end: LiveRangePoint(start + 1),
+                candidates: Arc::from(
+                    views
+                        .iter()
+                        .copied()
+                        .map(RegisterViewId)
+                        .collect::<Vec<_>>(),
+                ),
+            }],
+            early_clobber_points: Vec::new(),
+            entry_transitions: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn build_domain_normalizes_leader_and_sorted_extra_without_reordering() {
+        // Two-member case where extra < leader (swap path).
+        let r5 = mk_legality(5, 10, &[1, 2, 3]);
+        let r2 = mk_legality(2, 4, &[2, 3, 4]);
+        let mut leader = &r5;
+        let mut extra = vec![&r2];
+        let (first, cands) = build_domain(0, &mut leader, &mut extra).unwrap();
+        assert_eq!(leader.virtual_register, VirtualRegisterId(2));
+        assert_eq!(
+            extra.iter().map(|m| m.virtual_register).collect::<Vec<_>>(),
+            vec![VirtualRegisterId(5)]
+        );
+        assert_eq!(first, LiveRangePoint(4));
+        assert_eq!(cands.mask, (1u128 << 2) | (1u128 << 3));
+
+        // Four-member unsorted case where min is in the middle of extra.
+        let r9 = mk_legality(9, 20, &[0, 1, 2]);
+        let r7 = mk_legality(7, 15, &[1, 2]);
+        let r1 = mk_legality(1, 3, &[1, 2, 5]);
+        let r4 = mk_legality(4, 12, &[1, 2, 6]);
+        let mut leader4 = &r9;
+        let mut extra4 = vec![&r7, &r1, &r4];
+        let (first4, cands4) = build_domain(0, &mut leader4, &mut extra4).unwrap();
+        assert_eq!(leader4.virtual_register, VirtualRegisterId(1));
+        assert_eq!(
+            extra4
+                .iter()
+                .map(|m| m.virtual_register)
+                .collect::<Vec<_>>(),
+            vec![
+                VirtualRegisterId(4),
+                VirtualRegisterId(7),
+                VirtualRegisterId(9),
+            ]
+        );
+        assert_eq!(first4, LiveRangePoint(3));
+        assert_eq!(cands4.mask, (1u128 << 1) | (1u128 << 2));
+
+        // Empty-interference tied component builds cleanly through build_domains.
+        let legality = FunctionAllocationLegality {
+            machine: MachineId::new(1).unwrap(),
+            virtual_registers: vec![mk_legality(0, 1, &[0, 1]), mk_legality(1, 2, &[1, 2])],
+        };
+        let ranges = FunctionLiveRanges {
+            machine: MachineId::new(1).unwrap(),
+            block_domains: Vec::new(),
+            virtual_registers: vec![
+                selected_instructions::VirtualLiveRange {
+                    virtual_register: VirtualRegisterId(0),
+                    class: RegisterClassId(0),
+                    occurrences: Vec::new(),
+                    fixed_constraints: Vec::new(),
+                    fragments: Vec::new(),
+                    edge_connectors: Vec::new(),
+                },
+                selected_instructions::VirtualLiveRange {
+                    virtual_register: VirtualRegisterId(1),
+                    class: RegisterClassId(0),
+                    occurrences: Vec::new(),
+                    fixed_constraints: Vec::new(),
+                    fragments: Vec::new(),
+                    edge_connectors: Vec::new(),
+                },
+            ],
+            architectural_units: Vec::new(),
+            interference: Vec::new().into(),
+            tied_pairs: vec![selected_instructions::DistinctUseDefTie {
+                block: selected_instructions::SelectedBlockId(0),
+                position: selected_instructions::LivenessPosition(0),
+                instruction: selected_instructions::SelectedInstructionId(1),
+                use_operand: 0,
+                use_virtual_register: VirtualRegisterId(0),
+                use_point: LiveRangePoint(1),
+                def_operand: 1,
+                def_virtual_register: VirtualRegisterId(1),
+                def_point: LiveRangePoint(2),
+                class: RegisterClassId(0),
+            }],
+            edge_transfers: Vec::new(),
+            copy_affinities: Vec::new(),
+            consecutive_tuples: Vec::new(),
+            early_clobbers: Vec::new(),
+        };
+        let domains = build_domains(0, &legality, &ranges).unwrap();
+        assert_eq!(domains.len(), 1);
+        assert_eq!(domains[0].leader(), VirtualRegisterId(0));
+        assert_eq!(domains[0].candidates_mask, 1u128 << 1);
+    }
+}
