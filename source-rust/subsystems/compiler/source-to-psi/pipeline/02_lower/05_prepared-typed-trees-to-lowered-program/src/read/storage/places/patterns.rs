@@ -69,14 +69,19 @@ impl Program<'_> {
                     .match_fields(local.pattern_fields);
                 let payload = self.source(id, record.record())?.cases[case].1.len();
                 let mut seen = vec![false; payload];
-                let erased: Vec<usize> = self
-                    .data_type(id, record.record())?
-                    .erased
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, erased)| erased.case == Some(case))
-                    .map(|(position, _)| position)
-                    .collect();
+                let erased: Vec<usize> = {
+                    let declared_erased = &self.data_type(id, record.record())?.erased;
+                    if declared_erased.is_empty() {
+                        Vec::new()
+                    } else {
+                        declared_erased
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, erased)| erased.case == Some(case))
+                            .map(|(position, _)| position)
+                            .collect()
+                    }
+                };
                 let mut erased_seen = vec![false; erased.len()];
                 for field in roster {
                     if field.component != language_core::PatternComponent::Fields {
@@ -89,8 +94,9 @@ impl Program<'_> {
                     if !field.field_symbol.is_valid() {
                         return Err(foreign(id, "pattern field without a symbol"));
                     }
-                    if let Some(position) =
-                        self.erased_member(id, record.record(), field.field_symbol)?
+                    if !erased.is_empty()
+                        && let Some(position) =
+                            self.erased_member(id, record.record(), field.field_symbol)?
                         && let Some(slot) =
                             erased.iter().position(|candidate| *candidate == position)
                         && matches!(field.action, MatchFieldAction::Waive)
@@ -465,7 +471,8 @@ impl Program<'_> {
         {
             return self.collection_measure(id, slots, member.receiver, measure, source);
         }
-        if !member.selection.field_symbol().is_valid() {
+        let field_symbol = member.selection.field_symbol();
+        if !field_symbol.is_valid() {
             return Err(self.unselected_member(id, slots, member, source));
         }
         // A read of `items[i].field` copies only the field, so the indexed
@@ -500,7 +507,7 @@ impl Program<'_> {
         // control"), so a runtime read of one is refused as a read of any
         // erased binding is.
         if self
-            .erased_member(id, record.record(), member.selection.field_symbol())?
+            .erased_member(id, record.record(), field_symbol)?
             .is_some()
         {
             return Err(crate::reject(
@@ -512,40 +519,33 @@ impl Program<'_> {
         let regions = base
             .result
             .map_or(crate::body::Regions::NONE, ValueType::regions);
-        self.check_inaccessible_access_view_field(
-            id,
-            record.record(),
-            member.selection.field_symbol(),
-            source,
-        )?;
+        self.check_inaccessible_access_view_field(id, record.record(), field_symbol, source)?;
         let base = Box::new(base);
-        Ok(
-            match self.member_of(id, record, member.selection.field_symbol())? {
-                Member::Field(field) => Expression {
-                    call_context: None,
-                    result: Some(
-                        match self.opened_field_type(
-                            id,
-                            member.selection.field_symbol(),
-                            record.record(),
-                            regions,
-                            source,
-                        )? {
-                            Some(opened) => opened,
-                            None => self.field_type(id, record, regions, field)?,
-                        },
-                    ),
-                    kind: ExpressionKind::Field { base, field },
-                    source,
-                },
-                Member::Payload { case, field } => Expression {
-                    call_context: None,
-                    result: Some(self.payload_type(id, record, regions, case, field)?),
-                    kind: ExpressionKind::Payload { base, case, field },
-                    source,
-                },
+        Ok(match self.member_of(id, record, field_symbol)? {
+            Member::Field(field) => Expression {
+                call_context: None,
+                result: Some(
+                    match self.opened_field_type(
+                        id,
+                        field_symbol,
+                        record.record(),
+                        regions,
+                        source,
+                    )? {
+                        Some(opened) => opened,
+                        None => self.field_type(id, record, regions, field)?,
+                    },
+                ),
+                kind: ExpressionKind::Field { base, field },
+                source,
             },
-        )
+            Member::Payload { case, field } => Expression {
+                call_context: None,
+                result: Some(self.payload_type(id, record, regions, case, field)?),
+                kind: ExpressionKind::Payload { base, case, field },
+                source,
+            },
+        })
     }
 
     /// Read authored record or selected-case fields in their written order.
@@ -582,6 +582,7 @@ impl Program<'_> {
             crate::read::packages::check_construction(self.typed, id, declaration, literal)?;
         let mut package_witnesses = Vec::new();
         if let Some(evidence) = literal.package.as_deref() {
+            package_witnesses.reserve(evidence.witnesses.len());
             for &ty in &evidence.witnesses {
                 let value = self.value_type(id, ty)?;
                 package_witnesses.push(self.storage_type(id, ty, value)?);
@@ -608,45 +609,55 @@ impl Program<'_> {
             None if data.cases().is_empty() => data.fields(),
             None => return Err(reject_here("literal of a sum without a case")),
         };
-        let names: Vec<String> = declared_fields
-            .iter()
-            .map(|field| field.identity.clone())
-            .collect();
-        let declared: Vec<ValueType> = declared_fields
+        let mut declared: Vec<ValueType> = declared_fields
             .iter()
             .map(|field| field.value_type)
             .collect();
-        let erased: Vec<usize> = data
-            .erased
-            .iter()
-            .enumerate()
-            .filter(|(_, erased)| erased.case == case && !erased.value_index)
-            .map(|(position, _)| position)
-            .collect();
-        let declared: Vec<ValueType> = declared
-            .into_iter()
-            .map(|field| self.substitute(field, &substitution))
-            .collect();
+        let has_any_erased = !data.erased.is_empty();
+        let mut has_math_erased = false;
+        let erased: Vec<usize> = if has_any_erased {
+            data.erased
+                .iter()
+                .enumerate()
+                .filter(|(_, erased)| erased.case == case && !erased.value_index)
+                .map(|(position, erased)| {
+                    if erased.mathematical_type.is_some() {
+                        has_math_erased = true;
+                    }
+                    position
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let has_value_indices = has_any_erased && data.erased.iter().any(|e| e.value_index);
+        if !substitution.is_empty() {
+            for field in &mut declared {
+                *field = self.substitute(*field, &substitution);
+            }
+        }
         let authored = self.typed.expression_table.struct_fields(literal.fields);
         let mut sibling_operations: Vec<(SymbolHandle, SymbolHandle)> = Vec::new();
-        for field in authored {
-            if !field.field_symbol.is_valid() {
-                continue;
-            }
-            let selected = match self.typed.expression_table.expression(field.value) {
-                ExpressionNode::MachineValue(value) if value.selected.symbol.is_valid() => {
-                    Some(value.selected.symbol)
+        if has_math_erased {
+            for field in authored {
+                if !field.field_symbol.is_valid() {
+                    continue;
                 }
-                ExpressionNode::Name(path)
-                    if path.symbol.is_valid()
-                        && self.typed.machine_by_symbol(path.symbol).is_some() =>
-                {
-                    Some(path.symbol)
+                let selected = match self.typed.expression_table.expression(field.value) {
+                    ExpressionNode::MachineValue(value) if value.selected.symbol.is_valid() => {
+                        Some(value.selected.symbol)
+                    }
+                    ExpressionNode::Name(path)
+                        if path.symbol.is_valid()
+                            && self.typed.machine_by_symbol(path.symbol).is_some() =>
+                    {
+                        Some(path.symbol)
+                    }
+                    _ => None,
+                };
+                if let Some(selected) = selected {
+                    sibling_operations.push((field.field_symbol, selected));
                 }
-                _ => None,
-            };
-            if let Some(selected) = selected {
-                sibling_operations.push((field.field_symbol, selected));
             }
         }
         let mut seen = vec![false; declared.len()];
@@ -661,7 +672,9 @@ impl Program<'_> {
             // supplies the erased term". The literal's term for an erased
             // field is read as an erased local's initializer is, and is no
             // runtime operand: the record has no storage for it.
-            if let Some(position) = self.erased_member(id, record, field.field_symbol)? {
+            if has_any_erased
+                && let Some(position) = self.erased_member(id, record, field.field_symbol)?
+            {
                 let slot = erased
                     .iter()
                     .position(|candidate| *candidate == position)
@@ -716,7 +729,11 @@ impl Program<'_> {
                     .get(&field.field_symbol)
                     .ok_or_else(|| fault("package literal lacks its concrete field type"))?;
                 let concrete = self.value_type(id, *concrete)?;
-                self.substitute(concrete, &substitution)
+                if substitution.is_empty() {
+                    concrete
+                } else {
+                    self.substitute(concrete, &substitution)
+                }
             } else {
                 storage_type
             };
@@ -755,20 +772,6 @@ impl Program<'_> {
             }
             fields.push((position, operand));
         }
-        // No zero value stands in for an erased term: "there is no general
-        // implicit inhabitance or default-value search".
-        // `data_and_literals.md`, "Explicit field omission": a literal without
-        // `..` supplies every ordinary runtime field, so an omission without
-        // the marker is a rejection of the program, not an unjudged form.
-        let missing = |present: &[bool]| {
-            present
-                .iter()
-                .zip(&names)
-                .filter(|(present, _)| !**present)
-                .map(|(_, name)| format!("`{name}`"))
-                .collect::<Vec<_>>()
-                .join(", ")
-        };
         // An omitted erased field whose type has one reachable nullary
         // constructor is supplied by it, with or without `..`
         // (data_and_literals.md: "That rule does not require or derive
@@ -796,15 +799,37 @@ impl Program<'_> {
             (mutable_destination && literal.zero_omitted_fields && has_omissions)
                 .then_some(fields.len());
         if has_omissions {
+            // No zero value stands in for an erased term: "there is no general
+            // implicit inhabitance or default-value search".
+            // `data_and_literals.md`, "Explicit field omission": a literal without
+            // `..` supplies every ordinary runtime field, so an omission without
+            // the marker is a rejection of the program, not an unjudged form.
+            let names: Vec<String> = {
+                let data = self.data_type(id, record)?;
+                let declared_fields = match case {
+                    Some(case) => data.cases()[case].fields.as_slice(),
+                    None => data.fields(),
+                };
+                declared_fields
+                    .iter()
+                    .map(|field| field.identity.clone())
+                    .collect()
+            };
             if !literal.zero_omitted_fields {
+                let missing = seen
+                    .iter()
+                    .zip(&names)
+                    .filter(|(present, _)| !**present)
+                    .map(|(_, name)| format!("`{name}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
                 return Err(crate::reject(
                     id,
                     source,
                     format!(
-                        "this literal omits {}: a literal without `..` supplies every runtime \
+                        "this literal omits {missing}: a literal without `..` supplies every runtime \
                          field, so supply them or end the literal with `..` to request zero \
-                         values",
-                        missing(&seen)
+                         values"
                     ),
                 ));
             }
@@ -828,7 +853,7 @@ impl Program<'_> {
                 }
             }
         }
-        if !self.record_value_indices(id, record)?.is_empty() {
+        if has_value_indices {
             let application = [
                 literal.application_type,
                 self.typed
