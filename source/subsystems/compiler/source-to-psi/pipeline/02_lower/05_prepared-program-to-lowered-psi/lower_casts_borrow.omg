@@ -5461,7 +5461,8 @@ public machine apply_cast(
         requires et_i < 4094
         terminates?
     {
-        let ety: u16 = |lcor|::resolve_recast_pointee_tid(src, prog, |lcor|::tok_abs_start(ts, et_i, base), |lcor|::tok_len(ts, et_i));
+        let source_file: u64 = |lidx|::contract_file(prog, 0, ir.decl_id);
+        let ety: u16 = |lcor|::resolve_recast_pointee_tid(src, prog, source_file, |lcor|::tok_abs_start(ts, et_i, base), |lcor|::tok_len(ts, et_i));
         let src_pid: u64 = extract_src_place(ir, lhs.val_id);
         let hdr_pid: u64 = |psi|::push_place_sized(
             ir,
@@ -5528,7 +5529,8 @@ public machine apply_cast(
         requires et_i < 4092, n_i < 4094
         terminates?
     {
-        let ety: u16 = |lcor|::resolve_recast_pointee_tid(src, prog, |lcor|::tok_abs_start(ts, et_i, base), |lcor|::tok_len(ts, et_i));
+        let source_file: u64 = |lidx|::contract_file(prog, 0, ir.decl_id);
+        let ety: u16 = |lcor|::resolve_recast_pointee_tid(src, prog, source_file, |lcor|::tok_abs_start(ts, et_i, base), |lcor|::tok_len(ts, et_i));
         let np: |lex|::ParsedInt = |lex|::parse_int_span(src, |lcor|::tok_abs_start(ts, n_i, base), |lcor|::tok_len(ts, n_i));
         let arr_tid: u16 = match ety > 0 && (ety as u64) < |arena|::MAX_TYPES && np.ok && np.val > 0 && np.val <= 1024 {
             true -> intern_recast_arr(prog, ety, np.val),
@@ -5654,11 +5656,13 @@ public machine apply_cast(
                     _ -> 4094
                 }
         };
+        let source_file: u64 = |lidx|::contract_file(prog, 0, ir.decl_id);
         let dst_pt: u16 = match e >= s {
-            true -> |lcor|::resolve_recast_pointee_tid(src, prog, s, e - s),
+            true -> |lcor|::resolve_recast_pointee_tid(src, prog, source_file, s, e - s),
             _ -> 0
         };
-        let dst_all_bits: bool = dst_pt > 0 && (dst_pt as u64) < |arena|::MAX_TYPES && (prog.types[dst_pt as u64].layout_flags & |arena|::TYF_ALL_BITS_VALID) != 0;
+        let destination_type_index: u64 = dst_pt as u64;
+        let dst_all_bits: bool = destination_type_index > 0 && destination_type_index < |arena|::MAX_TYPES && (prog.types[destination_type_index].layout_flags & |arena|::TYF_ALL_BITS_VALID) != 0;
         let src_has_dom: bool = |psi|::type_domain_mask(prog, lhs.type_id) != 0;
         let is_def: bool = access == |psi|::ACCESS_WRITE || (access == |psi|::ACCESS_MUT && (!dst_all_bits || src_has_dom));
         let fl: u64 = (
@@ -5677,9 +5681,9 @@ public machine apply_cast(
             true -> |lcor|::emit_val_inst(|psi|::OP_RECAST, bty, lhs.val_id, dst_pt as u64, imm, pos, ir),
             _ -> 0
         };
-        match vid > 0 && vid < 1024 && (dst_pt as u64) < |arena|::MAX_TYPES {
+        match vid > 0 && vid < 1024 && destination_type_index < |arena|::MAX_TYPES {
             true -> {
-                ir.val_elem_types[vid] = |lcor|::resolve_type_entry_to_psi(prog, dst_pt as u64);
+                ir.val_elem_types[vid] = |lcor|::resolve_type_entry_to_psi(prog, destination_type_index);
             },
             _ -> {
             }
@@ -6410,10 +6414,14 @@ public machine pratt_after_atom(
         };
         let sb: u16 = |psi|::strip_domains(prog, st.type_id);
         let lhs_did: u64 = |psi|::data_decl_id(sb);
+        let subject_template: u64 = match |psi|::is_data_type(sb) && lhs_did > 0 && lhs_did < |arena|::MAX_DECLS {
+            true -> prog.decls[lhs_did].mono_origin_decl,
+            _ -> 0
+        };
         let is_rec_dom: bool = |psi|::is_data_type(sb) && lhs_did > 0 && lhs_did < |arena|::MAX_DECLS && !|lcor|::is_sum_decl(prog, lhs_did);
         transition {
-            (is_q || is_plain) && did > 0 && did < |arena|::MAX_DECLS && did == lhs_did && |lcor|::is_sum_decl(prog, did) ->
-                emit_in_cmp(src, prog, ts, st, did, v_tok, next_t, pos, base, ir),
+            (is_q || is_plain) && |psi|::is_data_type(sb) && did > 0 && (did == lhs_did || did == subject_template) && lhs_did < |arena|::MAX_DECLS && |lcor|::is_sum_decl(prog, lhs_did) ->
+                emit_in_cmp(src, prog, ts, st, lhs_did, v_tok, next_t, pos, base, ir),
             |lcor|::is_int_type(sb) || is_rec_dom -> executable_membership(src, prog, ts, st, cur_fid, base, pos, ir),
             _ -> fail_st(ir, pos)
         }

@@ -2164,3 +2164,53 @@ machine lower_contract_unsigned_width_comparison(
         @mutable check_state
     ));
 }
+
+machine lower_generic_sum_membership(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    specializations: @mutable |mcor|::MonoTable,
+    body: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable check_state: |cst|::CheckState;
+    let valid: [u8; 120] = "data Choice<T> { case Empty; case Full(value: T); } machine probe(value: Choice<u64>) -> bool { value in Choice::Empty }";
+    let invalid: [u8; 146] = "data Choice<T> { case Empty; case Full(value: T); } data Other { case Empty; } machine probe(value: Choice<u64>) -> bool { value in Other::Empty }";
+    require_true(|index|::scan_file(@valid[..], tokens, program));
+    let valid_declaration: u64 = find_last_machine_did(program);
+    require_true(lower_plain(@valid[..], program, specializations, valid_declaration, tokens, body) && body.ok && |chk|::check_machine(
+        program,
+        body,
+        @mutable check_state
+    ));
+    require_true(|index|::scan_file(@invalid[..], tokens, program));
+    let invalid_declaration: u64 = find_last_machine_did(program);
+    require_true(!lower_plain(@invalid[..], program, specializations, invalid_declaration, tokens, body));
+}
+
+machine lower_width_integer_literal(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    specializations: @mutable |mcor|::MonoTable,
+    body: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable check_state: |cst|::CheckState;
+    let valid: [u8; 30] = "machine narrow() -> u3 { 5u3 }";
+    let invalid: [u8; 30] = "machine narrow() -> u3 { 5u4 }";
+    require_true(|index|::scan_file(@valid[..], tokens, program));
+    let valid_declaration: u64 = find_last_machine_did(program);
+    require_true(lower_plain(@valid[..], program, specializations, valid_declaration, tokens, body) && body.ok && |chk|::check_machine(
+        program,
+        body,
+        @mutable check_state
+    ));
+    require_true(|index|::scan_file(@invalid[..], tokens, program));
+    let invalid_declaration: u64 = find_last_machine_did(program);
+    require_true(!lower_plain(@invalid[..], program, specializations, invalid_declaration, tokens, body));
+}
