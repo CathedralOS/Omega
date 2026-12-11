@@ -1,0 +1,1345 @@
+/*
+psi/semantics/proofs/bounded/propositions_logical/propositions_logical.omg:
+1:1 Omega port of `LogicalTable`, `prepare`, and iterative `denote` from
+`source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/propositions/logical.rs`.
+
+Includes winning zero-allocation designs:
+- Single-probe `intern_atom` lookup on the leaf fast path (no duplicate hash
+  probe on cache miss).
+- Flat pool storage for prepared child indices, interned `LogicalSyntax` key
+  slices, and pending child-term slices (eliminates per-node `Vec` allocations
+  in both `prepare` and `denote`).
+- Exact arity validation for conjunctions and disjunctions (`len >= 2`) and
+  canonical structural memoization across distinct syntax nodes.
+*/
+
+public const INVALID_U32: u32 = 4294967295u32;
+
+public const PROP_ATOM: u8 = 0u8;
+public const PROP_CONJUNCTION: u8 = 1u8;
+public const PROP_DISJUNCTION: u8 = 2u8;
+public const PROP_IMPLICATION: u8 = 3u8;
+
+public const TERM_ATOM: u8 = 0u8;
+public const TERM_SIGMA_PAIR: u8 = 1u8;
+public const TERM_TAGGED_SUM: u8 = 2u8;
+public const TERM_PI: u8 = 3u8;
+
+public const LOGICAL_OK: u8 = 0u8;
+public const LOGICAL_ERR_CONJUNCTION_ARITY: u8 = 1u8;
+public const LOGICAL_ERR_DISJUNCTION_ARITY: u8 = 2u8;
+public const LOGICAL_ERR_INVALID_NODE: u8 = 3u8;
+public const LOGICAL_ERR_POOL_OVERFLOW: u8 = 4u8;
+
+public data PropNode [copy] {
+    kind: u8;
+    atom_tag: u32;
+    lhs: u32;
+    rhs: u32;
+    child_start: u32;
+    child_len: u32;
+}
+
+public data LogicalTerm [copy] {
+    kind: u8;
+    a: u32;
+    b: u32;
+}
+
+public data AtomInternRow [copy] {
+    valid: bool;
+    atom_tag: u32;
+    syntax_key: u32;
+}
+
+public data CompoundInternRow [copy] {
+    valid: bool;
+    kind: u8;
+    key_start: u32;
+    key_len: u32;
+    syntax_key: u32;
+}
+
+public data PreparedNode [copy] {
+    prop_id: u32;
+    syntax_key: u32;
+    child_start: u32;
+    child_len: u32;
+}
+
+public data WorkItem [copy] {
+    is_close: bool;
+    prop_id: u32;
+    count: u32;
+}
+
+public data PendingDenote [copy] {
+    node_idx: u32;
+    next_child: u32;
+    term_base: u32;
+}
+
+public data DenoteOutcome [copy] {
+    status: u8;
+    term_id: u32;
+    leaf_denotations: u32;
+    cache_hits: u32;
+    syntax_keys_allocated: u32;
+    terms_allocated: u32;
+}
+
+machine alloc_term(
+    terms: @mutable [LogicalTerm],
+    term_count: @mutable [u32],
+    node: LogicalTerm
+) -> u32
+    requires term_count.length >= 1u64
+    reaches none
+{
+    let idx: u32 = term_count[0u64];
+    match (idx as u64) >= terms.length || idx >= INVALID_U32 {
+        true -> INVALID_U32,
+        _ -> {
+            terms[idx as u64] = node;
+            term_count[0u64] = idx + 1u32;
+            idx
+        }
+    }
+}
+
+machine alloc_syntax_key(
+    key_terms: @mutable [u32],
+    key_count: @mutable [u32]
+) -> u32
+    requires key_count.length >= 1u64
+    reaches none
+{
+    let idx: u32 = key_count[0u64];
+    match (idx as u64) >= key_terms.length || idx >= INVALID_U32 {
+        true -> INVALID_U32,
+        _ -> {
+            key_terms[idx as u64] = INVALID_U32;
+            key_count[0u64] = idx + 1u32;
+            idx
+        }
+    }
+}
+
+machine lookup_atom_loop(
+    atoms: @[AtomInternRow],
+    atom_len: u32,
+    atom_tag: u32,
+    idx: u32
+) -> u32
+    requires idx <= atom_len
+    reaches none
+    terminates by atom_len - idx
+{
+    match idx >= atom_len || (idx as u64) >= atoms.length {
+        true -> INVALID_U32,
+        _ -> {
+            let row: AtomInternRow = atoms[idx as u64];
+            match row.valid && row.atom_tag == atom_tag {
+                true -> row.syntax_key,
+                _ -> lookup_atom_loop(atoms, atom_len, atom_tag, idx + 1u32)
+            }
+        }
+    }
+}
+
+public machine intern_atom(
+    atoms: @mutable [AtomInternRow],
+    atom_len: @mutable [u32],
+    key_terms: @mutable [u32],
+    key_count: @mutable [u32],
+    atom_tag: u32
+) -> u32
+    requires atom_len.length >= 1u64 && key_count.length >= 1u64
+    reaches none
+{
+    let count: u32 = atom_len[0u64];
+    let existing: u32 = lookup_atom_loop(atoms, count, atom_tag, 0u32);
+    match existing != INVALID_U32 {
+        true -> existing,
+        _ ->
+            match (count as u64) >= atoms.length || count >= INVALID_U32 {
+                true -> INVALID_U32,
+                _ -> {
+                    let sk: u32 = alloc_syntax_key(key_terms, key_count);
+                    match sk == INVALID_U32 {
+                        true -> INVALID_U32,
+                        _ -> {
+                            atoms[count as u64] = AtomInternRow { valid: true, atom_tag: atom_tag, syntax_key: sk };
+                            atom_len[0u64] = count + 1u32;
+                            sk
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine key_slice_equal(
+    key_pool: @[u32],
+    a_start: u32,
+    b_start: u32,
+    len: u32,
+    offset: u32
+) -> bool
+    requires offset <= len
+    reaches none
+    terminates by len - offset
+{
+    match offset >= len {
+        true -> true,
+        _ -> {
+            let ia: u64 = (a_start as u64) + (offset as u64);
+            let ib: u64 = (b_start as u64) + (offset as u64);
+            match ia >= key_pool.length || ib >= key_pool.length {
+                true -> false,
+                _ ->
+                    match key_pool[ia] == key_pool[ib] {
+                        true -> key_slice_equal(key_pool, a_start, b_start, len, offset + 1u32),
+                        _ -> false
+                    }
+            }
+        }
+    }
+}
+
+machine lookup_compound_loop(
+    compounds: @[CompoundInternRow],
+    compound_len: u32,
+    key_pool: @[u32],
+    kind: u8,
+    key_start: u32,
+    key_len: u32,
+    idx: u32
+) -> u32
+    requires idx <= compound_len
+    reaches none
+    terminates by compound_len - idx
+{
+    match idx >= compound_len || (idx as u64) >= compounds.length {
+        true -> INVALID_U32,
+        _ -> {
+            let row: CompoundInternRow = compounds[idx as u64];
+            match row.valid && row.kind == kind && row.key_len == key_len && key_slice_equal(key_pool, row.key_start, key_start, key_len, 0u32) {
+                true -> row.syntax_key,
+                _ -> lookup_compound_loop(compounds, compound_len, key_pool, kind, key_start, key_len, idx + 1u32)
+            }
+        }
+    }
+}
+
+machine intern_compound(
+    compounds: @mutable [CompoundInternRow],
+    compound_len: @mutable [u32],
+    key_pool: @[u32],
+    key_terms: @mutable [u32],
+    key_count: @mutable [u32],
+    kind: u8,
+    key_start: u32,
+    key_len: u32
+) -> u32
+    requires compound_len.length >= 1u64 && key_count.length >= 1u64
+    reaches none
+{
+    let count: u32 = compound_len[0u64];
+    let existing: u32 = lookup_compound_loop(compounds, count, key_pool, kind, key_start, key_len, 0u32);
+    match existing != INVALID_U32 {
+        true -> existing,
+        _ ->
+            match (count as u64) >= compounds.length || count >= INVALID_U32 {
+                true -> INVALID_U32,
+                _ -> {
+                    let sk: u32 = alloc_syntax_key(key_terms, key_count);
+                    match sk == INVALID_U32 {
+                        true -> INVALID_U32,
+                        _ -> {
+                            compounds[count as u64] = CompoundInternRow {
+                                valid: true,
+                                kind: kind,
+                                key_start: key_start,
+                                key_len: key_len,
+                                syntax_key: sk
+                            };
+                            compound_len[0u64] = count + 1u32;
+                            sk
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine push_children_rev(
+    prop_children: @[u32],
+    child_start: u32,
+    rem: u32,
+    work: @mutable [WorkItem],
+    work_len: u32
+) -> u32
+    reaches none
+    terminates by rem
+{
+    match rem == 0u32 {
+        true -> work_len,
+        _ -> {
+            let offset: u32 = rem - 1u32;
+            let ci: u64 = (child_start as u64) + (offset as u64);
+            match ci >= prop_children.length || (work_len as u64) >= work.length || work_len >= INVALID_U32 {
+                true -> INVALID_U32,
+                _ -> {
+                    work[work_len as u64] = WorkItem { is_close: false, prop_id: prop_children[ci], count: 0u32 };
+                    push_children_rev(prop_children, child_start, offset, work, work_len + 1u32)
+                }
+            }
+        }
+    }
+}
+
+machine copy_done_children_and_keys(
+    done_stack: @[u32],
+    done_base: u32,
+    prepared: @[PreparedNode],
+    child_pool: @mutable [u32],
+    child_pool_base: u32,
+    key_pool: @mutable [u32],
+    key_pool_base: u32,
+    count: u32,
+    offset: u32,
+    all_have_keys: bool
+) -> bool
+    requires offset <= count
+    reaches none
+    terminates by count - offset
+{
+    match offset >= count {
+        true -> all_have_keys,
+        _ -> {
+            let di: u64 = (done_base as u64) + (offset as u64);
+            let ci: u64 = (child_pool_base as u64) + (offset as u64);
+            let ki: u64 = (key_pool_base as u64) + (offset as u64);
+            match di >= done_stack.length || ci >= child_pool.length || ki >= key_pool.length {
+                true -> false,
+                _ -> {
+                    let child_node_id: u32 = done_stack[di];
+                    match (child_node_id as u64) >= prepared.length {
+                        true -> false,
+                        _ -> {
+                            child_pool[ci] = child_node_id;
+                            let ck: u32 = prepared[child_node_id as u64].syntax_key;
+                            key_pool[ki] = ck;
+                            let next_all: bool = all_have_keys && ck != INVALID_U32;
+                            copy_done_children_and_keys(
+                                done_stack,
+                                done_base,
+                                prepared,
+                                child_pool,
+                                child_pool_base,
+                                key_pool,
+                                key_pool_base,
+                                count,
+                                offset + 1u32,
+                                next_all
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine prepare_loop(
+    props: @[PropNode],
+    prop_children: @[u32],
+    atoms: @mutable [AtomInternRow],
+    atom_len: @mutable [u32],
+    compounds: @mutable [CompoundInternRow],
+    compound_len: @mutable [u32],
+    key_pool: @mutable [u32],
+    key_pool_len: @mutable [u32],
+    key_terms: @mutable [u32],
+    key_count: @mutable [u32],
+    prepared: @mutable [PreparedNode],
+    prepared_len: @mutable [u32],
+    child_pool: @mutable [u32],
+    child_pool_len: @mutable [u32],
+    done_stack: @mutable [u32],
+    work: @mutable [WorkItem],
+    done_len: u32,
+    work_len: u32,
+    fuel: u32
+) -> u32
+    requires atom_len.length >= 1u64
+        && compound_len.length >= 1u64
+        && key_pool_len.length >= 1u64
+        && key_count.length >= 1u64
+        && prepared_len.length >= 1u64
+        && child_pool_len.length >= 1u64
+    reaches none
+    terminates by fuel
+{
+    match work_len == 0u32 {
+        true ->
+            match done_len == 1u32 && done_stack.length >= 1u64 {
+                true -> done_stack[0u64],
+                _ -> INVALID_U32
+            },
+        _ ->
+            match fuel == 0u32 {
+                true -> INVALID_U32,
+                _ -> {
+                    let top_w: u32 = work_len - 1u32;
+                    match (top_w as u64) >= work.length {
+                        true -> INVALID_U32,
+                        _ -> {
+                            let item: WorkItem = work[top_w as u64];
+                            match item.is_close {
+                                true -> {
+                                    let p_idx: u64 = item.prop_id as u64;
+                                    match p_idx >= props.length || done_len < item.count {
+                                        true -> INVALID_U32,
+                                        _ -> {
+                                            let p: PropNode = props[p_idx];
+                                            let done_base: u32 = done_len - item.count;
+                                            let cp_base: u32 = child_pool_len[0u64];
+                                            let kp_base: u32 = key_pool_len[0u64];
+                                            let next_cp: u64 = (cp_base as u64) + (item.count as u64);
+                                            let next_kp: u64 = (kp_base as u64) + (item.count as u64);
+                                            let n_idx: u32 = prepared_len[0u64];
+                                            match next_cp > child_pool.length || next_kp > key_pool.length || next_cp >= (INVALID_U32 as u64)
+                                                    || next_kp >= (INVALID_U32 as u64) || (n_idx as u64) >= prepared.length || n_idx >= INVALID_U32
+                                                    || (done_base as u64) >= done_stack.length || done_base >= INVALID_U32 {
+                                                true -> INVALID_U32,
+                                                _ -> {
+                                                    let all_keys: bool = copy_done_children_and_keys(
+                                                        done_stack,
+                                                        done_base,
+                                                        prepared,
+                                                        child_pool,
+                                                        cp_base,
+                                                        key_pool,
+                                                        kp_base,
+                                                        item.count,
+                                                        0u32,
+                                                        true
+                                                    );
+                                                    child_pool_len[0u64] = next_cp as u32;
+                                                    let sk: u32 = match all_keys {
+                                                        true -> {
+                                                            let k: u32 = intern_compound(
+                                                                compounds,
+                                                                compound_len,
+                                                                key_pool,
+                                                                key_terms,
+                                                                key_count,
+                                                                p.kind,
+                                                                kp_base,
+                                                                item.count
+                                                            );
+                                                            key_pool_len[0u64] = next_kp as u32;
+                                                            k
+                                                        },
+                                                        _ -> INVALID_U32
+                                                    };
+                                                    prepared[n_idx as u64] = PreparedNode {
+                                                        prop_id: item.prop_id,
+                                                        syntax_key: sk,
+                                                        child_start: cp_base,
+                                                        child_len: item.count
+                                                    };
+                                                    prepared_len[0u64] = n_idx + 1u32;
+                                                    done_stack[done_base as u64] = n_idx;
+                                                    let next_done: u32 = done_base +% 1u32;
+                                                    prepare_loop(
+                                                        props,
+                                                        prop_children,
+                                                        atoms,
+                                                        atom_len,
+                                                        compounds,
+                                                        compound_len,
+                                                        key_pool,
+                                                        key_pool_len,
+                                                        key_terms,
+                                                        key_count,
+                                                        prepared,
+                                                        prepared_len,
+                                                        child_pool,
+                                                        child_pool_len,
+                                                        done_stack,
+                                                        work,
+                                                        next_done,
+                                                        top_w,
+                                                        fuel - 1u32
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                _ -> {
+                                    let p_idx: u64 = item.prop_id as u64;
+                                    match p_idx >= props.length {
+                                        true -> INVALID_U32,
+                                        _ -> {
+                                            let p: PropNode = props[p_idx];
+                                            match p.kind {
+                                                1u8 ->
+                                                    match p.child_len >= 2u32 {
+                                                        true -> {
+                                                            work[top_w as u64] = WorkItem { is_close: true, prop_id: item.prop_id, count: p.child_len };
+                                                            let next_w: u32 = push_children_rev(prop_children, p.child_start, p.child_len, work, work_len);
+                                                            match next_w == INVALID_U32 {
+                                                                true -> INVALID_U32,
+                                                                _ ->
+                                                                    prepare_loop(
+                                                                        props,
+                                                                        prop_children,
+                                                                        atoms,
+                                                                        atom_len,
+                                                                        compounds,
+                                                                        compound_len,
+                                                                        key_pool,
+                                                                        key_pool_len,
+                                                                        key_terms,
+                                                                        key_count,
+                                                                        prepared,
+                                                                        prepared_len,
+                                                                        child_pool,
+                                                                        child_pool_len,
+                                                                        done_stack,
+                                                                        work,
+                                                                        done_len,
+                                                                        next_w,
+                                                                        fuel - 1u32
+                                                                    )
+                                                            }
+                                                        },
+                                                        _ -> {
+                                                            let n_idx: u32 = prepared_len[0u64];
+                                                            match (n_idx as u64) >= prepared.length || n_idx >= INVALID_U32 || (done_len as u64) >= done_stack.length
+                                                                    || done_len >= INVALID_U32 {
+                                                                true -> INVALID_U32,
+                                                                _ -> {
+                                                                    prepared[n_idx as u64] = PreparedNode {
+                                                                        prop_id: item.prop_id,
+                                                                        syntax_key: INVALID_U32,
+                                                                        child_start: 0u32,
+                                                                        child_len: 0u32
+                                                                    };
+                                                                    prepared_len[0u64] = n_idx + 1u32;
+                                                                    done_stack[done_len as u64] = n_idx;
+                                                                    prepare_loop(
+                                                                        props,
+                                                                        prop_children,
+                                                                        atoms,
+                                                                        atom_len,
+                                                                        compounds,
+                                                                        compound_len,
+                                                                        key_pool,
+                                                                        key_pool_len,
+                                                                        key_terms,
+                                                                        key_count,
+                                                                        prepared,
+                                                                        prepared_len,
+                                                                        child_pool,
+                                                                        child_pool_len,
+                                                                        done_stack,
+                                                                        work,
+                                                                        done_len + 1u32,
+                                                                        top_w,
+                                                                        fuel - 1u32
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    },
+                                                2u8 ->
+                                                    match p.child_len >= 2u32 {
+                                                        true -> {
+                                                            work[top_w as u64] = WorkItem { is_close: true, prop_id: item.prop_id, count: p.child_len };
+                                                            let next_w: u32 = push_children_rev(prop_children, p.child_start, p.child_len, work, work_len);
+                                                            match next_w == INVALID_U32 {
+                                                                true -> INVALID_U32,
+                                                                _ ->
+                                                                    prepare_loop(
+                                                                        props,
+                                                                        prop_children,
+                                                                        atoms,
+                                                                        atom_len,
+                                                                        compounds,
+                                                                        compound_len,
+                                                                        key_pool,
+                                                                        key_pool_len,
+                                                                        key_terms,
+                                                                        key_count,
+                                                                        prepared,
+                                                                        prepared_len,
+                                                                        child_pool,
+                                                                        child_pool_len,
+                                                                        done_stack,
+                                                                        work,
+                                                                        done_len,
+                                                                        next_w,
+                                                                        fuel - 1u32
+                                                                    )
+                                                            }
+                                                        },
+                                                        _ -> {
+                                                            let n_idx: u32 = prepared_len[0u64];
+                                                            match (n_idx as u64) >= prepared.length || n_idx >= INVALID_U32 || (done_len as u64) >= done_stack.length
+                                                                    || done_len >= INVALID_U32 {
+                                                                true -> INVALID_U32,
+                                                                _ -> {
+                                                                    prepared[n_idx as u64] = PreparedNode {
+                                                                        prop_id: item.prop_id,
+                                                                        syntax_key: INVALID_U32,
+                                                                        child_start: 0u32,
+                                                                        child_len: 0u32
+                                                                    };
+                                                                    prepared_len[0u64] = n_idx + 1u32;
+                                                                    done_stack[done_len as u64] = n_idx;
+                                                                    prepare_loop(
+                                                                        props,
+                                                                        prop_children,
+                                                                        atoms,
+                                                                        atom_len,
+                                                                        compounds,
+                                                                        compound_len,
+                                                                        key_pool,
+                                                                        key_pool_len,
+                                                                        key_terms,
+                                                                        key_count,
+                                                                        prepared,
+                                                                        prepared_len,
+                                                                        child_pool,
+                                                                        child_pool_len,
+                                                                        done_stack,
+                                                                        work,
+                                                                        done_len + 1u32,
+                                                                        top_w,
+                                                                        fuel - 1u32
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    },
+                                                3u8 -> {
+                                                    let w1: u64 = work_len as u64;
+                                                    let w2: u64 = w1 + 1u64;
+                                                    match w2 >= work.length || work_len > 65536u32 {
+                                                        true -> INVALID_U32,
+                                                        _ -> {
+                                                            work[top_w as u64] = WorkItem { is_close: true, prop_id: item.prop_id, count: 2u32 };
+                                                            work[w1] = WorkItem { is_close: false, prop_id: p.rhs, count: 0u32 };
+                                                            work[w2] = WorkItem { is_close: false, prop_id: p.lhs, count: 0u32 };
+                                                            prepare_loop(
+                                                                props,
+                                                                prop_children,
+                                                                atoms,
+                                                                atom_len,
+                                                                compounds,
+                                                                compound_len,
+                                                                key_pool,
+                                                                key_pool_len,
+                                                                key_terms,
+                                                                key_count,
+                                                                prepared,
+                                                                prepared_len,
+                                                                child_pool,
+                                                                child_pool_len,
+                                                                done_stack,
+                                                                work,
+                                                                done_len,
+                                                                work_len + 2u32,
+                                                                fuel - 1u32
+                                                            )
+                                                        }
+                                                    }
+                                                },
+                                                _ -> {
+                                                    let sk: u32 = intern_atom(atoms, atom_len, key_terms, key_count, p.atom_tag);
+                                                    let n_idx: u32 = prepared_len[0u64];
+                                                    match sk == INVALID_U32 || (n_idx as u64) >= prepared.length || n_idx >= INVALID_U32 || (done_len as u64) >= done_stack.length
+                                                            || done_len >= INVALID_U32 {
+                                                        true -> INVALID_U32,
+                                                        _ -> {
+                                                            prepared[n_idx as u64] = PreparedNode {
+                                                                prop_id: item.prop_id,
+                                                                syntax_key: sk,
+                                                                child_start: 0u32,
+                                                                child_len: 0u32
+                                                            };
+                                                            prepared_len[0u64] = n_idx + 1u32;
+                                                            done_stack[done_len as u64] = n_idx;
+                                                            prepare_loop(
+                                                                props,
+                                                                prop_children,
+                                                                atoms,
+                                                                atom_len,
+                                                                compounds,
+                                                                compound_len,
+                                                                key_pool,
+                                                                key_pool_len,
+                                                                key_terms,
+                                                                key_count,
+                                                                prepared,
+                                                                prepared_len,
+                                                                child_pool,
+                                                                child_pool_len,
+                                                                done_stack,
+                                                                work,
+                                                                done_len + 1u32,
+                                                                top_w,
+                                                                fuel - 1u32
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine fold_right_nested(
+    terms: @mutable [LogicalTerm],
+    term_count: @mutable [u32],
+    child_terms: @[u32],
+    base: u32,
+    rem: u32,
+    comb_kind: u8,
+    acc: u32
+) -> u32
+    requires term_count.length >= 1u64
+    reaches none
+    terminates by rem
+{
+    match rem == 0u32 {
+        true -> acc,
+        _ -> {
+            let off: u32 = rem - 1u32;
+            let ci: u64 = (base as u64) + (off as u64);
+            match ci >= child_terms.length {
+                true -> INVALID_U32,
+                _ -> {
+                    let next: u32 = alloc_term(terms, term_count, LogicalTerm { kind: comb_kind, a: child_terms[ci], b: acc });
+                    match next == INVALID_U32 {
+                        true -> INVALID_U32,
+                        _ -> fold_right_nested(terms, term_count, child_terms, base, off, comb_kind, next)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_compound_term(
+    terms: @mutable [LogicalTerm],
+    term_count: @mutable [u32],
+    child_terms: @[u32],
+    base: u32,
+    len: u32,
+    prop_kind: u8
+) -> u32
+    requires term_count.length >= 1u64
+    reaches none
+{
+    match len < 2u32 {
+        true -> INVALID_U32,
+        _ ->
+            match prop_kind {
+                3u8 -> {
+                    let i0: u64 = base as u64;
+                    let i1: u64 = i0 + 1u64;
+                    match i1 >= child_terms.length {
+                        true -> INVALID_U32,
+                        _ -> alloc_term(terms, term_count, LogicalTerm { kind: TERM_PI, a: child_terms[i0], b: child_terms[i1] })
+                    }
+                },
+                _ -> {
+                    let last_off: u32 = len - 1u32;
+                    let last_idx: u64 = (base as u64) + (last_off as u64);
+                    match last_idx >= child_terms.length {
+                        true -> INVALID_U32,
+                        _ -> {
+                            let comb_kind: u8 = match prop_kind == PROP_CONJUNCTION {
+                                true -> TERM_SIGMA_PAIR,
+                                _ -> TERM_TAGGED_SUM
+                            };
+                            fold_right_nested(terms, term_count, child_terms, base, last_off, comb_kind, child_terms[last_idx])
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine denote_enter_loop(
+    props: @[PropNode],
+    prepared: @[PreparedNode],
+    child_pool: @[u32],
+    key_terms: @mutable [u32],
+    key_count: @[u32],
+    terms: @mutable [LogicalTerm],
+    term_count: @mutable [u32],
+    pending: @mutable [PendingDenote],
+    child_term_stack: @mutable [u32],
+    cur_node_idx: u32,
+    pending_len: u32,
+    ct_len: u32,
+    leaf_count: u32,
+    cache_hits: u32,
+    fuel: u32
+) -> DenoteOutcome
+    requires key_count.length >= 1u64 && term_count.length >= 1u64
+    reaches none
+    terminates by fuel
+{
+    match fuel == 0u32 || (cur_node_idx as u64) >= prepared.length {
+        true ->
+            DenoteOutcome {
+                status: LOGICAL_ERR_POOL_OVERFLOW,
+                term_id: INVALID_U32,
+                leaf_denotations: leaf_count,
+                cache_hits: cache_hits,
+                syntax_keys_allocated: key_count[0u64],
+                terms_allocated: term_count[0u64]
+            },
+        _ -> {
+            let node: PreparedNode = prepared[cur_node_idx as u64];
+            let has_cached: bool = node.syntax_key != INVALID_U32 && (node.syntax_key as u64) < key_terms.length && key_terms[node.syntax_key as u64] != INVALID_U32;
+            match has_cached {
+                true -> {
+                    let cached_term: u32 = key_terms[node.syntax_key as u64];
+                    denote_unwind_loop(
+                        props,
+                        prepared,
+                        child_pool,
+                        key_terms,
+                        key_count,
+                        terms,
+                        term_count,
+                        pending,
+                        child_term_stack,
+                        cached_term,
+                        pending_len,
+                        ct_len,
+                        leaf_count,
+                        cache_hits +% 1u32,
+                        fuel - 1u32
+                    )
+                },
+                _ ->
+                    match (node.prop_id as u64) >= props.length {
+                        true ->
+                            DenoteOutcome {
+                                status: LOGICAL_ERR_INVALID_NODE,
+                                term_id: INVALID_U32,
+                                leaf_denotations: leaf_count,
+                                cache_hits: cache_hits,
+                                syntax_keys_allocated: key_count[0u64],
+                                terms_allocated: term_count[0u64]
+                            },
+                        _ -> {
+                            let p: PropNode = props[node.prop_id as u64];
+                            match p.kind {
+                                1u8 ->
+                                    match p.child_len < 2u32 {
+                                        true ->
+                                            DenoteOutcome {
+                                                status: LOGICAL_ERR_CONJUNCTION_ARITY,
+                                                term_id: INVALID_U32,
+                                                leaf_denotations: leaf_count,
+                                                cache_hits: cache_hits,
+                                                syntax_keys_allocated: key_count[0u64],
+                                                terms_allocated: term_count[0u64]
+                                            },
+                                        _ ->
+                                            match (pending_len as u64) >= pending.length || pending_len >= INVALID_U32 || (node.child_start as u64) >= child_pool.length {
+                                                true ->
+                                                    DenoteOutcome {
+                                                        status: LOGICAL_ERR_POOL_OVERFLOW,
+                                                        term_id: INVALID_U32,
+                                                        leaf_denotations: leaf_count,
+                                                        cache_hits: cache_hits,
+                                                        syntax_keys_allocated: key_count[0u64],
+                                                        terms_allocated: term_count[0u64]
+                                                    },
+                                                _ -> {
+                                                    pending[pending_len as u64] = PendingDenote { node_idx: cur_node_idx, next_child: 1u32, term_base: ct_len };
+                                                    let c0: u32 = child_pool[node.child_start as u64];
+                                                    denote_enter_loop(
+                                                        props,
+                                                        prepared,
+                                                        child_pool,
+                                                        key_terms,
+                                                        key_count,
+                                                        terms,
+                                                        term_count,
+                                                        pending,
+                                                        child_term_stack,
+                                                        c0,
+                                                        pending_len + 1u32,
+                                                        ct_len,
+                                                        leaf_count,
+                                                        cache_hits,
+                                                        fuel - 1u32
+                                                    )
+                                                }
+                                            }
+                                    },
+                                2u8 ->
+                                    match p.child_len < 2u32 {
+                                        true ->
+                                            DenoteOutcome {
+                                                status: LOGICAL_ERR_DISJUNCTION_ARITY,
+                                                term_id: INVALID_U32,
+                                                leaf_denotations: leaf_count,
+                                                cache_hits: cache_hits,
+                                                syntax_keys_allocated: key_count[0u64],
+                                                terms_allocated: term_count[0u64]
+                                            },
+                                        _ ->
+                                            match (pending_len as u64) >= pending.length || pending_len >= INVALID_U32 || (node.child_start as u64) >= child_pool.length {
+                                                true ->
+                                                    DenoteOutcome {
+                                                        status: LOGICAL_ERR_POOL_OVERFLOW,
+                                                        term_id: INVALID_U32,
+                                                        leaf_denotations: leaf_count,
+                                                        cache_hits: cache_hits,
+                                                        syntax_keys_allocated: key_count[0u64],
+                                                        terms_allocated: term_count[0u64]
+                                                    },
+                                                _ -> {
+                                                    pending[pending_len as u64] = PendingDenote { node_idx: cur_node_idx, next_child: 1u32, term_base: ct_len };
+                                                    let c0: u32 = child_pool[node.child_start as u64];
+                                                    denote_enter_loop(
+                                                        props,
+                                                        prepared,
+                                                        child_pool,
+                                                        key_terms,
+                                                        key_count,
+                                                        terms,
+                                                        term_count,
+                                                        pending,
+                                                        child_term_stack,
+                                                        c0,
+                                                        pending_len + 1u32,
+                                                        ct_len,
+                                                        leaf_count,
+                                                        cache_hits,
+                                                        fuel - 1u32
+                                                    )
+                                                }
+                                            }
+                                    },
+                                3u8 ->
+                                    match (pending_len as u64) >= pending.length || pending_len >= INVALID_U32 || (node.child_start as u64) >= child_pool.length {
+                                        true ->
+                                            DenoteOutcome {
+                                                status: LOGICAL_ERR_POOL_OVERFLOW,
+                                                term_id: INVALID_U32,
+                                                leaf_denotations: leaf_count,
+                                                cache_hits: cache_hits,
+                                                syntax_keys_allocated: key_count[0u64],
+                                                terms_allocated: term_count[0u64]
+                                            },
+                                        _ -> {
+                                            pending[pending_len as u64] = PendingDenote { node_idx: cur_node_idx, next_child: 1u32, term_base: ct_len };
+                                            let c0: u32 = child_pool[node.child_start as u64];
+                                            denote_enter_loop(
+                                                props,
+                                                prepared,
+                                                child_pool,
+                                                key_terms,
+                                                key_count,
+                                                terms,
+                                                term_count,
+                                                pending,
+                                                child_term_stack,
+                                                c0,
+                                                pending_len + 1u32,
+                                                ct_len,
+                                                leaf_count,
+                                                cache_hits,
+                                                fuel - 1u32
+                                            )
+                                        }
+                                    },
+                                _ -> {
+                                    let leaf_term: u32 = alloc_term(terms, term_count, LogicalTerm { kind: TERM_ATOM, a: p.atom_tag, b: 0u32 });
+                                    match leaf_term == INVALID_U32 || node.syntax_key == INVALID_U32 || (node.syntax_key as u64) >= key_terms.length {
+                                        true ->
+                                            DenoteOutcome {
+                                                status: LOGICAL_ERR_POOL_OVERFLOW,
+                                                term_id: INVALID_U32,
+                                                leaf_denotations: leaf_count,
+                                                cache_hits: cache_hits,
+                                                syntax_keys_allocated: key_count[0u64],
+                                                terms_allocated: term_count[0u64]
+                                            },
+                                        _ -> {
+                                            key_terms[node.syntax_key as u64] = leaf_term;
+                                            denote_unwind_loop(
+                                                props,
+                                                prepared,
+                                                child_pool,
+                                                key_terms,
+                                                key_count,
+                                                terms,
+                                                term_count,
+                                                pending,
+                                                child_term_stack,
+                                                leaf_term,
+                                                pending_len,
+                                                ct_len,
+                                                leaf_count +% 1u32,
+                                                cache_hits,
+                                                fuel - 1u32
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine denote_unwind_loop(
+    props: @[PropNode],
+    prepared: @[PreparedNode],
+    child_pool: @[u32],
+    key_terms: @mutable [u32],
+    key_count: @[u32],
+    terms: @mutable [LogicalTerm],
+    term_count: @mutable [u32],
+    pending: @mutable [PendingDenote],
+    child_term_stack: @mutable [u32],
+    constructed_term: u32,
+    pending_len: u32,
+    ct_len: u32,
+    leaf_count: u32,
+    cache_hits: u32,
+    fuel: u32
+) -> DenoteOutcome
+    requires key_count.length >= 1u64 && term_count.length >= 1u64
+    reaches none
+    terminates by fuel
+{
+    match pending_len == 0u32 {
+        true ->
+            DenoteOutcome {
+                status: LOGICAL_OK,
+                term_id: constructed_term,
+                leaf_denotations: leaf_count,
+                cache_hits: cache_hits,
+                syntax_keys_allocated: key_count[0u64],
+                terms_allocated: term_count[0u64]
+            },
+        _ ->
+            match fuel == 0u32 {
+                true ->
+                    DenoteOutcome {
+                        status: LOGICAL_ERR_POOL_OVERFLOW,
+                        term_id: INVALID_U32,
+                        leaf_denotations: leaf_count,
+                        cache_hits: cache_hits,
+                        syntax_keys_allocated: key_count[0u64],
+                        terms_allocated: term_count[0u64]
+                    },
+                _ -> {
+                    let top_idx: u32 = pending_len - 1u32;
+                    match (top_idx as u64) >= pending.length || (ct_len as u64) >= child_term_stack.length || ct_len >= INVALID_U32 {
+                        true ->
+                            DenoteOutcome {
+                                status: LOGICAL_ERR_POOL_OVERFLOW,
+                                term_id: INVALID_U32,
+                                leaf_denotations: leaf_count,
+                                cache_hits: cache_hits,
+                                syntax_keys_allocated: key_count[0u64],
+                                terms_allocated: term_count[0u64]
+                            },
+                        _ -> {
+                            child_term_stack[ct_len as u64] = constructed_term;
+                            let next_ct_len: u32 = ct_len + 1u32;
+                            let frame: PendingDenote = pending[top_idx as u64];
+                            match (frame.node_idx as u64) >= prepared.length {
+                                true ->
+                                    DenoteOutcome {
+                                        status: LOGICAL_ERR_POOL_OVERFLOW,
+                                        term_id: INVALID_U32,
+                                        leaf_denotations: leaf_count,
+                                        cache_hits: cache_hits,
+                                        syntax_keys_allocated: key_count[0u64],
+                                        terms_allocated: term_count[0u64]
+                                    },
+                                _ -> {
+                                    let node: PreparedNode = prepared[frame.node_idx as u64];
+                                    match frame.next_child < node.child_len {
+                                        true -> {
+                                            let child_slot: u64 = (node.child_start as u64) + (frame.next_child as u64);
+                                            match child_slot >= child_pool.length || frame.next_child >= INVALID_U32 {
+                                                true ->
+                                                    DenoteOutcome {
+                                                        status: LOGICAL_ERR_POOL_OVERFLOW,
+                                                        term_id: INVALID_U32,
+                                                        leaf_denotations: leaf_count,
+                                                        cache_hits: cache_hits,
+                                                        syntax_keys_allocated: key_count[0u64],
+                                                        terms_allocated: term_count[0u64]
+                                                    },
+                                                _ -> {
+                                                    pending[top_idx as u64] = PendingDenote {
+                                                        node_idx: frame.node_idx,
+                                                        next_child: frame.next_child + 1u32,
+                                                        term_base: frame.term_base
+                                                    };
+                                                    let next_node: u32 = child_pool[child_slot];
+                                                    denote_enter_loop(
+                                                        props,
+                                                        prepared,
+                                                        child_pool,
+                                                        key_terms,
+                                                        key_count,
+                                                        terms,
+                                                        term_count,
+                                                        pending,
+                                                        child_term_stack,
+                                                        next_node,
+                                                        pending_len,
+                                                        next_ct_len,
+                                                        leaf_count,
+                                                        cache_hits,
+                                                        fuel - 1u32
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        _ ->
+                                            match (node.prop_id as u64) >= props.length {
+                                                true ->
+                                                    DenoteOutcome {
+                                                        status: LOGICAL_ERR_INVALID_NODE,
+                                                        term_id: INVALID_U32,
+                                                        leaf_denotations: leaf_count,
+                                                        cache_hits: cache_hits,
+                                                        syntax_keys_allocated: key_count[0u64],
+                                                        terms_allocated: term_count[0u64]
+                                                    },
+                                                _ -> {
+                                                    let p: PropNode = props[node.prop_id as u64];
+                                                    let built: u32 = build_compound_term(
+                                                        terms,
+                                                        term_count,
+                                                        child_term_stack,
+                                                        frame.term_base,
+                                                        node.child_len,
+                                                        p.kind
+                                                    );
+                                                    match built == INVALID_U32 || node.syntax_key == INVALID_U32 || (node.syntax_key as u64) >= key_terms.length {
+                                                        true ->
+                                                            DenoteOutcome {
+                                                                status: LOGICAL_ERR_POOL_OVERFLOW,
+                                                                term_id: INVALID_U32,
+                                                                leaf_denotations: leaf_count,
+                                                                cache_hits: cache_hits,
+                                                                syntax_keys_allocated: key_count[0u64],
+                                                                terms_allocated: term_count[0u64]
+                                                            },
+                                                        _ -> {
+                                                            key_terms[node.syntax_key as u64] = built;
+                                                            denote_unwind_loop(
+                                                                props,
+                                                                prepared,
+                                                                child_pool,
+                                                                key_terms,
+                                                                key_count,
+                                                                terms,
+                                                                term_count,
+                                                                pending,
+                                                                child_term_stack,
+                                                                built,
+                                                                top_idx,
+                                                                frame.term_base,
+                                                                leaf_count,
+                                                                cache_hits,
+                                                                fuel - 1u32
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine denote_proposition(
+    props: @[PropNode],
+    prop_children: @[u32],
+    root_prop: u32,
+    atoms: @mutable [AtomInternRow],
+    atom_len: @mutable [u32],
+    compounds: @mutable [CompoundInternRow],
+    compound_len: @mutable [u32],
+    key_pool: @mutable [u32],
+    key_pool_len: @mutable [u32],
+    key_terms: @mutable [u32],
+    key_count: @mutable [u32],
+    terms: @mutable [LogicalTerm],
+    term_count: @mutable [u32]
+) -> DenoteOutcome
+    requires atom_len.length >= 1u64 && compound_len.length >= 1u64 && key_pool_len.length >= 1u64 && key_count.length >= 1u64 && term_count.length >= 1u64
+    reaches none
+{
+    match (root_prop as u64) >= props.length {
+        true ->
+            DenoteOutcome {
+                status: LOGICAL_ERR_INVALID_NODE,
+                term_id: INVALID_U32,
+                leaf_denotations: 0u32,
+                cache_hits: 0u32,
+                syntax_keys_allocated: key_count[0u64],
+                terms_allocated: term_count[0u64]
+            },
+        _ -> {
+            let root: PropNode = props[root_prop as u64];
+            // Single-probe leaf fast path (avoids prepare + stacks + duplicate hash lookup).
+            match root.kind == PROP_ATOM {
+                true -> {
+                    let sk: u32 = intern_atom(atoms, atom_len, key_terms, key_count, root.atom_tag);
+                    match sk == INVALID_U32 || (sk as u64) >= key_terms.length {
+                        true ->
+                            DenoteOutcome {
+                                status: LOGICAL_ERR_POOL_OVERFLOW,
+                                term_id: INVALID_U32,
+                                leaf_denotations: 0u32,
+                                cache_hits: 0u32,
+                                syntax_keys_allocated: key_count[0u64],
+                                terms_allocated: term_count[0u64]
+                            },
+                        _ -> {
+                            let existing: u32 = key_terms[sk as u64];
+                            match existing != INVALID_U32 {
+                                true ->
+                                    DenoteOutcome {
+                                        status: LOGICAL_OK,
+                                        term_id: existing,
+                                        leaf_denotations: 0u32,
+                                        cache_hits: 1u32,
+                                        syntax_keys_allocated: key_count[0u64],
+                                        terms_allocated: term_count[0u64]
+                                    },
+                                _ -> {
+                                    let t: u32 = alloc_term(terms, term_count, LogicalTerm { kind: TERM_ATOM, a: root.atom_tag, b: 0u32 });
+                                    match t == INVALID_U32 {
+                                        true ->
+                                            DenoteOutcome {
+                                                status: LOGICAL_ERR_POOL_OVERFLOW,
+                                                term_id: INVALID_U32,
+                                                leaf_denotations: 0u32,
+                                                cache_hits: 0u32,
+                                                syntax_keys_allocated: key_count[0u64],
+                                                terms_allocated: term_count[0u64]
+                                            },
+                                        _ -> {
+                                            key_terms[sk as u64] = t;
+                                            DenoteOutcome {
+                                                status: LOGICAL_OK,
+                                                term_id: t,
+                                                leaf_denotations: 1u32,
+                                                cache_hits: 0u32,
+                                                syntax_keys_allocated: key_count[0u64],
+                                                terms_allocated: term_count[0u64]
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> {
+                    mutable prepared: [PreparedNode; 32];
+                    mutable prepared_len: [u32; 1] = [0u32];
+                    mutable child_pool: [u32; 64];
+                    mutable child_pool_len: [u32; 1] = [0u32];
+                    mutable done_stack: [u32; 32];
+                    mutable work: [WorkItem; 64];
+                    work[0u64] = WorkItem { is_close: false, prop_id: root_prop, count: 0u32 };
+                    let prep_root: u32 = prepare_loop(
+                        props,
+                        prop_children,
+                        atoms,
+                        atom_len,
+                        compounds,
+                        compound_len,
+                        key_pool,
+                        key_pool_len,
+                        key_terms,
+                        key_count,
+                        @mutable prepared[..],
+                        @mutable prepared_len[..],
+                        @mutable child_pool[..],
+                        @mutable child_pool_len[..],
+                        @mutable done_stack[..],
+                        @mutable work[..],
+                        0u32,
+                        1u32,
+                        256u32
+                    );
+                    match prep_root == INVALID_U32 {
+                        true ->
+                            DenoteOutcome {
+                                status: LOGICAL_ERR_POOL_OVERFLOW,
+                                term_id: INVALID_U32,
+                                leaf_denotations: 0u32,
+                                cache_hits: 0u32,
+                                syntax_keys_allocated: key_count[0u64],
+                                terms_allocated: term_count[0u64]
+                            },
+                        _ -> {
+                            mutable pending: [PendingDenote; 32];
+                            mutable child_term_stack: [u32; 64];
+                            denote_enter_loop(
+                                props,
+                                @prepared[..],
+                                @child_pool[..],
+                                key_terms,
+                                key_count,
+                                terms,
+                                term_count,
+                                @mutable pending[..],
+                                @mutable child_term_stack[..],
+                                prep_root,
+                                0u32,
+                                0u32,
+                                0u32,
+                                0u32,
+                                256u32
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

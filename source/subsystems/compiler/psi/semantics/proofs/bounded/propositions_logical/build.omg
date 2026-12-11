@@ -1,0 +1,8 @@
+use propositions_logical_test.omg as pltest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_bounded_propositions_logical" };
+    _ = builder.tests.group::<|pltest|::PropositionsLogicalTests::run>();
+}
