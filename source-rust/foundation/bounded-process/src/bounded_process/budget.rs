@@ -26,11 +26,16 @@ impl BoundedCaptureBudget {
         self.ceiling
     }
 
+    #[inline]
     pub fn observed(&self) -> u64 {
         self.observed.load(Ordering::Acquire)
     }
 
+    #[inline]
     pub(crate) fn charge(&self, count: usize) -> Result<(), BoundedCaptureBudgetExceeded> {
+        if count == 0 {
+            return Ok(());
+        }
         let count = u64::try_from(count).map_err(|_| BoundedCaptureBudgetExceeded {
             ceiling: self.ceiling,
             attempted: u64::MAX,
@@ -75,5 +80,27 @@ impl BoundedCaptureBudgetExceeded {
 
     pub const fn attempted(self) -> u64 {
         self.attempted
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zero_charge_and_ceiling_fail_closed() {
+        let budget = BoundedCaptureBudget::new(10);
+        assert!(budget.charge(0).is_ok());
+        assert_eq!(budget.observed(), 0);
+        assert!(budget.charge(10).is_ok());
+        assert_eq!(budget.observed(), 10);
+        // Zero-byte charge succeeds even when at ceiling.
+        assert!(budget.charge(0).is_ok());
+        assert_eq!(budget.observed(), 10);
+        // Any non-zero charge past ceiling fails closed without modifying observed.
+        let err = budget.charge(1).unwrap_err();
+        assert_eq!(err.ceiling(), 10);
+        assert_eq!(err.attempted(), 11);
+        assert_eq!(budget.observed(), 10);
     }
 }
