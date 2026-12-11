@@ -206,9 +206,7 @@ public machine catalog_push_owned_sequence_bound(
 public machine catalog_insert_package_witness(
     c: @mutable StructuralTypeCatalog,
     witness_id: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     let n: u64 = c.layout_facts.package_witness_count;
     match n <= CATALOG_MAX_WITNESSES {
         true -> {
@@ -236,7 +234,7 @@ public machine catalog_insert_package_witness(
         pos: u64
     )
         requires pos <= idx && idx < CATALOG_MAX_WITNESSES
-        terminates?
+        terminates by idx - pos
     {
         transition idx > pos {
             true -> {
@@ -267,9 +265,7 @@ public machine catalog_push_execution_owner(
 public machine catalog_set_quotients_canonical(
     c: @mutable StructuralTypeCatalog,
     canonical: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     match canonical.length == 0u64 {
         true -> {
             c.has_quotients = false;
@@ -294,7 +290,7 @@ public machine catalog_set_quotients_canonical(
         i: u64
     )
         requires i <= src.length && src.length <= CATALOG_MAX_CANONICAL_BYTES
-        terminates?
+        terminates by src.length - i
     {
         transition i < src.length {
             true -> {
@@ -310,9 +306,7 @@ public machine catalog_set_quotients_canonical(
 public machine catalog_set_access_lifecycles_canonical(
     c: @mutable StructuralTypeCatalog,
     canonical: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     match canonical.length == 0u64 {
         true -> {
             c.has_access_lifecycles = false;
@@ -337,7 +331,7 @@ public machine catalog_set_access_lifecycles_canonical(
         i: u64
     )
         requires i <= src.length && src.length <= CATALOG_MAX_CANONICAL_BYTES
-        terminates?
+        terminates by src.length - i
     {
         transition i < src.length {
             true -> {
@@ -357,27 +351,27 @@ machine lower_bound(
 ) -> u64
     requires n <= CATALOG_MAX_WITNESSES
     ensures result <= n
-    terminates?
 {
-    search(arr, 0u64, n, n, target)
+    search(arr, 0u64, n, n, target, n)
 
     machine search(
         arr: @[u64; 64],
         lo: u64,
         hi: u64,
         n: u64,
-        target: u64
+        target: u64,
+        remaining: u64
     ) -> u64
         requires lo <= hi && hi <= n && n <= CATALOG_MAX_WITNESSES
         ensures result <= n
-        terminates?
+        terminates by remaining
     {
-        transition lo < hi {
+        transition lo < hi && remaining > 0u64 {
             true -> {
                 let mid: u64 = lo + ((hi - lo) / 2u64);
                 match arr[mid] < target {
-                    true -> search(arr, mid + 1u64, hi, n, target),
-                    _ -> search(arr, lo, mid, n, target)
+                    true -> search(arr, mid + 1u64, hi, n, target, remaining - 1u64),
+                    _ -> search(arr, lo, mid, n, target, remaining - 1u64)
                 }
             },
             _ -> lo
@@ -388,9 +382,7 @@ machine lower_bound(
 public machine is_package_witness(
     lf: @LayoutFacts,
     id: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     let n: u64 = lf.package_witness_count;
     match n <= CATALOG_MAX_WITNESSES {
         true -> {
@@ -404,9 +396,7 @@ public machine is_package_witness(
 public machine owned_sequence_bound(
     lf: @LayoutFacts,
     id: u64
-) -> OwnedSequenceBoundResult
-    terminates?
-{
+) -> OwnedSequenceBoundResult {
     let n: u64 = lf.owned_sequence_count;
     match n <= CATALOG_MAX_OWNED_SEQS {
         true -> scan(lf, n, id, 0u64),
@@ -420,7 +410,7 @@ public machine owned_sequence_bound(
         i: u64
     ) -> OwnedSequenceBoundResult
         requires i <= n && n <= CATALOG_MAX_OWNED_SEQS
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true ->
@@ -437,9 +427,7 @@ public machine owned_sequence_bound(
 public machine unique_structural_type(
     decls: @[StructuralTypeDeclaration],
     id: u64
-) -> UniqueIndexResult
-    terminates?
-{
+) -> UniqueIndexResult {
     scan(decls, id, 0u64, false, 0u64)
 
     machine scan(
@@ -450,7 +438,7 @@ public machine unique_structural_type(
         found_idx: u64
     ) -> UniqueIndexResult
         requires i <= decls.length
-        terminates?
+        terminates by decls.length - i
     {
         transition i < decls.length {
             true ->
@@ -470,9 +458,7 @@ public machine unique_structural_type(
 machine digest32_eq(
     a: @[u8; 32],
     b: @[u8; 32]
-) -> bool
-    terminates?
-{
+) -> bool {
     scan(a, b, 0u64)
 
     machine scan(
@@ -481,7 +467,7 @@ machine digest32_eq(
         i: u64
     ) -> bool
         requires i <= 32u64
-        terminates?
+        terminates by 32u64 - i
     {
         transition i < 32u64 {
             true ->
@@ -502,7 +488,6 @@ machine unique_access_input(
 ) -> UniqueIndexResult
     requires n <= CATALOG_MAX_ACCESS_INPUTS
     ensures !result.found || result.index < n
-    terminates?
 {
     scan(c, n, machine_id, runtime_position, 0u64, false, 0u64)
 
@@ -517,7 +502,7 @@ machine unique_access_input(
     ) -> UniqueIndexResult
         requires i <= n && n <= CATALOG_MAX_ACCESS_INPUTS && (!seen || found_idx < n)
         ensures !result.found || result.index < n
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true ->
@@ -541,7 +526,6 @@ machine unique_access_plan(
 ) -> UniqueIndexResult
     requires n <= CATALOG_MAX_ACCESS_VIEWS
     ensures !result.found || result.index < n
-    terminates?
 {
     scan(c, n, carrier_id, 0u64, false, 0u64)
 
@@ -555,7 +539,7 @@ machine unique_access_plan(
     ) -> UniqueIndexResult
         requires i <= n && n <= CATALOG_MAX_ACCESS_VIEWS && (!seen || found_idx < n)
         ensures !result.found || result.index < n
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true ->
@@ -577,9 +561,7 @@ public machine access_parameter_demand(
     machine_id: u64,
     runtime_position: u32,
     parameter: StructuralParameterDeclaration
-) -> AccessParameterDemandResult
-    terminates?
-{
+) -> AccessParameterDemandResult {
     let none: AccessParameterDemandResult = AccessParameterDemandResult { found: false, input_index: 0u64, plan_index: 0u64 };
     // Fast-path fail-closed on owned parameters or catalogs without access views/inputs.
     match parameter.access == ACCESS_OWNED || c.access_view_input_count == 0u64 || c.access_view_count == 0u64 {
@@ -633,9 +615,7 @@ public machine access_parameter_demand(
 public machine catalog_eq_declarations_only(
     c: @StructuralTypeCatalog,
     other: @[StructuralTypeDeclaration]
-) -> bool
-    terminates?
-{
+) -> bool {
     match c.has_quotients || c.has_access_lifecycles || !layout_facts_is_empty(@c.layout_facts) || c.referent_count != 0u64 || c.access_view_count != 0u64
             || c.access_view_input_count != 0u64 || c.decl_count != other.length || c.decl_count > CATALOG_MAX_DECLS {
         true -> false,
@@ -648,7 +628,7 @@ public machine catalog_eq_declarations_only(
         i: u64
     ) -> bool
         requires i <= other.length && other.length <= CATALOG_MAX_DECLS
-        terminates?
+        terminates by other.length - i
     {
         transition i < other.length {
             true ->

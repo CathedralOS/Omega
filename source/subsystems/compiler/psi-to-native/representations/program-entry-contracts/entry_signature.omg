@@ -97,24 +97,18 @@ public data EntrySignatureHeader [copy] {
 public machine shape_eq(
     a: ValueShape,
     b: ValueShape
-) -> bool
-    terminates?
-{
+) -> bool {
     a.byte_size == b.byte_size && a.alignment == b.alignment
 }
 
 public machine is_power_of_two_u16(
     v: u16
-) -> bool
-    terminates?
-{
+) -> bool {
     v != 0u16 && (v & (v - 1u16)) == 0u16
 }
 
 public machine canonical_extent_layout(
-) -> ExtentValueLayout
-    terminates?
-{
+) -> ExtentValueLayout {
     let scalar: ValueShape = ValueShape { byte_size: 8u32, alignment: 8u16 };
     ExtentValueLayout {
         shape: ValueShape { byte_size: 16u32, alignment: 8u16 },
@@ -125,9 +119,7 @@ public machine canonical_extent_layout(
 
 public machine validate_extent_value_layout(
     layout: ExtentValueLayout
-) -> u8
-    terminates?
-{
+) -> u8 {
     let scalar: ValueShape = ValueShape { byte_size: 8u32, alignment: 8u16 };
     let record: ValueShape = ValueShape { byte_size: 16u32, alignment: 8u16 };
     match shape_eq(layout.shape, record) && layout.base.role == EXTENT_FIELD_BASE && layout.base.byte_offset == 0u16 && shape_eq(layout.base.shape, scalar)
@@ -140,9 +132,7 @@ public machine validate_extent_value_layout(
 machine span_in_bounds(
     s: TextSpan,
     buf_len: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     s.start <= buf_len && s.len <= buf_len - s.start && s.start <= U64_MAX - s.len
 }
 
@@ -151,9 +141,7 @@ public machine validate_entry_signature(
     expected_params: @[ExpectedSlotParam],
     params: @[VisibleParameterSig],
     text: @[u8]
-) -> u8
-    terminates?
-{
+) -> u8 {
     let is_uefi_physical: bool = header.slot.schema == |tp|::ENTRY_SCHEMA_UEFI_PHYSICAL_IMAGE;
     let scalar8: ValueShape = ValueShape { byte_size: 8u32, alignment: 8u16 };
     let result_valid: bool = match header.result.is_value {
@@ -189,7 +177,7 @@ public machine validate_entry_signature(
     ) -> u8
         requires exp.length == ps.length
         requires i <= ps.length
-        terminates?
+        terminates by ps.length - i
     {
         transition i < ps.length {
             true -> {
@@ -222,9 +210,7 @@ public machine validate_entry_signature(
 }
 
 machine signature_schema_domain(
-) -> [u8; 40]
-    terminates?
-{
+) -> [u8; 40] {
     [
         111u8,
         109u8,
@@ -273,9 +259,7 @@ machine dde_span(
     enc: @mutable |de|::DomainDigestEncoder,
     s: TextSpan,
     text: @[u8]
-)
-    terminates?
-{
+) {
     match s.start <= text.length && s.len <= text.length - s.start && s.start <= U64_MAX - s.len {
         true -> |de|::dde_bytes(enc, @text[s.start..s.start + s.len]),
         _ -> |de|::dde_u64(enc, 0)
@@ -287,9 +271,7 @@ machine dde_optional_span(
     is_some: bool,
     s: TextSpan,
     text: @[u8]
-)
-    terminates?
-{
+) {
     match is_some {
         true -> {
             |de|::dde_byte(enc, 1u8);
@@ -302,18 +284,14 @@ machine dde_optional_span(
 machine dde_shape(
     enc: @mutable |de|::DomainDigestEncoder,
     shape: ValueShape
-)
-    terminates?
-{
+) {
     |de|::dde_u32(enc, shape.byte_size);
     |de|::dde_u16(enc, shape.alignment);
 }
 
 machine schema_wire_tag(
     schema: u8
-) -> u8
-    terminates?
-{
+) -> u8 {
     match schema {
         0u8 -> 1u8, // HostedApplication
         1u8 -> 2u8, // ProgramStorageApplication
@@ -325,9 +303,7 @@ machine schema_wire_tag(
 
 machine expected_params_are_identity_projection(
     expected: @[ExpectedSlotParam]
-) -> bool
-    terminates?
-{
+) -> bool {
     scan(expected, 0)
 
     machine scan(
@@ -335,7 +311,7 @@ machine expected_params_are_identity_projection(
         i: u64
     ) -> bool
         requires i <= es.length
-        terminates?
+        terminates by es.length - i
     {
         transition i < es.length {
             true ->
@@ -355,9 +331,7 @@ public machine compute_signature_identity(
     expected_params: @[ExpectedSlotParam],
     params: @[VisibleParameterSig],
     text: @[u8]
-) -> [u8; 32]
-    terminates?
-{
+) -> [u8; 32] {
     mutable enc: |de|::DomainDigestEncoder;
     let domain: [u8; 40] = signature_schema_domain();
     |de|::dde_init(@mutable enc, @domain[..]);
@@ -408,7 +382,7 @@ public machine compute_signature_identity(
         i: u64
     )
         requires i <= exp.length
-        terminates?
+        terminates by exp.length - i
     {
         transition i < exp.length {
             true -> {
@@ -427,7 +401,7 @@ public machine compute_signature_identity(
         i: u64
     )
         requires i <= ps.length
-        terminates?
+        terminates by ps.length - i
     {
         transition i < ps.length {
             true -> {

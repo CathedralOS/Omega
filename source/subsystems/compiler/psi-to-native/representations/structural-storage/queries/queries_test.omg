@@ -14,8 +14,7 @@ public data Trap [copy] {}
 
 public trait QueriesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -23,7 +22,6 @@ machine require_true(
 )
     ensures ok
     crashes? Trap
-    terminates?
 {
     match ok {
         true -> {
@@ -52,7 +50,6 @@ machine empty_decl(
 public machine test_owner_loans_and_shared_view_carriers()
     satisfies QueriesTests::run
     crashes? Trap
-    terminates?
 {
     // Fields:
     // 0: scalar u64
@@ -186,7 +183,6 @@ public machine test_owner_loans_and_shared_view_carriers()
 public machine test_address_joins_and_referent_access()
     satisfies QueriesTests::run
     crashes? Trap
-    terminates?
 {
     // Mirrors address_joins.rs catalog:
     // Record 1: field 1 ("line") = BoundedOwned(32), field 2 ("name") = BorrowedView(Shared)
@@ -403,7 +399,6 @@ public machine test_address_joins_and_referent_access()
 public machine test_storage_projection_and_access_validation()
     satisfies QueriesTests::run
     crashes? Trap
-    terminates?
 {
     // Mirrors storage_projection.rs tests:
     // Record 1: field 1 ("text") = BoundedOwned(16) utf8, field 2 ("name") = BorrowedView(Shared) utf8, field 3 ("proof") = erased

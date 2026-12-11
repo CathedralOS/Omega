@@ -28,18 +28,14 @@ public data RecipeLookup [copy] {
 
 public machine supports_hosted_receiver_profile(
     profile: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     profile == |tp|::PROFILE_LINUX_X64 || profile == |tp|::PROFILE_LINUX_ARM64 || profile == |tp|::PROFILE_MACOS_ARM64 || profile == |tp|::PROFILE_WINDOWS_X64
         || profile == |tp|::PROFILE_WINDOWS_ARM64
 }
 
 public machine physical_contract_row(
     target: |tp|::NativeTarget
-) -> PhysicalContractTargetRow
-    terminates?
-{
+) -> PhysicalContractTargetRow {
     match |tp|::native_target_eq(target, |tp|::target_macos_arm64()) {
         true -> PhysicalContractTargetRow {
                 supported: true,
@@ -142,9 +138,7 @@ public machine physical_contract_row(
 
 public machine linux_x64_argument_register(
     ordinal: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     match ordinal {
         0 -> REG_X86_RDI,
         1 -> REG_X86_RSI,
@@ -159,9 +153,7 @@ public machine linux_x64_argument_register(
 public machine receiver_pointer_slot(
     target: |tp|::NativeTarget,
     ordinal: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     match |tp|::native_target_eq(target, |tp|::target_windows_x64()) {
         true ->
             match ordinal {
@@ -187,9 +179,7 @@ public machine receiver_pointer_slot(
 public machine recipe_index_for_runtime_position(
     runtime_positions: @[u32],
     ordinal: u64
-) -> RecipeLookup
-    terminates?
-{
+) -> RecipeLookup {
     scan(runtime_positions, ordinal, 0)
 
     machine scan(
@@ -198,7 +188,7 @@ public machine recipe_index_for_runtime_position(
         i: u64
     ) -> RecipeLookup
         requires i <= rps.length
-        terminates?
+        terminates by rps.length - i
     {
         transition i < rps.length {
             true ->

@@ -33,9 +33,7 @@ public data StorageBindingSpec [copy] {
 // Returns the byte index of the last `::` separator, or `s.length` if absent.
 machine rfind_double_colon(
     s: @[u8]
-) -> u64
-    terminates?
-{
+) -> u64 {
     scan(s, 0, s.length)
 
     machine scan(
@@ -45,7 +43,7 @@ machine rfind_double_colon(
     ) -> u64
         requires i <= bytes.length
         requires last <= bytes.length
-        terminates?
+        terminates by bytes.length - i
     {
         transition bytes.length >= 2 && i < bytes.length - 1 {
             true -> {
@@ -64,9 +62,7 @@ public machine validate_storage_entry_binding(
     spec: StorageBindingSpec,
     methods: @[SchemaMethodRow],
     text: @[u8]
-) -> u8
-    terminates?
-{
+) -> u8 {
     match !(spec.semantic_arrival_requirement.start <= text.length && spec.semantic_arrival_requirement.len <= text.length - spec.semantic_arrival_requirement.start
             && spec.semantic_arrival_requirement.start <= U64_MAX - spec.semantic_arrival_requirement.len) {
         true -> BIND_UNQUALIFIED_REQUIREMENT,
@@ -157,7 +153,7 @@ public machine validate_storage_entry_binding(
         requires exp_name_start <= t.length
         requires exp_name_len <= t.length - exp_name_start
         requires exp_name_start <= U64_MAX - exp_name_len
-        terminates?
+        terminates by ms.length - i
     {
         transition i < ms.length {
             true -> {
