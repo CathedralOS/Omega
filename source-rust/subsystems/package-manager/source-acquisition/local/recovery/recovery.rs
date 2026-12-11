@@ -45,12 +45,12 @@ pub fn recover_cached_local_source_in_lane(
         ));
     }
     lane.verify_path_identity()?;
-    let collection = lane.path().join(LOCAL_CACHE_SNAPSHOTS);
     let directory = match lane.directory().open_dir_nofollow(LOCAL_CACHE_SNAPSHOTS) {
         Ok(directory) => directory,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(io_error(&collection, error)),
+        Err(error) => return Err(io_error(&lane.path().join(LOCAL_CACHE_SNAPSHOTS), error)),
     };
+    let collection = lane.path().join(LOCAL_CACHE_SNAPSHOTS);
     let result = (|| {
         let address = LocalSnapshotAddress::new(canonical_origin, expected);
         let publication_name = address.publication_name();
@@ -81,14 +81,22 @@ pub fn recover_cached_local_source_in_lane(
                 "direct local snapshot metadata does not match its origin and content pin",
             ));
         }
-        let source =
-            verify_selected_snapshot(lane, &directory, &address, &identity, limits, &mut timings)?;
+        let source = verify_selected_snapshot(
+            lane,
+            &collection,
+            &directory,
+            &address,
+            &publication,
+            &identity,
+            limits,
+            &mut timings,
+        )?;
         if let Some(timings) = &mut timings {
             timings.direct_hit();
         }
         Ok(Some(source))
     })();
-    verify_collection(lane, &directory)?;
+    verify_collection(lane, &collection, &directory)?;
     result
 }
 
@@ -104,10 +112,13 @@ fn read_routing_identity(
     identity
 }
 
+#[allow(clippy::too_many_arguments)]
 fn verify_selected_snapshot(
     lane: &RetainedStorageLane,
+    collection: &Path,
     directory: &Dir,
     address: &LocalSnapshotAddress,
+    publication: &Path,
     identity: &str,
     limits: LocalSourceLimits,
     timings: &mut Option<RecoveryTimings>,
@@ -115,12 +126,10 @@ fn verify_selected_snapshot(
     if let Some(timings) = &mut *timings {
         timings.candidate_matched();
     }
-    let collection = lane.path().join(LOCAL_CACHE_SNAPSHOTS);
-    let publication = collection.join(address.publication_name());
     let lock_name = address.lock_name();
     let lock_started = timings.as_ref().map(|_| std::time::Instant::now());
     let lock = StorageEntryLock::acquire_local_from_parent(
-        &collection,
+        collection,
         directory,
         OsStr::new(&lock_name),
         LOCAL_SNAPSHOT_LOCK_TIMEOUT,
@@ -131,12 +140,12 @@ fn verify_selected_snapshot(
     let lock = lock?;
     let verification_started = timings.as_ref().map(|_| std::time::Instant::now());
     let source = (|| {
-        verify_collection(lane, directory)?;
+        verify_collection(lane, collection, directory)?;
         let limits = limits.compiler_bounded();
-        verify_local_cache_custody(&publication, limits)?;
-        let source = verify_local_snapshot(&publication, identity, limits)?;
+        verify_local_cache_custody(publication, limits)?;
+        let source = verify_local_snapshot(publication, identity, limits)?;
         lock.verify_path_identity()?;
-        verify_collection(lane, directory)?;
+        verify_collection(lane, collection, directory)?;
         Ok(source)
     })();
     if let (Some(timings), Some(started)) = (timings, verification_started) {
@@ -145,18 +154,21 @@ fn verify_selected_snapshot(
     source
 }
 
-fn verify_collection(lane: &RetainedStorageLane, retained: &Dir) -> Result<(), SourceResolveError> {
+fn verify_collection(
+    lane: &RetainedStorageLane,
+    collection: &Path,
+    retained: &Dir,
+) -> Result<(), SourceResolveError> {
     lane.verify_path_identity()?;
-    let path = lane.path().join(LOCAL_CACHE_SNAPSHOTS);
     let named = lane
         .directory()
         .open_dir_nofollow(LOCAL_CACHE_SNAPSHOTS)
-        .at(&path)?;
-    let first = retained.dir_metadata().at(&path)?;
-    let second = named.dir_metadata().at(&path)?;
+        .at(collection)?;
+    let first = retained.dir_metadata().at(collection)?;
+    let second = named.dir_metadata().at(collection)?;
     if !same_capability_file_identity(&first, &second) {
         return Err(local_snapshot_invalid(
-            &path,
+            collection,
             "cached snapshot collection changed during lookup",
         ));
     }
