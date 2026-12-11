@@ -56,9 +56,7 @@ public machine source_span_eq(
 // canonical identity/tag, and source span.
 public machine publish_behavior_exclusion(
     authored: @AuthoredBehaviorExclusion
-) -> PublishedBehaviorExclusion
-    terminates?
-{
+) -> PublishedBehaviorExclusion {
     match authored.kind {
         2u8 -> {
             let clamped_len: u64 = match authored.service_identity_len <= MAX_SERVICE_IDENTITY_LEN {
@@ -99,9 +97,7 @@ public machine publish_behavior_exclusion(
 public machine published_exclusion_kind_eq(
     a: @PublishedBehaviorExclusion,
     b: @PublishedBehaviorExclusion
-) -> bool
-    terminates?
-{
+) -> bool {
     match a.kind != b.kind {
         true -> false,
         _ ->
@@ -122,7 +118,7 @@ public machine published_exclusion_kind_eq(
         i: u64
     ) -> bool
         requires n <= xs.length && n <= ys.length && i <= n
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true ->
@@ -138,9 +134,7 @@ public machine published_exclusion_kind_eq(
 public machine published_exclusion_eq(
     a: @PublishedBehaviorExclusion,
     b: @PublishedBehaviorExclusion
-) -> bool
-    terminates?
-{
+) -> bool {
     source_span_eq(a.source_span, b.source_span) && published_exclusion_kind_eq(a, b)
 }
 
@@ -148,9 +142,7 @@ public machine published_exclusion_eq(
 public machine publish_behavior_exclusions_batch(
     authored: @[AuthoredBehaviorExclusion],
     out: @mutable [PublishedBehaviorExclusion]
-) -> PublishBatchResult
-    terminates?
-{
+) -> PublishBatchResult {
     match authored.length > out.length {
         true -> PublishBatchResult { ok: false, count: 0u64 },
         _ -> {
@@ -165,7 +157,7 @@ public machine publish_behavior_exclusions_batch(
         i: u64
     )
         requires src.length <= dst.length && i <= src.length
-        terminates?
+        terminates by src.length - i
     {
         transition i < src.length {
             true -> {

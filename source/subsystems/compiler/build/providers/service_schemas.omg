@@ -277,18 +277,14 @@ public machine schema_calling_matches(
 
 public machine provider_plan_encoder_init(
     enc: @mutable |dde|::DomainDigestEncoder
-)
-    terminates?
-{
+) {
     |dde|::dde_init(enc, @DOMAIN_PROVIDER_PLAN_V8[..]);
     |dde|::dde_byte(enc, 0u8);
 }
 
 public machine service_schema_encoder_init(
     enc: @mutable |dde|::DomainDigestEncoder
-)
-    terminates?
-{
+) {
     |dde|::dde_init(enc, @DOMAIN_SERVICE_SCHEMA_V10[..]);
     |dde|::dde_byte(enc, 0u8);
 }
@@ -296,9 +292,7 @@ public machine service_schema_encoder_init(
 public machine encode_provider_binding_summary(
     enc: @mutable |dde|::DomainDigestEncoder,
     binding: @ProviderBindingSummary
-)
-    terminates?
-{
+) {
     |dde|::dde_byte(enc, binding.kind);
     match binding.kind == BIND_SYSCALL || binding.kind == BIND_VTABLE_SLOT {
         true -> |dde|::dde_i64(enc, binding.number_or_slot),

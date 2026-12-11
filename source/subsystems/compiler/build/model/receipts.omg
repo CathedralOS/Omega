@@ -53,9 +53,7 @@ public machine preparations_add(
 public machine preparations_write_identity(
     preps: @DependencyPreparations,
     enc: @mutable |dde|::DomainDigestEncoder
-)
-    terminates?
-{
+) {
     match preps.count <= MAX_PREPARATIONS {
         true -> {
             |dde|::dde_len(enc, preps.count);
@@ -72,9 +70,9 @@ public machine preparations_write_identity(
         i: u64
     )
         requires count <= MAX_PREPARATIONS && i <= count
-        terminates?
+        terminates by count - i
     {
-        match i < count {
+        transition i < count {
             true -> {
                 let ev: DependencyPreparation = preps.items[i];
                 |dde|::dde_byte(enc, ev.purpose);
@@ -116,9 +114,7 @@ public machine native_build_evaluation_validate(
 public machine native_build_evaluation_identity_digest(
     eval: @NativeBuildEvaluation,
     enc: @mutable |dde|::DomainDigestEncoder
-) -> [u8; 32]
-    terminates?
-{
+) -> [u8; 32] {
     |dde|::dde_init(enc, @DOMAIN_NATIVE_BUILD_EVAL_V3[..]);
     |dde|::dde_byte(enc, 0u8);
     preparations_write_identity(@eval.preparations, enc);
@@ -145,7 +141,6 @@ public machine digest_eq(
     b: @[u8]
 ) -> bool
     requires a.length == 32u64 && b.length == 32u64
-    terminates?
 {
     loop_eq(a, b, 0u64)
 
@@ -155,9 +150,9 @@ public machine digest_eq(
         i: u64
     ) -> bool
         requires a.length == 32u64 && b.length == 32u64 && i <= 32u64
-        terminates?
+        terminates by 32u64 - i
     {
-        match i < 32u64 {
+        transition i < 32u64 {
             true ->
                 match a[i] == b[i] {
                     true -> loop_eq(a, b, i + 1u64),

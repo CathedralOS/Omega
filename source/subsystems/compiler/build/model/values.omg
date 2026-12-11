@@ -104,9 +104,7 @@ machine node_own_text_bytes(
 public machine value_retained_counts(
     tree: @BuildTimeValueTree,
     root: u32
-) -> RetainedCountsResult
-    terminates?
-{
+) -> RetainedCountsResult {
     let r: u64 = root as u64;
     match r < tree.node_count && tree.node_count <= MAX_VALUE_NODES && tree.child_count <= MAX_VALUE_CHILDREN {
         false -> RetainedCountsResult { ok: false, cells: 0u64, text_bytes: 0u64 },
@@ -127,9 +125,9 @@ public machine value_retained_counts(
     ) -> u64
         requires stack.length == MAX_STACK && top <= MAX_STACK && c_start <= MAX_VALUE_CHILDREN && c_len <= MAX_VALUE_CHILDREN - c_start && i <= c_len
         ensures result <= MAX_STACK
-        terminates?
+        terminates by c_len - i
     {
-        match i < c_len {
+        transition i < c_len {
             true ->
                 match top < MAX_STACK {
                     true -> {
@@ -150,12 +148,15 @@ public machine value_retained_counts(
         text_bytes: u64,
         steps: u64
     ) -> RetainedCountsResult
-        requires stack.length == MAX_STACK && top <= MAX_STACK && tree.node_count <= MAX_VALUE_NODES && tree.child_count <= MAX_VALUE_CHILDREN
-        terminates?
+        requires stack.length == MAX_STACK
+            && top <= MAX_STACK
+            && tree.node_count <= MAX_VALUE_NODES
+            && tree.child_count <= MAX_VALUE_CHILDREN
+            && steps <= MAX_VALUE_NODES
+        terminates by MAX_VALUE_NODES - steps
     {
-        match top == 0u64 {
-            true -> RetainedCountsResult { ok: true, cells: cells, text_bytes: text_bytes },
-            _ ->
+        transition top > 0u64 {
+            true ->
                 match steps >= MAX_VALUE_NODES {
                     true -> RetainedCountsResult { ok: false, cells: 0u64, text_bytes: 0u64 },
                     _ -> {
@@ -191,7 +192,8 @@ public machine value_retained_counts(
                             }
                         }
                     }
-                }
+                },
+            _ -> RetainedCountsResult { ok: true, cells: cells, text_bytes: text_bytes }
         }
     }
 }
