@@ -8,8 +8,7 @@ use signature_and_proof_evidence.omg as evidence;
 
 public trait PsiMathematicalKernelTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -29,15 +28,15 @@ machine require_true(
 
 machine zero_nodes(
     buf: @mutable [|lv|::LevelNode],
-    i: u64
+    slot_index: u64
 )
-    requires i <= buf.length
-    terminates?
+    requires slot_index <= buf.length
+    terminates by buf.length - slot_index
 {
-    transition i < buf.length {
+    transition slot_index < buf.length {
         true -> {
-            buf[i] = |lv|::level_node_empty();
-            zero_nodes(buf, i + 1u64)
+            buf[slot_index] = |lv|::level_node_empty();
+            zero_nodes(buf, slot_index + 1u64)
         },
         _ -> {
         }
@@ -47,7 +46,6 @@ machine zero_nodes(
 public machine test_level_folding_arity_and_instantiation()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap
-    terminates?
 {
     mutable arena: [|lv|::LevelNode; 64];
     zero_nodes(@mutable arena[..], 0u64);
@@ -108,7 +106,6 @@ public machine test_level_folding_arity_and_instantiation()
 public machine test_normal_form_equality_inequality_and_sorts()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap
-    terminates?
 {
     mutable arena: [|lv|::LevelNode; 64];
     zero_nodes(@mutable arena[..], 0u64);
@@ -165,15 +162,15 @@ public machine test_normal_form_equality_inequality_and_sorts()
 
 machine zero_terms(
     buf: @mutable [|tw|::TermNode],
-    i: u64
+    slot_index: u64
 )
-    requires i <= buf.length
-    terminates?
+    requires slot_index <= buf.length
+    terminates by buf.length - slot_index
 {
-    transition i < buf.length {
+    transition slot_index < buf.length {
         true -> {
-            buf[i] = |tw|::term_node_dummy();
-            zero_terms(buf, i + 1u64)
+            buf[slot_index] = |tw|::term_node_dummy();
+            zero_terms(buf, slot_index + 1u64)
         },
         _ -> {
         }
@@ -183,7 +180,6 @@ machine zero_terms(
 public machine test_term_substitution_and_whnf_reductions()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap
-    terminates?
 {
     mutable arena: [|tw|::TermNode; 64];
     zero_terms(@mutable arena[..], 0u64);
@@ -332,7 +328,6 @@ public machine test_term_substitution_and_whnf_reductions()
 public machine test_assumption_closure_and_binding_position()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap
-    terminates?
 {
     mutable arena: [|tw|::TermNode; 64];
     zero_terms(@mutable arena[..], 0u64);
@@ -461,7 +456,6 @@ public machine test_assumption_closure_and_binding_position()
 public machine test_inductive_head_match_and_iota_reduction()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap
-    terminates?
 {
     mutable arena: [|tw|::TermNode; 64];
     zero_terms(@mutable arena[..], 0u64);
@@ -781,7 +775,6 @@ public machine test_inductive_head_match_and_iota_reduction()
 public machine test_strict_proof_evidence_lift_and_focus_replace()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap
-    terminates?
 {
     mutable arena: [|tw|::TermNode; 64];
     zero_terms(@mutable arena[..], 0u64);
@@ -936,7 +929,6 @@ public machine test_strict_proof_evidence_lift_and_focus_replace()
 public machine test_batch_sharing_import_and_abstraction()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Structural sharing in-place deduplicates identical children and rejects cycles.
     mutable arena: [|tw|::TermNode; 64];
@@ -1159,7 +1151,6 @@ public machine test_batch_sharing_import_and_abstraction()
 public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap
-    terminates?
 {
     mutable terms: [|tw|::TermNode; 256];
     zero_terms(@mutable terms[..], 0u64);
@@ -1975,7 +1966,6 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
 public machine test_signature_proof_evidence_prefix_and_quotient_family()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap
-    terminates?
 {
     mutable terms: [|tw|::TermNode; 256];
     zero_terms(@mutable terms[..], 0u64);

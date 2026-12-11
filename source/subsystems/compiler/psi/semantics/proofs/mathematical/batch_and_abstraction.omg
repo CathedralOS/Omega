@@ -79,9 +79,7 @@ machine find_interned_node(
     nodes: @[|tw|::TermNode],
     len: u32,
     target: |tw|::TermNode
-) -> FindNodeResult
-    terminates?
-{
+) -> FindNodeResult {
     let eff: u64 = match (len as u64) <= nodes.length {
         true -> len as u64,
         _ -> nodes.length
@@ -92,16 +90,16 @@ machine find_interned_node(
         nodes: @[|tw|::TermNode],
         eff: u64,
         target: |tw|::TermNode,
-        i: u64
+        node_index: u64
     ) -> FindNodeResult
-        requires eff <= nodes.length && eff <= (|lv|::U32_MAX as u64) && i <= eff
-        terminates?
+        requires eff <= nodes.length && eff <= (|lv|::U32_MAX as u64) && node_index <= eff
+        terminates by eff - node_index
     {
-        transition i < eff {
+        transition node_index < eff {
             true ->
-                match term_node_eq(nodes[i], target) {
-                    true -> FindNodeResult { found: true, handle: i as u32 },
-                    _ -> scan(nodes, eff, target, i + 1u64)
+                match term_node_eq(nodes[node_index], target) {
+                    true -> FindNodeResult { found: true, handle: node_index as u32 },
+                    _ -> scan(nodes, eff, target, node_index + 1u64)
                 },
             _ -> FindNodeResult { found: false, handle: 0u32 }
         }
@@ -112,9 +110,7 @@ machine intern_node(
     nodes: @mutable [|tw|::TermNode],
     len: u32,
     target: |tw|::TermNode
-) -> BatchImportResult
-    terminates?
-{
+) -> BatchImportResult {
     let hit: FindNodeResult = find_interned_node(nodes, len, target);
     match hit.found {
         true -> BatchImportResult { status: ABS_OK, handle: hit.handle, dst_len: len },
@@ -134,15 +130,15 @@ machine intern_node(
 
 machine zero_u8_slice(
     buf: @mutable [u8],
-    i: u64
+    slot_index: u64
 )
-    requires i <= buf.length
-    terminates?
+    requires slot_index <= buf.length
+    terminates by buf.length - slot_index
 {
-    transition i < buf.length {
+    transition slot_index < buf.length {
         true -> {
-            buf[i] = 0u8;
-            zero_u8_slice(buf, i + 1u64)
+            buf[slot_index] = 0u8;
+            zero_u8_slice(buf, slot_index + 1u64)
         },
         _ -> {
         }
@@ -151,15 +147,15 @@ machine zero_u8_slice(
 
 machine zero_u32_slice(
     buf: @mutable [u32],
-    i: u64
+    slot_index: u64
 )
-    requires i <= buf.length
-    terminates?
+    requires slot_index <= buf.length
+    terminates by buf.length - slot_index
 {
-    transition i < buf.length {
+    transition slot_index < buf.length {
         true -> {
-            buf[i] = 0u32;
-            zero_u32_slice(buf, i + 1u64)
+            buf[slot_index] = 0u32;
+            zero_u32_slice(buf, slot_index + 1u64)
         },
         _ -> {
         }
@@ -205,9 +201,7 @@ public machine share_term_in_place(
     nodes: @mutable [|tw|::TermNode],
     len: u32,
     root: u32
-) -> ShareInPlaceResult
-    terminates?
-{
+) -> ShareInPlaceResult {
     let eff: u64 = match (len as u64) <= nodes.length {
         true -> len as u64,
         _ -> nodes.length
@@ -242,7 +236,8 @@ public machine share_term_in_place(
                 @mutable stack_h[..],
                 @mutable stack_leave[..],
                 1u64,
-                0u64
+                0u64,
+                1024u64
             )
         }
     }
@@ -258,76 +253,49 @@ public machine share_term_in_place(
         stack_h: @mutable [u32],
         stack_leave: @mutable [bool],
         top: u64,
-        post_len: u64
+        post_len: u64,
+        remaining_steps: u64
     ) -> ShareInPlaceResult
         requires eff <= nodes.length && eff <= 128u64
         requires visited.length == 128u64 && canonical.length == 128u64 && postorder.length == 128u64
         requires stack_h.length == 128u64 && stack_leave.length == 128u64
         requires top <= 128u64 && post_len <= 128u64 && (root as u64) < eff
-        terminates?
+        terminates by remaining_steps
     {
-        transition top > 0u64 {
-            true -> {
-                let idx: u64 = top - 1u64;
-                let h: u32 = stack_h[idx];
-                let leaving: bool = stack_leave[idx];
-                let slot: u64 = h as u64;
-                match slot >= eff {
-                    true -> ShareInPlaceResult {
-                            status: ABS_ERR_DUMMY_TERM,
-                            handle: 0u32,
-                            next_len: len,
-                            reused_nodes: 0u32
-                        },
-                    _ -> {
-                        let node: |tw|::TermNode = nodes[slot];
-                        match node.tag == |tw|::TERM_DUMMY {
+        transition remaining_steps == 0u64 {
+            true -> ShareInPlaceResult {
+                    status: ABS_ERR_STACK_OVERFLOW,
+                    handle: 0u32,
+                    next_len: len,
+                    reused_nodes: 0u32
+                },
+            _ -> {
+                transition top > 0u64 {
+                    true -> {
+                        let idx: u64 = top - 1u64;
+                        let h: u32 = stack_h[idx];
+                        let leaving: bool = stack_leave[idx];
+                        let slot: u64 = h as u64;
+                        match slot >= eff {
                             true -> ShareInPlaceResult {
                                     status: ABS_ERR_DUMMY_TERM,
                                     handle: 0u32,
                                     next_len: len,
                                     reused_nodes: 0u32
                                 },
-                            _ ->
-                                match leaving {
-                                    true ->
-                                        match post_len >= 128u64 {
-                                            true -> ShareInPlaceResult {
-                                                    status: ABS_ERR_STACK_OVERFLOW,
-                                                    handle: 0u32,
-                                                    next_len: len,
-                                                    reused_nodes: 0u32
-                                                },
-                                            _ -> {
-                                                visited[slot] = 2u8;
-                                                postorder[post_len] = h;
-                                                collect_postorder(
-                                                    nodes,
-                                                    len,
-                                                    eff,
-                                                    root,
-                                                    visited,
-                                                    canonical,
-                                                    postorder,
-                                                    stack_h,
-                                                    stack_leave,
-                                                    idx,
-                                                    post_len + 1u64
-                                                )
-                                            }
+                            _ -> {
+                                let node: |tw|::TermNode = nodes[slot];
+                                match node.tag == |tw|::TERM_DUMMY {
+                                    true -> ShareInPlaceResult {
+                                            status: ABS_ERR_DUMMY_TERM,
+                                            handle: 0u32,
+                                            next_len: len,
+                                            reused_nodes: 0u32
                                         },
                                     _ ->
-                                        match visited[slot] {
-                                            2u8 -> collect_postorder(nodes, len, eff, root, visited, canonical, postorder, stack_h, stack_leave, idx, post_len),
-                                            1u8 -> ShareInPlaceResult {
-                                                    status: ABS_ERR_DUMMY_TERM,
-                                                    handle: 0u32,
-                                                    next_len: len,
-                                                    reused_nodes: 0u32
-                                                },
-                                            _ -> {
-                                                let cc: u64 = |tw|::term_child_count(node.tag);
-                                                match idx + 1u64 + cc > 128u64 {
+                                        match leaving {
+                                            true ->
+                                                match post_len >= 128u64 {
                                                     true ->
                                                         ShareInPlaceResult {
                                                             status: ABS_ERR_STACK_OVERFLOW,
@@ -336,10 +304,8 @@ public machine share_term_in_place(
                                                             reused_nodes: 0u32
                                                         },
                                                     _ -> {
-                                                        visited[slot] = 1u8;
-                                                        stack_h[idx] = h;
-                                                        stack_leave[idx] = true;
-                                                        let pushed_top: u64 = push_children(node, cc, stack_h, stack_leave, idx + 1u64, 0u64);
+                                                        visited[slot] = 2u8;
+                                                        postorder[post_len] = h;
                                                         collect_postorder(
                                                             nodes,
                                                             len,
@@ -350,22 +316,79 @@ public machine share_term_in_place(
                                                             postorder,
                                                             stack_h,
                                                             stack_leave,
-                                                            pushed_top,
-                                                            post_len
+                                                            idx,
+                                                            post_len + 1u64,
+                                                            remaining_steps - 1u64
                                                         )
                                                     }
+                                                },
+                                            _ ->
+                                                match visited[slot] {
+                                                    2u8 ->
+                                                        collect_postorder(
+                                                            nodes,
+                                                            len,
+                                                            eff,
+                                                            root,
+                                                            visited,
+                                                            canonical,
+                                                            postorder,
+                                                            stack_h,
+                                                            stack_leave,
+                                                            idx,
+                                                            post_len,
+                                                            remaining_steps - 1u64
+                                                        ),
+                                                    1u8 -> ShareInPlaceResult {
+                                                            status: ABS_ERR_DUMMY_TERM,
+                                                            handle: 0u32,
+                                                            next_len: len,
+                                                            reused_nodes: 0u32
+                                                        },
+                                                    _ -> {
+                                                        let cc: u64 = |tw|::term_child_count(node.tag);
+                                                        match idx + 1u64 + cc > 128u64 {
+                                                            true ->
+                                                                ShareInPlaceResult {
+                                                                    status: ABS_ERR_STACK_OVERFLOW,
+                                                                    handle: 0u32,
+                                                                    next_len: len,
+                                                                    reused_nodes: 0u32
+                                                                },
+                                                            _ -> {
+                                                                visited[slot] = 1u8;
+                                                                stack_h[idx] = h;
+                                                                stack_leave[idx] = true;
+                                                                let pushed_top: u64 = push_children(node, cc, stack_h, stack_leave, idx + 1u64, 0u64);
+                                                                collect_postorder(
+                                                                    nodes,
+                                                                    len,
+                                                                    eff,
+                                                                    root,
+                                                                    visited,
+                                                                    canonical,
+                                                                    postorder,
+                                                                    stack_h,
+                                                                    stack_leave,
+                                                                    pushed_top,
+                                                                    post_len,
+                                                                    remaining_steps - 1u64
+                                                                )
+                                                            }
+                                                        }
+                                                    }
                                                 }
-                                            }
                                         }
                                 }
+                            }
                         }
+                    },
+                    _ -> {
+                        mutable seen_handles: [u32; 128];
+                        zero_u32_slice(@mutable seen_handles[..], 0u64);
+                        dedup_postorder(nodes, len, root, canonical, postorder, post_len, @mutable seen_handles[..], 0u64, 0u64, 0u32)
                     }
                 }
-            },
-            _ -> {
-                mutable seen_handles: [u32; 128];
-                zero_u32_slice(@mutable seen_handles[..], 0u64);
-                dedup_postorder(nodes, len, root, canonical, postorder, post_len, @mutable seen_handles[..], 0u64, 0u64, 0u32)
             }
         }
     }
@@ -376,18 +399,18 @@ public machine share_term_in_place(
         stack_h: @mutable [u32],
         stack_leave: @mutable [bool],
         top: u64,
-        k: u64
+        child_index: u64
     ) -> u64
-        requires cc <= 4u64 && k <= cc && stack_h.length == 128u64 && stack_leave.length == 128u64
-        requires top <= 128u64 && top + (cc - k) <= 128u64
+        requires cc <= 4u64 && child_index <= cc && stack_h.length == 128u64 && stack_leave.length == 128u64
+        requires top <= 128u64 && top + (cc - child_index) <= 128u64
         ensures result <= 128u64
-        terminates?
+        terminates by cc - child_index
     {
-        transition k < cc {
+        transition child_index < cc {
             true -> {
-                stack_h[top] = |tw|::term_child_at(node, k);
+                stack_h[top] = |tw|::term_child_at(node, child_index);
                 stack_leave[top] = false;
-                push_children(node, cc, stack_h, stack_leave, top + 1u64, k + 1u64)
+                push_children(node, cc, stack_h, stack_leave, top + 1u64, child_index + 1u64)
             },
             _ -> top
         }
@@ -398,18 +421,18 @@ public machine share_term_in_place(
         seen_handles: @[u32],
         seen_len: u64,
         target: |tw|::TermNode,
-        i: u64
+        seen_index: u64
     ) -> FindNodeResult
-        requires seen_len <= seen_handles.length && i <= seen_len
-        terminates?
+        requires seen_len <= seen_handles.length && seen_index <= seen_len
+        terminates by seen_len - seen_index
     {
-        transition i < seen_len {
+        transition seen_index < seen_len {
             true -> {
-                let h: u32 = seen_handles[i];
+                let h: u32 = seen_handles[seen_index];
                 let slot: u64 = h as u64;
                 match slot < nodes.length && term_node_eq(nodes[slot], target) {
                     true -> FindNodeResult { found: true, handle: h },
-                    _ -> find_seen_syntax(nodes, seen_handles, seen_len, target, i + 1u64)
+                    _ -> find_seen_syntax(nodes, seen_handles, seen_len, target, seen_index + 1u64)
                 }
             },
             _ -> FindNodeResult { found: false, handle: 0u32 }
@@ -425,16 +448,16 @@ public machine share_term_in_place(
         post_len: u64,
         seen_handles: @mutable [u32],
         seen_len: u64,
-        i: u64,
+        post_index: u64,
         reused: u32
     ) -> ShareInPlaceResult
         requires canonical.length == 128u64 && postorder.length == 128u64 && seen_handles.length == 128u64
-        requires post_len <= 128u64 && i <= post_len && seen_len <= 128u64 && (root as u64) < 128u64
-        terminates?
+        requires post_len <= 128u64 && post_index <= post_len && seen_len <= 128u64 && (root as u64) < 128u64
+        terminates by post_len - post_index
     {
-        transition i < post_len {
+        transition post_index < post_len {
             true -> {
-                let h: u32 = postorder[i];
+                let h: u32 = postorder[post_index];
                 let slot: u64 = h as u64;
                 match slot >= nodes.length || slot >= 128u64 {
                     true -> ShareInPlaceResult {
@@ -455,7 +478,7 @@ public machine share_term_in_place(
                                     true -> reused + 1u32,
                                     _ -> reused
                                 };
-                                dedup_postorder(nodes, cur_len, root, canonical, postorder, post_len, seen_handles, seen_len, i + 1u64, next_reused)
+                                dedup_postorder(nodes, cur_len, root, canonical, postorder, post_len, seen_handles, seen_len, post_index + 1u64, next_reused)
                             },
                             _ ->
                                 match term_node_eq(node, rebuilt) {
@@ -473,7 +496,7 @@ public machine share_term_in_place(
                                                     post_len,
                                                     seen_handles,
                                                     seen_len + 1u64,
-                                                    i + 1u64,
+                                                    post_index + 1u64,
                                                     reused
                                                 )
                                             },
@@ -508,7 +531,7 @@ public machine share_term_in_place(
                                                             post_len,
                                                             seen_handles,
                                                             seen_len + 1u64,
-                                                            i + 1u64,
+                                                            post_index + 1u64,
                                                             reused
                                                         )
                                                     },
@@ -546,9 +569,7 @@ public machine import_term_into_arena(
     root: u32,
     dst: @mutable [|tw|::TermNode],
     dst_len: u32
-) -> BatchImportResult
-    terminates?
-{
+) -> BatchImportResult {
     let eff: u64 = match (src_len as u64) <= src.length {
         true -> src_len as u64,
         _ -> src.length
@@ -565,7 +586,7 @@ public machine import_term_into_arena(
             zero_u32_slice(@mutable stack_h[..], 0u64);
             stack_h[0] = root;
             stack_leave[0] = false;
-            run(src, eff, root, dst, dst_len, @mutable visited[..], @mutable mapped[..], @mutable stack_h[..], @mutable stack_leave[..], 1u64)
+            run(src, eff, root, dst, dst_len, @mutable visited[..], @mutable mapped[..], @mutable stack_h[..], @mutable stack_leave[..], 1u64, 1024u64)
         }
     }
 
@@ -580,7 +601,7 @@ public machine import_term_into_arena(
         requires cc <= 4u64 && rem <= cc && stack_h.length == 128u64 && stack_leave.length == 128u64
         requires top <= 128u64 && top + rem <= 128u64
         ensures result <= 128u64
-        terminates?
+        terminates by rem
     {
         transition rem > 0u64 {
             true -> {
@@ -603,85 +624,132 @@ public machine import_term_into_arena(
         mapped: @mutable [u32],
         stack_h: @mutable [u32],
         stack_leave: @mutable [bool],
-        top: u64
+        top: u64,
+        remaining_steps: u64
     ) -> BatchImportResult
         requires eff <= src.length && eff <= 128u64 && (root as u64) < eff
         requires visited.length == 128u64 && mapped.length == 128u64
         requires stack_h.length == 128u64 && stack_leave.length == 128u64
         requires top <= 128u64
-        terminates?
+        terminates by remaining_steps
     {
-        transition top > 0u64 {
-            true -> {
-                let idx: u64 = top - 1u64;
-                let h: u32 = stack_h[idx];
-                let leaving: bool = stack_leave[idx];
-                let slot: u64 = h as u64;
-                match slot >= eff {
-                    true -> BatchImportResult {
-                            status: ABS_ERR_DUMMY_TERM,
-                            handle: 0u32,
-                            dst_len: cur_dst_len
-                        },
-                    _ -> {
-                        let node: |tw|::TermNode = src[slot];
-                        match node.tag == |tw|::TERM_DUMMY {
+        transition remaining_steps == 0u64 {
+            true -> BatchImportResult {
+                    status: ABS_ERR_STACK_OVERFLOW,
+                    handle: 0u32,
+                    dst_len: cur_dst_len
+                },
+            _ -> {
+                transition top > 0u64 {
+                    true -> {
+                        let idx: u64 = top - 1u64;
+                        let h: u32 = stack_h[idx];
+                        let leaving: bool = stack_leave[idx];
+                        let slot: u64 = h as u64;
+                        match slot >= eff {
                             true -> BatchImportResult {
                                     status: ABS_ERR_DUMMY_TERM,
                                     handle: 0u32,
                                     dst_len: cur_dst_len
                                 },
-                            _ ->
-                                match leaving {
-                                    true -> {
-                                        let cc: u64 = |tw|::term_child_count(node.tag);
-                                        let rebuilt: |tw|::TermNode = rebuild_node_from_map(node, mapped, cc);
-                                        let ins: BatchImportResult = intern_node(dst, cur_dst_len, rebuilt);
-                                        match ins.status != ABS_OK {
-                                            true -> ins,
-                                            _ -> {
-                                                visited[slot] = 2u8;
-                                                mapped[slot] = ins.handle;
-                                                run(src, eff, root, dst, ins.dst_len, visited, mapped, stack_h, stack_leave, idx)
-                                            }
-                                        }
-                                    },
+                            _ -> {
+                                let node: |tw|::TermNode = src[slot];
+                                match node.tag == |tw|::TERM_DUMMY {
+                                    true -> BatchImportResult {
+                                            status: ABS_ERR_DUMMY_TERM,
+                                            handle: 0u32,
+                                            dst_len: cur_dst_len
+                                        },
                                     _ ->
-                                        match visited[slot] {
-                                            2u8 -> run(src, eff, root, dst, cur_dst_len, visited, mapped, stack_h, stack_leave, idx),
-                                            1u8 -> BatchImportResult {
-                                                    status: ABS_ERR_DUMMY_TERM,
-                                                    handle: 0u32,
-                                                    dst_len: cur_dst_len
-                                                },
-                                            _ -> {
+                                        match leaving {
+                                            true -> {
                                                 let cc: u64 = |tw|::term_child_count(node.tag);
-                                                match idx + 1u64 + cc > 128u64 {
-                                                    true -> BatchImportResult {
-                                                            status: ABS_ERR_STACK_OVERFLOW,
+                                                let rebuilt: |tw|::TermNode = rebuild_node_from_map(node, mapped, cc);
+                                                let ins: BatchImportResult = intern_node(dst, cur_dst_len, rebuilt);
+                                                match ins.status != ABS_OK {
+                                                    true -> ins,
+                                                    _ -> {
+                                                        visited[slot] = 2u8;
+                                                        mapped[slot] = ins.handle;
+                                                        run(
+                                                            src,
+                                                            eff,
+                                                            root,
+                                                            dst,
+                                                            ins.dst_len,
+                                                            visited,
+                                                            mapped,
+                                                            stack_h,
+                                                            stack_leave,
+                                                            idx,
+                                                            remaining_steps - 1u64
+                                                        )
+                                                    }
+                                                }
+                                            },
+                                            _ ->
+                                                match visited[slot] {
+                                                    2u8 ->
+                                                        run(
+                                                            src,
+                                                            eff,
+                                                            root,
+                                                            dst,
+                                                            cur_dst_len,
+                                                            visited,
+                                                            mapped,
+                                                            stack_h,
+                                                            stack_leave,
+                                                            idx,
+                                                            remaining_steps - 1u64
+                                                        ),
+                                                    1u8 -> BatchImportResult {
+                                                            status: ABS_ERR_DUMMY_TERM,
                                                             handle: 0u32,
                                                             dst_len: cur_dst_len
                                                         },
                                                     _ -> {
-                                                        visited[slot] = 1u8;
-                                                        stack_h[idx] = h;
-                                                        stack_leave[idx] = true;
-                                                        let next_top: u64 = push_rev(node, cc, stack_h, stack_leave, idx + 1u64, cc);
-                                                        run(src, eff, root, dst, cur_dst_len, visited, mapped, stack_h, stack_leave, next_top)
+                                                        let cc: u64 = |tw|::term_child_count(node.tag);
+                                                        match idx + 1u64 + cc > 128u64 {
+                                                            true -> BatchImportResult {
+                                                                    status: ABS_ERR_STACK_OVERFLOW,
+                                                                    handle: 0u32,
+                                                                    dst_len: cur_dst_len
+                                                                },
+                                                            _ -> {
+                                                                visited[slot] = 1u8;
+                                                                stack_h[idx] = h;
+                                                                stack_leave[idx] = true;
+                                                                let next_top: u64 = push_rev(node, cc, stack_h, stack_leave, idx + 1u64, cc);
+                                                                run(
+                                                                    src,
+                                                                    eff,
+                                                                    root,
+                                                                    dst,
+                                                                    cur_dst_len,
+                                                                    visited,
+                                                                    mapped,
+                                                                    stack_h,
+                                                                    stack_leave,
+                                                                    next_top,
+                                                                    remaining_steps - 1u64
+                                                                )
+                                                            }
+                                                        }
                                                     }
                                                 }
-                                            }
                                         }
                                 }
+                            }
                         }
-                    }
+                    },
+                    _ -> BatchImportResult {
+                            status: ABS_OK,
+                            handle: mapped[root as u64],
+                            dst_len: cur_dst_len
+                        }
                 }
-            },
-            _ -> BatchImportResult {
-                    status: ABS_OK,
-                    handle: mapped[root as u64],
-                    dst_len: cur_dst_len
-                }
+            }
         }
     }
 }
@@ -695,9 +763,7 @@ public machine plan_abstraction_bindings(
     decls: @[|tw|::Declaration],
     selected: @[u32],
     out_bindings: @mutable [AbsBinding]
-) -> BindingPlanResult
-    terminates?
-{
+) -> BindingPlanResult {
     let eff: u64 = match (node_len as u64) <= nodes.length {
         true -> node_len as u64,
         _ -> nodes.length
@@ -729,15 +795,15 @@ public machine plan_abstraction_bindings(
 
     machine zero_bool_slice(
         buf: @mutable [bool],
-        i: u64
+        slot_index: u64
     )
-        requires i <= buf.length
-        terminates?
+        requires slot_index <= buf.length
+        terminates by buf.length - slot_index
     {
-        transition i < buf.length {
+        transition slot_index < buf.length {
             true -> {
-                buf[i] = false;
-                zero_bool_slice(buf, i + 1u64)
+                buf[slot_index] = false;
+                zero_bool_slice(buf, slot_index + 1u64)
             },
             _ -> {
             }
@@ -749,14 +815,14 @@ public machine plan_abstraction_bindings(
         selected: @[u32],
         sel_kind: @mutable [u8],
         sel_ord: @mutable [u32],
-        i: u64
+        selected_index: u64
     ) -> BindingPlanResult
-        requires decls.length <= 64u64 && selected.length <= 64u64 && sel_kind.length == 64u64 && sel_ord.length == 64u64 && i <= selected.length
-        terminates?
+        requires decls.length <= 64u64 && selected.length <= 64u64 && sel_kind.length == 64u64 && sel_ord.length == 64u64 && selected_index <= selected.length
+        terminates by selected.length - selected_index
     {
-        transition i < selected.length {
+        transition selected_index < selected.length {
             true -> {
-                let d: u32 = selected[i];
+                let d: u32 = selected[selected_index];
                 let di: u64 = d as u64;
                 match di >= decls.length || di >= 64u64 {
                     true -> BindingPlanResult {
@@ -788,8 +854,8 @@ public machine plan_abstraction_bindings(
                                                 },
                                             _ -> {
                                                 sel_kind[di] = BINDING_BOUND;
-                                                sel_ord[di] = i as u32;
-                                                mark_selected(decls, selected, sel_kind, sel_ord, i + 1u64)
+                                                sel_ord[di] = selected_index as u32;
+                                                mark_selected(decls, selected, sel_kind, sel_ord, selected_index + 1u64)
                                             }
                                         }
                                 }
@@ -812,7 +878,6 @@ public machine plan_abstraction_bindings(
     ) -> u8
         requires eff <= nodes.length && eff <= 128u64 && term_memo.length == 128u64
         requires dep_decls.length == 64u64 && decl_prefix <= 64u64
-        terminates?
     {
         match (root as u64) >= eff {
             true -> ABS_ERR_DUMMY_TERM,
@@ -822,7 +887,7 @@ public machine plan_abstraction_bindings(
                 zero_u32_slice(@mutable stack_h[..], 0u64);
                 stack_h[0] = root;
                 stack_leave[0] = false;
-                walk(nodes, eff, dep_decls, decl_prefix, term_memo, @mutable stack_h[..], @mutable stack_leave[..], 1u64)
+                walk(nodes, eff, dep_decls, decl_prefix, term_memo, @mutable stack_h[..], @mutable stack_leave[..], 1u64, 1024u64)
             }
         }
 
@@ -832,18 +897,18 @@ public machine plan_abstraction_bindings(
             stack_h: @mutable [u32],
             stack_leave: @mutable [bool],
             top: u64,
-            k: u64
+            child_index: u64
         ) -> u64
-            requires cc <= 4u64 && k <= cc && stack_h.length == 128u64 && stack_leave.length == 128u64
-            requires top <= 128u64 && top + (cc - k) <= 128u64
+            requires cc <= 4u64 && child_index <= cc && stack_h.length == 128u64 && stack_leave.length == 128u64
+            requires top <= 128u64 && top + (cc - child_index) <= 128u64
             ensures result <= 128u64
-            terminates?
+            terminates by cc - child_index
         {
-            transition k < cc {
+            transition child_index < cc {
                 true -> {
-                    stack_h[top] = |tw|::term_child_at(node, k);
+                    stack_h[top] = |tw|::term_child_at(node, child_index);
                     stack_leave[top] = false;
-                    push_kids(node, cc, stack_h, stack_leave, top + 1u64, k + 1u64)
+                    push_kids(node, cc, stack_h, stack_leave, top + 1u64, child_index + 1u64)
                 },
                 _ -> top
             }
@@ -853,17 +918,17 @@ public machine plan_abstraction_bindings(
             node: |tw|::TermNode,
             cc: u64,
             term_memo: @[u8],
-            k: u64
+            child_index: u64
         ) -> bool
-            requires cc <= 4u64 && k <= cc && term_memo.length == 128u64
-            terminates?
+            requires cc <= 4u64 && child_index <= cc && term_memo.length == 128u64
+            terminates by cc - child_index
         {
-            transition k < cc {
+            transition child_index < cc {
                 true -> {
-                    let c: u64 = |tw|::term_child_at(node, k) as u64;
+                    let c: u64 = |tw|::term_child_at(node, child_index) as u64;
                     match c < 128u64 && term_memo[c] == 2u8 {
                         true -> true,
-                        _ -> any_child_dep(node, cc, term_memo, k + 1u64)
+                        _ -> any_child_dep(node, cc, term_memo, child_index + 1u64)
                     }
                 },
                 _ -> false
@@ -878,73 +943,109 @@ public machine plan_abstraction_bindings(
             term_memo: @mutable [u8],
             stack_h: @mutable [u32],
             stack_leave: @mutable [bool],
-            top: u64
+            top: u64,
+            remaining_steps: u64
         ) -> u8
             requires eff <= nodes.length && eff <= 128u64 && term_memo.length == 128u64
             requires dep_decls.length == 64u64 && decl_prefix <= 64u64
             requires stack_h.length == 128u64 && stack_leave.length == 128u64 && top <= 128u64
-            terminates?
+            terminates by remaining_steps
         {
-            transition top > 0u64 {
-                true -> {
-                    let idx: u64 = top - 1u64;
-                    let h: u32 = stack_h[idx];
-                    let leaving: bool = stack_leave[idx];
-                    let slot: u64 = h as u64;
-                    match slot >= eff {
-                        true -> ABS_ERR_DUMMY_TERM,
-                        _ ->
-                            match term_memo[slot] != 0u8 {
-                                true -> walk(nodes, eff, dep_decls, decl_prefix, term_memo, stack_h, stack_leave, idx),
-                                _ -> {
-                                    let node: |tw|::TermNode = nodes[slot];
-                                    match node.tag == |tw|::TERM_DUMMY {
-                                        true -> ABS_ERR_DUMMY_TERM,
-                                        _ ->
-                                            match !leaving {
-                                                true -> {
-                                                    let cc: u64 = |tw|::term_child_count(node.tag);
-                                                    match idx + 1u64 + cc > 128u64 {
-                                                        true -> ABS_ERR_STACK_OVERFLOW,
-                                                        _ -> {
-                                                            stack_h[idx] = h;
-                                                            stack_leave[idx] = true;
-                                                            let next_top: u64 = push_kids(node, cc, stack_h, stack_leave, idx + 1u64, 0u64);
-                                                            walk(nodes, eff, dep_decls, decl_prefix, term_memo, stack_h, stack_leave, next_top)
-                                                        }
-                                                    }
-                                                },
+            transition remaining_steps == 0u64 {
+                true -> ABS_ERR_STACK_OVERFLOW,
+                _ -> {
+                    transition top > 0u64 {
+                        true -> {
+                            let idx: u64 = top - 1u64;
+                            let h: u32 = stack_h[idx];
+                            let leaving: bool = stack_leave[idx];
+                            let slot: u64 = h as u64;
+                            match slot >= eff {
+                                true -> ABS_ERR_DUMMY_TERM,
+                                _ ->
+                                    match term_memo[slot] != 0u8 {
+                                        true -> walk(nodes, eff, dep_decls, decl_prefix, term_memo, stack_h, stack_leave, idx, remaining_steps - 1u64),
+                                        _ -> {
+                                            let node: |tw|::TermNode = nodes[slot];
+                                            match node.tag == |tw|::TERM_DUMMY {
+                                                true -> ABS_ERR_DUMMY_TERM,
                                                 _ ->
-                                                    match node.tag == |tw|::TERM_CONSTANT {
+                                                    match !leaving {
                                                         true -> {
-                                                            let di: u64 = node.payload as u64;
-                                                            match di >= decl_prefix {
-                                                                true -> ABS_ERR_UNKNOWN_DECL,
+                                                            let cc: u64 = |tw|::term_child_count(node.tag);
+                                                            match idx + 1u64 + cc > 128u64 {
+                                                                true -> ABS_ERR_STACK_OVERFLOW,
                                                                 _ -> {
-                                                                    term_memo[slot] = match dep_decls[di] {
-                                                                        true -> 2u8,
-                                                                        _ -> 1u8
-                                                                    };
-                                                                    walk(nodes, eff, dep_decls, decl_prefix, term_memo, stack_h, stack_leave, idx)
+                                                                    stack_h[idx] = h;
+                                                                    stack_leave[idx] = true;
+                                                                    let next_top: u64 = push_kids(node, cc, stack_h, stack_leave, idx + 1u64, 0u64);
+                                                                    walk(
+                                                                        nodes,
+                                                                        eff,
+                                                                        dep_decls,
+                                                                        decl_prefix,
+                                                                        term_memo,
+                                                                        stack_h,
+                                                                        stack_leave,
+                                                                        next_top,
+                                                                        remaining_steps - 1u64
+                                                                    )
                                                                 }
                                                             }
                                                         },
-                                                        _ -> {
-                                                            let cc: u64 = |tw|::term_child_count(node.tag);
-                                                            term_memo[slot] = match any_child_dep(node, cc, term_memo, 0u64) {
-                                                                true -> 2u8,
-                                                                _ -> 1u8
-                                                            };
-                                                            walk(nodes, eff, dep_decls, decl_prefix, term_memo, stack_h, stack_leave, idx)
-                                                        }
+                                                        _ ->
+                                                            match node.tag == |tw|::TERM_CONSTANT {
+                                                                true -> {
+                                                                    let di: u64 = node.payload as u64;
+                                                                    match di >= decl_prefix {
+                                                                        true -> ABS_ERR_UNKNOWN_DECL,
+                                                                        _ -> {
+                                                                            term_memo[slot] = match dep_decls[di] {
+                                                                                true -> 2u8,
+                                                                                _ -> 1u8
+                                                                            };
+                                                                            walk(
+                                                                                nodes,
+                                                                                eff,
+                                                                                dep_decls,
+                                                                                decl_prefix,
+                                                                                term_memo,
+                                                                                stack_h,
+                                                                                stack_leave,
+                                                                                idx,
+                                                                                remaining_steps - 1u64
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                },
+                                                                _ -> {
+                                                                    let cc: u64 = |tw|::term_child_count(node.tag);
+                                                                    term_memo[slot] = match any_child_dep(node, cc, term_memo, 0u64) {
+                                                                        true -> 2u8,
+                                                                        _ -> 1u8
+                                                                    };
+                                                                    walk(
+                                                                        nodes,
+                                                                        eff,
+                                                                        dep_decls,
+                                                                        decl_prefix,
+                                                                        term_memo,
+                                                                        stack_h,
+                                                                        stack_leave,
+                                                                        idx,
+                                                                        remaining_steps - 1u64
+                                                                    )
+                                                                }
+                                                            }
                                                     }
                                             }
+                                        }
                                     }
-                                }
                             }
+                        },
+                        _ -> ABS_OK
                     }
-                },
-                _ -> ABS_OK
+                }
             }
         }
     }
@@ -958,45 +1059,60 @@ public machine plan_abstraction_bindings(
         dep_decls: @mutable [bool],
         term_memo: @mutable [u8],
         out_bindings: @mutable [AbsBinding],
-        i: u64,
+        decl_index: u64,
         global_count: u32
     ) -> BindingPlanResult
         requires eff <= nodes.length && eff <= 128u64 && term_memo.length == 128u64
-        requires decls.length <= 64u64 && decls.length <= out_bindings.length && i <= decls.length
+        requires decls.length <= 64u64 && decls.length <= out_bindings.length && decl_index <= decls.length
         requires sel_kind.length == 64u64 && sel_ord.length == 64u64 && dep_decls.length == 64u64
-        terminates?
+        terminates by decls.length - decl_index
     {
-        transition i < decls.length {
+        transition decl_index < decls.length {
             true -> {
-                let decl: |tw|::Declaration = decls[i];
-                let st_ty: u8 = term_depends(nodes, eff, decl.ty, dep_decls, i, term_memo);
+                let decl: |tw|::Declaration = decls[decl_index];
+                let st_ty: u8 = term_depends(nodes, eff, decl.ty, dep_decls, decl_index, term_memo);
                 match st_ty != ABS_OK {
                     true -> BindingPlanResult {
                             status: st_ty,
-                            offending_decl: i as u32,
+                            offending_decl: decl_index as u32,
                             global_count: global_count
                         },
                     _ -> {
                         let st_body: u8 = match decl.has_body {
-                            true -> term_depends(nodes, eff, decl.body, dep_decls, i, term_memo),
+                            true -> term_depends(nodes, eff, decl.body, dep_decls, decl_index, term_memo),
                             _ -> ABS_OK
                         };
                         match st_body != ABS_OK {
                             true -> BindingPlanResult {
                                     status: st_body,
-                                    offending_decl: i as u32,
+                                    offending_decl: decl_index as u32,
                                     global_count: global_count
                                 },
                             _ -> {
                                 let ty_dep: bool = (decl.ty as u64) < 128u64 && term_memo[decl.ty as u64] == 2u8;
                                 let body_dep: bool = decl.has_body && (decl.body as u64) < 128u64 && term_memo[decl.body as u64] == 2u8;
-                                let is_bound: bool = sel_kind[i] == BINDING_BOUND;
+                                let is_bound: bool = sel_kind[decl_index] == BINDING_BOUND;
                                 let depends: bool = is_bound || ty_dep || body_dep;
-                                dep_decls[i] = depends;
+                                dep_decls[decl_index] = depends;
                                 match is_bound {
                                     true -> {
-                                        out_bindings[i] = AbsBinding { kind: BINDING_BOUND, value: sel_ord[i], level_arity: 0u32 };
-                                        classify_decls(nodes, eff, decls, sel_kind, sel_ord, dep_decls, term_memo, out_bindings, i + 1u64, global_count)
+                                        out_bindings[decl_index] = AbsBinding {
+                                            kind: BINDING_BOUND,
+                                            value: sel_ord[decl_index],
+                                            level_arity: 0u32
+                                        };
+                                        classify_decls(
+                                            nodes,
+                                            eff,
+                                            decls,
+                                            sel_kind,
+                                            sel_ord,
+                                            dep_decls,
+                                            term_memo,
+                                            out_bindings,
+                                            decl_index + 1u64,
+                                            global_count
+                                        )
                                     },
                                     _ ->
                                         match depends {
@@ -1005,7 +1121,7 @@ public machine plan_abstraction_bindings(
                                                     true ->
                                                         BindingPlanResult {
                                                             status: ABS_ERR_DEPENDENT_ASSUMPTION,
-                                                            offending_decl: i as u32,
+                                                            offending_decl: decl_index as u32,
                                                             global_count: global_count
                                                         },
                                                     _ ->
@@ -1013,11 +1129,11 @@ public machine plan_abstraction_bindings(
                                                             true ->
                                                                 BindingPlanResult {
                                                                     status: ABS_ERR_POLYMORPHIC_ASSUMPTION,
-                                                                    offending_decl: i as u32,
+                                                                    offending_decl: decl_index as u32,
                                                                     global_count: global_count
                                                                 },
                                                             _ -> {
-                                                                out_bindings[i] = AbsBinding {
+                                                                out_bindings[decl_index] = AbsBinding {
                                                                     kind: BINDING_DEFINITION,
                                                                     value: decl.body,
                                                                     level_arity: decl.level_arity
@@ -1031,7 +1147,7 @@ public machine plan_abstraction_bindings(
                                                                     dep_decls,
                                                                     term_memo,
                                                                     out_bindings,
-                                                                    i + 1u64,
+                                                                    decl_index + 1u64,
                                                                     global_count
                                                                 )
                                                             }
@@ -1042,11 +1158,11 @@ public machine plan_abstraction_bindings(
                                                     true ->
                                                         BindingPlanResult {
                                                             status: ABS_ERR_DEPTH_OVERFLOW,
-                                                            offending_decl: i as u32,
+                                                            offending_decl: decl_index as u32,
                                                             global_count: global_count
                                                         },
                                                     _ -> {
-                                                        out_bindings[i] = AbsBinding { kind: BINDING_GLOBAL, value: global_count, level_arity: 0u32 };
+                                                        out_bindings[decl_index] = AbsBinding { kind: BINDING_GLOBAL, value: global_count, level_arity: 0u32 };
                                                         classify_decls(
                                                             nodes,
                                                             eff,
@@ -1056,7 +1172,7 @@ public machine plan_abstraction_bindings(
                                                             dep_decls,
                                                             term_memo,
                                                             out_bindings,
-                                                            i + 1u64,
+                                                            decl_index + 1u64,
                                                             global_count + 1u32
                                                         )
                                                     }
@@ -1087,9 +1203,7 @@ public machine rewrite_abstracted_term(
     root: u32,
     scope: AbsScope,
     budget: |tw|::Budget
-) -> RewriteResult
-    terminates?
-{
+) -> RewriteResult {
     let eff: u64 = match (len as u64) <= nodes.length {
         true -> len as u64,
         _ -> nodes.length
@@ -1135,22 +1249,22 @@ public machine rewrite_abstracted_term(
                 @mutable values[..],
                 1u64,
                 0u64,
-                budget
+                budget.remaining_steps
             )
         }
     }
 
     machine zero_u64_slice(
         buf: @mutable [u64],
-        i: u64
+        slot_index: u64
     )
-        requires i <= buf.length
-        terminates?
+        requires slot_index <= buf.length
+        terminates by buf.length - slot_index
     {
-        transition i < buf.length {
+        transition slot_index < buf.length {
             true -> {
-                buf[i] = 0u64;
-                zero_u64_slice(buf, i + 1u64)
+                buf[slot_index] = 0u64;
+                zero_u64_slice(buf, slot_index + 1u64)
             },
             _ -> {
             }
@@ -1174,7 +1288,7 @@ public machine rewrite_abstracted_term(
         requires w_avail.length == 64u64 && w_ctx.length == 64u64 && w_depth.length == 64u64
         requires top <= 64u64 && top + rem <= 64u64
         ensures result <= 65u64
-        terminates?
+        terminates by rem
     {
         transition rem > 0u64 {
             true -> {
@@ -1209,26 +1323,28 @@ public machine rewrite_abstracted_term(
         values: @mutable [u32],
         top: u64,
         vlen: u64,
-        budget: |tw|::Budget
+        remaining_steps: u32
     ) -> RewriteResult
         requires w_kind.length == 64u64 && w_handle.length == 64u64
         requires w_avail.length == 64u64 && w_ctx.length == 64u64 && w_depth.length == 64u64
         requires w_first.length == 64u64 && values.length == 64u64
         requires top <= 64u64 && vlen <= 64u64
-        terminates?
+        terminates by remaining_steps
     {
         transition top > 0u64 {
             true ->
-                match budget.remaining_steps == 0u32 {
-                    true -> RewriteResult {
+                match remaining_steps == 0u32 {
+                    true ->
+                        RewriteResult {
                             status: ABS_ERR_BUDGET_EXHAUSTED,
                             handle: 0u32,
                             next_len: cur_len,
                             offending_decl: 0u32,
-                            budget: budget
+                            budget: |tw|::Budget { remaining_steps: remaining_steps }
                         },
                     _ -> {
-                        let next_budget: |tw|::Budget = |tw|::Budget { remaining_steps: budget.remaining_steps - 1u32 };
+                        let next_steps: u32 = remaining_steps - 1u32;
+                        let next_budget: |tw|::Budget = |tw|::Budget { remaining_steps: next_steps };
                         let idx: u64 = top - 1u64;
                         let kind: u8 = w_kind[idx];
                         let h: u32 = w_handle[idx];
@@ -1302,7 +1418,7 @@ public machine rewrite_abstracted_term(
                                                                                             values,
                                                                                             idx,
                                                                                             vlen + 1u64,
-                                                                                            next_budget
+                                                                                            next_steps
                                                                                         )
                                                                                     },
                                                                                     _ -> {
@@ -1339,7 +1455,7 @@ public machine rewrite_abstracted_term(
                                                                                                     values,
                                                                                                     idx,
                                                                                                     vlen + 1u64,
-                                                                                                    next_budget
+                                                                                                    next_steps
                                                                                                 )
                                                                                             }
                                                                                         }
@@ -1417,7 +1533,7 @@ public machine rewrite_abstracted_term(
                                                                                                             values,
                                                                                                             idx,
                                                                                                             vlen + 1u64,
-                                                                                                            next_budget
+                                                                                                            next_steps
                                                                                                         )
                                                                                                     }
                                                                                                 }
@@ -1444,7 +1560,7 @@ public machine rewrite_abstracted_term(
                                                                             values,
                                                                             idx + 1u64,
                                                                             vlen,
-                                                                            next_budget
+                                                                            next_steps
                                                                         )
                                                                     }
                                                                 }
@@ -1479,7 +1595,7 @@ public machine rewrite_abstracted_term(
                                                                             values,
                                                                             idx,
                                                                             vlen + 1u64,
-                                                                            next_budget
+                                                                            next_steps
                                                                         )
                                                                     }
                                                                 },
@@ -1532,7 +1648,7 @@ public machine rewrite_abstracted_term(
                                                                                     values,
                                                                                     pushed_top,
                                                                                     vlen,
-                                                                                    next_budget
+                                                                                    next_steps
                                                                                 )
                                                                         }
                                                                     }
@@ -1594,7 +1710,7 @@ public machine rewrite_abstracted_term(
                                                                     values,
                                                                     idx,
                                                                     first + 1u64,
-                                                                    next_budget
+                                                                    next_steps
                                                                 )
                                                             },
                                                             _ -> {
@@ -1623,7 +1739,7 @@ public machine rewrite_abstracted_term(
                                                                             values,
                                                                             idx,
                                                                             first + 1u64,
-                                                                            next_budget
+                                                                            next_steps
                                                                         )
                                                                     }
                                                                 }
@@ -1640,19 +1756,21 @@ public machine rewrite_abstracted_term(
                 },
             _ ->
                 match vlen == 0u64 {
-                    true -> RewriteResult {
+                    true ->
+                        RewriteResult {
                             status: ABS_ERR_DUMMY_TERM,
                             handle: 0u32,
                             next_len: cur_len,
                             offending_decl: 0u32,
-                            budget: budget
+                            budget: |tw|::Budget { remaining_steps: remaining_steps }
                         },
-                    _ -> RewriteResult {
+                    _ ->
+                        RewriteResult {
                             status: ABS_OK,
                             handle: values[0],
                             next_len: cur_len,
                             offending_decl: 0u32,
-                            budget: budget
+                            budget: |tw|::Budget { remaining_steps: remaining_steps }
                         }
                 }
         }
@@ -1668,9 +1786,7 @@ public machine quantify_declaration_parameters(
     selected: @[u32],
     conclusion: u32,
     budget: |tw|::Budget
-) -> RewriteResult
-    terminates?
-{
+) -> RewriteResult {
     match decls.length > 64u64 || selected.length > 64u64 {
         true -> RewriteResult {
                 status: ABS_ERR_DEPTH_OVERFLOW,
@@ -1720,15 +1836,19 @@ public machine quantify_declaration_parameters(
     machine init_global_bindings(
         bindings: @mutable [AbsBinding],
         count: u64,
-        i: u64
+        binding_index: u64
     )
-        requires bindings.length == 64u64 && count <= 64u64 && i <= count
-        terminates?
+        requires bindings.length == 64u64 && count <= 64u64 && binding_index <= count
+        terminates by count - binding_index
     {
-        transition i < count {
+        transition binding_index < count {
             true -> {
-                bindings[i] = AbsBinding { kind: BINDING_GLOBAL, value: i as u32, level_arity: 0u32 };
-                init_global_bindings(bindings, count, i + 1u64)
+                bindings[binding_index] = AbsBinding {
+                    kind: BINDING_GLOBAL,
+                    value: binding_index as u32,
+                    level_arity: 0u32
+                };
+                init_global_bindings(bindings, count, binding_index + 1u64)
             },
             _ -> {
             }
@@ -1739,14 +1859,14 @@ public machine quantify_declaration_parameters(
         decls: @[|tw|::Declaration],
         selected: @[u32],
         bindings: @mutable [AbsBinding],
-        i: u64
+        selected_index: u64
     ) -> BindingPlanResult
-        requires decls.length <= 64u64 && selected.length <= 64u64 && bindings.length == 64u64 && i <= selected.length
-        terminates?
+        requires decls.length <= 64u64 && selected.length <= 64u64 && bindings.length == 64u64 && selected_index <= selected.length
+        terminates by selected.length - selected_index
     {
-        transition i < selected.length {
+        transition selected_index < selected.length {
             true -> {
-                let d: u32 = selected[i];
+                let d: u32 = selected[selected_index];
                 let di: u64 = d as u64;
                 match di >= decls.length || di >= 64u64 {
                     true -> BindingPlanResult {
@@ -1777,8 +1897,12 @@ public machine quantify_declaration_parameters(
                                                     global_count: 0u32
                                                 },
                                             _ -> {
-                                                bindings[di] = AbsBinding { kind: BINDING_BOUND, value: i as u32, level_arity: 0u32 };
-                                                mark_param_bindings(decls, selected, bindings, i + 1u64)
+                                                bindings[di] = AbsBinding {
+                                                    kind: BINDING_BOUND,
+                                                    value: selected_index as u32,
+                                                    level_arity: 0u32
+                                                };
+                                                mark_param_bindings(decls, selected, bindings, selected_index + 1u64)
                                             }
                                         }
                                 }
@@ -1801,7 +1925,7 @@ public machine quantify_declaration_parameters(
         budget: |tw|::Budget
     ) -> RewriteResult
         requires rem <= selected.length && selected.length <= 64u64
-        terminates?
+        terminates by rem
     {
         transition rem > 0u64 {
             true -> {
