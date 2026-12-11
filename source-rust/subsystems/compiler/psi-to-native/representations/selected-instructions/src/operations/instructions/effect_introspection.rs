@@ -163,6 +163,7 @@ impl SelectedInstructionKind {
             | Self::PackedUdotU8x16ToU32x4
             | Self::PackedUdotAddU8x16ToU32x4
             | Self::PackedSdotAddI8x16ToI32x4
+            | Self::PackedUsdotAddU8I8x16ToI32x4
             | Self::PackedBitXorU64x2
             | Self::PackedClmulStepU64x2
             | Self::PackedAddF32x4
@@ -340,6 +341,7 @@ impl SelectedInstructionKind {
             | Self::PackedUdotU8x16ToU32x4Reg
             | Self::PackedUdotAddU8x16ToU32x4Reg
             | Self::PackedSdotAddI8x16ToI32x4Reg
+            | Self::PackedUsdotAddU8I8x16ToI32x4Reg
             | Self::PackedBitXorU64x2Reg
             | Self::PackedClmulStepU64x2Reg
             | Self::PackedClmulXorU64x2Reg
@@ -440,6 +442,8 @@ impl SelectedInstructionKind {
             | Self::PackedSqrtF32x4Reg
             | Self::PackedSqrtF64x2Reg
             | Self::PackedConvertI32x4ToF32x4Reg
+            | Self::PackedConvertF16x4ToF32x4Reg
+            | Self::PackedConvertF32x4ToF16x4Reg
             | Self::PackedConvertF32x4ToI32x4SaturatingReg
             | Self::PackedMulAddI32x4Reg
             | Self::PackedMulAddI16x8Reg
@@ -1130,6 +1134,7 @@ impl SelectedInstructionKind {
             | Self::PackedUdotU8x16ToU32x4
             | Self::PackedUdotAddU8x16ToU32x4
             | Self::PackedSdotAddI8x16ToI32x4
+            | Self::PackedUsdotAddU8I8x16ToI32x4
             | Self::PackedBitXorU64x2
             | Self::PackedClmulStepU64x2
             | Self::PackedAddF32x4
@@ -1270,6 +1275,7 @@ impl SelectedInstructionKind {
             | Self::PackedUdotU8x16ToU32x4Reg
             | Self::PackedUdotAddU8x16ToU32x4Reg
             | Self::PackedSdotAddI8x16ToI32x4Reg
+            | Self::PackedUsdotAddU8I8x16ToI32x4Reg
             | Self::PackedBitXorU64x2Reg
             | Self::PackedClmulStepU64x2Reg
             | Self::PackedClmulXorU64x2Reg
@@ -1370,6 +1376,8 @@ impl SelectedInstructionKind {
             | Self::PackedSqrtF32x4Reg
             | Self::PackedSqrtF64x2Reg
             | Self::PackedConvertI32x4ToF32x4Reg
+            | Self::PackedConvertF16x4ToF32x4Reg
+            | Self::PackedConvertF32x4ToF16x4Reg
             | Self::PackedConvertF32x4ToI32x4SaturatingReg
             | Self::PackedMulAddI32x4Reg
             | Self::PackedMulAddI16x8Reg

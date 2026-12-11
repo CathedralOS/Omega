@@ -1694,6 +1694,15 @@ pub(super) fn lower_operation(
             source,
             ..
         } => {
+            if matches!(
+                operation,
+                semantic_vocabulary::PackedFloatUnaryOperation::ConvertF16x4ToF32x4
+                    | semantic_vocabulary::PackedFloatUnaryOperation::ConvertF32x4ToF16x4
+            ) {
+                return Err(vec![Diagnostic::error(
+                    "packed binary16 conversions are unsupported on Wasm targets",
+                )]);
+            }
             ctx.place_types.insert(result.place, result.structural_type);
             let src_ptr = ctx.resolve_structural_arg_ptr(source.place, &source.path, out);
             ctx.record_place_ptr(result.place, out);

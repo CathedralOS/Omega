@@ -254,6 +254,11 @@ impl<'t> Program<'t> {
                     semantic_vocabulary::PackedIntegerTernaryOperation::SdotAddI8x16ToI32x4,
                 )
             }
+            PackedIntegerPrimitive::UsdotAddU8I8x16ToI32x4 => {
+                crate::body::PackedIntegerOperation::Ternary(
+                    semantic_vocabulary::PackedIntegerTernaryOperation::UsdotAddU8I8x16ToI32x4,
+                )
+            }
             PackedIntegerPrimitive::RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating => {
                 crate::body::PackedIntegerOperation::Unary(
                     PackedIntegerUnaryOperation::RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating {
@@ -848,6 +853,16 @@ impl<'t> Program<'t> {
                     count: shift_count("vpsllw")?,
                 },
             ),
+            PackedIntegerPrimitive::ConvertF16x4ToF32x4 => {
+                crate::body::PackedIntegerOperation::FloatUnary(
+                    semantic_vocabulary::PackedFloatUnaryOperation::ConvertF16x4ToF32x4,
+                )
+            }
+            PackedIntegerPrimitive::ConvertF32x4ToF16x4 => {
+                crate::body::PackedIntegerOperation::FloatUnary(
+                    semantic_vocabulary::PackedFloatUnaryOperation::ConvertF32x4ToF16x4,
+                )
+            }
             PackedIntegerPrimitive::ShiftRightLogicalI16x8 => {
                 crate::body::PackedIntegerOperation::Unary(
                     PackedIntegerUnaryOperation::ShiftRightLogicalI16x8 {

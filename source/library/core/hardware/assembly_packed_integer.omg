@@ -1766,3 +1766,23 @@ public machine vpunpckhwd_u8x32<'left, 'right>(
     right: @'right[u8; 32]
 ) -> [u8; 32]
     reaches none;
+
+// Four IEEE binary16 bit patterns widen to binary32, quieting signaling NaNs.
+public machine vcvtph2ps<'input>(
+    source: @'input[u16; 4]
+) -> [f32; 4]
+    reaches none;
+
+// Four binary32 lanes narrow to IEEE binary16 bits using nearest-even rounding.
+public machine vcvtps2ph<'input>(
+    source: @'input[f32; 4]
+) -> [u16; 4]
+    reaches none;
+
+// Each signed accumulator receives four exact unsigned-by-signed products modulo 2^32.
+public machine vusdot_add<'a, 'b, 'acc>(
+    a: @'a[u8; 16],
+    b: @'b[i8; 16],
+    acc: @'acc[i32; 4]
+) -> [i32; 4]
+    reaches none;

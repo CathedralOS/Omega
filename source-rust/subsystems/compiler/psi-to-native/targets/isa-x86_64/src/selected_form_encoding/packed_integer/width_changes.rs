@@ -493,6 +493,8 @@ pub(super) fn unary_reg_spec(
         Kind::PackedSqrtF32x4Reg => Family::PackedSqrtF32x4Reg,
         Kind::PackedSqrtF64x2Reg => Family::PackedSqrtF64x2Reg,
         Kind::PackedConvertI32x4ToF32x4Reg => Family::PackedConvertI32x4ToF32x4Reg,
+        Kind::PackedConvertF16x4ToF32x4Reg => Family::PackedConvertF16x4ToF32x4Reg,
+        Kind::PackedConvertF32x4ToF16x4Reg => Family::PackedConvertF32x4ToF16x4Reg,
         Kind::PackedShiftRightArithmeticI16x8Reg { .. } => {
             Family::PackedShiftRightArithmeticI16x8Reg
         }
@@ -537,6 +539,14 @@ pub(super) fn unary_reg_spec(
             source_xmm: s,
         },
         Kind::PackedSqrtF64x2Reg => Insn::Vsqrtpd {
+            destination_xmm: d,
+            source_xmm: s,
+        },
+        Kind::PackedConvertF16x4ToF32x4Reg => Insn::Vcvtph2ps {
+            destination_xmm: d,
+            source_xmm: s,
+        },
+        Kind::PackedConvertF32x4ToF16x4Reg => Insn::Vcvtps2ph {
             destination_xmm: d,
             source_xmm: s,
         },

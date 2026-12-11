@@ -183,6 +183,7 @@ pub(super) fn matches_hosted_packed_or_byte_memory(
                 | MachineSemanticKind::PackedTableLookup2U8x16
                 | MachineSemanticKind::PackedUdotAddU8x16ToU32x4
                 | MachineSemanticKind::PackedSdotAddI8x16ToI32x4
+                | MachineSemanticKind::PackedUsdotAddU8I8x16ToI32x4
         ) && declaration.memory == crate::MachineMemoryEffect::PackedTernary16BytesV1
             && declaration.trap == MayArchitecturalFaultV1
             && encoded.control == MachineEncodedControlEffect::FallThroughV1

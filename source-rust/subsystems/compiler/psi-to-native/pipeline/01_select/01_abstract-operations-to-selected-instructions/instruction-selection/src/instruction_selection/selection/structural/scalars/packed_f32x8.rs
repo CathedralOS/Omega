@@ -121,6 +121,8 @@ pub(super) fn emit_f32x8(
                 | Un::AbsF64x2
                 | Un::NegF64x2
                 | Un::ConvertI32x4ToF32x4
+                | Un::ConvertF16x4ToF32x4
+                | Un::ConvertF32x4ToF16x4
                 | Un::ConvertF32x4ToI32x4Saturating
                 | Un::HsumF32x4
                 | Un::HminF32x4

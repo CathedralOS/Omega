@@ -155,6 +155,8 @@ pub enum PackedIntegerPrimitive {
     ShiftLeftBytesU8x16,
     ShiftRightBytesU8x16,
     ConvertI32x4ToF32x4,
+    ConvertF16x4ToF32x4,
+    ConvertF32x4ToF16x4,
     ConvertF32x4ToI32x4Saturating,
     AlignRightBytesU8x16,
     ShuffleU32x4,
@@ -200,6 +202,7 @@ pub enum PackedIntegerPrimitive {
     PackI32x8PairInLanesToI16x16Saturating,
     UdotAddU8x16ToU32x4,
     SdotAddI8x16ToI32x4,
+    UsdotAddU8I8x16ToI32x4,
     UnpackLowDoublewordsInLanesI16x16,
     UnpackHighDoublewordsInLanesI16x16,
     UnpackLowQuadwordsInLanesI16x16,
@@ -285,7 +288,7 @@ macro_rules! packed_integer_mnemonics {
 }
 
 impl PackedIntegerPrimitive {
-    pub const ALL: [Self; 260] = [
+    pub const ALL: [Self; 263] = [
         Self::WrappingAddI16x8,
         Self::WrappingSubI16x8,
         Self::UnpackLowWords,
@@ -421,6 +424,8 @@ impl PackedIntegerPrimitive {
         Self::ShiftLeftBytesU8x16,
         Self::ShiftRightBytesU8x16,
         Self::ConvertI32x4ToF32x4,
+        Self::ConvertF16x4ToF32x4,
+        Self::ConvertF32x4ToF16x4,
         Self::ConvertF32x4ToI32x4Saturating,
         Self::AlignRightBytesU8x16,
         Self::ShuffleU32x4,
@@ -483,6 +488,7 @@ impl PackedIntegerPrimitive {
         Self::PackI32x8PairInLanesToI16x16Saturating,
         Self::UdotAddU8x16ToU32x4,
         Self::SdotAddI8x16ToI32x4,
+        Self::UsdotAddU8I8x16ToI32x4,
         Self::UnpackLowDoublewordsInLanesI16x16,
         Self::UnpackHighDoublewordsInLanesI16x16,
         Self::UnpackLowQuadwordsInLanesI16x16,
@@ -703,6 +709,8 @@ impl PackedIntegerPrimitive {
             Self::AbsI32x4 => "vpabsd",
             Self::ShiftLeftBytesU8x16 => "vpslldq",
             Self::ShiftRightBytesU8x16 => "vpsrldq",
+            Self::ConvertF16x4ToF32x4 => "vcvtph2ps",
+            Self::ConvertF32x4ToF16x4 => "vcvtps2ph",
             Self::ConvertI32x4ToF32x4 => "vcvtdq2ps",
             Self::ConvertF32x4ToI32x4Saturating => "vcvttps2dq",
             Self::AlignRightBytesU8x16 => "vpalignr",
@@ -749,6 +757,7 @@ impl PackedIntegerPrimitive {
             Self::PackI32x8PairInLanesToI16x16Saturating => "vpackssdw_in_lanes_i32x8",
             Self::UdotAddU8x16ToU32x4 => "vudot_add",
             Self::SdotAddI8x16ToI32x4 => "vsdot_add",
+            Self::UsdotAddU8I8x16ToI32x4 => "vusdot_add",
             Self::UnpackLowDoublewordsInLanesI16x16 => "vpunpckldq_i16x16",
             Self::UnpackHighDoublewordsInLanesI16x16 => "vpunpckhdq_i16x16",
             Self::UnpackLowQuadwordsInLanesI16x16 => "vpunpcklqdq_i16x16",
@@ -983,7 +992,8 @@ impl PackedIntegerPrimitive {
             | Self::MulSubI16x8
             | Self::WidenMulAddU8x8ToU16x8
             | Self::UdotAddU8x16ToU32x4
-            | Self::SdotAddI8x16ToI32x4 => 3,
+            | Self::SdotAddI8x16ToI32x4
+            | Self::UsdotAddU8I8x16ToI32x4 => 3,
             Self::ShiftRightI16x8
             | Self::WidenU8x8ToI16x8
             | Self::NarrowI16x8ToU8x8Saturating
@@ -1024,6 +1034,8 @@ impl PackedIntegerPrimitive {
             | Self::ShiftLeftBytesU8x16
             | Self::ShiftRightBytesU8x16
             | Self::ConvertI32x4ToF32x4
+            | Self::ConvertF16x4ToF32x4
+            | Self::ConvertF32x4ToF16x4
             | Self::ConvertF32x4ToI32x4Saturating
             | Self::ShuffleU32x4
             | Self::ShuffleF32x4

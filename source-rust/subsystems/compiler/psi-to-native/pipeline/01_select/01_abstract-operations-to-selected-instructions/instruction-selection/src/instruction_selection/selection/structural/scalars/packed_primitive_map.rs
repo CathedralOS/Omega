@@ -322,6 +322,9 @@ pub(super) fn packed_instruction_primitive(
                 semantic_vocabulary::PackedIntegerTernaryOperation::SdotAddI8x16ToI32x4 => {
                     P::SdotAddI8x16ToI32x4
                 }
+                semantic_vocabulary::PackedIntegerTernaryOperation::UsdotAddU8I8x16ToI32x4 => {
+                    P::UsdotAddU8I8x16ToI32x4
+                }
             })
         }
         LegalizedScalarInstructionKind::PackedFloatBinary { operation, .. } => {
@@ -356,6 +359,8 @@ pub(super) fn packed_instruction_primitive(
                 FU::ShuffleF32x4 { .. } => P::ShuffleF32x4,
                 FU::SqrtF64x2 => P::SqrtF64x2,
                 FU::ConvertI32x4ToF32x4 => P::ConvertI32x4ToF32x4,
+                FU::ConvertF16x4ToF32x4 => P::ConvertF16x4ToF32x4,
+                FU::ConvertF32x4ToF16x4 => P::ConvertF32x4ToF16x4,
                 FU::ConvertF32x4ToI32x4Saturating => P::ConvertF32x4ToI32x4Saturating,
                 FU::SplatF32x8 => P::SplatF32x8,
                 FU::HsumF32x8 => P::HsumF32x8,
@@ -469,6 +474,10 @@ pub(super) fn packed_reg_equivalent(
             K::PackedSdotAddI8x16ToI32x4Reg,
             keys.packed_dot_add_u8x16_to_u32x4_reg?,
         )),
+        K::PackedUsdotAddU8I8x16ToI32x4 => Some((
+            K::PackedUsdotAddU8I8x16ToI32x4Reg,
+            keys.packed_dot_add_u8x16_to_u32x4_reg?,
+        )),
         K::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg { count } => Some((
             K::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg { count },
             keys.packed_convert_f32x4_to_i32x4_saturating_reg?,
@@ -529,6 +538,8 @@ pub(super) fn packed_reg_equivalent(
         K::PackedSqrtF32x4 => Some((K::PackedSqrtF32x4Reg, keys.packed_sqrt_f32x4_reg?)),
         K::PackedNegF32x4 => Some((K::PackedNegF32x4Reg, keys.packed_neg_f32x4_reg?)),
         K::PackedSqrtF64x2 => Some((K::PackedSqrtF64x2Reg, keys.packed_sqrt_f64x2_reg?)),
+        K::PackedConvertF16x4ToF32x4Reg => Some((kind, keys.packed_convert_i32x4_to_f32x4_reg?)),
+        K::PackedConvertF32x4ToF16x4Reg => Some((kind, keys.packed_convert_i32x4_to_f32x4_reg?)),
         K::PackedConvertI32x4ToF32x4 => Some((
             K::PackedConvertI32x4ToF32x4Reg,
             keys.packed_convert_i32x4_to_f32x4_reg?,
@@ -693,7 +704,12 @@ pub(super) fn packed_register_path_supported(
         target::Architecture::Aarch64 => true,
         target::Architecture::X86_64 => {
             packed_instruction_primitive(kind).is_some_and(|primitive| {
-                target::check_packed_primitive_for_x86(
+                // Explicit binary16 assembly has only F16C register forms.
+                matches!(
+                    primitive,
+                    language_core::sealed_intrinsics::PackedIntegerPrimitive::ConvertF16x4ToF32x4
+                        | language_core::sealed_intrinsics::PackedIntegerPrimitive::ConvertF32x4ToF16x4
+                ) || target::check_packed_primitive_for_x86(
                     primitive,
                     target::X86FeatureSet::BASELINE_X86_64,
                 )
@@ -1331,6 +1347,12 @@ pub(super) fn packed_consumer_admits_vector(
                 semantic_vocabulary::PackedFloatUnaryOperation::ConvertI32x4ToF32x4 => {
                     SelectedInstructionKind::PackedConvertI32x4ToF32x4
                 }
+                semantic_vocabulary::PackedFloatUnaryOperation::ConvertF16x4ToF32x4 => {
+                    SelectedInstructionKind::PackedConvertF16x4ToF32x4Reg
+                }
+                semantic_vocabulary::PackedFloatUnaryOperation::ConvertF32x4ToF16x4 => {
+                    SelectedInstructionKind::PackedConvertF32x4ToF16x4Reg
+                }
                 semantic_vocabulary::PackedFloatUnaryOperation::ConvertF32x4ToI32x4Saturating => {
                     SelectedInstructionKind::PackedConvertF32x4ToI32x4Saturating
                 }
@@ -1398,6 +1420,12 @@ pub(super) fn packed_consumer_admits_vector(
                 ),
                 semantic_vocabulary::PackedIntegerTernaryOperation::SdotAddI8x16ToI32x4 => (
                     SelectedInstructionKind::PackedSdotAddI8x16ToI32x4,
+                    16,
+                    16,
+                    16,
+                ),
+                semantic_vocabulary::PackedIntegerTernaryOperation::UsdotAddU8I8x16ToI32x4 => (
+                    SelectedInstructionKind::PackedUsdotAddU8I8x16ToI32x4,
                     16,
                     16,
                     16,

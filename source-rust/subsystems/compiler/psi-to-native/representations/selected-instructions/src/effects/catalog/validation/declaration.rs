@@ -251,7 +251,8 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::PackedBitSelectF32x4
         | MachineSemanticKind::PackedTableLookup2U8x16
         | MachineSemanticKind::PackedUdotAddU8x16ToU32x4
-        | MachineSemanticKind::PackedSdotAddI8x16ToI32x4 => {
+        | MachineSemanticKind::PackedSdotAddI8x16ToI32x4
+        | MachineSemanticKind::PackedUsdotAddU8I8x16ToI32x4 => {
             crate::MachineMemoryEffect::PackedTernary16BytesV1
         }
         MachineSemanticKind::PackedShiftRightArithmeticI16x8
@@ -559,6 +560,7 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::PackedStore128
         | MachineSemanticKind::PackedUdotAddU8x16ToU32x4
         | MachineSemanticKind::PackedSdotAddI8x16ToI32x4
+        | MachineSemanticKind::PackedUsdotAddU8I8x16ToI32x4
         | MachineSemanticKind::PackedLoad256
         | MachineSemanticKind::PackedStore256
         | MachineSemanticKind::PackedBroadcastLoad64To256

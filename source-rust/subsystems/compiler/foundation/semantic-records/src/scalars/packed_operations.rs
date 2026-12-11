@@ -220,6 +220,7 @@ pub enum PackedIntegerTernaryOperation {
     WidenMulAddU8x8ToU16x8,
     UdotAddU8x16ToU32x4,
     SdotAddI8x16ToI32x4,
+    UsdotAddU8I8x16ToI32x4,
 }
 
 /// Unary packed IEEE-754 binary32 and binary64 operations.
@@ -230,6 +231,8 @@ pub enum PackedFloatUnaryOperation {
     SqrtF32x4,
     SqrtF64x2,
     ConvertI32x4ToF32x4,
+    ConvertF16x4ToF32x4,
+    ConvertF32x4ToF16x4,
     ConvertF32x4ToI32x4Saturating,
     NegF32x4,
     ShuffleF32x4 { control: u8 },

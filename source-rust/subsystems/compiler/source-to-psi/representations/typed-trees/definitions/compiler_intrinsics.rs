@@ -1018,6 +1018,8 @@ fn packed_integer_header(
     };
     let (input, input_lanes): (_, usize) =
         match primitive {
+            PackedIntegerPrimitive::ConvertF16x4ToF32x4 => (u16_atom, 4),
+            PackedIntegerPrimitive::ConvertF32x4ToF16x4 => (f32_atom, 4),
             PackedIntegerPrimitive::WrappingAddU8x16
             | PackedIntegerPrimitive::WrappingSubU8x16
             | PackedIntegerPrimitive::MinU8x16
@@ -1187,6 +1189,7 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::BitOrI8x16
             | PackedIntegerPrimitive::BitXorI8x16
             | PackedIntegerPrimitive::SdotAddI8x16ToI32x4 => (i8_atom, 16),
+            PackedIntegerPrimitive::UsdotAddU8I8x16ToI32x4 => (u8_atom, 16),
             PackedIntegerPrimitive::WidenU8x8ToI16x8 => (u8_atom, 8),
             PackedIntegerPrimitive::WidenU8x4ToI16x8
             | PackedIntegerPrimitive::WidenDupU8x4ToI16x8 => (u8_atom, 4),
@@ -1236,6 +1239,8 @@ fn packed_integer_header(
         };
     let (result, result_lanes): (_, usize) =
         match primitive {
+            PackedIntegerPrimitive::ConvertF16x4ToF32x4 => (f32_atom, 4),
+            PackedIntegerPrimitive::ConvertF32x4ToF16x4 => (u16_atom, 4),
             PackedIntegerPrimitive::WrappingAddU8x16
             | PackedIntegerPrimitive::WrappingSubU8x16
             | PackedIntegerPrimitive::MinU8x16
@@ -1428,7 +1433,8 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::ShiftRightLogicalI32x4
             | PackedIntegerPrimitive::LoadLeI32x4
             | PackedIntegerPrimitive::CastU32x4ToI32x4
-            | PackedIntegerPrimitive::SdotAddI8x16ToI32x4 => (i32_atom, 4),
+            | PackedIntegerPrimitive::SdotAddI8x16ToI32x4
+            | PackedIntegerPrimitive::UsdotAddU8I8x16ToI32x4 => (i32_atom, 4),
             PackedIntegerPrimitive::BitAndU16x8
             | PackedIntegerPrimitive::BitAndNotU16x8
             | PackedIntegerPrimitive::BitOrU16x8
@@ -1484,7 +1490,12 @@ fn packed_integer_header(
                 (PackedIntegerPrimitive::BitSelectF32x4, 0) => (u32_atom, 4),
                 (PackedIntegerPrimitive::WidenMulAddU8x8ToU16x8, 2) => (u16_atom, 8),
                 (PackedIntegerPrimitive::UdotAddU8x16ToU32x4, 2) => (u32_atom, 4),
-                (PackedIntegerPrimitive::SdotAddI8x16ToI32x4, 2) => (i32_atom, 4),
+                (
+                    PackedIntegerPrimitive::SdotAddI8x16ToI32x4
+                    | PackedIntegerPrimitive::UsdotAddU8I8x16ToI32x4,
+                    2,
+                ) => (i32_atom, 4),
+                (PackedIntegerPrimitive::UsdotAddU8I8x16ToI32x4, 1) => (i8_atom, 16),
                 (PackedIntegerPrimitive::ShiftLanesU16x8, 1) => (i16_atom, 8),
                 _ => (input, input_lanes),
             };

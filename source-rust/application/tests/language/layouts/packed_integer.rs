@@ -8259,3 +8259,31 @@ fn castagnoli_vectors_and_parallel_bit_masks_match_psi() {
     let source = include_str!("../../fixtures/simd/positive/crc32c_and_bit_masks/main.omg");
     assert_silent_return_under_each_selection(source);
 }
+
+#[test]
+fn ml_tensor_dot_half_and_reductions_match_psi_and_native() {
+    let source = include_str!("../../fixtures/simd/positive/ml_tensor/main.omg");
+    assert_silent_return_under_each_selection(source);
+    let comparison = project_source(source);
+    let build = comparison.path().join("build.omg");
+    let text = fs::read_to_string(&build).unwrap().replacen(
+        "    Build::bind(",
+        "    _ = builder.tests.group::<|app|::SimdChecks::compare>();\n    Build::bind(",
+        1,
+    );
+    fs::write(build, text).unwrap();
+    let (output, report) =
+        observations::run(&comparison, &["build", "--compare-tests"], &["build.omg"]);
+    assert!(output.status.success(), "{report}");
+    assert!(
+        report.contains("test `main`") && report.contains("passed on Psi interpreter"),
+        "{report}"
+    );
+    let scratch = project_source(source);
+    let (output, report) = observations::run(
+        &scratch,
+        &["build", "--target", "linux_arm64"],
+        &["build.omg"],
+    );
+    assert!(output.status.success(), "{report}");
+}

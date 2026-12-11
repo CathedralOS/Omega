@@ -1647,3 +1647,39 @@ fn encode_check(instruction: Instruction) -> Vec<u8> {
     assert_eq!(Instruction::decode(&bytes), Some((instruction, &[][..])));
     bytes
 }
+
+#[test]
+fn vex_encodes_f16c_and_mixed_dot_operands() {
+    for (instruction, expected) in [
+        (
+            Vcvtph2ps {
+                destination_xmm: 9,
+                source_xmm: 10,
+            },
+            &[0xc4, 0x42, 0x79, 0x13, 0xca][..],
+        ),
+        (
+            Vcvtps2ph {
+                destination_xmm: 10,
+                source_xmm: 9,
+            },
+            &[0xc4, 0x43, 0x79, 0x1d, 0xca, 0x00],
+        ),
+        (
+            Vpmaddubsw {
+                destination_xmm: 9,
+                left_xmm: 8,
+                right_xmm: 10,
+            },
+            &[0xc4, 0x42, 0x39, 0x04, 0xca],
+        ),
+    ] {
+        let mut bytes = Vec::new();
+        instruction.encode(&mut bytes).unwrap();
+        assert_eq!(bytes, expected);
+        assert_eq!(Instruction::decode(&bytes), Some((instruction, &[][..])));
+        for length in 0..bytes.len() {
+            assert!(Instruction::decode(&bytes[..length]).is_none());
+        }
+    }
+}

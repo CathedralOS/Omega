@@ -1399,6 +1399,22 @@ pub(crate) fn emit(
                         .packed_convert_i32x4_to_f32x4
                         .ok_or_else(invalid)?,
                 ),
+                semantic_vocabulary::PackedFloatUnaryOperation::ConvertF16x4ToF32x4 => (
+                    SelectedInstructionKind::PackedConvertF16x4ToF32x4Reg,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_convert_i32x4_to_f32x4_reg
+                        .ok_or_else(invalid)?,
+                ),
+                semantic_vocabulary::PackedFloatUnaryOperation::ConvertF32x4ToF16x4 => (
+                    SelectedInstructionKind::PackedConvertF32x4ToF16x4Reg,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_convert_i32x4_to_f32x4_reg
+                        .ok_or_else(invalid)?,
+                ),
                 semantic_vocabulary::PackedFloatUnaryOperation::ConvertF32x4ToI32x4Saturating => (
                     SelectedInstructionKind::PackedConvertF32x4ToI32x4Saturating,
                     builder
@@ -1462,7 +1478,14 @@ pub(crate) fn emit(
                     unreachable!("handled by emit_f32x8")
                 }
             };
-            (result, vec![(arg, 16)], kind, key)
+            let bytes = if *operation
+                == semantic_vocabulary::PackedFloatUnaryOperation::ConvertF16x4ToF32x4
+            {
+                8
+            } else {
+                16
+            };
+            (result, vec![(arg, bytes)], kind, key)
         }
         LegalizedScalarInstructionKind::PackedIntegerTernary {
             result,
@@ -1526,6 +1549,15 @@ pub(crate) fn emit(
                 ),
                 semantic_vocabulary::PackedIntegerTernaryOperation::SdotAddI8x16ToI32x4 => (
                     SelectedInstructionKind::PackedSdotAddI8x16ToI32x4,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_dot_add_u8x16_to_u32x4
+                        .ok_or_else(invalid)?,
+                    vec![(a, 16), (b, 16), (c, 16)],
+                ),
+                semantic_vocabulary::PackedIntegerTernaryOperation::UsdotAddU8I8x16ToI32x4 => (
+                    SelectedInstructionKind::PackedUsdotAddU8I8x16ToI32x4,
                     builder
                         .constraints
                         .keys
@@ -1867,14 +1899,17 @@ pub(crate) fn emit(
                     | semantic_vocabulary::PackedFloatUnaryOperation::LoadLeF32x4
                     | semantic_vocabulary::PackedFloatUnaryOperation::StoreLeF32x4
                     | semantic_vocabulary::PackedFloatUnaryOperation::LoadLeF64x2
-                    | semantic_vocabulary::PackedFloatUnaryOperation::StoreLeF64x2,
+                    | semantic_vocabulary::PackedFloatUnaryOperation::StoreLeF64x2
+                    | semantic_vocabulary::PackedFloatUnaryOperation::ConvertF16x4ToF32x4
+                    | semantic_vocabulary::PackedFloatUnaryOperation::ConvertF32x4ToF16x4,
                 ..
             } | LegalizedScalarInstructionKind::PackedIntegerTernary {
                 operation: semantic_vocabulary::PackedIntegerTernaryOperation::MulAddI16x8
                     | semantic_vocabulary::PackedIntegerTernaryOperation::MulSubI16x8
                     | semantic_vocabulary::PackedIntegerTernaryOperation::WidenMulAddU8x8ToU16x8
                     | semantic_vocabulary::PackedIntegerTernaryOperation::UdotAddU8x16ToU32x4
-                    | semantic_vocabulary::PackedIntegerTernaryOperation::SdotAddI8x16ToI32x4,
+                    | semantic_vocabulary::PackedIntegerTernaryOperation::SdotAddI8x16ToI32x4
+                    | semantic_vocabulary::PackedIntegerTernaryOperation::UsdotAddU8I8x16ToI32x4,
                 ..
             }
         );

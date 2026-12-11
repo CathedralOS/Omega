@@ -158,6 +158,7 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedStore128 { .. }
             | Kind::PackedUdotAddU8x16ToU32x4
             | Kind::PackedSdotAddI8x16ToI32x4
+            | Kind::PackedUsdotAddU8I8x16ToI32x4
             | Kind::PackedLoad64ZeroExtend { .. }
             | Kind::PackedStore64 { .. }
             | Kind::PackedLoad32ZeroExtend { .. }
@@ -201,6 +202,8 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedNegF32x4Reg
             | Kind::PackedSqrtF64x2Reg
             | Kind::PackedConvertI32x4ToF32x4Reg
+            | Kind::PackedConvertF16x4ToF32x4Reg
+            | Kind::PackedConvertF32x4ToF16x4Reg
             | Kind::PackedConvertF32x4ToI32x4SaturatingReg
             | Kind::PackedShiftLeftI16x8Reg { .. }
             | Kind::PackedShiftRightLogicalI16x8Reg { .. }
@@ -310,6 +313,7 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedWidenMulAddU8x8ToU16x8Reg
             | Kind::PackedUdotAddU8x16ToU32x4Reg
             | Kind::PackedSdotAddI8x16ToI32x4Reg
+            | Kind::PackedUsdotAddU8I8x16ToI32x4Reg
             | Kind::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg { .. }
             | Kind::PackedCmpGeU16x8Reg
             | Kind::PackedCmpGtU16x8Reg
@@ -481,6 +485,21 @@ fn make_encoded(
         memory,
         trap,
     )
+}
+
+fn mixed_dot_words(a: u8, b: u8, acc: u8, dst: u8, [lo, hi, signed]: [u8; 3]) -> [u32; 10] {
+    [
+        neon_rr(0x2f08_a400, lo, a),           // uxtl   vLo.8h, va.8b
+        neon_rr(0x0f08_a400, signed, b),       // sxtl   vSigned.8h, vb.8b
+        neon_rrr(0x4e60_9c00, lo, lo, signed), // mul    vLo.8h, vLo.8h, vSigned.8h
+        neon_rr(0x6f08_a400, hi, a),           // uxtl2  vHi.8h, va.16b
+        neon_rr(0x4f08_a400, signed, b),       // sxtl2  vSigned.8h, vb.16b
+        neon_rrr(0x4e60_9c00, hi, hi, signed), // mul    vHi.8h, vHi.8h, vSigned.8h
+        neon_rr(0x4e60_2800, lo, lo),          // saddlp vLo.4s, vLo.8h
+        neon_rr(0x4e60_2800, hi, hi),          // saddlp vHi.4s, vHi.8h
+        neon_rrr(0x4ea0_bc00, lo, lo, hi),     // addp   vLo.4s, vLo.4s, vHi.4s
+        neon_rrr(0x4ea0_8400, dst, acc, lo),   // add    vDst.4s, vAcc.4s, vLo.4s
+    ]
 }
 
 fn neon_rrr(base: u32, vd: u8, vn: u8, vm: u8) -> u32 {
@@ -1177,6 +1196,32 @@ fn encode(
                 Vec::new(),
                 &["q0", "q1", "q2"],
                 BINARY_MEM,
+                Trap::MayArchitecturalFaultV1,
+            ))
+        }
+        Kind::PackedUsdotAddU8I8x16ToI32x4 => {
+            check_alt(physical, alternative, Fam::PackedUsdotAddU8I8x16ToI32x4)?;
+            let [a, b, acc, dst] = resolve_exact_gprs::<4>(physical, operands)?;
+            let mut words = enc::WordBuf::<14>::new();
+            words.push(0x3dc0_0000 | (u32::from(a) << 5));
+            words.push(0x3dc0_0001 | (u32::from(b) << 5));
+            words.push(0x3dc0_0002 | (u32::from(acc) << 5));
+            for word in mixed_dot_words(0, 1, 2, 2, [3, 4, 5]) {
+                words.push(word);
+            }
+            words.push(0x3d80_0002 | (u32::from(dst) << 5));
+            Ok(make_encoded_bytes(
+                words.into_bytes(),
+                operands,
+                vec![0, 1, 2, 3],
+                Vec::new(),
+                &["q0", "q1", "q2", "q3", "q4", "q5"],
+                MemEff::PackedTernary16BytesV1 {
+                    a_pointer_operand: 0,
+                    b_pointer_operand: 1,
+                    c_pointer_operand: 2,
+                    destination_pointer_operand: 3,
+                },
                 Trap::MayArchitecturalFaultV1,
             ))
         }

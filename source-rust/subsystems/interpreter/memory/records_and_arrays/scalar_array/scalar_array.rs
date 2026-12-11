@@ -1129,6 +1129,8 @@ impl TerminalExecution<'_> {
                     }
                     PackedFloatUnaryOperation::SqrtF64x2
                     | PackedFloatUnaryOperation::ConvertF32x4ToI32x4Saturating
+                    | PackedFloatUnaryOperation::ConvertF16x4ToF32x4
+                    | PackedFloatUnaryOperation::ConvertF32x4ToF16x4
                     | PackedFloatUnaryOperation::AbsF32x4
                     | PackedFloatUnaryOperation::AbsF64x2
                     | PackedFloatUnaryOperation::NegF64x2
