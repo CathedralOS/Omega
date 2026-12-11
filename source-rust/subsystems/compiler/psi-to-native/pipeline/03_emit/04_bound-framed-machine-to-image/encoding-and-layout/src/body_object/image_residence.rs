@@ -47,7 +47,8 @@ pub fn records(
                 "image residence requires the UEFI x64 address form",
             ));
         };
-        records.extend(super::image_addresses::records(
+        super::image_addresses::push_records(
+            &mut records,
             address.fields,
             RelocationOrigin::SemanticOperation {
                 function_symbol_handle: owner.symbol,
@@ -55,7 +56,7 @@ pub fn records(
             },
             destination,
             0,
-        )?);
+        )?;
     }
     Ok(records)
 }

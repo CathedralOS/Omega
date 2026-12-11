@@ -28,11 +28,7 @@ pub fn place(
         .collect::<Vec<_>>();
     selected.sort();
     selected.dedup();
-    let sources = selected
-        .into_iter()
-        .map(CodeDescriptorSource::Machine)
-        .collect::<Vec<_>>();
-    if sources.is_empty() {
+    if selected.is_empty() {
         if !addresses.is_empty() {
             return Err(Error::Mismatch(
                 "code descriptor addresses have no retained catalog",
@@ -41,8 +37,9 @@ pub fn place(
         return Ok((None, Vec::new()));
     }
     let mut data = Vec::new();
-    let mut descriptors = Vec::new();
-    for source in sources {
+    let mut descriptors = Vec::with_capacity(selected.len());
+    for descriptor in selected {
+        let source = CodeDescriptorSource::Machine(descriptor);
         let byte_count = target_entries(callables, source)?
             .count()
             .checked_mul(8)
@@ -52,11 +49,7 @@ pub fn place(
             data_offset.checked_add(byte_count).ok_or(Error::Overflow)?,
             0,
         );
-        let name = match source {
-            CodeDescriptorSource::Machine(descriptor) => {
-                format!("omega_machine_descriptor_{}", descriptor.get())
-            }
-        };
+        let name = format!("omega_machine_descriptor_{}", descriptor.get());
         refuse_symbol_collision(object, &name, "code descriptor symbol collision")?;
         let symbol = object.layout.symbols.insert(SymbolPlan {
             name,
@@ -140,12 +133,13 @@ pub fn records_for_symbols(
             function_symbol_handle: symbol,
             operation_identity: address.operation.get(),
         };
-        records.extend(super::image_addresses::records(
+        super::image_addresses::push_records(
+            &mut records,
             address.fields,
             origin,
             table.symbol,
             0,
-        )?);
+        )?;
     }
     Ok(records)
 }

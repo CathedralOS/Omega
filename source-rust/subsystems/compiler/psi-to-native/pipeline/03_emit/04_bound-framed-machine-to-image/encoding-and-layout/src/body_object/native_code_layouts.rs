@@ -175,12 +175,13 @@ pub fn records(
             function_symbol_handle: function.symbol,
             operation_identity: address.operation.get(),
         };
-        rows.extend(super::image_addresses::records(
+        super::image_addresses::push_records(
+            &mut rows,
             address.fields,
             origin,
             descriptor.symbol,
             0,
-        )?);
+        )?;
     }
     Ok(rows)
 }

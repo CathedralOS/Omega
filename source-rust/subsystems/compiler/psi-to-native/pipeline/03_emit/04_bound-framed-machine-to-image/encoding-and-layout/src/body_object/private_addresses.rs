@@ -149,7 +149,8 @@ pub fn records(
                 "private address has an invalid object symbol",
             ));
         }
-        records.extend(super::image_addresses::records(
+        super::image_addresses::push_records(
+            &mut records,
             address.fields,
             RelocationOrigin::SemanticOperation {
                 function_symbol_handle: owner,
@@ -157,7 +158,7 @@ pub fn records(
             },
             target,
             0,
-        )?);
+        )?;
     }
     Ok(records)
 }

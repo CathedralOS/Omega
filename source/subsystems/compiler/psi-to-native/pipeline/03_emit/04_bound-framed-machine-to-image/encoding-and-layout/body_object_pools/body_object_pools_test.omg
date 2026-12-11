@@ -1,0 +1,81 @@
+use body_object_pools.omg as bop;
+
+public trait BodyObjectPoolsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_pack_byte_literals_dedup_and_alignment()
+    satisfies BodyObjectPoolsTests::run
+    crashes? Trap
+{
+    // "DoorGate"
+    let src: [u8; 8] = [0x44u8, 0x6fu8, 0x6fu8, 0x72u8, 0x47u8, 0x61u8, 0x74u8, 0x65u8];
+    let lits: [|bop|::LiteralSpan; 3] = [
+        |bop|::LiteralSpan { start: 0u64, len: 4u64, alignment: 1u64 },
+        |bop|::LiteralSpan { start: 4u64, len: 4u64, alignment: 1u64 },
+        |bop|::LiteralSpan { start: 0u64, len: 4u64, alignment: 1u64 }
+    ];
+    mutable pool: [u8; 32];
+    mutable offsets: [u64; 4];
+    let res: |bop|::PackResult = |bop|::pack_byte_literals(@src[..], @lits[..], 20u64, @mutable pool[..], @mutable offsets[..]);
+    assert_true(res.ok && res.pool_len == 12u64);
+    assert_true(offsets[0u64] == 0u64 && offsets[1u64] == 4u64 && offsets[2u64] == 0u64);
+    assert_true(pool[0u64] == 0x44u8 && pool[4u64] == 0x47u8 && pool[8u64] == 0u8);
+
+    // Empty literal still owns one aligned granule.
+    let empty_lit: [|bop|::LiteralSpan; 1] = [|bop|::LiteralSpan { start: 0u64, len: 0u64, alignment: 1u64 }];
+    let res_empty_32: |bop|::PackResult = |bop|::pack_byte_literals(@src[..], @empty_lit[..], 32u64, @mutable pool[..], @mutable offsets[..]);
+    assert_true(res_empty_32.ok && res_empty_32.pool_len == 16u64 && offsets[0u64] == 0u64);
+    let res_empty_33: |bop|::PackResult = |bop|::pack_byte_literals(@src[..], @empty_lit[..], 33u64, @mutable pool[..], @mutable offsets[..]);
+    assert_true(res_empty_33.ok && res_empty_33.pool_len == 15u64);
+
+    // 4-byte aligned literal after "Gate" at text_offset=21 -> offset 7 (21+7=28 % 4 == 0).
+    let aligned_lits: [|bop|::LiteralSpan; 2] = [
+        |bop|::LiteralSpan { start: 4u64, len: 4u64, alignment: 1u64 },
+        |bop|::LiteralSpan { start: 0u64, len: 4u64, alignment: 4u64 }
+    ];
+    let res_align: |bop|::PackResult = |bop|::pack_byte_literals(@src[..], @aligned_lits[..], 21u64, @mutable pool[..], @mutable offsets[..]);
+    assert_true(res_align.ok && offsets[0u64] == 0u64 && offsets[1u64] == 7u64);
+
+    // Alignment > 16 rejects.
+    let bad_align: [|bop|::LiteralSpan; 1] = [|bop|::LiteralSpan { start: 0u64, len: 4u64, alignment: 32u64 }];
+    assert_true(!|bop|::pack_byte_literals(@src[..], @bad_align[..], 0u64, @mutable pool[..], @mutable offsets[..]).ok);
+}
+
+public machine test_image_addresses_residence_and_layout_metadata()
+    satisfies BodyObjectPoolsTests::run
+    crashes? Trap
+{
+    let x86_rel: |bop|::AddressRelocPair = |bop|::emit_image_address_relocations(|bop|::FIELDS_X86_REL32, 12u64, 0u64, 5u64, 8i64);
+    assert_true(x86_rel.count == 1u64 && x86_rel.first.offset == 12u64 && x86_rel.first.kind == |bop|::RELOC_X86_REL32 && x86_rel.first.addend == 8i64);
+
+    let arm_rel: |bop|::AddressRelocPair = |bop|::emit_image_address_relocations(|bop|::FIELDS_AARCH64_PAGE_ADDR, 16u64, 20u64, 5u64, 0i64);
+    assert_true(arm_rel.count == 2u64 && arm_rel.first.offset == 16u64 && arm_rel.first.kind == |bop|::RELOC_AARCH64_PAGE21 && arm_rel.second.offset == 20u64
+        && arm_rel.second.kind == |bop|::RELOC_AARCH64_PAGEOFF12);
+
+    assert_true(|bop|::validate_image_residence_profile(true, |bop|::PROFILE_UEFI_X64, |bop|::TARGET_WINDOWS_UEFI_X64));
+    assert_true(!|bop|::validate_image_residence_profile(true, |bop|::PROFILE_WINDOWS_X64, |bop|::TARGET_WINDOWS_UEFI_X64));
+    assert_true(!|bop|::validate_image_residence_profile(true, |bop|::PROFILE_UEFI_X64, |bop|::TARGET_LINUX_ARM64));
+    assert_true(|bop|::validate_image_residence_profile(false, |bop|::PROFILE_NONE, |bop|::TARGET_LINUX_ARM64));
+
+    let region_lens: [u64; 2] = [32u64, 64u64];
+    mutable meta_buf: [u8; 64];
+    let written: u64 = |bop|::encode_native_code_layout_metadata(@region_lens[..], @mutable meta_buf[..], 0u64);
+    assert_true(written == 56u64);
+    assert_true(meta_buf[16u64] == 2u8 && meta_buf[32u64] == 32u8 && meta_buf[48u64] == 64u8);
+}

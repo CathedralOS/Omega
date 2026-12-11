@@ -1,0 +1,431 @@
+// Body-object byte-literal packing, image-address relocation emission, image
+// residence profile checks, and native code layout metadata encoding.
+// 1:1 port of encoding-and-layout/src/body_object/{byte_literals,image_addresses,image_residence,native_code_layouts}.rs.
+
+public const POOL_ALIGNMENT: u64 = 16u64;
+public const MAX_U64: u64 = 0xffffffffffffffffu64;
+
+public const FIELDS_X86_REL32: u64 = 0u64;
+public const FIELDS_AARCH64_PAGE_ADDR: u64 = 1u64;
+
+public const RELOC_X86_REL32: u64 = 0u64;
+public const RELOC_AARCH64_PAGE21: u64 = 1u64;
+public const RELOC_AARCH64_PAGEOFF12: u64 = 2u64;
+
+public const PROFILE_NONE: u64 = 0u64;
+public const PROFILE_UEFI_X64: u64 = 1u64;
+public const PROFILE_WINDOWS_X64: u64 = 2u64;
+
+public const TARGET_WINDOWS_UEFI_X64: u64 = 1u64;
+public const TARGET_LINUX_ARM64: u64 = 2u64;
+
+public data LiteralSpan [copy] {
+    start: u64;
+    len: u64;
+    alignment: u64;
+}
+
+public data PackResult [copy] {
+    ok: bool;
+    pool_len: u64;
+}
+
+public data AddressRelocRow [copy] {
+    offset: u64;
+    byte_width: u64;
+    symbol_handle: u64;
+    addend: i64;
+    kind: u64;
+}
+
+public data AddressRelocPair [copy] {
+    count: u64;
+    first: AddressRelocRow;
+    second: AddressRelocRow;
+}
+
+machine is_pow2_le_16(
+    align: u64
+) -> bool {
+    align == 1u64 || align == 2u64 || align == 4u64 || align == 8u64 || align == 16u64
+}
+
+machine next_multiple_of_pow2(
+    value: u64,
+    align: u64
+) -> u64
+    requires align > 0u64 && value <= MAX_U64 - align
+{
+    let rem: u64 = value % align;
+    match rem == 0u64 {
+        true -> value,
+        false -> value + (align - rem)
+    }
+}
+
+machine slice_eq_loop(
+    a: @[u8],
+    a_off: u64,
+    b: @[u8],
+    b_off: u64,
+    len: u64,
+    index: u64
+) -> bool
+    requires a_off <= a.length && len <= a.length - a_off && b_off <= b.length && len <= b.length - b_off && index <= len
+    terminates by len - index
+{
+    match index >= len {
+        true -> true,
+        false ->
+            match a[a_off + index] == b[b_off + index] {
+                false -> false,
+                true -> slice_eq_loop(a, a_off, b, b_off, len, index + 1u64)
+            }
+    }
+}
+
+machine copy_bytes_loop(
+    src: @[u8],
+    src_off: u64,
+    dst: @mutable [u8],
+    dst_off: u64,
+    len: u64,
+    index: u64
+)
+    requires src_off <= src.length && len <= src.length - src_off && dst_off <= dst.length && len <= dst.length - dst_off && index <= len
+    terminates by len - index
+{
+    match index >= len {
+        true -> {
+        },
+        false -> {
+            dst[dst_off + index] = src[src_off + index];
+            copy_bytes_loop(src, src_off, dst, dst_off, len, index + 1u64)
+        }
+    }
+}
+
+machine zero_bytes_loop(
+    dst: @mutable [u8],
+    start: u64,
+    end: u64
+)
+    requires start <= end && end <= dst.length
+    terminates by end - start
+{
+    match start >= end {
+        true -> {
+        },
+        false -> {
+            dst[start] = 0u8;
+            zero_bytes_loop(dst, start + 1u64, end)
+        }
+    }
+}
+
+data MatchOffset [copy] {
+    found: bool;
+    offset: u64;
+}
+
+machine find_aligned_duplicate_loop(
+    src_bytes: @[u8],
+    literals: @[LiteralSpan],
+    offsets: @[u64],
+    limit: u64,
+    target_start: u64,
+    target_len: u64,
+    alignment: u64,
+    text_offset: u64,
+    index: u64
+) -> MatchOffset
+    requires limit <= literals.length
+        && limit <= offsets.length
+        && index <= limit
+        && alignment > 0u64
+        && target_start <= src_bytes.length
+        && target_len <= src_bytes.length - target_start
+        && text_offset <= 0xffffffffu64
+    terminates by limit - index
+{
+    match index >= limit {
+        true -> MatchOffset { found: false, offset: 0u64 },
+        false -> {
+            let prev: LiteralSpan = literals[index];
+            let prev_off: u64 = offsets[index];
+            let aligned_ok: bool = prev_off <= 0xffffffffu64 && (text_offset + prev_off) % alignment == 0u64;
+            let span_valid: bool = prev.len == target_len && prev.start <= src_bytes.length && prev.len <= src_bytes.length - prev.start;
+            match aligned_ok && span_valid {
+                true ->
+                    match slice_eq_loop(src_bytes, prev.start, src_bytes, target_start, target_len, 0u64) {
+                        true -> MatchOffset { found: true, offset: prev_off },
+                        false ->
+                            find_aligned_duplicate_loop(src_bytes, literals, offsets, limit, target_start, target_len, alignment, text_offset, index + 1u64)
+                    },
+                false -> find_aligned_duplicate_loop(src_bytes, literals, offsets, limit, target_start, target_len, alignment, text_offset, index + 1u64)
+            }
+        }
+    }
+}
+
+machine pack_new_literal(
+    src_bytes: @[u8],
+    lit_start: u64,
+    lit_len: u64,
+    lit_align: u64,
+    text_offset: u64,
+    out_pool: @mutable [u8],
+    out_offsets: @mutable [u64],
+    index: u64,
+    pool_len: u64
+) -> PackResult
+    requires index < out_offsets.length
+        && pool_len <= out_pool.length
+        && text_offset <= 0xffffffffu64
+        && out_pool.length <= 0xffffffffu64
+        && lit_align > 0u64
+        && lit_align <= 16u64
+        && lit_start <= src_bytes.length
+        && lit_len <= src_bytes.length - lit_start
+{
+    let aligned_abs: u64 = next_multiple_of_pow2(text_offset + pool_len, lit_align);
+    match aligned_abs >= text_offset {
+        false -> PackResult { ok: false, pool_len: 0u64 },
+        true -> {
+            let off: u64 = aligned_abs - text_offset;
+            match off >= pool_len && lit_len <= out_pool.length && off <= out_pool.length - lit_len && off <= 0xffffffffu64 && lit_len <= 0xffffffffu64 {
+                false -> PackResult { ok: false, pool_len: 0u64 },
+                true -> {
+                    zero_bytes_loop(out_pool, pool_len, off);
+                    copy_bytes_loop(src_bytes, lit_start, out_pool, off, lit_len, 0u64);
+                    out_offsets[index] = off;
+                    PackResult { ok: true, pool_len: off + lit_len }
+                }
+            }
+        }
+    }
+}
+
+machine pack_literals_loop(
+    src_bytes: @[u8],
+    literals: @[LiteralSpan],
+    text_offset: u64,
+    out_pool: @mutable [u8],
+    out_offsets: @mutable [u64],
+    index: u64,
+    pool_len: u64
+) -> PackResult
+    requires literals.length <= out_offsets.length
+        && index <= literals.length
+        && pool_len <= out_pool.length
+        && text_offset <= 0xffffffffu64
+        && out_pool.length <= 0xffffffffu64
+    terminates by literals.length - index
+{
+    match index >= literals.length {
+        true -> {
+            let min_len: u64 = match pool_len == 0u64 {
+                true -> 1u64,
+                false -> pool_len
+            };
+            let abs_end: u64 = next_multiple_of_pow2(text_offset + min_len, POOL_ALIGNMENT);
+            match abs_end >= text_offset {
+                false -> PackResult { ok: false, pool_len: 0u64 },
+                true -> {
+                    let final_len: u64 = abs_end - text_offset;
+                    match final_len <= out_pool.length && pool_len <= final_len {
+                        false -> PackResult { ok: false, pool_len: 0u64 },
+                        true -> {
+                            zero_bytes_loop(out_pool, pool_len, final_len);
+                            PackResult { ok: true, pool_len: final_len }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            let lit: LiteralSpan = literals[index];
+            let lit_start: u64 = lit.start;
+            let lit_len: u64 = lit.len;
+            let lit_align: u64 = lit.alignment;
+            match lit_align > 0u64 && lit_align <= 16u64 && is_pow2_le_16(lit_align) && lit_start <= src_bytes.length && lit_len <= src_bytes.length - lit_start {
+                false -> PackResult { ok: false, pool_len: 0u64 },
+                true -> {
+                    let dup: MatchOffset = find_aligned_duplicate_loop(
+                        src_bytes,
+                        literals,
+                        @out_offsets[..],
+                        index,
+                        lit_start,
+                        lit_len,
+                        lit_align,
+                        text_offset,
+                        0u64
+                    );
+                    match dup.found {
+                        true -> {
+                            out_offsets[index] = dup.offset;
+                            pack_literals_loop(src_bytes, literals, text_offset, out_pool, out_offsets, index + 1u64, pool_len)
+                        },
+                        false -> {
+                            let step: PackResult = pack_new_literal(
+                                src_bytes,
+                                lit_start,
+                                lit_len,
+                                lit_align,
+                                text_offset,
+                                out_pool,
+                                out_offsets,
+                                index,
+                                pool_len
+                            );
+                            match step.ok && step.pool_len <= out_pool.length {
+                                false -> PackResult { ok: false, pool_len: 0u64 },
+                                true -> pack_literals_loop(src_bytes, literals, text_offset, out_pool, out_offsets, index + 1u64, step.pool_len)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine pack_byte_literals(
+    src_bytes: @[u8],
+    literals: @[LiteralSpan],
+    text_offset: u64,
+    out_pool: @mutable [u8],
+    out_offsets: @mutable [u64]
+) -> PackResult {
+    match literals.length <= out_offsets.length && text_offset <= 0xffffffffu64 && out_pool.length <= 0xffffffffu64 {
+        false -> PackResult { ok: false, pool_len: 0u64 },
+        true -> pack_literals_loop(src_bytes, literals, text_offset, out_pool, out_offsets, 0u64, 0u64)
+    }
+}
+
+public machine emit_image_address_relocations(
+    fields_kind: u64,
+    patch_offset: u64,
+    page_offset_patch: u64,
+    destination: u64,
+    addend: i64
+) -> AddressRelocPair {
+    let empty: AddressRelocRow = AddressRelocRow {
+        offset: 0u64,
+        byte_width: 0u64,
+        symbol_handle: 0u64,
+        addend: 0i64,
+        kind: 0u64
+    };
+    match fields_kind == FIELDS_X86_REL32 {
+        true ->
+            AddressRelocPair {
+                count: 1u64,
+                first: AddressRelocRow {
+                    offset: patch_offset,
+                    byte_width: 4u64,
+                    symbol_handle: destination,
+                    addend: addend,
+                    kind: RELOC_X86_REL32
+                },
+                second: empty
+            },
+        false ->
+            match fields_kind == FIELDS_AARCH64_PAGE_ADDR {
+                true ->
+                    AddressRelocPair {
+                        count: 2u64,
+                        first: AddressRelocRow {
+                            offset: patch_offset,
+                            byte_width: 4u64,
+                            symbol_handle: destination,
+                            addend: addend,
+                            kind: RELOC_AARCH64_PAGE21
+                        },
+                        second: AddressRelocRow {
+                            offset: page_offset_patch,
+                            byte_width: 4u64,
+                            symbol_handle: destination,
+                            addend: addend,
+                            kind: RELOC_AARCH64_PAGEOFF12
+                        }
+                    },
+                false -> AddressRelocPair { count: 0u64, first: empty, second: empty }
+            }
+    }
+}
+
+public machine validate_image_residence_profile(
+    has_residence_observation: bool,
+    profile: u64,
+    object_target: u64
+) -> bool {
+    match has_residence_observation {
+        false -> true,
+        true -> profile == PROFILE_UEFI_X64 && object_target == TARGET_WINDOWS_UEFI_X64
+    }
+}
+
+machine write_u64_le(
+    out: @mutable [u8],
+    offset: u64,
+    value: u64
+)
+    requires out.length >= 8u64 && offset <= out.length - 8u64
+{
+    out[offset] = (value & 0xffu64) as u8;
+    out[offset + 1u64] = ((value >> 8u64) & 0xffu64) as u8;
+    out[offset + 2u64] = ((value >> 16u64) & 0xffu64) as u8;
+    out[offset + 3u64] = ((value >> 24u64) & 0xffu64) as u8;
+    out[offset + 4u64] = ((value >> 32u64) & 0xffu64) as u8;
+    out[offset + 5u64] = ((value >> 40u64) & 0xffu64) as u8;
+    out[offset + 6u64] = ((value >> 48u64) & 0xffu64) as u8;
+    out[offset + 7u64] = ((value >> 56u64) & 0xffu64) as u8;
+}
+
+machine write_region_lengths_loop(
+    region_lengths: @[u64],
+    out: @mutable [u8],
+    entry_off: u64,
+    index: u64
+)
+    requires index <= region_lengths.length && out.length <= 0xffffffffu64 && entry_off <= out.length
+    terminates by region_lengths.length - index
+{
+    match index >= region_lengths.length {
+        true -> {
+        },
+        false ->
+            match out.length >= 16u64 && entry_off <= out.length - 16u64 {
+                false -> {
+                },
+                true -> {
+                    write_u64_le(out, entry_off + 8u64, region_lengths[index]);
+                    write_region_lengths_loop(region_lengths, out, entry_off + 16u64, index + 1u64)
+                }
+            }
+    }
+}
+
+public machine encode_native_code_layout_metadata(
+    region_lengths: @[u64],
+    out: @mutable [u8],
+    data_offset: u64
+) -> u64 {
+    match region_lengths.length <= 64u64 && out.length <= 0xffffffffu64 && data_offset % 8u64 == 0u64 {
+        false -> 0u64,
+        true -> {
+            let byte_count: u64 = 24u64 + region_lengths.length * 16u64;
+            match out.length >= 24u64 && out.length >= byte_count && data_offset <= out.length - 24u64 && data_offset <= out.length - byte_count {
+                false -> 0u64,
+                true -> {
+                    zero_bytes_loop(out, data_offset, data_offset + byte_count);
+                    write_u64_le(out, data_offset + 16u64, region_lengths.length);
+                    write_region_lengths_loop(region_lengths, out, data_offset + 24u64, 0u64);
+                    byte_count
+                }
+            }
+        }
+    }
+}
