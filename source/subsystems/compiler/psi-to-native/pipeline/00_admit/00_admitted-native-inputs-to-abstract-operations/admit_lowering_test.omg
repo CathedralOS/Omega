@@ -4,8 +4,7 @@ use component_suppliers.omg as cs;
 
 public trait AdmitLoweringTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_ok(
@@ -31,7 +30,6 @@ machine require_ok(
 public machine test_assembly_adjacency_chain_and_refusals()
     satisfies AdmitLoweringTests::run
     crashes? Trap
-    terminates?
 {
     // Simultaneous binding rename across a 3-block straight-line assembly chain:
     // Block 1 -> Block 2 with (param 20 = arg 10), (param 21 = arg 11)
@@ -126,7 +124,6 @@ public machine test_assembly_adjacency_chain_and_refusals()
 public machine test_loop_fusion_legality_and_flat_map()
     satisfies AdmitLoweringTests::run
     crashes? Trap
-    terminates?
 {
     let rows: [|lf|::FlatMapRow; 3] = [
         |lf|::FlatMapRow { key: 2u64, value: 20u64 },
@@ -178,7 +175,6 @@ public machine test_loop_fusion_legality_and_flat_map()
 public machine test_component_suppliers_abi_and_assumptions()
     satisfies AdmitLoweringTests::run
     crashes? Trap
-    terminates?
 {
     // Sorted supplier lookup.
     let suppliers: [|cs|::SupplierRow; 3] = [

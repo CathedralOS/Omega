@@ -49,9 +49,7 @@ public data AdjacencyResult [copy] {
 public machine incoming_value(
     bindings: @[ValueBinding],
     value: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     scan(bindings, value, 0u64)
 
     machine scan(
@@ -60,7 +58,7 @@ public machine incoming_value(
         i: u64
     ) -> u64
         requires i <= bindings.length
-        terminates?
+        terminates by bindings.length - i
     {
         transition i < bindings.length {
             true -> {
@@ -83,9 +81,7 @@ public machine validate_and_collapse_adjacency(
     bindings_pool: @[ValueBinding],
     incoming_a: @mutable [ValueBinding],
     incoming_b: @mutable [ValueBinding]
-) -> AdjacencyResult
-    terminates?
-{
+) -> AdjacencyResult {
     transition !has_any_adjacent(blocks, 0u64) {
         true -> AdjacencyResult {
                 status: ADJ_OK_PASSTHROUGH,
@@ -119,7 +115,8 @@ public machine validate_and_collapse_adjacency(
     ) -> bool
         requires i <=
         blocks.length
-        terminates?
+        terminates by
+        blocks.length - i
     {
         transition i < blocks.length {
             true -> {
@@ -139,7 +136,7 @@ public machine validate_and_collapse_adjacency(
         i: u64
     )
         requires i <= src.length && src.length <= dst.length
-        terminates?
+        terminates by src.length - i
     {
         transition i < src.length {
             true -> {
@@ -161,7 +158,7 @@ public machine validate_and_collapse_adjacency(
         i: u64
     )
         requires i <= src.length && src.length <= dst.length
-        terminates?
+        terminates by src.length - i
     {
         transition i < src.length {
             true -> {
@@ -183,7 +180,8 @@ public machine validate_and_collapse_adjacency(
     ) -> AdjacencyResult
         requires idx <=
         blocks.length && cur_len <= cur_in.length
-        terminates?
+        terminates by
+        blocks.length - idx
     {
         transition idx < blocks.length {
             true -> {
