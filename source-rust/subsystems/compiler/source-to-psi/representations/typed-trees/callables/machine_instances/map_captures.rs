@@ -32,10 +32,32 @@ impl From<&'static str> for NamedCaptureError {
 /// handles only; all source and body correspondence stays in the record.
 #[derive(Default)]
 pub struct NamedConformanceCaptureIndex {
-    rows: arena::HandleKeyMap<CaptureKey, Option<CaptureHandle>>,
+    slots: Vec<Option<(CaptureKey, Option<CaptureHandle>)>>,
+    len: usize,
 }
 
 impl NamedConformanceCaptureIndex {
+    fn hash_key(key: &CaptureKey) -> usize {
+        use std::hash::BuildHasher;
+        arena::BuildIndexHasher.hash_one(key) as usize
+    }
+
+    fn grow(&mut self) {
+        let new_cap = (self.slots.len() * 2).max(8);
+        let mut next: Vec<Option<(CaptureKey, Option<CaptureHandle>)>> =
+            Vec::with_capacity(new_cap);
+        next.resize_with(new_cap, || None);
+        let mask = new_cap - 1;
+        for entry in self.slots.drain(..).flatten() {
+            let mut idx = Self::hash_key(&entry.0) & mask;
+            while next[idx].is_some() {
+                idx = (idx + 1) & mask;
+            }
+            next[idx] = Some(entry);
+        }
+        self.slots = next;
+    }
+
     pub fn new(program: &TypedTrees) -> Self {
         let mut index = Self::default();
         for (handle, _) in program.captured_machine_applications.iter() {
@@ -55,14 +77,22 @@ impl NamedConformanceCaptureIndex {
             return Err("named capture has a foreign record");
         }
         let key = Self::capture_key(program, program.captured_machine_applications.get(handle))?;
-        self.rows
-            .entry(key)
-            .and_modify(|known| {
+        if self.slots.is_empty() || (self.len + 1) * 10 >= self.slots.len() * 7 {
+            self.grow();
+        }
+        let mask = self.slots.len() - 1;
+        let mut idx = Self::hash_key(&key) & mask;
+        while let Some((existing, known)) = &mut self.slots[idx] {
+            if existing == &key {
                 if *known != Some(handle) {
                     *known = None;
                 }
-            })
-            .or_insert(Some(handle));
+                return Ok(());
+            }
+            idx = (idx + 1) & mask;
+        }
+        self.slots[idx] = Some((key, Some(handle)));
+        self.len += 1;
         Ok(())
     }
 
@@ -156,11 +186,20 @@ impl NamedConformanceCaptureIndex {
     }
 
     fn lookup(&self, key: CaptureKey) -> Result<Option<CaptureHandle>, &'static str> {
-        self.rows
-            .get(&key)
-            .copied()
-            .map(|entry| entry.ok_or("named application has ambiguous captured bodies"))
-            .transpose()
+        if self.slots.is_empty() {
+            return Ok(None);
+        }
+        let mask = self.slots.len() - 1;
+        let mut idx = Self::hash_key(&key) & mask;
+        while let Some((existing, entry)) = &self.slots[idx] {
+            if *existing == key {
+                return entry
+                    .ok_or("named application has ambiguous captured bodies")
+                    .map(Some);
+            }
+            idx = (idx + 1) & mask;
+        }
+        Ok(None)
     }
 
     fn capture_key(

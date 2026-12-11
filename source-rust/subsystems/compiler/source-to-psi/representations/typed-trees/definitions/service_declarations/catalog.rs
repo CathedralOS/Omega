@@ -5,12 +5,88 @@ use crate::source_state::provider_declarations::ProviderPlanningContext;
 use crate::source_state::trait_definition::AppliedTraitScope;
 use crate::source_state::type_identity::TypeIdentityId;
 use crate::source_state::types::TypeReferenceHandle;
-use arena::{Arena, Handle, HandleKeyMap, HandleSpan};
+use arena::{Arena, Handle, HandleSpan};
 use diagnostics::{Diagnostic, TypingRefusalKind};
 use semantic_vocabulary::PackageKeyIdentity;
 use service_surface::ServiceSurface;
+use std::hash::BuildHasher;
 use std::sync::Arc;
 use symbols::SymbolHandle;
+
+#[derive(Default)]
+struct OriginIndex {
+    slots: Vec<Option<(ServiceOrigin, Option<Handle<ServiceRecord>>)>>,
+    len: usize,
+}
+
+impl OriginIndex {
+    fn hash_key(origin: ServiceOrigin) -> usize {
+        arena::BuildIndexHasher.hash_one(origin) as usize
+    }
+
+    fn get(&self, origin: ServiceOrigin) -> Option<Option<Handle<ServiceRecord>>> {
+        if self.slots.is_empty() {
+            return None;
+        }
+        let mask = self.slots.len() - 1;
+        let mut idx = Self::hash_key(origin) & mask;
+        while let Some((existing, value)) = self.slots[idx] {
+            if existing == origin {
+                return Some(value);
+            }
+            idx = (idx + 1) & mask;
+        }
+        None
+    }
+
+    fn contains_key(&self, origin: ServiceOrigin) -> bool {
+        self.get(origin).is_some()
+    }
+
+    fn insert_or_mark_ambiguous(&mut self, origin: ServiceOrigin, handle: Handle<ServiceRecord>) {
+        if self.slots.is_empty() || (self.len + 1) * 10 >= self.slots.len() * 7 {
+            self.grow();
+        }
+        let mask = self.slots.len() - 1;
+        let mut idx = Self::hash_key(origin) & mask;
+        while let Some((existing, slot)) = &mut self.slots[idx] {
+            if *existing == origin {
+                *slot = None;
+                return;
+            }
+            idx = (idx + 1) & mask;
+        }
+        self.slots[idx] = Some((origin, Some(handle)));
+        self.len += 1;
+    }
+
+    fn grow(&mut self) {
+        let new_cap = (self.slots.len() * 2).max(8);
+        let mut next: Vec<Option<(ServiceOrigin, Option<Handle<ServiceRecord>>)>> =
+            vec![None; new_cap];
+        let mask = new_cap - 1;
+        for entry in self.slots.drain(..).flatten() {
+            let mut idx = Self::hash_key(entry.0) & mask;
+            while next[idx].is_some() {
+                idx = (idx + 1) & mask;
+            }
+            next[idx] = Some(entry);
+        }
+        self.slots = next;
+    }
+}
+
+fn lookup_boundary_declaration(
+    declarations: &[(SymbolHandle, Handle<ServiceRecord>)],
+    symbol: SymbolHandle,
+) -> Option<Handle<ServiceRecord>> {
+    declarations
+        .binary_search_by_key(&(symbol.arena_index(), symbol.generation()), |&(s, _)| {
+            (s.arena_index(), s.generation())
+        })
+        .ok()
+        .map(|idx| declarations[idx].1)
+}
 
 pub struct PreparedServiceRequirement {
     pub source: ServiceRequirementSource,
@@ -78,7 +154,7 @@ pub struct PreparedServiceCatalog {
     scope: source_provenance::DependencyScope,
     exact_toolchain_sources: Box<[(source_text::SourceId, [u8; 32])]>,
     records: Arena<ServiceRecord>,
-    origin_index: HandleKeyMap<ServiceOrigin, Option<Handle<ServiceRecord>>>,
+    origin_index: OriginIndex,
     requirements: Arena<PreparedServiceRequirement>,
     arguments: Arena<TypeReferenceHandle>,
     signatures: Arc<super::signatures::PreparedBoundarySignatures>,
@@ -201,13 +277,13 @@ impl PreparedServiceCatalog {
             scope: context.scope,
             exact_toolchain_sources: exact_toolchain_sources.into(),
             records: Arena::new(),
-            origin_index: HandleKeyMap::default(),
+            origin_index: OriginIndex::default(),
             requirements: Arena::new(),
             arguments: Arena::new(),
             signatures,
         };
-        let mut boundary_trait_declarations =
-            HandleKeyMap::<SymbolHandle, Handle<ServiceRecord>>::default();
+        let mut boundary_trait_declarations: Vec<(SymbolHandle, Handle<ServiceRecord>)> =
+            Vec::new();
 
         for declaration in program
             .traits()
@@ -223,7 +299,16 @@ impl PreparedServiceCatalog {
                 projection::from_typed(context, declaration),
                 &[],
             );
-            boundary_trait_declarations.insert(declaration.symbol, handle);
+            match boundary_trait_declarations.binary_search_by_key(
+                &(
+                    declaration.symbol.arena_index(),
+                    declaration.symbol.generation(),
+                ),
+                |&(s, _)| (s.arena_index(), s.generation()),
+            ) {
+                Ok(idx) => boundary_trait_declarations[idx].1 = handle,
+                Err(idx) => boundary_trait_declarations.insert(idx, (declaration.symbol, handle)),
+            }
         }
 
         for root in applied_roots {
@@ -241,8 +326,10 @@ impl PreparedServiceCatalog {
                     return;
                 }
                 if scope.is_abstract_projection_equivalent(program)
-                    && let Some(&declared) =
-                        boundary_trait_declarations.get(&scope.declaration.symbol)
+                    && let Some(declared) = lookup_boundary_declaration(
+                        &boundary_trait_declarations,
+                        scope.declaration.symbol,
+                    )
                 {
                     catalog.clone_projected_record(origin, declared, &[]);
                     return;
@@ -367,11 +454,7 @@ impl PreparedServiceCatalog {
     }
 
     fn record(&self, origin: ServiceOrigin) -> Handle<ServiceRecord> {
-        self.origin_index
-            .get(&origin)
-            .copied()
-            .flatten()
-            .unwrap_or_default()
+        self.origin_index.get(origin).flatten().unwrap_or_default()
     }
 
     fn lookup(&self, origin: ServiceOrigin) -> Option<PreparedServiceSurface<'_>> {
@@ -527,16 +610,13 @@ impl PreparedServiceCatalog {
         {
             return false;
         }
-        self.origin_index.contains_key(&origin)
+        self.origin_index.contains_key(origin)
     }
 
     fn insert_record(&mut self, record: ServiceRecord) -> Handle<ServiceRecord> {
         let origin = record.origin;
         let handle = self.records.insert(record);
-        self.origin_index
-            .entry(origin)
-            .and_modify(|slot| *slot = None)
-            .or_insert(Some(handle));
+        self.origin_index.insert_or_mark_ambiguous(origin, handle);
         handle
     }
 
@@ -625,7 +705,7 @@ impl PreparedServiceCatalog {
         &mut self,
         context: ProviderPlanningContext<'program>,
         exact_toolchain_sources: &[(source_text::SourceId, [u8; 32])],
-        boundary_trait_declarations: &HandleKeyMap<SymbolHandle, Handle<ServiceRecord>>,
+        boundary_trait_declarations: &[(SymbolHandle, Handle<ServiceRecord>)],
         declaration: SymbolHandle,
         capture: Handle<crate::source_state::CapturedMachineApplication>,
         root: Option<AppliedTraitScope<'program>>,
@@ -653,7 +733,8 @@ impl PreparedServiceCatalog {
             let scope = root.declaring_scope(context.typed, receiver);
             if let Some(scope) = &scope
                 && scope.is_abstract_projection_equivalent(context.typed)
-                && let Some(&declared) = boundary_trait_declarations.get(&receiver)
+                && let Some(declared) =
+                    lookup_boundary_declaration(boundary_trait_declarations, receiver)
             {
                 self.clone_projected_record(origin, declared, arguments);
                 continue;
