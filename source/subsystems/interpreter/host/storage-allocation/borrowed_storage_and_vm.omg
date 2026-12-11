@@ -43,7 +43,7 @@ machine coalesce_sorted_intervals_loop(
     requires interval_count <= intervals.length
     requires write_index < interval_count
     requires read_index <= interval_count
-    terminates?
+    terminates by interval_count - read_index
 {
     match read_index == interval_count {
         true -> write_index + 1u64,
@@ -77,9 +77,7 @@ machine coalesce_sorted_intervals_loop(
 public machine coalesce_sorted_intervals(
     intervals: @mutable [ByteRangeInterval],
     interval_count: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     match interval_count > intervals.length {
         true -> 0u64,
         false ->
@@ -98,20 +96,39 @@ machine first_interval_ending_after_loop(
     coalesced: @[ByteRangeInterval],
     low_index: u64,
     high_index: u64,
-    target_start: u64
+    target_start: u64,
+    remaining: u64
 ) -> u64
     requires high_index <= coalesced.length
     requires low_index <= high_index
-    terminates?
+    requires remaining == high_index - low_index
+    terminates by remaining
 {
     match low_index == high_index {
         true -> low_index,
         false -> {
-            let span: u64 = high_index - low_index;
-            let mid_index: u64 = low_index + (span / 2u64);
+            let mid_index: u64 = low_index + (remaining / 2u64);
             match coalesced[mid_index].end_offset <= target_start {
-                true -> first_interval_ending_after_loop(coalesced, mid_index + 1u64, high_index, target_start),
-                false -> first_interval_ending_after_loop(coalesced, low_index, mid_index, target_start)
+                true -> {
+                    let next_low: u64 = mid_index + 1u64;
+                    match next_low <= high_index {
+                        false -> high_index,
+                        true -> {
+                            let next_rem: u64 = high_index - next_low;
+                            match next_rem < remaining {
+                                true -> first_interval_ending_after_loop(coalesced, next_low, high_index, target_start, next_rem),
+                                false -> low_index
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    let next_rem: u64 = mid_index - low_index;
+                    match next_rem < remaining {
+                        true -> first_interval_ending_after_loop(coalesced, low_index, mid_index, target_start, next_rem),
+                        false -> low_index
+                    }
+                }
             }
         }
     }
@@ -122,16 +139,14 @@ public machine range_is_covered_coalesced(
     interval_count: u64,
     start_offset: u64,
     end_offset: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match start_offset >= end_offset {
         true -> true,
         false ->
             match interval_count > coalesced.length {
                 true -> false,
                 false -> {
-                    let candidate_index: u64 = first_interval_ending_after_loop(coalesced, 0u64, interval_count, start_offset);
+                    let candidate_index: u64 = first_interval_ending_after_loop(coalesced, 0u64, interval_count, start_offset, interval_count);
                     match candidate_index < interval_count {
                         false -> false,
                         true -> {
@@ -151,7 +166,7 @@ machine find_nul_byte_loop(
 ) -> u64
     requires byte_count <= bytes.length
     requires byte_index <= byte_count
-    terminates?
+    terminates by byte_count - byte_index
 {
     match byte_index == byte_count {
         true -> byte_count,
@@ -168,9 +183,7 @@ public machine find_terminated_prefix_end(
     byte_count: u64,
     coalesced: @[ByteRangeInterval],
     interval_count: u64
-) -> TerminatedPrefixResult
-    terminates?
-{
+) -> TerminatedPrefixResult {
     match byte_count > bytes.length || interval_count > coalesced.length {
         true -> TerminatedPrefixResult {
                 status: PREFIX_STATUS_UNCOVERED_BYTES,
@@ -203,9 +216,7 @@ public machine evaluate_virtual_memory_request(
     flags_or_protect: i64,
     file_descriptor: i64,
     file_offset: i64
-) -> VirtualMemoryDecision
-    terminates?
-{
+) -> VirtualMemoryDecision {
     match operation == VM_OP_LINUX_MMAP {
         true ->
             match address != 0u64 || protection_or_type != 3i64 || flags_or_protect != 34i64 || file_descriptor != -1i64 || file_offset != 0i64

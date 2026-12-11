@@ -68,17 +68,38 @@ machine host_lower_bound(
     count: u64,
     key: u64,
     lo: u64,
-    hi: u64
+    hi: u64,
+    remaining: u64
 ) -> u64
-    terminates?
+    requires lo <= hi
+    requires remaining == hi - lo
+    terminates by remaining
 {
     transition lo < hi && hi <= count && hi <= hosts.length {
         false -> lo,
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
+            let mid: u64 = lo + remaining / 2u64;
             transition hosts[mid] < key {
-                true -> host_lower_bound(hosts, count, key, mid + 1u64, hi),
-                false -> host_lower_bound(hosts, count, key, lo, mid)
+                true -> {
+                    let next_lo: u64 = mid + 1u64;
+                    transition next_lo <= hi {
+                        false -> hi,
+                        true -> {
+                            let next_rem: u64 = hi - next_lo;
+                            transition next_rem < remaining {
+                                true -> host_lower_bound(hosts, count, key, next_lo, hi, next_rem),
+                                false -> lo
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    let next_rem: u64 = mid - lo;
+                    transition next_rem < remaining {
+                        true -> host_lower_bound(hosts, count, key, lo, mid, next_rem),
+                        false -> lo
+                    }
+                }
             }
         }
     }
@@ -90,10 +111,8 @@ public machine host_range_overlaps(
     host_count: u64,
     start: u64,
     end: u64
-) -> bool
-    terminates?
-{
-    let pos: u64 = host_lower_bound(hosts, host_count, start, 0u64, host_count);
+) -> bool {
+    let pos: u64 = host_lower_bound(hosts, host_count, start, 0u64, host_count, host_count);
     transition pos < host_count && pos < hosts.length {
         false -> false,
         true -> {
@@ -107,13 +126,11 @@ public machine is_host_address(
     hosts: @[u64],
     host_count: u64,
     address: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     transition address == 0u64 {
         true -> true,
         false -> {
-            let pos: u64 = host_lower_bound(hosts, host_count, address, 0u64, host_count);
+            let pos: u64 = host_lower_bound(hosts, host_count, address, 0u64, host_count, host_count);
             transition pos < host_count && pos < hosts.length {
                 false -> false,
                 true -> {
@@ -129,7 +146,7 @@ machine shift_u64_right(
     from: u64,
     idx: u64
 )
-    terminates?
+    terminates by idx
 {
     transition idx > from && idx < buf.length {
         false -> {
@@ -146,13 +163,11 @@ public machine admit_host_address(
     state: LedgerState,
     hosts: @mutable [u64],
     address: u64
-) -> HostAdmitResult
-    terminates?
-{
+) -> HostAdmitResult {
     transition address == 0u64 {
         true -> HostAdmitResult { err: LEDGER_OK, state: state },
         false -> {
-            let pos: u64 = host_lower_bound(@hosts[..], state.host_count, address, 0u64, state.host_count);
+            let pos: u64 = host_lower_bound(@hosts[..], state.host_count, address, 0u64, state.host_count, state.host_count);
             transition pos < state.host_count && pos < hosts.length {
                 true -> {
                     transition hosts[pos] == address {
@@ -171,9 +186,7 @@ machine insert_host_address(
     hosts: @mutable [u64],
     pos: u64,
     address: u64
-) -> HostAdmitResult
-    terminates?
-{
+) -> HostAdmitResult {
     transition address >= 16u64 && address < state.next_address {
         true -> HostAdmitResult { err: LEDGER_ERR_IN_EMULATED_SPAN, state: state },
         false -> {
@@ -203,17 +216,38 @@ machine alloc_upper_bound(
     count: u64,
     base: u64,
     lo: u64,
-    hi: u64
+    hi: u64,
+    remaining: u64
 ) -> u64
-    terminates?
+    requires lo <= hi
+    requires remaining == hi - lo
+    terminates by remaining
 {
     transition lo < hi && hi <= count && hi <= allocs.length {
         false -> lo,
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
+            let mid: u64 = lo + remaining / 2u64;
             transition allocs[mid].address <= base {
-                true -> alloc_upper_bound(allocs, count, base, mid + 1u64, hi),
-                false -> alloc_upper_bound(allocs, count, base, lo, mid)
+                true -> {
+                    let next_lo: u64 = mid + 1u64;
+                    transition next_lo <= hi {
+                        false -> hi,
+                        true -> {
+                            let next_rem: u64 = hi - next_lo;
+                            transition next_rem < remaining {
+                                true -> alloc_upper_bound(allocs, count, base, next_lo, hi, next_rem),
+                                false -> lo
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    let next_rem: u64 = mid - lo;
+                    transition next_rem < remaining {
+                        true -> alloc_upper_bound(allocs, count, base, lo, mid, next_rem),
+                        false -> lo
+                    }
+                }
             }
         }
     }
@@ -225,17 +259,38 @@ machine alloc_lower_bound(
     count: u64,
     address: u64,
     lo: u64,
-    hi: u64
+    hi: u64,
+    remaining: u64
 ) -> u64
-    terminates?
+    requires lo <= hi
+    requires remaining == hi - lo
+    terminates by remaining
 {
     transition lo < hi && hi <= count && hi <= allocs.length {
         false -> lo,
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
+            let mid: u64 = lo + remaining / 2u64;
             transition allocs[mid].address < address {
-                true -> alloc_lower_bound(allocs, count, address, mid + 1u64, hi),
-                false -> alloc_lower_bound(allocs, count, address, lo, mid)
+                true -> {
+                    let next_lo: u64 = mid + 1u64;
+                    transition next_lo <= hi {
+                        false -> hi,
+                        true -> {
+                            let next_rem: u64 = hi - next_lo;
+                            transition next_rem < remaining {
+                                true -> alloc_lower_bound(allocs, count, address, next_lo, hi, next_rem),
+                                false -> lo
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    let next_rem: u64 = mid - lo;
+                    transition next_rem < remaining {
+                        true -> alloc_lower_bound(allocs, count, address, lo, mid, next_rem),
+                        false -> lo
+                    }
+                }
             }
         }
     }
@@ -249,15 +304,13 @@ public machine backing_for_range(
     alloc_count: u64,
     base: u64,
     length: u64
-) -> RangeLookupResult
-    terminates?
-{
+) -> RangeLookupResult {
     let miss: RangeLookupResult = RangeLookupResult { found: false, index: 0u64 };
     transition base <= 18446744073709551615u64 - length {
         false -> miss,
         true -> {
             let end: u64 = base + length;
-            let following: u64 = alloc_upper_bound(allocs, alloc_count, base, 0u64, alloc_count);
+            let following: u64 = alloc_upper_bound(allocs, alloc_count, base, 0u64, alloc_count, alloc_count);
             transition following == 0u64 {
                 true -> miss,
                 false -> {
@@ -290,7 +343,7 @@ machine shift_alloc_right(
     from: u64,
     idx: u64
 )
-    terminates?
+    terminates by idx
 {
     transition idx > from && idx < buf.length {
         false -> {
@@ -311,9 +364,7 @@ public machine allocate(
     count: u64,
     width: u64,
     issuer: u64
-) -> AllocateResult
-    terminates?
-{
+) -> AllocateResult {
     transition count > 1073741824u64 || width > 1073741824u64 {
         true -> AllocateResult { err: LEDGER_ERR_OVERFLOW, address: 0u64, state: state },
         false -> {
@@ -337,7 +388,7 @@ public machine allocate(
                             transition state.alloc_count < allocs.length && state.alloc_count < 1048576u64 {
                                 false -> AllocateResult { err: LEDGER_ERR_CAPACITY, address: 0u64, state: state },
                                 true -> {
-                                    let pos: u64 = alloc_lower_bound(@allocs[..], state.alloc_count, address, 0u64, state.alloc_count);
+                                    let pos: u64 = alloc_lower_bound(@allocs[..], state.alloc_count, address, 0u64, state.alloc_count, state.alloc_count);
                                     transition pos <= state.alloc_count {
                                         false -> AllocateResult { err: LEDGER_ERR_CAPACITY, address: 0u64, state: state },
                                         true -> {
@@ -379,9 +430,7 @@ public machine wasm_grow_pages(
     delta_pages: u64,
     is_32bit: bool,
     issuer: u64
-) -> WasmGrowResult
-    terminates?
-{
+) -> WasmGrowResult {
     let old_pages: u64 = match
     state.wasm_next_page < 1u64 {
         true -> 1u64, false -> state.wasm_next_page
@@ -420,7 +469,14 @@ public machine wasm_grow_pages(
                                     transition state.alloc_count < allocs.length && state.alloc_count < 1048576u64 {
                                         false -> WasmGrowResult { err: LEDGER_ERR_CAPACITY, old_pages: -1i64, state: state },
                                         true -> {
-                                            let pos: u64 = alloc_lower_bound(@allocs[..], state.alloc_count, address, 0u64, state.alloc_count);
+                                            let pos: u64 = alloc_lower_bound(
+                                                @allocs[..],
+                                                state.alloc_count,
+                                                address,
+                                                0u64,
+                                                state.alloc_count,
+                                                state.alloc_count
+                                            );
                                             transition pos <= state.alloc_count {
                                                 false -> WasmGrowResult { err: LEDGER_ERR_CAPACITY, old_pages: -1i64, state: state },
                                                 true -> {
@@ -461,13 +517,11 @@ public machine release(
     allocs: @mutable [AllocationEntry],
     alloc_count: u64,
     address: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition address == 0u64 {
         true -> LEDGER_OK,
         false -> {
-            let pos: u64 = alloc_lower_bound(@allocs[..], alloc_count, address, 0u64, alloc_count);
+            let pos: u64 = alloc_lower_bound(@allocs[..], alloc_count, address, 0u64, alloc_count, alloc_count);
             transition pos < alloc_count && pos < allocs.length {
                 false -> LEDGER_ERR_UNKNOWN_FREE,
                 true -> {

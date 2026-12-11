@@ -11,8 +11,7 @@ use windows_mapped_filesystem.omg as wmf;
 
 public trait NativeWorkerTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -40,7 +39,8 @@ machine slice_eq(
     b: @[u8],
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= a.length
+    terminates by a.length - idx
 {
     transition a.length != b.length {
         true -> false,
@@ -61,7 +61,6 @@ machine slice_eq(
 public machine test_ipc_wire_geometry_and_frames()
     satisfies NativeWorkerTests::run
     crashes? Trap
-    terminates?
 {
     mutable buf: [u8; 128];
 
@@ -147,7 +146,6 @@ public machine test_ipc_wire_geometry_and_frames()
 public machine test_private_fs_abi_and_paths()
     satisfies NativeWorkerTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Darwin errno, AT_FDCWD, open/at flags translation.
     require_true(|fs|::darwin_errno(|fs|::EAGAIN) == 35i32);
@@ -259,7 +257,6 @@ public machine test_private_fs_abi_and_paths()
 public machine test_pointer_links_dense_homes_and_provider_occurrences()
     satisfies NativeWorkerTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Dense 1-based ordinal indexing.
     require_true(|plo|::one_based_ordinal_to_dense_index(0u64, 2u64) == |plo|::DENSE_INDEX_ABSENT);
@@ -324,7 +321,6 @@ public machine test_pointer_links_dense_homes_and_provider_occurrences()
 public machine test_private_fs_freelists_resize_lseek_flock_and_ancestry()
     satisfies NativeWorkerTests::run
     crashes? Trap
-    terminates?
 {
     // 1. O(1) free-list allocation & recycling.
     mutable free_stack: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
@@ -379,7 +375,6 @@ public machine test_private_fs_freelists_resize_lseek_flock_and_ancestry()
 public machine test_mapped_host_filesystem_descriptors_guards_and_fd_format()
     satisfies NativeWorkerTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Mapped descriptor table: skips modeled std streams 0..=2, reuses freed standard & regular slots, skips Uncertain.
     mutable slots: [u8; 6] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
@@ -437,7 +432,6 @@ public machine test_mapped_host_filesystem_descriptors_guards_and_fd_format()
 public machine test_windows_mapped_filesystem_paths_access_and_policy()
     satisfies NativeWorkerTests::run
     crashes? Trap
-    terminates?
 {
     mutable out_path: [u8; 32];
 

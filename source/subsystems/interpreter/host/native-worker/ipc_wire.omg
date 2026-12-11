@@ -86,7 +86,8 @@ machine copy_slice_loop(
     src: @[u8],
     idx: u64
 )
-    terminates?
+    requires idx <= src.length
+    terminates by src.length - idx
 {
     transition idx < src.length && idx < dst.length {
         false -> {
@@ -103,9 +104,7 @@ machine copy_bytes_at(
     dst_off: u64,
     src: @[u8],
     _idx: u64
-)
-    terminates?
-{
+) {
     transition src.length <= dst.length {
         false -> {
         },
@@ -155,9 +154,7 @@ public machine packet_number(
     writer: PacketWriter,
     buf: @mutable [u8],
     value: u64
-) -> PacketWriter
-    terminates?
-{
+) -> PacketWriter {
     transition writer.err != WIRE_OK {
         true -> writer,
         false -> {
@@ -182,9 +179,7 @@ public machine packet_bytes(
     writer: PacketWriter,
     buf: @mutable [u8],
     value: @[u8]
-) -> PacketWriter
-    terminates?
-{
+) -> PacketWriter {
     transition writer.err != WIRE_OK {
         true -> writer,
         false -> {
@@ -307,9 +302,7 @@ public machine geometry_write(
     writer: PacketWriter,
     buf: @mutable [u8],
     geom: Geometry
-) -> PacketWriter
-    terminates?
-{
+) -> PacketWriter {
     let w1: PacketWriter = packet_number(writer, buf, geom.extent);
     let w2: PacketWriter = packet_number(w1, buf, geom.alignment);
     let w3: PacketWriter = packet_byte(w2, buf, geom.referent_kind);

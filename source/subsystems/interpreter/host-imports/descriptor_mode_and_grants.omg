@@ -41,17 +41,13 @@ public data DescriptorModeTable [copy] {
 }
 
 public machine descriptor_mode_table_new(
-) -> DescriptorModeTable
-    terminates?
-{
+) -> DescriptorModeTable {
     DescriptorModeTable { modes: [O_TEXT, O_TEXT, O_TEXT] }
 }
 
 public machine is_valid_descriptor_mode(
     mode: i32
-) -> bool
-    terminates?
-{
+) -> bool {
     mode == O_TEXT || mode == O_BINARY || mode == O_WTEXT || mode == O_U16TEXT || mode == O_U8TEXT
 }
 
@@ -59,9 +55,7 @@ public machine set_descriptor_mode(
     table: @mutable DescriptorModeTable,
     descriptor: i32,
     mode: i32
-) -> i32
-    terminates?
-{
+) -> i32 {
     transition (descriptor < 0i32 || descriptor > 2i32 || !is_valid_descriptor_mode(mode)) {
         true -> -1i32,
         false -> {
@@ -100,9 +94,7 @@ public data GrantInsertResult [copy] {
 
 machine check_segment_valid(
     seg: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition (seg.length == 0u64) {
         true -> false,
         false -> {
@@ -129,7 +121,7 @@ machine validate_logical_tail(
     seg_start: u64
 ) -> bool
     requires seg_start <= cursor && cursor <= bytes.length
-    terminates?
+    terminates by bytes.length - cursor
 {
     transition (cursor >= bytes.length) {
         true -> check_segment_valid(@bytes[seg_start..cursor]),
@@ -155,9 +147,7 @@ machine validate_logical_tail(
 
 public machine validate_logical_program_path(
     bytes: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition (bytes.length < 2u64) {
         true -> false,
         false -> {
@@ -175,7 +165,7 @@ machine cmp_bytes_loop(
     idx: u64
 ) -> i32
     requires idx <= a.length && idx <= b.length
-    terminates?
+    terminates by a.length - idx
 {
     transition (idx == a.length || idx == b.length) {
         true -> {
@@ -210,10 +200,11 @@ machine grant_bsearch_loop(
     pool: @[u8],
     lo: u64,
     hi: u64,
+    remaining: u64,
     path: @[u8]
 ) -> GrantLookupResult
-    requires lo <= hi && hi <= entries.length
-    terminates?
+    requires lo <= hi && hi <= entries.length && remaining == hi - lo
+    terminates by remaining
 {
     transition (lo >= hi) {
         true -> GrantLookupResult { found: false, index: lo },
@@ -229,8 +220,21 @@ machine grant_bsearch_loop(
                         true -> GrantLookupResult { found: true, index: mid },
                         false -> {
                             transition (ord < 0i32) {
-                                true -> grant_bsearch_loop(entries, pool, mid + 1u64, hi, path),
-                                false -> grant_bsearch_loop(entries, pool, lo, mid, path)
+                                true -> {
+                                    let next_lo: u64 = mid + 1u64;
+                                    let next_rem: u64 = hi - next_lo;
+                                    transition (next_rem < remaining) {
+                                        true -> grant_bsearch_loop(entries, pool, next_lo, hi, next_rem, path),
+                                        false -> GrantLookupResult { found: false, index: lo }
+                                    }
+                                },
+                                false -> {
+                                    let next_rem: u64 = mid - lo;
+                                    transition (next_rem < remaining) {
+                                        true -> grant_bsearch_loop(entries, pool, lo, mid, next_rem, path),
+                                        false -> GrantLookupResult { found: false, index: lo }
+                                    }
+                                }
                             }
                         }
                     }
@@ -247,9 +251,8 @@ public machine lookup_program_grant(
     path: @[u8]
 ) -> GrantLookupResult
     requires count <= entries.length
-    terminates?
 {
-    grant_bsearch_loop(entries, pool, 0u64, count, path)
+    grant_bsearch_loop(entries, pool, 0u64, count, count, path)
 }
 
 machine shift_grants_right(
@@ -258,7 +261,7 @@ machine shift_grants_right(
     stop_idx: u64
 )
     requires stop_idx <= dst_idx && dst_idx < entries.length
-    terminates?
+    terminates by dst_idx - stop_idx
 {
     transition (dst_idx == stop_idx) {
         true -> {
@@ -278,7 +281,7 @@ machine copy_path_bytes(
     idx: u64
 )
     requires idx <= src.length && dst_offset <= dst.length && src.length <= dst.length - dst_offset
-    terminates?
+    terminates by src.length - idx
 {
     transition (idx == src.length) {
         true -> {
@@ -301,7 +304,6 @@ public machine insert_program_grant(
 ) -> GrantInsertResult
     requires count <= entries.length && pool_used <= pool.length
     ensures result.new_count <= entries.length && result.new_pool_used <= pool.length
-    terminates?
 {
     transition (validate_logical_program_path(path)) {
         false -> GrantInsertResult {
@@ -310,7 +312,7 @@ public machine insert_program_grant(
                 new_pool_used: pool_used
             },
         true -> {
-            let lookup: GrantLookupResult = grant_bsearch_loop(@entries[..], @pool[..], 0u64, count, path);
+            let lookup: GrantLookupResult = grant_bsearch_loop(@entries[..], @pool[..], 0u64, count, count, path);
             transition (lookup.found) {
                 true -> GrantInsertResult {
                         status: GRANT_ERR_DUPLICATE,
@@ -373,7 +375,6 @@ public machine windows_translate_handle(
     guest: i64
 ) -> WindowsTranslateResult
     requires len <= slots.length
-    terminates?
 {
     transition (guest == 0i64) {
         true -> WindowsTranslateResult { status: WIN_TRANS_OK, native: 0i64 },
@@ -409,7 +410,7 @@ machine find_free_win_slot(
     len: u64
 ) -> u64
     requires idx <= len && len <= slots.length
-    terminates?
+    terminates by len - idx
 {
     transition (idx >= len) {
         true -> len,
@@ -429,7 +430,6 @@ public machine windows_acquire_handle(
 ) -> WindowsAcquireResult
     requires len <= slots.length && slots.length <= 1048576u64
     ensures result.new_len <= slots.length
-    terminates?
 {
     transition (native == 0i64 || native == -1i64) {
         true -> WindowsAcquireResult { ok: true, guest: native, new_len: len },
@@ -461,7 +461,6 @@ public machine windows_close_handle(
     succeeded: bool
 )
     requires len <= slots.length
-    terminates?
 {
     transition (guest < 3i64) {
         true -> {
@@ -518,7 +517,6 @@ public machine wasi_init_fds(
 ) -> u64
     requires fds.length >= 1u64
     ensures result == 1u64
-    terminates?
 {
     transition (has_preopen) {
         true -> {
@@ -538,7 +536,6 @@ public machine wasi_fd_kind(
     fd: u32
 ) -> u8
     requires len <= fds.length
-    terminates?
 {
     transition (fd < 3u32) {
         true -> WASI_FD_CLOSED,
@@ -559,7 +556,6 @@ public machine wasi_alloc_fd(
 ) -> WasiFdAllocResult
     requires len <= fds.length && fds.length <= 1048576u64
     ensures result.new_len <= fds.length
-    terminates?
 {
     transition (len >= fds.length) {
         true -> WasiFdAllocResult { ok: false, fd: 0u32, new_len: len },
@@ -576,7 +572,6 @@ public machine wasi_close_fd(
     fd: u32
 ) -> bool
     requires len <= fds.length
-    terminates?
 {
     transition (fd == 3u32) {
         true -> true,
@@ -611,7 +606,6 @@ public machine wasi_alloc_pollable(
 ) -> WasiPollableAllocResult
     requires len <= pollables.length && pollables.length <= 1048576u64
     ensures result.new_len <= pollables.length
-    terminates?
 {
     transition (len >= pollables.length) {
         true -> WasiPollableAllocResult { ok: false, id: 0u32, new_len: len },
@@ -628,7 +622,6 @@ public machine wasi_get_pollable(
     id: u32
 ) -> WasiPollableLookup
     requires len <= pollables.length
-    terminates?
 {
     transition (id == 0u32) {
         true -> WasiPollableLookup { live: false, duration_ns: 0u64 },
@@ -651,7 +644,6 @@ public machine wasi_drop_pollable(
     id: u32
 )
     requires len <= pollables.length
-    terminates?
 {
     transition (id == 0u32) {
         true -> {

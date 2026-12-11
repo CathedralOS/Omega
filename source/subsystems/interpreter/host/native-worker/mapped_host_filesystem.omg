@@ -50,9 +50,7 @@ public data DecimalFormatResult [copy] {
 public machine is_modeled_standard_descriptor(
     modeled_standard_mask: u8,
     guest_descriptor: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match guest_descriptor < 3u64 {
         true -> (((modeled_standard_mask as u64) >> guest_descriptor) & 1u64) != 0u64,
         false -> false
@@ -70,7 +68,7 @@ machine issue_mapped_descriptor_scan(
     requires scan_index <= slots.length
     ensures result.table_state.active_length <= slots.length
     ensures result.table_state.first_free_slot <= slots.length
-    terminates?
+    terminates by slots.length - scan_index
 {
     match scan_index < slots.length && scan_index <= 2147483647u64 {
         true -> {
@@ -113,7 +111,6 @@ public machine issue_mapped_descriptor(
     requires table_state.first_free_slot <= slots.length
     ensures result.table_state.active_length <= slots.length
     ensures result.table_state.first_free_slot <= slots.length
-    terminates?
 {
     let open_slot_kind: u8 = match is_writable {
         true -> MAPPED_SLOT_OPEN_READ_WRITE,
@@ -132,7 +129,6 @@ public machine close_mapped_descriptor(
     requires table_state.first_free_slot <= slots.length
     ensures result.table_state.active_length <= slots.length
     ensures result.table_state.first_free_slot <= slots.length
-    terminates?
 {
     match guest_descriptor >= 0i64 {
         true -> {
@@ -205,7 +201,6 @@ public machine check_mapped_write_permission(
     guest_descriptor: i64
 ) -> i32
     requires active_length <= slots.length
-    terminates?
 {
     match guest_descriptor >= 0i64 {
         true -> {
@@ -230,9 +225,7 @@ public machine check_mapped_write_permission(
 public machine check_entry_mutable_name(
     is_read_only_mount: bool,
     is_mount_root: bool
-) -> i32
-    terminates?
-{
+) -> i32 {
     match is_read_only_mount {
         true -> MAPPED_EACCES,
         false ->
@@ -246,9 +239,7 @@ public machine check_entry_mutable_name(
 public machine check_same_mount_transfer(
     from_mount_id: u64,
     to_mount_id: u64
-) -> i32
-    terminates?
-{
+) -> i32 {
     match from_mount_id == to_mount_id {
         true -> MAPPED_OK,
         false -> MAPPED_EXDEV
@@ -258,9 +249,7 @@ public machine check_same_mount_transfer(
 public machine check_fstatat_leaf_policy(
     at_flags: u32,
     is_symlink: bool
-) -> i32
-    terminates?
-{
+) -> i32 {
     match (at_flags & (4294967295u32 - AT_SYMLINK_NOFOLLOW_FLAG)) != 0u32 {
         true -> MAPPED_EINVAL,
         false ->
@@ -276,7 +265,7 @@ machine contains_slash_loop(
     byte_index: u64
 ) -> bool
     requires byte_index <= name_bytes.length
-    terminates?
+    terminates by name_bytes.length - byte_index
 {
     match byte_index < name_bytes.length {
         true ->
@@ -292,9 +281,7 @@ public machine validate_directory_child_name(
     base_path_length: u64,
     child_name: @[u8],
     path_maximum: u64
-) -> i32
-    terminates?
-{
+) -> i32 {
     let is_empty: bool = child_name.length == 0u64;
     let is_dot: bool = child_name.length == 1u64 && child_name[0u64] == 46u8;
     let is_dot_dot: bool = child_name.length == 2u64 && child_name[0u64] == 46u8 && child_name[1u64] == 46u8;
@@ -315,7 +302,7 @@ machine write_decimal_digits_reverse(
 ) -> u64
     requires written_count <= scratch.length
     ensures result <= scratch.length
-    terminates?
+    terminates by scratch.length - written_count
 {
     match value > 0u32 && written_count < scratch.length {
         true -> {
@@ -336,7 +323,7 @@ machine copy_reversed_digits(
     requires digit_count <= scratch.length
     requires digit_count < output_buffer.length
     requires output_index <= digit_count
-    terminates?
+    terminates by digit_count - output_index
 {
     match output_index < digit_count {
         true -> {
@@ -352,9 +339,7 @@ machine copy_reversed_digits(
 public machine format_nonnegative_fd_decimal(
     descriptor_number: u32,
     output_buffer: @mutable [u8]
-) -> DecimalFormatResult
-    terminates?
-{
+) -> DecimalFormatResult {
     match output_buffer.length >= 12u64 {
         true ->
             match descriptor_number == 0u32 {

@@ -2,15 +2,13 @@ use descriptor_mode_and_grants.omg as hi;
 
 public trait InterpreterHostImportsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -24,7 +22,6 @@ machine assert_true(
 machine test_descriptor_mode_table()
     satisfies InterpreterHostImportsTests::run
     crashes? Trap
-    terminates?
 {
     mutable table: |hi|::DescriptorModeTable = |hi|::descriptor_mode_table_new();
     // Default mode is O_TEXT; switching descriptor 1 to O_BINARY returns O_TEXT.
@@ -52,7 +49,6 @@ machine test_descriptor_mode_table()
 machine test_program_grant_table()
     satisfies InterpreterHostImportsTests::run
     crashes? Trap
-    terminates?
 {
     mutable entries: [|hi|::ProgramGrantEntry; 8];
     mutable pool: [u8; 64];
@@ -121,7 +117,6 @@ machine test_program_grant_table()
 machine test_windows_handle_table()
     satisfies InterpreterHostImportsTests::run
     crashes? Trap
-    terminates?
 {
     mutable slots: [|hi|::WindowsHandleSlot; 8];
     mutable len: u64 = 0u64;
@@ -166,7 +161,6 @@ machine test_windows_handle_table()
 machine test_wasi_handle_tables()
     satisfies InterpreterHostImportsTests::run
     crashes? Trap
-    terminates?
 {
     mutable fds: [u8; 8];
     mutable fd_len: u64 = |hi|::wasi_init_fds(@mutable fds[..], true);

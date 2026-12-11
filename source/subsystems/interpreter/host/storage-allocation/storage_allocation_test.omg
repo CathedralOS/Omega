@@ -7,8 +7,7 @@ use borrowed_storage_and_vm.omg as bsv;
 
 public trait StorageAllocationTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -34,7 +33,6 @@ machine require_true(
 public machine test_allocation_ledger_and_host_disjointness()
     satisfies StorageAllocationTests::run
     crashes? Trap
-    terminates?
 {
     mutable allocs: [|al|::AllocationEntry; 16];
     mutable hosts: [u64; 16];
@@ -86,7 +84,6 @@ public machine test_allocation_ledger_and_host_disjointness()
 public machine test_borrowed_storage_geometry_expansion_and_cases()
     satisfies StorageAllocationTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Expand 2x3 fixed array at base offset 16 (outer stride 24, inner stride 8).
     mutable path: [|bg|::PathSegment; 3] = [
@@ -133,7 +130,6 @@ public machine test_borrowed_storage_geometry_expansion_and_cases()
 public machine test_borrowed_storage_coalescing_coverage_and_vm_policy()
     satisfies StorageAllocationTests::run
     crashes? Trap
-    terminates?
 {
     // 1. In-place interval coalescing merges overlapping & adjacent spans while keeping gaps distinct.
     mutable intervals: [|bsv|::ByteRangeInterval; 5] = [

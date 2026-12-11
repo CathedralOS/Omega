@@ -54,9 +54,7 @@ public data ProviderReferenceHandle [copy] {
 
 public machine is_power_of_two(
     value: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match value == 0u64 {
         true -> false,
         false -> (value & (value - 1u64)) == 0u64
@@ -68,9 +66,7 @@ public machine is_power_of_two(
 public machine one_based_ordinal_to_dense_index(
     ordinal: u64,
     table_length: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     match ordinal == 0u64 {
         true -> DENSE_INDEX_ABSENT,
         false -> {
@@ -88,9 +84,7 @@ public machine validate_home_pointer_range(
     byte_offset: u64,
     byte_size: u64,
     alignment: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match alignment == 0u64 {
         true -> false,
         false -> {
@@ -107,9 +101,7 @@ public machine validate_pointer_link_request(
     home_count: u64,
     slot: PointerSlotRequest,
     target: PointerTargetRequest
-) -> u8
-    terminates?
-{
+) -> u8 {
     match is_faulted || slot.home_era != process_era || target.home_era != process_era {
         true -> LINK_STATUS_FAULTED_OR_WRONG_ERA,
         false ->
@@ -154,9 +146,7 @@ public machine validate_returned_pointer_request(
     homes: @[HomeDescriptor],
     home_count: u64,
     target: PointerTargetRequest
-) -> u8
-    terminates?
-{
+) -> u8 {
     match returned_word_byte_length != 8u64 {
         true -> LINK_STATUS_INVALID_WORD_WIDTH,
         false ->
@@ -189,9 +179,7 @@ public machine validate_provider_reference_read(
     reference: ProviderReferenceHandle,
     read_offset: u64,
     read_byte_length: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     match is_faulted || reference.era != process_era {
         true -> REF_STATUS_FAULTED_OR_WRONG_ERA,
         false ->
@@ -230,9 +218,7 @@ public machine retire_provider_reference_occurrence(
     slots: @mutable [ProviderReferenceSlot],
     slot_count: u64,
     reference: ProviderReferenceHandle
-) -> u8
-    terminates?
-{
+) -> u8 {
     match is_faulted || reference.era != process_era {
         true -> REF_STATUS_FAULTED_OR_WRONG_ERA,
         false ->

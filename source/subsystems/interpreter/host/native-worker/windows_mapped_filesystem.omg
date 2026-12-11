@@ -69,9 +69,7 @@ public data WindowsCreateFilePolicyResult [copy] {
 
 public machine is_windows_path_separator(
     byte_value: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     byte_value == 47u8 || byte_value == 92u8
 }
 
@@ -81,7 +79,7 @@ machine find_nul_or_end_loop(
 ) -> u64
     requires byte_index <= raw_bytes.length
     ensures result <= raw_bytes.length
-    terminates?
+    terminates by raw_bytes.length - byte_index
 {
     match byte_index < raw_bytes.length {
         true ->
@@ -100,7 +98,7 @@ machine contains_colon_loop(
 ) -> bool
     requires effective_length <= raw_bytes.length
     requires byte_index <= effective_length
-    terminates?
+    terminates by effective_length - byte_index
 {
     match byte_index < effective_length {
         true ->
@@ -121,7 +119,7 @@ machine find_next_separator_loop(
     requires scan_index <= end_offset
     ensures result >= scan_index
     ensures result <= end_offset
-    terminates?
+    terminates by end_offset - scan_index
 {
     match scan_index < end_offset {
         true ->
@@ -144,7 +142,7 @@ machine copy_component_bytes_loop(
     requires component_end <= raw_bytes.length
     requires destination_index <= output_buffer.length
     ensures result <= output_buffer.length
-    terminates?
+    terminates by component_end - source_index
 {
     match source_index < component_end && destination_index < output_buffer.length {
         true -> {
@@ -159,13 +157,15 @@ machine normalize_windows_components_loop(
     raw_bytes: @[u8],
     trimmed_end: u64,
     component_start: u64,
+    remaining: u64,
     output_buffer: @mutable [u8],
     output_length: u64
 ) -> WindowsPathNormResult
     requires trimmed_end <= raw_bytes.length
     requires component_start <= trimmed_end
+    requires remaining == trimmed_end - component_start
     requires output_length <= output_buffer.length
-    terminates?
+    terminates by remaining
 {
     let component_end: u64 = find_next_separator_loop(raw_bytes, trimmed_end, component_start);
     let component_length: u64 = component_end - component_start;
@@ -180,7 +180,14 @@ machine normalize_windows_components_loop(
                     match is_dot {
                         true ->
                             match component_end < trimmed_end {
-                                true -> normalize_windows_components_loop(raw_bytes, trimmed_end, component_end + 1u64, output_buffer, output_length),
+                                true -> {
+                                    let next_start: u64 = component_end + 1u64;
+                                    let next_rem: u64 = trimmed_end - next_start;
+                                    match next_rem < remaining {
+                                        true -> normalize_windows_components_loop(raw_bytes, trimmed_end, next_start, next_rem, output_buffer, output_length),
+                                        false -> WindowsPathNormResult { error_code: WIN32_ERROR_INVALID_NAME, output_length: 0u64 }
+                                    }
+                                },
                                 false ->
                                     match output_length == 0u64 {
                                         true ->
@@ -206,8 +213,22 @@ machine normalize_windows_components_loop(
                                         output_length + 1u64
                                     );
                                     match component_end < trimmed_end {
-                                        true ->
-                                            normalize_windows_components_loop(raw_bytes, trimmed_end, component_end + 1u64, output_buffer, next_output_length),
+                                        true -> {
+                                            let next_start: u64 = component_end + 1u64;
+                                            let next_rem: u64 = trimmed_end - next_start;
+                                            match next_rem < remaining {
+                                                true ->
+                                                    normalize_windows_components_loop(
+                                                        raw_bytes,
+                                                        trimmed_end,
+                                                        next_start,
+                                                        next_rem,
+                                                        output_buffer,
+                                                        next_output_length
+                                                    ),
+                                                false -> WindowsPathNormResult { error_code: WIN32_ERROR_INVALID_NAME, output_length: 0u64 }
+                                            }
+                                        },
                                         false -> WindowsPathNormResult {
                                                 error_code: WIN32_ERROR_NONE,
                                                 output_length: next_output_length
@@ -225,9 +246,7 @@ machine normalize_windows_components_loop(
 public machine normalize_windows_guest_path(
     raw_bytes: @[u8],
     output_buffer: @mutable [u8]
-) -> WindowsPathNormResult
-    terminates?
-{
+) -> WindowsPathNormResult {
     let effective_length: u64 = find_nul_or_end_loop(raw_bytes, 0u64);
     match effective_length == 0u64 {
         true -> WindowsPathNormResult { error_code: WIN32_ERROR_PATH_NOT_FOUND, output_length: 0u64 },
@@ -254,7 +273,7 @@ public machine normalize_windows_guest_path(
                                 },
                                 false -> WindowsPathNormResult { error_code: WIN32_ERROR_INVALID_NAME, output_length: 0u64 }
                             },
-                        false -> normalize_windows_components_loop(raw_bytes, trimmed_end, trimmed_start, output_buffer, 0u64)
+                        false -> normalize_windows_components_loop(raw_bytes, trimmed_end, trimmed_start, trimmed_end - trimmed_start, output_buffer, 0u64)
                     }
                 }
             }
@@ -264,9 +283,7 @@ public machine normalize_windows_guest_path(
 
 public machine translate_windows_generic_access(
     desired_access: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let generic_bits: u32 = GENERIC_READ | GENERIC_WRITE | GENERIC_EXECUTE | GENERIC_ALL;
     let base: u32 = desired_access & (4294967295u32 - generic_bits);
     let with_read: u32 = match (desired_access & GENERIC_READ) != 0u32 {
@@ -289,9 +306,7 @@ public machine translate_windows_generic_access(
 
 public machine win32_to_nt_status(
     error_code: u32
-) -> i32
-    terminates?
-{
+) -> i32 {
     match error_code == WIN32_ERROR_FILE_NOT_FOUND {
         true -> NT_STATUS_OBJECT_NAME_NOT_FOUND,
         false ->
@@ -324,9 +339,7 @@ public machine evaluate_windows_create_file_policy(
     flags_and_attributes: u32,
     is_read_only_mount: bool,
     is_mount_root: bool
-) -> WindowsCreateFilePolicyResult
-    terminates?
-{
+) -> WindowsCreateFilePolicyResult {
     match (flags_and_attributes & FILE_FLAG_OVERLAPPED_BIT) != 0u32 {
         true -> WindowsCreateFilePolicyResult {
                 error_code: WIN32_ERROR_INVALID_PARAMETER,

@@ -44,7 +44,8 @@ machine copy_slice_loop(
     src: @[u8],
     idx: u64
 )
-    terminates?
+    requires idx <= src.length
+    terminates by src.length - idx
 {
     transition idx < src.length && idx < dst.length {
         false -> {
@@ -60,9 +61,7 @@ machine put_u64_le(
     dst: @mutable [u8],
     offset: u64,
     value: u64
-)
-    terminates?
-{
+) {
     transition 8u64 <= dst.length {
         false -> {
         },
@@ -101,7 +100,8 @@ machine slice_contains_nul(
     bytes: @[u8],
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= bytes.length
+    terminates by bytes.length - idx
 {
     transition idx < bytes.length {
         false -> false,
@@ -125,7 +125,8 @@ machine measure_args(
     idx: u64,
     acc: u64
 ) -> MeasureArgsResult
-    terminates?
+    requires idx <= spans.length
+    terminates by spans.length - idx
 {
     transition idx < spans.length {
         false -> MeasureArgsResult { err: ELF_ARGS_OK, strings_bytes: acc },
@@ -168,7 +169,8 @@ machine write_args_into_stack(
     idx: u64,
     string_offset: u64
 ) -> u8
-    terminates?
+    requires idx <= spans.length
+    terminates by spans.length - idx
 {
     transition idx < spans.length {
         false -> ELF_ARGS_OK,
@@ -227,9 +229,7 @@ public machine build_initial_stack(
     arg_spans: @[ArgSpan],
     arg_pool: @[u8],
     out_stack: @mutable [u8]
-) -> BuildStackResult
-    terminates?
-{
+) -> BuildStackResult {
     transition (initial_rsp & 15u64) != 0u64 {
         true -> BuildStackResult { err: ELF_ARGS_ERR_UNALIGNED_RSP, total_bytes: 0u64 },
         false -> {
@@ -268,7 +268,8 @@ machine find_nul_from(
     bytes: @[u8],
     pos: u64
 ) -> u64
-    terminates?
+    requires pos <= bytes.length
+    terminates by bytes.length - pos
 {
     transition pos < bytes.length {
         false -> bytes.length,
@@ -288,7 +289,8 @@ machine scan_all_arguments(
     out_ranges: @mutable [ArgSpan],
     idx: u64
 ) -> u8
-    terminates?
+    requires idx <= argc
+    terminates by argc - idx
 {
     transition idx < argc {
         false -> ELF_ARGS_OK,
@@ -334,9 +336,7 @@ public machine parse_initial_stack(
     initial_rsp: u64,
     stack_bytes: @[u8],
     out_ranges: @mutable [ArgSpan]
-) -> ParseStackResult
-    terminates?
-{
+) -> ParseStackResult {
     transition (initial_rsp & 15u64) != 0u64 {
         true -> ParseStackResult { err: ELF_ARGS_ERR_UNALIGNED_RSP, argc: 0u64 },
         false -> {
