@@ -1,0 +1,52 @@
+use {system}/simd/sha256.omg;
+use {system}/simd/simd.omg;
+
+public machine main()
+    crashes? Trap
+{
+    // NIST SHA-256 example for abc, state after rounds zero and one.
+    let delayed_initial: |simd|::Lanes<u32, 4> = |simd|::Lanes {
+        values: [0x5be0cd19u32, 0x1f83d9abu32, 0xa54ff53au32, 0x3c6ef372u32]
+    };
+    let working_initial: |simd|::Lanes<u32, 4> = |simd|::Lanes {
+        values: [0x9b05688cu32, 0x510e527fu32, 0xbb67ae85u32, 0x6a09e667u32]
+    };
+    let message_with_constants: |simd|::Lanes<u32, 4> = |simd|::Lanes {
+        values: [0xa3ec9318u32, 0x71374491u32, 0xffffffffu32, 0xffffffffu32]
+    };
+    let rounds: |simd|::Lanes<u32, 4> = |sha256|::sha256_rounds2(@delayed_initial, @working_initial, @message_with_constants);
+    // First message-schedule transform of the padded abc block.
+    let message_start: |simd|::Lanes<u32, 4> = |simd|::Lanes {
+        values: [0x61626380u32, 0x00000000u32, 0x00000000u32, 0x00000000u32]
+    };
+    let message_next: |simd|::Lanes<u32, 4> = |simd|::Lanes {
+        values: [0x00000000u32, 0x00000000u32, 0x00000000u32, 0x00000000u32]
+    };
+    let first_schedule_transform: |simd|::Lanes<u32, 4> = |sha256|::sha256_msg1(@message_start, @message_next);
+    // Words 16 through 19 of the expanded schedule for abc.
+    let partial_schedule: |simd|::Lanes<u32, 4> = |simd|::Lanes {
+        values: [0x61626380u32, 0x00000000u32, 0x00000000u32, 0x00000000u32]
+    };
+    let message_end: |simd|::Lanes<u32, 4> = |simd|::Lanes {
+        values: [0x00000000u32, 0x00000000u32, 0x00000000u32, 0x00000018u32]
+    };
+    let expanded_schedule: |simd|::Lanes<u32, 4> = |sha256|::sha256_msg2(@partial_schedule, @message_end);
+    // Message-schedule transform spanning words 15 and 16 of the abc block.
+    let crossing_transform: |simd|::Lanes<u32, 4> = |sha256|::sha256_msg1(@message_end, @expanded_schedule);
+    transition rounds.values[0] == 0xfa2a4622u32 && rounds.values[1] == 0x78ce7989u32 && rounds.values[2] == 0x5d6aebcdu32 && rounds.values[3] == 0x5a6ad9adu32
+            && first_schedule_transform.values[0] == 0x61626380u32 && first_schedule_transform.values[1] == 0x00000000u32 && first_schedule_transform.values[2] == 0x00000000u32
+            && first_schedule_transform.values[3] == 0x00000000u32 && expanded_schedule.values[0] == 0x61626380u32 && expanded_schedule.values[1] == 0x000f0000u32
+            && expanded_schedule.values[2] == 0x7da86405u32 && expanded_schedule.values[3] == 0x600003c6u32 && crossing_transform.values[0] == 0u32
+            && crossing_transform.values[1] == 0u32 && crossing_transform.values[2] == 0x30060003u32 && crossing_transform.values[3] == 0x940e9107u32 {
+        true -> done(),
+        false -> mismatch()
+    }
+
+    machine done() {
+    }
+    machine mismatch()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}

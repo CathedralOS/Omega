@@ -1,0 +1,203 @@
+use {system}/simd/aes.omg;
+use {system}/simd/simd.omg;
+
+public machine main()
+    crashes? Trap
+{
+    // FIPS 197 AES-128 example, first full encryption round.
+    let initial_state: |simd|::Lanes<u8, 16> = |simd|::Lanes {
+        values: [
+            0x00u8,
+            0x10u8,
+            0x20u8,
+            0x30u8,
+            0x40u8,
+            0x50u8,
+            0x60u8,
+            0x70u8,
+            0x80u8,
+            0x90u8,
+            0xa0u8,
+            0xb0u8,
+            0xc0u8,
+            0xd0u8,
+            0xe0u8,
+            0xf0u8
+        ]
+    };
+    let first_round_key: |simd|::Lanes<u8, 16> = |simd|::Lanes {
+        values: [
+            0xd6u8,
+            0xaau8,
+            0x74u8,
+            0xfdu8,
+            0xd2u8,
+            0xafu8,
+            0x72u8,
+            0xfau8,
+            0xdau8,
+            0xa6u8,
+            0x78u8,
+            0xf1u8,
+            0xd6u8,
+            0xabu8,
+            0x76u8,
+            0xfeu8
+        ]
+    };
+    let first_encryption: |simd|::Lanes<u8, 16> = |aes|::aes_encrypt_round(@initial_state, @first_round_key);
+    // FIPS 197 AES-128 example, ciphertext from the last encryption round.
+    let ninth_round_state: |simd|::Lanes<u8, 16> = |simd|::Lanes {
+        values: [
+            0xbdu8,
+            0x6eu8,
+            0x7cu8,
+            0x3du8,
+            0xf2u8,
+            0xb5u8,
+            0x77u8,
+            0x9eu8,
+            0x0bu8,
+            0x61u8,
+            0x21u8,
+            0x6eu8,
+            0x8bu8,
+            0x10u8,
+            0xb6u8,
+            0x89u8
+        ]
+    };
+    let last_round_key: |simd|::Lanes<u8, 16> = |simd|::Lanes {
+        values: [
+            0x13u8,
+            0x11u8,
+            0x1du8,
+            0x7fu8,
+            0xe3u8,
+            0x94u8,
+            0x4au8,
+            0x17u8,
+            0xf3u8,
+            0x07u8,
+            0xa7u8,
+            0x8bu8,
+            0x4du8,
+            0x2bu8,
+            0x30u8,
+            0xc5u8
+        ]
+    };
+    let ciphertext: |simd|::Lanes<u8, 16> = |aes|::aes_encrypt_last_round(@ninth_round_state, @last_round_key);
+    // Equivalent inverse round from the second ShiftRows state to the first.
+    let second_shifted_state: |simd|::Lanes<u8, 16> = |simd|::Lanes {
+        values: [
+            0xa7u8,
+            0xbeu8,
+            0x1au8,
+            0x69u8,
+            0x97u8,
+            0xadu8,
+            0x73u8,
+            0x9bu8,
+            0xd8u8,
+            0xc9u8,
+            0xcau8,
+            0x45u8,
+            0x1fu8,
+            0x61u8,
+            0x8bu8,
+            0x61u8
+        ]
+    };
+    let inverse_first_key: |simd|::Lanes<u8, 16> = |simd|::Lanes {
+        values: [
+            0x8cu8,
+            0x56u8,
+            0xdfu8,
+            0xf0u8,
+            0x82u8,
+            0x5du8,
+            0xd3u8,
+            0xf9u8,
+            0x80u8,
+            0x5au8,
+            0xd3u8,
+            0xfcu8,
+            0x86u8,
+            0x59u8,
+            0xd7u8,
+            0xfdu8
+        ]
+    };
+    let first_shifted_state: |simd|::Lanes<u8, 16> = |aes|::aes_decrypt_round(@second_shifted_state, @inverse_first_key);
+    // FIPS 197 example plaintext after the final inverse round.
+    let last_inverse_state: |simd|::Lanes<u8, 16> = |simd|::Lanes {
+        values: [
+            0x63u8,
+            0x53u8,
+            0xe0u8,
+            0x8cu8,
+            0x09u8,
+            0x60u8,
+            0xe1u8,
+            0x04u8,
+            0xcdu8,
+            0x70u8,
+            0xb7u8,
+            0x51u8,
+            0xbau8,
+            0xcau8,
+            0xd0u8,
+            0xe7u8
+        ]
+    };
+    let initial_round_key: |simd|::Lanes<u8, 16> = |simd|::Lanes {
+        values: [
+            0x00u8,
+            0x01u8,
+            0x02u8,
+            0x03u8,
+            0x04u8,
+            0x05u8,
+            0x06u8,
+            0x07u8,
+            0x08u8,
+            0x09u8,
+            0x0au8,
+            0x0bu8,
+            0x0cu8,
+            0x0du8,
+            0x0eu8,
+            0x0fu8
+        ]
+    };
+    let plaintext: |simd|::Lanes<u8, 16> = |aes|::aes_decrypt_last_round(@last_inverse_state, @initial_round_key);
+    transition first_encryption.values[0] == 0x89u8 && first_encryption.values[1] == 0xd8u8 && first_encryption.values[2] == 0x10u8 && first_encryption.values[3] == 0xe8u8
+            && first_encryption.values[4] == 0x85u8 && first_encryption.values[5] == 0x5au8 && first_encryption.values[6] == 0xceu8 && first_encryption.values[7] == 0x68u8
+            && first_encryption.values[8] == 0x2du8 && first_encryption.values[9] == 0x18u8 && first_encryption.values[10] == 0x43u8 && first_encryption.values[11] == 0xd8u8
+            && first_encryption.values[12] == 0xcbu8 && first_encryption.values[13] == 0x12u8 && first_encryption.values[14] == 0x8fu8 && first_encryption.values[15] == 0xe4u8
+            && ciphertext.values[0] == 0x69u8 && ciphertext.values[1] == 0xc4u8 && ciphertext.values[2] == 0xe0u8 && ciphertext.values[3] == 0xd8u8
+            && ciphertext.values[4] == 0x6au8 && ciphertext.values[5] == 0x7bu8 && ciphertext.values[6] == 0x04u8 && ciphertext.values[7] == 0x30u8
+            && ciphertext.values[8] == 0xd8u8 && ciphertext.values[9] == 0xcdu8 && ciphertext.values[10] == 0xb7u8 && ciphertext.values[11] == 0x80u8
+            && ciphertext.values[12] == 0x70u8 && ciphertext.values[13] == 0xb4u8 && ciphertext.values[14] == 0xc5u8 && ciphertext.values[15] == 0x5au8
+            && first_shifted_state.values[0] == 0x63u8 && first_shifted_state.values[1] == 0x53u8 && first_shifted_state.values[2] == 0xe0u8 && first_shifted_state.values[3] == 0x8cu8
+            && first_shifted_state.values[4] == 0x09u8 && first_shifted_state.values[5] == 0x60u8 && first_shifted_state.values[6] == 0xe1u8 && first_shifted_state.values[7] == 0x04u8
+            && first_shifted_state.values[8] == 0xcdu8 && first_shifted_state.values[9] == 0x70u8 && first_shifted_state.values[10] == 0xb7u8
+            && first_shifted_state.values[11] == 0x51u8 && first_shifted_state.values[12] == 0xbau8 && first_shifted_state.values[13] == 0xcau8
+            && first_shifted_state.values[14] == 0xd0u8 && first_shifted_state.values[15] == 0xe7u8 && plaintext.values[0] == 0x00u8 && plaintext.values[1] == 0x11u8
+            && plaintext.values[2] == 0x22u8 && plaintext.values[3] == 0x33u8 && plaintext.values[4] == 0x44u8 && plaintext.values[5] == 0x55u8
+            && plaintext.values[6] == 0x66u8 && plaintext.values[7] == 0x77u8 && plaintext.values[8] == 0x88u8 && plaintext.values[9] == 0x99u8
+            && plaintext.values[10] == 0xaau8 && plaintext.values[11] == 0xbbu8 && plaintext.values[12] == 0xccu8 && plaintext.values[13] == 0xddu8
+            && plaintext.values[14] == 0xeeu8 && plaintext.values[15] == 0xffu8 {
+        true -> done(),
+        false -> mismatch()
+    }
+
+    machine done() {
+    }
+    machine mismatch()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
