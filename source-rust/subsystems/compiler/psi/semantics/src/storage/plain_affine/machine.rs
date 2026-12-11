@@ -105,7 +105,7 @@ pub struct MachineAffine<'s> {
     /// walk over its module.
     pub(super) shared: Option<(&'s fences::CallFences<'s>, &'s TypePermissions)>,
     /// Used only without `shared`.
-    pub(super) fences: fences::CallFences<'s>,
+    pub(super) fences: Option<fences::CallFences<'s>>,
 }
 
 impl<'s> MachineAffine<'s> {
@@ -131,7 +131,7 @@ impl<'s> MachineAffine<'s> {
             graph: std::cell::OnceCell::new(),
             type_index: MachineTypeIndex::Owned(std::cell::OnceCell::new()),
             shared: None,
-            fences: fences::CallFences::new(module),
+            fences: Some(fences::CallFences::new(module)),
         })
     }
 
@@ -149,7 +149,7 @@ impl<'s> MachineAffine<'s> {
             graph: std::cell::OnceCell::new(),
             type_index: MachineTypeIndex::Borrowed(analyses.types()),
             shared: Some((&analyses.fences, &analyses.type_permissions)),
-            fences: fences::CallFences::new(module),
+            fences: None,
         })
     }
 
@@ -162,7 +162,10 @@ impl<'s> MachineAffine<'s> {
     pub(super) fn fences(&self) -> &fences::CallFences<'s> {
         match self.shared {
             Some((fences, _)) => fences,
-            None => &self.fences,
+            None => self
+                .fences
+                .as_ref()
+                .expect("standalone MachineAffine initializes its own CallFences"),
         }
     }
 
@@ -387,18 +390,23 @@ pub(super) fn verify_schedule(machine: &TerminalMachine, plan: Plan) -> Result<P
                     .at(Site::Edge(edge)));
                 }
             }
-            let actual = actions
-                .iter()
-                .filter(|action| plan.scheduled_roots.contains(action.place()));
             let expected = plan
                 .cleanup
                 .binary_search_by_key(&edge, |(edge, _)| *edge)
                 .ok()
                 .map(|position| plan.cleanup[position].1.as_slice())
                 .unwrap_or(&[]);
-            if !actual
-                .zip(expected.iter())
-                .all(|(actual, expected)| match (actual, expected) {
+            let mut matched = 0usize;
+            for action in actions {
+                if !plan.scheduled_roots.contains(action.place()) {
+                    continue;
+                }
+                let Some(expected_action) = expected.get(matched) else {
+                    return Err(Error::malformed(
+                        "normal edge affine disposal differs from its canonical schedule",
+                    ));
+                };
+                let agrees = match (action, expected_action) {
                     (
                         TerminalAffineCleanupAction::InvokeOwned(actual),
                         TerminalAffineCleanupAction::InvokeOwned(expected),
@@ -409,14 +417,16 @@ pub(super) fn verify_schedule(machine: &TerminalMachine, plan: Plan) -> Result<P
                             && actual.structural_type == expected.structural_type
                             && actual.cleanup_machine == expected.cleanup_machine
                     }
-                    _ => actual == expected,
-                })
-                || actions
-                    .iter()
-                    .filter(|action| plan.scheduled_roots.contains(action.place()))
-                    .count()
-                    != expected.len()
-            {
+                    _ => action == expected_action,
+                };
+                if !agrees {
+                    return Err(Error::malformed(
+                        "normal edge affine disposal differs from its canonical schedule",
+                    ));
+                }
+                matched += 1;
+            }
+            if matched != expected.len() {
                 return Err(Error::malformed(
                     "normal edge affine disposal differs from its canonical schedule",
                 ));
