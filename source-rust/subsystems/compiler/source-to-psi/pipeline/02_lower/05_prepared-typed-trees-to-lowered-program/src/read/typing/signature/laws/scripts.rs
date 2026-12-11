@@ -289,6 +289,19 @@ impl<'p> Converter<'p, '_> {
         for case in 0..shape.cases() {
             // The names so far move beneath the case's fields.
             let arity = shape.arity(case);
+            if arity == 0 {
+                let inner = Scope {
+                    slots: scope.slots,
+                    aliases: scope.aliases,
+                    case: Some((slot, case, &[])),
+                    recursion: scope.recursion,
+                    depth: scope.depth,
+                    induction: false,
+                    value: None,
+                };
+                read(self, case, &inner)?;
+                continue;
+            }
             let fields: Vec<_> = (0..arity)
                 .map(|field| self.variable(arity - 1 - field))
                 .collect();
