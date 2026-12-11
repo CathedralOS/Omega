@@ -1,0 +1,150 @@
+/*
+    Single-pass compiler-owned native locator vocabulary discovery, width
+    parameter checks, and FunctionFieldBinding shape checks
+    (`native_locators/native_locators.rs`, `function_field.rs`).
+*/
+
+public const INVALID_SYM: u32 = 4294967295u32;
+
+public const VOCAB_OTHER: u8 = 0u8;
+public const VOCAB_FOREIGN_BINDING: u8 = 1u8;
+public const VOCAB_DLL_IMPORT: u8 = 2u8;
+public const VOCAB_FOREIGN_EXPORT: u8 = 3u8;
+public const VOCAB_FUNCTION_FIELD_BINDING: u8 = 4u8;
+
+public const REFL_OTHER: u8 = 0u8;
+public const REFL_PARAM_INFO: u8 = 1u8;
+public const REFL_FIELD_INFO: u8 = 2u8;
+
+public data LocatorDataDecl [copy] {
+    symbol: u32;
+    in_scope: bool;
+    vocab_kind: u8;
+    has_generic_instance: bool;
+    is_public: bool;
+    is_checked_shape: bool;
+}
+
+public data VocabularyLookup [copy] {
+    ok: bool;
+    binding_symbol: u32;
+    dll_import_symbol: u32;
+}
+
+public data WidthParamRow [copy] {
+    symbol: u32;
+    name_id: u32;
+    is_const_u64: bool;
+}
+
+public data FunctionFieldMemberRow [copy] {
+    name_id: u32;
+    is_field: bool;
+    is_erased: bool;
+    refl_kind: u8;
+}
+
+machine scan_vocabulary_loop(
+    decls: @[LocatorDataDecl],
+    idx: u64,
+    binding_sym: u32,
+    import_sym: u32
+) -> VocabularyLookup
+    requires idx <= decls.length
+    terminates by decls.length - idx
+{
+    match idx == decls.length {
+        true -> VocabularyLookup {
+                ok: binding_sym != INVALID_SYM && import_sym != INVALID_SYM,
+                binding_symbol: binding_sym,
+                dll_import_symbol: import_sym
+            },
+        false -> {
+            let d: LocatorDataDecl = decls[idx];
+            let eligible: bool = d.in_scope && !d.has_generic_instance && d.is_public && d.is_checked_shape;
+            match eligible && d.vocab_kind == VOCAB_FOREIGN_BINDING {
+                true ->
+                    match binding_sym != INVALID_SYM {
+                        // Duplicate ForeignBinding fails closed immediately.
+                        true -> VocabularyLookup {
+                                ok: false,
+                                binding_symbol: INVALID_SYM,
+                                dll_import_symbol: INVALID_SYM
+                            },
+                        false -> scan_vocabulary_loop(decls, idx + 1u64, d.symbol, import_sym)
+                    },
+                false ->
+                    match eligible && d.vocab_kind == VOCAB_DLL_IMPORT {
+                        true ->
+                            match import_sym != INVALID_SYM {
+                                // Duplicate DllImport fails closed immediately.
+                                true -> VocabularyLookup {
+                                        ok: false,
+                                        binding_symbol: INVALID_SYM,
+                                        dll_import_symbol: INVALID_SYM
+                                    },
+                                false -> scan_vocabulary_loop(decls, idx + 1u64, binding_sym, d.symbol)
+                            },
+                        false -> scan_vocabulary_loop(decls, idx + 1u64, binding_sym, import_sym)
+                    }
+            }
+        }
+    }
+}
+
+public machine find_native_locator_vocabulary(
+    decls: @[LocatorDataDecl]
+) -> VocabularyLookup {
+    scan_vocabulary_loop(decls, 0u64, INVALID_SYM, INVALID_SYM)
+}
+
+public machine validate_three_u64_width_params(
+    params: @[WidthParamRow],
+    expected_name0: u32,
+    expected_name1: u32,
+    expected_name2: u32
+) -> bool {
+    match params.length == 3u64 {
+        false -> false,
+        true -> {
+            let p0: WidthParamRow = params[0u64];
+            let p1: WidthParamRow = params[1u64];
+            let p2: WidthParamRow = params[2u64];
+            p0.is_const_u64 && p0.name_id == expected_name0 && p1.is_const_u64 && p1.name_id == expected_name1 && p2.is_const_u64 && p2.name_id == expected_name2
+        }
+    }
+}
+
+public machine validate_function_field_binding_members(
+    members: @[FunctionFieldMemberRow],
+    table_name_id: u32,
+    field_name_id: u32
+) -> bool {
+    match members.length == 2u64 {
+        false -> false,
+        true -> {
+            let m0: FunctionFieldMemberRow = members[0u64];
+            let m1: FunctionFieldMemberRow = members[1u64];
+            m0.is_field && !m0.is_erased && m0.name_id == table_name_id && m0.refl_kind == REFL_PARAM_INFO && m1.is_field && !m1.is_erased && m1.name_id == field_name_id
+                && m1.refl_kind == REFL_FIELD_INFO
+        }
+    }
+}
+
+public data FunctionFieldDispatchCheck [copy] {
+    parameter_matches: bool;
+    is_reference: bool;
+    is_readable: bool;
+    is_closed_record: bool;
+    visible_to_supplier: bool;
+    field_exists: bool;
+    field_is_live_addr: bool;
+    field_identity_matches: bool;
+}
+
+public machine validate_function_field_dispatch(
+    c: FunctionFieldDispatchCheck
+) -> bool {
+    c.parameter_matches && c.is_reference && c.is_readable && c.is_closed_record && c.visible_to_supplier && c.field_exists && c.field_is_live_addr
+        && c.field_identity_matches
+}

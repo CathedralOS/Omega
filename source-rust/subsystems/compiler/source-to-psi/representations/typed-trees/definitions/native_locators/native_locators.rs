@@ -26,31 +26,38 @@ pub fn vocabulary(
     typed: &TypedTrees,
     in_scope: impl Fn(SymbolHandle) -> bool,
 ) -> Result<NativeLocatorVocabulary, Vec<Diagnostic>> {
-    let exact = |name: &str| {
-        typed
-            .data_definitions()
-            .iter()
-            .filter(|definition| {
-                in_scope(definition.symbol)
-                    && definition.name.as_str() == name
-                    && definition.generic_instance.is_none()
-                    && definition.is_public
-                    && definition.supply_mode == language_core::DataSupplyMode::CheckedShape
-                    && typed
-                        .symbols
-                        .core_vocabulary(definition.symbol)
-                        .is_some_and(|vocabulary| {
-                            matches!(
-                                vocabulary,
-                                language_core::core_vocabulary::CoreVocabulary::ExternalBinding(_)
-                            )
-                        })
-            })
-            .collect::<Vec<_>>()
-    };
-    let bindings = exact("ForeignBinding");
-    let imports = exact("DllImport");
-    let ([binding], [dll_import]) = (bindings.as_slice(), imports.as_slice()) else {
+    let mut binding = None;
+    let mut dll_import = None;
+    for definition in typed.data_definitions() {
+        let slot = match definition.name.as_str() {
+            "ForeignBinding" => &mut binding,
+            "DllImport" => &mut dll_import,
+            _ => continue,
+        };
+        if definition.generic_instance.is_some()
+            || !definition.is_public
+            || definition.supply_mode != language_core::DataSupplyMode::CheckedShape
+            || !in_scope(definition.symbol)
+            || !typed
+                .symbols
+                .core_vocabulary(definition.symbol)
+                .is_some_and(|vocabulary| {
+                    matches!(
+                        vocabulary,
+                        language_core::core_vocabulary::CoreVocabulary::ExternalBinding(_)
+                    )
+                })
+        {
+            continue;
+        }
+        if slot.is_some() {
+            return Err(locator_error(
+                "native locator requires the unique compiler-owned ForeignBinding and DllImport vocabulary",
+            ));
+        }
+        *slot = Some(definition);
+    }
+    let (Some(binding), Some(dll_import)) = (binding, dll_import) else {
         return Err(locator_error(
             "native locator requires the unique compiler-owned ForeignBinding and DllImport vocabulary",
         ));

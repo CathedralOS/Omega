@@ -1,0 +1,265 @@
+/*
+    Runtime callable alias resolution, contract validation, and sorted
+    requirement interning (`callables/callable_values.rs`).
+*/
+
+public const INVALID_ID: u32 = 4294967295u32;
+
+public const CONST_NONE: u8 = 0u8;
+public const CONST_MACHINE_VALUE: u8 = 1u8;
+public const CONST_ALIAS: u8 = 2u8;
+
+public const ALIAS_NONE: u8 = 0u8;
+public const ALIAS_FOUND: u8 = 1u8;
+public const ALIAS_CYCLE: u8 = 2u8;
+
+public const TYPE_OTHER: u8 = 0u8;
+public const TYPE_CONSTRAINED: u8 = 1u8;
+public const TYPE_CALLABLE: u8 = 2u8;
+
+public data ConstInitRow [copy] {
+    kind: u8;
+    target_or_value_id: u32;
+    has_requirement: bool;
+}
+
+public data AliasLookupResult [copy] {
+    status: u8;
+    value_id: u32;
+}
+
+public data CallableTypeRow [copy] {
+    tag: u8;
+    child_or_contract: u32;
+}
+
+public data RuntimeCallMeta [copy] {
+    has_target_symbol: bool;
+    has_static_machine_param: bool;
+    has_receiver: bool;
+    has_static_req_dispatch: bool;
+    has_authored_machine_app: bool;
+    has_req_app: bool;
+    has_machine_args: bool;
+    callee_valid: bool;
+    contract_valid: bool;
+    contract_is_finite_family: bool;
+}
+
+public data RequirementSlot [copy] {
+    key: u64;
+    contract_handle: u32;
+}
+
+machine visited_contains_loop(
+    visited: @[u32],
+    len: u64,
+    target: u32,
+    idx: u64
+) -> bool
+    requires len <= visited.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx == len {
+        true -> false,
+        false ->
+            match visited[idx] == target {
+                true -> true,
+                false -> visited_contains_loop(visited, len, target, idx + 1u64)
+            }
+    }
+}
+
+machine follow_bound_callable_loop(
+    consts: @[ConstInitRow],
+    current: u32,
+    visited: @mutable [u32],
+    v_len: u64,
+    budget: u64
+) -> AliasLookupResult
+    requires v_len <= visited.length
+    terminates by budget
+{
+    let idx: u64 = current as u64;
+    match current == INVALID_ID || idx >= consts.length {
+        true -> AliasLookupResult { status: ALIAS_NONE, value_id: INVALID_ID },
+        false ->
+            match visited_contains_loop(@visited[..], v_len, current, 0u64) {
+                true -> AliasLookupResult { status: ALIAS_CYCLE, value_id: INVALID_ID },
+                false ->
+                    match budget == 0u64 {
+                        true -> AliasLookupResult { status: ALIAS_CYCLE, value_id: INVALID_ID },
+                        false -> {
+                            let row: ConstInitRow = consts[idx];
+                            match row.kind == CONST_MACHINE_VALUE && row.has_requirement {
+                                true -> AliasLookupResult { status: ALIAS_FOUND, value_id: row.target_or_value_id },
+                                false ->
+                                    match row.kind == CONST_ALIAS && row.target_or_value_id != INVALID_ID {
+                                        false -> AliasLookupResult { status: ALIAS_NONE, value_id: INVALID_ID },
+                                        true -> {
+                                            let next_v_len: u64 = match v_len < visited.length {
+                                                true -> {
+                                                    visited[v_len] = current;
+                                                    v_len + 1u64
+                                                },
+                                                false -> v_len
+                                            };
+                                            follow_bound_callable_loop(consts, row.target_or_value_id, visited, next_v_len, budget - 1u64)
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+public machine named_bound_callable_selection(
+    consts: @[ConstInitRow],
+    start_symbol: u32,
+    visited: @mutable [u32]
+) -> AliasLookupResult {
+    follow_bound_callable_loop(consts, start_symbol, visited, 0u64, 32u64)
+}
+
+machine peel_machine_value_contract_loop(
+    types: @[CallableTypeRow],
+    current: u32,
+    seen: @mutable [u32],
+    s_len: u64,
+    budget: u64
+) -> u32
+    requires s_len <= seen.length
+    terminates by budget
+{
+    let idx: u64 = current as u64;
+    match current == INVALID_ID || idx >= types.length || budget == 0u64 || visited_contains_loop(@seen[..], s_len, current, 0u64) {
+        true -> INVALID_ID,
+        false -> {
+            let row: CallableTypeRow = types[idx];
+            match row.tag == TYPE_CALLABLE {
+                true -> row.child_or_contract,
+                false ->
+                    match row.tag == TYPE_CONSTRAINED {
+                        false -> INVALID_ID,
+                        true -> {
+                            let next_s_len: u64 = match s_len < seen.length {
+                                true -> {
+                                    seen[s_len] = current;
+                                    s_len + 1u64
+                                },
+                                false -> s_len
+                            };
+                            peel_machine_value_contract_loop(types, row.child_or_contract, seen, next_s_len, budget - 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine peel_machine_value_contract(
+    types: @[CallableTypeRow],
+    start_type: u32,
+    seen: @mutable [u32]
+) -> u32 {
+    peel_machine_value_contract_loop(types, start_type, seen, 0u64, 32u64)
+}
+
+public machine validate_runtime_call_metadata(
+    meta: RuntimeCallMeta
+) -> bool {
+    let basic_conflict: bool = meta.has_target_symbol || meta.has_static_machine_param || meta.has_receiver || meta.has_static_req_dispatch || meta.has_req_app;
+    match basic_conflict || !meta.callee_valid || !meta.contract_valid {
+        true -> false,
+        false -> {
+            let needs_finite_family: bool = meta.has_authored_machine_app || meta.has_machine_args;
+            match needs_finite_family {
+                false -> true,
+                true -> meta.contract_is_finite_family
+            }
+        }
+    }
+}
+
+machine binary_search_req_loop(
+    slots: @[RequirementSlot],
+    lo: u64,
+    hi: u64,
+    key: u64,
+    budget: u64
+) -> u64
+    requires lo <= hi
+    requires hi <= slots.length
+    ensures result <= slots.length
+    terminates by budget
+{
+    match lo == hi || budget == 0u64 {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match mid >= lo && mid < hi {
+                false -> lo,
+                true ->
+                    match slots[mid].key < key {
+                        true -> binary_search_req_loop(slots, mid + 1u64, hi, key, budget - 1u64),
+                        false -> binary_search_req_loop(slots, lo, mid, key, budget - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine shift_right_loop(
+    slots: @mutable [RequirementSlot],
+    pos: u64,
+    insert_at: u64
+)
+    requires insert_at <= pos
+    requires pos < slots.length
+    terminates by pos - insert_at
+{
+    match pos == insert_at {
+        true -> {
+        },
+        false -> {
+            slots[pos] = slots[pos - 1u64];
+            shift_right_loop(slots, pos - 1u64, insert_at)
+        }
+    }
+}
+
+public data InternRequirementResult [copy] {
+    handle: u32;
+    new_len: u64;
+    inserted: bool;
+}
+
+public machine intern_requirement_sorted(
+    slots: @mutable [RequirementSlot],
+    len: u64,
+    key: u64,
+    next_handle: u32
+) -> InternRequirementResult
+    requires len <= slots.length
+    ensures result.new_len <= slots.length
+{
+    let pos: u64 = binary_search_req_loop(@slots[..], 0u64, len, key, 64u64);
+    match pos < len && slots[pos].key == key {
+        true -> InternRequirementResult {
+                handle: slots[pos].contract_handle,
+                new_len: len,
+                inserted: false
+            },
+        false ->
+            match len < slots.length && pos <= len {
+                false -> InternRequirementResult { handle: INVALID_ID, new_len: len, inserted: false },
+                true -> {
+                    shift_right_loop(slots, len, pos);
+                    slots[pos] = RequirementSlot { key: key, contract_handle: next_handle };
+                    InternRequirementResult { handle: next_handle, new_len: len + 1u64, inserted: true }
+                }
+            }
+    }
+}

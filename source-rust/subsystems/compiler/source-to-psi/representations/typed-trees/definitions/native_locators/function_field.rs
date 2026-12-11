@@ -88,10 +88,10 @@ pub fn validate_function_field_binding(
     else {
         return Err("function table dispatch requires a borrowed table".into());
     };
-    let referee = types.unconstrained_type_reference(*referee);
     if !access.is_readable() {
         return Err("function table dispatch requires permission to read the table".into());
     }
+    let referee = types.unconstrained_type_reference(*referee);
     // The parameter selects a complete representation. Its semantic record
     // supplies the field description while native admission selects the offset.
     typed
