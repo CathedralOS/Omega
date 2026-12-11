@@ -1517,6 +1517,45 @@ fn avx2_int256_instructions_round_trip() {
                     right_ymm: r2,
                     imm: 0xf0,
                 },
+                VminpsYmm {
+                    destination_ymm: r0,
+                    left_ymm: r1,
+                    right_ymm: r2,
+                },
+                VmaxpsYmm {
+                    destination_ymm: r0,
+                    left_ymm: r1,
+                    right_ymm: r2,
+                },
+                VcmppsYmm {
+                    destination_ymm: r0,
+                    left_ymm: r1,
+                    right_ymm: r2,
+                    predicate: 2,
+                },
+                VpandnYmm {
+                    destination_ymm: r0,
+                    left_ymm: r1,
+                    right_ymm: r2,
+                },
+                VpcmpeqdYmm {
+                    destination_ymm: r0,
+                    left_ymm: r1,
+                    right_ymm: r2,
+                },
+                VpslldImmYmm {
+                    destination_ymm: r0,
+                    source_ymm: r1,
+                    count: 28,
+                },
+                Vcvtdq2psYmm {
+                    destination_ymm: r0,
+                    source_ymm: r1,
+                },
+                Vcvttps2dqYmm {
+                    destination_ymm: r0,
+                    source_ymm: r1,
+                },
             ] {
                 let mut bytes = Vec::new();
                 instruction.encode(&mut bytes).unwrap();

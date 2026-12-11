@@ -389,6 +389,14 @@ fn packed_integer_immediates_round_trip_and_invalid_indices_are_refused() {
             operation: semantic_vocabulary::PackedFloatUnaryOperation::StoreLeF64x2,
             source: operand.clone(),
         },
+        OperationKind::PackedFloatUnary {
+            operation: semantic_vocabulary::PackedFloatUnaryOperation::ConvertF32x8ToI32x8Saturating,
+            source: operand.clone(),
+        },
+        OperationKind::PackedFloatUnary {
+            operation: semantic_vocabulary::PackedFloatUnaryOperation::ConvertI32x8ToF32x8,
+            source: operand.clone(),
+        },
         OperationKind::PackedIntegerTernary {
             operation: semantic_vocabulary::PackedIntegerTernaryOperation::TableLookup2U8x16,
             a: operand.clone(),
@@ -503,6 +511,16 @@ fn packed_integer_immediates_round_trip_and_invalid_indices_are_refused() {
         },
         OperationKind::PackedFloatBinary {
             operation: semantic_vocabulary::PackedFloatBinaryOperation::MaxF64x2,
+            left: operand.clone(),
+            right: operand.clone(),
+        },
+        OperationKind::PackedFloatBinary {
+            operation: semantic_vocabulary::PackedFloatBinaryOperation::MinF32x8,
+            left: operand.clone(),
+            right: operand.clone(),
+        },
+        OperationKind::PackedFloatBinary {
+            operation: semantic_vocabulary::PackedFloatBinaryOperation::MaxF32x8,
             left: operand.clone(),
             right: operand.clone(),
         },

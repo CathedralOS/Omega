@@ -808,6 +808,22 @@ impl<'t> Program<'t> {
             PackedIntegerPrimitive::MulF32x8 => crate::body::PackedIntegerOperation::FloatBinary(
                 semantic_vocabulary::PackedFloatBinaryOperation::MulF32x8,
             ),
+            PackedIntegerPrimitive::MinF32x8 => crate::body::PackedIntegerOperation::FloatBinary(
+                semantic_vocabulary::PackedFloatBinaryOperation::MinF32x8,
+            ),
+            PackedIntegerPrimitive::MaxF32x8 => crate::body::PackedIntegerOperation::FloatBinary(
+                semantic_vocabulary::PackedFloatBinaryOperation::MaxF32x8,
+            ),
+            PackedIntegerPrimitive::ConvertF32x8ToI32x8Saturating => {
+                crate::body::PackedIntegerOperation::FloatUnary(
+                    semantic_vocabulary::PackedFloatUnaryOperation::ConvertF32x8ToI32x8Saturating,
+                )
+            }
+            PackedIntegerPrimitive::ConvertI32x8ToF32x8 => {
+                crate::body::PackedIntegerOperation::FloatUnary(
+                    semantic_vocabulary::PackedFloatUnaryOperation::ConvertI32x8ToF32x8,
+                )
+            }
             PackedIntegerPrimitive::FmaF32x8 => crate::body::PackedIntegerOperation::FloatTernary(
                 semantic_vocabulary::PackedFloatTernaryOperation::FmaF32x8,
             ),

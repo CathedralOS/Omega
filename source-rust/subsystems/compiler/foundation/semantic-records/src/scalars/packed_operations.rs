@@ -265,6 +265,8 @@ pub enum PackedFloatUnaryOperation {
     StoreLeF32x4,
     LoadLeF64x2,
     StoreLeF64x2,
+    ConvertF32x8ToI32x8Saturating,
+    ConvertI32x8ToF32x8,
 }
 
 /// Binary packed IEEE-754 binary32 and binary64 operations.
@@ -291,6 +293,8 @@ pub enum PackedFloatBinaryOperation {
     MaxF32x4,
     MinF64x2,
     MaxF64x2,
+    MinF32x8,
+    MaxF32x8,
 }
 
 /// Ternary packed IEEE-754 binary32 and binary64 fused multiply-add operations.

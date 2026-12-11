@@ -1271,6 +1271,14 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedSllI16x16Reg { .. } => {
             MachineSemanticKind::PackedSllI16x16Reg
         }
+        SelectedInstructionKind::PackedMinF32x8Reg => MachineSemanticKind::PackedMinF32x8Reg,
+        SelectedInstructionKind::PackedMaxF32x8Reg => MachineSemanticKind::PackedMaxF32x8Reg,
+        SelectedInstructionKind::PackedConvertF32x8ToI32x8SaturatingReg => {
+            MachineSemanticKind::PackedConvertF32x8ToI32x8SaturatingReg
+        }
+        SelectedInstructionKind::PackedConvertI32x8ToF32x8Reg => {
+            MachineSemanticKind::PackedConvertI32x8ToF32x8Reg
+        }
         SelectedInstructionKind::PackedWidenU8x16ToI16x16Reg => {
             MachineSemanticKind::PackedWidenU8x16ToI16x16Reg
         }

@@ -1347,7 +1347,9 @@ pub(crate) fn emit(
                 ),
                 semantic_vocabulary::PackedFloatBinaryOperation::AddF32x8
                 | semantic_vocabulary::PackedFloatBinaryOperation::SubF32x8
-                | semantic_vocabulary::PackedFloatBinaryOperation::MulF32x8 => {
+                | semantic_vocabulary::PackedFloatBinaryOperation::MulF32x8
+                | semantic_vocabulary::PackedFloatBinaryOperation::MinF32x8
+                | semantic_vocabulary::PackedFloatBinaryOperation::MaxF32x8 => {
                     unreachable!("handled by emit_f32x8")
                 }
             };
@@ -1490,7 +1492,9 @@ pub(crate) fn emit(
                         .ok_or_else(invalid)?,
                 ),
                 semantic_vocabulary::PackedFloatUnaryOperation::SplatF32x8
-                | semantic_vocabulary::PackedFloatUnaryOperation::HsumF32x8 => {
+                | semantic_vocabulary::PackedFloatUnaryOperation::HsumF32x8
+                | semantic_vocabulary::PackedFloatUnaryOperation::ConvertF32x8ToI32x8Saturating
+                | semantic_vocabulary::PackedFloatUnaryOperation::ConvertI32x8ToF32x8 => {
                     unreachable!("handled by emit_f32x8")
                 }
             };

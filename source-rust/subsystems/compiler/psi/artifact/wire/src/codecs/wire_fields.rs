@@ -964,6 +964,8 @@ impl Field<semantic_vocabulary::PackedFloatUnaryOperation> for PackedFloatUnary 
             ConvertF16x8ToF32x8 => writer.u8(23),
             ConvertF32x4ToF16x4 => writer.u8(22),
             ConvertF32x8ToF16x8 => writer.u8(24),
+            ConvertF32x8ToI32x8Saturating => writer.u8(25),
+            ConvertI32x8ToF32x8 => writer.u8(26),
         }
         Ok(())
     }
@@ -999,6 +1001,8 @@ impl Field<semantic_vocabulary::PackedFloatUnaryOperation> for PackedFloatUnary 
             23 => ConvertF16x8ToF32x8,
             22 => ConvertF32x4ToF16x4,
             24 => ConvertF32x8ToF16x8,
+            25 => ConvertF32x8ToI32x8Saturating,
+            26 => ConvertI32x8ToF32x8,
             tag => return Err(CodecError::InvalidTag("PackedFloatUnaryOperation", tag)),
         })
     }
@@ -1033,6 +1037,8 @@ impl Field<semantic_vocabulary::PackedFloatBinaryOperation> for PackedFloatBinar
             MaxF32x4 => writer.u8(20),
             MinF64x2 => writer.u8(21),
             MaxF64x2 => writer.u8(22),
+            MinF32x8 => writer.u8(23),
+            MaxF32x8 => writer.u8(24),
         }
         Ok(())
     }
@@ -1062,6 +1068,8 @@ impl Field<semantic_vocabulary::PackedFloatBinaryOperation> for PackedFloatBinar
             20 => MaxF32x4,
             21 => MinF64x2,
             22 => MaxF64x2,
+            23 => MinF32x8,
+            24 => MaxF32x8,
             tag => return Err(CodecError::InvalidTag("PackedFloatBinaryOperation", tag)),
         })
     }

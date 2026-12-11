@@ -450,6 +450,8 @@ pub fn target_register_environment_identity(
         selected_keys.packed_convert_f16x8_to_f32x8_reg,
         selected_keys.packed_convert_f32x8_to_f16x8_reg,
         selected_keys.packed_hsum_f32x8_to_f32_reg,
+        selected_keys.packed_binary_256_clobber_ymm0_3_reg,
+        selected_keys.packed_unary_256_clobber_ymm0_3_reg,
         selected_keys.packed_sub_f32x4_reg,
         selected_keys.packed_mul_f32x4_reg,
         selected_keys.packed_fma_f32x4_reg,

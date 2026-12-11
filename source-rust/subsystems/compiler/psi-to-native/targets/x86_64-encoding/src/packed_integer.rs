@@ -1181,6 +1181,45 @@ pub enum Instruction {
         base: u8,
         disp: i32,
     },
+    VminpsYmm {
+        destination_ymm: u8,
+        left_ymm: u8,
+        right_ymm: u8,
+    },
+    VmaxpsYmm {
+        destination_ymm: u8,
+        left_ymm: u8,
+        right_ymm: u8,
+    },
+    VcmppsYmm {
+        destination_ymm: u8,
+        left_ymm: u8,
+        right_ymm: u8,
+        predicate: u8,
+    },
+    VpandnYmm {
+        destination_ymm: u8,
+        left_ymm: u8,
+        right_ymm: u8,
+    },
+    VpcmpeqdYmm {
+        destination_ymm: u8,
+        left_ymm: u8,
+        right_ymm: u8,
+    },
+    VpslldImmYmm {
+        destination_ymm: u8,
+        source_ymm: u8,
+        count: u8,
+    },
+    Vcvtdq2psYmm {
+        destination_ymm: u8,
+        source_ymm: u8,
+    },
+    Vcvttps2dqYmm {
+        destination_ymm: u8,
+        source_ymm: u8,
+    },
 }
 
 mod sse;

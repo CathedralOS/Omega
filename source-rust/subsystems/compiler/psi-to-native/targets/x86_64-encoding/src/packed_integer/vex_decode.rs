@@ -318,6 +318,81 @@ impl Instruction {
                         },
                         after_modrm,
                     ),
+                    (1, 0, false, 0x5d) => (
+                        Self::VminpsYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (1, 0, false, 0x5f) => (
+                        Self::VmaxpsYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (1, 0, false, 0xc2) => {
+                        let (&predicate, tail) = after_modrm.split_first()?;
+                        if predicate >= 32 {
+                            return None;
+                        }
+                        (
+                            Self::VcmppsYmm {
+                                destination_ymm: reg,
+                                left_ymm: vvvv,
+                                right_ymm: rm,
+                                predicate,
+                            },
+                            tail,
+                        )
+                    }
+                    (1, 1, false, 0xdf) => (
+                        Self::VpandnYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (1, 1, false, 0x76) => (
+                        Self::VpcmpeqdYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (1, 1, false, 0x72) if reg == 6 => {
+                        let (&count, tail) = after_modrm.split_first()?;
+                        if count >= 32 {
+                            return None;
+                        }
+                        (
+                            Self::VpslldImmYmm {
+                                destination_ymm: vvvv,
+                                source_ymm: rm,
+                                count,
+                            },
+                            tail,
+                        )
+                    }
+                    (1, 0, false, 0x5b) if vvvv == 0 => (
+                        Self::Vcvtdq2psYmm {
+                            destination_ymm: reg,
+                            source_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (1, 2, false, 0x5b) if vvvv == 0 => (
+                        Self::Vcvttps2dqYmm {
+                            destination_ymm: reg,
+                            source_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
                     (3, 1, false, 0x02) => {
                         let (&imm, tail) = after_modrm.split_first()?;
                         (

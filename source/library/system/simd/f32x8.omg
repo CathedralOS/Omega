@@ -4,8 +4,9 @@ use simd/simd.omg;
 use {omega}/language/core/hardware/cache_memory.omg as hints;
 
 // Portable 8-lane IEEE binary32 SIMD operations (256-bit width).
-// Core arithmetic (`splat`, `add`, `sub`, `mul`, `fma`, `reduce_sum`) lowers
-// directly to hardware 256-bit AVX/FMA3 YMM instructions on x86-64 and paired
+// Core arithmetic (`splat`, `add`, `sub`, `mul`, `fma`, `min`, `max`,
+// `from_i32x8`, `to_i32x8_saturating`, `reduce_sum`) lowers directly to
+// hardware 256-bit AVX/AVX2/FMA3 YMM instructions on x86-64 and paired
 // 128-bit NEON instructions on AArch64.
 
 public machine low(
@@ -215,46 +216,17 @@ public machine sqrt(
 public machine from_i32x8(
     input: @|simd|::Lanes<i32, 8>
 ) -> |simd|::Lanes<f32, 8> {
-    let lo: |simd|::Lanes<i32, 4> = |simd|::Lanes {
-        values: [
-            input.values[0],
-            input.values[1],
-            input.values[2],
-            input.values[3]
-        ]
-    };
-    let hi: |simd|::Lanes<i32, 4> = |simd|::Lanes {
-        values: [
-            input.values[4],
-            input.values[5],
-            input.values[6],
-            input.values[7]
-        ]
-    };
-    let o0: |simd|::Lanes<f32, 4> = |f32x4|::from_i32x4(@lo);
-    let o1: |simd|::Lanes<f32, 4> = |f32x4|::from_i32x4(@hi);
-    from_halves(@o0, @o1)
+    mutable values: [f32; 8];
+    asm { vcvtdq2ps_i32x8 values, input.values }
+    |simd|::Lanes { values: values }
 }
 
 public machine to_i32x8_saturating(
     input: @|simd|::Lanes<f32, 8>
 ) -> |simd|::Lanes<i32, 8> {
-    let l0: |simd|::Lanes<f32, 4> = low(input);
-    let l1: |simd|::Lanes<f32, 4> = high(input);
-    let o0: |simd|::Lanes<i32, 4> = |f32x4|::to_i32x4_saturating(@l0);
-    let o1: |simd|::Lanes<i32, 4> = |f32x4|::to_i32x4_saturating(@l1);
-    |simd|::Lanes {
-        values: [
-            o0.values[0],
-            o0.values[1],
-            o0.values[2],
-            o0.values[3],
-            o1.values[0],
-            o1.values[1],
-            o1.values[2],
-            o1.values[3]
-        ]
-    }
+    mutable values: [i32; 8];
+    asm { vcvttps2dq_f32x8 values, input.values }
+    |simd|::Lanes { values: values }
 }
 
 public machine neg(
@@ -281,26 +253,18 @@ public machine min(
     left: @|simd|::Lanes<f32, 8>,
     right: @|simd|::Lanes<f32, 8>
 ) -> |simd|::Lanes<f32, 8> {
-    let l0: |simd|::Lanes<f32, 4> = low(left);
-    let r0: |simd|::Lanes<f32, 4> = low(right);
-    let l1: |simd|::Lanes<f32, 4> = high(left);
-    let r1: |simd|::Lanes<f32, 4> = high(right);
-    let o0: |simd|::Lanes<f32, 4> = |f32x4|::min(@l0, @r0);
-    let o1: |simd|::Lanes<f32, 4> = |f32x4|::min(@l1, @r1);
-    from_halves(@o0, @o1)
+    mutable values: [f32; 8];
+    asm { min_f32x8 values, left.values, right.values }
+    |simd|::Lanes { values: values }
 }
 
 public machine max(
     left: @|simd|::Lanes<f32, 8>,
     right: @|simd|::Lanes<f32, 8>
 ) -> |simd|::Lanes<f32, 8> {
-    let l0: |simd|::Lanes<f32, 4> = low(left);
-    let r0: |simd|::Lanes<f32, 4> = low(right);
-    let l1: |simd|::Lanes<f32, 4> = high(left);
-    let r1: |simd|::Lanes<f32, 4> = high(right);
-    let o0: |simd|::Lanes<f32, 4> = |f32x4|::max(@l0, @r0);
-    let o1: |simd|::Lanes<f32, 4> = |f32x4|::max(@l1, @r1);
-    from_halves(@o0, @o1)
+    mutable values: [f32; 8];
+    asm { max_f32x8 values, left.values, right.values }
+    |simd|::Lanes { values: values }
 }
 
 public machine clamp(
