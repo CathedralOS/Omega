@@ -1202,6 +1202,12 @@ pub enum Instruction {
         right_ymm: u8,
         predicate: u8,
     },
+    /// AVX-VNNI wrapping dot product of unsigned and signed bytes.
+    VpdpbusdYmm {
+        accumulator_ymm: u8,
+        unsigned_bytes_ymm: u8,
+        signed_bytes_ymm: u8,
+    },
     VpandnYmm {
         destination_ymm: u8,
         left_ymm: u8,

@@ -1901,6 +1901,22 @@ impl Instruction {
                     None
                 }
             }
+            Self::VpdpbusdYmm {
+                accumulator_ymm,
+                unsigned_bytes_ymm,
+                signed_bytes_ymm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                is_256: true,
+                vvvv: unsigned_bytes_ymm,
+                opcode: 0x50,
+                reg: accumulator_ymm,
+                rm: signed_bytes_ymm,
+                mem_disp: None,
+                imm8: None,
+            }),
             Self::VpandnYmm {
                 destination_ymm,
                 left_ymm,

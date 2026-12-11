@@ -1575,6 +1575,22 @@ fn avx2_int256_instructions_round_trip() {
     }
     // Spot-check canonical Intel encodings for 256-bit YMM forms.
     assert_eq!(
+        encode_check(VpdpbusdYmm {
+            accumulator_ymm: 0,
+            unsigned_bytes_ymm: 1,
+            signed_bytes_ymm: 2,
+        }),
+        [0xc4, 0xe2, 0x75, 0x50, 0xc2]
+    );
+    assert_eq!(
+        encode_check(VpdpbusdYmm {
+            accumulator_ymm: 9,
+            unsigned_bytes_ymm: 10,
+            signed_bytes_ymm: 11,
+        }),
+        [0xc4, 0x42, 0x2d, 0x50, 0xcb]
+    );
+    assert_eq!(
         encode_check(VpaddwYmm {
             destination_ymm: 0,
             left_ymm: 1,

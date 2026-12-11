@@ -349,6 +349,14 @@ impl Instruction {
                             tail,
                         )
                     }
+                    (2, 1, false, 0x50) => (
+                        Self::VpdpbusdYmm {
+                            accumulator_ymm: reg,
+                            unsigned_bytes_ymm: vvvv,
+                            signed_bytes_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
                     (1, 1, false, 0xdf) => (
                         Self::VpandnYmm {
                             destination_ymm: reg,
