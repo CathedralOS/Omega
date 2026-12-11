@@ -10,7 +10,7 @@ use super::{
     Context, CoreError, box_body_type, infer_leaf_type, inferred_sort, inferred_sort_is_strict,
 };
 use crate::conversion::{Budget, weak_head_normalize};
-use crate::substitution::{FastHashMap, shift, substitute};
+use crate::substitution::{shift, substitute};
 use crate::term::{Sort, Term, TermArena, TermHandle};
 use driver::{drive_in_context, drive_in_mut_context};
 
@@ -184,6 +184,185 @@ pub(crate) fn check_proof_evidence_context_with_cache(
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct InferenceScope(usize);
 
+trait FlatMapKey: Copy + Eq {
+    fn hash_slot(self) -> usize;
+}
+
+impl FlatMapKey for TermHandle {
+    #[inline]
+    fn hash_slot(self) -> usize {
+        let k = (self.arena_index() as u64) | ((self.generation() as u64) << 32);
+        let h = k.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        (h ^ (h >> 32)) as usize
+    }
+}
+
+impl FlatMapKey for (InferenceScope, TermHandle) {
+    #[inline]
+    fn hash_slot(self) -> usize {
+        let a = self.0.0 as u64;
+        let b = (self.1.arena_index() as u64) | ((self.1.generation() as u64) << 32);
+        let h = a.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ b.wrapping_mul(0x517c_c1b7_2722_0a95);
+        (h ^ (h >> 32)) as usize
+    }
+}
+
+const FLAT_MAP_LINEAR_LIMIT: usize = 8;
+
+/// Flat open-addressed table staying zero-allocation when empty, scanning
+/// linearly up to 8 entries without a bucket table, and spilling to a
+/// power-of-two `buckets: Vec<u32>` (`0` = empty, `entry - 1` = index in
+/// `entries`) for larger scopes while retaining capacity across `clear()`.
+struct FlatOpenMap<K: FlatMapKey, V: Copy> {
+    entries: Vec<(K, V)>,
+    buckets: Vec<u32>,
+}
+
+impl<K: FlatMapKey, V: Copy> Default for FlatOpenMap<K, V> {
+    #[inline]
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+            buckets: Vec::new(),
+        }
+    }
+}
+
+impl<K: FlatMapKey, V: Copy> FlatOpenMap<K, V> {
+    #[inline]
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    #[cfg(test)]
+    #[inline]
+    fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    #[inline]
+    fn clear(&mut self) {
+        if !self.entries.is_empty() {
+            self.entries.clear();
+            if !self.buckets.is_empty() {
+                self.buckets.fill(0);
+            }
+        }
+    }
+
+    #[inline]
+    fn get(&self, key: K) -> Option<V> {
+        if self.buckets.is_empty() {
+            for &(k, v) in &self.entries {
+                if k == key {
+                    return Some(v);
+                }
+            }
+            return None;
+        }
+        let mask = self.buckets.len() - 1;
+        let mut slot = key.hash_slot() & mask;
+        loop {
+            let entry = self.buckets[slot];
+            if entry == 0 {
+                return None;
+            }
+            let (k, v) = self.entries[(entry - 1) as usize];
+            if k == key {
+                return Some(v);
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+
+    #[inline]
+    fn insert(&mut self, key: K, value: V) {
+        if self.buckets.is_empty() {
+            for (k, v) in &mut self.entries {
+                if *k == key {
+                    *v = value;
+                    return;
+                }
+            }
+            if self.entries.len() < FLAT_MAP_LINEAR_LIMIT {
+                self.entries.push((key, value));
+                return;
+            }
+            self.grow_buckets(32);
+        }
+        if (self.entries.len() + 1) * 2 > self.buckets.len() {
+            let new_len = (self.buckets.len() * 2).max(32);
+            self.grow_buckets(new_len);
+        }
+        let mask = self.buckets.len() - 1;
+        let mut slot = key.hash_slot() & mask;
+        loop {
+            let entry = self.buckets[slot];
+            if entry == 0 {
+                self.entries.push((key, value));
+                debug_assert!(self.entries.len() <= u32::MAX as usize);
+                self.buckets[slot] = self.entries.len() as u32;
+                return;
+            }
+            let idx = (entry - 1) as usize;
+            if self.entries[idx].0 == key {
+                self.entries[idx].1 = value;
+                return;
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+
+    #[inline]
+    fn get_or_insert(&mut self, key: K, default: V) -> V {
+        if self.buckets.is_empty() {
+            for &(k, v) in &self.entries {
+                if k == key {
+                    return v;
+                }
+            }
+            if self.entries.len() < FLAT_MAP_LINEAR_LIMIT {
+                self.entries.push((key, default));
+                return default;
+            }
+            self.grow_buckets(32);
+        }
+        if (self.entries.len() + 1) * 2 > self.buckets.len() {
+            let new_len = (self.buckets.len() * 2).max(32);
+            self.grow_buckets(new_len);
+        }
+        let mask = self.buckets.len() - 1;
+        let mut slot = key.hash_slot() & mask;
+        loop {
+            let entry = self.buckets[slot];
+            if entry == 0 {
+                self.entries.push((key, default));
+                debug_assert!(self.entries.len() <= u32::MAX as usize);
+                self.buckets[slot] = self.entries.len() as u32;
+                return default;
+            }
+            let (k, v) = self.entries[(entry - 1) as usize];
+            if k == key {
+                return v;
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+
+    fn grow_buckets(&mut self, new_len: usize) {
+        self.buckets.clear();
+        self.buckets.resize(new_len, 0);
+        let mask = new_len - 1;
+        for (index, &(key, _)) in self.entries.iter().enumerate() {
+            let mut slot = key.hash_slot() & mask;
+            while self.buckets[slot] != 0 {
+                slot = (slot + 1) & mask;
+            }
+            self.buckets[slot] = (index + 1) as u32;
+        }
+    }
+}
+
 /// One drive keeps its signature, universe scope and initial bindings.
 /// Inference and comparison can both extend that context. Distinguish
 /// their actual local bindings even at the same depth.
@@ -191,11 +370,11 @@ struct InferenceScope(usize);
 pub(crate) struct InferredTypes {
     initial_bindings: usize,
     base_len: u32,
-    scopes: FastHashMap<(InferenceScope, TermHandle), InferenceScope>,
+    scopes: FlatOpenMap<(InferenceScope, TermHandle), InferenceScope>,
     active_bindings: Vec<(TermHandle, InferenceScope)>,
-    prefix_scope_zero: FastHashMap<TermHandle, TermHandle>,
+    prefix_scope_zero: FlatOpenMap<TermHandle, TermHandle>,
     scope_zero: Vec<Option<(u32, TermHandle)>>,
-    types: FastHashMap<(InferenceScope, TermHandle), TermHandle>,
+    types: FlatOpenMap<(InferenceScope, TermHandle), TermHandle>,
 }
 
 impl InferredTypes {
@@ -234,7 +413,7 @@ impl InferredTypes {
         if scope.0 == 0 {
             let idx = term.arena_index();
             if idx <= self.base_len {
-                return self.prefix_scope_zero.get(&term).copied();
+                return self.prefix_scope_zero.get(term);
             }
             let (generation, ty) = self
                 .scope_zero
@@ -243,7 +422,7 @@ impl InferredTypes {
                 .flatten()?;
             (generation == term.generation()).then_some(ty)
         } else {
-            self.types.get(&(scope, term)).copied()
+            self.types.get((scope, term))
         }
     }
 
@@ -288,7 +467,7 @@ impl InferredTypes {
             .map_or(InferenceScope(0), |&(_, scope)| scope);
         for &binding in &bindings[common..] {
             let next = InferenceScope(self.scopes.len() + 1);
-            scope = *self.scopes.entry((scope, binding)).or_insert(next);
+            scope = self.scopes.get_or_insert((scope, binding), next);
             self.active_bindings.push((binding, scope));
         }
         scope
@@ -312,6 +491,43 @@ fn only_binders_introduced_during_inference_receive_scope_keys() {
     assert_eq!(inferred.scope(&context.extend(two)), first);
     assert_eq!(inferred.scope(&context), base);
     assert_eq!(inferred.scopes.len(), 2);
+}
+
+#[test]
+fn flat_inferred_types_spills_buckets_and_preserves_scope_zero_across_clear_scoped() {
+    let mut arena = TermArena::new();
+    let base_ty = arena.insert(Term::Two);
+    let mut context = Context::empty();
+    let mut inferred = InferredTypes::for_arena(&arena);
+    inferred.insert(InferenceScope(0), base_ty, base_ty);
+    assert_eq!(inferred.get(InferenceScope(0), base_ty), Some(base_ty));
+
+    // Create 20 distinct scopes (> FLAT_MAP_LINEAR_LIMIT = 8) so both `scopes`
+    // and `types` spill and rehash their open-addressed bucket tables.
+    let mut handles = Vec::new();
+    let mut scope_ids = Vec::new();
+    for i in 0..20u32 {
+        let v = arena.insert(Term::Variable(i));
+        handles.push(v);
+        let sc = inferred.scope(&context.extend(v));
+        scope_ids.push(sc);
+        inferred.insert(sc, v, base_ty);
+    }
+    for (idx, (&v, &sc)) in handles.iter().zip(scope_ids.iter()).enumerate() {
+        assert_eq!(inferred.scope(&context.extend(v)), sc, "scope {idx}");
+        assert_eq!(inferred.get(sc, v), Some(base_ty));
+    }
+    // `clear_scoped` wipes scoped entries & trie but retains scope-zero cache.
+    inferred.clear_scoped();
+    assert!(inferred.scopes.is_empty());
+    assert_eq!(inferred.get(InferenceScope(0), base_ty), Some(base_ty));
+    assert_eq!(inferred.get(scope_ids[0], handles[0]), None);
+    // Re-inserting into cleared spilled buckets works cleanly.
+    context.bindings.push(handles[0]);
+    let reopened = inferred.scope(&context);
+    assert_eq!(reopened, InferenceScope(1));
+    inferred.insert(reopened, handles[0], handles[1]);
+    assert_eq!(inferred.get(reopened, handles[0]), Some(handles[1]));
 }
 
 enum Formation {
