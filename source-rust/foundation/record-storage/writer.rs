@@ -270,9 +270,9 @@ impl RecordWriter {
         pointer: *const T,
         length: usize,
     ) -> Result<(u64, bool), RecordError> {
-        let key = (TypeId::of::<T>(), pointer.cast::<()>() as usize, length);
-        if let Some(identity) = self.shared_values.get(&key) {
-            return Ok((*identity, false));
+        let shared_value_key = (TypeId::of::<T>(), pointer.cast::<()>() as usize, length);
+        if let Some(existing_identity) = self.shared_values.get(&shared_value_key) {
+            return Ok((*existing_identity, false));
         }
         if self
             .external
@@ -284,11 +284,11 @@ impl RecordWriter {
             .remaining_elements
             .checked_sub(1)
             .ok_or_else(|| self.error("shared object limit exceeded"))?;
-        let identity = u64::try_from(self.shared_values.len())
+        let new_identity = u64::try_from(self.shared_values.len())
             .ok()
             .and_then(|value| value.checked_add(1))
             .ok_or_else(|| self.error("shared object identity overflow"))?;
-        self.shared_values.insert(key, identity);
-        Ok((identity, true))
+        self.shared_values.insert(shared_value_key, new_identity);
+        Ok((new_identity, true))
     }
 }
