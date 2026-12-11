@@ -1,0 +1,8 @@
+use traversal_and_denotation_test.omg as tdtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "proof_admission_traversal_and_denotation" };
+    _ = builder.tests.group::<|tdtest|::TraversalAndDenotationTests::run>();
+}

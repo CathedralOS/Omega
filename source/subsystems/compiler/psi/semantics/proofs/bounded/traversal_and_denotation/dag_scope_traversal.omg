@@ -1,0 +1,394 @@
+// Pure Omega port of proof-admission iterative DAG traversal with zero-stack
+// leaf fast path and ambient vs. local-scope memoization.
+// Mirrors: `source-rust/subsystems/compiler/psi/semantics/proofs/bounded/proof/traversal.rs`.
+
+public data ProofRuleKind [copy] {
+    case LeafPrimitive;
+    case LeafAssumption;
+    case Unary;
+    case Binary;
+    case ImplicationIntro;
+}
+
+public data ProofDagNode [copy] {
+    rule: ProofRuleKind;
+    assumption_index: u64;
+    child_a: u64;
+    child_b: u64;
+}
+
+public data TraversalResult [copy] {
+    ok: bool;
+    nodes_checked: u64;
+    cache_hits: u64;
+    used_leaf_fast_path: bool;
+}
+
+machine is_leaf_rule(
+    rule: ProofRuleKind
+) -> bool {
+    match rule {
+        ProofRuleKind::LeafPrimitive -> true,
+        ProofRuleKind::LeafAssumption -> true,
+        _ -> false
+    }
+}
+
+machine is_verified_in(
+    visited_flag: @[bool],
+    visited_scope: @[u64],
+    node_id: u64,
+    active_scope: u64
+) -> u8 {
+    match node_id >= visited_flag.length || node_id >= visited_scope.length {
+        true -> 0u8,
+        false ->
+            match !visited_flag[node_id] {
+                true -> 0u8,
+                false ->
+                    match visited_scope[node_id] == 0u64 {
+                        true -> 1u8,
+                        false ->
+                            match active_scope != 0u64 && visited_scope[node_id] == active_scope {
+                                true -> 2u8,
+                                false -> 0u8
+                            }
+                    }
+            }
+    }
+}
+
+machine run_traversal(
+    nodes: @[ProofDagNode],
+    ambient_count: u64,
+    visited_scope: @mutable [u64],
+    visited_flag: @mutable [bool],
+    work_node: @mutable [u64],
+    work_kind: @mutable [u8],
+    work_len: u64,
+    scope_stack: @mutable [u64],
+    scope_len: u64,
+    next_scope: u64,
+    local_flags: @mutable [bool],
+    local_len: u64,
+    checked: u64,
+    hits: u64,
+    fuel: u64
+) -> TraversalResult
+    terminates by fuel
+{
+    match fuel == 0u64 {
+        true -> TraversalResult {
+                ok: false,
+                nodes_checked: checked,
+                cache_hits: hits,
+                used_leaf_fast_path: false
+            },
+        false ->
+            match work_len == 0u64 {
+                true -> TraversalResult {
+                        ok: true,
+                        nodes_checked: checked,
+                        cache_hits: hits,
+                        used_leaf_fast_path: false
+                    },
+                false -> {
+                    let top: u64 = work_len - 1u64;
+                    match top >= work_node.length || top >= work_kind.length || scope_len == 0u64 || scope_len > scope_stack.length || local_len == 0u64
+                            || local_len > local_flags.length {
+                        true -> TraversalResult {
+                                ok: false,
+                                nodes_checked: checked,
+                                cache_hits: hits,
+                                used_leaf_fast_path: false
+                            },
+                        false -> {
+                            let nid: u64 = work_node[top];
+                            let kind: u8 = work_kind[top];
+                            let active_scope: u64 = scope_stack[scope_len - 1u64];
+                            // 0 = Enter, 1 = Post, 2 = PushScope, 3 = PopScope
+                            match kind == 2u8 {
+                                true ->
+                                    match scope_len >= scope_stack.length || next_scope > 4294967295u64 {
+                                        true -> TraversalResult {
+                                                ok: false,
+                                                nodes_checked: checked,
+                                                cache_hits: hits,
+                                                used_leaf_fast_path: false
+                                            },
+                                        false -> {
+                                            scope_stack[scope_len] = next_scope;
+                                            run_traversal(
+                                                nodes,
+                                                ambient_count,
+                                                visited_scope,
+                                                visited_flag,
+                                                work_node,
+                                                work_kind,
+                                                top,
+                                                scope_stack,
+                                                scope_len + 1u64,
+                                                next_scope + 1u64,
+                                                local_flags,
+                                                local_len,
+                                                checked,
+                                                hits,
+                                                fuel - 1u64
+                                            )
+                                        }
+                                    },
+                                false ->
+                                    match kind == 3u8 {
+                                        true ->
+                                            match scope_len <= 1u64 {
+                                                true -> TraversalResult {
+                                                        ok: false,
+                                                        nodes_checked: checked,
+                                                        cache_hits: hits,
+                                                        used_leaf_fast_path: false
+                                                    },
+                                                false ->
+                                                    run_traversal(
+                                                        nodes,
+                                                        ambient_count,
+                                                        visited_scope,
+                                                        visited_flag,
+                                                        work_node,
+                                                        work_kind,
+                                                        top,
+                                                        scope_stack,
+                                                        scope_len - 1u64,
+                                                        next_scope,
+                                                        local_flags,
+                                                        local_len,
+                                                        checked,
+                                                        hits,
+                                                        fuel - 1u64
+                                                    )
+                                            },
+                                        false ->
+                                            match kind == 0u8 {
+                                                true ->
+                                                    match nid >= nodes.length {
+                                                        true ->
+                                                            TraversalResult {
+                                                                ok: false,
+                                                                nodes_checked: checked,
+                                                                cache_hits: hits,
+                                                                used_leaf_fast_path: false
+                                                            },
+                                                        false -> {
+                                                            let cache_state: u8 = is_verified_in(visited_flag, visited_scope, nid, active_scope);
+                                                            match cache_state != 0u8 {
+                                                                true -> {
+                                                                    match cache_state == 2u8 {
+                                                                        true -> {
+                                                                            local_flags[local_len - 1u64] = true;
+                                                                        },
+                                                                        false -> {
+                                                                        }
+                                                                    };
+                                                                    let next_hits: u64 = match hits <= 4294967295u64 {
+                                                                        true -> hits + 1u64,
+                                                                        false -> hits
+                                                                    };
+                                                                    run_traversal(
+                                                                        nodes,
+                                                                        ambient_count,
+                                                                        visited_scope,
+                                                                        visited_flag,
+                                                                        work_node,
+                                                                        work_kind,
+                                                                        top,
+                                                                        scope_stack,
+                                                                        scope_len,
+                                                                        next_scope,
+                                                                        local_flags,
+                                                                        local_len,
+                                                                        checked,
+                                                                        next_hits,
+                                                                        fuel - 1u64
+                                                                    )
+                                                                },
+                                                                false ->
+                                                                    match local_len >= local_flags.length || work_node.length < 4u64 || top > work_node.length - 4u64
+                                                                            || work_kind.length < 4u64 || top > work_kind.length - 4u64 {
+                                                                        true ->
+                                                                            TraversalResult {
+                                                                                ok: false,
+                                                                                nodes_checked: checked,
+                                                                                cache_hits: hits,
+                                                                                used_leaf_fast_path: false
+                                                                            },
+                                                                        false -> {
+                                                                            local_flags[local_len] = false;
+                                                                            work_node[top] = nid;
+                                                                            work_kind[top] = 1u8;
+                                                                            let node: ProofDagNode = nodes[nid];
+                                                                            let pushed_len: u64 = match node.rule {
+                                                                                ProofRuleKind::LeafPrimitive -> top + 1u64,
+                                                                                ProofRuleKind::LeafAssumption -> top + 1u64,
+                                                                                ProofRuleKind::Unary -> {
+                                                                                    work_node[top + 1u64] = node.child_a;
+                                                                                    work_kind[top + 1u64] = 0u8;
+                                                                                    top + 2u64
+                                                                                },
+                                                                                ProofRuleKind::Binary -> {
+                                                                                    work_node[top + 1u64] = node.child_b;
+                                                                                    work_kind[top + 1u64] = 0u8;
+                                                                                    work_node[top + 2u64] = node.child_a;
+                                                                                    work_kind[top + 2u64] = 0u8;
+                                                                                    top + 3u64
+                                                                                },
+                                                                                ProofRuleKind::ImplicationIntro -> {
+                                                                                    work_node[top + 1u64] = 0u64;
+                                                                                    work_kind[top + 1u64] = 3u8;
+                                                                                    work_node[top + 2u64] = node.child_a;
+                                                                                    work_kind[top + 2u64] = 0u8;
+                                                                                    work_node[top + 3u64] = 0u64;
+                                                                                    work_kind[top + 3u64] = 2u8;
+                                                                                    top + 4u64
+                                                                                }
+                                                                            };
+                                                                            run_traversal(
+                                                                                nodes,
+                                                                                ambient_count,
+                                                                                visited_scope,
+                                                                                visited_flag,
+                                                                                work_node,
+                                                                                work_kind,
+                                                                                pushed_len,
+                                                                                scope_stack,
+                                                                                scope_len,
+                                                                                next_scope,
+                                                                                local_flags,
+                                                                                local_len + 1u64,
+                                                                                checked,
+                                                                                hits,
+                                                                                fuel - 1u64
+                                                                            )
+                                                                        }
+                                                                    }
+                                                            }
+                                                        }
+                                                    },
+                                                false ->
+                                                    match nid >= nodes.length || nid >= visited_flag.length || nid >= visited_scope.length || local_len <= 1u64 {
+                                                        true ->
+                                                            TraversalResult {
+                                                                ok: false,
+                                                                nodes_checked: checked,
+                                                                cache_hits: hits,
+                                                                used_leaf_fast_path: false
+                                                            },
+                                                        false -> {
+                                                            let node: ProofDagNode = nodes[nid];
+                                                            let child_used_local: bool = local_flags[local_len - 1u64];
+                                                            let self_local: bool = match node.rule {
+                                                                ProofRuleKind::LeafAssumption -> node.assumption_index >= ambient_count,
+                                                                ProofRuleKind::ImplicationIntro -> true,
+                                                                _ -> false
+                                                            };
+                                                            let node_uses_local: bool = child_used_local || self_local;
+                                                            local_flags[local_len - 2u64] = local_flags[local_len - 2u64] || node_uses_local;
+                                                            visited_flag[nid] = true;
+                                                            visited_scope[nid] = match node_uses_local {
+                                                                true -> active_scope,
+                                                                false -> 0u64
+                                                            };
+                                                            let next_checked: u64 = match checked <= 4294967295u64 {
+                                                                true -> checked + 1u64,
+                                                                false -> checked
+                                                            };
+                                                            run_traversal(
+                                                                nodes,
+                                                                ambient_count,
+                                                                visited_scope,
+                                                                visited_flag,
+                                                                work_node,
+                                                                work_kind,
+                                                                top,
+                                                                scope_stack,
+                                                                scope_len,
+                                                                next_scope,
+                                                                local_flags,
+                                                                local_len - 1u64,
+                                                                next_checked,
+                                                                hits,
+                                                                fuel - 1u64
+                                                            )
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine check_proof_dag(
+    nodes: @[ProofDagNode],
+    root: u64,
+    ambient_count: u64,
+    visited_scope: @mutable [u64],
+    visited_flag: @mutable [bool],
+    work_node: @mutable [u64],
+    work_kind: @mutable [u8],
+    scope_stack: @mutable [u64],
+    local_flags: @mutable [bool]
+) -> TraversalResult {
+    match root >= nodes.length {
+        true -> TraversalResult {
+                ok: false,
+                nodes_checked: 0u64,
+                cache_hits: 0u64,
+                used_leaf_fast_path: false
+            },
+        false -> {
+            let root_node: ProofDagNode = nodes[root];
+            match is_leaf_rule(root_node.rule) {
+                true -> TraversalResult {
+                        ok: true,
+                        nodes_checked: 1u64,
+                        cache_hits: 0u64,
+                        used_leaf_fast_path: true
+                    },
+                false ->
+                    match work_node.length == 0u64 || work_kind.length == 0u64 || scope_stack.length == 0u64 || local_flags.length == 0u64 {
+                        true -> TraversalResult {
+                                ok: false,
+                                nodes_checked: 0u64,
+                                cache_hits: 0u64,
+                                used_leaf_fast_path: false
+                            },
+                        false -> {
+                            work_node[0u64] = root;
+                            work_kind[0u64] = 0u8;
+                            scope_stack[0u64] = 0u64;
+                            local_flags[0u64] = false;
+                            run_traversal(
+                                nodes,
+                                ambient_count,
+                                visited_scope,
+                                visited_flag,
+                                work_node,
+                                work_kind,
+                                1u64,
+                                scope_stack,
+                                1u64,
+                                1u64,
+                                local_flags,
+                                1u64,
+                                0u64,
+                                0u64,
+                                256u64
+                            )
+                        }
+                    }
+            }
+        }
+    }
+}

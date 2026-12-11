@@ -279,7 +279,8 @@ fn checked_value_equalities<'input>(
     equations: impl IntoIterator<Item = &'input Proposition>,
     budget: &mut Budget,
 ) -> Result<value_equalities::ValueEqualities<'input>, PredicateDenotationError> {
-    let mut checked_equations = Vec::new();
+    let equations = equations.into_iter();
+    let mut checked_equations = Vec::with_capacity(equations.size_hint().0);
     for equation in equations {
         budget.proposition(equation, 0)?;
         context
@@ -334,25 +335,26 @@ fn normalize_cow<'a>(
         return Ok((Cow::Owned(denotation), true));
     }
     match proposition {
-        // Two float literals are identical exactly when their bits are.
-        Proposition::DeclarationIdentity(clause)
-            if clause.raw_float_literal_identity().is_some() =>
-        {
-            Ok((
-                Cow::Owned(match clause.raw_float_literal_identity() {
-                    Some(true) => Proposition::Truth,
-                    _ => Proposition::Falsehood,
-                }),
-                true,
-            ))
-        }
-        // An input is identical to itself.
-        Proposition::DeclarationIdentity(clause)
+        Proposition::DeclarationIdentity(clause) => {
+            // Two float literals are identical exactly when their bits are.
+            if let Some(equal) = clause.raw_float_literal_identity() {
+                return Ok((
+                    Cow::Owned(if equal {
+                        Proposition::Truth
+                    } else {
+                        Proposition::Falsehood
+                    }),
+                    true,
+                ));
+            }
+            // An input is identical to itself.
             if clause.is_portable()
                 && clause.values.get(clause.left as usize)
-                    == clause.values.get(clause.right as usize) =>
-        {
-            Ok((Cow::Owned(Proposition::Truth), true))
+                    == clause.values.get(clause.right as usize)
+            {
+                return Ok((Cow::Owned(Proposition::Truth), true));
+            }
+            Ok((Cow::Borrowed(proposition), false))
         }
         Proposition::Equal(left, right) if left.scalar_type() == ScalarType::Boolean => {
             if boolean_atom(left)

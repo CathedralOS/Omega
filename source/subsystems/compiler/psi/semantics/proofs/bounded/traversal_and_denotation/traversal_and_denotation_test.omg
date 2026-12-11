@@ -1,0 +1,141 @@
+use dag_scope_traversal.omg as dst;
+use denotation_canonical.omg as dc;
+
+public trait TraversalAndDenotationTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_proof_dag_leaf_fast_path_and_scoped_memoization()
+    satisfies TraversalAndDenotationTests::run
+    crashes? Trap
+{
+    // DAG:
+    // 0: LeafPrimitive (ambient shared leaf)
+    // 1: LeafAssumption(index=2) (local assumption when ambient_count=2)
+    // 2: ImplicationIntro(body=0) (uses ambient leaf 0)
+    // 3: Binary(child_a=2, child_b=0) (0 reused from ambient cache after scope pop!)
+    // 4: Binary(child_a=1, child_b=0)
+    let nodes: [|dst|::ProofDagNode; 5] = [
+        |dst|::ProofDagNode {
+            rule: |dst|::ProofRuleKind::LeafPrimitive,
+            assumption_index: 0u64,
+            child_a: 0u64,
+            child_b: 0u64
+        },
+        |dst|::ProofDagNode {
+            rule: |dst|::ProofRuleKind::LeafAssumption,
+            assumption_index: 2u64,
+            child_a: 0u64,
+            child_b: 0u64
+        },
+        |dst|::ProofDagNode {
+            rule: |dst|::ProofRuleKind::ImplicationIntro,
+            assumption_index: 0u64,
+            child_a: 0u64,
+            child_b: 0u64
+        },
+        |dst|::ProofDagNode {
+            rule: |dst|::ProofRuleKind::Binary,
+            assumption_index: 0u64,
+            child_a: 2u64,
+            child_b: 0u64
+        },
+        |dst|::ProofDagNode {
+            rule: |dst|::ProofRuleKind::Binary,
+            assumption_index: 0u64,
+            child_a: 1u64,
+            child_b: 0u64
+        }
+    ];
+    mutable v_scope: [u64; 8] = zero_value::<[u64; 8]>();
+    mutable v_flag: [bool; 8] = zero_value::<[bool; 8]>();
+    mutable w_node: [u64; 32] = zero_value::<[u64; 32]>();
+    mutable w_kind: [u8; 32] = zero_value::<[u8; 32]>();
+    mutable s_stack: [u64; 16] = zero_value::<[u64; 16]>();
+    mutable l_flags: [bool; 16] = zero_value::<[bool; 16]>();
+
+    // Leaf fast path on node 0
+    let r_leaf: |dst|::TraversalResult = |dst|::check_proof_dag(
+        @nodes[..],
+        0u64,
+        2u64,
+        @mutable v_scope[..],
+        @mutable v_flag[..],
+        @mutable w_node[..],
+        @mutable w_kind[..],
+        @mutable s_stack[..],
+        @mutable l_flags[..]
+    );
+    require_true(r_leaf.ok && r_leaf.used_leaf_fast_path && r_leaf.nodes_checked == 1u64 && r_leaf.cache_hits == 0u64);
+
+    // Diamond DAG rooted at 3: verifies 0 inside ImplicationIntro scope 1,
+    // records 0 as ambient (scope 0), then hits cache on child_b=0 outside scope 1!
+    let r_dag: |dst|::TraversalResult = |dst|::check_proof_dag(
+        @nodes[..],
+        3u64,
+        2u64,
+        @mutable v_scope[..],
+        @mutable v_flag[..],
+        @mutable w_node[..],
+        @mutable w_kind[..],
+        @mutable s_stack[..],
+        @mutable l_flags[..]
+    );
+    require_true(r_dag.ok && !r_dag.used_leaf_fast_path && r_dag.nodes_checked == 3u64 && r_dag.cache_hits == 1u64);
+    require_true(v_flag[0u64] && v_scope[0u64] == 0u64);
+}
+
+public machine test_canonical_connective_and_ieee_implication_denotation()
+    satisfies TraversalAndDenotationTests::run
+    crashes? Trap
+{
+    let rows: [|dc|::PropRow; 6] = [
+        |dc|::PropRow { kind: |dc|::PropKind::Atom, atom_id: 10u64 },
+        |dc|::PropRow { kind: |dc|::PropKind::Atom, atom_id: 20u64 },
+        |dc|::PropRow { kind: |dc|::PropKind::Atom, atom_id: 20u64 },
+        |dc|::PropRow { kind: |dc|::PropKind::Truth, atom_id: 30u64 },
+        |dc|::PropRow { kind: |dc|::PropKind::Conjunction, atom_id: 40u64 },
+        |dc|::PropRow { kind: |dc|::PropKind::Atom, atom_id: 50u64 }
+    ];
+
+    // [10, 20] -> strictly ordered atoms -> canonical conjunction
+    require_true(|dc|::is_canonical_connective(@rows[..], true, 0u64, 2u64));
+    // Singleton [10] -> not canonical
+    require_true(!|dc|::is_canonical_connective(@rows[..], true, 0u64, 1u64));
+    // Duplicate [20, 20] -> not canonical
+    require_true(!|dc|::is_canonical_connective(@rows[..], true, 1u64, 2u64));
+    // Contains Truth -> not canonical
+    require_true(!|dc|::is_canonical_connective(@rows[..], true, 2u64, 2u64));
+    // Nested Conjunction inside Conjunction -> not canonical; inside Disjunction -> canonical!
+    require_true(!|dc|::is_canonical_connective(@rows[..], true, 4u64, 2u64));
+    require_true(|dc|::is_canonical_connective(@rows[..], false, 4u64, 2u64));
+
+    // IEEE complement negation involution
+    let neg_lt: |dc|::IeeeCmpKind = |dc|::negate_ieee_cmp(|dc|::IeeeCmpKind::LessThan);
+    let is_ge: bool = match neg_lt {
+        |dc|::IeeeCmpKind::GreaterOrEqual -> true,
+        _ -> false
+    };
+    require_true(is_ge);
+    let back_lt: bool = match |dc|::negate_ieee_cmp(neg_lt) {
+        |dc|::IeeeCmpKind::LessThan -> true,
+        _ -> false
+    };
+    require_true(back_lt);
+}

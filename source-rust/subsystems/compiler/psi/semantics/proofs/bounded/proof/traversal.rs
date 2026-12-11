@@ -17,6 +17,18 @@ enum Action<'proof> {
     PopAssumption,
 }
 
+fn is_leaf_rule(rule: &ProofRule) -> bool {
+    matches!(
+        rule,
+        ProofRule::IntegerFloatExact
+            | ProofRule::StructuralCaseExhaustion
+            | ProofRule::Primitive(_)
+            | ProofRule::SemanticAxiom { .. }
+            | ProofRule::Assumption { .. }
+            | ProofRule::IntegerCorrelatedForbiddenRoots { .. }
+    )
+}
+
 pub(super) fn check_node(
     context: &PropositionContext,
     ambient_assumptions: &[Proposition],
@@ -25,6 +37,25 @@ pub(super) fn check_node(
     proof: &ProofNode,
     acceptance: &mut AcceptanceBuilder,
 ) -> Result<(), ProofError> {
+    if is_leaf_rule(&proof.rule) {
+        let assumptions = AssumptionScope {
+            ambient: ambient_assumptions,
+            local: &[],
+        };
+        if !assumptions.cites_validated_premise(proof, semantic_axioms) {
+            context
+                .validate(&proof.conclusion)
+                .map_err(ProofError::MalformedProposition)?;
+        }
+        return check_node_locally(
+            context,
+            assumptions,
+            semantic_axioms,
+            machine_parameter_values,
+            proof,
+            acceptance,
+        );
+    }
     let ambient_count = ambient_assumptions.len();
     let mut local_assumptions: Vec<&Proposition> = Vec::new();
     let mut pending = vec![Action::Enter(proof)];
@@ -96,7 +127,9 @@ pub(super) fn check_node(
             }
             Action::Children(children) => {
                 if let Some((first, remaining)) = children.split_first() {
-                    pending.push(Action::Children(remaining));
+                    if !remaining.is_empty() {
+                        pending.push(Action::Children(remaining));
+                    }
                     pending.push(Action::Enter(first));
                 }
             }
@@ -113,7 +146,9 @@ pub(super) fn check_node(
                 if let Some((first, remaining)) = branches.split_first() {
                     let (disjunct, remaining_disjuncts) =
                         disjuncts.split_first().expect("checked case arity");
-                    pending.push(Action::Branches(remaining_disjuncts, remaining));
+                    if !remaining.is_empty() {
+                        pending.push(Action::Branches(remaining_disjuncts, remaining));
+                    }
                     pending.push(Action::PopAssumption);
                     pending.push(Action::Enter(first));
                     pending.push(Action::PushAssumption(disjunct));
