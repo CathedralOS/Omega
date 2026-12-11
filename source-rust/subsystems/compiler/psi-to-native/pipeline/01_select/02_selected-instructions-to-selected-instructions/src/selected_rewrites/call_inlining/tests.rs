@@ -1305,7 +1305,7 @@ fn inlines_non_loop_diamond_join_with_block_parameter_and_refuses_loop_header_pa
     }
     assert!(copy_destinations.values().any(|&count| count >= 2));
 
-    // 2. CFG cycle loop header with BlockParameter must be refused (never spilled).
+    // 2. Small CFG cycle loop header with register-only BlockParameter inlines in registers (never spilled).
     let mut loop_callee = base_callee;
     let loop_param = VirtualRegisterId(2);
     Arc::make_mut(&mut loop_callee.contracts)
@@ -1440,9 +1440,20 @@ fn inlines_non_loop_diamond_join_with_block_parameter_and_refuses_loop_header_pa
     ]
     .into();
 
+    let expected_slots = caller.local_storage_slots.len() + loop_callee.local_storage_slots.len();
     let mut loop_run = vec![caller.clone(), loop_callee];
     inline_and_simplify(&mut loop_run, &environment, |_| false).unwrap();
-    assert_eq!(loop_run[0].calls.as_slice(), caller.calls.as_slice());
+    assert!(
+        loop_run[0].calls.is_empty(),
+        "small register-only loop header callee should inline: {:?}",
+        loop_run[0].calls
+    );
+    assert_eq!(
+        loop_run[0].local_storage_slots.len(),
+        expected_slots,
+        "register-only loop header BlockParameter must never spill to an extra frame slot: {:?}",
+        loop_run[0].local_storage_slots
+    );
 }
 
 #[test]
