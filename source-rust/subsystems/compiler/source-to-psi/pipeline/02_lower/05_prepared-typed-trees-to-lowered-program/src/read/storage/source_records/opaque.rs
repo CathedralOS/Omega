@@ -108,12 +108,21 @@ impl<'t> Program<'t> {
             let carrier_storage_identity = carrier_decl.identity;
             let mut shape = carrier_decl.shape.clone();
             let scalar_restriction = carrier_decl.scalar_restriction.clone();
+            let needs_field_rebase = matches!(
+                shape,
+                StructuralTypeShape::Record {
+                    storage: StructuralRecordStorage::TargetLayout(_),
+                    ..
+                }
+            );
             let mut fields = Vec::new();
             for field in shape.fields_mut() {
                 next_field += 1;
                 let id = StructuralFieldId::new(next_field)
                     .ok_or_else(|| malformed(machine, "opaque field identity overflow"))?;
-                fields.push((field.id, id));
+                if needs_field_rebase {
+                    fields.push((field.id, id));
+                }
                 field.id = id;
             }
             for case in shape.cases_mut() {
@@ -143,7 +152,9 @@ impl<'t> Program<'t> {
                 *application = LayoutApplicationId(next);
                 layout.id = *application;
                 layout.record = opaque;
-                fields.sort_unstable_by_key(|pair| pair.0);
+                if fields.len() > 1 {
+                    fields.sort_unstable_by_key(|pair| pair.0);
+                }
                 let rebase = |field: StructuralFieldId| {
                     fields
                         .binary_search_by_key(&field, |pair| pair.0)
@@ -162,10 +173,26 @@ impl<'t> Program<'t> {
                 }
                 module.layouts.target_layout_applications.push(layout);
             }
-            let position = module
-                .types
-                .structural_types
-                .binary_search_by_key(&opaque, |row| row.id)
+            let position = opaque
+                .get()
+                .checked_sub(1)
+                .and_then(|v| usize::try_from(v).ok())
+                .filter(|&index| {
+                    module
+                        .types
+                        .structural_types
+                        .get(index)
+                        .is_some_and(|row| row.id == opaque)
+                })
+                .map_or_else(
+                    || {
+                        module
+                            .types
+                            .structural_types
+                            .binary_search_by_key(&opaque, |row| row.id)
+                    },
+                    Ok,
+                )
                 .map_err(|_| malformed(machine, "opaque declaration lost its storage"))?;
             let declaration = &mut module.types.structural_types[position];
             if declaration.shape != StructuralTypeShape::Opaque {
