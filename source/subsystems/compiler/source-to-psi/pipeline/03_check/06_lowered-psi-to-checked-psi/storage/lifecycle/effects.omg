@@ -1,0 +1,246 @@
+// Stage 06 storage lifecycle touch classification and write-log effect derivation.
+//
+// 1:1 Omega port of:
+// - source-rust/.../06_lowered-program-to-checked-program/src/storage/places/lifecycle/consumptions.rs
+// - source-rust/.../06_lowered-program-to-checked-program/src/storage/places/lifecycle/effects.rs
+
+use cleanup.omg as cln;
+
+// Touching kind
+public const TOUCH_NONE: u64 = 0u64;
+public const TOUCH_LEAF: u64 = 1u64;
+public const TOUCH_MEMBERSHIP: u64 = 2u64;
+public const TOUCH_WHOLE: u64 = 3u64;
+public const TOUCH_RETIREMENT: u64 = 4u64;
+
+// StructuralAccess
+public const ACCESS_OWNED: u64 = 0u64;
+public const ACCESS_SHARED_BORROW: u64 = 1u64;
+public const ACCESS_MUTABLE_BORROW: u64 = 2u64;
+public const ACCESS_WRITE_ONLY_BORROW: u64 = 3u64;
+
+// Write-log stored mutation source
+public const MUT_ORDINARY_WRITE: u64 = 0u64;
+public const MUT_RETAINED_MUTABLE_LOAN: u64 = 1u64;
+public const MUT_SHARED_ATOMIC: u64 = 2u64;
+public const MUT_NATIVE_ADDRESS: u64 = 3u64;
+public const MUT_CALL_CHANGE: u64 = 4u64;
+
+// Derived StorageEffect kind
+public const EFFECT_NONE: u64 = 0u64;
+public const EFFECT_CALL_SHARED_ATOMIC: u64 = 1u64;
+public const EFFECT_NATIVE_WRITE: u64 = 2u64;
+public const EFFECT_CALL_WRITE_ONLY: u64 = 3u64;
+public const EFFECT_CALL_MUTABLE: u64 = 4u64;
+public const EFFECT_DIRECT_WRITE: u64 = 5u64;
+
+public data OperationTouchInput [copy] {
+    operation_id: u64;
+    used_count: u64;
+    named_has_case_segment: bool;
+    is_read_leaf: bool;
+    has_read_premises: bool;
+    is_case_membership: bool;
+}
+
+public data OperationTouchDecision [copy] {
+    emit_touch: bool;
+    judged: bool;
+    releases: bool;
+    how: u64;
+    relies_on_leaf: bool;
+}
+
+// O(1) lookup against a precomputed `op_has_invocation` dense boolean table
+// (eliminating the O(ops * invocations) scan noted in `consumptions.rs:28-33`).
+public machine classify_operation_touch(
+    input: OperationTouchInput,
+    op_has_invocation: @[bool]
+) -> OperationTouchDecision {
+    let judged: bool = input.used_count > 0u64 || input.named_has_case_segment;
+    let releases: bool = match input.operation_id < op_has_invocation.length {
+        true -> op_has_invocation[input.operation_id],
+        false -> false
+    };
+    match !judged && !releases {
+        true -> OperationTouchDecision {
+                emit_touch: false,
+                judged: false,
+                releases: false,
+                how: TOUCH_NONE,
+                relies_on_leaf: false
+            },
+        false -> {
+            let how: u64 = match input.is_read_leaf {
+                true -> TOUCH_LEAF,
+                false ->
+                    match input.is_case_membership {
+                        true -> TOUCH_MEMBERSHIP,
+                        false -> TOUCH_WHOLE
+                    }
+            };
+            OperationTouchDecision {
+                emit_touch: true,
+                judged: judged,
+                releases: releases,
+                how: how,
+                relies_on_leaf: input.is_read_leaf && input.has_read_premises
+            }
+        }
+    }
+}
+
+public data CleanupActionTouchInput [copy] {
+    is_invoke_owned: bool;
+    has_mutable_omission_constructions: bool;
+}
+
+public machine classify_cleanup_action_touch(
+    input: CleanupActionTouchInput
+) -> OperationTouchDecision {
+    match !input.is_invoke_owned && !input.has_mutable_omission_constructions {
+        true -> OperationTouchDecision {
+                emit_touch: false,
+                judged: false,
+                releases: false,
+                how: TOUCH_NONE,
+                relies_on_leaf: false
+            },
+        false ->
+            OperationTouchDecision {
+                emit_touch: true,
+                judged: input.is_invoke_owned,
+                releases: input.is_invoke_owned,
+                how: match input.is_invoke_owned {
+                    true -> TOUCH_WHOLE,
+                    false -> TOUCH_RETIREMENT
+                },
+                relies_on_leaf: false
+            }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Call write-only covering and StorageEffect classification (effects.rs)
+// ---------------------------------------------------------------------------
+
+public data CallLenderArg [copy] {
+    access: u64;
+    place: |cln|::BackingPlace;
+}
+
+public data WriteLogEntry [copy] {
+    operation_id: u64;
+    destination: |cln|::BackingPlace;
+    mutation_kind: u64;
+}
+
+machine path_starts_with_step(
+    segments: @[|cln|::PathSeg],
+    prefix_start: u64,
+    prefix_len: u64,
+    full_start: u64,
+    offset: u64
+) -> bool
+    requires prefix_start <= segments.length
+    requires prefix_len <= segments.length - prefix_start
+    requires full_start <= segments.length
+    requires prefix_len <= segments.length - full_start
+    requires offset <= prefix_len
+    terminates?
+{
+    match offset < prefix_len {
+        false -> true,
+        true -> {
+            let ps: |cln|::PathSeg = segments[prefix_start + offset];
+            let fs: |cln|::PathSeg = segments[full_start + offset];
+            match ps.kind == fs.kind && ps.value == fs.value {
+                true -> path_starts_with_step(segments, prefix_start, prefix_len, full_start, offset + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+machine place_covers_destination(
+    lender_place: |cln|::BackingPlace,
+    destination: |cln|::BackingPlace,
+    segments: @[|cln|::PathSeg]
+) -> bool
+    terminates?
+{
+    match lender_place.root == destination.root && lender_place.path_len <= destination.path_len {
+        false -> false,
+        true ->
+            match lender_place.path_start <= segments.length && destination.path_start <= segments.length {
+                false -> false,
+                true ->
+                    match lender_place.path_len <= segments.length - lender_place.path_start && lender_place.path_len <= segments.length - destination.path_start {
+                        false -> false,
+                        true -> path_starts_with_step(segments, lender_place.path_start, lender_place.path_len, destination.path_start, 0u64)
+                    }
+            }
+    }
+}
+
+// Returns true iff at least one call lender covers `destination` and EVERY
+// covering lender has `ACCESS_WRITE_ONLY_BORROW` (`effects.rs:215-221`).
+machine all_covering_lenders_write_only_step(
+    lenders: @[CallLenderArg],
+    lender_count: u64,
+    idx: u64,
+    destination: |cln|::BackingPlace,
+    segments: @[|cln|::PathSeg],
+    saw_covering: bool
+) -> bool
+    requires lender_count <= lenders.length
+    requires idx <= lender_count
+    terminates?
+{
+    match idx < lender_count {
+        false -> saw_covering,
+        true -> {
+            let l: CallLenderArg = lenders[idx];
+            match place_covers_destination(l.place, destination, segments) {
+                false -> all_covering_lenders_write_only_step(lenders, lender_count, idx + 1u64, destination, segments, saw_covering),
+                true ->
+                    match l.access == ACCESS_WRITE_ONLY_BORROW {
+                        true -> all_covering_lenders_write_only_step(lenders, lender_count, idx + 1u64, destination, segments, true),
+                        false -> false
+                    }
+            }
+        }
+    }
+}
+
+public machine classify_write_log_effect(
+    entry: WriteLogEntry,
+    is_call: bool,
+    lenders: @[CallLenderArg],
+    lender_count: u64,
+    segments: @[|cln|::PathSeg]
+) -> u64
+    requires lender_count <= lenders.length
+    terminates?
+{
+    match entry.mutation_kind == MUT_RETAINED_MUTABLE_LOAN {
+        true -> EFFECT_NONE,
+        false ->
+            match entry.mutation_kind == MUT_SHARED_ATOMIC {
+                true -> EFFECT_CALL_SHARED_ATOMIC,
+                false ->
+                    match entry.mutation_kind == MUT_NATIVE_ADDRESS {
+                        true -> EFFECT_NATIVE_WRITE,
+                        false ->
+                            match is_call && entry.mutation_kind == MUT_CALL_CHANGE {
+                                true ->
+                                    match all_covering_lenders_write_only_step(lenders, lender_count, 0u64, entry.destination, segments, false) {
+                                        true -> EFFECT_CALL_WRITE_ONLY,
+                                        false -> EFFECT_CALL_MUTABLE
+                                    },
+                                false -> EFFECT_DIRECT_WRITE
+                            }
+                    }
+            }
+    }
+}
