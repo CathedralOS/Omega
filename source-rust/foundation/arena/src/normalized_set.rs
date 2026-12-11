@@ -22,6 +22,26 @@ impl<Id: Copy + Ord> NormalizedIdentitySet<Id> {
         Self(Vec::new())
     }
 
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    #[inline]
+    pub fn as_slice(&self) -> &[Id] {
+        &self.0
+    }
+
+    #[inline]
+    pub fn contains_id(&self, identity: Id) -> bool {
+        self.0.binary_search(&identity).is_ok()
+    }
+
     pub fn from_normalized_identities(identities: impl IntoIterator<Item = Id>) -> Self {
         let mut items: Vec<Id> = identities.into_iter().collect();
         if items.len() > 1 {
@@ -106,6 +126,9 @@ impl<Id: Copy + Ord> NormalizedIdentitySet<Id> {
         if required.0.len() > self.0.len() {
             return false;
         }
+        if required.0.len() == self.0.len() {
+            return self.0 == required.0;
+        }
         if required.0[0] < self.0[0] || required.0[required.0.len() - 1] > self.0[self.0.len() - 1]
         {
             return false;
@@ -132,7 +155,10 @@ impl<Id: Copy + Ord> NormalizedIdentitySet<Id> {
     }
 
     #[inline]
-    pub fn identities(&self) -> impl Iterator<Item = Id> + '_ {
+    pub fn identities(
+        &self,
+    ) -> impl DoubleEndedIterator<Item = Id> + ExactSizeIterator + std::iter::FusedIterator + '_
+    {
         self.0.iter().copied()
     }
 }
@@ -173,5 +199,18 @@ mod tests {
         assert!(!union.contains(&NormalizedIdentitySet::from_normalized_identities([4u32])));
         assert!(!union.contains(&NormalizedIdentitySet::from_normalized_identities([0u32])));
         assert!(!union.contains(&NormalizedIdentitySet::from_normalized_identities([99u32])));
+        assert_eq!(union.len(), 6);
+        assert!(!union.is_empty());
+        assert!(NormalizedIdentitySet::<u32>::none().is_empty());
+        assert_eq!(union.as_slice(), &[1, 3, 5, 7, 9, 11]);
+        assert!(union.contains_id(7));
+        assert!(!union.contains_id(6));
+        assert!(left_set.contains(&left_set));
+        assert!(!left_set.contains(&right_set));
+        assert_eq!(union.identities().len(), 6);
+        assert_eq!(
+            union.identities().rev().collect::<Vec<_>>(),
+            vec![11, 9, 7, 5, 3, 1]
+        );
     }
 }

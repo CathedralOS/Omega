@@ -448,12 +448,36 @@ public machine test_normalized_identity_set(
     require_true(|ns|::norm_set_len(@bufs.nset_u) == 6u64);
     require_true(|ns|::norm_set_contains_subset(@bufs.nset_u, @bufs.nset_a));
     require_true(|ns|::norm_set_contains_subset(@bufs.nset_u, @bufs.nset_b));
+    require_true(|ns|::norm_set_contains_subset(@bufs.nset_a, @bufs.nset_a));
     require_true(!|ns|::norm_set_contains_subset(@bufs.nset_a, @bufs.nset_b));
     require_true(!|ns|::norm_set_eq(@bufs.nset_a, @bufs.nset_u));
 
+    // Equal-set union, disjoint low/high unions, singleton subset, and endpoint-bound rejection.
+    require_true(|ns|::norm_set_union(@bufs.nset_a, @bufs.nset_a, @mutable bufs.nset_u));
+    require_true(|ns|::norm_set_eq(@bufs.nset_u, @bufs.nset_a));
+    let low_arr: [u64; 3] = [1u64, 2u64, 3u64];
+    let high_arr: [u64; 3] = [10u64, 20u64, 30u64];
+    require_true(|ns|::norm_set_from_slice(@mutable bufs.nset_a, @low_arr[..]));
+    require_true(|ns|::norm_set_from_slice(@mutable bufs.nset_b, @high_arr[..]));
+    require_true(|ns|::norm_set_union(@bufs.nset_a, @bufs.nset_b, @mutable bufs.nset_u));
+    require_true(|ns|::norm_set_len(@bufs.nset_u) == 6u64 && bufs.nset_u.items[0] == 1u64 && bufs.nset_u.items[5] == 30u64);
+    require_true(|ns|::norm_set_union(@bufs.nset_b, @bufs.nset_a, @mutable bufs.nset_u));
+    require_true(|ns|::norm_set_len(@bufs.nset_u) == 6u64 && bufs.nset_u.items[0] == 1u64 && bufs.nset_u.items[5] == 30u64);
+    let single_hit: [u64; 1] = [20u64];
+    let single_miss: [u64; 1] = [15u64];
+    let out_of_range: [u64; 1] = [99u64];
+    require_true(|ns|::norm_set_from_slice(@mutable bufs.nset_a, @single_hit[..]));
+    require_true(|ns|::norm_set_contains_subset(@bufs.nset_u, @bufs.nset_a));
+    require_true(|ns|::norm_set_from_slice(@mutable bufs.nset_a, @single_miss[..]));
+    require_true(!|ns|::norm_set_contains_subset(@bufs.nset_u, @bufs.nset_a));
+    require_true(|ns|::norm_set_from_slice(@mutable bufs.nset_a, @out_of_range[..]));
+    require_true(!|ns|::norm_set_contains_subset(@bufs.nset_u, @bufs.nset_a));
+
     |ns|::norm_set_init(@mutable bufs.nset_b);
     require_true(|ns|::norm_set_is_empty(@bufs.nset_b));
-    require_true(|ns|::norm_set_contains_subset(@bufs.nset_a, @bufs.nset_b));
+    require_true(|ns|::norm_set_contains_subset(@bufs.nset_u, @bufs.nset_b));
+    require_true(|ns|::norm_set_union(@bufs.nset_b, @bufs.nset_u, @mutable bufs.nset_a));
+    require_true(|ns|::norm_set_eq(@bufs.nset_a, @bufs.nset_u));
 }
 
 public machine test_hierarchy_arena(
