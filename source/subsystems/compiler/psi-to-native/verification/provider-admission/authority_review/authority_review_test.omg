@@ -1,0 +1,107 @@
+use authority_review.omg as ar;
+
+public trait AuthorityReviewTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_isolated_execution_grants_and_leaf_checks()
+    satisfies AuthorityReviewTests::run
+    crashes? Trap
+{
+    let basic: u64 = |ar|::captured_process_grant_classes(false, false);
+    assert_true(basic == (|ar|::CLASS_PROCESS_OUTPUT | |ar|::CLASS_PROCESS_TERMINATION));
+
+    let with_in: u64 = |ar|::captured_process_grant_classes(true, false);
+    assert_true((with_in & |ar|::CLASS_PROCESS_INPUT) != 0u64 && (with_in & |ar|::CLASS_FS_CONTENT_READ) == 0u64);
+
+    let with_fs: u64 = |ar|::captured_process_grant_classes(false, true);
+    assert_true((with_fs & |ar|::CLASS_PROCESS_INPUT) != 0u64 && (with_fs & |ar|::CLASS_ALL_PORTABLE_FS) == |ar|::CLASS_ALL_PORTABLE_FS);
+
+    // Unclassified leaf rejects.
+    assert_true(|ar|::check_isolated_execution_leaf(basic, false, 0u64, false, 0u64, false) == |ar|::ISOLATED_UNCLASSIFIED);
+    // Exercised input missing from basic grant rejects.
+    assert_true(|ar|::check_isolated_execution_leaf(basic, true, |ar|::CLASS_PROCESS_INPUT, true, |ar|::CLASS_PROCESS_INPUT, false) == |ar|::ISOLATED_MISSING_GRANT);
+    // Foreign leaf without scoped host adapter rejects even if classes fit.
+    assert_true(|ar|::check_isolated_execution_leaf(basic, true, |ar|::CLASS_PROCESS_OUTPUT, false, 0u64, false) == |ar|::ISOLATED_MISSING_SCOPED_ADAPTER);
+    // Compiler intrinsic without scoped adapter succeeds when classes fit.
+    assert_true(|ar|::check_isolated_execution_leaf(basic, true, |ar|::CLASS_PROCESS_OUTPUT, false, 0u64, true) == |ar|::ISOLATED_OK);
+    // Scoped filesystem leaf succeeds under private_fs grant.
+    assert_true(|ar|::check_isolated_execution_leaf(with_fs, true, |ar|::CLASS_FS_CONTENT_READ, true, |ar|::CLASS_FS_CONTENT_READ, false) == |ar|::ISOLATED_OK);
+
+    assert_true(|ar|::check_isolated_interrupt_scopes(0u64));
+    assert_true(!|ar|::check_isolated_interrupt_scopes(1u64));
+}
+
+public machine test_register_targets_and_checked_site_dedup()
+    satisfies AuthorityReviewTests::run
+    crashes? Trap
+{
+    assert_true(|ar|::validate_port_write_target(|ar|::ARCH_X86_64));
+    assert_true(!|ar|::validate_port_write_target(|ar|::ARCH_AARCH64));
+
+    // Portable CPU hint allowed on x86_64 and AArch64, rejected on Wasm.
+    assert_true(|ar|::validate_register_operation_target(|ar|::PROFILE_LINUX_X64, |ar|::ARCH_X86_64, |ar|::REGOP_PORTABLE_CPU_HINT, false, false) == |ar|::REG_VALID_OK);
+    assert_true(|ar|::validate_register_operation_target(|ar|::PROFILE_MACOS_ARM64, |ar|::ARCH_AARCH64, |ar|::REGOP_PORTABLE_CPU_HINT, false, false) == |ar|::REG_VALID_OK);
+    assert_true(|ar|::validate_register_operation_target(|ar|::PROFILE_WASM32_WASI, |ar|::ARCH_WASM32, |ar|::REGOP_PORTABLE_CPU_HINT, false, false) == |ar|::REG_ERR_WRONG_ARCH);
+
+    // Privileged control restricted to UEFI x64.
+    assert_true(|ar|::validate_register_operation_target(|ar|::PROFILE_LINUX_X64, |ar|::ARCH_X86_64, |ar|::REGOP_X86_PRIVILEGED_CTRL, true, true) == |ar|::REG_ERR_REQUIRES_FIRMWARE);
+    assert_true(|ar|::validate_register_operation_target(|ar|::PROFILE_UEFI_X64, |ar|::ARCH_X86_64, |ar|::REGOP_X86_PRIVILEGED_CTRL, true, true) == |ar|::REG_VALID_OK);
+    assert_true(|ar|::validate_register_operation_target(|ar|::PROFILE_UEFI_X64, |ar|::ARCH_X86_64, |ar|::REGOP_X86_PRIVILEGED_CTRL, false, true) == |ar|::REG_ERR_SERVICE_DISAGREES);
+
+    // Deduplicate identical checked sites, reject conflicting mechanism on same site.
+    mutable sites: [|ar|::CheckedSiteRecord; 3] = [
+        |ar|::CheckedSiteRecord {
+            machine_id: 2u64,
+            site_id: 5u64,
+            service_id: 1u64,
+            mechanism_id: 10u64
+        },
+        |ar|::CheckedSiteRecord {
+            machine_id: 1u64,
+            site_id: 3u64,
+            service_id: 1u64,
+            mechanism_id: 20u64
+        },
+        |ar|::CheckedSiteRecord {
+            machine_id: 2u64,
+            site_id: 5u64,
+            service_id: 1u64,
+            mechanism_id: 10u64
+        }
+    ];
+    let ok_res: |ar|::CheckedSitesResult = |ar|::dedup_and_verify_checked_sites(@mutable sites[..], 3u64);
+    assert_true(ok_res.ok && ok_res.count == 2u64);
+    assert_true(sites[0u64].machine_id == 1u64 && sites[1u64].machine_id == 2u64);
+
+    mutable conflict: [|ar|::CheckedSiteRecord; 2] = [
+        |ar|::CheckedSiteRecord {
+            machine_id: 2u64,
+            site_id: 5u64,
+            service_id: 1u64,
+            mechanism_id: 10u64
+        },
+        |ar|::CheckedSiteRecord {
+            machine_id: 2u64,
+            site_id: 5u64,
+            service_id: 1u64,
+            mechanism_id: 99u64
+        }
+    ];
+    assert_true(!|ar|::dedup_and_verify_checked_sites(@mutable conflict[..], 2u64).ok);
+}

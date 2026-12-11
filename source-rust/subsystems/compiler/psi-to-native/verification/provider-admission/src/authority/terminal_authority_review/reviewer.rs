@@ -36,7 +36,7 @@ enum LeafKey {
 
 pub(super) struct Reviewer<'a> {
     context: ReviewContext<'a>,
-    expanded: Vec<BoundaryMachineId>,
+    expanded: arena::IdSet<BoundaryMachineId>,
     leaves: Vec<(LeafKey, TerminalAuthorityClosureLeaf)>,
     identities: terminal_psi::TerminalIdentityTableBuilder,
 }
@@ -46,7 +46,7 @@ impl<'a> Reviewer<'a> {
         Self {
             identities: context.input.plan().identities.clone().into_builder(),
             context,
-            expanded: Vec::new(),
+            expanded: arena::IdSet::default(),
             leaves: Vec::new(),
         }
     }
@@ -79,10 +79,9 @@ impl<'a> Reviewer<'a> {
     }
 
     pub(super) fn expand_boundary(&mut self, boundary: BoundaryMachineId) -> Result<(), String> {
-        let Err(position) = self.expanded.binary_search(&boundary) else {
+        if !self.expanded.insert(boundary) {
             return Ok(());
-        };
-        self.expanded.insert(position, boundary);
+        }
         let declaration = self
             .context
             .boundary(boundary)

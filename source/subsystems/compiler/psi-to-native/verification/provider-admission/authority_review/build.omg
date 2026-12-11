@@ -1,0 +1,8 @@
+use authority_review_test.omg as artest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "provider_admission_authority_review" };
+    _ = builder.tests.group::<|artest|::AuthorityReviewTests::run>();
+}

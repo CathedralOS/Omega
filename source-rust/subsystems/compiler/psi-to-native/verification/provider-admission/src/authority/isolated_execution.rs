@@ -187,7 +187,8 @@ fn private_linux_libc_authority(
                 &[],
             ),
         ];
-        rows.iter()
+        let mut entries: Vec<Entry> = rows
+            .iter()
             .map(|&(profile, symbol, version, classes)| {
                 let normalized = target::normalize_foreign_locator(
                     ForeignLocatorCandidate::ElfVersioned {
@@ -206,12 +207,17 @@ fn private_linux_libc_authority(
                     ),
                 }
             })
-            .collect()
+            .collect();
+        entries
+            .sort_unstable_by_key(|entry| (entry.locator.as_bytes(), entry.target.target_name()));
+        entries
     });
     imports
-        .iter()
-        .find(|entry| entry.target == target && entry.locator == locator)
-        .map(|entry| entry.disposition.clone())
+        .binary_search_by_key(&(locator.as_bytes(), target.target_name()), |entry| {
+            (entry.locator.as_bytes(), entry.target.target_name())
+        })
+        .ok()
+        .map(|index| imports[index].disposition.clone())
 }
 
 fn private_darwin_filesystem_authority(
@@ -272,7 +278,7 @@ fn private_darwin_filesystem_authority(
                 ],
             ),
         ];
-        [TargetProfile::MacosArm64, TargetProfile::MacosX64]
+        let mut entries: Vec<Entry> = [TargetProfile::MacosArm64, TargetProfile::MacosX64]
             .into_iter()
             .flat_map(|profile| rows.iter().map(move |row| (profile, row)))
             .map(|(profile, &(symbol, classes))| {
@@ -292,12 +298,17 @@ fn private_darwin_filesystem_authority(
                     ),
                 }
             })
-            .collect()
+            .collect();
+        entries
+            .sort_unstable_by_key(|entry| (entry.locator.as_bytes(), entry.target.target_name()));
+        entries
     });
     imports
-        .iter()
-        .find(|entry| entry.target == target && entry.locator == locator)
-        .map(|entry| entry.disposition.clone())
+        .binary_search_by_key(&(locator.as_bytes(), target.target_name()), |entry| {
+            (entry.locator.as_bytes(), entry.target.target_name())
+        })
+        .ok()
+        .map(|index| imports[index].disposition.clone())
 }
 
 fn private_windows_filesystem_authority(
@@ -418,7 +429,7 @@ fn private_windows_filesystem_authority(
                 &[Class::FilesystemMetadataMutation],
             ),
         ];
-        TargetProfile::ALL
+        let mut entries: Vec<Entry> = TargetProfile::ALL
             .into_iter()
             .filter(|profile| profile.imports_through_pe())
             .flat_map(|profile| rows.iter().map(move |row| (profile, row)))
@@ -439,12 +450,17 @@ fn private_windows_filesystem_authority(
                     ),
                 }
             })
-            .collect()
+            .collect();
+        entries
+            .sort_unstable_by_key(|entry| (entry.locator.as_bytes(), entry.target.target_name()));
+        entries
     });
     imports
-        .iter()
-        .find(|entry| entry.target == target && entry.locator == locator)
-        .map(|entry| entry.disposition.clone())
+        .binary_search_by_key(&(locator.as_bytes(), target.target_name()), |entry| {
+            (entry.locator.as_bytes(), entry.target.target_name())
+        })
+        .ok()
+        .map(|index| imports[index].disposition.clone())
 }
 
 fn wasm_foreign_authority(
@@ -814,14 +830,16 @@ fn wasm_foreign_authority(
             });
         }
         entries
+            .sort_unstable_by_key(|entry| (entry.locator.as_bytes(), entry.target.target_name()));
+        entries
     });
     imports
-        .iter()
-        .find(|entry| {
-            entry.target == target
-                && entry.locator == locator
-                && (!entry.requires_private_fs || private_filesystem)
+        .binary_search_by_key(&(locator.as_bytes(), target.target_name()), |entry| {
+            (entry.locator.as_bytes(), entry.target.target_name())
         })
+        .ok()
+        .map(|index| &imports[index])
+        .filter(|entry| !entry.requires_private_fs || private_filesystem)
         .map(|entry| entry.disposition.clone())
 }
 

@@ -1,0 +1,247 @@
+// Isolated execution grant checks, physical register/port target validation,
+// and checked-root-site deduplication for terminal authority closure review.
+// 1:1 port of provider-admission/src/authority/{isolated_execution.rs,terminal_authority_review/{reachability,reviewer}.rs}.
+
+public const CLASS_PROCESS_OUTPUT: u64 = 1u64;
+public const CLASS_PROCESS_TERMINATION: u64 = 2u64;
+public const CLASS_PROCESS_INPUT: u64 = 4u64;
+public const CLASS_FS_CONTENT_READ: u64 = 8u64;
+public const CLASS_FS_CONTENT_WRITE: u64 = 16u64;
+public const CLASS_FS_DIR_ENUM: u64 = 32u64;
+public const CLASS_FS_META_QUERY: u64 = 64u64;
+public const CLASS_FS_META_MUTATE: u64 = 128u64;
+public const CLASS_FS_NAMESPACE_MUTATE: u64 = 256u64;
+public const CLASS_ALL_PORTABLE_FS: u64 = 8u64 | 16u64 | 32u64 | 64u64 | 128u64 | 256u64;
+
+public const ISOLATED_OK: u64 = 0u64;
+public const ISOLATED_UNCLASSIFIED: u64 = 1u64;
+public const ISOLATED_MISSING_GRANT: u64 = 2u64;
+public const ISOLATED_MISSING_SCOPED_ADAPTER: u64 = 3u64;
+
+public const ARCH_X86_64: u64 = 0u64;
+public const ARCH_AARCH64: u64 = 1u64;
+public const ARCH_WASM32: u64 = 2u64;
+public const ARCH_WASM64: u64 = 3u64;
+
+public const PROFILE_LINUX_X64: u64 = 0u64;
+public const PROFILE_MACOS_ARM64: u64 = 1u64;
+public const PROFILE_UEFI_X64: u64 = 2u64;
+public const PROFILE_WASM32_WASI: u64 = 3u64;
+
+public const REGOP_PORTABLE_CPU_HINT: u64 = 0u64;
+public const REGOP_X86_ORDINARY: u64 = 1u64;
+public const REGOP_AARCH64_ORDINARY: u64 = 2u64;
+public const REGOP_X86_PRIVILEGED_CTRL: u64 = 3u64;
+public const REGOP_X86_PRIVILEGE_EXIT: u64 = 4u64;
+
+public const REG_VALID_OK: u64 = 0u64;
+public const REG_ERR_WRONG_ARCH: u64 = 1u64;
+public const REG_ERR_REQUIRES_FIRMWARE: u64 = 2u64;
+public const REG_ERR_SERVICE_DISAGREES: u64 = 3u64;
+
+public data CheckedSiteRecord [copy] {
+    machine_id: u64;
+    site_id: u64;
+    service_id: u64;
+    mechanism_id: u64;
+}
+
+public data CheckedSitesResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
+public machine captured_process_grant_classes(
+    finite_input: bool,
+    private_filesystem: bool
+) -> u64 {
+    let base: u64 = CLASS_PROCESS_OUTPUT | CLASS_PROCESS_TERMINATION;
+    let with_input: u64 = match finite_input || private_filesystem {
+        true -> base | CLASS_PROCESS_INPUT,
+        false -> base
+    };
+    match private_filesystem {
+        true -> with_input | CLASS_ALL_PORTABLE_FS,
+        false -> with_input
+    }
+}
+
+public machine check_isolated_execution_leaf(
+    grant_classes: u64,
+    has_exercised: bool,
+    exercised_classes: u64,
+    has_scoped: bool,
+    scoped_classes: u64,
+    is_intrinsic_or_physical: bool
+) -> u64 {
+    match !has_exercised && !has_scoped {
+        true -> ISOLATED_UNCLASSIFIED,
+        false -> {
+            let exercised_missing: bool = has_exercised && (exercised_classes & (~grant_classes)) != 0u64;
+            let scoped_missing: bool = has_scoped && (scoped_classes & (~grant_classes)) != 0u64;
+            match exercised_missing || scoped_missing {
+                true -> ISOLATED_MISSING_GRANT,
+                false ->
+                    match !has_scoped && !is_intrinsic_or_physical {
+                        true -> ISOLATED_MISSING_SCOPED_ADAPTER,
+                        false -> ISOLATED_OK
+                    }
+            }
+        }
+    }
+}
+
+public machine check_isolated_interrupt_scopes(
+    scope_count: u64
+) -> bool {
+    scope_count == 0u64
+}
+
+public machine validate_port_write_target(
+    arch: u64
+) -> bool {
+    arch == ARCH_X86_64
+}
+
+public machine validate_register_operation_target(
+    target_profile: u64,
+    arch: u64,
+    op_kind: u64,
+    has_service: bool,
+    requires_service: bool
+) -> u64 {
+    let arch_ok: bool = match op_kind == REGOP_PORTABLE_CPU_HINT {
+        true -> arch == ARCH_X86_64 || arch == ARCH_AARCH64,
+        false ->
+            match op_kind == REGOP_AARCH64_ORDINARY {
+                true -> arch == ARCH_AARCH64,
+                false -> arch == ARCH_X86_64
+            }
+    };
+    match arch_ok {
+        false -> REG_ERR_WRONG_ARCH,
+        true -> {
+            let needs_firmware: bool = op_kind == REGOP_X86_PRIVILEGED_CTRL || op_kind == REGOP_X86_PRIVILEGE_EXIT;
+            match needs_firmware && target_profile != PROFILE_UEFI_X64 {
+                true -> REG_ERR_REQUIRES_FIRMWARE,
+                false ->
+                    match has_service != requires_service {
+                        true -> REG_ERR_SERVICE_DISAGREES,
+                        false -> REG_VALID_OK
+                    }
+            }
+        }
+    }
+}
+
+machine site_gt(
+    a: CheckedSiteRecord,
+    b: CheckedSiteRecord
+) -> bool {
+    a.machine_id > b.machine_id || (a.machine_id == b.machine_id && a.site_id > b.site_id)
+}
+
+machine site_eq(
+    a: CheckedSiteRecord,
+    b: CheckedSiteRecord
+) -> bool {
+    a.machine_id == b.machine_id && a.site_id == b.site_id
+}
+
+machine record_eq(
+    a: CheckedSiteRecord,
+    b: CheckedSiteRecord
+) -> bool {
+    a.machine_id == b.machine_id && a.site_id == b.site_id && a.service_id == b.service_id && a.mechanism_id == b.mechanism_id
+}
+
+machine insert_site_loop(
+    sites: @mutable [CheckedSiteRecord],
+    key: CheckedSiteRecord,
+    pos: u64
+)
+    requires pos < sites.length
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> {
+            sites[0u64] = key;
+        },
+        false -> {
+            let prev: CheckedSiteRecord = sites[pos - 1u64];
+            match site_gt(prev, key) {
+                false -> {
+                    sites[pos] = key;
+                },
+                true -> {
+                    sites[pos] = prev;
+                    insert_site_loop(sites, key, pos - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine sort_sites_loop(
+    sites: @mutable [CheckedSiteRecord],
+    count: u64,
+    index: u64
+)
+    requires count <= sites.length && index <= count
+    terminates by count - index
+{
+    match index >= count {
+        true -> {
+        },
+        false -> {
+            let key: CheckedSiteRecord = sites[index];
+            insert_site_loop(sites, key, index);
+            sort_sites_loop(sites, count, index + 1u64)
+        }
+    }
+}
+
+machine dedup_sites_loop(
+    sites: @mutable [CheckedSiteRecord],
+    count: u64,
+    read_idx: u64,
+    write_idx: u64
+) -> CheckedSitesResult
+    requires count <= sites.length && read_idx <= count && write_idx <= read_idx
+    terminates by count - read_idx
+{
+    match read_idx >= count {
+        true -> CheckedSitesResult { ok: true, count: write_idx },
+        false -> {
+            let cur: CheckedSiteRecord = sites[read_idx];
+            match write_idx > 0u64 && site_eq(sites[write_idx - 1u64], cur) {
+                true ->
+                    match record_eq(sites[write_idx - 1u64], cur) {
+                        true -> dedup_sites_loop(sites, count, read_idx + 1u64, write_idx),
+                        false -> CheckedSitesResult { ok: false, count: 0u64 }
+                    },
+                false -> {
+                    sites[write_idx] = cur;
+                    dedup_sites_loop(sites, count, read_idx + 1u64, write_idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine dedup_and_verify_checked_sites(
+    sites: @mutable [CheckedSiteRecord],
+    count: u64
+) -> CheckedSitesResult {
+    match count <= sites.length {
+        false -> CheckedSitesResult { ok: false, count: 0u64 },
+        true -> {
+            match count > 1u64 {
+                true -> sort_sites_loop(sites, count, 1u64),
+                false -> {
+                }
+            };
+            dedup_sites_loop(sites, count, 0u64, 0u64)
+        }
+    }
+}
