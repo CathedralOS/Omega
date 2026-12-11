@@ -3105,9 +3105,11 @@ machine try_qual_call(
     }
     machine q_detect_math_op(
         src: @[u8],
+        prog: @|pops|::ProgramArena,
         ts: @|lex|::SmallTokenStream,
         cur: u64,
-        base: u64
+        base: u64,
+        scope_file: u64
     ) -> u64
         terminates?
     {
@@ -3122,6 +3124,8 @@ machine try_qual_call(
             true ->
                 chk_op(
                     src,
+                    prog,
+                    scope_file,
                     |lcor|::ctok_abs_start(ts, cur + 1, base),
                     |lcor|::ctok_len(ts, cur + 1),
                     |lcor|::ctok_abs_start(ts, cur + 4, base),
@@ -3131,6 +3135,8 @@ machine try_qual_call(
         }
         machine chk_op(
             src: @[u8],
+            prog: @|pops|::ProgramArena,
+            scope_file: u64,
             qa_s: u64,
             qa_l: u64,
             qn_s: u64,
@@ -3138,13 +3144,11 @@ machine try_qual_call(
         ) -> u64
             terminates?
         {
-            let is_m: bool = |lcor|::span_eq(src, qa_s, qa_l, "nat") || |lcor|::span_eq(src, qa_s, qa_l, "int") || |lcor|::span_eq(src, qa_s, qa_l, "rat");
+            let is_natural_module: bool = is_bundled_core_import(src, prog, scope_file, qa_s, qa_l, "language/core/math/nat.omg", "math/nat.omg");
             transition {
-                !is_m -> 0,
+                !is_natural_module -> 0,
                 |lcor|::span_eq(src, qn_s, qn_l, "add") -> |psi|::MATH_OP_ADD,
-                |lcor|::span_eq(src, qn_s, qn_l, "sub") -> |psi|::MATH_OP_SUB,
                 |lcor|::span_eq(src, qn_s, qn_l, "mul") -> |psi|::MATH_OP_MUL,
-                |lcor|::span_eq(src, qn_s, qn_l, "div") -> |psi|::MATH_OP_DIV,
                 _ -> 0
             }
         }
@@ -3227,27 +3231,7 @@ machine try_qual_call(
         mutable ops: [u64; 16];
         mutable st: [u8; 16];
         mutable lhs_v: [u64; 16];
-        mutable lhs_ty: [u16; 16];
-        q_eval(
-            src,
-            prog,
-            ts,
-            cur,
-            exp_ty,
-            pos,
-            base,
-            scope_file,
-            subst_did,
-            subst_ca,
-            res_vid,
-            rval_sub,
-            @mutable ops,
-            @mutable st,
-            @mutable lhs_v,
-            @mutable lhs_ty,
-            0,
-            ir
-        )
+        q_eval(src, prog, ts, cur, exp_ty, pos, base, scope_file, subst_did, subst_ca, res_vid, rval_sub, @mutable ops, @mutable st, @mutable lhs_v, 0, ir)
         machine q_eval(
             src: @[u8],
             prog: @|pops|::ProgramArena,
@@ -3264,38 +3248,18 @@ machine try_qual_call(
             ops: @mutable [u64; 16],
             st: @mutable [u8; 16],
             lhs_v: @mutable [u64; 16],
-            lhs_ty: @mutable [u16; 16],
             sp: u64,
             ir: @mutable |psi|::TerminalMachine
         ) -> |lcor|::ExprResult
             requires sp <= 16
             terminates?
         {
-            let mop: u64 = q_detect_math_op(src, ts, cur, base);
+            let mop: u64 = q_detect_math_op(src, prog, ts, cur, base, scope_file);
             transition {
                 mop > 0 && sp < 16 && cur < 4088 -> {
                     ops[sp] = mop;
                     st[sp] = 0;
-                    q_eval(
-                        src,
-                        prog,
-                        ts,
-                        cur + 6,
-                        |psi|::TY_NONE,
-                        pos,
-                        base,
-                        scope_file,
-                        subst_did,
-                        subst_ca,
-                        res_vid,
-                        rval_sub,
-                        ops,
-                        st,
-                        lhs_v,
-                        lhs_ty,
-                        sp + 1,
-                        ir
-                    )
+                    q_eval(src, prog, ts, cur + 6, |psi|::TY_NAT, pos, base, scope_file, subst_did, subst_ca, res_vid, rval_sub, ops, st, lhs_v, sp + 1, ir)
                 },
                 _ -> {
                     let lr: |lcor|::ExprResult = q_eval_non_math(src, prog, ts, cur, exp_ty, pos, base, subst_did, subst_ca, res_vid, rval_sub, ir);
@@ -3318,7 +3282,6 @@ machine try_qual_call(
                                 ops,
                                 st,
                                 lhs_v,
-                                lhs_ty,
                                 sp,
                                 ir
                             ),
@@ -3344,7 +3307,6 @@ machine try_qual_call(
             ops: @mutable [u64; 16],
             st: @mutable [u8; 16],
             lhs_v: @mutable [u64; 16],
-            lhs_ty: @mutable [u16; 16],
             sp: u64,
             ir: @mutable |psi|::TerminalMachine
         ) -> |lcor|::ExprResult
@@ -3353,7 +3315,7 @@ machine try_qual_call(
         {
             transition sp == 0 {
                 true -> |lcor|::ExprResult { val_id: vid, type_id: vty, next_tok: cur },
-                _ -> q_step(src, prog, ts, cur, vid, vty, pos, base, scope_file, subst_did, subst_ca, res_vid, rval_sub, ops, st, lhs_v, lhs_ty, sp, sp - 1, ir)
+                _ -> q_step(src, prog, ts, cur, vid, vty, pos, base, scope_file, subst_did, subst_ca, res_vid, rval_sub, ops, st, lhs_v, sp, sp - 1, ir)
             }
         }
         machine q_step(
@@ -3373,7 +3335,6 @@ machine try_qual_call(
             ops: @mutable [u64; 16],
             st: @mutable [u8; 16],
             lhs_v: @mutable [u64; 16],
-            lhs_ty: @mutable [u16; 16],
             sp: u64,
             top: u64,
             ir: @mutable |psi|::TerminalMachine
@@ -3383,41 +3344,17 @@ machine try_qual_call(
         {
             let op_v: u64 = ops[top];
             transition {
-                st[top] == 0 && cur < 4094 && |lcor|::ctok_kind(ts, cur) == |lex|::TOK_COMMA -> {
+                st[top] == 0 && vty == |psi|::TY_NAT && cur < 4094 && |lcor|::ctok_kind(ts, cur) == |lex|::TOK_COMMA -> {
                     lhs_v[top] = vid;
-                    lhs_ty[top] = vty;
                     st[top] = 1;
-                    q_eval(src, prog, ts, cur + 1, vty, pos, base, scope_file, subst_did, subst_ca, res_vid, rval_sub, ops, st, lhs_v, lhs_ty, sp, ir)
+                    q_eval(src, prog, ts, cur + 1, |psi|::TY_NAT, pos, base, scope_file, subst_did, subst_ca, res_vid, rval_sub, ops, st, lhs_v, sp, ir)
                 },
-                st[top] == 1 && cur < 4095 && |lcor|::ctok_kind(ts, cur) == |lex|::TOK_RPAREN -> {
-                    let out_ty: u16 = match op_v == |psi|::MATH_OP_DIV {
-                        true -> |psi|::TY_RAT,
-                        _ -> lhs_ty[top]
-                    };
+                st[top] == 1 && vty == |psi|::TY_NAT && cur < 4095 && |lcor|::ctok_kind(ts, cur) == |lex|::TOK_RPAREN -> {
+                    let out_ty: u16 = |psi|::TY_NAT;
                     let nv: u64 = |lcor|::emit_val_inst_local(|psi|::OP_MATH_BINOP, out_ty, lhs_v[top], vid, op_v, pos, ir);
                     transition nv > 0 {
                         true ->
-                            q_reduce(
-                                src,
-                                prog,
-                                ts,
-                                cur + 1,
-                                nv,
-                                out_ty,
-                                pos,
-                                base,
-                                scope_file,
-                                subst_did,
-                                subst_ca,
-                                res_vid,
-                                rval_sub,
-                                ops,
-                                st,
-                                lhs_v,
-                                lhs_ty,
-                                top,
-                                ir
-                            ),
+                            q_reduce(src, prog, ts, cur + 1, nv, out_ty, pos, base, scope_file, subst_did, subst_ca, res_vid, rval_sub, ops, st, lhs_v, top, ir),
                         _ -> |lcor|::err_expr(ir, pos)
                     }
                 },
@@ -3522,9 +3459,7 @@ machine try_qual_call(
             true -> |llfp|::resolve_type_in_file(src, prog, scope_file, type_start, type_end - type_start),
             _ -> |psi|::TY_NONE
         };
-        let supported_written: bool = written_type == |psi|::TY_BOOL || |psi|::int_bit_width(written_type) > 0 || |psi|::is_float_type(written_type)
-            || |psi|::is_data_type(written_type);
-        let supported: bool = inferred || supported_written;
+        let supported: bool = inferred || supports_identity_carrier(written_type);
         let a: |lcor|::ExprResult = match supported && (expected_type == |psi|::TY_NONE || expected_type == |psi|::TY_BOOL) {
             true -> lower_qarg(src, prog, ts, arg_i, written_type, pos, base, scope_file, subst_did, subst_ca, res_vid, rval_sub, ir),
             _ -> |lcor|::err_expr_d(ir, 112, pos)
@@ -3539,11 +3474,11 @@ machine try_qual_call(
         let written_data_decl: u64 = |psi|::data_decl_id(written_type);
         let written_matches: bool = inferred || a.type_id == written_type || (|psi|::is_data_type(a.type_id) && |psi|::is_data_type(written_type)
             && a_data_decl > 0 && a_data_decl < |arena|::MAX_DECLS && prog.decls[a_data_decl].mono_origin_decl == written_data_decl);
-        let supported_operand: bool = a.type_id == |psi|::TY_BOOL || |psi|::int_bit_width(a.type_id) > 0 || |psi|::is_float_type(a.type_id) || |psi|::is_data_type(a.type_id);
+        let supported_operand: bool = supports_identity_carrier(a.type_id);
         let exact: bool = a.val_id > 0 && a.val_id < |psi|::MAX_VALS && b.val_id > 0 && b.val_id < |psi|::MAX_VALS && a.type_id == b.type_id && supported_operand
             && written_matches && ir.vals[a.val_id].type_id == a.type_id && ir.vals[b.val_id].type_id == b.type_id;
         let old_erasure: u8 = ir.erased_mode;
-        match ok_rp && exact && |psi|::is_data_type(a.type_id) {
+        match ok_rp && exact && (|psi|::is_data_type(a.type_id) || |psi|::is_math_num_type(a.type_id)) {
             true -> {
                 ir.erased_mode = |psi|::INST_ERASED;
             },
@@ -3563,6 +3498,13 @@ machine try_qual_call(
                 },
             _ -> |lcor|::err_expr(ir, pos)
         }
+    }
+    machine supports_identity_carrier(
+        carrier: u16
+    ) -> bool
+        terminates?
+    {
+        carrier == |psi|::TY_BOOL || |psi|::int_bit_width(carrier) > 0 || |psi|::is_float_type(carrier) || |psi|::is_data_type(carrier) || |psi|::is_math_num_type(carrier)
     }
     machine do_q_gen_call(
         src: @[u8],
@@ -7700,28 +7642,7 @@ public machine is_foundation_proof_import(
 ) -> bool
     terminates?
 {
-    let import_index: u64 = |arena|::find_file_import(src, program, owner_file, alias_start, alias_length);
-    transition import_index > 0 && import_index < |arena|::MAX_IMPORTS && owner_file < |arena|::MAX_FILES {
-        true -> {
-            let root_length: u64 = program.mods.imp_root_len[import_index];
-            let relative_start: u64 = program.mods.imp_rel_start[import_index];
-            let relative_length: u64 = program.mods.imp_rel_len[import_index];
-            let owner_package: u16 = program.mods.file_pkg_id[owner_file];
-            (root_length > 0 && |ptab|::canon_span_eq_lit(src, relative_start, relative_length, "language/core/proof/foundation.omg") && |pops|::resolve_pkg_dep(
-                src,
-                program,
-                owner_package,
-                program.mods.imp_root_start[import_index],
-                root_length
-            ) == |ptab|::PKG_OMEGA) || (root_length == 0 && owner_package == |ptab|::PKG_OMEGA && |ptab|::canon_span_eq_lit(
-                src,
-                relative_start,
-                relative_length,
-                "proof/foundation.omg"
-            ))
-        },
-        _ -> false
-    }
+    is_bundled_core_import(src, program, owner_file, alias_start, alias_length, "language/core/proof/foundation.omg", "proof/foundation.omg")
 }
 
 public machine is_content_module_import(
@@ -7733,6 +7654,20 @@ public machine is_content_module_import(
 ) -> bool
     terminates?
 {
+    is_bundled_core_import(src, program, owner_file, alias_start, alias_length, "language/core/memory/content.omg", "memory/content.omg")
+}
+
+machine is_bundled_core_import(
+    src: @[u8],
+    program: @|pops|::ProgramArena,
+    owner_file: u64,
+    alias_start: u64,
+    alias_length: u64,
+    package_path: @[u8],
+    internal_path: @[u8]
+) -> bool
+    terminates?
+{
     let import_index: u64 = |arena|::find_file_import(src, program, owner_file, alias_start, alias_length);
     transition import_index > 0 && import_index < |arena|::MAX_IMPORTS && owner_file < |arena|::MAX_FILES {
         true -> {
@@ -7740,7 +7675,7 @@ public machine is_content_module_import(
             let relative_start: u64 = program.mods.imp_rel_start[import_index];
             let relative_length: u64 = program.mods.imp_rel_len[import_index];
             let owner_package: u16 = program.mods.file_pkg_id[owner_file];
-            (root_length > 0 && |ptab|::canon_span_eq_lit(src, relative_start, relative_length, "language/core/memory/content.omg") && |pops|::resolve_pkg_dep(
+            (root_length > 0 && |ptab|::canon_span_eq_lit(src, relative_start, relative_length, package_path) && |pops|::resolve_pkg_dep(
                 src,
                 program,
                 owner_package,
@@ -7750,7 +7685,7 @@ public machine is_content_module_import(
                 src,
                 relative_start,
                 relative_length,
-                "memory/content.omg"
+                internal_path
             ))
         },
         _ -> false
