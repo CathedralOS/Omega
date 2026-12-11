@@ -841,9 +841,9 @@ fn parse_cli_args(
         role,
         "check-only" | "intended-invalid" | "expected-incomplete" | "library"
     );
-    let mut i = 0;
-    while i < tokens.len() {
-        let token = tokens[i].as_str();
+    let mut argument_index = 0;
+    while argument_index < tokens.len() {
+        let token = tokens[argument_index].as_str();
         if token == "--" {
             return Err(format!(
                 "{}: cli_args cannot contain `--`",
@@ -881,39 +881,39 @@ fn parse_cli_args(
                 meta_path.display()
             ));
         }
-        if i + spec.arity >= tokens.len() {
+        if argument_index + spec.arity >= tokens.len() {
             return Err(format!(
                 "{}: cli_args flag `{token}` requires {} argument(s)",
                 meta_path.display(),
                 spec.arity
             ));
         }
-        for offset in 1..=spec.arity {
-            let arg = tokens[i + offset].as_str();
-            if arg.starts_with('-') {
+        for argument_offset in 1..=spec.arity {
+            let option_argument = tokens[argument_index + argument_offset].as_str();
+            if option_argument.starts_with('-') {
                 return Err(format!(
-                    "{}: cli_args flag `{token}` expected an argument, found option `{arg}`",
+                    "{}: cli_args flag `{token}` expected an argument, found option `{option_argument}`",
                     meta_path.display()
                 ));
             }
         }
-        i += 1 + spec.arity;
+        argument_index += 1 + spec.arity;
     }
 
     Ok(tokens)
 }
 
 fn has_check_only_arg(args: &[String]) -> bool {
-    let mut i = 0;
-    while i < args.len() {
-        let token = args[i].as_str();
+    let mut argument_index = 0;
+    while argument_index < args.len() {
+        let token = args[argument_index].as_str();
         if let Some(spec) = lookup_cli_flag(token) {
             if spec.requires_check_role {
                 return true;
             }
-            i += 1 + spec.arity;
+            argument_index += 1 + spec.arity;
         } else {
-            i += 1;
+            argument_index += 1;
         }
     }
     false
@@ -924,17 +924,17 @@ pub(super) fn with_cli_args<'command>(
     args: &[String],
     kind: CliCommand,
 ) -> &'command mut Command {
-    let mut i = 0;
-    while i < args.len() {
-        let token = args[i].as_str();
+    let mut argument_index = 0;
+    while argument_index < args.len() {
+        let token = args[argument_index].as_str();
         if let Some(spec) = lookup_cli_flag(token) {
-            let end = (i + 1 + spec.arity).min(args.len());
+            let option_end_index = (argument_index + 1 + spec.arity).min(args.len());
             if spec.allows(kind) {
-                command.args(&args[i..end]);
+                command.args(&args[argument_index..option_end_index]);
             }
-            i = end;
+            argument_index = option_end_index;
         } else {
-            i += 1;
+            argument_index += 1;
         }
     }
     command

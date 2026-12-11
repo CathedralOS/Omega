@@ -191,35 +191,36 @@ fn core_module_uses_shared_memory(mut rest: &[u8]) -> bool {
 }
 
 fn import_section_uses_shared_memory(payload: &[u8]) -> bool {
-    let Some((count, mut cur)) = read_leb_u32(payload) else {
+    let Some((import_count, mut remaining_imports)) = read_leb_u32(payload) else {
         return false;
     };
-    for _ in 0..count {
-        let Some((mod_len, after_mod)) = read_leb_u32(cur) else {
+    for _ in 0..import_count {
+        let Some((module_name_length, module_name_and_tail)) = read_leb_u32(remaining_imports)
+        else {
             return false;
         };
-        let Some(after_mod_name) = after_mod.get(mod_len as usize..) else {
+        let Some(after_mod_name) = module_name_and_tail.get(module_name_length as usize..) else {
             return false;
         };
-        let Some((field_len, after_field)) = read_leb_u32(after_mod_name) else {
+        let Some((field_name_length, field_name_and_tail)) = read_leb_u32(after_mod_name) else {
             return false;
         };
-        let Some(after_field_name) = after_field.get(field_len as usize..) else {
+        let Some(after_field_name) = field_name_and_tail.get(field_name_length as usize..) else {
             return false;
         };
         let Some((&kind, after_kind)) = after_field_name.split_first() else {
             return false;
         };
-        cur = match kind {
+        remaining_imports = match kind {
             0x00 => match read_leb_u32(after_kind) {
                 Some((_, next)) => next,
                 None => return false,
             },
             0x01 => {
-                let Some((_, after_reftype)) = after_kind.split_first() else {
+                let Some((_, after_reference_type)) = after_kind.split_first() else {
                     return false;
                 };
-                match skip_limits(after_reftype) {
+                match skip_limits(after_reference_type) {
                     Some((_, next)) => next,
                     None => return false,
                 }
@@ -244,17 +245,17 @@ fn import_section_uses_shared_memory(payload: &[u8]) -> bool {
 }
 
 fn memory_section_uses_shared_memory(payload: &[u8]) -> bool {
-    let Some((count, mut cur)) = read_leb_u32(payload) else {
+    let Some((memory_count, mut remaining_memories)) = read_leb_u32(payload) else {
         return false;
     };
-    for _ in 0..count {
-        let Some((flags, next)) = skip_limits(cur) else {
+    for _ in 0..memory_count {
+        let Some((flags, after_memory_limits)) = skip_limits(remaining_memories) else {
             return false;
         };
         if (flags & 0x02) != 0 {
             return true;
         }
-        cur = next;
+        remaining_memories = after_memory_limits;
     }
     false
 }
@@ -272,8 +273,10 @@ fn skip_limits(bytes: &[u8]) -> Option<(u8, &[u8])> {
 }
 
 fn read_leb_u32(bytes: &[u8]) -> Option<(u32, &[u8])> {
-    let (val, rest) = read_leb_u64(bytes)?;
-    u32::try_from(val).ok().map(|v| (v, rest))
+    let (decoded_value, remaining_bytes) = read_leb_u64(bytes)?;
+    u32::try_from(decoded_value)
+        .ok()
+        .map(|narrowed_value| (narrowed_value, remaining_bytes))
 }
 
 fn read_leb_u64(mut bytes: &[u8]) -> Option<(u64, &[u8])> {
