@@ -64,13 +64,84 @@ history keeps earlier revisions.
 
 ---
 
+<a id="linux-self-host"></a>
+
+## Profile: `Omega in [Omega in Rust]` (first Linux attempt)
+
+Measured on 2026-12-11 at `babc9bd2197cbc785b5fd61490ba632510508018`.
+The KVM host ran Debian 13 and Linux 6.18.64 on an AMD EPYC 9V74 with a
+four-CPU quota and a 16 GiB memory limit.
+
+- The release Rust bootstrap compiler built in 14m 00s with
+  `mbx build --release --locked -p omega`. Its SHA-256 was
+  `dd3a5cf2915637988d71343a8b925151cb3bb18391499e22ad2451ee05fd8e0a`.
+- The unmodified application build reached native ELF emission, then
+  timed out at 25 minutes with 260 registered tests scheduled and no
+  executable published. The cgroup recorded zero OOM kills.
+- A retry from an archived copy of the same `source/` tree removed the
+  application test imports and registrations from `source/application/product.omg`.
+  The Rust CLI command was `omega build --no-opt --stats --target linux_x86_64
+  --build-dir <stage1-dir> source/application/build.omg`, with
+  `OMEGA_LIBRARY_ROOT` set to the copy's `source/library` and
+  `RAYON_NUM_THREADS=4`. It published an executable in 320.6 s with peak
+  RSS 10,442,444 KiB. `omega --version` reported `omega 0.1.0 (mark3)`.
+  The ELF was 5,569,544 bytes with SHA-256
+  `1dfafad23dccab22662d1fbf7c30dcfaf46313c48f9be441c12f32efdc15dbd6`.
+
+### Compile and differential results
+
+The table uses the three static workloads in the tested revision's
+`suite/v1` roster. Each successful timing is the median of three sequential
+`omega build --target linux_x86_64 --build-dir <fresh-dir> <workload>/build.omg`
+invocations, with precreated output directories, no warmup pass, and a
+90-second deadline per command. Bash `time` measured wall time. The hosted
+CLI lacks `--timings-tsv`, so these measurements cover end-to-end native
+builds. Hosted wall times ranged from 6 to 22 ms on `floor` and from 16 to
+29 ms on `generics_heavy`.
+
+| Workload | Rust wall (ms) | Hosted wall (ms) | PublishedPsi differential | Native/Psi |
+| --- | ---: | ---: | --- | --- |
+| `floor` | 224 | 14 | Both emit, reciprocal inspection fails | All four executions exit 0 with empty stdout and stderr |
+| `generics_heavy` | 663 | 21 | Both emit, reciprocal inspection fails | All four executions exit 0 with empty stdout and stderr |
+| `codegen_heavy` | 1,616 | Refused | Rust emits, hosted check refuses | Rust native and Psi exit 0 with the same fixed-limb verification line and empty stderr. Hosted build and run refuse. |
+
+The differential used `omega --emit-psi <file> --target linux_x86_64
+<workload>/build.omg` on each CLI, then passed each artifact to the other CLI
+with `omega psi inspect --artifact <file>`. Rust emitted a `PSIART` v4
+envelope and the hosted CLI emitted a `PSITERM` module for both successful
+workloads. Rust rejected both hosted artifacts with `Envelope(InvalidMagic)`.
+The hosted inspector rejected the Rust floor artifact as unsupported or
+invalid and the Rust generics artifact as exceeding inspector resources.
+Both hosted artifacts replayed locally with `omega run <file.psi>` and
+exited 0. Native/Psi agreement compares the emitted executable with
+`omega run --target linux_x86_64 <workload>/build.omg` on each compiler.
+
+The hosted CLI refused `codegen_heavy` during build, source interpretation,
+and Psi emission with `err=5, stage=check, pos=34642` and
+``exact arithmetic may overflow `u64` in this subtraction [inst=3 op=5]``.
+The Rust executable and Psi interpreter both printed
+`PASS: fixed_limb_bignum compare, add, sub, schoolbook mul, divmod, and decimal render verified`.
+These results cover process behavior on the specified workloads. PublishedPsi
+parity is still open.
+
+### Stage 2
+
+The Stage 1 CLI returned exit 1 immediately from `omega build --target
+linux_x86_64 --build-dir <stage2-dir> source/application/build.omg` with
+`project source pool capacity exceeded`. It reproduced on the archived copy
+and the unmodified tree, including from `source/application` with
+`build.omg` as the input. This refusal occurred before a Stage 2 artifact
+was produced. See [the compiler task board](../../TASKS.md#compiler-and-proof-closure).
+
+---
+
 ## Other profiles
 
 | Profile | Compile (`suite/v1`) | Runtime (`runtime/v1`) | Status |
 | --- | --- | --- | --- |
-| `Omega in [Omega in Rust]` | Not yet measured | — | Pending |
+| `Omega in [Omega in Rust]` | 2 of 3 static workload builds | Native/Psi on 2 workloads | PublishedPsi parity open |
 | `Omega in [Omega in Epsilon]` | Not yet measured | — | Pending |
-| `Omega in [Omega in [Omega in Rust]]` | Not yet measured | Not yet measured | Pending |
+| `Omega in [Omega in [Omega in Rust]]` | Stage 2 build refused | — | Source-pool capacity |
 | `Omega in [Omega in [Omega in Epsilon]]` | Not yet measured | Not yet measured | Pending |
 
 ---
