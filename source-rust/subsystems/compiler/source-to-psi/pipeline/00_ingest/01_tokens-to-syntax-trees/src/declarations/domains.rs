@@ -14,7 +14,7 @@ use syntax_trees::item::TypeParameterKind;
 use syntax_trees::item::{DomainAliasDefinition, DomainDefinition, ProofFact, ProofMembershipFact};
 use syntax_trees::types::TypeReferenceHandle;
 use syntax_trees::types::TypeReferenceNode;
-use tokens::{KeywordKind, PunctuationKind};
+use tokens::PunctuationKind;
 
 pub(crate) fn parse_domain_definition<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
@@ -123,19 +123,18 @@ pub(crate) fn parse_domain_definition<'tokens, 'source>(
         });
     // The declaring file exposes Carrier::Domain for a fixed carrier. A
     // carrier supplied by a type parameter is determined at the use.
-    let name = Identifier::new(
-        (parameters.is_empty() || fixed_name)
-            .then_some(target_label.as_str())
-            .into_iter()
-            .chain(
-                name_segments
-                    .iter()
-                    .map(|(segment, _)| segment.as_str(syntax_trees)),
-            )
-            .collect::<Vec<_>>()
-            .join("::"),
-        domain_name.source_span(),
-    );
+    let include_target = parameters.is_empty() || fixed_name;
+    let mut qualified_name = String::new();
+    if include_target {
+        qualified_name.push_str(target_label.as_str());
+    }
+    for (segment, _) in &name_segments {
+        if !qualified_name.is_empty() {
+            qualified_name.push_str("::");
+        }
+        qualified_name.push_str(segment.as_str(syntax_trees));
+    }
+    let name = Identifier::new(qualified_name, domain_name.source_span());
     let (alias, access_policy, predicate_presence, facts, input) = if input
         .at_punctuation(PunctuationKind::Equal)
     {
@@ -236,12 +235,11 @@ fn parse_domain_requires<'tokens, 'source>(
 }
 
 fn domain_requires_terminator(input: Input<'_, '_>, after_separator: bool) -> bool {
-    if input.at_contextual("established")
-        || input.at_contextual("access")
-        || input.at_contextual("satisfies")
-        || input.at_punctuation(PunctuationKind::LeftBrace)
-        || input.is_empty()
-    {
+    if input.is_empty() || input.first_punctuation() == Some(PunctuationKind::LeftBrace) {
+        return true;
+    }
+    let word = input.current_word_spelling();
+    if matches!(word, Some("established" | "access" | "satisfies")) {
         return true;
     }
     // A comma continues the facts. At a semicolon the fact parser already
@@ -249,20 +247,24 @@ fn domain_requires_terminator(input: Input<'_, '_>, after_separator: bool) -> bo
     if after_separator {
         return false;
     }
-    crate::declarations::items::named_implementation_prefix(input).is_some()
-        || input.at_keyword(KeywordKind::Public)
-        || input.at_keyword(KeywordKind::Data)
-        || input.at_keyword(KeywordKind::Machine)
+    matches!(
+        word,
+        Some(
+            "public"
+                | "data"
+                | "machine"
+                | "use"
+                | "domain"
+                | "operator"
+                | "boundary"
+                | "trait"
+                | "const"
+                | "export"
+                | "module"
+                | "package"
+        )
+    ) || crate::declarations::items::named_implementation_prefix(input).is_some()
         || crate::declarations::items::starts_machine_declaration(input)
-        || input.at_keyword(KeywordKind::Use)
-        || input.at_contextual("domain")
-        || input.at_contextual("operator")
-        || input.at_contextual("boundary")
-        || input.at_contextual("trait")
-        || input.at_contextual("const")
-        || input.at_contextual("export")
-        || input.at_contextual("module")
-        || input.at_contextual("package")
 }
 
 fn parse_domain_alias<'tokens, 'source>(
@@ -322,65 +324,63 @@ fn parse_domain_access_policy<'tokens, 'source>(
     input: Input<'tokens, 'source>,
     requires_consumed: bool,
 ) -> ParseResult<'tokens, 'source, Option<Box<syntax_trees::expression::StaticMachineArgument>>> {
-    if input.at_punctuation(PunctuationKind::Semicolon) {
-        let input = input.take_punctuation(PunctuationKind::Semicolon, ";")?;
-        return Ok((None, input));
+    match input.first_punctuation() {
+        Some(PunctuationKind::Semicolon) => {
+            let input = input.take_punctuation(PunctuationKind::Semicolon, ";")?;
+            return Ok((None, input));
+        }
+        Some(PunctuationKind::LeftBrace) => {
+            let body = input.take_punctuation(PunctuationKind::LeftBrace, "{")?;
+            if body.at_punctuation(PunctuationKind::RightBrace) {
+                return Err(input
+                    .error_here("empty domain bodies are retired; end the declaration with `;`"));
+            }
+            if at_legacy_authored_route(body) {
+                return Err(input.error_here(
+                    "domain route bodies are retired; use \
+                     `access |layout|::IssuedBy<|reflect|::callable(...)>;` or \
+                     `access |layout|::IssuedByAny<N, [...]>;`",
+                ));
+            }
+            if matches!(body.current_word_spelling(), Some("operator" | "boundary")) {
+                return Err(body.error_here(
+                    "domain operators must be top-level declarations; write `machine <token> Type::Domain::operation ...` outside the domain",
+                ));
+            }
+            return Err(body.error_here(
+                "write domain predicates in `requires`; for issuer restrictions use `access |layout|::IssuedBy<|reflect|::callable(...)>;` or `access |layout|::IssuedByAny<N, [...]>;`",
+            ));
+        }
+        _ => {}
     }
 
-    if input.at_contextual("access") {
-        let input = input.take_contextual("access")?;
-        let (policy, input) = parse_static_selection(
-            syntax_trees,
-            input,
-            "access requires a complete policy application",
-        )?;
-        if input.at_contextual("established") {
+    match input.current_word_spelling() {
+        Some("access") => {
+            let input = input.take_contextual("access")?;
+            let (policy, input) = parse_static_selection(
+                syntax_trees,
+                input,
+                "access requires a complete policy application",
+            )?;
+            if input.at_contextual("established") {
+                return Err(input.error_here(RETIRED_ESTABLISHED_BY));
+            }
+            let input = input.take_punctuation(PunctuationKind::Semicolon, ";")?;
+            return Ok((Some(Box::new(policy)), input));
+        }
+        Some("satisfies") => {
+            return Err(input.error_here(
+                "a domain classification must appear immediately after the domain head, before `requires`",
+            ));
+        }
+        Some("established") => {
             return Err(input.error_here(RETIRED_ESTABLISHED_BY));
         }
-        let input = input.take_punctuation(PunctuationKind::Semicolon, ";")?;
-        return Ok((Some(Box::new(policy)), input));
+        _ => {}
     }
 
-    if input.at_contextual("satisfies") {
-        return Err(input.error_here(
-            "a domain classification must appear immediately after the domain head, before `requires`",
-        ));
-    }
-
-    if requires_consumed
-        && !input.at_contextual("established")
-        && !input.at_punctuation(PunctuationKind::LeftBrace)
-        && domain_requires_terminator(input, false)
-    {
+    if requires_consumed && domain_requires_terminator(input, false) {
         return Ok((None, input));
-    }
-
-    if input.at_punctuation(PunctuationKind::LeftBrace) {
-        let body = input.take_punctuation(PunctuationKind::LeftBrace, "{")?;
-        if body.at_punctuation(PunctuationKind::RightBrace) {
-            return Err(
-                input.error_here("empty domain bodies are retired; end the declaration with `;`")
-            );
-        }
-        if at_legacy_authored_route(body) {
-            return Err(input.error_here(
-                "domain route bodies are retired; use \
-                 `access |layout|::IssuedBy<|reflect|::callable(...)>;` or \
-                 `access |layout|::IssuedByAny<N, [...]>;`",
-            ));
-        }
-        if body.at_contextual("operator") || body.at_contextual("boundary") {
-            return Err(body.error_here(
-                "domain operators must be top-level declarations; write `machine <token> Type::Domain::operation ...` outside the domain",
-            ));
-        }
-        return Err(body.error_here(
-            "write domain predicates in `requires`; for issuer restrictions use `access |layout|::IssuedBy<|reflect|::callable(...)>;` or `access |layout|::IssuedByAny<N, [...]>;`",
-        ));
-    }
-
-    if input.at_contextual("established") {
-        return Err(input.error_here(RETIRED_ESTABLISHED_BY));
     }
 
     Err(input.error_here("expected `;` to end the domain declaration or an `access` clause"))

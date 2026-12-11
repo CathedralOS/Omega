@@ -1,0 +1,8 @@
+use data_and_domain_declarations_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage01_data_and_domain_declarations" };
+    _ = builder.tests.group::<|data_and_domain_declarations_test|::Stage01DataAndDomainDeclarationsTests::run>();
+}

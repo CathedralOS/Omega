@@ -101,56 +101,54 @@ fn parse_capability_contract<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, CapabilityContract> {
-    if input.at_contextual("requires") {
-        let keyword_source_span = Some(input.current_source_span());
-        let input = input.take_contextual("requires")?;
-        let (facts, input) =
-            parse_proof_facts_until(syntax_trees, input, capability_contract_terminator)?;
-        let input = take_optional_semicolon(input)?;
-        return Ok((
-            CapabilityContract {
-                kind: CapabilityContractKind::Requires,
-                keyword_source_span,
-                binding: None,
-                facts,
-            },
-            input,
-        ));
-    }
-
-    if input.at_contextual("ensures") {
-        let keyword_source_span = Some(input.current_source_span());
-        let input = input.take_contextual("ensures")?;
-        let (facts, input) =
-            parse_proof_facts_until(syntax_trees, input, capability_contract_terminator)?;
-        let input = take_optional_semicolon(input)?;
-        return Ok((
-            CapabilityContract {
-                kind: CapabilityContractKind::Ensures,
-                keyword_source_span,
-                binding: None,
-                facts,
-            },
-            input,
-        ));
-    }
-
-    if input.at_contextual("boundary") {
-        return Err(input.error_here(
+    match input.current_word_spelling() {
+        Some("requires") => {
+            let keyword_source_span = Some(input.current_source_span());
+            let input = input.take_contextual("requires")?;
+            let (facts, input) =
+                parse_proof_facts_until(syntax_trees, input, capability_contract_terminator)?;
+            let input = take_optional_semicolon(input)?;
+            Ok((
+                CapabilityContract {
+                    kind: CapabilityContractKind::Requires,
+                    keyword_source_span,
+                    binding: None,
+                    facts,
+                },
+                input,
+            ))
+        }
+        Some("ensures") => {
+            let keyword_source_span = Some(input.current_source_span());
+            let input = input.take_contextual("ensures")?;
+            let (facts, input) =
+                parse_proof_facts_until(syntax_trees, input, capability_contract_terminator)?;
+            let input = take_optional_semicolon(input)?;
+            Ok((
+                CapabilityContract {
+                    kind: CapabilityContractKind::Ensures,
+                    keyword_source_span,
+                    binding: None,
+                    facts,
+                },
+                input,
+            ))
+        }
+        Some("boundary") => Err(input.error_here(
             "trailing `boundary host` and `boundary Name` clauses were removed; declare `boundary trait` or `boundary machine` and bind native targets with `Build::bind_native` in `build.omg`",
-        ));
+        )),
+        _ => Err(input.error_here("expected capability contract")),
     }
-
-    Err(input.error_here("expected capability contract"))
 }
 
 fn capability_contract_terminator(input: Input<'_, '_>) -> bool {
-    input.at_punctuation(PunctuationKind::Semicolon)
-        || input.at_punctuation(PunctuationKind::RightBrace)
-        || input.at_keyword(KeywordKind::State)
-        || input.at_contextual("entry")
-        || input.at_contextual("requires")
-        || input.at_contextual("ensures")
-        || input.at_contextual("boundary")
-        || input.is_empty()
+    input.is_empty()
+        || matches!(
+            input.first_punctuation(),
+            Some(PunctuationKind::Semicolon | PunctuationKind::RightBrace)
+        )
+        || matches!(
+            input.current_word_spelling(),
+            Some("state" | "entry" | "requires" | "ensures" | "boundary")
+        )
 }

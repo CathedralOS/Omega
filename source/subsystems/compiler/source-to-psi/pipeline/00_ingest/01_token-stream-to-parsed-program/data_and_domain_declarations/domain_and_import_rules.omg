@@ -1,0 +1,287 @@
+use {omega}/language/core/math/nat.omg;
+
+// Single-lookup word classes for domain `requires` termination, domain access
+// clauses, and capability contracts.
+public const WORD_OTHER: u64 = 0u64;
+public const WORD_ESTABLISHED: u64 = 1u64;
+public const WORD_ACCESS: u64 = 2u64;
+public const WORD_SATISFIES: u64 = 3u64;
+public const WORD_PUBLIC: u64 = 4u64;
+public const WORD_DATA: u64 = 5u64;
+public const WORD_MACHINE: u64 = 6u64;
+public const WORD_USE: u64 = 7u64;
+public const WORD_DOMAIN: u64 = 8u64;
+public const WORD_OPERATOR: u64 = 9u64;
+public const WORD_BOUNDARY: u64 = 10u64;
+public const WORD_TRAIT: u64 = 11u64;
+public const WORD_CONST: u64 = 12u64;
+public const WORD_EXPORT: u64 = 13u64;
+public const WORD_MODULE: u64 = 14u64;
+public const WORD_PACKAGE: u64 = 15u64;
+public const WORD_STATE: u64 = 16u64;
+public const WORD_ENTRY: u64 = 17u64;
+public const WORD_REQUIRES: u64 = 18u64;
+public const WORD_ENSURES: u64 = 19u64;
+
+public const PUNCTUATION_NONE: u64 = 0u64;
+public const PUNCTUATION_SEMICOLON: u64 = 1u64;
+public const PUNCTUATION_LEFT_BRACE: u64 = 2u64;
+public const PUNCTUATION_RIGHT_BRACE: u64 = 3u64;
+
+// Domain access clause classification matching `parse_domain_access_policy`.
+public const DOMAIN_ACCESS_NONE_SEMICOLON: u64 = 1u64;
+public const DOMAIN_ACCESS_POLICY_CLAUSE: u64 = 2u64;
+public const DOMAIN_ACCESS_NONE_NEXT_DECLARATION: u64 = 3u64;
+public const DOMAIN_ACCESS_REFUSE_LATE_SATISFIES: u64 = 10u64;
+public const DOMAIN_ACCESS_REFUSE_RETIRED_ESTABLISHED: u64 = 11u64;
+public const DOMAIN_ACCESS_REFUSE_BODY_BLOCK: u64 = 12u64;
+public const DOMAIN_ACCESS_REFUSE_EXPECTED_SEMICOLON: u64 = 13u64;
+
+// Capability contract classification matching `parse_capability_contract`.
+public const CAPABILITY_CONTRACT_REQUIRES: u64 = 1u64;
+public const CAPABILITY_CONTRACT_ENSURES: u64 = 2u64;
+public const CAPABILITY_CONTRACT_REFUSE_BOUNDARY: u64 = 10u64;
+public const CAPABILITY_CONTRACT_REFUSE_UNEXPECTED: u64 = 11u64;
+
+// Packed-integer contract path component IDs for zero-allocation import check.
+public const PATH_SEGMENT_OTHER: u64 = 0u64;
+public const PATH_SEGMENT_OMEGA: u64 = 1u64;
+public const PATH_SEGMENT_LANGUAGE: u64 = 2u64;
+public const PATH_SEGMENT_CORE: u64 = 3u64;
+public const PATH_SEGMENT_ASSEMBLY_PACKED_INTEGER: u64 = 4u64;
+
+public machine is_domain_requires_terminator(
+    word_kind: u64,
+    punctuation_kind: u64,
+    is_end_of_stream: bool,
+    after_separator: bool,
+    starts_machine_or_implementation: bool
+) -> bool {
+    transition is_end_of_stream || punctuation_kind == PUNCTUATION_LEFT_BRACE {
+        true -> {
+            true
+        },
+        false -> {
+            match word_kind {
+                // WORD_ESTABLISHED | WORD_ACCESS | WORD_SATISFIES
+                1u64 -> true,
+                2u64 -> true,
+                3u64 -> true,
+                _ -> {
+                    match after_separator {
+                        true -> false,
+                        false -> {
+                            match starts_machine_or_implementation {
+                                true -> true,
+                                false -> {
+                                    match word_kind {
+                                        // WORD_PUBLIC..WORD_PACKAGE (4..15)
+                                        4u64 -> true,
+                                        5u64 -> true,
+                                        6u64 -> true,
+                                        7u64 -> true,
+                                        8u64 -> true,
+                                        9u64 -> true,
+                                        10u64 -> true,
+                                        11u64 -> true,
+                                        12u64 -> true,
+                                        13u64 -> true,
+                                        14u64 -> true,
+                                        15u64 -> true,
+                                        _ -> false
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine classify_domain_access_policy(
+    word_kind: u64,
+    punctuation_kind: u64,
+    is_end_of_stream: bool,
+    requires_consumed: bool,
+    starts_machine_or_implementation: bool
+) -> u64 {
+    match punctuation_kind {
+        // PUNCTUATION_SEMICOLON
+        1u64 -> DOMAIN_ACCESS_NONE_SEMICOLON,
+        // PUNCTUATION_LEFT_BRACE
+        2u64 -> DOMAIN_ACCESS_REFUSE_BODY_BLOCK,
+        _ -> {
+            match word_kind {
+                // WORD_ACCESS
+                2u64 -> DOMAIN_ACCESS_POLICY_CLAUSE,
+                // WORD_SATISFIES
+                3u64 -> DOMAIN_ACCESS_REFUSE_LATE_SATISFIES,
+                // WORD_ESTABLISHED
+                1u64 -> DOMAIN_ACCESS_REFUSE_RETIRED_ESTABLISHED,
+                _ -> {
+                    let starts_next_declaration: bool = is_domain_requires_terminator(
+                        word_kind,
+                        punctuation_kind,
+                        is_end_of_stream,
+                        false,
+                        starts_machine_or_implementation
+                    );
+                    match requires_consumed && starts_next_declaration {
+                        true -> DOMAIN_ACCESS_NONE_NEXT_DECLARATION,
+                        false -> DOMAIN_ACCESS_REFUSE_EXPECTED_SEMICOLON
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine classify_capability_contract(
+    word_kind: u64
+) -> u64 {
+    match word_kind {
+        // WORD_REQUIRES
+        18u64 -> CAPABILITY_CONTRACT_REQUIRES,
+        // WORD_ENSURES
+        19u64 -> CAPABILITY_CONTRACT_ENSURES,
+        // WORD_BOUNDARY
+        10u64 -> CAPABILITY_CONTRACT_REFUSE_BOUNDARY,
+        _ -> CAPABILITY_CONTRACT_REFUSE_UNEXPECTED
+    }
+}
+
+public machine is_capability_contract_terminator(
+    word_kind: u64,
+    punctuation_kind: u64,
+    is_end_of_stream: bool
+) -> bool {
+    transition is_end_of_stream {
+        true -> {
+            true
+        },
+        false -> {
+            match punctuation_kind {
+                // PUNCTUATION_SEMICOLON
+                1u64 -> true,
+                // PUNCTUATION_RIGHT_BRACE
+                3u64 -> true,
+                _ -> {
+                    match word_kind {
+                        // WORD_STATE | WORD_ENTRY | WORD_REQUIRES | WORD_ENSURES | WORD_BOUNDARY
+                        16u64 -> true,
+                        17u64 -> true,
+                        18u64 -> true,
+                        19u64 -> true,
+                        10u64 -> true,
+                        _ -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine is_packed_contract_import_path(
+    has_root: bool,
+    root_segment: u64,
+    components: [u64; 8],
+    component_count: u64
+) -> bool
+    requires component_count <= 8u64
+{
+    transition has_root {
+        true -> {
+            transition root_segment == PATH_SEGMENT_OMEGA && component_count == 3u64 {
+                true -> {
+                    components[0u64] == PATH_SEGMENT_LANGUAGE && components[1u64] == PATH_SEGMENT_CORE && components[2u64] == PATH_SEGMENT_ASSEMBLY_PACKED_INTEGER
+                },
+                false -> {
+                    false
+                }
+            }
+        },
+        false -> {
+            transition component_count == 4u64 {
+                true -> {
+                    components[0u64] == PATH_SEGMENT_OMEGA && components[1u64] == PATH_SEGMENT_LANGUAGE && components[2u64] == PATH_SEGMENT_CORE
+                        && components[3u64] == PATH_SEGMENT_ASSEMBLY_PACKED_INTEGER
+                },
+                false -> {
+                    false
+                }
+            }
+        }
+    }
+}
+
+public machine has_duplicate_import_alias(
+    alias_hashes: [u64; 12],
+    alias_count: u64
+) -> bool
+    requires alias_count <= 12u64
+{
+    transition alias_count <= 1u64 {
+        true -> {
+            false
+        },
+        false -> {
+            scan_outer(alias_hashes, alias_count, 0u64)
+        }
+    }
+
+    machine scan_outer(
+        hashes: [u64; 12],
+        count: u64,
+        outer_index: u64
+    ) -> bool
+        requires count <= 12u64
+        requires outer_index <= count
+        terminates by (count - outer_index) -> |nat|::Nat::Descending
+    {
+        transition outer_index == count {
+            true -> {
+                false
+            },
+            false -> {
+                let duplicate_found: bool = scan_inner(hashes, count, hashes[outer_index], outer_index + 1u64);
+                transition duplicate_found {
+                    true -> {
+                        true
+                    },
+                    false -> {
+                        scan_outer(hashes, count, outer_index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_inner(
+        hashes: [u64; 12],
+        count: u64,
+        needle_hash: u64,
+        inner_index: u64
+    ) -> bool
+        requires count <= 12u64
+        requires inner_index <= count
+        terminates by (count - inner_index) -> |nat|::Nat::Descending
+    {
+        transition inner_index == count {
+            true -> {
+                false
+            },
+            false -> {
+                transition hashes[inner_index] == needle_hash {
+                    true -> {
+                        true
+                    },
+                    false -> {
+                        scan_inner(hashes, count, needle_hash, inner_index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
