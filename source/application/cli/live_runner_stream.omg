@@ -1,3 +1,4 @@
+use {omega}/language/core/memory/unsafe.omg as foreign_authority;
 // CLI live runner streaming build/check/run orchestration.
 use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
 use {compiler_source_to_psi}/driver/driver.omg;
@@ -276,7 +277,7 @@ public machine os_handle_run_loaded(
     prog: @mutable |pops|::ProgramArena
 ) -> i32
     blocks?
-    reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost
+    reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
     terminates?
 {
     mutable pm: |pw_cod|::PsiModule;
@@ -353,12 +354,9 @@ public machine os_handle_run_loaded(
         mutable cs: |cst|::CheckState;
         mutable ef: |sa_cor|::ExclFacts;
         mutable psi_buf: |pw_cod|::PsiBuffer;
-        mutable native_layout: [|cli|::NativeLayoutRetention; 1];
-        let retain_count: u64 = match (target == |cli|::TGT_LINUX_X86_64 || (target == |cli|::TGT_NONE && pol.prov.active_target == |cli|::TGT_LINUX_X86_64))
-                && pol.elf_imports.spec.import_count == 0 {
-            true -> 1,
-            _ -> 0
-        };
+        mutable native_layout: |cli|::NativeLayoutRetention;
+        native_layout.enabled = (target == |cli|::TGT_LINUX_X86_64 || (target == |cli|::TGT_NONE && pol.prov.active_target == |cli|::TGT_LINUX_X86_64))
+            && pol.elf_imports.spec.import_count == 0;
         ts.ok = true;
         ts.err_pos = 0;
         ir.ok = true;
@@ -381,7 +379,7 @@ public machine os_handle_run_loaded(
             @mutable cs,
             pm,
             @mutable psi_buf,
-            @mutable native_layout[..retain_count]
+            @mutable native_layout
         );
         let excl_rc: u8 = match ok0 {
             true -> |lr_hlp|::verify_direct_excl_and_unsafe(src, prog, pol, @ef, entry_fid, entry_name_s, entry_name_l),
@@ -397,8 +395,8 @@ public machine os_handle_run_loaded(
             }
         };
         let ok: bool = ok0 && excl_rc == 0 && |psi_wire|::decode_psi_module(@mutable psi_buf, |psi_wire|::PSI_MAX_BYTES, pm);
-        match ok && retain_count == 1 && native_layout[0].needed && !native_layout[0].incomplete {
-            true -> install_live_code_layouts(@mutable native_layout[0].output, pm),
+        match ok && native_layout.enabled && native_layout.needed && !native_layout.incomplete {
+            true -> install_live_code_layouts(@mutable native_layout.output, pm),
             _ -> {
             }
         };
@@ -931,7 +929,7 @@ public machine os_handle_run_psi_file(
     budget: u64
 ) -> i32
     blocks?
-    reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost
+    reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
     terminates?
 {
     mutable psi_buf: |pw_cod|::PsiBuffer;
@@ -953,7 +951,7 @@ public machine os_handle_run_psi_file(
     ) -> i32
         requires |bytes|::no_nul(path)
         blocks?
-        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
         terminates?
     {
         let io_res: |fs|::IoResult = blocks? |cli|::cli_host_read_file(path as + |fshost|::Path, @mutable psi_buf.bytes[..], |psi_wire|::PSI_MAX_BYTES);
@@ -975,7 +973,7 @@ public machine os_handle_run_psi_file(
         pm: @mutable |pw_cod|::PsiModule
     ) -> i32
         blocks?
-        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
         terminates?
     {
         transition count <= |psi_wire|::PSI_MAX_BYTES {
@@ -997,7 +995,7 @@ public machine os_handle_run_psi_file(
     ) -> i32
         requires count <= |psi_wire|::PSI_MAX_BYTES
         blocks?
-        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
         terminates?
     {
         mutable dig: |pkey|::Digest32;
@@ -4100,14 +4098,15 @@ machine batch_check_one_project_line(
 // in a single process, reusing one `ProjectPool`/`TokenStream`/`ProgramArena` across all projects.
 public machine os_handle_batch_check_manifest(
     manifest_path: @[u8],
-    plan: @|cli_spec|::SpecCliPlan
+    plan: @|cli_spec|::SpecCliPlan,
+    prog: @mutable |pops|::ProgramArena
 ) -> i32
     blocks?
     reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost
     terminates?
 {
     transition |bytes|::no_nul(manifest_path) {
-        true -> blocks? open_manifest(manifest_path, plan),
+        true -> blocks? open_manifest(manifest_path, plan, prog),
         _ -> {
             |lr_hlp|::report_err_simple("batch-check", manifest_path, "manifest path contains NUL");
             1
@@ -4116,7 +4115,8 @@ public machine os_handle_batch_check_manifest(
 
     machine open_manifest(
         manifest_path: @[u8],
-        plan: @|cli_spec|::SpecCliPlan
+        plan: @|cli_spec|::SpecCliPlan,
+        prog: @mutable |pops|::ProgramArena
     ) -> i32
         requires |bytes|::no_nul(manifest_path)
         blocks?
@@ -4125,7 +4125,7 @@ public machine os_handle_batch_check_manifest(
     {
         let opened: |fs|::OpenResult = blocks? |fs|::Filesystem::open(manifest_path as + |fshost|::Path);
         transition opened {
-            |fs|::OpenResult::Ok { file } -> blocks? scan_file(file, plan),
+            |fs|::OpenResult::Ok { file } -> blocks? scan_file(file, plan, prog),
             _ -> {
                 |lr_hlp|::report_err_simple("batch-check", manifest_path, "cannot open manifest file");
                 1
@@ -4135,7 +4135,8 @@ public machine os_handle_batch_check_manifest(
 
     machine scan_file(
         file: |fs|::File,
-        plan: @|cli_spec|::SpecCliPlan
+        plan: @|cli_spec|::SpecCliPlan,
+        prog: @mutable |pops|::ProgramArena
     ) -> i32
         blocks?
         reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost
@@ -4144,7 +4145,6 @@ public machine os_handle_batch_check_manifest(
         let t0: u64 = |time_host|::TimeHost::monotonic_ticks();
         mutable pool: |pl_pool|::ProjectPool;
         mutable ts: |lex|::TokenStream;
-        mutable prog: |pops|::ProgramArena;
         mutable chunk: [u8; 4096];
         mutable line: [u8; 512];
         mutable line_len: u64 = 0;
@@ -4161,7 +4161,7 @@ public machine os_handle_batch_check_manifest(
             @mutable fail_cnt,
             @mutable pool,
             @mutable ts,
-            @mutable prog
+            prog
         );
         let _closed: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
         let elapsed_us: u64 = |lr_hlp|::elapsed_us_since(t0);

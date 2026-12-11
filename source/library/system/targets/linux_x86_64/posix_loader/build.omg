@@ -51,4 +51,15 @@ machine build(
             import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "dlvsym", version: "GLIBC_2.34" }
         }
     );
+    Build::bind_native::<|posix_loader|::PosixLoader::close_image>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libc.so.6",
+                symbol: "dlclose",
+                version: "GLIBC_2.34"
+            }
+        }
+    );
 }

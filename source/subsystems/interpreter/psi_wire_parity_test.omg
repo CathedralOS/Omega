@@ -11,6 +11,7 @@ use psi_wire.omg;
 use psi_wire_codec.omg as pw_cod;
 use psi_memory.omg as pmem;
 use psi_host.omg as phost;
+use native_provider_abi.omg as provider_abi;
 
 public trait PsiParityTests {
     machine run(
@@ -1147,6 +1148,32 @@ machine g10_foreign_fill_retains_guest_borrow(
             && oversized.host_err == |phost|::CHK_HOST_DENIED && denied.outcome == |pw_cod|::PSI_OUTCOME_FAULTED && denied.host_err == |phost|::CHK_HOST_DENIED
             && filled.outcome == |pw_cod|::PSI_OUTCOME_RETURNED && filled.exit_code == 43724 && returned_guest_borrow);
     }
+}
+
+machine native_provider_borrow_geometry(
+    program: @mutable |pops|::ProgramArena,
+    terminal: @mutable |psi|::TerminalMachine,
+    check_state: @mutable |cst|::CheckState,
+    module: @mutable |pw_cod|::PsiModule,
+    state: @mutable |pw_cod|::PsiExecState
+)
+    satisfies PsiParityTests::run
+    crashes? Trap
+    terminates?
+{
+    reset_clean(program, terminal, check_state, module, 1, |psi|::TY_UNIT);
+    program.types[32].kind = |arena|::TYK_ARRAY;
+    program.types[32].elem_ty = |psi|::TY_U64;
+    program.types[32].array_len = 4;
+    program.types[32].byte_size = 32;
+    program.types[32].align = 8;
+    program.types[33].kind = |arena|::TYK_BORROW;
+    program.types[33].elem_ty = 32;
+    let argument: |provider_abi|::NativeValueAbi = |provider_abi|::checked_parameter_abi(program, 33);
+    let result: |provider_abi|::NativeValueAbi = |provider_abi|::checked_native_value_abi(program, 33);
+    require_true(argument.kind == |provider_abi|::ABI_BORROW && argument.byte_count == 32 && argument.alignment == 8 && result.kind == |provider_abi|::ABI_UNSUPPORTED);
+    program.types[32].array_len = 5;
+    require_true(|provider_abi|::checked_parameter_abi(program, 33).kind == |provider_abi|::ABI_UNSUPPORTED);
 }
 
 machine native_provider_record_writeback(

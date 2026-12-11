@@ -832,6 +832,23 @@ machine index_exact_file_imports_and_refusals(
     require_true(test_satisfaction_file_owner(ts, prog));
 }
 
+machine index_boundary_record_lifetime(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: @[u8] = "data Ticket<'owner> [linear] { id: u64; } boundary trait Registry { machine save<'owner>(value: @'owner mutable u64) -> Ticket<'owner> reaches none; machine finish<'owner>(ticket: Ticket<'owner>) reaches none; }";
+    let indexed: bool = |index|::scan_file(source, tokens, program);
+    let ticket: u16 = program.callables.ret_ty[3];
+    let borrow: u64 = program.params[1].type_id as u64;
+    require_true(indexed && ticket != 0 && ticket == program.params[2].type_id && program.callables.ret_ty[4] == |psi|::TY_UNIT && program.ret_lifetime_mask[3] == 1
+        && program.ret_lifetime_mask[4] == 0 && program.params[2].lifetime_id == 1 && borrow < |arena|::MAX_TYPES && program.types[borrow].kind == |arena|::TYK_BORROW
+        && program.types[borrow].elem_ty == |psi|::TY_U64);
+}
+
 machine index_named_callable_aliases_and_inline_refusals(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena

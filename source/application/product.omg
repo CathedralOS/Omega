@@ -24,11 +24,14 @@ use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
 use {system}/time_host.omg;
 use {system}/virtual_memory.omg as vm;
+use {omega}/language/core/memory/unsafe.omg as foreign_authority;
+use cli/live_native_provider.omg as native_provider;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Application { name: "omega" };
+    Build::enable_unsafe::<|foreign_authority|::ForeignCodeExecution>(builder);
     Optimizations::enable(@mutable builder.optimizations, Optimization::ControlFlowCleanup);
     Optimizations::enable(@mutable builder.optimizations, Optimization::SparseConditionalConstantPropagation);
     Optimizations::enable(@mutable builder.optimizations, Optimization::CopyPropagation);
@@ -80,6 +83,15 @@ machine build(
         Build::service::<|vm|::OsPageMemory>(builder)
     ];
     _ = |dependency|::add(builder, system, @system_reach[..]);
+    let posix_loader: DependencyDescription = |dependency|::from_source(Source::Path { location: "../library/system/targets/linux_x86_64/posix_loader" });
+    let native_loader_reach: [BoundaryServiceReference; 1] = [Build::service::<|foreign_authority|::ForeignCodeExecution>(builder)];
+    _ = |dependency|::add(builder, posix_loader, @native_loader_reach[..]);
+    Build::select_provider::<|native_provider|::NativeProviderExecution, |native_provider|::LinuxNativeProviderExecution>(builder, linux_x86_64);
+    Build::select_provider::<|native_provider|::NativeProviderExecution, |native_provider|::UnsupportedNativeProviderExecution>(builder, linux_arm64);
+    Build::select_provider::<|native_provider|::NativeProviderExecution, |native_provider|::UnsupportedNativeProviderExecution>(builder, windows_x86_64);
+    Build::select_provider::<|native_provider|::NativeProviderExecution, |native_provider|::UnsupportedNativeProviderExecution>(builder, windows_arm64);
+    Build::select_provider::<|native_provider|::NativeProviderExecution, |native_provider|::UnsupportedNativeProviderExecution>(builder, macos_arm64);
+    Build::select_provider::<|native_provider|::NativeProviderExecution, |native_provider|::UnsupportedNativeProviderExecution>(builder, macos_x86_64);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, windows_arm64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry_start);

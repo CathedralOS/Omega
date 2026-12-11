@@ -1,5 +1,5 @@
-// Worker-side ELF loading. The sponsor admits the image before the worker
-// opens it. Image handles remain live until the isolated worker exits.
+// ELF loading for admitted provider images. Keep each handle live while any
+// caller can still use the symbols resolved through it.
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {omega}/language/core/memory/unsafe.omg as authority;
 
@@ -20,10 +20,23 @@ boundary trait PosixLoader {
         version: @[u8; 512]
     ) -> u64
         reaches |authority|::ForeignCodeExecution;
+    machine close_image(
+        image_handle: u64
+    ) -> i32
+        reaches |authority|::ForeignCodeExecution;
 }
 
 public data LoadedProviderImage [copy] {
     handle: u64;
+}
+
+public machine close_provider_image(
+    image: LoadedProviderImage
+) -> bool
+    reaches |authority|::ForeignCodeExecution
+    terminates?
+{
+    image.handle == 0 || PosixLoader::close_image(image.handle) == 0
 }
 
 // The worker is given an absolute, admitted image path by its sponsor.

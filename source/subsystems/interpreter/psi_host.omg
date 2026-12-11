@@ -1653,6 +1653,8 @@ public machine retain_native_provider_argument(
                     state.retained_provider_homes[home_count] = |pw_cod|::RetainedProviderHome {
                         provider_instance: provider_instance,
                         occurrence: occurrence,
+                        token_type: 0,
+                        token: 0,
                         guest_address: argument.guest_address,
                         byte_count: byte_count,
                         owner_frame: owner_frame
@@ -1842,7 +1844,7 @@ machine write_provider_result(
     let destination: u64 = module.op_dst[operation_index];
     let result_type: u16 = module.op_res_ty[operation_index];
     let scalar_width: u64 = |psi|::scalar_byte_size(result_type);
-    let scalar_result: bool = |psi|::int_bit_width(result_type) > 0 || |psi|::is_float_type(result_type);
+    let scalar_result: bool = |psi|::int_bit_width(result_type) > 0 || |psi|::is_float_type(result_type) || result_type == |psi|::TY_ADDRESS;
     let destination_slot: u64 = |pw_cod|::slot(state.frame_values[frame_index], destination, |pw_cod|::PSI_MAX_SLOTS);
     transition {
         destination == 0 && result_type == |psi|::TY_UNIT && result_bytes.length == 0 -> CHK_HOST_OK,
