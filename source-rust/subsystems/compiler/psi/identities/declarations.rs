@@ -32,6 +32,7 @@ impl NominalDeclarationIdentity {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct CheckedMachineDeclaration {
+    pub crypto_round: Option<CheckedCryptoRound>,
     pub machine: NominalDeclarationIdentity,
     pub state: NominalDeclarationIdentity,
     pub semantic_declaration: TerminalIdentityIndex,
@@ -42,6 +43,19 @@ pub struct CheckedMachineDeclaration {
     pub published_may_suspend: bool,
     pub published_may_block: bool,
     pub specialization: Option<CheckedMachineSpecialization>,
+}
+
+/// Portable round body authenticated by the checked source producer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(u8)]
+pub enum CheckedCryptoRound {
+    AesEncrypt = 1,
+    AesEncryptLast = 2,
+    AesDecrypt = 3,
+    AesDecryptLast = 4,
+    Sha256Rounds2 = 5,
+    Sha256Message1 = 6,
+    Sha256Message2 = 7,
 }
 
 impl CheckedMachineDeclaration {
@@ -70,7 +84,8 @@ impl CheckedMachineDeclaration {
         other: &Self,
         other_identities: &TerminalIdentityTable,
     ) -> bool {
-        if self.published_may_suspend != other.published_may_suspend
+        if self.crypto_round != other.crypto_round
+            || self.published_may_suspend != other.published_may_suspend
             || self.published_may_block != other.published_may_block
             || self.contract != other.contract
             || self.parameter_types.len() != other.parameter_types.len()

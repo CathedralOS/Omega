@@ -1,7 +1,13 @@
 use {system}/simd/aes.omg;
 use {system}/simd/simd.omg;
 
+public trait CryptoVectors {
+    machine compare()
+        crashes? Trap;
+}
+
 public machine main()
+    satisfies CryptoVectors::compare
     crashes? Trap
 {
     // FIPS 197 AES-128 example, first full encryption round.

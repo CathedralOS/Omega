@@ -937,6 +937,12 @@ fn validate_non_return_effects(
             | SelectedInstructionKind::PackedUdotU8x16ToU32x4
             | SelectedInstructionKind::PackedBitXorU64x2
             | SelectedInstructionKind::PackedClmulStepU64x2
+            | SelectedInstructionKind::PackedAesEncryptRound
+            | SelectedInstructionKind::PackedAesEncryptLastRound
+            | SelectedInstructionKind::PackedAesDecryptRound
+            | SelectedInstructionKind::PackedAesDecryptLastRound
+            | SelectedInstructionKind::PackedSha256Message1
+            | SelectedInstructionKind::PackedSha256Message2
             | SelectedInstructionKind::PackedAddF32x4
             | SelectedInstructionKind::PackedSubF32x4
             | SelectedInstructionKind::PackedMulF32x4
@@ -1022,6 +1028,7 @@ fn validate_non_return_effects(
         }
         (
             SelectedInstructionKind::PackedFmaF32x4
+            | SelectedInstructionKind::PackedSha256Rounds2
             | SelectedInstructionKind::PackedFmaF64x2
             | SelectedInstructionKind::PackedBitSelectF32x4
             | SelectedInstructionKind::PackedTableLookup2U8x16
@@ -1922,10 +1929,17 @@ fn validate_non_return_effects(
                 | SelectedInstructionKind::PackedUdotU8x16ToU32x4
                 | SelectedInstructionKind::PackedBitXorU64x2
                 | SelectedInstructionKind::PackedClmulStepU64x2
+                | SelectedInstructionKind::PackedAesEncryptRound
+                | SelectedInstructionKind::PackedAesEncryptLastRound
+                | SelectedInstructionKind::PackedAesDecryptRound
+                | SelectedInstructionKind::PackedAesDecryptLastRound
+                | SelectedInstructionKind::PackedSha256Message1
+                | SelectedInstructionKind::PackedSha256Message2
                 | SelectedInstructionKind::PackedAddF32x4
                 | SelectedInstructionKind::PackedSubF32x4
                 | SelectedInstructionKind::PackedMulF32x4
                 | SelectedInstructionKind::PackedFmaF32x4
+                | SelectedInstructionKind::PackedSha256Rounds2
                 | SelectedInstructionKind::PackedFmaF64x2
                 | SelectedInstructionKind::PackedBitSelectF32x4
                 | SelectedInstructionKind::PackedTableLookup2U8x16

@@ -246,6 +246,7 @@ pub(crate) fn boundary_declaration(
         .as_ref()
         .map(|source| source.specialization(identities));
     Ok(CheckedMachineDeclaration {
+        crypto_round: None,
         machine: NominalDeclarationIdentity::new(identities.intern(&source.machine)),
         state: NominalDeclarationIdentity::new(identities.intern(&source.state)),
         semantic_declaration: identities.intern(&source.semantic),

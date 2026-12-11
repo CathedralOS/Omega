@@ -2081,6 +2081,7 @@ fn declare_body_models(
         commitment.bytes(format!("{signature:?}").as_bytes());
         let contract = commitment.finish();
         machine.declaration = Some(CheckedMachineDeclaration {
+            crypto_round: None,
             machine: NominalDeclarationIdentity::new(callable),
             state: NominalDeclarationIdentity::new(callable),
             semantic_declaration: callable,

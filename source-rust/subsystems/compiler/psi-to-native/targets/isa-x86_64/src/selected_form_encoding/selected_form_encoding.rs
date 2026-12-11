@@ -279,6 +279,7 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedSubI32x4
             | SelectedInstructionKind::PackedMulF32x4
             | SelectedInstructionKind::PackedFmaF32x4
+            | SelectedInstructionKind::PackedSha256Rounds2
             | SelectedInstructionKind::PackedFmaF64x2
             | SelectedInstructionKind::PackedBitSelectF32x4
             | SelectedInstructionKind::PackedTableLookup2U8x16
@@ -313,6 +314,12 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedBitAndNotU32x4
             | SelectedInstructionKind::PackedBitXorU64x2
             | SelectedInstructionKind::PackedClmulStepU64x2
+            | SelectedInstructionKind::PackedAesEncryptRound
+            | SelectedInstructionKind::PackedAesEncryptLastRound
+            | SelectedInstructionKind::PackedAesDecryptRound
+            | SelectedInstructionKind::PackedAesDecryptLastRound
+            | SelectedInstructionKind::PackedSha256Message1
+            | SelectedInstructionKind::PackedSha256Message2
             | SelectedInstructionKind::PackedBitXorU32x4
             | SelectedInstructionKind::PackedAbsDiffI16x8
             | SelectedInstructionKind::PackedBitOrU8x16

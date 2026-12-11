@@ -509,6 +509,7 @@ mod tests {
             requirement_schema: None,
             target: Some("uefi_x86_64".to_owned()),
             realization: CheckedMachineDeclaration {
+                crypto_round: None,
                 machine: NominalDeclarationIdentity::new(TerminalIdentityIndex(3)),
                 state: NominalDeclarationIdentity::new(TerminalIdentityIndex(4)),
                 semantic_declaration: TerminalIdentityIndex(5),

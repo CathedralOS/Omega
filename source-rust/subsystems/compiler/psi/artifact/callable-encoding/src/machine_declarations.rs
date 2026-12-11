@@ -2,8 +2,8 @@
 use crate::CodecError;
 use crate::wire::{Reader, Writer, bounded_count};
 use terminal_psi::{
-    CheckedMachineDeclaration, CheckedMachineSpecialization, NominalDeclarationIdentity,
-    TerminalIdentityIndex,
+    CheckedCryptoRound, CheckedMachineDeclaration, CheckedMachineSpecialization,
+    NominalDeclarationIdentity, TerminalIdentityIndex,
 };
 
 pub fn encode(writer: &mut Writer, body: &CheckedMachineDeclaration) -> Result<(), CodecError> {
@@ -21,7 +21,8 @@ pub fn encode(writer: &mut Writer, body: &CheckedMachineDeclaration) -> Result<(
     writer.bytes(&body.contract);
     writer.boolean(body.published_may_suspend);
     writer.boolean(body.published_may_block);
-    writer.boolean(body.specialization.is_some());
+    writer
+        .u8(u8::from(body.specialization.is_some()) | (u8::from(body.crypto_round.is_some()) << 1));
     if let Some(specialization) = &body.specialization {
         writer.u32(specialization.template.identity().0);
         writer.u32(specialization.template_entry.identity().0);
@@ -34,6 +35,9 @@ pub fn encode(writer: &mut Writer, body: &CheckedMachineDeclaration) -> Result<(
             writer.bytes(&capture.template_commitment);
             writer.bytes(&capture.specialization_commitment);
         }
+    }
+    if let Some(round) = body.crypto_round {
+        writer.u8(round as u8);
     }
     Ok(())
 }
@@ -55,7 +59,14 @@ pub fn decode(reader: &mut Reader<'_>) -> Result<CheckedMachineDeclaration, Code
     let contract = reader.array()?;
     let published_may_suspend = reader.boolean()?;
     let published_may_block = reader.boolean()?;
-    let specialization = if reader.boolean()? {
+    let extensions = reader.u8()?;
+    if extensions > 3 {
+        return Err(CodecError::InvalidTag(
+            "checked machine extensions",
+            extensions,
+        ));
+    }
+    let specialization = if extensions & 1 != 0 {
         Some(CheckedMachineSpecialization {
             template: NominalDeclarationIdentity::new(TerminalIdentityIndex(reader.u32()?)),
             template_entry: NominalDeclarationIdentity::new(TerminalIdentityIndex(reader.u32()?)),
@@ -75,7 +86,23 @@ pub fn decode(reader: &mut Reader<'_>) -> Result<CheckedMachineDeclaration, Code
     } else {
         None
     };
+    let crypto_round = if extensions & 2 != 0 {
+        let round = match reader.u8()? {
+            1 => CheckedCryptoRound::AesEncrypt,
+            2 => CheckedCryptoRound::AesEncryptLast,
+            3 => CheckedCryptoRound::AesDecrypt,
+            4 => CheckedCryptoRound::AesDecryptLast,
+            5 => CheckedCryptoRound::Sha256Rounds2,
+            6 => CheckedCryptoRound::Sha256Message1,
+            7 => CheckedCryptoRound::Sha256Message2,
+            tag => return Err(CodecError::InvalidTag("checked crypto round", tag)),
+        };
+        Some(round)
+    } else {
+        None
+    };
     let body = CheckedMachineDeclaration {
+        crypto_round,
         machine,
         state,
         semantic_declaration,

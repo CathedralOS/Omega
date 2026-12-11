@@ -2275,7 +2275,8 @@ Psi's semantic format and identity are unchanged by this companion.
 A checked-machine declaration encodes `u32` identity-table indices for the
 exact-owner machine, initial state and semantic declaration; counted `u32`
 parameter-type identity indices; `u32` callable and result-type identity indices;
-a 32-byte contract commitment; then a specialization-presence Boolean. A present
+a 32-byte contract commitment; then the suspension and blocking Booleans and the
+checked machine extension byte described below. A present
 specialization encodes the template nominal identity, original template entry,
 exact authored template callable and template semantic declaration (four `u32`
 identity indices), then its 32-byte commitment. The original template entry is
@@ -2595,7 +2596,11 @@ The `omega.machine-template.v5` commitment binds the base template identity,
 complete telescope size and both dependencies.
 
 A checked machine declaration retains its published suspension and blocking
-Booleans after its 32-byte contract and before its specialization-presence flag.
+Booleans after its 32-byte contract. An extension byte follows those Booleans.
+Bit zero marks the existing specialization record. Bit one marks a crypto
+round tag stored after that record, if any. The tags 1 through 7 identify
+AES encrypt, AES last encrypt, AES decrypt, AES last decrypt, SHA-256 two
+rounds, SHA-256 message 1, and SHA-256 message 2, in that order.
 Closed machine bindings retain both requirement upper bounds and selected
 public ceilings. Admission checks the selected contracts and evaluates callback
 projections in capture-then-invocation order. Each call that can suspend

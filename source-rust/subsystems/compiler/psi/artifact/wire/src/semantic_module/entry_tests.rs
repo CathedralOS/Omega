@@ -84,6 +84,7 @@ pub(crate) fn unit_machine(machine: MachineId) -> TerminalMachine {
         contract: terminal_psi::MachineContract {
             selected_application: None,
             declaration: Some(terminal_psi::CheckedMachineDeclaration {
+                crypto_round: None,
                 semantic_declaration: Default::default(),
                 parameter_types: Vec::new(),
                 callable: Default::default(),

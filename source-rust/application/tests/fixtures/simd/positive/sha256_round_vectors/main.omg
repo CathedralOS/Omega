@@ -1,7 +1,13 @@
 use {system}/simd/sha256.omg;
 use {system}/simd/simd.omg;
 
+public trait CryptoVectors {
+    machine compare()
+        crashes? Trap;
+}
+
 public machine main()
+    satisfies CryptoVectors::compare
     crashes? Trap
 {
     // NIST SHA-256 example for abc, state after rounds zero and one.

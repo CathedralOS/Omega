@@ -725,10 +725,17 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         }
         SelectedInstructionKind::PackedBitXorU64x2 => MachineSemanticKind::PackedBitXorU64x2,
         SelectedInstructionKind::PackedClmulStepU64x2 => MachineSemanticKind::PackedClmulStepU64x2,
+        SelectedInstructionKind::PackedAesEncryptRound => MachineSemanticKind::PackedAesEncryptRound,
+        SelectedInstructionKind::PackedAesEncryptLastRound => MachineSemanticKind::PackedAesEncryptLastRound,
+        SelectedInstructionKind::PackedAesDecryptRound => MachineSemanticKind::PackedAesDecryptRound,
+        SelectedInstructionKind::PackedAesDecryptLastRound => MachineSemanticKind::PackedAesDecryptLastRound,
+        SelectedInstructionKind::PackedSha256Message1 => MachineSemanticKind::PackedSha256Message1,
+        SelectedInstructionKind::PackedSha256Message2 => MachineSemanticKind::PackedSha256Message2,
         SelectedInstructionKind::PackedAddF32x4 => MachineSemanticKind::PackedAddF32x4,
         SelectedInstructionKind::PackedSubF32x4 => MachineSemanticKind::PackedSubF32x4,
         SelectedInstructionKind::PackedMulF32x4 => MachineSemanticKind::PackedMulF32x4,
         SelectedInstructionKind::PackedFmaF32x4 => MachineSemanticKind::PackedFmaF32x4,
+        SelectedInstructionKind::PackedSha256Rounds2 => MachineSemanticKind::PackedSha256Rounds2,
         SelectedInstructionKind::PackedFmaF64x2 => MachineSemanticKind::PackedFmaF64x2,
         SelectedInstructionKind::PackedTableLookup2U8x16 => {
             MachineSemanticKind::PackedTableLookup2U8x16

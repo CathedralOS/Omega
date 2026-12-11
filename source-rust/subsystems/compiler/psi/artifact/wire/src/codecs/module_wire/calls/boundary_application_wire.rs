@@ -271,6 +271,7 @@ mod tests {
                 selection_package: semantic_vocabulary::PackageKeyIdentity::from_digest([2; 32]),
                 target: Some("windows_x86_64".into()),
                 body: terminal_psi::CheckedMachineDeclaration {
+                    crypto_round: None,
                     semantic_declaration: Default::default(),
                     parameter_types: Vec::new(),
                     callable: Default::default(),

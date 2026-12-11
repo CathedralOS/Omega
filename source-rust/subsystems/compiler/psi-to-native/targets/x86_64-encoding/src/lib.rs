@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod crypto;
 pub mod packed_integer;
 
 /*

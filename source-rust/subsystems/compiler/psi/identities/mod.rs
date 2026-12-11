@@ -5,8 +5,8 @@ mod private_inputs;
 mod private_results;
 pub(crate) mod table;
 pub use declarations::{
-    CheckedMachineCapture, CheckedMachineDeclaration, CheckedMachineSpecialization,
-    NominalDeclarationIdentity,
+    CheckedCryptoRound, CheckedMachineCapture, CheckedMachineDeclaration,
+    CheckedMachineSpecialization, NominalDeclarationIdentity,
 };
 pub use private_inputs::InvocationPrivateInputs;
 pub use private_results::{InvocationPrivateResult, InvocationReturnValue};

@@ -173,6 +173,12 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::PackedUdotU8x16ToU32x4
         | MachineSemanticKind::PackedBitXorU64x2
         | MachineSemanticKind::PackedClmulStepU64x2
+        | MachineSemanticKind::PackedAesEncryptRound
+        | MachineSemanticKind::PackedAesEncryptLastRound
+        | MachineSemanticKind::PackedAesDecryptRound
+        | MachineSemanticKind::PackedAesDecryptLastRound
+        | MachineSemanticKind::PackedSha256Message1
+        | MachineSemanticKind::PackedSha256Message2
         | MachineSemanticKind::PackedAddF32x4
         | MachineSemanticKind::PackedSubF32x4
         | MachineSemanticKind::PackedMulF32x4
@@ -248,6 +254,7 @@ pub(super) fn validate_declaration_header(
             crate::MachineMemoryEffect::PackedBinary16BytesV1
         }
         MachineSemanticKind::PackedFmaF32x4
+        | MachineSemanticKind::PackedSha256Rounds2
         | MachineSemanticKind::PackedFmaF64x2
         | MachineSemanticKind::PackedBitSelectF32x4
         | MachineSemanticKind::PackedTableLookup2U8x16
@@ -453,10 +460,17 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::PackedUdotU8x16ToU32x4
         | MachineSemanticKind::PackedBitXorU64x2
         | MachineSemanticKind::PackedClmulStepU64x2
+        | MachineSemanticKind::PackedAesEncryptRound
+        | MachineSemanticKind::PackedAesEncryptLastRound
+        | MachineSemanticKind::PackedAesDecryptRound
+        | MachineSemanticKind::PackedAesDecryptLastRound
+        | MachineSemanticKind::PackedSha256Message1
+        | MachineSemanticKind::PackedSha256Message2
         | MachineSemanticKind::PackedAddF32x4
         | MachineSemanticKind::PackedSubF32x4
         | MachineSemanticKind::PackedMulF32x4
         | MachineSemanticKind::PackedFmaF32x4
+        | MachineSemanticKind::PackedSha256Rounds2
         | MachineSemanticKind::PackedFmaF64x2
         | MachineSemanticKind::PackedBitSelectF32x4
         | MachineSemanticKind::PackedTableLookup2U8x16

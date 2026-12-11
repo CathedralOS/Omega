@@ -113,6 +113,13 @@ pub use mixed_calls::{
     x86_64_microsoft_mixed_unit_call_keys, x86_64_system_v_mixed_unit_call_keys,
 };
 pub use operation_keys::X86_64_EXTEND_INTEGER_WORD;
+pub use operation_keys::X86_64_PACKED_AES_DECRYPT_LAST_ROUND;
+pub use operation_keys::X86_64_PACKED_AES_DECRYPT_ROUND;
+pub use operation_keys::X86_64_PACKED_AES_ENCRYPT_LAST_ROUND;
+pub use operation_keys::X86_64_PACKED_AES_ENCRYPT_ROUND;
+pub use operation_keys::X86_64_PACKED_SHA256_MESSAGE1;
+pub use operation_keys::X86_64_PACKED_SHA256_MESSAGE2;
+pub use operation_keys::X86_64_PACKED_SHA256_ROUNDS2;
 pub use operation_keys::{
     X86_64_ACCESSOR_READ, X86_64_ACCESSOR_WRITE, X86_64_ADD_I64, X86_64_ADD_I64_IMMEDIATE,
     X86_64_ADD_MEM_I64, X86_64_ADDRESS_OFFSET, X86_64_ATOMIC_BITWISE_UPDATE,

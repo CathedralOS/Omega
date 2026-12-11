@@ -166,10 +166,17 @@ impl SelectedInstructionKind {
             | Self::PackedUsdotAddU8I8x16ToI32x4
             | Self::PackedBitXorU64x2
             | Self::PackedClmulStepU64x2
+            | Self::PackedAesEncryptRound
+            | Self::PackedAesEncryptLastRound
+            | Self::PackedAesDecryptRound
+            | Self::PackedAesDecryptLastRound
+            | Self::PackedSha256Message1
+            | Self::PackedSha256Message2
             | Self::PackedAddF32x4
             | Self::PackedSubF32x4
             | Self::PackedMulF32x4
             | Self::PackedFmaF32x4
+            | Self::PackedSha256Rounds2
             | Self::PackedFmaF64x2
             | Self::PackedTableLookup2U8x16
             | Self::PackedAbsDiffI16x8
@@ -1163,10 +1170,17 @@ impl SelectedInstructionKind {
             | Self::PackedUsdotAddU8I8x16ToI32x4
             | Self::PackedBitXorU64x2
             | Self::PackedClmulStepU64x2
+            | Self::PackedAesEncryptRound
+            | Self::PackedAesEncryptLastRound
+            | Self::PackedAesDecryptRound
+            | Self::PackedAesDecryptLastRound
+            | Self::PackedSha256Message1
+            | Self::PackedSha256Message2
             | Self::PackedAddF32x4
             | Self::PackedSubF32x4
             | Self::PackedMulF32x4
             | Self::PackedFmaF32x4
+            | Self::PackedSha256Rounds2
             | Self::PackedFmaF64x2
             | Self::PackedTableLookup2U8x16
             | Self::PackedAbsDiffI16x8

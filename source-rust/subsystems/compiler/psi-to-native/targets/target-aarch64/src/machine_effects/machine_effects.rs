@@ -2002,6 +2002,13 @@ fn encoded_effects(
         | S::PackedSdotAddI8x32ToI32x8Reg
         | S::PackedUsdotAddU8I8x32ToI32x8Reg
         | S::PackedAvxVnniDotAddU8I8x32Reg
+        | S::PackedAesEncryptRound
+        | S::PackedAesEncryptLastRound
+        | S::PackedAesDecryptRound
+        | S::PackedAesDecryptLastRound
+        | S::PackedSha256Message1
+        | S::PackedSha256Message2
+        | S::PackedSha256Rounds2
         | S::PackedConvertF16x8ToF32x8Reg
         | S::PackedConvertF32x8ToF16x8Reg
         | S::PackedHsumF32x8ToF32Reg

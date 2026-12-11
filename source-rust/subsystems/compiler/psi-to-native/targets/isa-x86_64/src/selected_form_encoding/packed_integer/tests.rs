@@ -10,6 +10,69 @@ fn packed_forms_match_golden_bytes_and_reject_corruptions() {
     let v = |name| physical.model().view_named(name).unwrap().id;
     let cases: &[(Kind, Family, &[&str], &[u8])] = &[
         (
+            Kind::PackedAesEncryptRound,
+            Family::PackedAesEncryptRound,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xf3, 0x0f, 0x6f, 0x0e, 0x66, 0x0f, 0x38, 0xdc, 0xc1, 0xf3,
+                0x0f, 0x7f, 0x02,
+            ],
+        ),
+        (
+            Kind::PackedAesEncryptLastRound,
+            Family::PackedAesEncryptLastRound,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xf3, 0x0f, 0x6f, 0x0e, 0x66, 0x0f, 0x38, 0xdd, 0xc1, 0xf3,
+                0x0f, 0x7f, 0x02,
+            ],
+        ),
+        (
+            Kind::PackedAesDecryptRound,
+            Family::PackedAesDecryptRound,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xf3, 0x0f, 0x6f, 0x0e, 0x66, 0x0f, 0x38, 0xde, 0xc1, 0xf3,
+                0x0f, 0x7f, 0x02,
+            ],
+        ),
+        (
+            Kind::PackedAesDecryptLastRound,
+            Family::PackedAesDecryptLastRound,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xf3, 0x0f, 0x6f, 0x0e, 0x66, 0x0f, 0x38, 0xdf, 0xc1, 0xf3,
+                0x0f, 0x7f, 0x02,
+            ],
+        ),
+        (
+            Kind::PackedSha256Message1,
+            Family::PackedSha256Message1,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xf3, 0x0f, 0x6f, 0x0e, 0x0f, 0x38, 0xcc, 0xc1, 0xf3, 0x0f,
+                0x7f, 0x02,
+            ],
+        ),
+        (
+            Kind::PackedSha256Message2,
+            Family::PackedSha256Message2,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xf3, 0x0f, 0x6f, 0x0e, 0x0f, 0x38, 0xcd, 0xc1, 0xf3, 0x0f,
+                0x7f, 0x02,
+            ],
+        ),
+        (
+            Kind::PackedSha256Rounds2,
+            Family::PackedSha256Rounds2,
+            &["rdi", "rsi", "rdx", "rcx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x0f, 0xf3, 0x0f, 0x6f, 0x16, 0xf3, 0x0f, 0x6f, 0x02, 0x0f, 0x38,
+                0xcb, 0xca, 0xf3, 0x0f, 0x7f, 0x09,
+            ],
+        ),
+        (
             Kind::PackedBitOrU8x16,
             Family::PackedBitOrU8x16,
             &["rdi", "rsi", "rdx"],

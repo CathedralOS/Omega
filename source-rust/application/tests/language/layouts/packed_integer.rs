@@ -8272,6 +8272,102 @@ fn nist_sha256_round_and_schedule_vectors_match_psi_and_native() {
     assert_silent_return_under_each_selection(source);
 }
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn x86_crypto_deployments_select_only_the_declared_instructions() {
+    let aes_instructions = ["aesenc", "aesenclast", "aesdec", "aesdeclast"];
+    let sha_instructions = ["sha256rnds2", "sha256msg1", "sha256msg2"];
+    for (source, deployment, unrelated_deployment, available, expected_instructions) in [
+        (
+            include_str!("../../fixtures/simd/positive/aes128_round_vectors/main.omg"),
+            "AesNi",
+            "ShaNi",
+            std::is_x86_feature_detected!("aes"),
+            aes_instructions.as_slice(),
+        ),
+        (
+            include_str!("../../fixtures/simd/positive/sha256_round_vectors/main.omg"),
+            "ShaNi",
+            "AesNi",
+            std::is_x86_feature_detected!("sha"),
+            sha_instructions.as_slice(),
+        ),
+    ] {
+        let deployed_project = |deployment: &str| {
+            let scratch = project_source(source);
+            let build_path = scratch.path().join("build.omg");
+            let build = fs::read_to_string(&build_path).unwrap().replacen(
+                "    Build::bind(",
+                &format!(
+                    "    builder.x86_deployment_features = X86DeploymentFeatures::{deployment};\n    Build::bind("
+                ),
+                1,
+            );
+            fs::write(build_path, build).unwrap();
+            scratch
+        };
+
+        let mut baseline_disassembly = None;
+        for (scratch, expected) in [
+            (project_source(source), &[][..]),
+            (deployed_project(unrelated_deployment), &[][..]),
+            (deployed_project(deployment), expected_instructions),
+        ] {
+            let (output, report) = observations::run(
+                &scratch,
+                &["build", "--target", "linux_x86_64"],
+                &["build.omg"],
+            );
+            assert!(output.status.success(), "{report}");
+            let disassembly = disassemble_linux_x86_64(&scratch.path().join("build/omega-program"));
+            if expected.is_empty() {
+                let code = disassembly
+                    .split_once("Disassembly of section .data:")
+                    .unwrap()
+                    .1;
+                if let Some(baseline) = &baseline_disassembly {
+                    assert_eq!(
+                        code, baseline,
+                        "{deployment}: unrelated feature changed the code"
+                    );
+                } else {
+                    baseline_disassembly = Some(code.to_owned());
+                }
+            }
+            for instruction in aes_instructions.iter().chain(&sha_instructions) {
+                let emitted = disassembly
+                    .lines()
+                    .filter_map(|line| line.split('\t').nth(2))
+                    .filter_map(|assembly| assembly.split_whitespace().next())
+                    .any(|mnemonic| mnemonic == *instruction);
+                assert_eq!(
+                    emitted,
+                    expected.contains(instruction),
+                    "{deployment}: {instruction}"
+                );
+            }
+        }
+
+        if available {
+            let comparison = deployed_project(deployment);
+            let build_path = comparison.path().join("build.omg");
+            let build = fs::read_to_string(&build_path).unwrap().replacen(
+                "    Build::bind(",
+                "    _ = builder.tests.group::<|app|::CryptoVectors::compare>();\n    Build::bind(",
+                1,
+            );
+            fs::write(build_path, build).unwrap();
+            let (output, report) = observations::run(
+                &comparison,
+                &["build", "--target", "linux_x86_64", "--compare-tests"],
+                &["build.omg"],
+            );
+            assert!(output.status.success(), "{report}");
+            assert!(report.contains("native/Psi comparison agrees"), "{report}");
+        }
+    }
+}
+
 #[test]
 fn ml_tensor_dot_half_and_reductions_match_psi_and_native() {
     let source = include_str!("../../fixtures/simd/positive/ml_tensor/main.omg");
@@ -8699,6 +8795,8 @@ fn tagged_atomic_u128_matches_psi_and_emits_cmpxchg16b() {
     assert!(emitted.status.success(), "{report}");
     let disassembly = disassemble_linux_x86_64(&scratch.path().join("build/omega-program"));
     assert!(disassembly.contains("lock cmpxchg16b"), "{disassembly}");
+}
+
 #[test]
 fn portable_u8x32_align_right_and_i16x16_permute2x128_match_psi_and_native() {
     let source = r#"

@@ -154,6 +154,7 @@ fn build_fixture() -> Fixture {
     let unit_name = identities.intern("()");
     let owner = identities.intern("PhysicalFixture");
     let declaration = CheckedMachineDeclaration {
+        crypto_round: None,
         machine: NominalDeclarationIdentity::new(callback_name),
         state: NominalDeclarationIdentity::new(callback_name),
         semantic_declaration: callback_name,
