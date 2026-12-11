@@ -625,4 +625,14 @@ public machine test_activation_driver_lease_lookup_and_output_preflight()
     require_true(|dar|::preflight_complete_activation_output(preflight_ok));
     require_true(!|dar|::preflight_complete_activation_output(preflight_both_companions));
     require_true(!|dar|::preflight_complete_activation_output(preflight_scalar_with_claims));
+
+    // Lockstep-first claim-path match & multiset fallback.
+    let expected_claim_paths: [u64; 3] = [10u64, 20u64, 30u64];
+    let lockstep_claim_paths: [u64; 3] = [10u64, 20u64, 30u64];
+    let reordered_claim_paths: [u64; 3] = [30u64, 10u64, 20u64];
+    let mismatched_claim_paths: [u64; 3] = [10u64, 20u64, 20u64];
+    require_true(|dar|::claim_paths_match_lockstep_or_multiset(@expected_claim_paths[..], 3u64, @lockstep_claim_paths[..], 3u64));
+    require_true(|dar|::claim_paths_match_lockstep_or_multiset(@expected_claim_paths[..], 3u64, @reordered_claim_paths[..], 3u64));
+    require_true(!|dar|::claim_paths_match_lockstep_or_multiset(@expected_claim_paths[..], 3u64, @mismatched_claim_paths[..], 3u64));
+    require_true(!|dar|::claim_paths_match_lockstep_or_multiset(@expected_claim_paths[..], 3u64, @lockstep_claim_paths[..], 2u64));
 }

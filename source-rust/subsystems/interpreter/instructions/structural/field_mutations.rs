@@ -818,7 +818,9 @@ impl TerminalExecution<'_> {
                         &mut repaired.projected_qualifications,
                     );
                     if repaired.projected_qualifications.len() > 1 {
-                        repaired.projected_qualifications.sort();
+                        if !repaired.projected_qualifications.is_sorted() {
+                            repaired.projected_qualifications.sort_unstable();
+                        }
                         repaired.projected_qualifications.dedup();
                     }
                 }
