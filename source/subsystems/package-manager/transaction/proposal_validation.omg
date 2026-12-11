@@ -76,30 +76,31 @@ public machine validate_targets(
 machine binary_search_u64_step(
     sorted: @[u64],
     lo: u64,
-    hi: u64,
-    needle: u64,
-    fuel: u64
+    span: u64,
+    needle: u64
 ) -> bool
-    terminates by fuel
+    requires lo <= sorted.length && span <= sorted.length - lo
+    terminates by span
 {
-    match fuel == 0u64 || lo >= hi {
+    match span == 0u64 {
         true -> false,
         false -> {
-            let span: u64 = hi - lo;
-            let mid: u64 = lo + (span / 2u64);
-            match mid < lo || mid >= hi || mid >= sorted.length {
-                true -> false,
-                false -> {
+            let span_minus_one: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_minus_one && half < sorted.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
                     let cur: u64 = sorted[mid];
                     match cur == needle {
                         true -> true,
                         false ->
                             match cur < needle {
-                                true -> binary_search_u64_step(sorted, mid + 1u64, hi, needle, fuel - 1u64),
-                                false -> binary_search_u64_step(sorted, lo, mid, needle, fuel - 1u64)
+                                true -> binary_search_u64_step(sorted, mid + 1u64, span_minus_one - half, needle),
+                                false -> binary_search_u64_step(sorted, lo, half, needle)
                             }
                     }
-                }
+                },
+                false -> false
             }
         }
     }
@@ -114,14 +115,14 @@ machine match_resume_step(
     out_matched: @mutable [u64],
     matched_len: u64
 ) -> u64
-    requires index <= accepted_bound
+    requires requested_bound <= requested_keys.length, index <= accepted_bound
     terminates by accepted_bound - index
 {
     match index >= accepted_bound || index >= accepted_pkgs.length {
         true -> matched_len,
         false -> {
             let pkg: u64 = accepted_pkgs[index];
-            let next_len: u64 = match binary_search_u64_step(requested_keys, 0u64, requested_bound, pkg, 65u64) {
+            let next_len: u64 = match binary_search_u64_step(requested_keys, 0u64, requested_bound, pkg) {
                 true ->
                     match matched_len >= out_matched.length {
                         true -> matched_len,

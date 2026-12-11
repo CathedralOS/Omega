@@ -242,29 +242,26 @@ machine push_token_loop(
     buf: @mutable RenderBuf,
     tok: ShortToken,
     idx: u64,
-    rem: u64
+    len: u64
 )
-    terminates by rem
+    requires idx <= len, len <= 8u64
+    terminates by len - idx
 {
-    transition (rem == 0u64) {
+    transition (idx < len) {
         true -> {
+            push_byte(buf, tok.bytes[idx]);
+            push_token_loop(buf, tok, idx + 1u64, len)
         },
         false -> {
-            transition (idx < 8u64) {
-                true -> {
-                    push_byte(buf, tok.bytes[idx]);
-                    push_token_loop(buf, tok, idx + 1u64, rem - 1u64)
-                },
-                false -> {
-                }
-            }
         }
     }
 }
 
 machine clamp_token_len(
     len: u64
-) -> u64 {
+) -> u64
+    ensures result <= 8u64
+{
     transition (len <= 8u64) {
         true -> len,
         false -> 8u64

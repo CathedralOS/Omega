@@ -378,103 +378,98 @@ machine merge_snapshots_loop(
     cand_len: u64,
     ci: u64,
     changed: u64,
-    incomplete: u64,
-    rem: u64
+    incomplete: u64
 ) -> MergeDiffSummary
-    requires base_len <= base.length, bi <= base_len, cand_len <= cand.length, ci <= cand_len
-    terminates by rem
+    requires base_len <= base.length, bi <= base_len, base_len <= 1000000u64
+    requires cand_len <= cand.length, ci <= cand_len, cand_len <= 1000000u64
+    terminates by base_len - bi + (cand_len - ci)
 {
-    transition rem == 0u64 {
-        true -> MergeDiffSummary { changed_count: changed, incomplete_count: incomplete },
+    transition bi < base_len && ci < cand_len {
+        true -> {
+            let b: SnapshotEntrySummary = base[bi];
+            let c: SnapshotEntrySummary = cand[ci];
+            let nc: u64 = match changed < 1000000u64 {
+                true -> {
+                    changed + 1u64
+                },
+                false -> changed
+            };
+            match b.path_id < c.path_id {
+                true -> {
+                    let ni: u64 = match b.requires_standalone_audit && incomplete < 1000000u64 {
+                        true -> {
+                            incomplete + 1u64
+                        },
+                        false -> incomplete
+                    };
+                    merge_snapshots_loop(base, base_len, bi + 1u64, cand, cand_len, ci, nc, ni)
+                },
+                false -> {
+                    match b.path_id > c.path_id {
+                        true -> {
+                            let ni: u64 = match c.requires_standalone_audit && incomplete < 1000000u64 {
+                                true -> {
+                                    incomplete + 1u64
+                                },
+                                false -> incomplete
+                            };
+                            merge_snapshots_loop(base, base_len, bi, cand, cand_len, ci + 1u64, nc, ni)
+                        },
+                        false -> {
+                            match b.kind_and_content_hash != c.kind_and_content_hash {
+                                true -> {
+                                    let ni: u64 = match (b.requires_standalone_audit || c.requires_standalone_audit) && incomplete < 1000000u64 {
+                                        true -> {
+                                            incomplete + 1u64
+                                        },
+                                        false -> incomplete
+                                    };
+                                    merge_snapshots_loop(base, base_len, bi + 1u64, cand, cand_len, ci + 1u64, nc, ni)
+                                },
+                                false -> merge_snapshots_loop(base, base_len, bi + 1u64, cand, cand_len, ci + 1u64, changed, incomplete)
+                            }
+                        }
+                    }
+                }
+            }
+        },
         false -> {
-            transition bi < base_len && ci < cand_len {
+            transition bi < base_len {
                 true -> {
                     let b: SnapshotEntrySummary = base[bi];
-                    let c: SnapshotEntrySummary = cand[ci];
                     let nc: u64 = match changed < 1000000u64 {
                         true -> {
                             changed + 1u64
                         },
                         false -> changed
                     };
-                    match b.path_id < c.path_id {
+                    let ni: u64 = match b.requires_standalone_audit && incomplete < 1000000u64 {
                         true -> {
-                            let ni: u64 = match b.requires_standalone_audit && incomplete < 1000000u64 {
-                                true -> {
-                                    incomplete + 1u64
-                                },
-                                false -> incomplete
-                            };
-                            merge_snapshots_loop(base, base_len, bi + 1u64, cand, cand_len, ci, nc, ni, rem - 1u64)
+                            incomplete + 1u64
                         },
-                        false -> {
-                            match b.path_id > c.path_id {
-                                true -> {
-                                    let ni: u64 = match c.requires_standalone_audit && incomplete < 1000000u64 {
-                                        true -> {
-                                            incomplete + 1u64
-                                        },
-                                        false -> incomplete
-                                    };
-                                    merge_snapshots_loop(base, base_len, bi, cand, cand_len, ci + 1u64, nc, ni, rem - 1u64)
-                                },
-                                false -> {
-                                    match b.kind_and_content_hash != c.kind_and_content_hash {
-                                        true -> {
-                                            let ni: u64 = match (b.requires_standalone_audit || c.requires_standalone_audit) && incomplete < 1000000u64 {
-                                                true -> {
-                                                    incomplete + 1u64
-                                                },
-                                                false -> incomplete
-                                            };
-                                            merge_snapshots_loop(base, base_len, bi + 1u64, cand, cand_len, ci + 1u64, nc, ni, rem - 1u64)
-                                        },
-                                        false -> merge_snapshots_loop(base, base_len, bi + 1u64, cand, cand_len, ci + 1u64, changed, incomplete, rem - 1u64)
-                                    }
-                                }
-                            }
-                        }
-                    }
+                        false -> incomplete
+                    };
+                    merge_snapshots_loop(base, base_len, bi + 1u64, cand, cand_len, ci, nc, ni)
                 },
                 false -> {
-                    transition bi < base_len {
+                    transition ci < cand_len {
                         true -> {
-                            let b: SnapshotEntrySummary = base[bi];
+                            let c: SnapshotEntrySummary = cand[ci];
                             let nc: u64 = match changed < 1000000u64 {
                                 true -> {
                                     changed + 1u64
                                 },
                                 false -> changed
                             };
-                            let ni: u64 = match b.requires_standalone_audit && incomplete < 1000000u64 {
+                            let ni: u64 = match c.requires_standalone_audit && incomplete < 1000000u64 {
                                 true -> {
                                     incomplete + 1u64
                                 },
                                 false -> incomplete
                             };
-                            merge_snapshots_loop(base, base_len, bi + 1u64, cand, cand_len, ci, nc, ni, rem - 1u64)
+                            merge_snapshots_loop(base, base_len, bi, cand, cand_len, ci + 1u64, nc, ni)
                         },
-                        false -> {
-                            transition ci < cand_len {
-                                true -> {
-                                    let c: SnapshotEntrySummary = cand[ci];
-                                    let nc: u64 = match changed < 1000000u64 {
-                                        true -> {
-                                            changed + 1u64
-                                        },
-                                        false -> changed
-                                    };
-                                    let ni: u64 = match c.requires_standalone_audit && incomplete < 1000000u64 {
-                                        true -> {
-                                            incomplete + 1u64
-                                        },
-                                        false -> incomplete
-                                    };
-                                    merge_snapshots_loop(base, base_len, bi, cand, cand_len, ci + 1u64, nc, ni, rem - 1u64)
-                                },
-                                false -> MergeDiffSummary { changed_count: changed, incomplete_count: incomplete }
-                            }
-                        }
+                        false -> MergeDiffSummary { changed_count: changed, incomplete_count: incomplete }
                     }
                 }
             }
@@ -491,7 +486,7 @@ public machine merge_changed_entries(
     requires base_len <= base.length, cand_len <= cand.length
 {
     transition base_len <= 1000000u64 && cand_len <= 1000000u64 {
-        true -> merge_snapshots_loop(base, base_len, 0u64, cand, cand_len, 0u64, 0u64, 0u64, base_len + cand_len),
+        true -> merge_snapshots_loop(base, base_len, 0u64, cand, cand_len, 0u64, 0u64, 0u64),
         false -> MergeDiffSummary { changed_count: 0, incomplete_count: 0 }
     }
 }
