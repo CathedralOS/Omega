@@ -146,7 +146,7 @@ machine contains_u32(
     needle: u32
 ) -> bool
     requires i <= n && n <= 64u64
-    terminates?
+    terminates by n - i
 {
     transition i < n {
         true ->
@@ -165,7 +165,7 @@ machine has_duplicate_prior_site(
     target: PsiProvenanceSite
 ) -> bool
     requires j <= limit && limit <= 64u64
-    terminates?
+    terminates by limit - j
 {
     transition j < limit {
         true ->
@@ -185,7 +185,7 @@ machine check_work_entries(
     ec: u64
 ) -> bool
     requires i <= wc && wc <= 64u64 && oc <= 64u64 && ec <= 64u64
-    terminates?
+    terminates by wc - i
 {
     transition i < wc {
         true -> {
@@ -218,9 +218,7 @@ machine check_work_entries(
 
 public machine prov_work_settles_only_claimed_sites(
     p: @SelectedInstructionProvenance
-) -> bool
-    terminates?
-{
+) -> bool {
     let wc: u64 = p.work_count;
     let oc: u64 = p.operation_count;
     let ec: u64 = p.edge_count;

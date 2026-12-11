@@ -10,15 +10,13 @@ public trait Aarch64ImmTests {
     machine run(
         bufs: @mutable Aarch64ImmTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data Aarch64ImmTestFn = machine(bufs: @mutable Aarch64ImmTestBufs) crashes? Trap terminates?;
+public data Aarch64ImmTestFn = machine(bufs: @mutable Aarch64ImmTestBufs) crashes? Trap;
 
 public machine with_aarch64_imm_bufs<const Test: Aarch64ImmTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: Aarch64ImmTestBufs;
     Test(@mutable bufs);
@@ -54,7 +52,7 @@ machine sweep_imm13(
 ) -> SweepCounts
     requires imm13 <= 8192u32 && total_valid <= 8192u32 && canonical_unique <= 8192u32
     crashes? Trap
-    terminates?
+    terminates by 8192u32 - imm13
 {
     transition imm13 < 8192u32 {
         true -> {
@@ -87,7 +85,6 @@ public machine test_aarch64_logical_immediate_round_trips_all_valid_encodings(
 )
     satisfies Aarch64ImmTests::run
     crashes? Trap
-    terminates?
 {
     bufs.dummy = 1u8;
     // Exhaustively check all 8,192 13-bit encodings:

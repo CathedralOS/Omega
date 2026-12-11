@@ -12,15 +12,13 @@ public trait ProgramContractsTests {
     machine run(
         bufs: @mutable ProgramContractsTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data ProgramContractsTestFn = machine(bufs: @mutable ProgramContractsTestBufs) crashes? Trap terminates?;
+public data ProgramContractsTestFn = machine(bufs: @mutable ProgramContractsTestBufs) crashes? Trap;
 
 public machine with_program_contracts_bufs<const Test: ProgramContractsTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: ProgramContractsTestBufs;
     Test(@mutable bufs);
@@ -93,7 +91,6 @@ public machine test_scalar_storage_codec_word_validation(
 )
     satisfies ProgramContractsTests::run
     crashes? Trap
-    terminates?
 {
     bufs.input.profile_id = 0u64;
     // Valid unsigned/signed integers, bool, addresses, floats, and callables
@@ -122,7 +119,6 @@ public machine test_seal_lookup_and_identity_sensitivity(
 )
     satisfies ProgramContractsTests::run
     crashes? Trap
-    terminates?
 {
     // Empty contracts seal cleanly and lookup misses
     |pc|::contracts_init_empty(@mutable bufs.contracts);
@@ -179,7 +175,6 @@ public machine test_all_seven_rejection_invariants(
 )
     satisfies ProgramContractsTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Duplicate / unordered ABI machines
     fill_two_function_input(@mutable bufs.input);

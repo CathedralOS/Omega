@@ -12,15 +12,13 @@ public trait OperationsTests {
     machine run(
         bufs: @mutable OperationsTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data OperationsTestFn = machine(bufs: @mutable OperationsTestBufs) crashes? Trap terminates?;
+public data OperationsTestFn = machine(bufs: @mutable OperationsTestBufs) crashes? Trap;
 
 public machine with_operations_bufs<const Test: OperationsTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: OperationsTestBufs;
     Test(@mutable bufs);
@@ -49,7 +47,7 @@ machine verify_all_atomic_forms(
 )
     requires ord <= |at|::ATOMIC_FORM_COUNT
     crashes? Trap
-    terminates?
+    terminates by |at|::ATOMIC_FORM_COUNT - ord
 {
     transition ord < |at|::ATOMIC_FORM_COUNT {
         true -> {
@@ -94,7 +92,6 @@ public machine test_atomic_forms_and_width_bytes(
 )
     satisfies OperationsTests::run
     crashes? Trap
-    terminates?
 {
     bufs.dummy = 1u8;
     require_true(|at|::atomic_width_bytes(|at|::ATOMIC_WIDTH_BITS8) == 1u8);
@@ -117,7 +114,6 @@ public machine test_instruction_forms_and_origin_encoding(
 )
     satisfies OperationsTests::run
     crashes? Trap
-    terminates?
 {
     bufs.dummy = 2u8;
     // FloatResultPolicyForm

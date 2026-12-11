@@ -10,15 +10,13 @@ public trait ProvenanceTests {
     machine run(
         bufs: @mutable ProvenanceTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data ProvenanceTestFn = machine(bufs: @mutable ProvenanceTestBufs) crashes? Trap terminates?;
+public data ProvenanceTestFn = machine(bufs: @mutable ProvenanceTestBufs) crashes? Trap;
 
 public machine with_provenance_bufs<const Test: ProvenanceTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: ProvenanceTestBufs;
     Test(@mutable bufs);
@@ -48,7 +46,7 @@ machine push_many_ops_and_work(
     n: u64
 )
     requires i <= n && n <= 32u64
-    terminates?
+    terminates by n - i
 {
     transition i < n {
         true -> {
@@ -73,7 +71,6 @@ public machine test_work_custody_binds_sites_uniqueness_and_units(
 )
     satisfies ProvenanceTests::run
     crashes? Trap
-    terminates?
 {
     // Empty provenance is valid
     |prov|::prov_init(@mutable bufs.p);

@@ -178,9 +178,7 @@ machine encode_u16_list(
     out: @mutable EncodedEffectBytes,
     buf: @[u16; 16],
     count: u64
-)
-    terminates?
-{
+) {
     let n: u64 = match count <= EFFECTS_MAX_LIST {
         true -> count,
         _ -> EFFECTS_MAX_LIST
@@ -195,7 +193,7 @@ machine encode_u16_list(
         n: u64
     )
         requires i <= n && n <= EFFECTS_MAX_LIST
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {
@@ -407,9 +405,7 @@ public machine encode_control_effect(
 public machine encode_machine_encoded_effects_identity(
     effects: @EncodedEffects,
     out: @mutable EncodedEffectBytes
-)
-    terminates?
-{
+) {
     out.len = 0u64;
     encode_u16_list(out, @effects.external_operand_reads, effects.read_count);
     encode_u16_list(out, @effects.external_operand_writes, effects.write_count);

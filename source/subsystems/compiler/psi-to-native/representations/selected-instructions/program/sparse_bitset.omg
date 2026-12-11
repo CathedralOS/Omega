@@ -41,9 +41,7 @@ public data OptionalU64 [copy] {
 
 public machine popcount_u64(
     x: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     count_rec(x, 0u64)
 
     machine count_rec(
@@ -51,7 +49,7 @@ public machine popcount_u64(
         acc: u64
     ) -> u64
         requires acc <= 64u64
-        terminates?
+        terminates by 64u64 - acc
     {
         transition rem != 0u64 && acc < 64u64 {
             true -> count_rec(rem & (rem - 1u64), acc + 1u64),
@@ -78,13 +76,14 @@ machine bsearch_word(
     lo: u64,
     hi: u64,
     n: u64,
-    target: u32
+    target: u32,
+    remaining: u64
 ) -> WordAndRank
     requires lo <= hi && hi <= n && n <= 128u64
     ensures result.word_index <= n
-    terminates?
+    terminates by remaining
 {
-    transition lo < hi {
+    transition lo < hi && remaining > 0u64 {
         true -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
             let w: u32 = words[mid].word;
@@ -92,8 +91,8 @@ machine bsearch_word(
                 true -> WordAndRank { present: true, word_index: mid, rank: 0u64 },
                 _ ->
                     match w < target {
-                        true -> bsearch_word(words, mid + 1u64, hi, n, target),
-                        _ -> bsearch_word(words, lo, mid, n, target)
+                        true -> bsearch_word(words, mid + 1u64, hi, n, target, remaining - 1u64),
+                        _ -> bsearch_word(words, lo, mid, n, target, remaining - 1u64)
                     }
             }
         },
@@ -107,7 +106,7 @@ machine shift_right_words(
     end: u64
 )
     requires pos <= end && end < 128u64
-    terminates?
+    terminates by end - pos
 {
     transition end > pos {
         true -> {
@@ -122,9 +121,7 @@ machine shift_right_words(
 public machine sparse_bitset_set(
     s: @mutable SparseBitSet,
     id: u32
-) -> bool
-    terminates?
-{
+) -> bool {
     let word: u32 = id >> 6u32;
     let shift: u64 = (id & 63u32) as u64;
     let mask: u64 = 1u64 << shift;
@@ -151,7 +148,7 @@ public machine sparse_bitset_set(
                                         _ -> false
                                     },
                                 _ -> {
-                                    let res: WordAndRank = bsearch_word(@s.words, 0u64, n, n, word);
+                                    let res: WordAndRank = bsearch_word(@s.words, 0u64, n, n, word, n);
                                     match res.present && res.word_index < n {
                                         true -> {
                                             s.words[res.word_index].bits = s.words[res.word_index].bits | mask;
@@ -185,9 +182,7 @@ public machine sparse_bitset_set(
 public machine sparse_bitset_find_word(
     s: @SparseBitSet,
     word: u32
-) -> OptionalU64
-    terminates?
-{
+) -> OptionalU64 {
     let n: u64 = s.len;
     match n > 0u64 && n <= BITSET_MAX_WORDS {
         true -> {
@@ -201,7 +196,7 @@ public machine sparse_bitset_find_word(
                             match s.words[dist].word == word {
                                 true -> OptionalU64 { present: true, value: dist },
                                 _ -> {
-                                    let res: WordAndRank = bsearch_word(@s.words, 0u64, n, n, word);
+                                    let res: WordAndRank = bsearch_word(@s.words, 0u64, n, n, word, n);
                                     match res.present && res.word_index < n {
                                         true -> OptionalU64 { present: true, value: res.word_index },
                                         _ -> OptionalU64 { present: false, value: 0u64 }
@@ -209,7 +204,7 @@ public machine sparse_bitset_find_word(
                                 }
                             },
                         _ -> {
-                            let res: WordAndRank = bsearch_word(@s.words, 0u64, n, n, word);
+                            let res: WordAndRank = bsearch_word(@s.words, 0u64, n, n, word, n);
                             match res.present && res.word_index < n {
                                 true -> OptionalU64 { present: true, value: res.word_index },
                                 _ -> OptionalU64 { present: false, value: 0u64 }
@@ -226,9 +221,7 @@ public machine sparse_bitset_find_word(
 public machine sparse_bitset_test(
     s: @SparseBitSet,
     id: u32
-) -> bool
-    terminates?
-{
+) -> bool {
     let word: u32 = id >> 6u32;
     let found: OptionalU64 = sparse_bitset_find_word(s, word);
     let n: u64 = s.len;
@@ -244,9 +237,7 @@ public machine sparse_bitset_test(
 public machine sparse_bitset_word_and_rank(
     s: @SparseBitSet,
     id: u32
-) -> WordAndRank
-    terminates?
-{
+) -> WordAndRank {
     let word: u32 = id >> 6u32;
     let found: OptionalU64 = sparse_bitset_find_word(s, word);
     let n: u64 = s.len;
@@ -283,7 +274,7 @@ machine zero_u64_range_64(
     hi: u64
 )
     requires lo <= hi && hi <= 64u64
-    terminates?
+    terminates by hi - lo
 {
     transition lo < hi {
         true -> {
@@ -298,9 +289,7 @@ machine zero_u64_range_64(
 public machine bitset_builder_set(
     b: @mutable BitSetBuilder,
     id: u32
-) -> bool
-    terminates?
-{
+) -> bool {
     let word: u64 = (id >> 6u32) as u64;
     match word < BITSET_MAX_DENSE_WORDS {
         true -> {
@@ -324,9 +313,7 @@ public machine bitset_builder_set(
 public machine bitset_builder_finish(
     b: @BitSetBuilder,
     out: @mutable SparseBitSet
-)
-    terminates?
-{
+) {
     out.len = 0u64;
     let dlen: u64 = b.dense_len;
     match dlen <= BITSET_MAX_DENSE_WORDS {
@@ -348,7 +335,7 @@ public machine bitset_builder_finish(
         out: @mutable SparseBitSet
     )
         requires i <= dlen && dlen <= BITSET_MAX_DENSE_WORDS
-        terminates?
+        terminates by dlen - i
     {
         transition i < dlen {
             true -> {
@@ -376,7 +363,7 @@ public machine bitset_builder_finish(
         out: @mutable SparseBitSet
     )
         requires i <= olen && olen <= BITSET_MAX_WORDS
-        terminates?
+        terminates by olen - i
     {
         transition i < olen {
             true -> {

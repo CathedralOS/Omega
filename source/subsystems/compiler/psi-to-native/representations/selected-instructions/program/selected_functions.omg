@@ -87,9 +87,7 @@ public machine fn_block_index(
 
 public machine fn_ids_are_positions(
     f: @SelectedFunctionSummary
-) -> bool
-    terminates?
-{
+) -> bool {
     let blen: u64 = match f.block_len <= SF_MAX_BLOCKS {
         true -> f.block_len,
         _ -> SF_MAX_BLOCKS
@@ -109,8 +107,8 @@ public machine fn_ids_are_positions(
         i: u64,
         limit: u64
     ) -> bool
-        requires limit <= SF_MAX_BLOCKS
-        terminates?
+        requires i <= limit && limit <= SF_MAX_BLOCKS
+        terminates by limit - i
     {
         transition i < limit {
             true -> {
@@ -128,8 +126,8 @@ public machine fn_ids_are_positions(
         i: u64,
         limit: u64
     ) -> bool
-        requires limit <= SF_MAX_VREGS
-        terminates?
+        requires i <= limit && limit <= SF_MAX_VREGS
+        terminates by limit - i
     {
         transition i < limit {
             true -> {
@@ -147,8 +145,8 @@ public machine fn_ids_are_positions(
         i: u64,
         limit: u64
     ) -> bool
-        requires limit <= SF_MAX_BLOCK_PARAMS
-        terminates?
+        requires i <= limit && limit <= SF_MAX_BLOCK_PARAMS
+        terminates by limit - i
     {
         transition i < limit {
             true -> {
@@ -253,9 +251,7 @@ public machine functions_table_replace_shared(
 public machine functions_table_count_changed_since(
     cur: @SelectedFunctionsTable,
     baseline: @SelectedFunctionsTable
-) -> u64
-    terminates?
-{
+) -> u64 {
     let p_limit: u64 = match cur.page_count <= SF_MAX_PAGES {
         true -> cur.page_count,
         _ -> SF_MAX_PAGES
@@ -274,8 +270,8 @@ public machine functions_table_count_changed_since(
         b_limit: u64,
         acc: u64
     ) -> u64
-        requires p_limit <= SF_MAX_PAGES && b_limit <= SF_MAX_PAGES && acc <= SF_MAX_FUNCTIONS
-        terminates?
+        requires p <= p_limit && p_limit <= SF_MAX_PAGES && b_limit <= SF_MAX_PAGES && acc <= SF_MAX_FUNCTIONS
+        terminates by p_limit - p
     {
         transition p < p_limit {
             true -> {
@@ -321,9 +317,9 @@ public machine functions_table_count_changed_since(
         b_len: u64,
         acc: u64
     ) -> u64
-        requires p < SF_MAX_PAGES && c_len <= SF_PAGE_SIZE && b_len <= SF_PAGE_SIZE && acc <= SF_PAGE_SIZE
+        requires p < SF_MAX_PAGES && e <= c_len && c_len <= SF_PAGE_SIZE && b_len <= SF_PAGE_SIZE && acc <= SF_PAGE_SIZE
         ensures result <= SF_PAGE_SIZE
-        terminates?
+        terminates by c_len - e
     {
         transition e < c_len {
             true -> {

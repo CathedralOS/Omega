@@ -10,15 +10,13 @@ public trait CallSlotsTests {
     machine run(
         bufs: @mutable CallSlotsTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data CallSlotsTestFn = machine(bufs: @mutable CallSlotsTestBufs) crashes? Trap terminates?;
+public data CallSlotsTestFn = machine(bufs: @mutable CallSlotsTestBufs) crashes? Trap;
 
 public machine with_call_slots_bufs<const Test: CallSlotsTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: CallSlotsTestBufs;
     Test(@mutable bufs);
@@ -47,7 +45,6 @@ public machine test_local_storage_slot_identity_and_outgoing_reservations(
 )
     satisfies CallSlotsTests::run
     crashes? Trap
-    terminates?
 {
     bufs.dummy = 1u8;
 

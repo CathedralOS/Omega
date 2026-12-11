@@ -11,15 +11,13 @@ public trait EncodedEffectsTests {
     machine run(
         bufs: @mutable EncodedEffectsTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data EncodedEffectsTestFn = machine(bufs: @mutable EncodedEffectsTestBufs) crashes? Trap terminates?;
+public data EncodedEffectsTestFn = machine(bufs: @mutable EncodedEffectsTestBufs) crashes? Trap;
 
 public machine with_encoded_effects_bufs<const Test: EncodedEffectsTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: EncodedEffectsTestBufs;
     Test(@mutable bufs);
@@ -76,7 +74,6 @@ public machine test_encoded_effect_identity_bytes_match_rust_pins(
 )
     satisfies EncodedEffectsTests::run
     crashes? Trap
-    terminates?
 {
     // Empty lists (5 * 8 = 40 zero bytes) + None(0), Unchanged(0), Never(0), FallThrough(0) = 44 bytes
     clear_effects(@mutable bufs.effects);
@@ -186,7 +183,7 @@ machine verify_all_tags(
 )
     requires tag <= 39u8
     crashes? Trap
-    terminates?
+    terminates by 39u8 - tag
 {
     transition tag < 39u8 {
         true -> {
@@ -218,7 +215,6 @@ public machine test_all_39_memory_effect_tags_and_lengths(
 )
     satisfies EncodedEffectsTests::run
     crashes? Trap
-    terminates?
 {
     verify_all_tags(@mutable bufs.out, 0u8);
 
