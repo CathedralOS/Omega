@@ -232,7 +232,7 @@ pub(super) mod linux {
             }
             let mut parents: Vec<&[u8]> = Vec::new();
             let mut total = 0usize;
-            for (path, bytes) in &files {
+            for (file_index, (path, bytes)) in files.iter().enumerate() {
                 total = total
                     .checked_add(bytes.len())
                     .ok_or(io::ErrorKind::InvalidInput)?;
@@ -242,12 +242,14 @@ pub(super) mod linux {
                         "initial files exceed the private filesystem's capacity",
                     ));
                 }
+                let earlier_files = &files[..file_index];
                 for (byte_index, &byte) in path.iter().enumerate() {
                     if byte == b'/' {
                         let parent = &path[..byte_index];
-                        if files
-                            .binary_search_by(|(existing, _)| existing.as_slice().cmp(parent))
-                            .is_ok()
+                        if !earlier_files.is_empty()
+                            && earlier_files
+                                .binary_search_by(|(existing, _)| existing.as_slice().cmp(parent))
+                                .is_ok()
                         {
                             return Err(io::Error::new(
                                 io::ErrorKind::InvalidInput,
@@ -267,7 +269,9 @@ pub(super) mod linux {
                     }
                 }
             }
-            parents.sort_unstable();
+            if !parents.is_sorted() {
+                parents.sort_unstable();
+            }
             parents.dedup();
             let directories = parents
                 .into_iter()
@@ -282,11 +286,22 @@ pub(super) mod linux {
             } else {
                 Vec::new()
             };
+            let mut output_cursor = 0usize;
             let files = files
                 .into_iter()
                 .map(|(path, bytes)| {
-                    let read_only =
-                        protect_inputs && sorted_outputs.binary_search(&path.as_slice()).is_err();
+                    let read_only = if protect_inputs {
+                        while output_cursor < sorted_outputs.len()
+                            && sorted_outputs[output_cursor] < path.as_slice()
+                        {
+                            output_cursor += 1;
+                        }
+                        sorted_outputs
+                            .get(output_cursor)
+                            .is_none_or(|&out| out != path.as_slice())
+                    } else {
+                        false
+                    };
                     Ok((CString::new(path)?, bytes, read_only))
                 })
                 .collect::<io::Result<_>>()?;

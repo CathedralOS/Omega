@@ -127,18 +127,22 @@ public machine budget_charge(
 {
     let cur: u64 = budget.observed;
     let ceil: u64 = budget.ceiling;
-    match count > 18446744073709551615u64 - cur {
-        true -> BoundedCaptureChargeResult { ok: false, ceiling: ceil, attempted: 18446744073709551615u64 },
-        false -> {
-            let attempted: u64 = cur + count;
-            match attempted > ceil {
-                true -> BoundedCaptureChargeResult { ok: false, ceiling: ceil, attempted: attempted },
+    match count == 0u64 {
+        true -> BoundedCaptureChargeResult { ok: true, ceiling: ceil, attempted: cur },
+        false ->
+            match count > 18446744073709551615u64 - cur {
+                true -> BoundedCaptureChargeResult { ok: false, ceiling: ceil, attempted: 18446744073709551615u64 },
                 false -> {
-                    budget.observed = attempted;
-                    BoundedCaptureChargeResult { ok: true, ceiling: ceil, attempted: attempted }
+                    let attempted: u64 = cur + count;
+                    match attempted > ceil {
+                        true -> BoundedCaptureChargeResult { ok: false, ceiling: ceil, attempted: attempted },
+                        false -> {
+                            budget.observed = attempted;
+                            BoundedCaptureChargeResult { ok: true, ceiling: ceil, attempted: attempted }
+                        }
+                    }
                 }
             }
-        }
     }
 }
 
@@ -473,26 +477,27 @@ machine bytes_cmp(
 machine binary_search_initial(
     pool: @[u8],
     files: @[InitialFileSpec],
+    upper_bound: u64,
     needle: @[u8]
 ) -> bool
+    requires upper_bound <= files.length
     reaches none
 {
-    bsearch(pool, files, needle, 0u64, files.length, 64u64)
+    bsearch(pool, files, needle, 0u64, upper_bound)
 
     machine bsearch(
         p: @[u8],
         fs: @[InitialFileSpec],
         n: @[u8],
         lo: u64,
-        hi: u64,
-        fuel: u64
+        hi: u64
     ) -> bool
         requires lo <= hi && hi <= fs.length
-        terminates by fuel
+        terminates by hi - lo
     {
-        match lo == hi || fuel == 0u64 {
-            true -> false,
-            false -> {
+        match lo < hi {
+            false -> false,
+            true -> {
                 let mid: u64 = lo + (hi - lo) / 2u64;
                 let sp: PathSpan = fs[mid].path;
                 let st: u64 = sp.start;
@@ -506,8 +511,19 @@ machine binary_search_initial(
                             true -> true,
                             false ->
                                 match cmp < 0i8 {
-                                    true -> bsearch(p, fs, n, mid + 1u64, hi, fuel - 1u64),
-                                    false -> bsearch(p, fs, n, lo, mid, fuel - 1u64)
+                                    true -> {
+                                        let next_lo: u64 = mid + 1u64;
+                                        transition hi - next_lo < hi - lo {
+                                            true -> bsearch(p, fs, n, next_lo, hi),
+                                            _ -> false
+                                        }
+                                    },
+                                    false -> {
+                                        transition mid - lo < hi - lo {
+                                            true -> bsearch(p, fs, n, lo, mid),
+                                            _ -> false
+                                        }
+                                    }
                                 }
                         }
                     }
@@ -517,46 +533,36 @@ machine binary_search_initial(
     }
 }
 
-machine binary_search_outputs(
+data OutputMatchResult [copy] {
+    matched: bool;
+    next_cursor: u64;
+}
+
+// Advances a monotonic cursor over sorted `outputs` in O(F + O) total time.
+machine match_output_cursor(
     pool: @[u8],
     outputs: @[PathSpan],
+    cursor: u64,
     needle: @[u8]
-) -> bool
+) -> OutputMatchResult
+    requires cursor <= outputs.length
+    ensures result.next_cursor <= outputs.length
+    terminates by outputs.length - cursor
     reaches none
 {
-    bsearch(pool, outputs, needle, 0u64, outputs.length, 64u64)
-
-    machine bsearch(
-        p: @[u8],
-        outs: @[PathSpan],
-        n: @[u8],
-        lo: u64,
-        hi: u64,
-        fuel: u64
-    ) -> bool
-        requires lo <= hi && hi <= outs.length
-        terminates by fuel
-    {
-        match lo == hi || fuel == 0u64 {
-            true -> false,
-            false -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                let sp: PathSpan = outs[mid];
-                let st: u64 = sp.start;
-                let ln: u64 = sp.len;
-                match st <= p.length && ln <= p.length - st {
-                    false -> false,
-                    true -> {
-                        let cand: @[u8] = @p[st..st + ln];
-                        let cmp: i8 = bytes_cmp(cand, n);
-                        match cmp == 0i8 {
-                            true -> true,
-                            false ->
-                                match cmp < 0i8 {
-                                    true -> bsearch(p, outs, n, mid + 1u64, hi, fuel - 1u64),
-                                    false -> bsearch(p, outs, n, lo, mid, fuel - 1u64)
-                                }
-                        }
+    transition cursor < outputs.length {
+        false -> OutputMatchResult { matched: false, next_cursor: cursor },
+        true -> {
+            let sp: PathSpan = outputs[cursor];
+            let st: u64 = sp.start;
+            let ln: u64 = sp.len;
+            match st <= pool.length && ln <= pool.length - st {
+                false -> OutputMatchResult { matched: false, next_cursor: cursor },
+                true -> {
+                    let cmp: i8 = bytes_cmp(@pool[st..st + ln], needle);
+                    match cmp < 0i8 {
+                        true -> match_output_cursor(pool, outputs, cursor + 1u64, needle),
+                        false -> OutputMatchResult { matched: cmp == 0i8, next_cursor: cursor }
                     }
                 }
             }
@@ -564,23 +570,29 @@ machine binary_search_outputs(
     }
 }
 
-// Checks whether any ancestor prefix of `path` exists as an entry in sorted `files`.
+// Checks whether any ancestor prefix of `path` exists as an earlier entry in sorted `files[0..file_index]`.
 machine has_parent_in_initial(
     pool: @[u8],
     files: @[InitialFileSpec],
+    file_index: u64,
     path: @[u8]
 ) -> bool
+    requires file_index <= files.length
     reaches none
 {
-    scan(pool, files, path, 0u64)
+    match file_index == 0u64 {
+        true -> false,
+        false -> scan(pool, files, file_index, path, 0u64)
+    }
 
     machine scan(
         p: @[u8],
         fs: @[InitialFileSpec],
+        upper: u64,
         s: @[u8],
         idx: u64
     ) -> bool
-        requires idx <= s.length
+        requires upper <= fs.length && idx <= s.length
         terminates by s.length - idx
     {
         match idx == s.length {
@@ -588,11 +600,11 @@ machine has_parent_in_initial(
             false ->
                 match s[idx] == 47u8 {
                     true ->
-                        match binary_search_initial(p, fs, @s[0u64..idx]) {
+                        match binary_search_initial(p, fs, upper, @s[0u64..idx]) {
                             true -> true,
-                            false -> scan(p, fs, s, idx + 1u64)
+                            false -> scan(p, fs, upper, s, idx + 1u64)
                         },
-                    false -> scan(p, fs, s, idx + 1u64)
+                    false -> scan(p, fs, upper, s, idx + 1u64)
                 }
         }
     }
@@ -672,7 +684,7 @@ public machine validate_private_root_contents(
                 read_only_count: 0u64,
                 writable_count: 0u64
             },
-        false -> step(pool, files, outputs, protect_inputs, 0u64, 0u64, 0u64, 0u64)
+        false -> step(pool, files, outputs, protect_inputs, 0u64, 0u64, 0u64, 0u64, 0u64)
     }
 
     machine step(
@@ -681,11 +693,13 @@ public machine validate_private_root_contents(
         declared_outputs: @[PathSpan],
         protect: bool,
         file_index: u64,
+        output_cursor: u64,
         total_bytes: u64,
         read_only_count: u64,
         writable_count: u64
     ) -> PrivateRootSummary
         requires file_index <= initial_files.length
+        requires output_cursor <= declared_outputs.length
         requires read_only_count <= file_index
         requires writable_count <= file_index
         terminates by initial_files.length - file_index
@@ -751,7 +765,7 @@ public machine validate_private_root_contents(
                                                     writable_count: writable_count
                                                 },
                                             false ->
-                                                match has_parent_in_initial(pool_bytes, initial_files, current_path) {
+                                                match has_parent_in_initial(pool_bytes, initial_files, file_index, current_path) {
                                                     true ->
                                                         PrivateRootSummary {
                                                             status: ROOT_ERR_FILE_IS_PARENT,
@@ -760,7 +774,11 @@ public machine validate_private_root_contents(
                                                             writable_count: writable_count
                                                         },
                                                     false -> {
-                                                        let is_read_only: bool = protect && !binary_search_outputs(pool_bytes, declared_outputs, current_path);
+                                                        let out_match: OutputMatchResult = match protect {
+                                                            true -> match_output_cursor(pool_bytes, declared_outputs, output_cursor, current_path),
+                                                            false -> OutputMatchResult { matched: false, next_cursor: output_cursor }
+                                                        };
+                                                        let is_read_only: bool = protect && !out_match.matched;
                                                         match is_read_only {
                                                             true ->
                                                                 step(
@@ -769,6 +787,7 @@ public machine validate_private_root_contents(
                                                                     declared_outputs,
                                                                     protect,
                                                                     file_index + 1u64,
+                                                                    out_match.next_cursor,
                                                                     total_bytes + entry.byte_len,
                                                                     read_only_count + 1u64,
                                                                     writable_count
@@ -780,6 +799,7 @@ public machine validate_private_root_contents(
                                                                     declared_outputs,
                                                                     protect,
                                                                     file_index + 1u64,
+                                                                    out_match.next_cursor,
                                                                     total_bytes + entry.byte_len,
                                                                     read_only_count,
                                                                     writable_count + 1u64

@@ -43,11 +43,19 @@ public machine test_capture_budget_and_limits()
     crashes? Trap
 {
     mutable budget: |bp|::BoundedCaptureBudget = |bp|::budget_init(100u64);
+    // Zero-byte charge succeeds without modifying `observed`.
+    let zero_start: |bp|::BoundedCaptureChargeResult = |bp|::budget_charge(@mutable budget, 0u64);
+    require_true(zero_start.ok && zero_start.attempted == 0u64 && budget.observed == 0u64);
+
     let first_charge: |bp|::BoundedCaptureChargeResult = |bp|::budget_charge(@mutable budget, 40u64);
     require_true(first_charge.ok && first_charge.attempted == 40u64 && budget.observed == 40u64);
 
     let second_charge: |bp|::BoundedCaptureChargeResult = |bp|::budget_charge(@mutable budget, 60u64);
     require_true(second_charge.ok && second_charge.attempted == 100u64 && budget.observed == 100u64);
+
+    // Zero-byte charge still succeeds at exact ceiling.
+    let zero_at_ceil: |bp|::BoundedCaptureChargeResult = |bp|::budget_charge(@mutable budget, 0u64);
+    require_true(zero_at_ceil.ok && zero_at_ceil.attempted == 100u64 && budget.observed == 100u64);
 
     // Over ceiling fails closed without modifying `observed`.
     let over_ceiling: |bp|::BoundedCaptureChargeResult = |bp|::budget_charge(@mutable budget, 1u64);
@@ -202,6 +210,15 @@ public machine test_exit_status_rusage_and_private_root()
     let protected_summary: |bp|::PrivateRootSummary = |bp|::validate_private_root_contents(pool, @good_files[0u64..2u64], @outputs[0u64..1u64], true);
     require_true(protected_summary.status == |bp|::ROOT_OK && protected_summary.total_bytes == 3072u64 && protected_summary.read_only_count == 1u64
         && protected_summary.writable_count == 1u64);
+
+    // Sorted outputs with earlier/duplicate/trailing entries exercise the O(F+O) merge cursor.
+    let dup_outputs: [|bp|::PathSpan; 3] = [
+        |bp|::PathSpan { start: 9u64, len: 1u64 },
+        |bp|::PathSpan { start: 4u64, len: 5u64 },
+        |bp|::PathSpan { start: 4u64, len: 5u64 }
+    ];
+    let dup_summary: |bp|::PrivateRootSummary = |bp|::validate_private_root_contents(pool, @good_files[0u64..2u64], @dup_outputs[0u64..3u64], true);
+    require_true(dup_summary.status == |bp|::ROOT_OK && dup_summary.read_only_count == 1u64 && dup_summary.writable_count == 1u64);
 
     let writable_summary: |bp|::PrivateRootSummary = |bp|::validate_private_root_contents(pool, @good_files[0u64..2u64], @outputs[0u64..1u64], false);
     require_true(writable_summary.status == |bp|::ROOT_OK && writable_summary.read_only_count == 0u64 && writable_summary.writable_count == 2u64);
