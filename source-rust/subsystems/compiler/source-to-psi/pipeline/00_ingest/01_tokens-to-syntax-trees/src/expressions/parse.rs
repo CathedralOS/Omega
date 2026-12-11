@@ -1063,8 +1063,7 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
 
         if input.at_keyword(KeywordKind::SelfValue) {
             if context.allows_logical_subject() {
-                let source_span =
-                    input.first_source_span().expect("logical subject token");
+                let source_span = input.first_source_span().expect("logical subject token");
                 let input = input.take_keyword(KeywordKind::SelfValue, "self")?;
                 let member = syntax_trees
                     .expressions
