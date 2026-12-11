@@ -69,7 +69,7 @@ machine lower_contract_plain_leaf(
         domain_owner && has_dot && |lcor|::span_eq(src, pos, len, @kw_self[..]) && res_vid > 0 && res_vid < |fir|::MAX_VALS ->
             unwrap_arg_field(src, prog, ts, i, res_vid, expected_ty, pos, base, 0, subst_did, subst_ca, ir),
         domain_owner && has_lbrack && |lcor|::span_eq(src, pos, len, @kw_self[..]) && res_vid > 0 && res_vid < |fir|::MAX_VALS ->
-            try_val_index(src, prog, ts, i, res_vid, expected_ty, pos, base, subst_did, subst_ca, ir),
+            try_val_index(src, prog, ts, i, res_vid, expected_ty, pos, base, subst_did, subst_ca, rval_sub, ir),
         domain_owner && (has_dot || k == |lex|::TOK_DOLLAR) -> |lcor|::err_expr(ir, pos),
         domain_owner && k == |lex|::TOK_IDENT && |lcor|::span_eq(src, pos, len, @kw_self[..]) && res_vid > 0 && res_vid < |fir|::MAX_VALS && i < |lex|::TOK_LAST ->
             ret_res(prog, i + 1, res_vid, expected_ty, pos, ir),
@@ -118,7 +118,7 @@ machine lower_contract_plain_leaf(
         has_dot && res_vid > 0 && res_vid < |fir|::MAX_VALS && |lcor|::span_eq(src, pos, len, @kw_res[..]) ->
             try_result_field_chain(src, prog, ts, i + 1, res_vid, expected_ty, pos, base, ir),
         has_lbrack && res_vid > 0 && res_vid < |fir|::MAX_VALS && |lcor|::span_eq(src, pos, len, @kw_res[..]) ->
-            try_val_index(src, prog, ts, i, res_vid, expected_ty, pos, base, subst_did, subst_ca, ir),
+            try_val_index(src, prog, ts, i, res_vid, expected_ty, pos, base, subst_did, subst_ca, rval_sub, ir),
         has_dot && subst_ca > 0 && subst_did > 0 && subst_did < |arena|::MAX_DECLS && prog.decls[subst_did].kind != |arena|::DECL_DATA && |lcor|::lookup_callee_param_arg(src, prog, ir, subst_did, subst_ca, pos, len) > 0 ->
             try_subst_field(src, prog, ts, i, pos, len, expected_ty, subst_did, subst_ca, base, ir),
         has_lbrack && subst_ca > 0 && subst_did > 0 && subst_did < |arena|::MAX_DECLS && prog.decls[subst_did].kind != |arena|::DECL_DATA && |lcor|::lookup_callee_param_arg(src, prog, ir, subst_did, subst_ca, pos, len) > 0 ->
@@ -133,13 +133,14 @@ machine lower_contract_plain_leaf(
                 base,
                 subst_did,
                 subst_ca,
+                rval_sub,
                 ir
             ),
         has_dot && |lcor|::lookup_place(src, ir, pos, len) > 0 -> try_place_field(src, prog, ts, i, pos, len, expected_ty, base, ir),
         has_lbrack && |lcor|::lookup_place(src, ir, pos, len) > 0 -> {
             let lp_idx: u64 = |lcor|::lookup_place(src, ir, pos, len);
             match lp_idx < |fir|::MAX_PLACES {
-                true -> try_place_index(src, prog, ts, i, lp_idx, expected_ty, pos, base, subst_did, subst_ca, ir),
+                true -> try_place_index(src, prog, ts, i, lp_idx, expected_ty, pos, base, subst_did, subst_ca, rval_sub, ir),
                 _ -> |lcor|::err_expr_d(ir, 112, pos)
             }
         },
@@ -729,17 +730,21 @@ machine lower_contract_plain_leaf(
         base: u64,
         owner: u64,
         actuals: u64,
+        sub: @|mcor|::TypeSubst,
         ir: @mutable |fir|::FlatIR
     ) -> |lcor|::ExprResult
         requires i < 4092
         terminates?
     {
-        let bf_di: u64 = match v > 0 && v < |fir|::MAX_VALS {
-            true -> ir.vals[v].def_inst,
+        let projected: u64 = |lcor|::field_loan_origin(ir, v, |fir|::MAX_INSTS);
+        let bf_di: u64 = match {
+            projected > 0 && projected < |fir|::MAX_INSTS -> projected,
+            v > 0 && v < |fir|::MAX_VALS -> ir.vals[v].def_inst,
             _ -> 0
         };
-        let bf_tid: u64 = match v > 0 && v < |fir|::MAX_VALS {
-            true -> ir.val_elem_types[v] as u64,
+        let bf_tid: u64 = match {
+            projected > 0 && projected < |fir|::MAX_INSTS -> |fir|::strip_domains(prog, ir.field_borrows[projected].carrier) as u64,
+            v > 0 && v < |fir|::MAX_VALS -> |fir|::strip_domains(prog, ir.val_elem_types[v]) as u64,
             _ -> 0
         };
         let is_bf_arr: bool = bf_di > 0 && bf_di <= ir.inst_count && bf_di < |fir|::MAX_INSTS && (ir.insts[bf_di].op == |fir|::OP_BORROW_FIELD
@@ -754,8 +759,8 @@ machine lower_contract_plain_leaf(
         };
         transition {
             is_bf_arr && bf_di < |fir|::MAX_INSTS && bf_tid < |arena|::MAX_TYPES ->
-                try_bf_array_index(src, prog, ts, i, ir.insts[bf_di].arg0, ir.insts[bf_di].imm & 4294967295, bf_tid, exp_ty, pos, base, owner, actuals, ir),
-            pid > 0 && pid < |fir|::MAX_PLACES -> try_place_index(src, prog, ts, i, pid, exp_ty, pos, base, owner, actuals, ir),
+                try_bf_array_index(src, prog, ts, i, ir.insts[bf_di].arg0, ir.insts[bf_di].imm & 4294967295, bf_tid, exp_ty, pos, base, owner, actuals, sub, ir),
+            pid > 0 && pid < |fir|::MAX_PLACES -> try_place_index(src, prog, ts, i, pid, exp_ty, pos, base, owner, actuals, sub, ir),
             _ -> |lcor|::err_expr_d(ir, 112, pos)
         }
         machine try_bf_array_index(
@@ -771,6 +776,7 @@ machine lower_contract_plain_leaf(
             base: u64,
             owner: u64,
             actuals: u64,
+            sub: @|mcor|::TypeSubst,
             ir: @mutable |fir|::FlatIR
         ) -> |lcor|::ExprResult
             requires i < 4092, tid < |arena|::MAX_TYPES
@@ -786,7 +792,7 @@ machine lower_contract_plain_leaf(
                 true -> array.byte_size / array.array_len,
                 _ -> 0
             };
-            let raw: |lcor|::ExprResult = contract_array_index(src, prog, ts, i + 2, base, owner, actuals, pos, ir);
+            let raw: |lcor|::ExprResult = contract_array_index_sub(src, prog, ts, i + 2, base, owner, actuals, pos, sub, ir);
             let idx: |lcor|::ExprResult = |llfp|::widen_index_to_u64(raw, pos, ir);
             transition base_pid > 0 && base_pid < |fir|::MAX_PLACES && off <= 16777215 && elem != |fir|::TY_NONE && stride > 0 && stride <= 65535
                     && array.array_len <= 16777215 && idx.val_id > 0 && idx.next_tok < |lex|::TOK_LAST && |lcor|::ctok_kind(ts, idx.next_tok) == |lex|::TOK_RBRACKET {
@@ -847,6 +853,7 @@ machine lower_contract_plain_leaf(
         base: u64,
         owner: u64,
         actuals: u64,
+        sub: @|mcor|::TypeSubst,
         ir: @mutable |fir|::FlatIR
     ) -> |lcor|::ExprResult
         requires i < 4092, pid < |fir|::MAX_PLACES
@@ -860,7 +867,7 @@ machine lower_contract_plain_leaf(
             true -> |fir|::OP_SLICE_READ,
             _ -> |fir|::OP_INDEX_READ
         };
-        let raw: |lcor|::ExprResult = contract_array_index(src, prog, ts, i + 2, base, owner, actuals, pos, ir);
+        let raw: |lcor|::ExprResult = contract_array_index_sub(src, prog, ts, i + 2, base, owner, actuals, pos, sub, ir);
         let idx: |lcor|::ExprResult = |llfp|::widen_index_to_u64(raw, pos, ir);
         let ok: bool = (is_sl || is_arr) && p.elem_type != |fir|::TY_NONE && idx.val_id > 0 && idx.next_tok < |lex|::TOK_LAST && |lcor|::ctok_kind(
             ts,
@@ -888,26 +895,24 @@ machine lower_contract_plain_leaf(
     ) -> |lcor|::ExprResult
         terminates?
     {
-        let name: u64 = |lcor|::ctok_abs_start(ts, cur, base);
-        let len: u64 = |lcor|::ctok_len(ts, cur);
-        let key: u64 = match owner > 0 && actuals > 0 {
-            true -> |lcor|::lookup_callee_param_arg(src, prog, ir, owner, actuals, name, len),
-            _ -> 0
-        };
-        let did: u64 = match owner > 0 {
-            true -> owner,
-            _ -> ir.decl_id
-        };
-        let file: u64 = match did > 0 && did < |arena|::MAX_DECLS {
-            true -> prog.decls[did].file_id,
-            _ -> prog.mods.active_fid
-        };
         let empty: |mcor|::TypeSubst = |mcor|::empty_subst();
-        let lhs: |lcor|::ExprResult = match {
-            cur < |lex|::TOK_LAST && |lcor|::ctok_kind(ts, cur) == |lex|::TOK_IDENT && key == 0 && (owner > 0 || |lcor|::lookup_place(src, ir, name, len) == 0) ->
-                try_const(src, prog, cur, name, len, |fir|::TY_NONE, file, did, @empty, ir),
-            _ -> |llfp|::lower_contract_index(src, prog, ts, cur, base, owner, actuals, pos, ir)
-        };
+        contract_array_index_sub(src, prog, ts, cur, base, owner, actuals, pos, @empty, ir)
+    }
+    machine contract_array_index_sub(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ts: @|lex|::SmallTokenStream,
+        cur: u64,
+        base: u64,
+        owner: u64,
+        actuals: u64,
+        pos: u64,
+        sub: @|mcor|::TypeSubst,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        terminates?
+    {
+        let lhs: |lcor|::ExprResult = |llfp|::lower_contract_index_sub(src, prog, ts, cur, base, owner, actuals, pos, sub, ir);
         let op: u16 = |lcor|::ctok_kind(ts, lhs.next_tok);
         transition lhs.val_id > 0 && lhs.next_tok < 4093 && (op == |lex|::TOK_PLUS || op == |lex|::TOK_MINUS) && |lcor|::ctok_kind(ts, lhs.next_tok + 1) == |lex|::TOK_INT
                 && lhs.type_id == |fir|::TY_U64 {
@@ -4981,39 +4986,14 @@ public machine lower_idx_expr(
             j + 2
         ) == |lex|::TOK_IDENT;
         let is_int_lit: bool = |lcor|::tok_kind(ts, j) == |lex|::TOK_INT;
-        let j_pos: u64 = |lcor|::tok_abs_start(ts, j, base);
-        let j_len: u64 = |lcor|::tok_len(ts, j);
-        let icid: u64 = match !is_paren && !is_fld && j < |lex|::TOK_LAST && |lcor|::tok_kind(ts, j) == |lex|::TOK_IDENT && |lcor|::lookup_place(
-                src,
-                ir,
-                j_pos,
-                j_len
-            ) == 0 {
-            true -> |lcor|::lookup_const_decl(src, prog, j_pos, j_len),
-            _ -> 0
+        let expected: u16 = match is_int_lit {
+            true -> |fir|::TY_U64,
+            _ -> |fir|::TY_NONE
         };
-        let raw: |lcor|::ExprResult = match is_paren {
-            true -> lower_idx_paren(src, prog, ts, j + 1, base, ir),
-            _ ->
-                match is_fld {
-                    true -> lower_idx_field(src, prog, ts, j, base, ir),
-                    _ ->
-                        match icid > 0 && icid < |arena|::MAX_DECLS && j < |lex|::TOK_LAST {
-                            true -> emit_idx_const(src, prog, j + 1, j_pos, icid, ir),
-                            _ ->
-                                |llfp|::lower_leaf(
-                                    src,
-                                    ts,
-                                    j,
-                                    base,
-                                    match is_int_lit {
-                                        true -> |fir|::TY_U64,
-                                        _ -> |fir|::TY_NONE
-                                    },
-                                    ir
-                                )
-                        }
-                }
+        let raw: |lcor|::ExprResult = match {
+            is_paren -> lower_idx_paren(src, prog, ts, j + 1, base, ir),
+            is_fld -> lower_idx_field(src, prog, ts, j, base, ir),
+            _ -> lower_runtime_index_leaf(src, prog, ts, j, base, expected, ir)
         };
         let cast_ok: bool = raw.val_id > 0 && raw.next_tok < 4093 && |lcor|::tok_kind(ts, raw.next_tok) == |lex|::TOK_AS && |lcor|::tok_kind(
             ts,
@@ -5042,8 +5022,9 @@ public machine lower_idx_expr(
         let lhs: |lcor|::ExprResult = match is_fld {
             true -> lower_idx_field(src, prog, ts, j, base, ir),
             _ ->
-                |llfp|::lower_leaf(
+                lower_runtime_index_leaf(
                     src,
+                    prog,
                     ts,
                     j,
                     base,
@@ -5114,7 +5095,7 @@ public machine lower_idx_expr(
         let is_rfld: bool = |lcor|::tok_kind(ts, r_i) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, r_i + 1) == |lex|::TOK_DOT && |lcor|::tok_kind(ts, r_i + 2) == |lex|::TOK_IDENT;
         let rhs: |lcor|::ExprResult = match is_rfld {
             true -> lower_idx_field(src, prog, ts, r_i, base, ir),
-            _ -> |llfp|::lower_leaf(src, ts, r_i, base, lhs.type_id, ir)
+            _ -> lower_runtime_index_leaf(src, prog, ts, r_i, base, lhs.type_id, ir)
         };
         let pos: u64 = |lcor|::tok_abs_start(ts, lhs.next_tok, base);
         let vid: u64 = match rhs.val_id > 0 && rhs.type_id == lhs.type_id && rhs.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, rhs.next_tok) == |lex|::TOK_RPAREN {
@@ -5321,8 +5302,9 @@ public machine lower_idx_expr(
             _ -> |fir|::TY_NONE
         };
         let is_uint_e: bool = ety != |fir|::TY_BOOL && !|fir|::is_signed_type(ety) && |fir|::int_bit_width(ety) > 0;
-        let raw_idx: |lcor|::ExprResult = |llfp|::lower_leaf(
+        let raw_idx: |lcor|::ExprResult = lower_runtime_index_leaf(
             src,
+            prog,
             ts,
             idx_i,
             base,
@@ -5842,30 +5824,19 @@ public machine lower_idx_expr(
             _ -> |lcor|::err_expr_d(ir, 160, pos)
         }
     }
-    machine emit_idx_const(
+    machine lower_runtime_index_leaf(
         src: @[u8],
         prog: @|pops|::ProgramArena,
-        next_i: u64,
-        pos: u64,
-        cid: u64,
+        ts: @|lex|::TokenStream,
+        i: u64,
+        base: u64,
+        expected: u16,
         ir: @mutable |fir|::FlatIR
     ) -> |lcor|::ExprResult
-        requires cid < |arena|::MAX_DECLS
         terminates?
     {
-        let d: |ptab|::Decl = prog.decls[cid];
-        let cty: u16 = match d.ret_type_len == 0 && d.byte_size > 0 && d.byte_size < 65536 {
-            true -> (d.byte_size as u16),
-            _ -> |lcor|::resolve_builtin_type(src, d.ret_type_start, d.ret_type_len)
-        };
-        let vid: u64 = match cty != |fir|::TY_NONE {
-            true -> |lcor|::emit_val_inst_local(|fir|::OP_CONST_INT, cty, 0, 0, d.const_val, pos, ir),
-            _ -> 0
-        };
-        transition vid > 0 {
-            true -> |lcor|::ExprResult { val_id: vid, type_id: cty, next_tok: next_i },
-            _ -> |lcor|::err_expr_d(ir, 160, pos)
-        }
+        let empty: |mcor|::TypeSubst = |mcor|::empty_subst();
+        |llfp|::lower_scoped_index_leaf(src, prog, @ts.tokens[..], ts.count, i, base, ir.decl_id, @empty, expected, true, ir)
     }
 }
 

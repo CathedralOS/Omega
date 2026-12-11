@@ -18,6 +18,8 @@ use pipeline/01_analyze/03_resolved-program-to-typed-program/typecheck.omg as tc
 use pipeline/01_analyze/04_typed-program-to-prepared-program/prepare.omg as prep;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower.omg;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_from_prepared.omg as lfp;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_leaf_path.omg as llfp;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_core.omg as lcor;
 use pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
 
 machine lower_plain(
@@ -2071,4 +2073,44 @@ machine lower_dereferenced_borrow_result_contract(
     require_true(|index|::scan_file(@invalid[..], ts, prog));
     let invalid_did: u64 = find_last_machine_did(prog);
     require_true(lower_plain(@invalid[..], prog, mono, invalid_did, ts, ir) && ir.ok && !|chk|::check_machine(prog, ir, @mutable cs));
+}
+
+machine lower_selected_const_index_leaf(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    _mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let src: [u8; 73] = "const Count: u64 = 9; machine select<const Count: u64>() -> u64 { Count }";
+    let fragment: [u8; 5] = "Count";
+    require_true(|index|::scan_file(@src[..], ts, prog));
+    let owner: u64 = find_last_machine_did(prog);
+    require_true(owner > 0 && owner < |arena|::MAX_DECLS);
+    mutable clause: |lex|::SmallTokenStream;
+    require_true(|lex|::lex_slice_small(@fragment[..], @mutable clause));
+    mutable selected: |mcor|::TypeSubst = |mcor|::empty_subst();
+    selected.template_decl = owner;
+    selected.arg_count = 1;
+    selected.arg_kinds[0] = |arena|::GPARAM_CONST;
+    selected.arg_consts[0] = 3;
+    |fir|::reset_flat_ir(ir);
+    let value: |lcor|::ExprResult = |llfp|::lower_contract_index_sub(@src[..], prog, @clause, 1, 6, owner, 0, 6, @selected, ir);
+    require_true(value.val_id > 0 && value.val_id < |fir|::MAX_VALS && value.type_id == |fir|::TY_U64 && ir.ok);
+    let def: u64 = match value.val_id > 0 && value.val_id < |fir|::MAX_VALS {
+        true -> ir.vals[value.val_id].def_inst,
+        _ -> 0
+    };
+    let const_ok: bool = match def > 0 && def < |fir|::MAX_INSTS {
+        true -> ir.insts[def].op == |fir|::OP_CONST_INT && ir.insts[def].imm == 3,
+        _ -> false
+    };
+    require_true(const_ok);
+    |fir|::reset_flat_ir(ir);
+    selected.arg_count = 0;
+    let missing: |lcor|::ExprResult = |llfp|::lower_contract_index_sub(@src[..], prog, @clause, 1, 6, owner, 0, 6, @selected, ir);
+    require_true(missing.val_id == 0 && !ir.ok);
 }

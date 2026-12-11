@@ -6452,7 +6452,7 @@ public machine pratt_after_atom(
         terminates?
     {
         let pos: u64 = |lcor|::tok_abs_start(ts, lb_tok, base);
-        let idx_r: |lcor|::ExprResult = |llfp|::lower_leaf(src, ts, lb_tok + 1, base, |fir|::TY_U64, ir);
+        let idx_r: |lcor|::ExprResult = |lidx|::lower_idx_expr(src, prog, ts, lb_tok + 1, base, ir);
         let dom_ok: bool = |fir|::type_domain_mask(prog, ty) == 0;
         let src_p: u64 = trace_val_place(ir, vid);
         let bty: u16 = |fir|::strip_domains(prog, ty);

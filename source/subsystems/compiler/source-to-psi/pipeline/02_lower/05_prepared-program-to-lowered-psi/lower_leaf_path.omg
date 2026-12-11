@@ -1221,6 +1221,145 @@ public machine decode_string_lit(
     }
 }
 
+// Resolve integer index leaves using the lexical declaration and its selected
+// substitution. The plain leaf reader still handles locals and literals.
+public machine lower_scoped_index_leaf(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    toks: @[|lex|::Token],
+    count: u64,
+    cur: u64,
+    base: u64,
+    owner: u64,
+    sub: @|mcor|::TypeSubst,
+    expected: u16,
+    allow_place: bool,
+    ir: @mutable |fir|::FlatIR
+) -> |lcor|::ExprResult
+    terminates?
+{
+    let pos: u64 = |lcor|::stok_abs_start(toks, count, cur, base);
+    let len: u64 = |lcor|::stok_len(toks, count, cur);
+    let name: bool = cur < |lex|::TOK_LAST && |lcor|::stok_kind(toks, count, cur) == |lex|::TOK_IDENT;
+    let place: u64 = match name && allow_place {
+        true -> |lcor|::lookup_place(src, ir, pos, len),
+        _ -> 0
+    };
+    transition {
+        name && place == 0 && cur < |lex|::TOK_LAST -> bind_name(src, prog, cur + 1, pos, len, owner, sub, expected, ir),
+        !name || allow_place -> lower_leaf_slice(src, toks, count, cur, base, expected, ir),
+        _ -> |lcor|::err_expr_d(ir, 112, pos)
+    }
+    machine bind_name(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        next: u64,
+        pos: u64,
+        len: u64,
+        owner: u64,
+        sub: @|mcor|::TypeSubst,
+        expected: u16,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        terminates?
+    {
+        let origin: u64 = match owner > 0 && owner < |arena|::MAX_DECLS {
+            true -> prog.decls[owner].mono_origin_decl,
+            _ -> 0
+        };
+        let template: u64 = match origin > 0 {
+            true -> origin,
+            _ -> owner
+        };
+        let slot: u64 = match template > 0 && template < |arena|::MAX_DECLS {
+            true -> |mcor|::find_non_lt_gparam(src, prog, template, |arena|::GPARAM_CONST, pos, len),
+            _ -> 0
+        };
+        let seeded: u64 = match owner > 0 && owner < |arena|::MAX_DECLS {
+            true -> |arena|::lookup_decl_scoped(src, prog, owner, 0, |arena|::DECL_CONST, false, pos, len),
+            _ -> 0
+        };
+        let own: bool = seeded > 0 && seeded < |arena|::MAX_DECLS && prog.decls[seeded].parent_decl == owner;
+        let file: u64 = match owner > 0 && owner < |arena|::MAX_DECLS {
+            true -> prog.decls[owner].file_id,
+            _ -> prog.mods.active_fid
+        };
+        transition {
+            slot > 0 && slot <= 16 && template == sub.template_decl && template < |arena|::MAX_DECLS ->
+                emit_selected(prog, next, pos, template, slot - 1, sub, expected, ir),
+            own && seeded < |arena|::MAX_DECLS -> emit_decl_index(src, prog, next, pos, seeded, expected, ir),
+            slot > 0 -> |lcor|::err_expr_d(ir, 112, pos),
+            _ -> {
+                let cid: u64 = |arena|::lookup_decl_scoped(src, prog, 0, file, |arena|::DECL_CONST, false, pos, len);
+                transition cid > 0 && cid < |arena|::MAX_DECLS {
+                    true -> emit_decl_index(src, prog, next, pos, cid, expected, ir),
+                    _ -> |lcor|::err_expr_d(ir, 214, pos)
+                }
+            }
+        }
+    }
+    machine emit_selected(
+        prog: @|pops|::ProgramArena,
+        next: u64,
+        pos: u64,
+        template: u64,
+        index: u64,
+        sub: @|mcor|::TypeSubst,
+        expected: u16,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        requires template < |arena|::MAX_DECLS, index < 16
+        terminates?
+    {
+        let gp: |ptab|::GenericParam = |mcor|::get_non_lt_gparam(prog, template, index);
+        transition index < (sub.arg_count as u64) && sub.arg_kinds[index] == |arena|::GPARAM_CONST {
+            true -> emit_index_const(next, pos, gp.const_ty_id, sub.arg_consts[index], expected, ir),
+            _ -> |lcor|::err_expr_d(ir, 112, pos)
+        }
+    }
+    machine emit_decl_index(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        next: u64,
+        pos: u64,
+        cid: u64,
+        expected: u16,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        requires cid < |arena|::MAX_DECLS
+        terminates?
+    {
+        let d: |ptab|::Decl = prog.decls[cid];
+        let ty: u16 = match d.ret_type_len == 0 && d.byte_size > 0 && d.byte_size < 65536 {
+            true -> d.byte_size as u16,
+            _ -> |lcor|::resolve_builtin_type(src, d.ret_type_start, d.ret_type_len)
+        };
+        transition d.alias_type_len == 0 {
+            true -> emit_index_const(next, pos, ty, d.const_val, expected, ir),
+            _ -> |lcor|::err_expr_d(ir, 112, pos)
+        }
+    }
+    machine emit_index_const(
+        next: u64,
+        pos: u64,
+        ty: u16,
+        value: u64,
+        expected: u16,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        terminates?
+    {
+        let vid: u64 = match |lcor|::is_int_type(ty) && (expected == |fir|::TY_NONE || expected == ty) {
+            true -> |lcor|::emit_val_inst_local(|fir|::OP_CONST_INT, ty, 0, 0, value, pos, ir),
+            _ -> 0
+        };
+        transition vid > 0 {
+            true -> |lcor|::ExprResult { val_id: vid, type_id: ty, next_tok: next },
+            _ -> |lcor|::err_expr_d(ir, 112, pos)
+        }
+    }
+}
+
 public machine lower_contract_index(
     src: @[u8],
     prog: @|pops|::ProgramArena,
@@ -1234,68 +1373,51 @@ public machine lower_contract_index(
 ) -> |lcor|::ExprResult
     terminates?
 {
-    let kind: u16 = |lcor|::ctok_kind(ts, cur);
-    transition {
-        kind == |lex|::TOK_IDENT && owner > 0 && cur < |lex|::TOK_LAST -> {
-            let value: u64 = |lcor|::lookup_callee_param_arg(src, prog, ir, owner, actuals, |lcor|::ctok_abs_start(ts, cur, base), |lcor|::ctok_len(ts, cur));
-            match value > 0 && value < |fir|::MAX_VALS {
-                true -> |lcor|::ExprResult {
-                        val_id: value,
-                        type_id: ir.vals[value].type_id,
-                        next_tok: cur + 1
-                    },
-                false -> lower_literal_index(src, prog, ts, cur, base, owner, pos, ir)
-            }
-        },
-        kind == |lex|::TOK_IDENT && owner == 0 && cur < |lex|::TOK_LAST -> {
-            lower_literal_index(src, prog, ts, cur, base, 0, pos, ir)
-        },
-        kind == |lex|::TOK_INT -> lower_leaf_slice(src, @ts.tokens[..], ts.count, cur, base, |fir|::TY_NONE, ir),
-        _ -> |lcor|::err_expr_d(ir, 112, pos)
-    }
-    machine lower_literal_index(
-        src: @[u8],
-        prog: @|pops|::ProgramArena,
-        ts: @|lex|::SmallTokenStream,
-        cur: u64,
-        base: u64,
-        owner: u64,
-        pos: u64,
-        ir: @mutable |fir|::FlatIR
-    ) -> |lcor|::ExprResult
-        requires cur < |lex|::TOK_LAST
-        terminates?
-    {
-        let start: u64 = |lcor|::ctok_abs_start(ts, cur, base);
-        let len: u64 = |lcor|::ctok_len(ts, cur);
-        let file: u64 = match owner > 0 && owner < |arena|::MAX_DECLS {
-            true -> prog.decls[owner].file_id,
-            _ -> prog.mods.active_fid
-        };
-        let unshadowed: bool = match owner > 0 && owner < |arena|::MAX_DECLS {
-            true ->
-                prog.decls[owner].gparam_count == 0 && !index_param_shadows(src, prog, start, len, prog.decls[owner].first_param, prog.decls[owner].param_count),
-            _ -> owner == 0 && |lcor|::lookup_place(src, ir, start, len) == 0
-        };
-        let cid: u64 = |arena|::lookup_decl_scoped(src, prog, 0, file, |arena|::DECL_CONST, false, start, len);
-        transition unshadowed && cid > 0 && cid < |arena|::MAX_DECLS && prog.decls[cid].alias_type_len == 0 {
-            true -> {
-                let d: |ptab|::Decl = prog.decls[cid];
-                let ty: u16 = |lcor|::resolve_builtin_type(src, d.ret_type_start, d.ret_type_len);
-                let value: u64 = match |fir|::int_bit_width(ty) > 0 {
-                    true -> |lcor|::emit_val_inst_local(|fir|::OP_CONST_INT, ty, 0, 0, d.const_val, start, ir),
-                    _ -> 0
-                };
-                match value > 0 {
-                    true -> |lcor|::ExprResult { val_id: value, type_id: ty, next_tok: cur + 1 },
-                    _ -> |lcor|::err_expr_d(ir, 214, pos)
-                }
-            },
-            owner == 0 -> lower_leaf_slice(src, @ts.tokens[..], ts.count, cur, base, |fir|::TY_NONE, ir),
-            _ -> |lcor|::err_expr_d(ir, 112, pos)
-        }
-    }
+    let empty: |mcor|::TypeSubst = |mcor|::empty_subst();
+    lower_contract_index_sub(src, prog, ts, cur, base, owner, actuals, pos, @empty, ir)
+}
 
+public machine lower_contract_index_sub(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    ts: @|lex|::SmallTokenStream,
+    cur: u64,
+    base: u64,
+    owner: u64,
+    actuals: u64,
+    pos: u64,
+    sub: @|mcor|::TypeSubst,
+    ir: @mutable |fir|::FlatIR
+) -> |lcor|::ExprResult
+    terminates?
+{
+    let name: u64 = |lcor|::ctok_abs_start(ts, cur, base);
+    let len: u64 = |lcor|::ctok_len(ts, cur);
+    let is_name: bool = |lcor|::ctok_kind(ts, cur) == |lex|::TOK_IDENT;
+    let machine_owner: bool = owner > 0 && owner < |arena|::MAX_DECLS && prog.decls[owner].kind != |arena|::DECL_DATA && prog.decls[owner].kind != |arena|::DECL_DOMAIN;
+    let value: u64 = match is_name && machine_owner && actuals > 0 {
+        true -> |lcor|::lookup_callee_param_arg(src, prog, ir, owner, actuals, name, len),
+        _ -> 0
+    };
+    let shadowed: bool = match is_name && machine_owner && owner < |arena|::MAX_DECLS && actuals > 0 {
+        true -> index_param_shadows(src, prog, name, len, prog.decls[owner].first_param, prog.decls[owner].param_count),
+        _ -> false
+    };
+    let lexical_owner: u64 = match owner > 0 {
+        true -> owner,
+        _ -> ir.decl_id
+    };
+    let allow_place: bool = owner == 0 || (actuals == 0 && owner == ir.decl_id);
+    transition {
+        cur < |lex|::TOK_LAST && value > 0 && value < |fir|::MAX_VALS ->
+            |lcor|::ExprResult {
+                val_id: value,
+                type_id: ir.vals[value].type_id,
+                next_tok: cur + 1
+            },
+        shadowed || (!is_name && |lcor|::ctok_kind(ts, cur) != |lex|::TOK_INT) -> |lcor|::err_expr_d(ir, 112, pos),
+        _ -> lower_scoped_index_leaf(src, prog, @ts.tokens[..], ts.count, cur, base, lexical_owner, sub, |fir|::TY_NONE, allow_place, ir)
+    }
     machine index_param_shadows(
         src: @[u8],
         prog: @|pops|::ProgramArena,
