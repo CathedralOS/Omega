@@ -1,8 +1,10 @@
 use super::*;
 
 impl Denotation {
-
-    pub(in crate::bounded_denotation) fn carrier(&mut self, ty: ScalarType) -> Result<TermHandle, BoundedDenotationError> {
+    pub(in crate::bounded_denotation) fn carrier(
+        &mut self,
+        ty: ScalarType,
+    ) -> Result<TermHandle, BoundedDenotationError> {
         if ty == ScalarType::Boolean {
             return Ok(self.two);
         }
@@ -1491,7 +1493,10 @@ impl Denotation {
         Ok(Some(self.arena.apply_arguments(head, &args)))
     }
 
-    pub(in crate::bounded_denotation) fn conjunction_terms(&mut self, mut ms: Vec<TermHandle>) -> TermHandle {
+    pub(in crate::bounded_denotation) fn conjunction_terms(
+        &mut self,
+        mut ms: Vec<TermHandle>,
+    ) -> TermHandle {
         let mut tail = ms.pop().expect("arity >= 2");
         while let Some(d) = ms.pop() {
             tail = self.sigma(d, tail);
@@ -1515,7 +1520,10 @@ impl Denotation {
         Ok(self.disjunction_terms(terms))
     }
 
-    pub(in crate::bounded_denotation) fn disjunction_terms(&mut self, mut ms: Vec<TermHandle>) -> TermHandle {
+    pub(in crate::bounded_denotation) fn disjunction_terms(
+        &mut self,
+        mut ms: Vec<TermHandle>,
+    ) -> TermHandle {
         let mut tail = ms.pop().expect("arity >= 2");
         while let Some(f) = ms.pop() {
             tail = self.tagged_sum(f, tail);
