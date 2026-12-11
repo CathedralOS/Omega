@@ -3,8 +3,7 @@ use flag_reuse_and_ccmp.omg as frc;
 
 public trait FlagCcmpAddrCseTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -25,7 +24,6 @@ machine require_true(
 public machine test_flag_reuse_duplicate_compare_and_ccmp_chain_fold()
     satisfies FlagCcmpAddrCseTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Flag reuse + duplicate compare elision over a single block:
     //   [0] CompareI64(v1, v2)
@@ -276,7 +274,6 @@ public machine test_flag_reuse_duplicate_compare_and_ccmp_chain_fold()
 public machine test_aarch64_large_offset_split_and_same_block_address_cse()
     satisfies FlagCcmpAddrCseTests::run
     crashes? Trap
-    terminates?
 {
     // 1. AArch64 large-offset split:
     //   [0] AddressOffset(v1, 0x18008) -> v2; used by Load64(v2, 0) & Store8(v2, 8) -> split to 0x18000 + #8/#16!

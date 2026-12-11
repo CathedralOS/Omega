@@ -3,8 +3,7 @@ use slot_analysis.omg as sa;
 
 public trait LicmAndSlotAnalysisTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -25,7 +24,6 @@ machine require_true(
 public machine test_slot_analysis_multi_def_propagation_escape_and_dead_et_clear()
     satisfies LicmAndSlotAnalysisTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Multi-def vreg detection across parameters + instruction defs.
     let param_defs: [u32; 2] = [0u32, 1u32];
@@ -131,7 +129,6 @@ public machine test_slot_analysis_multi_def_propagation_escape_and_dead_et_clear
 public machine test_licm_dominators_natural_loop_headroom_and_load_hoist_safety()
     satisfies LicmAndSlotAnalysisTests::run
     crashes? Trap
-    terminates?
 {
     // CFG: 0 (preheader) -> 1 (header) -> {2 (body), 3 (exit)}; 2 -> 1 (backedge).
     let pred_starts: [u64; 4] = [0u64, 0u64, 2u64, 3u64];

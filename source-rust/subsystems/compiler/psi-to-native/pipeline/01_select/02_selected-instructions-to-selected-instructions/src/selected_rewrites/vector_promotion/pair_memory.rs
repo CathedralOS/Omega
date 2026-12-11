@@ -194,9 +194,7 @@ impl<'a> BlockDisjointInfo<'a> {
         ptr_slot.prepare_len(function.virtual_registers.len());
         let mut escaped: Vec<LocalStorageSlotId> = Vec::new();
         let mark_escaped = |escaped: &mut Vec<LocalStorageSlotId>, slot: LocalStorageSlotId| {
-            if let Err(pos) = escaped.binary_search(&slot) {
-                escaped.insert(pos, slot);
-            }
+            escaped.push(slot);
         };
 
         // Pass 1: collect all FrameAddress(Local(_)) roots and forward through CopyI64/AddressOffset.
@@ -289,13 +287,20 @@ impl<'a> BlockDisjointInfo<'a> {
             }
         }
 
+        if !escaped.is_sorted() {
+            escaped.sort_unstable();
+        }
+        escaped.dedup();
+
         let mut non_escaping: Vec<LocalStorageSlotId> = function
             .local_storage_slots
             .iter()
             .map(|s| s.id)
             .filter(|id| escaped.binary_search(id).is_err())
             .collect();
-        non_escaping.sort_unstable();
+        if !non_escaping.is_sorted() {
+            non_escaping.sort_unstable();
+        }
         non_escaping.dedup();
         non_escaping
     }
@@ -734,7 +739,9 @@ pub(super) fn pair_aarch64_loads_and_stores(
         } else {
             Vec::new()
         };
-    protected_address_ops.sort_unstable();
+    if !protected_address_ops.is_sorted() {
+        protected_address_ops.sort_unstable();
+    }
     protected_address_ops.dedup();
 
     let mut protected_structural_obs = StampSet::new();
@@ -756,7 +763,9 @@ pub(super) fn pair_aarch64_loads_and_stores(
                 .filter_map(|call| call.call.result.structural_home().map(|home| home.place()))
                 .collect()
         };
-    protected_foreign_places.sort_unstable();
+    if !protected_foreign_places.is_sorted() {
+        protected_foreign_places.sort_unstable();
+    }
     protected_foreign_places.dedup();
 
     let mut protected_abi_vregs = StampSet::new();

@@ -40,9 +40,7 @@ public machine mark_multi_def_vregs(
     inst_defs: @[u32],
     def_counts: @mutable [u32],
     multi_def: @mutable [bool]
-) -> u64
-    terminates?
-{
+) -> u64 {
     let c1: u64 = walk(param_defs, def_counts, multi_def, 0u64, 0u64);
     walk(inst_defs, def_counts, multi_def, 0u64, c1)
 
@@ -50,17 +48,18 @@ public machine mark_multi_def_vregs(
         defs: @[u32],
         def_counts: @mutable [u32],
         multi_def: @mutable [bool],
-        idx: u64,
+        def_index: u64,
         multi_count: u64
     ) -> u64
-        terminates?
+        requires def_index <= defs.length
+        terminates by defs.length - def_index
     {
-        transition idx < defs.length {
+        transition def_index < defs.length {
             false -> multi_count,
             true -> {
-                let v: u64 = defs[idx] as u64;
+                let v: u64 = defs[def_index] as u64;
                 match v < def_counts.length && v < multi_def.length {
-                    false -> walk(defs, def_counts, multi_def, idx + 1u64, multi_count),
+                    false -> walk(defs, def_counts, multi_def, def_index + 1u64, multi_count),
                     true -> {
                         let cur: u32 = def_counts[v];
                         let next: u32 = match cur < 4294967295u32 {
@@ -76,9 +75,9 @@ public machine mark_multi_def_vregs(
                                     true -> multi_count + 1u64,
                                     false -> multi_count
                                 };
-                                walk(defs, def_counts, multi_def, idx + 1u64, inc)
+                                walk(defs, def_counts, multi_def, def_index + 1u64, inc)
                             },
-                            false -> walk(defs, def_counts, multi_def, idx + 1u64, multi_count)
+                            false -> walk(defs, def_counts, multi_def, def_index + 1u64, multi_count)
                         }
                     }
                 }
@@ -93,9 +92,7 @@ public machine propagate_local_slot_ptrs(
     multi_def: @[bool],
     ptr_table: @mutable [SlotPtrEntry],
     escaped: @mutable [bool]
-) -> u64
-    terminates?
-{
+) -> u64 {
     rounds(edges, slot_sizes, multi_def, ptr_table, escaped, 0u64, 0u64)
 
     machine rounds(
@@ -107,7 +104,8 @@ public machine propagate_local_slot_ptrs(
         round: u64,
         total_added: u64
     ) -> u64
-        terminates?
+        requires round <= 8u64
+        terminates by 8u64 - round
     {
         transition round < 8u64 {
             false -> total_added,
@@ -133,23 +131,24 @@ public machine propagate_local_slot_ptrs(
         multi_def: @[bool],
         ptr_table: @mutable [SlotPtrEntry],
         escaped: @mutable [bool],
-        idx: u64,
+        edge_index: u64,
         added: u64
     ) -> u64
-        terminates?
+        requires edge_index <= edges.length
+        terminates by edges.length - edge_index
     {
-        transition idx < edges.length {
+        transition edge_index < edges.length {
             false -> added,
             true -> {
-                let e: PtrEdge = edges[idx];
+                let e: PtrEdge = edges[edge_index];
                 let src_idx: u64 = e.src as u64;
                 let dst_idx: u64 = e.dst as u64;
                 match src_idx < ptr_table.length && dst_idx < ptr_table.length {
-                    false -> sweep(edges, slot_sizes, multi_def, ptr_table, escaped, idx + 1u64, added),
+                    false -> sweep(edges, slot_sizes, multi_def, ptr_table, escaped, edge_index + 1u64, added),
                     true -> {
                         let src_entry: SlotPtrEntry = ptr_table[src_idx];
                         match src_entry.valid {
-                            false -> sweep(edges, slot_sizes, multi_def, ptr_table, escaped, idx + 1u64, added),
+                            false -> sweep(edges, slot_sizes, multi_def, ptr_table, escaped, edge_index + 1u64, added),
                             true -> {
                                 let s_idx: u64 = src_entry.slot as u64;
                                 let dst_md: bool = match dst_idx < multi_def.length {
@@ -166,7 +165,7 @@ public machine propagate_local_slot_ptrs(
                                     true -> {
                                         let existing: SlotPtrEntry = ptr_table[dst_idx];
                                         match existing.valid {
-                                            true -> sweep(edges, slot_sizes, multi_def, ptr_table, escaped, idx + 1u64, added),
+                                            true -> sweep(edges, slot_sizes, multi_def, ptr_table, escaped, edge_index + 1u64, added),
                                             false -> {
                                                 ptr_table[dst_idx] = SlotPtrEntry {
                                                     valid: true,
@@ -178,7 +177,7 @@ public machine propagate_local_slot_ptrs(
                                                     true -> added + 1u64,
                                                     false -> added
                                                 };
-                                                sweep(edges, slot_sizes, multi_def, ptr_table, escaped, idx + 1u64, next_added)
+                                                sweep(edges, slot_sizes, multi_def, ptr_table, escaped, edge_index + 1u64, next_added)
                                             }
                                         }
                                     },
@@ -190,7 +189,7 @@ public machine propagate_local_slot_ptrs(
                                             false -> {
                                             }
                                         };
-                                        sweep(edges, slot_sizes, multi_def, ptr_table, escaped, idx + 1u64, added)
+                                        sweep(edges, slot_sizes, multi_def, ptr_table, escaped, edge_index + 1u64, added)
                                     }
                                 }
                             }
@@ -209,9 +208,7 @@ public machine verify_local_slot_uses(
     has_const: @[bool],
     const_vals: @[u64],
     escaped: @mutable [bool]
-) -> u64
-    terminates?
-{
+) -> u64 {
     walk(uses, ptr_table, slot_sizes, has_const, const_vals, escaped, 0u64, 0u64)
 
     machine walk(
@@ -221,22 +218,23 @@ public machine verify_local_slot_uses(
         has_const: @[bool],
         const_vals: @[u64],
         escaped: @mutable [bool],
-        idx: u64,
+        use_index: u64,
         newly_escaped: u64
     ) -> u64
-        terminates?
+        requires use_index <= uses.length
+        terminates by uses.length - use_index
     {
-        transition idx < uses.length {
+        transition use_index < uses.length {
             false -> newly_escaped,
             true -> {
-                let u: PtrUse = uses[idx];
+                let u: PtrUse = uses[use_index];
                 let p_idx: u64 = u.ptr_vreg as u64;
                 match p_idx < ptr_table.length {
-                    false -> walk(uses, ptr_table, slot_sizes, has_const, const_vals, escaped, idx + 1u64, newly_escaped),
+                    false -> walk(uses, ptr_table, slot_sizes, has_const, const_vals, escaped, use_index + 1u64, newly_escaped),
                     true -> {
                         let entry: SlotPtrEntry = ptr_table[p_idx];
                         match entry.valid {
-                            false -> walk(uses, ptr_table, slot_sizes, has_const, const_vals, escaped, idx + 1u64, newly_escaped),
+                            false -> walk(uses, ptr_table, slot_sizes, has_const, const_vals, escaped, use_index + 1u64, newly_escaped),
                             true -> {
                                 let s_idx: u64 = entry.slot as u64;
                                 let sz: u64 = match s_idx < slot_sizes.length {
@@ -284,7 +282,7 @@ public machine verify_local_slot_uses(
                                     _ -> false
                                 };
                                 match ok {
-                                    true -> walk(uses, ptr_table, slot_sizes, has_const, const_vals, escaped, idx + 1u64, newly_escaped),
+                                    true -> walk(uses, ptr_table, slot_sizes, has_const, const_vals, escaped, use_index + 1u64, newly_escaped),
                                     false ->
                                         match s_idx < escaped.length {
                                             true -> {
@@ -294,9 +292,9 @@ public machine verify_local_slot_uses(
                                                     true -> newly_escaped + 1u64,
                                                     false -> newly_escaped
                                                 };
-                                                walk(uses, ptr_table, slot_sizes, has_const, const_vals, escaped, idx + 1u64, next_esc)
+                                                walk(uses, ptr_table, slot_sizes, has_const, const_vals, escaped, use_index + 1u64, next_esc)
                                             },
-                                            false -> walk(uses, ptr_table, slot_sizes, has_const, const_vals, escaped, idx + 1u64, newly_escaped)
+                                            false -> walk(uses, ptr_table, slot_sizes, has_const, const_vals, escaped, use_index + 1u64, newly_escaped)
                                         }
                                 }
                             }
@@ -312,9 +310,7 @@ public machine clear_dead_edge_transfer_bindings(
     bindings: @mutable [EtBinding],
     non_escaping: @[bool],
     accessed: @[bool]
-) -> u64
-    terminates?
-{
+) -> u64 {
     match has_active(@bindings[..], 0u64) {
         false -> 0u64,
         true -> walk(bindings, non_escaping, accessed, 0u64, 0u64)
@@ -322,17 +318,18 @@ public machine clear_dead_edge_transfer_bindings(
 
     machine has_active(
         bindings: @[EtBinding],
-        idx: u64
+        binding_index: u64
     ) -> bool
-        terminates?
+        requires binding_index <= bindings.length
+        terminates by bindings.length - binding_index
     {
-        transition idx < bindings.length {
+        transition binding_index < bindings.length {
             false -> false,
             true -> {
-                let b: EtBinding = bindings[idx];
+                let b: EtBinding = bindings[binding_index];
                 match b.is_et_continuation && b.active {
                     true -> true,
-                    false -> has_active(bindings, idx + 1u64)
+                    false -> has_active(bindings, binding_index + 1u64)
                 }
             }
         }
@@ -342,17 +339,18 @@ public machine clear_dead_edge_transfer_bindings(
         bindings: @mutable [EtBinding],
         non_escaping: @[bool],
         accessed: @[bool],
-        idx: u64,
+        binding_index: u64,
         cleared: u64
     ) -> u64
-        terminates?
+        requires binding_index <= bindings.length
+        terminates by bindings.length - binding_index
     {
-        transition idx < bindings.length {
+        transition binding_index < bindings.length {
             false -> cleared,
             true -> {
-                let b: EtBinding = bindings[idx];
+                let b: EtBinding = bindings[binding_index];
                 match b.is_et_continuation && b.active {
-                    false -> walk(bindings, non_escaping, accessed, idx + 1u64, cleared),
+                    false -> walk(bindings, non_escaping, accessed, binding_index + 1u64, cleared),
                     true -> {
                         let d: u64 = b.dest_slot as u64;
                         let is_ne: bool = match d < non_escaping.length {
@@ -365,7 +363,7 @@ public machine clear_dead_edge_transfer_bindings(
                         };
                         match (is_ne || b.is_prunable) && !is_acc {
                             true -> {
-                                bindings[idx] = EtBinding {
+                                bindings[binding_index] = EtBinding {
                                     is_et_continuation: b.is_et_continuation,
                                     active: false,
                                     dest_slot: b.dest_slot,
@@ -375,9 +373,9 @@ public machine clear_dead_edge_transfer_bindings(
                                     true -> cleared + 1u64,
                                     false -> cleared
                                 };
-                                walk(bindings, non_escaping, accessed, idx + 1u64, next_c)
+                                walk(bindings, non_escaping, accessed, binding_index + 1u64, next_c)
                             },
-                            false -> walk(bindings, non_escaping, accessed, idx + 1u64, cleared)
+                            false -> walk(bindings, non_escaping, accessed, binding_index + 1u64, cleared)
                         }
                     }
                 }

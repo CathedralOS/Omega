@@ -15,15 +15,13 @@ public trait FlagReuseTests {
     machine run(
         bufs: @mutable TestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap terminates?;
+public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap;
 
 public machine with_bufs<const Test: TestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: TestBufs;
     Test(@mutable bufs);
@@ -45,39 +43,39 @@ machine require_true(
 
 machine reset_bufs(
     bufs: @mutable TestBufs
-) -> u64
-    terminates?
-{
+) -> u64 {
     _ = reset_bool_loop(@mutable bufs.is_multi_def[..], 0u64);
     reset_u64_loop(@mutable bufs.use_counts[..], 0u64)
 }
 
 machine reset_bool_loop(
     buf: @mutable [bool],
-    idx: u64
+    slot_index: u64
 ) -> u64
-    terminates?
+    requires slot_index <= buf.length
+    terminates by buf.length - slot_index
 {
-    transition idx >= buf.length {
+    transition slot_index >= buf.length {
         true -> 0u64,
         false -> {
-            buf[idx] = false;
-            reset_bool_loop(buf, idx + 1u64)
+            buf[slot_index] = false;
+            reset_bool_loop(buf, slot_index + 1u64)
         }
     }
 }
 
 machine reset_u64_loop(
     buf: @mutable [u64],
-    idx: u64
+    slot_index: u64
 ) -> u64
-    terminates?
+    requires slot_index <= buf.length
+    terminates by buf.length - slot_index
 {
-    transition idx >= buf.length {
+    transition slot_index >= buf.length {
         true -> 0u64,
         false -> {
-            buf[idx] = 0u64;
-            reset_u64_loop(buf, idx + 1u64)
+            buf[slot_index] = 0u64;
+            reset_u64_loop(buf, slot_index + 1u64)
         }
     }
 }
@@ -238,7 +236,6 @@ public machine test_fold_cset_compare_select_and_dce(
 )
     satisfies FlagReuseTests::run
     crashes? Trap
-    terminates?
 {
     _ = reset_bufs(bufs);
     // 0: cmp v0, v1
@@ -283,7 +280,6 @@ public machine test_fold_boolean_select_to_branch_terminator(
 )
     satisfies FlagReuseTests::run
     crashes? Trap
-    terminates?
 {
     _ = reset_bufs(bufs);
     // 0: cmp v0, v1
@@ -334,7 +330,6 @@ public machine test_elide_duplicate_compare_and_invalidate_on_def(
 )
     satisfies FlagReuseTests::run
     crashes? Trap
-    terminates?
 {
     _ = reset_bufs(bufs);
     // 0: cmp v0, v1

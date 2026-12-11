@@ -407,7 +407,9 @@ pub(super) fn fold_select_chains_to_ccmp(
         .iter()
         .filter_map(|r| origin_instruction(r.origin).map(|id| (id, r.id)))
         .collect();
-    origin_pairs.sort_unstable();
+    if !origin_pairs.is_sorted() {
+        origin_pairs.sort_unstable();
+    }
 
     let (mut use_counts, is_multi_def) = count_vreg_uses_and_multi_def(function);
     let mut rehomed_to_op0: Vec<SelectedInstructionId> = Vec::new();
@@ -457,7 +459,9 @@ pub(super) fn fold_select_chains_to_ccmp(
     }
 
     if !rehomed_to_op0.is_empty() {
-        rehomed_to_op0.sort_unstable();
+        if !rehomed_to_op0.is_sorted() {
+            rehomed_to_op0.sort_unstable();
+        }
         rehomed_to_op0.dedup();
         for reg in &mut function.virtual_registers {
             if let VirtualRegisterOrigin::InstructionScratch {

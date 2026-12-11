@@ -260,10 +260,8 @@ public machine nzcv_live_after(
     inst_count: u64,
     after_idx: u64,
     term_reads_nzcv: bool
-) -> bool
-    terminates?
-{
-    transition after_idx >= 18446744073709551615u64 {
+) -> bool {
+    transition after_idx >= 18446744073709551615u64 || after_idx + 1u64 >= insts.length {
         true -> term_reads_nzcv,
         false -> nzcv_live_loop(insts, inst_count, after_idx + 1u64, term_reads_nzcv)
     }
@@ -272,21 +270,22 @@ public machine nzcv_live_after(
 machine nzcv_live_loop(
     insts: @[InstRec],
     inst_count: u64,
-    idx: u64,
+    inst_index: u64,
     term_reads_nzcv: bool
 ) -> bool
-    terminates?
+    requires inst_index <= insts.length
+    terminates by insts.length - inst_index
 {
-    transition idx >= inst_count || idx >= insts.length {
+    transition inst_index >= inst_count || inst_index >= insts.length {
         true -> term_reads_nzcv,
         false -> {
-            let ins: InstRec = insts[idx];
+            let ins: InstRec = insts[inst_index];
             transition ins.reads_nzcv {
                 true -> true,
                 false -> {
                     transition ins.writes_nzcv {
                         true -> false,
-                        false -> nzcv_live_loop(insts, inst_count, idx + 1u64, term_reads_nzcv)
+                        false -> nzcv_live_loop(insts, inst_count, inst_index + 1u64, term_reads_nzcv)
                     }
                 }
             }
