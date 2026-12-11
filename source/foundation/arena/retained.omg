@@ -39,6 +39,12 @@ public data NextGenResult [copy] {
     generation: u32;
 }
 
+public data ValidatePagesResult [copy] {
+    status: u8;
+    expected_start: u64;
+    total_retired: u64;
+}
+
 public machine handle_to_local(
     handle: |h|::Handle,
     page_start: u64
@@ -278,6 +284,25 @@ public machine first_page_for_slot(
     }
 }
 
+// Mirrors `RetainedArena::first_page_index`: O(1) page start lookup via `page_by_slot`.
+public machine first_page_for_slot_direct(
+    page_count: u64,
+    page_by_slot: @[u32],
+    append_start: u64,
+    slot: u64
+) -> u64 {
+    match slot < append_start && slot < page_by_slot.length {
+        true -> {
+            let page_index: u64 = page_by_slot[slot] as u64;
+            match page_index < page_count {
+                true -> page_index,
+                false -> page_count
+            }
+        },
+        false -> page_count
+    }
+}
+
 public machine page_range_overlap(
     page_start: u64,
     page_len: u64,
@@ -386,6 +411,162 @@ public machine next_retired_generation(
             match latest == 4294967295u32 {
                 true -> NextGenResult { status: RET_ERR_OVERFLOW, generation: 0u32 },
                 false -> NextGenResult { status: RET_OK, generation: latest + 1u32 }
+            }
+        }
+    }
+}
+
+machine check_dense_gen_loop(
+    pages: @[RetainedPageMeta],
+    count: u64,
+    target_gen: u32,
+    page_index: u64
+) -> bool
+    requires page_index <= count && count <= pages.length
+    terminates by count - page_index
+{
+    match page_index < count {
+        false -> true,
+        true -> {
+            let p: RetainedPageMeta = pages[page_index];
+            match p.live_count == p.len && (p.len == 0u64 || (p.fresh_generation == target_gen && p.max_generation == target_gen)) {
+                true -> check_dense_gen_loop(pages, count, target_gen, page_index + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+// Mirrors the O(P) page-level check in `RetainedArena::has_dense_generation`.
+public machine has_dense_generation_meta(
+    pages: @[RetainedPageMeta],
+    page_count: u64,
+    appended_len: u64,
+    appended_live: u64,
+    appended_fresh_gen: u32,
+    appended_max_gen: u32
+) -> bool {
+    match page_count <= pages.length && appended_live == appended_len {
+        false -> false,
+        true ->
+            match appended_len == 0u64 || appended_max_gen == appended_fresh_gen {
+                false -> false,
+                true -> check_dense_gen_loop(pages, page_count, appended_fresh_gen, 0u64)
+            }
+    }
+}
+
+machine validate_pages_scan(
+    pages: @[RetainedPageMeta],
+    count: u64,
+    page_index: u64,
+    expected_start: u64,
+    retired_acc: u64
+) -> ValidatePagesResult
+    requires page_index <= count && count <= pages.length
+    requires expected_start <= U32_MAX_U64
+    requires retired_acc <= U32_MAX_U64
+    terminates by count - page_index
+{
+    match page_index < count {
+        false -> ValidatePagesResult {
+                status: RET_OK,
+                expected_start: expected_start,
+                total_retired: retired_acc
+            },
+        true -> {
+            let p: RetainedPageMeta = pages[page_index];
+            match p.start == expected_start && p.len > 0u64 && p.live_count <= p.len {
+                false -> ValidatePagesResult {
+                        status: RET_ERR_INVALID_PAGE,
+                        expected_start: expected_start,
+                        total_retired: retired_acc
+                    },
+                true ->
+                    match p.len <= U32_MAX_U64 - expected_start {
+                        false -> ValidatePagesResult {
+                                status: RET_ERR_OVERFLOW,
+                                expected_start: expected_start,
+                                total_retired: retired_acc
+                            },
+                        true -> {
+                            let page_retired: u64 = p.len - p.live_count;
+                            match page_retired <= U32_MAX_U64 - retired_acc {
+                                false -> ValidatePagesResult {
+                                        status: RET_ERR_OVERFLOW,
+                                        expected_start: expected_start,
+                                        total_retired: retired_acc
+                                    },
+                                true -> validate_pages_scan(pages, count, page_index + 1u64, expected_start + p.len, retired_acc + page_retired)
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors the single-pass validation in `RetainedArena::read` and `from_split_parts`.
+public machine validate_retained_pages(
+    pages: @[RetainedPageMeta],
+    page_count: u64,
+    declared_start: u64,
+    appended_len: u64,
+    appended_live: u64
+) -> ValidatePagesResult {
+    match page_count <= pages.length && appended_live <= appended_len {
+        false -> ValidatePagesResult {
+                status: RET_ERR_INVALID_PAGE,
+                expected_start: 0u64,
+                total_retired: 0u64
+            },
+        true -> {
+            let scan: ValidatePagesResult = validate_pages_scan(pages, page_count, 0u64, 0u64, 0u64);
+            match scan.status != RET_OK {
+                true -> scan,
+                false ->
+                    match declared_start <= U32_MAX_U64 && scan.expected_start == declared_start {
+                        false -> ValidatePagesResult {
+                                status: RET_ERR_INVALID_PAGE,
+                                expected_start: scan.expected_start,
+                                total_retired: scan.total_retired
+                            },
+                        true ->
+                            match appended_len <= U32_MAX_U64 - declared_start {
+                                false ->
+                                    ValidatePagesResult {
+                                        status: RET_ERR_INVALID_PAGE,
+                                        expected_start: scan.expected_start,
+                                        total_retired: scan.total_retired
+                                    },
+                                true -> {
+                                    let app_retired: u64 = appended_len - appended_live;
+                                    match scan.total_retired <= U32_MAX_U64 {
+                                        false ->
+                                            ValidatePagesResult {
+                                                status: RET_ERR_OVERFLOW,
+                                                expected_start: scan.expected_start,
+                                                total_retired: scan.total_retired
+                                            },
+                                        true ->
+                                            match app_retired <= U32_MAX_U64 - scan.total_retired {
+                                                false ->
+                                                    ValidatePagesResult {
+                                                        status: RET_ERR_OVERFLOW,
+                                                        expected_start: scan.expected_start,
+                                                        total_retired: scan.total_retired
+                                                    },
+                                                true ->
+                                                    ValidatePagesResult {
+                                                        status: RET_OK,
+                                                        expected_start: scan.expected_start,
+                                                        total_retired: scan.total_retired + app_retired
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                    }
             }
         }
     }

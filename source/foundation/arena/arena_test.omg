@@ -537,11 +537,27 @@ public machine test_retained_arena_and_rows(
     require_true(|ret|::first_page_for_slot(@pages[..], page_count, 0u64) == 0u64);
     require_true(|ret|::first_page_for_slot(@pages[..], page_count, 4u64) == 1u64);
     require_true(|ret|::first_page_for_slot(@pages[..], page_count, 7u64) == 2u64);
+    require_true(|ret|::first_page_for_slot_direct(page_count, @page_by_slot[..], append_start, 0u64) == 0u64);
+    require_true(|ret|::first_page_for_slot_direct(page_count, @page_by_slot[..], append_start, 4u64) == 1u64);
+    require_true(|ret|::first_page_for_slot_direct(page_count, @page_by_slot[..], append_start, 7u64) == 2u64);
 
     let ov: |ret|::SplitSliceResult = |ret|::page_range_overlap(4u64, 3u64, 5u64, 9u64);
     require_true(ov.has_overlap && ov.local_lo == 1u64 && ov.local_hi == 3u64);
     require_true(|ret|::retained_pages_fit(@pages[..], page_count, 2u64, 4u64));
     require_true(!|ret|::retained_pages_fit(@pages[..], page_count, 5u64, 4u64));
+
+    // O(P) dense generation check: pages[0] has max_gen=2 != fresh_gen=1 -> false; uniform fresh page -> true.
+    require_true(!|ret|::has_dense_generation_meta(@pages[..], page_count, 2u64, 2u64, 1u32, 1u32));
+    require_true(!|ret|::has_dense_generation_meta(@pages[..], 1u64, 2u64, 2u64, 1u32, 1u32));
+    let uniform_pages: [|ret|::RetainedPageMeta; 1] = [|ret|::RetainedPageMeta { start: 0u64, len: 4u64, live_count: 4u64, fresh_generation: 1u32, max_generation: 1u32, page_identity: 303u64 }];
+    require_true(|ret|::has_dense_generation_meta(@uniform_pages[..], 1u64, 2u64, 2u64, 1u32, 1u32));
+    require_true(!|ret|::has_dense_generation_meta(@uniform_pages[..], 1u64, 2u64, 2u64, 2u32, 2u32));
+
+    // Single-pass retained page range & retired count validation.
+    let val_ok: |ret|::ValidatePagesResult = |ret|::validate_retained_pages(@pages[..], page_count, append_start, 2u64, 1u64);
+    require_true(val_ok.status == |ret|::RET_OK && val_ok.expected_start == 7u64 && val_ok.total_retired == 2u64);
+    let val_bad_start: |ret|::ValidatePagesResult = |ret|::validate_retained_pages(@pages[..], page_count, 6u64, 2u64, 2u64);
+    require_true(val_bad_start.status == |ret|::RET_ERR_INVALID_PAGE);
 
     let ng: |ret|::NextGenResult = |ret|::next_retired_generation(@pages[..], page_count, 3u32);
     require_true(ng.status == |ret|::RET_OK && ng.generation == 6u32);

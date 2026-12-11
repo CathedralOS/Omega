@@ -144,10 +144,7 @@ impl<T: Default + record_storage::Record> RetainedArena<T> {
         if requested_row_count == 0 {
             return Ok(());
         }
-        let first_page = self
-            .directory
-            .pages
-            .partition_point(|page| page.start + page.rows.storage_slice().len() <= range.start);
+        let first_page = self.first_page_index(range.start);
         for page in &self.directory.pages[first_page..] {
             if page.start >= range.end {
                 break;
@@ -198,6 +195,8 @@ impl<T: Default + record_storage::Record> RetainedArena<T> {
         }
         let mut pages = Vec::with_capacity(header.pages.len());
         let mut expected = 0usize;
+        let mut append_only = true;
+        let mut retired = 0usize;
         let (dummy, slots, fresh_gen, fresh, appended_len) = header.appended;
         let appended_items = if header.pages.is_empty() {
             items
@@ -209,6 +208,8 @@ impl<T: Default + record_storage::Record> RetainedArena<T> {
                 }
                 let page_items: Vec<T> = drain.by_ref().take(len).collect();
                 let arena = Arena::from_storage(dummy, page_items, slots, fresh_gen, fresh)?;
+                append_only &= arena.append_epoch().is_some();
+                retired += arena.storage_slice().len() - arena.len();
                 expected = expected
                     .checked_add(len)
                     .ok_or("retained arena slot overflow")?;
@@ -234,14 +235,8 @@ impl<T: Default + record_storage::Record> RetainedArena<T> {
         {
             return Err("retained arena append range is invalid");
         }
-        let append_only = pages.iter().all(|page| page.rows.append_epoch().is_some())
-            && appended.append_epoch().is_some();
-        let retired = pages
-            .iter()
-            .map(|page| page.rows.storage_slice().len() - page.rows.len())
-            .sum::<usize>()
-            + appended.storage_slice().len()
-            - appended.len();
+        append_only &= appended.append_epoch().is_some();
+        retired += appended.storage_slice().len() - appended.len();
         let mut page_by_slot = Vec::with_capacity(start);
         for (position, page) in pages.iter().enumerate() {
             let position = u32::try_from(position).map_err(|_| "retained arena page overflow")?;
@@ -315,6 +310,16 @@ impl<T: Default> RetainedArena<T> {
             .page_by_slot
             .get(slot)
             .map(|position| *position as usize)
+    }
+
+    #[inline]
+    fn first_page_index(&self, slot: usize) -> usize {
+        if slot < self.start {
+            self.page_position(slot)
+                .unwrap_or(self.directory.pages.len())
+        } else {
+            self.directory.pages.len()
+        }
     }
 
     fn local(handle: Handle<T>, start: usize) -> Handle<T> {
@@ -466,11 +471,29 @@ impl<T: Default> RetainedArena<T> {
     /// The empty append page matters too: its next handle must keep the same
     /// generation as retained rows, rather than only looking equal today.
     pub fn has_dense_generation(&self) -> bool {
+        if self.retired != 0 {
+            return false;
+        }
         let generation = self.appended.storage_view().fresh_generation;
-        self.retired == 0
+        let page_matches = |page: &Arena<T>| {
+            let storage = page.storage_view();
+            match storage.slots {
+                None => storage.items.is_empty() || storage.fresh_generation == generation,
+                Some(slots) => {
+                    slots.occupied.iter().all(|&occupied| occupied)
+                        && slots
+                            .generations
+                            .iter()
+                            .all(|&row_generation| row_generation == generation)
+                }
+            }
+        };
+        page_matches(&self.appended)
             && self
-                .stored_rows()
-                .all(|(_, row_generation, occupied)| occupied && row_generation == generation)
+                .directory
+                .pages
+                .iter()
+                .all(|page| page_matches(&page.rows))
     }
 
     pub fn is_empty(&self) -> bool {
@@ -482,10 +505,7 @@ impl<T: Default> RetainedArena<T> {
     }
 
     pub fn iter_from(&self, slot: usize) -> impl Iterator<Item = (Handle<T>, &T)> {
-        let first_page = self
-            .directory
-            .pages
-            .partition_point(|page| page.start + page.rows.storage_slice().len() <= slot);
+        let first_page = self.first_page_index(slot);
         self.directory.pages[first_page..]
             .iter()
             .map(|page| (page.start, page.rows.as_ref()))
@@ -535,6 +555,23 @@ impl<T: Default> RetainedArena<T> {
             .flat_map(Self::page_stored_rows)
     }
 
+    fn page_stored_rows_eq(left: &Arena<T>, right: &Arena<T>) -> bool
+    where
+        T: PartialEq,
+    {
+        let left_storage = left.storage_view();
+        let right_storage = right.storage_view();
+        if left_storage.items.len() != right_storage.items.len() {
+            return false;
+        }
+        if left_storage.slots.is_none() && right_storage.slots.is_none() {
+            return (left_storage.items.is_empty()
+                || left_storage.fresh_generation == right_storage.fresh_generation)
+                && left_storage.items == right_storage.items;
+        }
+        Self::page_stored_rows(left).eq(Self::page_stored_rows(right))
+    }
+
     /// Compare two retained arenas whose rows satisfy `Eq`, skipping pages
     /// shared via `Arc::ptr_eq` instead of comparing every element.
     pub fn eq_shared(&self, other: &Self) -> bool
@@ -547,10 +584,11 @@ impl<T: Default> RetainedArena<T> {
         {
             return true;
         }
-        if self.appended.dummy() != other.appended.dummy()
+        if self.retired != other.retired
+            || self.storage_len() != other.storage_len()
             || self.appended.storage_view().fresh_generation
                 != other.appended.storage_view().fresh_generation
-            || self.storage_len() != other.storage_len()
+            || self.appended.dummy() != other.appended.dummy()
         {
             return false;
         }
@@ -564,15 +602,14 @@ impl<T: Default> RetainedArena<T> {
                     break;
                 }
                 if !Arc::ptr_eq(&left.rows, &right.rows)
-                    && !Self::page_stored_rows(&left.rows).eq(Self::page_stored_rows(&right.rows))
+                    && !Self::page_stored_rows_eq(&left.rows, &right.rows)
                 {
                     return false;
                 }
             }
             if aligned {
                 return Arc::ptr_eq(&self.appended, &other.appended)
-                    || Self::page_stored_rows(&self.appended)
-                        .eq(Self::page_stored_rows(&other.appended));
+                    || Self::page_stored_rows_eq(&self.appended, &other.appended);
             }
         }
         self.stored_rows().eq(other.stored_rows())
@@ -760,12 +797,17 @@ impl<T: Default + record_storage::Record + 'static> record_storage::Record for R
             let appended = Arc::<Arena<T>>::read(input)?;
             let start = usize::read(input)?;
             let mut expected = 0usize;
+            let mut append_only = appended.append_epoch().is_some();
+            let mut retired = appended.storage_slice().len() - appended.len();
             for page in &pages {
-                if page.start != expected || page.rows.storage_slice().is_empty() {
+                let page_len = page.rows.storage_slice().len();
+                if page.start != expected || page_len == 0 {
                     return Err(input.error("retained arena pages have invalid slot ranges"));
                 }
+                append_only &= page.rows.append_epoch().is_some();
+                retired += page_len - page.rows.len();
                 expected = expected
-                    .checked_add(page.rows.storage_slice().len())
+                    .checked_add(page_len)
                     .ok_or_else(|| input.error("retained arena slot overflow"))?;
             }
             if start != expected
@@ -775,14 +817,6 @@ impl<T: Default + record_storage::Record + 'static> record_storage::Record for R
             {
                 return Err(input.error("retained arena append range is invalid"));
             }
-            let append_only = pages.iter().all(|page| page.rows.append_epoch().is_some())
-                && appended.append_epoch().is_some();
-            let retired = pages
-                .iter()
-                .map(|page| page.rows.storage_slice().len() - page.rows.len())
-                .sum::<usize>()
-                + appended.storage_slice().len()
-                - appended.len();
             input.allocate(
                 start
                     .checked_mul(std::mem::size_of::<u32>())
@@ -816,12 +850,13 @@ impl<T: Default + record_storage::Record + 'static> record_storage::Record for R
 
 impl<T: Default + PartialEq> PartialEq for RetainedArena<T> {
     fn eq(&self, other: &Self) -> bool {
-        self.appended.dummy() == other.appended.dummy()
+        self.retired == other.retired
+            && self.storage_len() == other.storage_len()
             // Equal stored rows must also produce equal future handles, even
             // when no live row records the append generation.
             && self.appended.storage_view().fresh_generation
                 == other.appended.storage_view().fresh_generation
-            && self.storage_len() == other.storage_len()
+            && self.appended.dummy() == other.appended.dummy()
             && self.stored_rows().eq(other.stored_rows())
     }
 }
