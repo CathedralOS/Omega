@@ -70,6 +70,17 @@ pub(super) fn optimize_x86_64_region(
             i += 2;
             continue;
         }
+        // Dead 32-bit self-move `mov %r32, %r32` immediately after a 32-bit
+        // zero-extending write to the exact same register.
+        if let Some(j) = next_non_empty(region, i + 1)
+            && let Some(dst) = match_mov_r32_self(&region[j].bytes)
+            && writes_zero_extended_u32_to(&region[i].bytes, dst)
+        {
+            region[j].bytes.clear();
+            changed = true;
+            i = j + 1;
+            continue;
+        }
         // `mov r32, 0` -> `xor r32, r32` when flags are dead.
         if let Some(dst) = match_mov_r32_zero(&region[i].bytes)
             && flags_cursor.is_dead_from(region, i + 1, flags_dead_at_end)
@@ -269,6 +280,100 @@ fn match_test_r64_self(bytes: &[u8]) -> Option<u8> {
     let reg = ((modrm >> 3) & 7) | rex_r;
     let rm = (modrm & 7) | rex_b;
     if reg == rm { Some(reg) } else { None }
+}
+
+/// Match 32-bit self-move `mov %r32, %r32` (`[REX(W=0)] 0x89|0x8b modrm(mod=3, reg==rm)`).
+fn match_mov_r32_self(bytes: &[u8]) -> Option<u8> {
+    let (rex_r, rex_b, op, modrm) = match bytes {
+        [op @ (0x89 | 0x8b), m] => (0u8, 0u8, *op, *m),
+        [rex, op @ (0x89 | 0x8b), m] if (*rex & 0xf0) == 0x40 && (*rex & 0x0a) == 0 => {
+            (((*rex >> 2) & 1) << 3, (*rex & 1) << 3, *op, *m)
+        }
+        _ => return None,
+    };
+    let _ = op;
+    if (modrm >> 6) != 3 {
+        return None;
+    }
+    let reg = ((modrm >> 3) & 7) | rex_r;
+    let rm = (modrm & 7) | rex_b;
+    if reg == rm { Some(reg) } else { None }
+}
+
+/// Returns `true` if `bytes` writes a 32-bit (zero-extended to 64-bit) result into `dst`
+/// (`0..15`), making an immediately following `mov %r32, %r32` a dead NOP.
+fn writes_zero_extended_u32_to(bytes: &[u8], dst: u8) -> bool {
+    if bytes.is_empty() || bytes[0] == 0x66 {
+        return false;
+    }
+    let mut idx = 0;
+    let mut rex = 0u8;
+    if (bytes[idx] & 0xf0) == 0x40 {
+        rex = bytes[idx];
+        idx += 1;
+        if idx >= bytes.len() {
+            return false;
+        }
+    }
+    let rex_w = (rex >> 3) & 1;
+    let rex_r = ((rex >> 2) & 1) << 3;
+    let rex_x = (rex >> 1) & 1;
+    let rex_b = (rex & 1) << 3;
+    let op = bytes[idx];
+    idx += 1;
+
+    // `movzbl` (`0x0f 0xb6`) / `movzwl` (`0x0f 0xb7`) always zero-extend to 64 bits
+    // regardless of `REX.W`.
+    if op == 0x0f {
+        let Some(&op2) = bytes.get(idx) else {
+            return false;
+        };
+        idx += 1;
+        if matches!(op2, 0xb6 | 0xb7) {
+            let Some(&modrm) = bytes.get(idx) else {
+                return false;
+            };
+            let reg = ((modrm >> 3) & 7) | rex_r;
+            return reg == dst;
+        }
+        // 32-bit `imul r32, r/m32` (`0x0f 0xaf`, no REX.W).
+        if op2 == 0xaf && rex_w == 0 {
+            let Some(&modrm) = bytes.get(idx) else {
+                return false;
+            };
+            let reg = ((modrm >> 3) & 7) | rex_r;
+            return reg == dst;
+        }
+        return false;
+    }
+
+    // All remaining forms require 32-bit operand size (`REX.W == 0`).
+    if rex_w != 0 {
+        return false;
+    }
+
+    // `mov r32, imm32` (`0xb8..=0xbf`)
+    if (0xb8..=0xbf).contains(&op) {
+        return rex_x == 0 && bytes.len() == idx + 4 && ((op - 0xb8) | rex_b) == dst;
+    }
+
+    let Some(&modrm) = bytes.get(idx) else {
+        return false;
+    };
+    let mode = modrm >> 6;
+    let reg = ((modrm >> 3) & 7) | rex_r;
+    let rm = (modrm & 7) | rex_b;
+
+    match op {
+        // `mov r32, r/m32`, 32-bit ALU `r32, r/m32`, `imul r32, r/m32, imm8/32`
+        0x8b | 0x03 | 0x0b | 0x23 | 0x2b | 0x33 | 0x69 | 0x6b => reg == dst,
+        // `mov r/m32, r32`, 32-bit ALU `r/m32, r32` (register destination only)
+        0x89 | 0x01 | 0x09 | 0x21 | 0x29 | 0x31 => mode == 3 && rm == dst,
+        // 32-bit immediate ALU (`0x81`/`0x83`, subop != 7 [cmp]) and shifts (`0xc1`, subop in 4|5|7)
+        0x81 | 0x83 => mode == 3 && ((modrm >> 3) & 7) != 7 && rm == dst,
+        0xc1 => mode == 3 && matches!((modrm >> 3) & 7, 4 | 5 | 7) && rm == dst,
+        _ => false,
+    }
 }
 
 /// Match `mov r32, 0` (`b8..bf 00 00 00 00` or `41 b8..bf 00 00 00 00`).

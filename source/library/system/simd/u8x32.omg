@@ -9,52 +9,22 @@ use simd/u8x16.omg;
 
 public machine low(
     input: @|simd|::Lanes<u8, 32>
-) -> |simd|::Lanes<u8, 16> {
-    |simd|::Lanes {
-        values: [
-            input.values[0],
-            input.values[1],
-            input.values[2],
-            input.values[3],
-            input.values[4],
-            input.values[5],
-            input.values[6],
-            input.values[7],
-            input.values[8],
-            input.values[9],
-            input.values[10],
-            input.values[11],
-            input.values[12],
-            input.values[13],
-            input.values[14],
-            input.values[15]
-        ]
-    }
+) -> |simd|::Lanes<u8, 16>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
+    mutable values: [u8; 16];
+    asm { vextracti128_low_u8x32 values, input.values }
+    |simd|::Lanes { values: values }
 }
 
 public machine high(
     input: @|simd|::Lanes<u8, 32>
-) -> |simd|::Lanes<u8, 16> {
-    |simd|::Lanes {
-        values: [
-            input.values[16],
-            input.values[17],
-            input.values[18],
-            input.values[19],
-            input.values[20],
-            input.values[21],
-            input.values[22],
-            input.values[23],
-            input.values[24],
-            input.values[25],
-            input.values[26],
-            input.values[27],
-            input.values[28],
-            input.values[29],
-            input.values[30],
-            input.values[31]
-        ]
-    }
+) -> |simd|::Lanes<u8, 16>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
+    mutable values: [u8; 16];
+    asm { vextracti128_high_u8x32 values, input.values }
+    |simd|::Lanes { values: values }
 }
 
 public machine from_halves(
@@ -170,6 +140,7 @@ public machine store_slice(
     value: @|simd|::Lanes<u8, 32>
 )
     requires destination.length >= 32u64 && offset <= destination.length - 32u64
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2)
 {
     let lo: |simd|::Lanes<u8, 16> = low(value);
     let hi: |simd|::Lanes<u8, 16> = high(value);
@@ -202,7 +173,9 @@ public machine wrapping_sub(
 public machine saturating_add(
     left: @|simd|::Lanes<u8, 32>,
     right: @|simd|::Lanes<u8, 32>
-) -> |simd|::Lanes<u8, 32> {
+) -> |simd|::Lanes<u8, 32>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     let l0: |simd|::Lanes<u8, 16> = low(left);
     let r0: |simd|::Lanes<u8, 16> = low(right);
     let l1: |simd|::Lanes<u8, 16> = high(left);
@@ -215,7 +188,9 @@ public machine saturating_add(
 public machine saturating_sub(
     left: @|simd|::Lanes<u8, 32>,
     right: @|simd|::Lanes<u8, 32>
-) -> |simd|::Lanes<u8, 32> {
+) -> |simd|::Lanes<u8, 32>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     let l0: |simd|::Lanes<u8, 16> = low(left);
     let r0: |simd|::Lanes<u8, 16> = low(right);
     let l1: |simd|::Lanes<u8, 16> = high(left);
@@ -228,7 +203,9 @@ public machine saturating_sub(
 public machine avg(
     left: @|simd|::Lanes<u8, 32>,
     right: @|simd|::Lanes<u8, 32>
-) -> |simd|::Lanes<u8, 32> {
+) -> |simd|::Lanes<u8, 32>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     let l0: |simd|::Lanes<u8, 16> = low(left);
     let r0: |simd|::Lanes<u8, 16> = low(right);
     let l1: |simd|::Lanes<u8, 16> = high(left);
@@ -314,7 +291,9 @@ public machine cmp_ne(
 public machine cmp_gt(
     left: @|simd|::Lanes<u8, 32>,
     right: @|simd|::Lanes<u8, 32>
-) -> |mask|::Mask<u8, 32> {
+) -> |mask|::Mask<u8, 32>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     let l0: |simd|::Lanes<u8, 16> = low(left);
     let r0: |simd|::Lanes<u8, 16> = low(right);
     let l1: |simd|::Lanes<u8, 16> = high(left);
@@ -327,14 +306,18 @@ public machine cmp_gt(
 public machine cmp_lt(
     left: @|simd|::Lanes<u8, 32>,
     right: @|simd|::Lanes<u8, 32>
-) -> |mask|::Mask<u8, 32> {
+) -> |mask|::Mask<u8, 32>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     cmp_gt(right, left)
 }
 
 public machine cmp_ge(
     left: @|simd|::Lanes<u8, 32>,
     right: @|simd|::Lanes<u8, 32>
-) -> |mask|::Mask<u8, 32> {
+) -> |mask|::Mask<u8, 32>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     let lt: |mask|::Mask<u8, 32> = cmp_gt(right, left);
     |mask|::not_u8x32(@lt)
 }
@@ -342,7 +325,9 @@ public machine cmp_ge(
 public machine cmp_le(
     left: @|simd|::Lanes<u8, 32>,
     right: @|simd|::Lanes<u8, 32>
-) -> |mask|::Mask<u8, 32> {
+) -> |mask|::Mask<u8, 32>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     let gt: |mask|::Mask<u8, 32> = cmp_gt(left, right);
     |mask|::not_u8x32(@gt)
 }
@@ -516,7 +501,9 @@ public machine shift_elements_right(
 
 public machine reduce_min(
     input: @|simd|::Lanes<u8, 32>
-) -> u8 {
+) -> u8
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     let lo: |simd|::Lanes<u8, 16> = low(input);
     let hi: |simd|::Lanes<u8, 16> = high(input);
     let m: |simd|::Lanes<u8, 16> = |u8x16|::min(@lo, @hi);
@@ -525,7 +512,9 @@ public machine reduce_min(
 
 public machine reduce_max(
     input: @|simd|::Lanes<u8, 32>
-) -> u8 {
+) -> u8
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     let lo: |simd|::Lanes<u8, 16> = low(input);
     let hi: |simd|::Lanes<u8, 16> = high(input);
     let m: |simd|::Lanes<u8, 16> = |u8x16|::max(@lo, @hi);

@@ -368,6 +368,10 @@ fn packed_integer_immediates_round_trip_and_invalid_indices_are_refused() {
         unary(WidenHighInLanesU8x32ToI16x16),
         unary(LowHalfU8x32),
         unary(HighHalfU8x32),
+        unary(LowHalfI16x16),
+        unary(HighHalfI16x16),
+        unary(LowHalfI32x8),
+        unary(HighHalfI32x8),
         OperationKind::PackedFloatUnary {
             operation: semantic_vocabulary::PackedFloatUnaryOperation::AbsF32x4,
             source: operand.clone(),
