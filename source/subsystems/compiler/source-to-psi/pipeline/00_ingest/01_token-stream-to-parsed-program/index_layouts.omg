@@ -5546,9 +5546,27 @@ public machine resolve_m16_decls(
         requires start <= end, end <= src.length
         terminates?
     {
-        let inner: u64 = |ityp|::strip_ref_prefix(src, start, end);
-        transition inner < end {
-            true -> check_name_atom(src, prog, d, owner, inner, end),
+        mutable tokens: |lex|::TokenStream;
+        let lexed: bool = |lex|::lex_slice(@src[start..end], @mutable tokens);
+        let has_ref: bool = tokens.tokens[1].kind == |lex|::TOK_AT;
+        let after_lifetime: u64 = match tokens.tokens[2].kind == |lex|::TOK_TICK_IDENT {
+            true -> 3,
+            false -> 2
+        };
+        let name_index: u64 = match {
+            !has_ref -> 1,
+            tokens.tokens[after_lifetime].kind == |lex|::TOK_MUTABLE || tokens.tokens[after_lifetime].kind == |lex|::TOK_WRITE -> after_lifetime + 1,
+            _ -> after_lifetime
+        };
+        let name: |lex|::Token = tokens.tokens[name_index];
+        transition lexed && tokens.count == name_index && name.kind == |lex|::TOK_IDENT && name.start < end - start && name.len > 0 && name.len <= end - start - name.start {
+            true -> {
+                let name_start: u64 = start + name.start;
+                transition name_start < src.length && name.len <= src.length - name_start {
+                    true -> check_name_atom(src, prog, d, owner, name_start, name.len),
+                    false -> false
+                }
+            },
             false -> true
         }
     }
@@ -5559,39 +5577,22 @@ public machine resolve_m16_decls(
         d: |ptab|::Decl,
         owner: |ptab|::Decl,
         start: u64,
-        end: u64
+        len: u64
     ) -> bool
-        requires start < end, end <= src.length
+        requires start < src.length, len <= src.length - start
         terminates?
     {
-        let len: u64 = end - start;
         let head: u8 = src[start];
         let width: |lex|::ParsedInt = match len > 1 && (head == 105 || head == 117) {
             true -> |lex|::parse_int_span(src, start + 1, len - 1),
             false -> |lex|::ParsedInt { ok: false, val: 0, suf_kind: 0 }
         };
         transition {
-            !identifier_tail(src, start, end) -> true,
             |icor|::resolve_scalar_tid(src, start, len) != 0 || (width.ok && width.val > 0 && width.val <= 64) -> true,
             signature_type_binder(src, prog, d, start, len, 0) || signature_type_binder(src, prog, owner, start, len, 0) -> true,
             |arena|::lookup_decl_scoped(src, prog, 0, d.file_id, |arena|::DECL_DATA, false, start, len) > 0 || |arena|::lookup_decl_scoped(src, prog, 0, d.file_id, |arena|::DECL_ALIAS, false, start, len) > 0 || |arena|::lookup_decl_scoped(src, prog, 0, d.file_id, |arena|::DECL_CALLABLE_ALIAS, false, start, len) > 0 ->
                 true,
             _ -> |arena|::fail_program_kind(prog, |arena|::CHK_TRAIT_SIG_MISMATCH, start)
-        }
-    }
-
-    machine identifier_tail(
-        src: @[u8],
-        i: u64,
-        end: u64
-    ) -> bool
-        requires end <= src.length
-        terminates?
-    {
-        transition {
-            i >= end -> true,
-            |icor|::is_ident_byte(src[i]) -> identifier_tail(src, i + 1, end),
-            _ -> false
         }
     }
 
