@@ -34,79 +34,81 @@ struct Token {
 fn lex_omega_for_subset(text: &str) -> Vec<Token> {
     let bytes = text.as_bytes();
     let mut tokens = Vec::new();
-    let mut i = 0usize;
+    let mut byte_index = 0usize;
     let mut line = 1usize;
     let mut depth = 0usize;
 
-    while i < bytes.len() {
-        let b = bytes[i];
+    while byte_index < bytes.len() {
+        let byte = bytes[byte_index];
 
-        if b == b'\n' {
+        if byte == b'\n' {
             line += 1;
-            i += 1;
+            byte_index += 1;
             continue;
         }
-        if b.is_ascii_whitespace() {
-            i += 1;
+        if byte.is_ascii_whitespace() {
+            byte_index += 1;
             continue;
         }
 
         // Line comment: `// ...`
-        if b == b'/' && bytes.get(i + 1) == Some(&b'/') {
-            i += 2;
-            while i < bytes.len() && bytes[i] != b'\n' {
-                i += 1;
+        if byte == b'/' && bytes.get(byte_index + 1) == Some(&b'/') {
+            byte_index += 2;
+            while byte_index < bytes.len() && bytes[byte_index] != b'\n' {
+                byte_index += 1;
             }
             continue;
         }
 
         // Nested block comment: `/* ... */`
-        if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
-            i += 2;
+        if byte == b'/' && bytes.get(byte_index + 1) == Some(&b'*') {
+            byte_index += 2;
             let mut comment_depth = 1usize;
-            while i < bytes.len() && comment_depth > 0 {
-                if bytes[i] == b'\n' {
+            while byte_index < bytes.len() && comment_depth > 0 {
+                if bytes[byte_index] == b'\n' {
                     line += 1;
-                    i += 1;
-                } else if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'*') {
+                    byte_index += 1;
+                } else if bytes[byte_index] == b'/' && bytes.get(byte_index + 1) == Some(&b'*') {
                     comment_depth += 1;
-                    i += 2;
-                } else if bytes[i] == b'*' && bytes.get(i + 1) == Some(&b'/') {
+                    byte_index += 2;
+                } else if bytes[byte_index] == b'*' && bytes.get(byte_index + 1) == Some(&b'/') {
                     comment_depth -= 1;
-                    i += 2;
+                    byte_index += 2;
                 } else {
-                    i += 1;
+                    byte_index += 1;
                 }
             }
             continue;
         }
 
         // Raw string literal: `r"..."` or `r#"..."#`
-        if b == b'r' {
-            let mut hashes = 0usize;
-            let mut j = i + 1;
-            while bytes.get(j) == Some(&b'#') {
-                hashes += 1;
-                j += 1;
+        if byte == b'r' {
+            let mut opening_hash_count = 0usize;
+            let mut raw_string_quote_index = byte_index + 1;
+            while bytes.get(raw_string_quote_index) == Some(&b'#') {
+                opening_hash_count += 1;
+                raw_string_quote_index += 1;
             }
-            if bytes.get(j) == Some(&b'"') {
-                i = j + 1;
-                while i < bytes.len() {
-                    if bytes[i] == b'\n' {
+            if bytes.get(raw_string_quote_index) == Some(&b'"') {
+                byte_index = raw_string_quote_index + 1;
+                while byte_index < bytes.len() {
+                    if bytes[byte_index] == b'\n' {
                         line += 1;
-                        i += 1;
-                    } else if bytes[i] == b'"' {
-                        let mut matched = 0usize;
-                        while matched < hashes && bytes.get(i + 1 + matched) == Some(&b'#') {
-                            matched += 1;
+                        byte_index += 1;
+                    } else if bytes[byte_index] == b'"' {
+                        let mut closing_hash_count = 0usize;
+                        while closing_hash_count < opening_hash_count
+                            && bytes.get(byte_index + 1 + closing_hash_count) == Some(&b'#')
+                        {
+                            closing_hash_count += 1;
                         }
-                        if matched == hashes {
-                            i += 1 + hashes;
+                        if closing_hash_count == opening_hash_count {
+                            byte_index += 1 + opening_hash_count;
                             break;
                         }
-                        i += 1;
+                        byte_index += 1;
                     } else {
-                        i += 1;
+                        byte_index += 1;
                     }
                 }
                 tokens.push(Token {
@@ -119,23 +121,23 @@ fn lex_omega_for_subset(text: &str) -> Vec<Token> {
         }
 
         // Normal string literal: `"..."` with `\` escapes
-        if b == b'"' {
+        if byte == b'"' {
             let start_line = line;
-            i += 1;
-            while i < bytes.len() {
-                if bytes[i] == b'\\' {
-                    if bytes.get(i + 1) == Some(&b'\n') {
+            byte_index += 1;
+            while byte_index < bytes.len() {
+                if bytes[byte_index] == b'\\' {
+                    if bytes.get(byte_index + 1) == Some(&b'\n') {
                         line += 1;
                     }
-                    i = (i + 2).min(bytes.len());
-                } else if bytes[i] == b'\n' {
+                    byte_index = (byte_index + 2).min(bytes.len());
+                } else if bytes[byte_index] == b'\n' {
                     line += 1;
-                    i += 1;
-                } else if bytes[i] == b'"' {
-                    i += 1;
+                    byte_index += 1;
+                } else if bytes[byte_index] == b'"' {
+                    byte_index += 1;
                     break;
                 } else {
-                    i += 1;
+                    byte_index += 1;
                 }
             }
             tokens.push(Token {
@@ -147,9 +149,11 @@ fn lex_omega_for_subset(text: &str) -> Vec<Token> {
         }
 
         // Character literal: `'x'` or `'\n'` (avoid treating `'"'` as a string start)
-        if b == b'\'' {
-            if bytes.get(i + 1) == Some(&b'\\') && bytes.get(i + 3) == Some(&b'\'') {
-                i += 4;
+        if byte == b'\'' {
+            if bytes.get(byte_index + 1) == Some(&b'\\')
+                && bytes.get(byte_index + 3) == Some(&b'\'')
+            {
+                byte_index += 4;
                 tokens.push(Token {
                     text: "''".to_owned(),
                     line,
@@ -157,10 +161,12 @@ fn lex_omega_for_subset(text: &str) -> Vec<Token> {
                 });
                 continue;
             }
-            if bytes.get(i + 1).is_some_and(|&c| c != b'\n' && c != b'\'')
-                && bytes.get(i + 2) == Some(&b'\'')
+            if bytes
+                .get(byte_index + 1)
+                .is_some_and(|&c| c != b'\n' && c != b'\'')
+                && bytes.get(byte_index + 2) == Some(&b'\'')
             {
-                i += 3;
+                byte_index += 3;
                 tokens.push(Token {
                     text: "''".to_owned(),
                     line,
@@ -171,46 +177,46 @@ fn lex_omega_for_subset(text: &str) -> Vec<Token> {
         }
 
         // Character/lifetime-free punctuation tracking brace depth
-        if b == b'{' {
+        if byte == b'{' {
             tokens.push(Token {
                 text: "{".to_owned(),
                 line,
                 depth,
             });
             depth += 1;
-            i += 1;
+            byte_index += 1;
             continue;
         }
-        if b == b'}' {
+        if byte == b'}' {
             depth = depth.saturating_sub(1);
             tokens.push(Token {
                 text: "}".to_owned(),
                 line,
                 depth,
             });
-            i += 1;
+            byte_index += 1;
             continue;
         }
 
         // Double-colon `::`
-        if b == b':' && bytes.get(i + 1) == Some(&b':') {
+        if byte == b':' && bytes.get(byte_index + 1) == Some(&b':') {
             tokens.push(Token {
                 text: "::".to_owned(),
                 line,
                 depth,
             });
-            i += 2;
+            byte_index += 2;
             continue;
         }
 
         // Identifier or keyword
-        if is_ident_byte(b) {
-            let start = i;
-            while i < bytes.len() && is_ident_byte(bytes[i]) {
-                i += 1;
+        if is_ident_byte(byte) {
+            let start = byte_index;
+            while byte_index < bytes.len() && is_ident_byte(bytes[byte_index]) {
+                byte_index += 1;
             }
             tokens.push(Token {
-                text: text[start..i].to_owned(),
+                text: text[start..byte_index].to_owned(),
                 line,
                 depth,
             });
@@ -219,11 +225,11 @@ fn lex_omega_for_subset(text: &str) -> Vec<Token> {
 
         // Single-byte punctuation (including `<`, `=`, `;`, `(`, etc.)
         tokens.push(Token {
-            text: (b as char).to_string(),
+            text: (byte as char).to_string(),
             line,
             depth,
         });
-        i += 1;
+        byte_index += 1;
     }
 
     tokens
