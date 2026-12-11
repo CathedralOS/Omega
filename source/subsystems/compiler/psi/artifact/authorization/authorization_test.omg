@@ -25,15 +25,13 @@ public trait AuthorizationTests {
     machine run(
         bufs: @mutable AuthTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data AuthTestFn = machine(bufs: @mutable AuthTestBufs) crashes? Trap terminates?;
+public data AuthTestFn = machine(bufs: @mutable AuthTestBufs) crashes? Trap;
 
 public machine with_authorization_bufs<const Test: AuthTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: AuthTestBufs;
     Test(@mutable bufs);
@@ -58,26 +56,24 @@ machine require_true(
 }
 
 machine make_id32(
-    v: u8
-) -> [u8; 32]
-    terminates?
-{
-    mutable d: [u8; 32];
-    fill(@mutable d, v, 0u64);
-    d
+    fill_byte: u8
+) -> [u8; 32] {
+    mutable digest: [u8; 32];
+    fill(@mutable digest, fill_byte, 0u64);
+    digest
 
     machine fill(
-        d: @mutable [u8; 32],
-        v: u8,
-        i: u64
+        digest: @mutable [u8; 32],
+        fill_byte: u8,
+        byte_index: u64
     )
-        requires i <= 32u64
-        terminates?
+        requires byte_index <= 32u64
+        terminates by 32u64 - byte_index
     {
-        transition i < 32u64 {
+        transition byte_index < 32u64 {
             true -> {
-                d[i] = v;
-                fill(d, v, i + 1u64)
+                digest[byte_index] = fill_byte;
+                fill(digest, fill_byte, byte_index + 1u64)
             },
             _ -> {
             }
@@ -90,7 +86,6 @@ public machine test_host_trust_and_contained_admission(
 )
     satisfies AuthorizationTests::run
     crashes? Trap
-    terminates?
 {
     |auth|::trust_issuer_init(@mutable bufs.issuer);
     let desc: [u8; 16] = "trusted-compiler";
@@ -151,7 +146,6 @@ public machine test_product_schema_custody_and_conflicts(
 )
     satisfies AuthorizationTests::run
     crashes? Trap
-    terminates?
 {
     let id1: |auth|::TerminalArtifactIdentity = |auth|::TerminalArtifactIdentity {
         vocabulary_marker: 143u16,
@@ -215,7 +209,6 @@ public machine test_selection_questions_validation_and_admission(
 )
     satisfies AuthorizationTests::run
     crashes? Trap
-    terminates?
 {
     let pkg_app: |prov|::PackageKeyIdentity = |prov|::PackageKeyIdentity { digest: make_id32(11u8) };
     let pkg_dep: |prov|::PackageKeyIdentity = |prov|::PackageKeyIdentity { digest: make_id32(22u8) };

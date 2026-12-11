@@ -69,27 +69,28 @@ public data ContainedResult [copy] {
 }
 
 public machine digest32_eq(
-    a: @[u8; 32],
-    b: @[u8; 32]
-) -> bool
-    terminates?
-{
-    scan(a, b, 0u64)
+    left: @[u8; 32],
+    right: @[u8; 32]
+) -> bool {
+    scan(left, right, 0u64)
 
     machine scan(
-        a: @[u8; 32],
-        b: @[u8; 32],
-        i: u64
+        left: @[u8; 32],
+        right: @[u8; 32],
+        byte_index: u64
     ) -> bool
-        requires i <= 32u64
-        terminates?
+        requires byte_index <= 32u64
+        terminates by 32u64 - byte_index
     {
-        transition i < 32u64 {
-            true ->
-                match a[i] == b[i] {
-                    true -> scan(a, b, i + 1u64),
+        transition byte_index < 32u64 {
+            true -> {
+                let left_byte: u8 = left[byte_index];
+                let right_byte: u8 = right[byte_index];
+                match left_byte == right_byte {
+                    true -> scan(left, right, byte_index + 1u64),
                     _ -> false
-                },
+                }
+            },
             _ -> true
         }
     }
@@ -98,9 +99,7 @@ public machine digest32_eq(
 public machine artifact_identity_eq(
     a: @TerminalArtifactIdentity,
     b: @TerminalArtifactIdentity
-) -> bool
-    terminates?
-{
+) -> bool {
     a.vocabulary_marker == b.vocabulary_marker && digest32_eq(@a.program_fingerprint, @b.program_fingerprint) && digest32_eq(
         @a.artifact_digest,
         @b.artifact_digest
@@ -117,14 +116,12 @@ public machine host_trust_accept(
     issuer: @mutable HostTrustIssuer,
     description: @[u8],
     out: @mutable HostProducerTrust
-) -> bool
-    terminates?
-{
-    let tok: u64 = issuer.next_token;
-    match tok < 18446744073709551615u64 && description.length <= TRUST_MAX_DESC {
+) -> bool {
+    let token: u64 = issuer.next_token;
+    match token < 18446744073709551615u64 && description.length <= TRUST_MAX_DESC {
         true -> {
-            issuer.next_token = tok + 1u64;
-            out.token = tok;
+            issuer.next_token = token + 1u64;
+            out.token = token;
             out.desc_len = description.length;
             copy_desc(out, description, 0u64);
             true
@@ -134,16 +131,16 @@ public machine host_trust_accept(
 
     machine copy_desc(
         out: @mutable HostProducerTrust,
-        src: @[u8],
-        i: u64
+        source: @[u8],
+        byte_index: u64
     )
-        requires i <= src.length && src.length <= TRUST_MAX_DESC
-        terminates?
+        requires byte_index <= source.length && source.length <= TRUST_MAX_DESC
+        terminates by source.length - byte_index
     {
-        transition i < src.length {
+        transition byte_index < source.length {
             true -> {
-                out.desc[i] = src[i];
-                copy_desc(out, src, i + 1u64)
+                out.desc[byte_index] = source[byte_index];
+                copy_desc(out, source, byte_index + 1u64)
             },
             _ -> {
             }
@@ -229,18 +226,14 @@ public machine authorized_by(
 public machine authorized_eq(
     a: @AuthorizedTerminalArtifact,
     b: @AuthorizedTerminalArtifact
-) -> bool
-    terminates?
-{
+) -> bool {
     host_trust_eq(@a.producer, @b.producer) && artifact_identity_eq(@a.identity, @b.identity)
 }
 
 public machine authorized_require_artifact(
     auth: @AuthorizedTerminalArtifact,
     requested: @TerminalArtifactIdentity
-) -> u8
-    terminates?
-{
+) -> u8 {
     match artifact_identity_eq(@auth.identity, requested) {
         true -> TRUST_OK,
         _ -> TRUST_ERR_ARTIFACT_MISMATCH
@@ -250,9 +243,7 @@ public machine authorized_require_artifact(
 public machine contained_require_artifact(
     cont: @ContainedTerminalArtifact,
     requested: @TerminalArtifactIdentity
-) -> u8
-    terminates?
-{
+) -> u8 {
     match artifact_identity_eq(@cont.identity, requested) {
         true -> TRUST_OK,
         _ -> TRUST_ERR_ARTIFACT_MISMATCH
@@ -289,9 +280,7 @@ public machine admitted_is_contained(
 public machine admitted_require_artifact(
     admitted: @AdmittedTerminalArtifact,
     requested: @TerminalArtifactIdentity
-) -> u8
-    terminates?
-{
+) -> u8 {
     match artifact_identity_eq(@admitted.identity, requested) {
         true -> TRUST_OK,
         _ -> TRUST_ERR_ARTIFACT_MISMATCH
