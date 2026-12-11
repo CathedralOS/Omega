@@ -123,39 +123,50 @@ pub(super) fn validate_opaque(policy: &PackagePolicyCallingPlan) -> Result<(), &
         return Err("calling opaque catalog exceeds normalized shape capacity");
     }
     ordered(&policy.opaque_uses)?;
-    let total_occurrences: usize = policy
-        .opaque_uses
-        .iter()
-        .map(|use_| use_.occurrences.len())
-        .sum();
-    let first_shared_owner = if total_occurrences > 8 && policy.opaque_uses.len() > 1 {
-        let mut indexed: Vec<_> = Vec::with_capacity(total_occurrences);
-        for (use_index, use_) in policy.opaque_uses.iter().enumerate() {
-            for (occ_index, occurrence) in use_.occurrences.iter().enumerate() {
-                indexed.push((
-                    (&occurrence.role, occurrence.path.as_slice()),
-                    use_index,
-                    occ_index,
-                ));
-            }
-        }
-        indexed.sort_unstable();
-        let mut earliest: Option<(usize, usize)> = None;
-        let mut run_start = 0usize;
-        while run_start < indexed.len() {
-            let key = indexed[run_start].0;
-            let min_use = indexed[run_start].1;
-            let mut cursor = run_start + 1;
-            while cursor < indexed.len() && indexed[cursor].0 == key {
-                if indexed[cursor].1 > min_use {
-                    let pos = (indexed[cursor].1, indexed[cursor].2);
-                    earliest = Some(earliest.map_or(pos, |best| best.min(pos)));
+    let first_shared_owner = if occurrence_count > 8 && policy.opaque_uses.len() > 1 {
+        let mut strictly_ascending = true;
+        let mut previous_key: Option<(&Role, &[Path])> = None;
+        'ascending: for use_ in &policy.opaque_uses {
+            for occurrence in &use_.occurrences {
+                let current_key = (&occurrence.role, occurrence.path.as_slice());
+                if previous_key.is_some_and(|prior_key| prior_key >= current_key) {
+                    strictly_ascending = false;
+                    break 'ascending;
                 }
-                cursor += 1;
+                previous_key = Some(current_key);
             }
-            run_start = cursor;
         }
-        earliest
+        if strictly_ascending {
+            None
+        } else {
+            let mut indexed: Vec<_> = Vec::with_capacity(occurrence_count);
+            for (use_index, use_) in policy.opaque_uses.iter().enumerate() {
+                for (occurrence_index, occurrence) in use_.occurrences.iter().enumerate() {
+                    indexed.push((
+                        (&occurrence.role, occurrence.path.as_slice()),
+                        use_index,
+                        occurrence_index,
+                    ));
+                }
+            }
+            indexed.sort_unstable();
+            let mut earliest: Option<(usize, usize)> = None;
+            let mut run_start = 0usize;
+            while run_start < indexed.len() {
+                let key = indexed[run_start].0;
+                let min_use = indexed[run_start].1;
+                let mut cursor = run_start + 1;
+                while cursor < indexed.len() && indexed[cursor].0 == key {
+                    if indexed[cursor].1 > min_use {
+                        let position = (indexed[cursor].1, indexed[cursor].2);
+                        earliest = Some(earliest.map_or(position, |best| best.min(position)));
+                    }
+                    cursor += 1;
+                }
+                run_start = cursor;
+            }
+            earliest
+        }
     } else {
         None
     };
@@ -179,7 +190,7 @@ pub(super) fn validate_opaque(policy: &PackagePolicyCallingPlan) -> Result<(), &
             return Err("calling opaque selection or occurrences are repeated or absent");
         }
         for (occ_index, occurrence) in use_.occurrences.iter().enumerate() {
-            let shared_owner = if total_occurrences <= 8 || policy.opaque_uses.len() <= 1 {
+            let shared_owner = if occurrence_count <= 8 || policy.opaque_uses.len() <= 1 {
                 policy.opaque_uses[..index].iter().any(|prior| {
                     prior
                         .occurrences

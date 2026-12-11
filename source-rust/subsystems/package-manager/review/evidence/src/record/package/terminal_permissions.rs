@@ -48,13 +48,37 @@ impl PackagePolicyTerminalPermissions {
             ordered_by(&service.permissions, |a, b| {
                 a.requirement.cmp(&b.requirement)
             })?;
+            let sorted_methods = if service.methods.len() > 16
+                && !service
+                    .methods
+                    .is_sorted_by(|left, right| left.requirement <= right.requirement)
+            {
+                let mut requirements: Vec<&PackageReviewNominalIdentity> = service
+                    .methods
+                    .iter()
+                    .map(|method| &method.requirement)
+                    .collect();
+                requirements.sort_unstable();
+                Some(requirements)
+            } else {
+                None
+            };
+            let methods_already_sorted = service.methods.len() > 16 && sorted_methods.is_none();
             for permission in &service.permissions {
-                if permission.requirement.validate_resolved().is_err()
-                    || !service
+                let matches_schema = if let Some(requirements) = &sorted_methods {
+                    requirements.binary_search(&&permission.requirement).is_ok()
+                } else if methods_already_sorted {
+                    service
+                        .methods
+                        .binary_search_by(|method| method.requirement.cmp(&permission.requirement))
+                        .is_ok()
+                } else {
+                    service
                         .methods
                         .iter()
                         .any(|method| method.requirement == permission.requirement)
-                {
+                };
+                if permission.requirement.validate_resolved().is_err() || !matches_schema {
                     return Err("terminal permission is detached from its complete service schema");
                 }
             }

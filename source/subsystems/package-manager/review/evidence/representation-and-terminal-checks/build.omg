@@ -1,0 +1,8 @@
+use representation_and_terminal_checks_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "review_evidence_representation_and_terminal_checks" };
+    _ = builder.tests.group::<|representation_and_terminal_checks_test|::RepresentationAndTerminalChecksTests::run>();
+}
