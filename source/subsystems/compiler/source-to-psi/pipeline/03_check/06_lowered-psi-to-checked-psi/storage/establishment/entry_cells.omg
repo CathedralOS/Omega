@@ -1,0 +1,208 @@
+// Stage 06 storage entry-cell stability, entry-read admissibility, and
+// unwritten-entry observation dominance verification.
+//
+// 1:1 Omega port of:
+// - source-rust/.../06_lowered-program-to-checked-program/src/storage/places/establishment.rs (lines 507-730)
+//
+// Optimization adopted from MARK III: replaces the heap-allocated `runtime_extents: Vec<usize>`
+// with a single scalar `min_runtime_extent` (`runtime_extents.iter().all(|p| p > frozen_from)`
+// is mathematically identical to `min_runtime_extent > frozen_from`).
+
+use establishment.omg as est;
+
+public const ENTRY_CONTENTS_ANY: u64 = 0u64;
+public const ENTRY_CONTENTS_UNWRITTEN: u64 = 1u64;
+
+public const CROSSING_NONE: u64 = 0u64;
+public const CROSSING_SHARED_REF: u64 = 1u64;
+public const CROSSING_EXCLUSIVE_REF: u64 = 2u64;
+
+public data ProjectionStepInfo [copy] {
+    is_extent: bool;
+    is_runtime_extent: bool;
+    crossing_kind: u64;
+}
+
+public data EntryCellInput [copy] {
+    is_formal_parameter: bool;
+    input_access: u64;
+    is_shared_view: bool;
+    storage_ever_written: bool;
+    contents_mode: u64;
+    expected_ty: u64;
+    actual_ty: u64;
+}
+
+public data EntryCellOutcome [copy] {
+    admitted: bool;
+    frozen: bool;
+    stable_for_entry_read: bool;
+}
+
+public data WriteDominanceRow [copy] {
+    is_unknown_payload_write: bool;
+    overlaps_leaf_root: bool;
+    block_id: u64;
+    position: u64;
+    read_dominates_write_block: bool;
+}
+
+public data CrossingSummary [copy] {
+    has_extent_step: bool;
+    exclusive_crossing: bool;
+    min_runtime_extent: u64;
+    frozen_from: u64;
+}
+
+machine min_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    match a <= b {
+        true -> a,
+        false -> b
+    }
+}
+
+machine scan_crossings_step(
+    steps: @[ProjectionStepInfo],
+    count: u64,
+    idx: u64,
+    has_extent: bool,
+    exclusive_crossing: bool,
+    min_runtime_extent: u64,
+    frozen_from: u64
+) -> CrossingSummary
+    requires count <= steps.length
+    requires idx <= count
+    terminates?
+{
+    match idx < count {
+        false ->
+            CrossingSummary {
+                has_extent_step: has_extent,
+                exclusive_crossing: exclusive_crossing,
+                min_runtime_extent: min_runtime_extent,
+                frozen_from: frozen_from
+            },
+        true -> {
+            let s: ProjectionStepInfo = steps[idx];
+            let next_extent: bool = has_extent || s.is_extent;
+            let next_min_rt: u64 = match s.is_runtime_extent {
+                true -> min_u64(min_runtime_extent, idx),
+                false -> min_runtime_extent
+            };
+            let next_frozen: u64 = match s.crossing_kind == CROSSING_SHARED_REF {
+                true -> min_u64(frozen_from, idx),
+                false -> frozen_from
+            };
+            let next_excl: bool = exclusive_crossing || s.crossing_kind == CROSSING_EXCLUSIVE_REF;
+            scan_crossings_step(steps, count, idx + 1u64, next_extent, next_excl, next_min_rt, next_frozen)
+        }
+    }
+}
+
+// Mirrors establishment.rs::entry_cell + entry_read lines 517-711.
+public machine evaluate_entry_cell(
+    input: EntryCellInput,
+    steps: @[ProjectionStepInfo],
+    step_count: u64
+) -> EntryCellOutcome
+    terminates?
+{
+    match !input.is_formal_parameter || step_count > steps.length {
+        true -> EntryCellOutcome { admitted: false, frozen: false, stable_for_entry_read: false },
+        false -> {
+            let held: bool = match input.input_access == |est|::ACCESS_SHARED_BORROW {
+                true -> true,
+                false ->
+                    match input.input_access == |est|::ACCESS_MUTABLE_BORROW {
+                        true -> input.contents_mode == ENTRY_CONTENTS_UNWRITTEN,
+                        false ->
+                            match input.input_access == |est|::ACCESS_OWNED {
+                                true -> !input.storage_ever_written,
+                                false -> false
+                            }
+                    }
+            };
+            match !held {
+                true -> EntryCellOutcome { admitted: false, frozen: false, stable_for_entry_read: false },
+                false -> {
+                    let summary: CrossingSummary = scan_crossings_step(steps, step_count, 0u64, false, false, |est|::NO_ID, |est|::NO_ID);
+                    match summary.has_extent_step {
+                        true -> EntryCellOutcome { admitted: false, frozen: false, stable_for_entry_read: false },
+                        false -> {
+                            let shared_input: bool = input.input_access == |est|::ACCESS_SHARED_BORROW || (input.is_shared_view && !input.storage_ever_written);
+                            match summary.exclusive_crossing && !shared_input {
+                                true -> EntryCellOutcome { admitted: false, frozen: false, stable_for_entry_read: false },
+                                false -> {
+                                    // `all(|p| p > frozen_from)` is equivalent to:
+                                    // either no runtime extents (`min_runtime_extent == NO_ID`),
+                                    // or `min_runtime_extent > frozen_from` (which implies `frozen_from < NO_ID`).
+                                    let all_after_frozen: bool = summary.min_runtime_extent == |est|::NO_ID || summary.min_runtime_extent > summary.frozen_from;
+                                    let frozen: bool = shared_input || all_after_frozen;
+                                    let stable: bool = (frozen || !input.storage_ever_written) && input.actual_ty == input.expected_ty;
+                                    EntryCellOutcome {
+                                        admitted: true,
+                                        frozen: frozen,
+                                        stable_for_entry_read: stable
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine all_writes_strictly_later_step(
+    writes: @[WriteDominanceRow],
+    read_block: u64,
+    read_pos: u64,
+    idx: u64
+) -> bool
+    requires idx <= writes.length
+    terminates?
+{
+    match idx < writes.length {
+        false -> true,
+        true -> {
+            let w: WriteDominanceRow = writes[idx];
+            let reaches: bool = w.is_unknown_payload_write || w.overlaps_leaf_root;
+            match !reaches {
+                true -> all_writes_strictly_later_step(writes, read_block, read_pos, idx + 1u64),
+                false -> {
+                    let later: bool = match w.block_id == read_block {
+                        true -> w.position > read_pos,
+                        false -> w.read_dominates_write_block
+                    };
+                    match later {
+                        false -> false,
+                        true -> all_writes_strictly_later_step(writes, read_block, read_pos, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors establishment.rs::unwritten_entry_observation lines 557-611.
+public machine unwritten_entry_observation_allowed(
+    cell_admitted: bool,
+    type_matches: bool,
+    read_block_in_cycle: bool,
+    read_block: u64,
+    read_pos: u64,
+    writes: @[WriteDominanceRow],
+    has_interned_entry: bool,
+    entry_type_matches: bool
+) -> bool
+    terminates?
+{
+    match cell_admitted && type_matches && !read_block_in_cycle && has_interned_entry && entry_type_matches {
+        false -> false,
+        true -> all_writes_strictly_later_step(writes, read_block, read_pos, 0u64)
+    }
+}
