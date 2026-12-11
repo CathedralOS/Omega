@@ -252,15 +252,23 @@ impl VisibleOperatorIndex {
         use_site: source_text::SourceSpan,
     ) -> &[CachedVisibleRow] {
         let key = (use_site.source_id, spelling);
+        let hash = Self::hash_key(key);
+        if !self.slots.is_empty() {
+            let mask = self.slots.len() - 1;
+            let mut slot_index = hash & mask;
+            while let Some((existing, _)) = &self.slots[slot_index] {
+                if *existing == key {
+                    return &self.slots[slot_index].as_ref().expect("occupied row").1;
+                }
+                slot_index = (slot_index + 1) & mask;
+            }
+        }
         if self.slots.is_empty() || (self.len + 1) * 10 >= self.slots.len() * 7 {
             self.grow();
         }
         let mask = self.slots.len() - 1;
-        let mut slot_index = Self::hash_key(key) & mask;
-        while let Some((existing, _)) = &self.slots[slot_index] {
-            if *existing == key {
-                return &self.slots[slot_index].as_ref().expect("occupied row").1;
-            }
+        let mut slot_index = hash & mask;
+        while self.slots[slot_index].is_some() {
             slot_index = (slot_index + 1) & mask;
         }
         let rows = program
@@ -755,6 +763,16 @@ pub fn has_builtin_spelled_expression_meaning(
     spelling: OperatorSpelling,
     operand_types: &[Option<TypeReferenceHandle>],
 ) -> bool {
+    if !operand_types.iter().flatten().all(|reference| {
+        // Builtins require unqualified operands, checking through
+        // references and layout wrappers just like declaration matching.
+        operator_operand_is_qualified(program, *reference) == Some(false)
+    }) || !crate::source_state::closed_numeric::has_builtin_anonymous_operands(
+        program, expression, spelling,
+    ) || has_scoped_operator_meaning(program, owner_symbol, spelling, operand_types)
+    {
+        return false;
+    }
     let anonymous_operands = operand_types.iter().all(Option::is_none)
         && program
             .expression_table
@@ -768,26 +786,28 @@ pub fn has_builtin_spelled_expression_meaning(
                     binary.right,
                 )
             });
-    (anonymous_operands
-        || !spelling_for_operands_exists(
+    if anonymous_operands {
+        return true;
+    }
+    let use_site = program.expression_table.source_span(expression);
+    if operand_types.len() <= 3 {
+        let mut stack = [OperandType::Unknown; 3];
+        for (slot, &reference) in stack.iter_mut().zip(operand_types) {
+            *slot = OperandType::from_reference(reference);
+        }
+        return !spelling_for_operands_exists(
             program,
             spelling,
-            &operand_types
-                .iter()
-                .copied()
-                .map(OperandType::from_reference)
-                .collect::<Vec<_>>(),
-            program.expression_table.source_span(expression),
-        ))
-        && !has_scoped_operator_meaning(program, owner_symbol, spelling, operand_types)
-        && operand_types.iter().flatten().all(|reference| {
-            // Builtins require unqualified operands, checking through
-            // references and layout wrappers just like declaration matching.
-            operator_operand_is_qualified(program, *reference) == Some(false)
-        })
-        && crate::source_state::closed_numeric::has_builtin_anonymous_operands(
-            program, expression, spelling,
-        )
+            &stack[..operand_types.len()],
+            use_site,
+        );
+    }
+    let heap = operand_types
+        .iter()
+        .copied()
+        .map(OperandType::from_reference)
+        .collect::<Vec<_>>();
+    !spelling_for_operands_exists(program, spelling, &heap, use_site)
 }
 
 pub(crate) fn is_sealed_collection_operator(
@@ -1001,7 +1021,9 @@ pub(super) fn operand_bindings_for_signature(
                 }
             });
     if !numeric_operands_match
-        || !bindings_satisfy_known_multiplicities(program, type_parameters, &bindings)
+        || (!bindings.is_empty()
+            && !type_parameters.is_empty()
+            && !bindings_satisfy_known_multiplicities(program, type_parameters, &bindings))
     {
         return None;
     }
@@ -1046,38 +1068,45 @@ fn plain_parameter_type(
 /// True if `reference` is valid and completely unqualified under `bindings`.
 fn has_no_qualifications(
     program: &TypedTrees,
-    reference: TypeReferenceHandle,
-    bindings: &[(SymbolHandle, TypeReferenceHandle)],
+    mut reference: TypeReferenceHandle,
+    mut bindings: &[(SymbolHandle, TypeReferenceHandle)],
 ) -> bool {
-    if !program.contains_type_reference(reference) {
-        return false;
-    }
-    if !bindings.is_empty() {
-        let projected = crate::source_state::static_applications::project_type_operand(
-            program, reference, bindings,
-        );
-        if projected != reference {
-            return has_no_qualifications(program, projected, &[]);
+    loop {
+        if !program.contains_type_reference(reference) {
+            return false;
         }
-    }
-    match program.type_reference_table.type_reference(reference) {
-        TypeReferenceNode::Reference { referee, .. } => {
-            has_no_qualifications(program, *referee, bindings)
+        if !bindings.is_empty() {
+            let projected = crate::source_state::static_applications::project_type_operand(
+                program, reference, bindings,
+            );
+            if projected != reference {
+                reference = projected;
+                bindings = &[];
+                continue;
+            }
         }
-        TypeReferenceNode::Constrained {
-            base_type,
-            constraints,
-        } => {
-            program
-                .type_reference_table
-                .constraint_span(*constraints)
-                .is_some_and(|nodes| nodes.is_empty())
-                && has_no_qualifications(program, *base_type, bindings)
+        match program.type_reference_table.type_reference(reference) {
+            TypeReferenceNode::Reference { referee, .. } => {
+                reference = *referee;
+            }
+            TypeReferenceNode::Constrained {
+                base_type,
+                constraints,
+            } => {
+                if !program
+                    .type_reference_table
+                    .constraint_span(*constraints)
+                    .is_some_and(|nodes| nodes.is_empty())
+                {
+                    return false;
+                }
+                reference = *base_type;
+            }
+            _ => match program.layout_storage_arguments(reference) {
+                Some(storage) => reference = storage.semantic_type,
+                None => return true,
+            },
         }
-        _ => match program.layout_storage_arguments(reference) {
-            Some(storage) => has_no_qualifications(program, storage.semantic_type, bindings),
-            None => true,
-        },
     }
 }
 
@@ -1141,12 +1170,14 @@ fn qualification_identity(
     if !program.contains_type_reference(reference) {
         return None;
     }
-    let projected = crate::source_state::static_applications::project_type_operand(
-        program, reference, bindings,
-    );
-    // Substituted arguments are already resolved in their own scope.
-    if projected != reference {
-        return qualification_identity(program, projected, &[]);
+    if !bindings.is_empty() {
+        let projected = crate::source_state::static_applications::project_type_operand(
+            program, reference, bindings,
+        );
+        // Substituted arguments are already resolved in their own scope.
+        if projected != reference {
+            return qualification_identity(program, projected, &[]);
+        }
     }
     match program.type_reference_table.type_reference(reference) {
         TypeReferenceNode::Reference { referee, .. } => {
@@ -1208,8 +1239,10 @@ fn qualification_identity(
             if invalid.get() {
                 return None;
             }
-            result.sort();
-            result.dedup();
+            if result.len() > 1 {
+                result.sort_unstable();
+                result.dedup();
+            }
             Some(result)
         }
         _ => match program.layout_storage_arguments(reference) {
@@ -1270,10 +1303,7 @@ fn closed_multiplicity_carrier(
         TypeReferenceNode::Slice { element_type } => closed(*element_type),
         TypeReferenceNode::ConstExpression(_) => false,
         TypeReferenceNode::Named { symbol, .. } => {
-            if program.data_type_parameter_by_symbol(*symbol).is_some() {
-                return false;
-            }
-            if !symbol.is_valid() {
+            if !symbol.is_valid() || program.data_type_parameter_by_symbol(*symbol).is_some() {
                 return false;
             }
             if let Some(atom) = program.symbols.builtin_type_atom(*symbol) {
@@ -1349,20 +1379,22 @@ pub fn scalar_operand_read_type(
     actual: TypeReferenceHandle,
     expected: TypeReferenceHandle,
 ) -> TypeReferenceHandle {
-    let Some(expected_primitive) = program.primitive_type_reference(expected) else {
-        return actual;
-    };
     let TypeReferenceNode::Reference {
         referee, access, ..
     } = program.type_reference_table.type_reference(actual)
     else {
         return actual;
     };
-    if matches!(
+    if !matches!(
         access,
         language_core::ReferenceAccess::Shared | language_core::ReferenceAccess::Mutable
-    ) && program.primitive_type_reference(*referee) == Some(expected_primitive)
-    {
+    ) {
+        return actual;
+    }
+    let Some(expected_primitive) = program.primitive_type_reference(expected) else {
+        return actual;
+    };
+    if program.primitive_type_reference(*referee) == Some(expected_primitive) {
         *referee
     } else {
         actual
