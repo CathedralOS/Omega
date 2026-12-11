@@ -2,15 +2,13 @@ use source_theories.omg as st;
 
 public trait BoundedSourceTheoriesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition cond {
         true -> {
@@ -24,7 +22,6 @@ machine assert_true(
 public machine test_source_integer_positions_validation()
     satisfies BoundedSourceTheoriesTests::run
     crashes? Trap
-    terminates?
 {
     // Ordinary abstract carrier at 10 expects rest at 11..19.
     let ord_rest: [u64; 9] = [11u64, 12u64, 13u64, 14u64, 15u64, 16u64, 17u64, 18u64, 19u64];
@@ -40,7 +37,6 @@ public machine test_source_integer_positions_validation()
 public machine test_source_head_whnf_fast_path()
     satisfies BoundedSourceTheoriesTests::run
     crashes? Trap
-    terminates?
 {
     // Non-focus terms (Id, Sigma, Variable, Sort, etc.) and bare Lambda are WHNF.
     assert_true(|st|::source_head_fast_path_whnf(|st|::TERM_KIND_NON_FOCUS, |st|::TERM_KIND_NON_FOCUS, false, false, false, |st|::DECL_KIND_ORDINARY));
@@ -62,7 +58,6 @@ public machine test_source_head_whnf_fast_path()
 public machine test_source_order_goal_dispatch()
     satisfies BoundedSourceTheoriesTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|st|::classify_source_order_goal(129u64, true, true, true, true, true, true, true, true, true) == |st|::ORDER_GOAL_NONE);
     assert_true(|st|::classify_source_order_goal(0u64, true, false, false, false, false, false, false, false, false) == |st|::ORDER_GOAL_CLOSED);

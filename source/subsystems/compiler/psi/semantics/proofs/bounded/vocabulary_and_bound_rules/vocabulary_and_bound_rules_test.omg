@@ -2,8 +2,7 @@ use vocabulary_and_bound_rules.omg as vbr;
 
 public trait BoundedVocabularyAndBoundRulesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -23,7 +22,6 @@ machine assert_true(
 public machine test_fixed_magnitude_and_operation_arity()
     satisfies BoundedVocabularyAndBoundRulesTests::run
     crashes? Trap
-    terminates?
 {
     let zero: |vbr|::FixedMagnitudeResult = |vbr|::decode_fixed_magnitude_limbs(false, 0u64, 0u64, 99u64, 88u64);
     assert_true(zero.fits);
@@ -51,7 +49,6 @@ public machine test_fixed_magnitude_and_operation_arity()
 public machine test_affine_rule_precedence_and_exact_orientation()
     satisfies BoundedVocabularyAndBoundRulesTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|vbr|::classify_affine_accepted_rule(true, true, true, true) == |vbr|::RULE_REMAINDER_WITHIN_DIVIDEND);
     assert_true(|vbr|::classify_affine_accepted_rule(false, true, true, true) == |vbr|::RULE_QUOTIENT_AT_MOST_DIVIDEND);
@@ -67,7 +64,6 @@ public machine test_affine_rule_precedence_and_exact_orientation()
 public machine test_correlated_ledger_boundaries()
     satisfies BoundedVocabularyAndBoundRulesTests::run
     crashes? Trap
-    terminates?
 {
     // Semantic axioms: 3 (0..3), assumptions: 2 (ledger 3..5).
     assert_true(|vbr|::check_correlated_ledger_boundaries(3u64, 3u64, 2u64, 2u64, true, 3u64, 4u64) == |vbr|::LEDGER_OK);

@@ -92,9 +92,7 @@ public machine accepted_rule_cites_semantic_axioms(
 
 public machine proof_evidence_worst_foundation(
     rules: @[u8]
-) -> u8
-    terminates?
-{
+) -> u8 {
     scan(rules, 0u64, FOUNDATION_CONSTRUCTIVE)
 
     machine scan(
@@ -103,7 +101,7 @@ public machine proof_evidence_worst_foundation(
         worst: u8
     ) -> u8
         requires i <= rules.length
-        terminates?
+        terminates by rules.length - i
     {
         transition i < rules.length {
             true -> {
@@ -288,7 +286,6 @@ public machine utf8_floor_char_boundary(
 ) -> u64
     requires pos <= bytes.length
     ensures result <= pos
-    terminates?
 {
     match pos == bytes.length {
         true -> pos,
@@ -301,7 +298,7 @@ public machine utf8_floor_char_boundary(
     ) -> u64
         requires p <= bytes.length
         ensures result <= p
-        terminates?
+        terminates by p
     {
         transition p > 0u64 && p < bytes.length {
             true -> {
@@ -323,7 +320,6 @@ public machine excerpt_render_bytes(
     dst: @mutable [u8]
 ) -> ExcerptResult
     requires dst.length >= EXCERPT_LIMIT + 3u64
-    terminates?
 {
     match src.length <= EXCERPT_LIMIT {
         true -> {
@@ -347,7 +343,7 @@ public machine excerpt_render_bytes(
         n: u64
     )
         requires n <= src.length && n <= dst.length && i <= n
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {

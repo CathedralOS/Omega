@@ -2,8 +2,7 @@ use data_subjects_and_theorems.omg as dst;
 
 public trait BoundedDataSubjectsAndTheoremsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -23,7 +22,6 @@ machine assert_true(
 public machine test_subject_uniqueness_and_carrier_binders()
     satisfies BoundedDataSubjectsAndTheoremsTests::run
     crashes? Trap
-    terminates?
 {
     let empty: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     assert_true(|dst|::subjects_are_unique(empty, 0u64));
@@ -52,7 +50,6 @@ public machine test_subject_uniqueness_and_carrier_binders()
 public machine test_hypothesis_constant_shift_and_disjunct_injection()
     satisfies BoundedDataSubjectsAndTheoremsTests::run
     crashes? Trap
-    terminates?
 {
     let ok: |dst|::ShiftConstantResult = |dst|::shift_closed_hypothesis_constant(2u64, 10u64, 5u64, 1000u64);
     assert_true(ok.closed);
@@ -84,7 +81,6 @@ public machine test_hypothesis_constant_shift_and_disjunct_injection()
 public machine test_case_exhaustion_and_data_identity()
     satisfies BoundedDataSubjectsAndTheoremsTests::run
     crashes? Trap
-    terminates?
 {
     let perm_ok: [u64; 8] = [2u64, 0u64, 1u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     assert_true(|dst|::validate_case_exhaustion_permutation(perm_ok, 3u64, 3u64) == |dst|::EXHAUST_OK);

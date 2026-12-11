@@ -2,8 +2,7 @@ use arithmetic_bounds.omg as ab;
 
 public trait BoundedArithmeticBoundsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(

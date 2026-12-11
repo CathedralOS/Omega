@@ -112,15 +112,33 @@ machine abs_bounded_i64(
 
 machine bit_length_nonneg_loop(
     v: i64,
-    acc: i64
+    acc: u64
 ) -> i64
-    terminates?
+    requires acc <= 30u64
+    terminates by 30u64 - acc
 {
-    transition v <= 0i64 || acc >= 30i64 {
-        true -> acc,
+    transition v <= 0i64 || acc >= 30u64 {
+        true -> acc as i64,
         false -> {
             transition v <= 1000000i64 {
-                true -> bit_length_nonneg_loop(v / 2i64, acc + 1i64),
+                true -> bit_length_nonneg_loop(v / 2i64, acc + 1u64),
+                false -> acc as i64
+            }
+        }
+    }
+}
+
+machine pow2_small_u64(
+    k: u64,
+    acc: i64
+) -> i64
+    terminates by k
+{
+    transition k == 0u64 || acc >= 500000i64 {
+        true -> acc,
+        false -> {
+            transition k <= 20u64 && acc >= 0i64 {
+                true -> pow2_small_u64(k - 1u64, acc * 2i64),
                 false -> acc
             }
         }
@@ -130,15 +148,30 @@ machine bit_length_nonneg_loop(
 machine pow2_small_loop(
     k: i64,
     acc: i64
-) -> i64
-    terminates?
-{
-    transition k <= 0i64 || acc >= 500000i64 {
+) -> i64 {
+    transition k <= 0i64 || k > 20i64 {
         true -> acc,
+        false -> pow2_small_u64(k as u64, acc)
+    }
+}
+
+machine floor_div_pow2_u64(
+    v: i64,
+    k: u64
+) -> i64
+    terminates by k
+{
+    transition k == 0u64 || k > 16u64 {
+        true -> v,
         false -> {
-            transition k <= 20i64 && acc >= 0i64 {
-                true -> pow2_small_loop(k - 1i64, acc * 2i64),
-                false -> acc
+            transition v >= -1000000i64 && v <= 1000000i64 {
+                true -> {
+                    transition v >= 0i64 {
+                        true -> floor_div_pow2_u64(v / 2i64, k - 1u64),
+                        false -> floor_div_pow2_u64((v - 1i64) / 2i64, k - 1u64)
+                    }
+                },
+                false -> 0i64
             }
         }
     }
@@ -147,22 +180,10 @@ machine pow2_small_loop(
 machine floor_div_pow2_loop(
     v: i64,
     k: i64
-) -> i64
-    terminates?
-{
+) -> i64 {
     transition k <= 0i64 || k > 16i64 {
         true -> v,
-        false -> {
-            transition v >= -1000000i64 && v <= 1000000i64 {
-                true -> {
-                    transition v >= 0i64 {
-                        true -> floor_div_pow2_loop(v / 2i64, k - 1i64),
-                        false -> floor_div_pow2_loop((v - 1i64) / 2i64, k - 1i64)
-                    }
-                },
-                false -> 0i64
-            }
-        }
+        false -> floor_div_pow2_u64(v, k as u64)
     }
 }
 
@@ -287,9 +308,7 @@ public machine eval_chain_step(
     is_signed: bool,
     lo: i64,
     hi: i64
-) -> ChainState
-    terminates?
-{
+) -> ChainState {
     transition !state.valid {
         true -> state,
         false -> {
@@ -379,8 +398,8 @@ public machine eval_chain_step(
                                                                                     transition state.val < 0i64 {
                                                                                         true -> ChainState { valid: true, val: -1i64, lower: false },
                                                                                         false -> {
-                                                                                            let w1: i64 = bit_length_nonneg_loop(state.val, 0i64);
-                                                                                            let w2: i64 = bit_length_nonneg_loop(step.arg, 0i64);
+                                                                                            let w1: i64 = bit_length_nonneg_loop(state.val, 0u64);
+                                                                                            let w2: i64 = bit_length_nonneg_loop(step.arg, 0u64);
                                                                                             let width: i64 = max_i64(w1, w2);
                                                                                             let max_v: i64 = clamp_sub_i64(pow2_small_loop(width, 1i64), 1i64);
                                                                                             ChainState { valid: true, val: max_v, lower: false }

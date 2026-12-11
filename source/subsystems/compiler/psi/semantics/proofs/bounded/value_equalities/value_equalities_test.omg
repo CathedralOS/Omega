@@ -12,15 +12,13 @@ public trait ValueEqualitiesTests {
     machine run(
         bufs: @mutable VeTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data VeTestFn = machine(bufs: @mutable VeTestBufs) crashes? Trap terminates?;
+public data VeTestFn = machine(bufs: @mutable VeTestBufs) crashes? Trap;
 
 public machine with_ve_bufs<const Test: VeTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: VeTestBufs;
     Test(@mutable bufs);
@@ -46,7 +44,6 @@ public machine test_value_equalities_sorted_values_and_subject_filter(
 )
     satisfies ValueEqualitiesTests::run
     crashes? Trap
-    terminates?
 {
     |ve|::ve_init(@mutable bufs.eqs);
 
@@ -118,7 +115,6 @@ public machine test_other_subjects_spill_to_open_addressed_index(
 )
     satisfies ValueEqualitiesTests::run
     crashes? Trap
-    terminates?
 {
     |ve|::ve_init(@mutable bufs.eqs);
     // Insert 12 non-Value subjects (> VE_HASH_THRESHOLD = 8) to activate open-addressed buckets.
@@ -151,7 +147,7 @@ public machine test_other_subjects_spill_to_open_addressed_index(
     )
         requires i <= 12u64
         crashes? Trap
-        terminates?
+        terminates by 12u64 - i
     {
         transition i < 12u64 {
             true -> {
@@ -181,7 +177,7 @@ public machine test_other_subjects_spill_to_open_addressed_index(
     )
         requires i <= 12u64
         crashes? Trap
-        terminates?
+        terminates by 12u64 - i
     {
         transition i < 12u64 {
             true -> {
@@ -206,7 +202,6 @@ public machine test_dense_index_set_and_replacement_memo_spill(
 )
     satisfies ValueEqualitiesTests::run
     crashes? Trap
-    terminates?
 {
     |ve|::dis_clear(@mutable bufs.bitset);
     assert_check(|ve|::dis_insert(@mutable bufs.bitset, 0u32));
@@ -235,7 +230,7 @@ public machine test_dense_index_set_and_replacement_memo_spill(
     )
         requires i <= 12u32
         crashes? Trap
-        terminates?
+        terminates by 12u32 - i
     {
         transition i < 12u32 {
             true -> {
@@ -253,7 +248,7 @@ public machine test_dense_index_set_and_replacement_memo_spill(
     )
         requires i <= 12u32
         crashes? Trap
-        terminates?
+        terminates by 12u32 - i
     {
         transition i < 12u32 {
             true -> {

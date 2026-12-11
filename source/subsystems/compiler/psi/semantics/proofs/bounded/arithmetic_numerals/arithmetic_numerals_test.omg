@@ -2,8 +2,7 @@ use arithmetic_numerals.omg as an;
 
 public trait BoundedArithmeticNumeralsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -23,7 +22,6 @@ machine assert_true(
 public machine test_signed_magnitude_cmp_and_quotient()
     satisfies BoundedArithmeticNumeralsTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|an|::cmp_signed_mag(true, 5u64, true, 2u64) == |an|::CMP_LT);
     assert_true(|an|::cmp_signed_mag(true, 2u64, true, 5u64) == |an|::CMP_GT);
@@ -42,7 +40,6 @@ public machine test_signed_magnitude_cmp_and_quotient()
 public machine test_adopted_numeral_decoding()
     satisfies BoundedArithmeticNumeralsTests::run
     crashes? Trap
-    terminates?
 {
     // Double(0) rejected; Double(3) == 6.
     assert_true(!|an|::decode_adopted_numeral_step(|an|::CTOR_DOUBLE, 0i64).valid);
@@ -65,7 +62,6 @@ public machine test_adopted_numeral_decoding()
 public machine test_positive_order_depth_and_pow2_plan()
     satisfies BoundedArithmeticNumeralsTests::run
     crashes? Trap
-    terminates?
 {
     // 0 < 9 => base case 1 step; 4 < 5 => lo/2 == hi/2 => 1 step; 3 < 10 => (3,10)->(1,5)->(0,2) => 3 steps.
     assert_true(|an|::positive_order_halving_depth(0u64, 9u64) == 1u64);

@@ -2,8 +2,7 @@ use denotation_carriers.omg as dc;
 
 public trait BoundedDenotationCarriersTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(

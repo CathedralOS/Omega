@@ -2,8 +2,7 @@ use arithmetic_multiple_remainder.omg as mr;
 
 public trait BoundedArithmeticMultipleRemainderTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(

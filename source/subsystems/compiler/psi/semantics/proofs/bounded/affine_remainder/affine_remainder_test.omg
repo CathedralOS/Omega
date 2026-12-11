@@ -2,15 +2,13 @@ use affine_remainder.omg as ar;
 
 public trait BoundedAffineRemainderTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition cond {
         true -> {
@@ -24,7 +22,6 @@ machine assert_true(
 public machine test_quotient_relation_and_dividend_bound()
     satisfies BoundedAffineRemainderTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|ar|::map_quotient_relation_kind(true, 0i64, true, 0i64) == |ar|::QUOT_REL_LE);
     assert_true(|ar|::map_quotient_relation_kind(true, 5i64, true, 0i64) == |ar|::QUOT_REL_LE);
@@ -53,7 +50,6 @@ public machine test_quotient_relation_and_dividend_bound()
 public machine test_polynomial_normalization()
     satisfies BoundedAffineRemainderTests::run
     crashes? Trap
-    terminates?
 {
     // Keys [1, 1, 2, 2, 3] with coeffs [5, -5, 3, 4, 0]: key 1 cancels, key 2 combines to 7, key 3 skipped.
     let keys: [u64; 8] = [1u64, 1u64, 2u64, 2u64, 3u64, 0u64, 0u64, 0u64];
@@ -71,7 +67,6 @@ public machine test_polynomial_normalization()
 public machine test_multiple_zero_bound_matching()
     satisfies BoundedAffineRemainderTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|ar|::matches_multiple_zero_bound(true, true, true, true, false, false));
     assert_true(|ar|::matches_multiple_zero_bound(true, true, false, false, true, true));

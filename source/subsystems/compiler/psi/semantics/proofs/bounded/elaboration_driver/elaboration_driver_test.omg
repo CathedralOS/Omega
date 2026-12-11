@@ -2,8 +2,7 @@ use elaboration_driver.omg as ed;
 
 public trait ElaborationDriverTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -24,7 +23,6 @@ machine require_true(
 public machine test_disjunction_intro_and_conjunction_elim_shapes()
     satisfies ElaborationDriverTests::run
     crashes? Trap
-    terminates?
 {
     // Verify closed-form tag plan for arities 2, 3, 4 (all indices).
     let p2_0: |ed|::DisjunctionTagPlan = |ed|::plan_disjunction_intro_tags(2u32, 0u32);
@@ -65,7 +63,6 @@ public machine test_disjunction_intro_and_conjunction_elim_shapes()
 public machine test_implication_intro_and_ambient_shift_reuse()
     satisfies ElaborationDriverTests::run
     crashes? Trap
-    terminates?
 {
     // Props:
     // 0: Atom(10)  (ambient assumption 0)
@@ -249,7 +246,6 @@ public machine test_implication_intro_and_ambient_shift_reuse()
 public machine test_disjunction_elimination_three_way_and_equality_symmetry()
     satisfies ElaborationDriverTests::run
     crashes? Trap
-    terminates?
 {
     // Props:
     // 0: Equal(10, 20)

@@ -10,8 +10,7 @@ use affine_prefix_and_mapping.omg as apm;
 
 public trait PsiProofAdmissionTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -32,7 +31,6 @@ machine require_true(
 public machine test_classicality_and_admission_routes()
     satisfies PsiProofAdmissionTests::run
     crashes? Trap
-    terminates?
 {
     // Foundation classifications across constructive, decidable, and trusted admission.
     require_true(|bd|::accepted_rule_foundation(|bd|::RULE_ASSUMPTION) == |bd|::FOUNDATION_CONSTRUCTIVE);
@@ -69,7 +67,6 @@ public machine test_classicality_and_admission_routes()
 public machine test_carrier_bounds_and_utf8_excerpt()
     satisfies PsiProofAdmissionTests::run
     crashes? Trap
-    terminates?
 {
     // Fixed signed i8: [-128, 127].
     let i8_spec: |bd|::IntegerCarrierSpec = |bd|::IntegerCarrierSpec {
@@ -137,7 +134,7 @@ public machine test_carrier_bounds_and_utf8_excerpt()
         i: u64
     )
         requires i <= buf.length
-        terminates?
+        terminates by buf.length - i
     {
         transition i < buf.length {
             true -> {
@@ -153,7 +150,6 @@ public machine test_carrier_bounds_and_utf8_excerpt()
 public machine test_open_terms_polynomial_and_modulo()
     satisfies PsiProofAdmissionTests::run
     crashes? Trap
-    terminates?
 {
     // (x + 2) * (y - 3) vs (x*y - 3*x + 2*y - 6) -> constant difference == 0!
     mutable x_plus_2: |ot|::NormalForm = |ot|::nf_atom(1u32, false, 0i64);
@@ -193,7 +189,6 @@ public machine test_open_terms_polynomial_and_modulo()
 public machine test_subtract_antitone_rules()
     satisfies PsiProofAdmissionTests::run
     crashes? Trap
-    terminates?
 {
     let smaller: |ot|::UnsignedDiffPremise = |ot|::UnsignedDiffPremise {
         result_id: 10u32,
@@ -250,7 +245,6 @@ public machine test_subtract_antitone_rules()
 public machine test_equality_and_order_proof_rules()
     satisfies PsiProofAdmissionTests::run
     crashes? Trap
-    terminates?
 {
     let eq_ab: |eo|::BinaryRelation = |eo|::BinaryRelation {
         kind: |eo|::PROP_EQUAL,
@@ -418,7 +412,6 @@ public machine test_equality_and_order_proof_rules()
 public machine test_propositional_and_scoped_traversal()
     satisfies PsiProofAdmissionTests::run
     crashes? Trap
-    terminates?
 {
     // Props:
     //   0: Atom(1) [left]
@@ -665,7 +658,6 @@ public machine test_propositional_and_scoped_traversal()
 public machine test_ieee_order_shift_and_cast_chains()
     satisfies PsiProofAdmissionTests::run
     crashes? Trap
-    terminates?
 {
     // 1. IEEE positive order chains: a <= b, b == c, c < d => a < d.
     let ieee_goal_lt: |isc|::IeeeOrderEdge = |isc|::IeeeOrderEdge {
@@ -847,7 +839,6 @@ public machine test_ieee_order_shift_and_cast_chains()
 public machine test_kernel_bitwise_additive_and_quotient_rules()
     satisfies PsiProofAdmissionTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Pointwise bitwise relation decider:
     // (x & 0x0f) <= 15 and < 16 on u8, not < 15.
@@ -1007,7 +998,6 @@ public machine test_kernel_bitwise_additive_and_quotient_rules()
 public machine test_wrapping_forbidden_root_and_truth_bounds()
     satisfies PsiProofAdmissionTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Wrapping ring equality & implication mod 2^8:
     // ~x + 1 == 0 - x (two's complement negation identity), and (x + 1 == y) => (y - x == 1).
@@ -1074,7 +1064,6 @@ public machine test_wrapping_forbidden_root_and_truth_bounds()
 public machine test_float_meaning_conversion_and_value_denotation()
     satisfies PsiProofAdmissionTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Exact integer-to-float representability:
     // i16 always fits f32 (15 <= 24); u32 literal 16777216 (2^24) fits f32, 16777217 does not.
@@ -1238,7 +1227,6 @@ public machine test_float_meaning_conversion_and_value_denotation()
 public machine test_affine_prefix_relative_translation_and_mapping()
     satisfies PsiProofAdmissionTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Bitwise-within-prefix image on [0x34, 0x37] (binary 0011_0100..0011_0111):
     // Prefix is 0x34, low mask is 0x03.

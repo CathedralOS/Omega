@@ -2,8 +2,7 @@ use bounds_chain.omg as bc;
 
 public trait BoundedBoundsChainTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -58,7 +57,6 @@ public machine test_relative_translation_and_preloop_gates()
 public machine test_chain_step_propagation()
     satisfies BoundedBoundsChainTests::run
     crashes? Trap
-    terminates?
 {
     let init: |bc|::ChainState = |bc|::ChainState { valid: true, val: 4i64, lower: true };
     let after_mul: |bc|::ChainState = |bc|::eval_chain_step(

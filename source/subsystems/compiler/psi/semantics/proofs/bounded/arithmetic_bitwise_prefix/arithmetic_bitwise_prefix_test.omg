@@ -2,8 +2,7 @@ use arithmetic_bitwise_prefix.omg as abp;
 
 public trait BoundedArithmeticBitwisePrefixTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -23,7 +22,6 @@ machine assert_true(
 public machine test_common_bit_split_and_input_gating()
     satisfies BoundedArithmeticBitwisePrefixTests::run
     crashes? Trap
-    terminates?
 {
     // a = 0b11010 (5 bits), b = 0b101 (3 bits) => common = 3, ta = 0b11 (3), tb = 0.
     let s1: |abp|::CommonBitSplit = |abp|::compute_common_bit_split(26u64, 5u64);
@@ -47,7 +45,6 @@ public machine test_common_bit_split_and_input_gating()
 public machine test_bitwise_and_prefix_image_bounds()
     satisfies BoundedArithmeticBitwisePrefixTests::run
     crashes? Trap
-    terminates?
 {
     // x in [0x30, 0x3F] (prefix = 0x30, k = 4, low_mask = 0x0F), m = 0x1A:
     // hi_res = 3 & 1 = 1 => hi_shifted = 0x10; m_lo = 0x0A.
@@ -64,7 +61,6 @@ public machine test_bitwise_and_prefix_image_bounds()
 public machine test_bitwise_or_prefix_image_and_fast_path()
     satisfies BoundedArithmeticBitwisePrefixTests::run
     crashes? Trap
-    terminates?
 {
     // x in [0x35, 0x3F] (prefix = 0x30, k = 4, low_mask = 0x0F), m = 0x03:
     // prefix | m = 0x33 <= 0x35 => direct OR lower fast path yields lower = 0x35 (53).

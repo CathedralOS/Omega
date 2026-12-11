@@ -73,9 +73,7 @@ public machine monomial_single(
 public machine monomial_cmp(
     a: Monomial,
     b: Monomial
-) -> i8
-    terminates?
-{
+) -> i8 {
     let al: u64 = match a.len <= MAX_MONOMIAL_VARS {
         true -> a.len,
         _ -> MAX_MONOMIAL_VARS
@@ -94,7 +92,7 @@ public machine monomial_cmp(
         i: u64
     ) -> i8
         requires al <= MAX_MONOMIAL_VARS && bl <= MAX_MONOMIAL_VARS && i <= al && i <= bl
-        terminates?
+        terminates by al - i
     {
         transition i < al && i < bl {
             true ->
@@ -135,9 +133,7 @@ public data MonomialMulResult [copy] {
 public machine monomial_mul(
     a: Monomial,
     b: Monomial
-) -> MonomialMulResult
-    terminates?
-{
+) -> MonomialMulResult {
     let al: u64 = match a.len <= MAX_MONOMIAL_VARS {
         true -> a.len,
         _ -> MAX_MONOMIAL_VARS
@@ -160,7 +156,7 @@ public machine monomial_mul(
         k: u64
     ) -> MonomialMulResult
         requires al <= MAX_MONOMIAL_VARS && bl <= MAX_MONOMIAL_VARS && ai <= al && bi <= bl && k <= MAX_MONOMIAL_VARS
-        terminates?
+        terminates by MAX_MONOMIAL_VARS - k
     {
         transition ai < al || bi < bl {
             true ->
@@ -317,9 +313,7 @@ machine nf_add_term(
     coeff: i64,
     has_modulus: bool,
     modulus: i64
-)
-    terminates?
-{
+) {
     match !f.ok || f.count > MAX_POLY_TERMS || coeff < -COEFF_LIMIT || coeff > COEFF_LIMIT {
         true -> {
             f.ok = false;
@@ -353,7 +347,7 @@ machine nf_add_term(
         n: u64
     )
         requires i <= n && n <= MAX_POLY_TERMS && rc >= -COEFF_LIMIT && rc <= COEFF_LIMIT
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {
@@ -423,7 +417,7 @@ machine nf_add_term(
         n: u64
     )
         requires pos < n && n <= MAX_POLY_TERMS
-        terminates?
+        terminates by n - pos
     {
         transition pos + 1u64 < n {
             true -> {
@@ -442,7 +436,7 @@ machine nf_add_term(
         stop: u64
     )
         requires stop <= pos && pos < MAX_POLY_TERMS
-        terminates?
+        terminates by pos - stop
     {
         transition pos > stop {
             true -> {
@@ -463,9 +457,7 @@ public machine nf_merge(
     negate: bool,
     has_modulus: bool,
     modulus: i64
-)
-    terminates?
-{
+) {
     match !dst.ok || !added.ok || added.count > MAX_POLY_TERMS {
         true -> {
             dst.ok = false;
@@ -483,7 +475,7 @@ public machine nf_merge(
         n: u64
     )
         requires i <= n && n <= MAX_POLY_TERMS
-        terminates?
+        terminates by n - i
     {
         transition i < n && dst.ok {
             true -> {
@@ -513,9 +505,7 @@ public machine nf_product(
     right: NormalForm,
     has_modulus: bool,
     modulus: i64
-) -> NormalForm
-    terminates?
-{
+) -> NormalForm {
     mutable out: NormalForm = nf_empty();
     match !left.ok || !right.ok || left.count > MAX_POLY_TERMS || right.count > MAX_POLY_TERMS {
         true -> {
@@ -539,7 +529,7 @@ public machine nf_product(
         out: @mutable NormalForm
     )
         requires li <= ln && ln <= MAX_POLY_TERMS && rn <= MAX_POLY_TERMS
-        terminates?
+        terminates by ln - li
     {
         transition li < ln && out.ok {
             true -> {
@@ -562,7 +552,7 @@ public machine nf_product(
         out: @mutable NormalForm
     )
         requires ri <= rn && rn <= MAX_POLY_TERMS
-        terminates?
+        terminates by rn - ri
     {
         transition ri < rn && out.ok {
             true -> {
@@ -600,9 +590,7 @@ public machine nf_product(
 public machine nf_eq(
     a: NormalForm,
     b: NormalForm
-) -> bool
-    terminates?
-{
+) -> bool {
     match a.ok && b.ok && a.count == b.count && a.count <= MAX_POLY_TERMS {
         true -> check_i(a, b, 0u64, a.count),
         _ -> false
@@ -615,7 +603,7 @@ public machine nf_eq(
         n: u64
     ) -> bool
         requires i <= n && n <= MAX_POLY_TERMS
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true ->
@@ -631,9 +619,7 @@ public machine nf_eq(
 public machine nf_constant_difference(
     left: NormalForm,
     right: NormalForm
-) -> ConstDiffResult
-    terminates?
-{
+) -> ConstDiffResult {
     mutable diff: NormalForm = left;
     nf_merge(@mutable diff, right, true, false, 0i64);
     match !diff.ok {
@@ -656,9 +642,7 @@ public machine nf_compare_modulo(
     right: NormalForm,
     modulus: i64,
     allow_opposite: bool
-) -> bool
-    terminates?
-{
+) -> bool {
     match nf_eq(left, right) {
         true -> true,
         _ ->

@@ -121,7 +121,6 @@ public machine roster_record(
     requires indices.length == props.length
     requires count <= indices.length
     ensures result <= indices.length
-    terminates?
 {
     scan(indices, props, count, index, prop_id, 0u64)
 
@@ -137,7 +136,7 @@ public machine roster_record(
         requires count <= indices.length
         requires i <= count
         ensures result <= indices.length
-        terminates?
+        terminates by count - i
     {
         transition i < count {
             true ->
@@ -165,14 +164,12 @@ public machine prop_eq(
     prop_children: @[u32],
     left_id: u32,
     right_id: u32
-) -> bool
-    terminates?
-{
+) -> bool {
     mutable lhs_stack: [u32; 64];
     mutable rhs_stack: [u32; 64];
     lhs_stack[0] = left_id;
     rhs_stack[0] = right_id;
-    step(props, prop_children, @mutable lhs_stack[..], @mutable rhs_stack[..], 1u64)
+    step(props, prop_children, @mutable lhs_stack[..], @mutable rhs_stack[..], 1u64, 1024u64)
 
     machine push_children(
         prop_children: @[u32],
@@ -189,7 +186,7 @@ public machine prop_eq(
         requires astart <= prop_children.length && bstart <= prop_children.length
         requires len <= prop_children.length - astart && len <= prop_children.length - bstart
         requires idx <= len
-        terminates?
+        terminates by len - idx
     {
         transition idx < len {
             true ->
@@ -210,19 +207,20 @@ public machine prop_eq(
         prop_children: @[u32],
         lhs_stack: @mutable [u32],
         rhs_stack: @mutable [u32],
-        sp: u64
+        sp: u64,
+        remaining_steps: u64
     ) -> bool
         requires lhs_stack.length == 64u64 && rhs_stack.length == 64u64
         requires sp <= 64u64
-        terminates?
+        terminates by remaining_steps
     {
-        transition sp > 0u64 {
+        transition sp > 0u64 && remaining_steps > 0u64 {
             true -> {
                 let top: u64 = sp - 1u64;
                 let a_id: u32 = lhs_stack[top];
                 let b_id: u32 = rhs_stack[top];
                 match a_id == b_id {
-                    true -> step(props, prop_children, lhs_stack, rhs_stack, top),
+                    true -> step(props, prop_children, lhs_stack, rhs_stack, top, remaining_steps - 1u64),
                     _ -> {
                         let au: u64 = a_id as u64;
                         let bu: u64 = b_id as u64;
@@ -235,12 +233,12 @@ public machine prop_eq(
                                     true -> false,
                                     _ ->
                                         match a.kind == PROP_KIND_TRUTH {
-                                            true -> step(props, prop_children, lhs_stack, rhs_stack, top),
+                                            true -> step(props, prop_children, lhs_stack, rhs_stack, top, remaining_steps - 1u64),
                                             _ ->
                                                 match a.kind == PROP_KIND_ATOM {
                                                     true ->
                                                         match a.atom_id == b.atom_id {
-                                                            true -> step(props, prop_children, lhs_stack, rhs_stack, top),
+                                                            true -> step(props, prop_children, lhs_stack, rhs_stack, top, remaining_steps - 1u64),
                                                             _ -> false
                                                         },
                                                     _ ->
@@ -252,7 +250,7 @@ public machine prop_eq(
                                                                         rhs_stack[top] = b.left_or_start;
                                                                         lhs_stack[top + 1u64] = a.right_or_len;
                                                                         rhs_stack[top + 1u64] = b.right_or_len;
-                                                                        step(props, prop_children, lhs_stack, rhs_stack, top + 2u64)
+                                                                        step(props, prop_children, lhs_stack, rhs_stack, top + 2u64, remaining_steps - 1u64)
                                                                     },
                                                                     _ -> false
                                                                 },
@@ -276,7 +274,15 @@ public machine prop_eq(
                                                                             0u64
                                                                         );
                                                                         match next_sp <= 64u64 {
-                                                                            true -> step(props, prop_children, lhs_stack, rhs_stack, next_sp),
+                                                                            true ->
+                                                                                step(
+                                                                                    props,
+                                                                                    prop_children,
+                                                                                    lhs_stack,
+                                                                                    rhs_stack,
+                                                                                    next_sp,
+                                                                                    remaining_steps - 1u64
+                                                                                ),
                                                                             _ -> false
                                                                         }
                                                                     }
@@ -291,7 +297,7 @@ public machine prop_eq(
                     }
                 }
             },
-            _ -> true
+            _ -> (sp == 0u64)
         }
     }
 }
@@ -309,7 +315,7 @@ machine check_conjuncts_loop(
     requires estart <= prop_children.length && cstart <= proof_children.length
     requires len <= prop_children.length - estart && len <= proof_children.length - cstart
     requires i <= len
-    terminates?
+    terminates by len - i
 {
     transition i < len {
         true -> {
@@ -343,7 +349,7 @@ machine check_branches_loop(
     requires bstart <= proof_children.length
     requires len <= proof_children.length - bstart
     requires i <= len
-    terminates?
+    terminates by len - i
 {
     transition i < len {
         true -> {
@@ -385,7 +391,6 @@ machine check_step_locally(
     requires ax_idx.length == ax_prop.length && ax_count <= ax_idx.length
     requires local_count <= local.length
     ensures result.ambient_count <= amb_idx.length && result.axiom_count <= ax_idx.length
-    terminates?
 {
     let nid: u64 = node_id as u64;
     match nid >= steps.length {
@@ -779,7 +784,7 @@ machine zero_memo(
 )
     requires verified_global.length == MAX_PROOF_NODES && verified_scope.length == MAX_PROOF_NODES
     requires i <= MAX_PROOF_NODES
-    terminates?
+    terminates by MAX_PROOF_NODES - i
 {
     transition i < MAX_PROOF_NODES {
         true -> {
@@ -807,7 +812,6 @@ public machine verify_proof_dag(
     root_node: u32
 ) -> TraversalAcceptance
     requires steps.length <= MAX_PROOF_NODES
-    terminates?
 {
     mutable amb_idx: [u32; 32];
     mutable amb_prop: [u32; 32];
@@ -852,7 +856,8 @@ public machine verify_proof_dag(
         1u64,
         0u64,
         0u64,
-        0u64
+        0u64,
+        4096u64
     )
 
     machine fail(
@@ -901,7 +906,8 @@ public machine verify_proof_dag(
         sp: u64,
         rules_mask: u64,
         visited_nodes: u64,
-        memo_hits: u64
+        memo_hits: u64,
+        remaining_steps: u64
     ) -> TraversalAcceptance
         requires steps.length <= MAX_PROOF_NODES
         requires amb_idx.length == MAX_ROSTER && amb_prop.length == MAX_ROSTER && amb_count <= MAX_ROSTER
@@ -911,9 +917,9 @@ public machine verify_proof_dag(
         requires verified_global.length == MAX_PROOF_NODES && verified_scope.length == MAX_PROOF_NODES
         requires uses_local_stack.length == 129u64 && uses_local_depth >= 1u64 && uses_local_depth <= 129u64
         requires pending.length == MAX_PENDING && sp <= MAX_PENDING
-        terminates?
+        terminates by remaining_steps
     {
-        transition sp > 0u64 {
+        transition sp > 0u64 && remaining_steps > 0u64 {
             true -> {
                 let top: u64 = sp - 1u64;
                 let act: PendingAction = pending[top];
@@ -954,7 +960,8 @@ public machine verify_proof_dag(
                                             top,
                                             rules_mask,
                                             visited_nodes,
-                                            inc_u64(memo_hits)
+                                            inc_u64(memo_hits),
+                                            remaining_steps - 1u64
                                         ),
                                     _ ->
                                         match cur_scope != 0u32 && verified_scope[nid] == cur_scope {
@@ -988,7 +995,8 @@ public machine verify_proof_dag(
                                                     top,
                                                     rules_mask,
                                                     visited_nodes,
-                                                    inc_u64(memo_hits)
+                                                    inc_u64(memo_hits),
+                                                    remaining_steps - 1u64
                                                 )
                                             },
                                             _ ->
@@ -1028,7 +1036,8 @@ public machine verify_proof_dag(
                                                                     top + 1u64,
                                                                     rules_mask,
                                                                     visited_nodes,
-                                                                    memo_hits
+                                                                    memo_hits,
+                                                                    remaining_steps - 1u64
                                                                 ),
                                                             _ ->
                                                                 match step.rule_kind == PROOF_RULE_CONJUNCTION_INTRO {
@@ -1102,7 +1111,8 @@ public machine verify_proof_dag(
                                                                                                     top + 2u64,
                                                                                                     rules_mask,
                                                                                                     visited_nodes,
-                                                                                                    memo_hits
+                                                                                                    memo_hits,
+                                                                                                    remaining_steps - 1u64
                                                                                                 )
                                                                                             }
                                                                                         }
@@ -1147,7 +1157,8 @@ public machine verify_proof_dag(
                                                                                     top + 2u64,
                                                                                     rules_mask,
                                                                                     visited_nodes,
-                                                                                    memo_hits
+                                                                                    memo_hits,
+                                                                                    remaining_steps - 1u64
                                                                                 )
                                                                             },
                                                                             _ ->
@@ -1222,7 +1233,8 @@ public machine verify_proof_dag(
                                                                                                                     top + 2u64,
                                                                                                                     rules_mask,
                                                                                                                     visited_nodes,
-                                                                                                                    memo_hits
+                                                                                                                    memo_hits,
+                                                                                                                    remaining_steps - 1u64
                                                                                                                 )
                                                                                                             }
                                                                                                         }
@@ -1273,7 +1285,8 @@ public machine verify_proof_dag(
                                                                                                     top + 3u64,
                                                                                                     rules_mask,
                                                                                                     visited_nodes,
-                                                                                                    memo_hits
+                                                                                                    memo_hits,
+                                                                                                    remaining_steps - 1u64
                                                                                                 )
                                                                                             },
                                                                                             _ ->
@@ -1349,7 +1362,8 @@ public machine verify_proof_dag(
                                                                                                                             top + 4u64,
                                                                                                                             rules_mask,
                                                                                                                             visited_nodes,
-                                                                                                                            memo_hits
+                                                                                                                            memo_hits,
+                                                                                                                            remaining_steps - 1u64
                                                                                                                         )
                                                                                                                     }
                                                                                                                 }
@@ -1399,7 +1413,8 @@ public machine verify_proof_dag(
                                                                                                                     top + 3u64,
                                                                                                                     rules_mask,
                                                                                                                     visited_nodes,
-                                                                                                                    memo_hits
+                                                                                                                    memo_hits,
+                                                                                                                    remaining_steps - 1u64
                                                                                                                 )
                                                                                                             },
                                                                                                             _ ->
@@ -1495,7 +1510,8 @@ public machine verify_proof_dag(
                                                     top,
                                                     out.rules_mask,
                                                     inc_u64(visited_nodes),
-                                                    memo_hits
+                                                    memo_hits,
+                                                    remaining_steps - 1u64
                                                 )
                                             }
                                         }
@@ -1547,7 +1563,8 @@ public machine verify_proof_dag(
                                                             top + 2u64,
                                                             rules_mask,
                                                             visited_nodes,
-                                                            memo_hits
+                                                            memo_hits,
+                                                            remaining_steps - 1u64
                                                         )
                                                     }
                                                 }
@@ -1581,7 +1598,8 @@ public machine verify_proof_dag(
                                                     top,
                                                     rules_mask,
                                                     visited_nodes,
-                                                    memo_hits
+                                                    memo_hits,
+                                                    remaining_steps - 1u64
                                                 )
                                         },
                                     _ ->
@@ -1653,7 +1671,8 @@ public machine verify_proof_dag(
                                                                                     top + 1u64,
                                                                                     rules_mask,
                                                                                     visited_nodes,
-                                                                                    memo_hits
+                                                                                    memo_hits,
+                                                                                    remaining_steps - 1u64
                                                                                 )
                                                                             }
                                                                         }
@@ -1729,7 +1748,8 @@ public machine verify_proof_dag(
                                                                             top + 4u64,
                                                                             rules_mask,
                                                                             visited_nodes,
-                                                                            memo_hits
+                                                                            memo_hits,
+                                                                            remaining_steps - 1u64
                                                                         )
                                                                     }
                                                                 }
@@ -1763,7 +1783,8 @@ public machine verify_proof_dag(
                                                                     top,
                                                                     rules_mask,
                                                                     visited_nodes,
-                                                                    memo_hits
+                                                                    memo_hits,
+                                                                    remaining_steps - 1u64
                                                                 )
                                                         },
                                                     _ ->
@@ -1803,7 +1824,8 @@ public machine verify_proof_dag(
                                                                             top,
                                                                             rules_mask,
                                                                             visited_nodes,
-                                                                            memo_hits
+                                                                            memo_hits,
+                                                                            remaining_steps - 1u64
                                                                         )
                                                                     }
                                                                 },
@@ -1849,7 +1871,8 @@ public machine verify_proof_dag(
                                                                                     top,
                                                                                     rules_mask,
                                                                                     visited_nodes,
-                                                                                    memo_hits
+                                                                                    memo_hits,
+                                                                                    remaining_steps - 1u64
                                                                                 )
                                                                         },
                                                                     _ -> fail(TRAV_ERR_INVALID_NODE, rules_mask, amb_count, ax_count, visited_nodes, memo_hits)
@@ -1861,25 +1884,29 @@ public machine verify_proof_dag(
                         }
                 }
             },
-            _ -> {
-                let root_idx: u64 = root_node as u64;
-                let final_status: u8 = match root_idx >= steps.length {
-                    true -> TRAV_ERR_INVALID_NODE,
-                    _ ->
-                        match prop_eq(props, prop_children, steps[root_idx].conclusion, goal) {
-                            true -> TRAV_OK,
-                            _ -> TRAV_ERR_GOAL_MISMATCH
+            _ ->
+                match sp > 0u64 {
+                    true -> fail(TRAV_ERR_STACK_OVERFLOW, rules_mask, amb_count, ax_count, visited_nodes, memo_hits),
+                    _ -> {
+                        let root_idx: u64 = root_node as u64;
+                        let final_status: u8 = match root_idx >= steps.length {
+                            true -> TRAV_ERR_INVALID_NODE,
+                            _ ->
+                                match prop_eq(props, prop_children, steps[root_idx].conclusion, goal) {
+                                    true -> TRAV_OK,
+                                    _ -> TRAV_ERR_GOAL_MISMATCH
+                                }
+                        };
+                        TraversalAcceptance {
+                            status: final_status,
+                            rules_mask: rules_mask,
+                            ambient_count: amb_count,
+                            axiom_count: ax_count,
+                            visited_nodes: visited_nodes,
+                            memo_hits: memo_hits
                         }
-                };
-                TraversalAcceptance {
-                    status: final_status,
-                    rules_mask: rules_mask,
-                    ambient_count: amb_count,
-                    axiom_count: ax_count,
-                    visited_nodes: visited_nodes,
-                    memo_hits: memo_hits
+                    }
                 }
-            }
         }
     }
 }

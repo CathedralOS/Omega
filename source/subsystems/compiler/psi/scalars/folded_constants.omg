@@ -65,7 +65,8 @@ machine count_matching_candidates_loop(
     acc: u64
 ) -> u64
     requires cand_count <= cands.length
-    terminates?
+    requires idx <= cand_count
+    terminates by cand_count - idx
 {
     transition idx >= cand_count || acc >= 2u64 {
         true -> acc,
@@ -102,7 +103,8 @@ machine validate_deps_loop(
 ) -> u8
     requires dep_count <= deps.length
     requires cand_count <= cands.length
-    terminates?
+    requires idx <= dep_count
+    terminates by dep_count - idx
 {
     transition idx >= dep_count {
         true -> FC_OK,
@@ -148,7 +150,6 @@ public machine validate_folded_constant_closure(
 ) -> u8
     requires dep_count <= deps.length
     requires cand_count <= cands.length
-    terminates?
 {
     transition dep_count == 0u64 {
         true -> {
@@ -176,7 +177,8 @@ machine contains_digest_loop(
 ) -> bool
     requires count <= lo_buf.length
     requires count <= hi_buf.length
-    terminates?
+    requires idx <= count
+    terminates by count - idx
 {
     transition idx >= count {
         true -> false,
@@ -201,7 +203,8 @@ machine collect_expected_digests_loop(
     requires dep_count <= deps.length
     requires exp_count <= exp_lo.length
     requires exp_count <= exp_hi.length
-    terminates?
+    requires idx <= dep_count
+    terminates by dep_count - idx
 {
     transition idx >= dep_count {
         true -> exp_count,
@@ -235,7 +238,8 @@ machine check_supplied_unique_and_expected(
     requires sup_count <= sup_hi.length
     requires exp_count <= exp_lo.length
     requires exp_count <= exp_hi.length
-    terminates?
+    requires idx <= sup_count
+    terminates by sup_count - idx
 {
     transition idx >= sup_count {
         true -> FC_OK,
@@ -267,7 +271,6 @@ public machine validate_folded_plan_inputs(
     requires dep_count <= deps.length
     requires sup_count <= sup_lo.length
     requires sup_count <= sup_hi.length
-    terminates?
 {
     transition !has_target || closure_target_id != query_target_id {
         true -> FC_ERR_OTHER_TARGET,

@@ -229,9 +229,7 @@ public machine project_wrap_ring_poly(
     nodes: @[WrapRingNode],
     root: u16,
     bits: u16
-) -> ModPoly4
-    terminates?
-{
+) -> ModPoly4 {
     match bits < 1u16 || bits > 64u16 || nodes.length == 0u64 || nodes.length > 64u64 || (root as u64) >= nodes.length {
         true -> ModPoly4 { ok: false, c: 0u64, k0: 0u64, k1: 0u64, k2: 0u64, k3: 0u64 },
         _ -> {
@@ -248,7 +246,7 @@ public machine project_wrap_ring_poly(
         i: u64
     )
         requires i <= table.length
-        terminates?
+        terminates by table.length - i
     {
         transition i < table.length {
             true -> {
@@ -267,7 +265,7 @@ public machine project_wrap_ring_poly(
         i: u64
     )
         requires nodes.length <= 64u64 && table.length == 64u64 && i <= nodes.length
-        terminates?
+        terminates by nodes.length - i
     {
         transition i < nodes.length {
             true -> {
@@ -372,9 +370,7 @@ public machine decide_wrapping_equality(
     left: u16,
     right: u16,
     bits: u16
-) -> bool
-    terminates?
-{
+) -> bool {
     let lp: ModPoly4 = project_wrap_ring_poly(nodes, left, bits);
     let rp: ModPoly4 = project_wrap_ring_poly(nodes, right, bits);
     poly_eq(lp, rp)
@@ -387,9 +383,7 @@ public machine decide_wrapping_implication(
     conc_l: u16,
     conc_r: u16,
     bits: u16
-) -> bool
-    terminates?
-{
+) -> bool {
     match bits < 1u16 || bits > 64u16 {
         true -> false,
         _ -> {
@@ -409,9 +403,7 @@ public machine decide_wrapping_implication(
 // mirroring `integer_forbidden_root.rs::check_branch` 1:1.
 public machine compose_affine_branch(
     steps: @[AffineBranchStep]
-) -> AffineForm
-    terminates?
-{
+) -> AffineForm {
     match steps.length == 0u64 {
         true -> AffineForm { ok: false, coeff: 0i64, offset: 0i64 },
         _ -> walk(steps, steps.length, 1i64, 0i64)
@@ -424,7 +416,7 @@ public machine compose_affine_branch(
         offset: i64
     ) -> AffineForm
         requires rem <= steps.length
-        terminates?
+        terminates by rem
     {
         transition rem > 0u64 {
             true -> {
@@ -578,9 +570,7 @@ public machine compute_affine_truth_bounds(
     carrier_min: i64,
     carrier_max: i64,
     steps: @[TruthImageStep]
-) -> TruthBoundsResult
-    terminates?
-{
+) -> TruthBoundsResult {
     match carrier_min > carrier_max || carrier_min < -2147483648i64 || carrier_max > 4294967295i64 {
         true -> TruthBoundsResult {
                 status: TRUTH_ERR_OUTSIDE_CARRIER,
@@ -601,7 +591,7 @@ public machine compute_affine_truth_bounds(
         saw_total: bool
     ) -> TruthBoundsResult
         requires i <= steps.length && cmin >= -2147483648i64 && cmin <= 4294967295i64 && cmax >= -2147483648i64 && cmax <= 4294967295i64
-        terminates?
+        terminates by steps.length - i
     {
         transition i < steps.length {
             true -> {

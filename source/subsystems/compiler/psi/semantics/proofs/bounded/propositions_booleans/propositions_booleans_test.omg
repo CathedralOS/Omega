@@ -2,8 +2,7 @@ use propositions_booleans.omg as pb;
 
 public trait BoundedPropositionsBooleansTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -23,7 +22,6 @@ machine assert_true(
 public machine test_boolean_eval_literals_and_blocked_atoms()
     satisfies BoundedPropositionsBooleansTests::run
     crashes? Trap
-    terminates?
 {
     // Node 0: false, Node 1: true, Node 2: Not(0) => true, Node 3: Eq(1, 2) => true,
     // Node 4: Atom, Node 5: Eq(4, 1) => Blocked(4).
@@ -53,7 +51,6 @@ public machine test_boolean_eval_literals_and_blocked_atoms()
 public machine test_negation_complement_and_compare_branches()
     satisfies BoundedPropositionsBooleansTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|pb|::classify_negation_to_complement(true, false, true, true, true, false) == |pb|::NEG_COMP_TRUE_TO_FALSE);
     assert_true(|pb|::classify_negation_to_complement(true, false, true, true, false, true) == |pb|::NEG_COMP_FALSE_TO_TRUE);
@@ -71,7 +68,6 @@ public machine test_negation_complement_and_compare_branches()
 public machine test_rewrite_variable_lift_and_discriminant()
     satisfies BoundedPropositionsBooleansTests::run
     crashes? Trap
-    terminates?
 {
     // Binder mode lifts variables at or above depth.
     assert_true(|pb|::rewrite_variable_index(0u64, 1u64, true) == 0u64);
