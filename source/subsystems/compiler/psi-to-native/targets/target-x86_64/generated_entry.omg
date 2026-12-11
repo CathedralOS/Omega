@@ -1110,9 +1110,7 @@ public machine decode_x86_64_generated_entry(
     reg_pool_out: @mutable [|na|::MachineRegister],
     reads_out: @mutable [|na|::MachineRegister],
     writes_out: @mutable [|na|::MachineRegister]
-) -> X86GeneratedEntryDecode
-    terminates?
-{
+) -> X86GeneratedEntryDecode {
     transition bytes.length > 4294967295u64 {
         true -> fail_dec(X86_GEN_ERR_EXCEEDS_U32, |pl|::GEN_OK),
         _ -> {
@@ -1172,16 +1170,16 @@ public machine decode_x86_64_generated_entry(
         count: u64,
         dst: @mutable [|na|::MachineRegister],
         pos: u64,
-        k: u64
+        reg_index: u64
     ) -> u64
-        requires count <= src.length && k <= count && pos <= dst.length
+        requires count <= src.length && reg_index <= count && pos <= dst.length
         ensures result <= dst.length
-        terminates?
+        terminates by count - reg_index
     {
-        transition k < count && pos < dst.length {
+        transition reg_index < count && pos < dst.length {
             true -> {
-                dst[pos] = src[k];
-                append_regs(src, count, dst, pos + 1u64, k + 1u64)
+                dst[pos] = src[reg_index];
+                append_regs(src, count, dst, pos + 1u64, reg_index + 1u64)
             },
             _ -> pos
         }
@@ -1198,7 +1196,7 @@ public machine decode_x86_64_generated_entry(
         reg_len: u64
     ) -> LoopOut
         requires bytes.length <= 4294967295u64 && offset <= bytes.length && inst_len <= insts_out.length && reg_len <= reg_pool_out.length
-        terminates?
+        terminates by bytes.length - offset
     {
         transition offset < bytes.length {
             true -> {
@@ -1206,73 +1204,100 @@ public machine decode_x86_64_generated_entry(
                 transition one.error != X86_GEN_OK {
                     true -> LoopOut { error: one.error, inst_len: inst_len, reg_len: reg_len },
                     _ -> {
-                        transition one.length == 0u64 || one.length > bytes.length - offset || one.length > 4294967295u64 {
+                        let step_len: u64 = one.length;
+                        transition step_len == 0u64 || step_len > bytes.length - offset || step_len > 4294967295u64 {
                             true -> LoopOut {
                                     error: X86_GEN_ERR_TRUNCATED,
                                     inst_len: inst_len,
                                     reg_len: reg_len
                                 },
                             _ -> {
-                                let rc: u64 = match one.effects.reads_count <= 4u8 {
+                                let next_offset: u64 = offset + step_len;
+                                transition next_offset <= bytes.length && bytes.length - next_offset < bytes.length - offset {
                                     true -> {
-                                        one.effects.reads_count as u64
-                                    },
-                                    _ -> 4u64
-                                };
-                                let wc: u64 = match one.effects.writes_count <= 2u8 {
-                                    true -> {
-                                        one.effects.writes_count as u64
-                                    },
-                                    _ -> 2u64
-                                };
-                                transition inst_len >= insts_out.length || rc + wc > reg_pool_out.length - reg_len {
-                                    true -> LoopOut {
-                                            error: X86_GEN_ERR_BUFFER_OVERFLOW,
-                                            inst_len: inst_len,
-                                            reg_len: reg_len
-                                        },
-                                    _ -> {
-                                        let r_end: u64 = append_regs(@one.effects.reads[..], rc, reg_pool_out, reg_len, 0u64);
-                                        transition wc > reg_pool_out.length - r_end {
+                                        let rc: u64 = match one.effects.reads_count <= 4u8 {
+                                            true -> {
+                                                one.effects.reads_count as u64
+                                            },
+                                            _ -> 4u64
+                                        };
+                                        let wc: u64 = match one.effects.writes_count <= 2u8 {
+                                            true -> {
+                                                one.effects.writes_count as u64
+                                            },
+                                            _ -> 2u64
+                                        };
+                                        transition inst_len >= insts_out.length || rc + wc > reg_pool_out.length - reg_len {
                                             true -> LoopOut {
                                                     error: X86_GEN_ERR_BUFFER_OVERFLOW,
                                                     inst_len: inst_len,
                                                     reg_len: reg_len
                                                 },
                                             _ -> {
-                                                let w_end: u64 = append_regs(@one.effects.writes[..], wc, reg_pool_out, r_end, 0u64);
-                                                let eff_sum: |pl|::StateEffectsSummary = |pl|::StateEffectsSummary {
-                                                    reads_range: |pi|::SliceRange { start: reg_len, end: r_end },
-                                                    writes_range: |pi|::SliceRange { start: r_end, end: w_end },
-                                                    machine_state: one.effects.used,
-                                                    clobbered_state: one.effects.clobbered
-                                                };
-                                                let is_local_call: bool = one.control_kind == |pl|::GEN_CTRL_CALL && (!has_body_call || one.field_byte_offset != body_call_field);
-                                                transition is_local_call {
-                                                    true -> {
-                                                        let f: u64 = one.field_byte_offset as u64;
-                                                        transition bytes.length < 4u64 || f > bytes.length - 4u64 {
-                                                            true -> LoopOut {
-                                                                    error: X86_GEN_ERR_TRUNCATED,
-                                                                    inst_len: inst_len,
-                                                                    reg_len: w_end
-                                                                },
+                                                let r_end: u64 = append_regs(@one.effects.reads[..], rc, reg_pool_out, reg_len, 0u64);
+                                                transition wc > reg_pool_out.length - r_end {
+                                                    true -> LoopOut {
+                                                            error: X86_GEN_ERR_BUFFER_OVERFLOW,
+                                                            inst_len: inst_len,
+                                                            reg_len: reg_len
+                                                        },
+                                                    _ -> {
+                                                        let w_end: u64 = append_regs(@one.effects.writes[..], wc, reg_pool_out, r_end, 0u64);
+                                                        let eff_sum: |pl|::StateEffectsSummary = |pl|::StateEffectsSummary {
+                                                            reads_range: |pi|::SliceRange { start: reg_len, end: r_end },
+                                                            writes_range: |pi|::SliceRange { start: r_end, end: w_end },
+                                                            machine_state: one.effects.used,
+                                                            clobbered_state: one.effects.clobbered
+                                                        };
+                                                        let is_local_call: bool = one.control_kind == |pl|::GEN_CTRL_CALL && (!has_body_call || one.field_byte_offset != body_call_field);
+                                                        transition is_local_call {
+                                                            true -> {
+                                                                let f: u64 = one.field_byte_offset as u64;
+                                                                transition bytes.length < 4u64 || f > bytes.length - 4u64 {
+                                                                    true -> LoopOut {
+                                                                            error: X86_GEN_ERR_TRUNCATED,
+                                                                            inst_len: inst_len,
+                                                                            reg_len: w_end
+                                                                        },
+                                                                    _ -> {
+                                                                        let raw: u32 = |cb|::u32_from_le_bytes(
+                                                                            bytes[f],
+                                                                            bytes[f + 1u64],
+                                                                            bytes[f + 2u64],
+                                                                            bytes[f + 3u64]
+                                                                        );
+                                                                        let target: i64 = (one.field_byte_offset as i64) + 4i64 + u32_to_i64_signed(raw);
+                                                                        insts_out[inst_len] = |pl|::GeneratedEntryInstruction {
+                                                                            byte_offset: offset as u32,
+                                                                            byte_count: step_len as u32,
+                                                                            effects: eff_sum,
+                                                                            control_kind: |pl|::GEN_CTRL_LOCAL_CALL,
+                                                                            target_byte_offset: target,
+                                                                            conditional: false,
+                                                                            field_byte_offset: 0u32
+                                                                        };
+                                                                        walk_bytes(
+                                                                            bytes,
+                                                                            has_body_call,
+                                                                            body_call_field,
+                                                                            insts_out,
+                                                                            reg_pool_out,
+                                                                            next_offset,
+                                                                            inst_len + 1u64,
+                                                                            w_end
+                                                                        )
+                                                                    }
+                                                                }
+                                                            },
                                                             _ -> {
-                                                                let raw: u32 = |cb|::u32_from_le_bytes(
-                                                                    bytes[f],
-                                                                    bytes[f + 1u64],
-                                                                    bytes[f + 2u64],
-                                                                    bytes[f + 3u64]
-                                                                );
-                                                                let target: i64 = (one.field_byte_offset as i64) + 4i64 + u32_to_i64_signed(raw);
                                                                 insts_out[inst_len] = |pl|::GeneratedEntryInstruction {
                                                                     byte_offset: offset as u32,
-                                                                    byte_count: one.length as u32,
+                                                                    byte_count: step_len as u32,
                                                                     effects: eff_sum,
-                                                                    control_kind: |pl|::GEN_CTRL_LOCAL_CALL,
-                                                                    target_byte_offset: target,
-                                                                    conditional: false,
-                                                                    field_byte_offset: 0u32
+                                                                    control_kind: one.control_kind,
+                                                                    target_byte_offset: one.target_byte_offset,
+                                                                    conditional: one.conditional,
+                                                                    field_byte_offset: one.field_byte_offset
                                                                 };
                                                                 walk_bytes(
                                                                     bytes,
@@ -1280,38 +1305,22 @@ public machine decode_x86_64_generated_entry(
                                                                     body_call_field,
                                                                     insts_out,
                                                                     reg_pool_out,
-                                                                    offset + one.length,
+                                                                    next_offset,
                                                                     inst_len + 1u64,
                                                                     w_end
                                                                 )
                                                             }
                                                         }
-                                                    },
-                                                    _ -> {
-                                                        insts_out[inst_len] = |pl|::GeneratedEntryInstruction {
-                                                            byte_offset: offset as u32,
-                                                            byte_count: one.length as u32,
-                                                            effects: eff_sum,
-                                                            control_kind: one.control_kind,
-                                                            target_byte_offset: one.target_byte_offset,
-                                                            conditional: one.conditional,
-                                                            field_byte_offset: one.field_byte_offset
-                                                        };
-                                                        walk_bytes(
-                                                            bytes,
-                                                            has_body_call,
-                                                            body_call_field,
-                                                            insts_out,
-                                                            reg_pool_out,
-                                                            offset + one.length,
-                                                            inst_len + 1u64,
-                                                            w_end
-                                                        )
                                                     }
                                                 }
                                             }
                                         }
-                                    }
+                                    },
+                                    _ -> LoopOut {
+                                            error: X86_GEN_ERR_TRUNCATED,
+                                            inst_len: inst_len,
+                                            reg_len: reg_len
+                                        }
                                 }
                             }
                         }

@@ -372,21 +372,21 @@ public machine packed_clobber_unit_count(
 machine write_xmm_range_units(
     unit_pool: @mutable [u16],
     base: u64,
-    i: u64,
+    xmm_index: u64,
     xmm_count: u64
 )
-    requires i <= xmm_count && xmm_count <= 8u64 && base <= 1000000008u64 && base + xmm_count * 2u64 <= unit_pool.length
-    terminates?
+    requires xmm_index <= xmm_count && xmm_count <= 8u64 && base <= 1000000008u64 && base + xmm_count * 2u64 <= unit_pool.length
+    terminates by xmm_count - xmm_index
 {
-    transition i < xmm_count {
+    transition xmm_index < xmm_count {
         true -> {
-            let dst: u64 = base + i * 2u64;
+            let dst: u64 = base + xmm_index * 2u64;
             transition dst < unit_pool.length && dst + 1u64 < unit_pool.length {
                 true -> {
-                    let u_lo: u16 = (64u64 + i * 2u64) as u16;
+                    let u_lo: u16 = (64u64 + xmm_index * 2u64) as u16;
                     unit_pool[dst] = u_lo;
                     unit_pool[dst + 1u64] = u_lo + 1u16;
-                    write_xmm_range_units(unit_pool, base, i + 1u64, xmm_count)
+                    write_xmm_range_units(unit_pool, base, xmm_index + 1u64, xmm_count)
                 },
                 _ -> {
                 }
@@ -404,7 +404,6 @@ machine write_packed_clobbers(
 ) -> u64
     requires base <= 1000000000u64 && base + 24u64 <= unit_pool.length
     ensures result >= base && result <= base + 24u64
-    terminates?
 {
     match clob_set {
         0u8 -> base,
@@ -524,9 +523,7 @@ public machine append_packed_lane_row(
     operands: u64,
     inputs: u64,
     clob_set: u8
-) -> |ck|::CallRowPoolCursor
-    terminates?
-{
+) -> |ck|::CallRowPoolCursor {
     let row_i: u64 = cur.row_len;
     let op_s: u64 = cur.op_len;
     let u_s: u64 = cur.unit_len;
@@ -549,7 +546,6 @@ public machine append_packed_lane_row(
         clob_set: u8
     ) -> |ck|::CallRowPoolCursor
         requires row_i < rows.length && row_i <= 65535u64 && op_s <= 1000000000u64 && u_s <= 1000000000u64 && operands <= 16u64 && inputs <= operands
-        terminates?
     {
         let op_e: u64 = op_s + operands;
         transition op_e <= op_pool.length && u_s + 24u64 <= unit_pool.length {
@@ -578,21 +574,21 @@ public machine append_packed_lane_row(
     machine write_lane_ops(
         op_pool: @mutable [|cc|::RegisterOperandConstraint],
         base: u64,
-        i: u64,
+        operand_index: u64,
         operands: u64,
         inputs: u64
     )
-        requires i <= operands && operands <= 16u64 && inputs <= operands && base <= 1000000000u64 && base + operands <= op_pool.length
-        terminates?
+        requires operand_index <= operands && operands <= 16u64 && inputs <= operands && base <= 1000000000u64 && base + operands <= op_pool.length
+        terminates by operands - operand_index
     {
-        transition i < operands {
+        transition operand_index < operands {
             true -> {
-                let acc: u8 = match i < inputs {
+                let acc: u8 = match operand_index < inputs {
                     true -> |cc|::OP_ACCESS_USE,
                     _ -> |cc|::OP_ACCESS_DEF
                 };
-                op_pool[base + i] = alloc_op(i as u16, acc, |pm|::CLASS_GPR64, false);
-                write_lane_ops(op_pool, base, i + 1u64, operands, inputs)
+                op_pool[base + operand_index] = alloc_op(operand_index as u16, acc, |pm|::CLASS_GPR64, false);
+                write_lane_ops(op_pool, base, operand_index + 1u64, operands, inputs)
             },
             _ -> {
             }
@@ -609,9 +605,7 @@ public machine append_packed_reg_row(
     key: |cc|::RegisterConstraintKey,
     shape: u8,
     clob_set: u8
-) -> |ck|::CallRowPoolCursor
-    terminates?
-{
+) -> |ck|::CallRowPoolCursor {
     let row_i: u64 = cur.row_len;
     let op_s: u64 = cur.op_len;
     let u_s: u64 = cur.unit_len;
@@ -633,7 +627,6 @@ public machine append_packed_reg_row(
         clob_set: u8
     ) -> |ck|::CallRowPoolCursor
         requires row_i < rows.length && row_i <= 65535u64 && op_s <= 1000000000u64 && u_s <= 1000000000u64
-        terminates?
     {
         let n_ops: u64 = packed_reg_shape_operand_count(shape);
         let op_e: u64 = op_s + n_ops;
@@ -791,9 +784,7 @@ public machine append_vzeroupper_row(
     rows: @mutable [|cc|::RegisterInstructionConstraint],
     unit_pool: @mutable [u16],
     cur: |ck|::CallRowPoolCursor
-) -> |ck|::CallRowPoolCursor
-    terminates?
-{
+) -> |ck|::CallRowPoolCursor {
     let row_i: u64 = cur.row_len;
     let op_s: u64 = cur.op_len;
     let u_s: u64 = cur.unit_len;
@@ -811,7 +802,6 @@ public machine append_vzeroupper_row(
         u_s: u64
     ) -> |ck|::CallRowPoolCursor
         requires row_i < rows.length && row_i <= 65535u64 && u_s <= 1000000000u64
-        terminates?
     {
         transition u_s + 16u64 <= unit_pool.length {
             true -> {
@@ -838,15 +828,15 @@ public machine append_vzeroupper_row(
     machine write_ymm_high(
         unit_pool: @mutable [u16],
         base: u64,
-        i: u64
+        reg_index: u64
     )
-        requires i <= 16u64 && base <= 1000000000u64 && base + 16u64 <= unit_pool.length
-        terminates?
+        requires reg_index <= 16u64 && base <= 1000000000u64 && base + 16u64 <= unit_pool.length
+        terminates by 16u64 - reg_index
     {
-        transition i < 16u64 {
+        transition reg_index < 16u64 {
             true -> {
-                unit_pool[base + i] = (65u64 + i * 2u64) as u16;
-                write_ymm_high(unit_pool, base, i + 1u64)
+                unit_pool[base + reg_index] = (65u64 + reg_index * 2u64) as u16;
+                write_ymm_high(unit_pool, base, reg_index + 1u64)
             },
             _ -> {
             }
@@ -890,9 +880,7 @@ public machine append_core_instruction_row(
     op_shape: u8,
     imp_tag: u8,
     clob_tag: u8
-) -> |ck|::CallRowPoolCursor
-    terminates?
-{
+) -> |ck|::CallRowPoolCursor {
     let row_i: u64 = cur.row_len;
     let op_s: u64 = cur.op_len;
     let u_s: u64 = cur.unit_len;
@@ -1196,9 +1184,7 @@ public machine build_x86_64_core_catalog_sample(
     op_pool: @mutable [|cc|::RegisterOperandConstraint],
     unit_pool: @mutable [u16],
     required: @mutable [|cc|::RegisterConstraintKey]
-) -> |ck|::CallRowPoolCursor
-    terminates?
-{
+) -> |ck|::CallRowPoolCursor {
     let k_ret: |cc|::RegisterConstraintKey = |ck|::key_ret(KEY_SYSTEM_V_RETURN_IDX);
     let k_ret_u: |cc|::RegisterConstraintKey = |ck|::key_ret(KEY_SYSTEM_V_RETURN_UNIT_IDX);
     let k_mat: |cc|::RegisterConstraintKey = |ck|::key_insn(KEY_MATERIALIZE_I64_IDX);
@@ -1938,9 +1924,7 @@ public machine x86_64_normalized_foreign_call_decl(
     callbacks: @[ForeignCallbackSpec],
     read_count: u16,
     write_count: u16
-) -> X86ScalarCallDecl
-    terminates?
-{
+) -> X86ScalarCallDecl {
     let fail: X86ScalarCallDecl = X86ScalarCallDecl {
         ok: false,
         is_tail: false,
@@ -1968,7 +1952,7 @@ public machine x86_64_normalized_foreign_call_decl(
 
     machine walk_cb(
         callbacks: @[ForeignCallbackSpec],
-        i: u64,
+        callback_index: u64,
         reg_d: u16,
         fld_d: u16,
         stk_d: u16,
@@ -1979,12 +1963,12 @@ public machine x86_64_normalized_foreign_call_decl(
         write_count: u16,
         fail: X86ScalarCallDecl
     ) -> X86ScalarCallDecl
-        requires i <= callbacks.length
-        terminates?
+        requires callback_index <= callbacks.length
+        terminates by callbacks.length - callback_index
     {
-        transition i < callbacks.length {
+        transition callback_index < callbacks.length {
             true -> {
-                let cb: ForeignCallbackSpec = callbacks[i];
+                let cb: ForeignCallbackSpec = callbacks[callback_index];
                 transition !cb.op_matches {
                     true -> fail,
                     _ -> {
@@ -1995,7 +1979,7 @@ public machine x86_64_normalized_foreign_call_decl(
                                     _ ->
                                         walk_cb(
                                             callbacks,
-                                            i + 1u64,
+                                            callback_index + 1u64,
                                             reg_d,
                                             fld_d + 1u16,
                                             stk_d,
@@ -2023,7 +2007,7 @@ public machine x86_64_normalized_foreign_call_decl(
                                                     _ ->
                                                         walk_cb(
                                                             callbacks,
-                                                            i + 1u64,
+                                                            callback_index + 1u64,
                                                             reg_d,
                                                             fld_d,
                                                             stk_d + 1u16,
@@ -2044,7 +2028,7 @@ public machine x86_64_normalized_foreign_call_decl(
                                             _ ->
                                                 walk_cb(
                                                     callbacks,
-                                                    i + 1u64,
+                                                    callback_index + 1u64,
                                                     reg_d + 1u16,
                                                     fld_d,
                                                     stk_d,

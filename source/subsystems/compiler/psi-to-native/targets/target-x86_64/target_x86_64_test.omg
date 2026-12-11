@@ -55,15 +55,13 @@ public trait TargetX86Tests {
     machine run(
         bufs: @mutable TargetX86Bufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data TargetX86TestFn = machine(bufs: @mutable TargetX86Bufs) crashes? Trap terminates?;
+public data TargetX86TestFn = machine(bufs: @mutable TargetX86Bufs) crashes? Trap;
 
 public machine with_x86_bufs<const Test: TargetX86TestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: TargetX86Bufs;
     Test(@mutable bufs);
@@ -94,7 +92,6 @@ machine test_abi_hosted_kernel_thunks_frames_and_msr(
 )
     satisfies TargetX86Tests::run
     crashes? Trap
-    terminates?
 {
     // Hosted kernel tables (Linux vs macOS vs Windows).
     let lk: |hk|::OptHostedKernel = |hk|::hosted_kernel(|tp|::target_linux_x64());
@@ -232,7 +229,6 @@ machine test_instruction_decoder_and_generated_entry(
 )
     satisfies TargetX86Tests::run
     crashes? Trap
-    terminates?
 {
     // Decode representative instructions from `instruction_bytes`.
     let b_ret: [u8; 1] = [195u8];
@@ -334,7 +330,6 @@ machine test_inspection_decoders(
 )
     satisfies TargetX86Tests::run
     crashes? Trap
-    terminates?
 {
     // Floating-control STMXCSR/LDMXCSR canonical forms (0, disp8, disp32) and non-canonical rejections.
     let save0: [u8; 4] = [15u8, 174u8, 28u8, 36u8];
@@ -552,7 +547,6 @@ machine test_physical_model_and_preservation_storage(
 )
     satisfies TargetX86Tests::run
     crashes? Trap
-    terminates?
 {
     let lay: |pm|::X86PhysicalModelLayout = |pm|::build_x86_64_physical_register_model(
         @mutable bufs.units[..],
@@ -695,7 +689,6 @@ machine test_form_effects(
 )
     satisfies TargetX86Tests::run
     crashes? Trap
-    terminates?
 {
     let lin: |tp|::NativeTarget = |tp|::target_linux_x64();
     let mac: |tp|::NativeTarget = |tp|::target_macos_x64();
@@ -806,7 +799,6 @@ machine test_calling_and_keys(
 )
     satisfies TargetX86Tests::run
     crashes? Trap
-    terminates?
 {
     let lin: |tp|::NativeTarget = |tp|::target_linux_x64();
     let mac: |tp|::NativeTarget = |tp|::target_macos_x64();
@@ -975,7 +967,6 @@ machine test_catalog_and_machine_effects(
 )
     satisfies TargetX86Tests::run
     crashes? Trap
-    terminates?
 {
     let lin: |tp|::NativeTarget = |tp|::target_linux_x64();
     let mac: |tp|::NativeTarget = |tp|::target_macos_x64();
