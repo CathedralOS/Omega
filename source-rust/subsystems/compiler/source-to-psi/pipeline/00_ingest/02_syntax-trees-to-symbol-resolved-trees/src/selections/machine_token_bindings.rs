@@ -61,17 +61,97 @@ use crate::source_resolved::types::TypeReference;
 use std::fmt::Write as _;
 use std::ops::ControlFlow;
 
-use arena::{HandleKeyMap, HandleSpan};
+use arena::HandleSpan;
 use diagnostics::Diagnostic;
 use source_text::SourceSpan;
+use std::borrow::Borrow;
+use std::hash::{BuildHasher, Hash};
 use symbols::{SymbolHandle, SymbolKind};
 use syntax_trees::operator_spelling::OperatorSpelling;
+
+struct FlatBucketMap<K, V> {
+    slots: Vec<Option<(K, V)>>,
+    len: usize,
+}
+
+impl<K, V> Default for FlatBucketMap<K, V> {
+    fn default() -> Self {
+        Self {
+            slots: Vec::new(),
+            len: 0,
+        }
+    }
+}
+
+impl<K, V> FlatBucketMap<K, V> {
+    fn get<Q>(&self, key: &Q) -> Option<&V>
+    where
+        K: Borrow<Q>,
+        Q: Hash + Eq + ?Sized,
+    {
+        if self.slots.is_empty() {
+            return None;
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot = (arena::BuildIndexHasher.hash_one(key) as usize) & mask;
+        loop {
+            match &self.slots[slot] {
+                Some((existing_key, value)) if existing_key.borrow() == key => return Some(value),
+                Some(_) => slot = (slot + 1) & mask,
+                None => return None,
+            }
+        }
+    }
+
+    fn get_or_default_mut(&mut self, key: K) -> &mut V
+    where
+        K: Hash + Eq,
+        V: Default,
+    {
+        if (self.len + 1) * 10 > self.slots.len() * 7 {
+            self.grow();
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot = (arena::BuildIndexHasher.hash_one(&key) as usize) & mask;
+        loop {
+            match &self.slots[slot] {
+                Some((existing_key, _)) if *existing_key == key => {
+                    return &mut self.slots[slot].as_mut().expect("occupied slot").1;
+                }
+                Some(_) => slot = (slot + 1) & mask,
+                None => {
+                    self.slots[slot] = Some((key, V::default()));
+                    self.len += 1;
+                    return &mut self.slots[slot].as_mut().expect("inserted slot").1;
+                }
+            }
+        }
+    }
+
+    fn grow(&mut self)
+    where
+        K: Hash + Eq,
+    {
+        let new_capacity = (self.slots.len() * 2).max(4);
+        let mut new_slots: Vec<Option<(K, V)>> = Vec::with_capacity(new_capacity);
+        new_slots.resize_with(new_capacity, || None);
+        let mask = new_capacity - 1;
+        for entry in self.slots.drain(..).flatten() {
+            let mut slot = (arena::BuildIndexHasher.hash_one(&entry.0) as usize) & mask;
+            while new_slots[slot].is_some() {
+                slot = (slot + 1) & mask;
+            }
+            new_slots[slot] = Some(entry);
+        }
+        self.slots = new_slots;
+    }
+}
 
 #[derive(Default)]
 struct OwnerSpellingBucket {
     all: Vec<usize>,
     unshaped: Vec<usize>,
-    shaped: HandleKeyMap<String, Vec<usize>>,
+    shaped: FlatBucketMap<String, Vec<usize>>,
 }
 
 /*
@@ -109,8 +189,8 @@ pub(crate) fn reject_duplicate_direct_token_bindings(
     // activation. Only the selected frontier supplies token bindings; an
     // inactive Build declaration cannot reacquire a home in Product scope.
     let mut bindings: Vec<TokenBinding<'_>> = Vec::new();
-    let mut buckets: HandleKeyMap<(OperatorSpelling, BindingOwner), OwnerSpellingBucket> =
-        HandleKeyMap::default();
+    let mut buckets: FlatBucketMap<(OperatorSpelling, BindingOwner), OwnerSpellingBucket> =
+        FlatBucketMap::default();
     let mut diagnostics = Vec::new();
     let mut pending = Vec::new();
     for machine in &program.machines {
@@ -135,9 +215,7 @@ pub(crate) fn reject_duplicate_direct_token_bindings(
         }
         let operand_shape = ShapeNormalizer::new(program, machine.type_parameters)
             .operand_shape(binding.parameters);
-        let bucket = buckets
-            .entry((binding.spelling, binding.owner))
-            .or_default();
+        let bucket = buckets.get_or_default_mut((binding.spelling, binding.owner));
         let pending_candidates = if operand_shape.is_none() {
             bucket.all.as_slice()
         } else {
@@ -165,7 +243,7 @@ pub(crate) fn reject_duplicate_direct_token_bindings(
         let index = bindings.len();
         bucket.all.push(index);
         if let Some(shape) = operand_shape {
-            bucket.shaped.entry(shape).or_default().push(index);
+            bucket.shaped.get_or_default_mut(shape).push(index);
         } else {
             bucket.unshaped.push(index);
         }
