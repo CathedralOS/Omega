@@ -5,14 +5,22 @@ use {omega}/language/core/authority/process_authority.omg as process;
 
 // WASI Preview 2 (`wasm32_wasi_p2`) arguments via `wasi:cli/environment@0.2.0#get-arguments`.
 public boundary trait Wasm32WasiP2ArgumentsIo: |abi|::Calling<|wasi_p2_abi|::Wasm32WasiP2Calling> {
-    machine get_arguments(retptr: u32)
-    reaches |process|::ProcessArguments;
+    machine get_arguments(
+        retptr: u32
+    )
+        reaches |process|::ProcessArguments;
 
-    machine read_u32(addr: u32) -> u32
-    reaches |process|::ProcessArguments;
+    machine read_u32(
+        addr: u32
+    ) -> u32
+        reaches |process|::ProcessArguments;
 
-    machine copy_bytes(dst: u32, src: u32, len: u32)
-    reaches |process|::ProcessArguments;
+    machine copy_bytes(
+        dst: u32,
+        src: u32,
+        len: u32
+    )
+        reaches |process|::ProcessArguments;
 }
 
 public data WasiP2ArgPtr32 {
@@ -20,7 +28,9 @@ public data WasiP2ArgPtr32 {
     case OutOfRange;
 }
 
-public machine wasi_p2_arg_check_ptr_u32(addr: address) -> WasiP2ArgPtr32 {
+public machine wasi_p2_arg_check_ptr_u32(
+    addr: address
+) -> WasiP2ArgPtr32 {
     let raw: u64 = addr as u64;
     transition raw != 0u64 && raw <= 4294967295u64 {
         true -> WasiP2ArgPtr32::Valid { value: raw as u32 },
@@ -28,18 +38,132 @@ public machine wasi_p2_arg_check_ptr_u32(addr: address) -> WasiP2ArgPtr32 {
     }
 }
 
-machine wasi_p2_read_command_line_slice(out_line: @mutable [u8]) -> u64
-ensures result <= out_line.length
-reaches |process|::ProcessArguments {
+data ArgumentEntry {
+    case String(ptr: u32, len: u32);
+    case Invalid;
+}
+
+// Canonical ABI list entries are pairs of little-endian u32 values.
+machine argument_entry(
+    list_ptr: u32,
+    index: u64
+) -> ArgumentEntry
+    reaches |process|::ProcessArguments
+{
+    transition index <= 536870911u64 {
+        false -> ArgumentEntry::Invalid,
+        true -> {
+            let entry: u64 = (list_ptr as u64) + index * 8u64;
+            transition entry <= 4294967288u64 {
+                false -> ArgumentEntry::Invalid,
+                true -> {
+                    let ptr: u32 = Wasm32WasiP2ArgumentsIo::read_u32(entry as u32);
+                    let len: u32 = Wasm32WasiP2ArgumentsIo::read_u32((entry + 4u64) as u32);
+                    transition (ptr as u64) + (len as u64) <= 4294967296u64 {
+                        true -> ArgumentEntry::String { ptr: ptr, len: len },
+                        false -> ArgumentEntry::Invalid
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Return the copied prefix. Joined command lines stop at NUL; indexed reads
+// preserve the bytes of the entire canonical string, including an empty one.
+machine copy_argument(
+    output: @mutable [u8],
+    ptr: u32,
+    len: u64,
+    pos: u64,
+    stop_at_nul: bool
+) -> u64
+    requires pos <= output.length, pos <= len, len <= 4294967295u64
+    ensures result <= output.length
+    terminates by len - pos
+    reaches |process|::ProcessArguments
+{
+    transition pos < len && pos < output.length {
+        false -> pos,
+        true -> {
+            let remaining: u64 = len - pos;
+            let space: u64 = output.length - pos;
+            let limit: u64 = match remaining < space {
+                true -> remaining,
+                false -> space
+            };
+            let count: u64 = match limit < 4096u64 {
+                true -> limit,
+                false -> 4096u64
+            };
+            let src: u64 = (ptr as u64) + pos;
+            mutable scratch: [u8; 4096];
+            let dest: u64 = address_of(@mutable scratch) as u64;
+            transition count > 0u64 && count <= 4096u64 && count <= remaining && count <= space && src <= 4294967295u64 && dest != 0u64 && dest <= 4294963200u64 {
+                false -> pos,
+                true -> {
+                    Wasm32WasiP2ArgumentsIo::copy_bytes(dest as u32, src as u32, count as u32);
+                    let copied: u64 = copy_prefix(@scratch, @mutable output[pos..output.length], count, 0u64, stop_at_nul);
+                    transition copied == count {
+                        true -> {
+                            let next: u64 = pos + count;
+                            transition next <= len && len - next < len - pos {
+                                true -> copy_argument(output, ptr, len, next, stop_at_nul),
+                                false -> pos
+                            }
+                        },
+                        false -> {
+                            transition copied <= space {
+                                true -> (pos + copied),
+                                false -> pos
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine copy_prefix(
+    scratch: @[u8; 4096],
+    output: @mutable [u8],
+    count: u64,
+    i: u64,
+    stop_at_nul: bool
+) -> u64
+    requires count <= 4096u64, count <= output.length, i <= count
+    ensures result <= count
+    terminates by count - i
+{
+    transition i < count {
+        false -> i,
+        true -> {
+            let byte: u8 = scratch[i];
+            transition stop_at_nul && byte == 0u8 {
+                true -> i,
+                false -> {
+                    output[i] = byte;
+                    copy_prefix(scratch, output, count, i + 1u64, stop_at_nul)
+                }
+            }
+        }
+    }
+}
+
+machine wasi_p2_read_command_line_slice(
+    out_line: @mutable [u8]
+) -> u64
+    ensures result <= out_line.length
+    reaches |process|::ProcessArguments
+{
     mutable ret: [u32; 2];
     let ret_raw: u64 = address_of(@mutable ret) as u64;
-    transition ret_raw != 0u64 && ret_raw <= 4294967295u64 {
+    transition ret_raw != 0u64 && ret_raw <= 4294967288u64 {
         false -> 0u64,
         true -> {
             Wasm32WasiP2ArgumentsIo::get_arguments(ret_raw as u32);
-            let list_ptr: u32 = ret[0u64];
-            let argc: u64 = ret[1u64] as u64;
-            join_args(out_line, list_ptr, argc, 0u64, 0u64)
+            join_args(out_line, ret[0u64], ret[1u64] as u64, 0u64, 0u64)
         }
     }
 
@@ -47,231 +171,92 @@ reaches |process|::ProcessArguments {
         out_line: @mutable [u8],
         list_ptr: u32,
         argc: u64,
-        arg_idx: u64,
-        out_pos: u64
+        index: u64,
+        pos: u64
     ) -> u64
-    requires arg_idx <= argc, out_pos <= out_line.length
-    ensures result <= out_line.length
-    terminates by argc - arg_idx
-    reaches |process|::ProcessArguments {
-        transition arg_idx < argc && out_pos < out_line.length {
-            true -> append_one(out_line, list_ptr, argc, arg_idx, out_pos),
-            false -> out_pos,
-        }
-    }
-
-    machine append_one(
-        out_line: @mutable [u8],
-        list_ptr: u32,
-        argc: u64,
-        arg_idx: u64,
-        out_pos: u64
-    ) -> u64
-    requires arg_idx < argc, out_pos < out_line.length
-    ensures result <= out_line.length
-    terminates by argc - arg_idx
-    reaches |process|::ProcessArguments {
-        let pos_after_space: u64 = match arg_idx > 0u64 {
-            true -> write_space(out_line, out_pos),
-            false -> out_pos,
-        };
-        transition pos_after_space < out_line.length {
-            true -> copy_this_arg(out_line, list_ptr, argc, arg_idx, pos_after_space),
-            false -> pos_after_space,
-        }
-    }
-
-    machine write_space(out_line: @mutable [u8], pos: u64) -> u64
-    requires pos < out_line.length
-    ensures result <= out_line.length {
-        out_line[pos] = 32u8;
-        pos + 1u64
-    }
-
-    machine copy_this_arg(
-        out_line: @mutable [u8],
-        list_ptr: u32,
-        argc: u64,
-        arg_idx: u64,
-        out_pos: u64
-    ) -> u64
-    requires arg_idx < argc, out_pos < out_line.length
-    ensures result <= out_line.length
-    terminates by argc - arg_idx
-    reaches |process|::ProcessArguments {
-        let entry_off: u64 = (arg_idx % 536870912u64) * 8u64;
-        let entry_u64: u64 = (list_ptr as u64) + entry_off;
-        transition entry_u64 <= 4294967291u64 {
-            true -> do_arg(out_line, list_ptr, argc, arg_idx, out_pos, entry_u64 as u32),
-            false -> out_pos,
-        }
-
-        machine do_arg(
-            out_line: @mutable [u8],
-            list_ptr: u32,
-            argc: u64,
-            arg_idx: u64,
-            out_pos: u64,
-            entry_addr: u32
-        ) -> u64
-        requires arg_idx < argc, out_pos < out_line.length, entry_addr <= 4294967291u32
+        requires index <= argc, pos <= out_line.length
         ensures result <= out_line.length
-        reaches |process|::ProcessArguments {
-            let str_ptr: u32 = Wasm32WasiP2ArgumentsIo::read_u32(entry_addr);
-            let str_len: u64 = Wasm32WasiP2ArgumentsIo::read_u32(entry_addr + 4u32) as u64;
-            let avail: u64 = out_line.length - out_pos;
-            let take_max: u64 = match str_len < avail {
-                true -> str_len,
-                false -> avail,
-            };
-            let copy_len: u64 = match take_max <= 4096u64 {
-                true -> take_max,
-                false -> 4096u64,
-            };
-            mutable tmp: [u8; 4096];
-            let tmp_raw: u64 = address_of(@mutable tmp) as u64;
-            transition tmp_raw != 0u64 && tmp_raw <= 4294967295u64 {
-                false -> out_pos,
-                true -> {
-                    match copy_len > 0u64 {
-                        true -> Wasm32WasiP2ArgumentsIo::copy_bytes(
-                            tmp_raw as u32,
-                            str_ptr,
-                            copy_len as u32
-                        ),
-                        false -> {},
-                    };
-                    copy_slice(out_line, @tmp, out_pos, 0u64, copy_len);
-                    join_args(out_line, list_ptr, argc, arg_idx + 1u64, out_pos + copy_len)
+        terminates by argc - index
+        reaches |process|::ProcessArguments
+    {
+        transition index < argc && pos < out_line.length {
+            false -> pos,
+            true -> {
+                transition argument_entry(list_ptr, index) {
+                    ArgumentEntry::Invalid -> pos,
+                    ArgumentEntry::String { ptr, len } -> {
+                        let start: u64 = match index == 0u64 {
+                            true -> pos,
+                            false -> {
+                                out_line[pos] = 32u8;
+                                pos + 1u64
+                            }
+                        };
+                        let count: u64 = copy_argument(@mutable out_line[start..out_line.length], ptr, len as u64, 0u64, true);
+                        transition count == (len as u64) {
+                            true -> join_args(out_line, list_ptr, argc, index + 1u64, start + count),
+                            false -> (start + count)
+                        }
+                    }
                 }
             }
-        }
-    }
-
-    machine copy_slice(
-        out_line: @mutable [u8],
-        tmp: @[u8; 4096],
-        dst_base: u64,
-        i: u64,
-        count: u64
-    )
-    requires i <= count, count <= 4096u64, dst_base <= out_line.length, count <= out_line.length - dst_base
-    terminates by count - i {
-        transition i < count {
-            true -> step(out_line, tmp, dst_base, i, count),
-            false -> {},
-        }
-        machine step(
-            out_line: @mutable [u8],
-            tmp: @[u8; 4096],
-            dst_base: u64,
-            i: u64,
-            count: u64
-        )
-        requires i < count, count <= 4096u64, dst_base <= out_line.length, count <= out_line.length - dst_base
-        terminates by count - i {
-            out_line[dst_base + i] = tmp[i];
-            copy_slice(out_line, tmp, dst_base, i + 1u64, count);
         }
     }
 }
 
 public Wasm32WasiP2CommandLine satisfies |arguments|::CommandLine {
-    machine read_command_line(out_line: @mutable [u8; 4096]) -> u64
-    ensures result <= 4096u64
-    reaches |process|::ProcessArguments {
+    machine read_command_line(
+        out_line: @mutable [u8; 4096]
+    ) -> u64
+        ensures result <= 4096u64
+        reaches |process|::ProcessArguments
+    {
         wasi_p2_read_command_line_slice(@mutable out_line[0..4096])
     }
 
-    machine read_command_line_slice(out_line: @mutable [u8]) -> u64
-    ensures result <= out_line.length
-    reaches |process|::ProcessArguments {
+    machine read_command_line_slice(
+        out_line: @mutable [u8]
+    ) -> u64
+        ensures result <= out_line.length
+        reaches |process|::ProcessArguments
+    {
         wasi_p2_read_command_line_slice(out_line)
     }
 }
 
 public Wasm32WasiP2ArgumentReader satisfies |arguments|::ProcessArgumentReader {
-    machine read_argument(index: u64, output: @mutable [u8]) -> |arguments|::ArgumentRead
-    reaches |process|::ProcessArguments {
+    machine read_argument(
+        index: u64,
+        output: @mutable [u8]
+    ) -> |arguments|::ArgumentRead
+        reaches |process|::ProcessArguments
+    {
         mutable ret: [u32; 2];
         let ret_raw: u64 = address_of(@mutable ret) as u64;
-        transition ret_raw != 0u64 && ret_raw <= 4294967295u64 {
+        transition ret_raw != 0u64 && ret_raw <= 4294967288u64 {
             false -> |arguments|::ArgumentRead::Error,
             true -> {
                 Wasm32WasiP2ArgumentsIo::get_arguments(ret_raw as u32);
-                let list_ptr: u32 = ret[0u64];
-                let argc: u64 = ret[1u64] as u64;
-                transition index < argc {
-                    true -> check_cap(list_ptr, index, output),
+                transition index < (ret[1u64] as u64) {
                     false -> |arguments|::ArgumentRead::End,
-                }
-            }
-        }
-
-        machine check_cap(list_ptr: u32, index: u64, output: @mutable [u8]) -> |arguments|::ArgumentRead
-        reaches |process|::ProcessArguments {
-            let entry_off: u64 = (index % 536870912u64) * 8u64;
-            let entry_u64: u64 = (list_ptr as u64) + entry_off;
-            transition entry_u64 <= 4294967291u64 {
-                true -> read_entry(entry_u64 as u32, output),
-                false -> |arguments|::ArgumentRead::End,
-            }
-        }
-
-        machine read_entry(entry_addr: u32, output: @mutable [u8]) -> |arguments|::ArgumentRead
-        requires entry_addr <= 4294967291u32
-        reaches |process|::ProcessArguments {
-            let str_ptr: u32 = Wasm32WasiP2ArgumentsIo::read_u32(entry_addr);
-            let str_len: u64 = Wasm32WasiP2ArgumentsIo::read_u32(entry_addr + 4u32) as u64;
-            transition str_len <= output.length {
-                true -> copy_chunks(output, str_ptr, 0u64, str_len),
-                false -> |arguments|::ArgumentRead::InsufficientStorage { required: str_len },
-            }
-        }
-
-        machine copy_chunks(output: @mutable [u8], src_ptr: u32, pos: u64, rem: u64) -> |arguments|::ArgumentRead
-        requires pos <= output.length, rem <= output.length - pos
-        terminates by rem
-        reaches |process|::ProcessArguments {
-            let take: u64 = match rem > 4096u64 {
-                true -> 4096u64,
-                false -> rem,
-            };
-            let next_rem: u64 = match take <= rem {
-                true -> rem - take,
-                false -> 0u64,
-            };
-            let src_u64: u64 = (src_ptr as u64) + (pos % 4294967296u64);
-            transition rem > 0u64 && take > 0u64 && take <= rem && take <= 4096u64 && take <= output.length - pos && next_rem < rem && src_u64 <= 4294967295u64 {
-                true -> {
-                    mutable tmp: [u8; 4096];
-                    let tmp_raw: u64 = address_of(@mutable tmp) as u64;
-                    transition tmp_raw != 0u64 && tmp_raw <= 4294967295u64 {
-                        false -> |arguments|::ArgumentRead::Error,
-                        true -> {
-                            Wasm32WasiP2ArgumentsIo::copy_bytes(
-                                tmp_raw as u32,
-                                src_u64 as u32,
-                                take as u32
-                            );
-                            copy_out(output, @tmp, pos, 0u64, take);
-                            copy_chunks(output, src_ptr, pos + take, next_rem)
+                    true -> {
+                        transition argument_entry(ret[0u64], index) {
+                            ArgumentEntry::Invalid -> |arguments|::ArgumentRead::Error,
+                            ArgumentEntry::String { ptr, len } -> {
+                                transition (len as u64) <= output.length {
+                                    false -> |arguments|::ArgumentRead::InsufficientStorage { required: len as u64 },
+                                    true -> {
+                                        let count: u64 = copy_argument(output, ptr, len as u64, 0u64, false);
+                                        transition count == (len as u64) {
+                                            true -> |arguments|::ArgumentRead::Ok { length: count },
+                                            false -> |arguments|::ArgumentRead::Error
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
-                },
-                false -> |arguments|::ArgumentRead::Ok { length: pos },
-            }
-        }
-
-        machine copy_out(output: @mutable [u8], tmp: @[u8; 4096], dst_base: u64, i: u64, count: u64)
-        requires i <= count, count <= 4096u64, dst_base <= output.length, count <= output.length - dst_base
-        terminates by count - i {
-            transition i < count {
-                true -> {
-                    output[dst_base + i] = tmp[i];
-                    copy_out(output, tmp, dst_base, i + 1u64, count)
-                },
-                false -> {},
+                }
             }
         }
     }
