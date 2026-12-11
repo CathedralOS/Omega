@@ -4678,10 +4678,12 @@ machine lower_field_read_mode(
             requires pid < 128
             terminates?
         {
-            let _ok_rp: bool = emit_inv_reprobe_if_needed(src, prog, pid, rec_ty, is_deref, pos, ir);
+            let reprobed: bool = emit_inv_reprobe_if_needed(src, prog, pid, rec_ty, is_deref, pos, ir);
             let cur_ic: u64 = ir.inst_count;
-            let res: |lcor|::ExprResult = match cur_ic < 1020 {
-                true -> emit_fr(next_i, pos, pid, leaf_slot, byte_off, fty, is_deref, do_move, fw_k, owner_did, ir),
+            let res: |lcor|::ExprResult = match {
+                !reprobed -> |lcor|::ExprResult { val_id: 0, type_id: |fir|::TY_NONE, next_tok: 0 },
+                (fw_k == 0 && cur_ic < |fir|::MAX_INSTS - 1) || cur_ic < 1020 ->
+                    emit_fr(next_i, pos, pid, leaf_slot, byte_off, fty, is_deref, do_move, fw_k, owner_did, ir),
                 _ -> |lcor|::err_expr_d(ir, 216, pos)
             };
             let field_owner: u64 = match owner_did > 0 {
@@ -5045,7 +5047,7 @@ machine lower_field_read_mode(
                 }
         };
         let cur_ic: u64 = ir.inst_count;
-        let vid: u64 = match loan_ok && cur_ic < 1023 {
+        let vid: u64 = match loan_ok && cur_ic < |fir|::MAX_INSTS - 1 {
             true -> |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_READ_PLACE, type_id: ty, def_inst: cur_ic + 1, src_tok: pos }, pos),
             _ -> 0
         };
@@ -5533,8 +5535,16 @@ public machine apply_cast(
         let src_mask: u64 = |fir|::type_domain_mask(prog, lhs.type_id);
         let t_pos: u64 = |lcor|::tok_abs_start(ts, lhs.next_tok + 1, base);
         let t_len: u64 = |lcor|::tok_len(ts, lhs.next_tok + 1);
-        let dst_ty: u16 = |lcor|::resolve_builtin_type(src, t_pos, t_len);
-        let after_t: u64 = lhs.next_tok + 2;
+        let natural: bool = ir.erased_mode != 0 && src_base == |fir|::TY_INT && is_core_nat_target(src, prog, ts, lhs.next_tok + 1, base, ir.decl_id);
+        let dst_ty: u16 = match natural {
+            true -> |fir|::TY_NAT,
+            _ -> |lcor|::resolve_builtin_type(src, t_pos, t_len)
+        };
+        let qualified: bool = natural && |lcor|::tok_kind(ts, lhs.next_tok + 1) == |lex|::TOK_PIPE;
+        let after_t: u64 = match qualified && lhs.next_tok < 4088 {
+            true -> lhs.next_tok + 6,
+            _ -> lhs.next_tok + 2
+        };
         let k_after: u16 = match after_t < 4094 {
             true -> |lcor|::tok_kind(ts, after_t),
             _ -> |lex|::TOK_EOF
@@ -5553,6 +5563,7 @@ public machine apply_cast(
         transition {
             src_mask != 0 -> fail_k(ir, |arena|::CHK_DOMAIN_MISMATCH, pos),
             bad_trail -> fail_k(ir, |arena|::CHK_DOMAIN_MISMATCH, pos),
+            natural && exp_ok -> emit_carrier(src, prog, ts, after_t, lhs.val_id, dst_ty, has_trail_dom, expected_ty, pos, base, ir),
             |lcor|::tok_kind(ts, lhs.next_tok + 1) == |lex|::TOK_IDENT && src_is_flt && dst_is_flt && exp_ok ->
                 emit_fcvt(src, prog, ts, after_t, lhs.val_id, dst_ty, (|fir|::FCVT_F2F << 4) | pol_mode, has_trail_dom, expected_ty, pos, base, ir),
             |lcor|::tok_kind(ts, lhs.next_tok + 1) == |lex|::TOK_IDENT && |lcor|::is_int_type(src_base) && dst_is_flt && exp_ok ->
@@ -5562,6 +5573,69 @@ public machine apply_cast(
             |lcor|::tok_kind(ts, lhs.next_tok + 1) == |lex|::TOK_IDENT && |lcor|::is_int_type(dst_ty) && (|lcor|::is_int_type(lhs.type_id) || lhs.type_id == |fir|::TY_BOOL) && exp_ok ->
                 emit_carrier(src, prog, ts, after_t, lhs.val_id, dst_ty, has_trail_dom, expected_ty, pos, base, ir),
             _ -> |lcor|::err_expr_d(ir, 163, pos)
+        }
+    }
+
+    // Core Nat has an erased integer representation. Use the exact range-
+    // checked carrier cast after resolving its module identity.
+    machine is_core_nat_target(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ts: @|lex|::TokenStream,
+        i: u64,
+        base: u64,
+        owner: u64
+    ) -> bool
+        terminates?
+    {
+        let file: u64 = match owner > 0 && owner < |arena|::MAX_DECLS {
+            true -> prog.decls[owner].file_id,
+            _ -> prog.mods.active_fid
+        };
+        let qualified: bool = i < 4089 && |lcor|::tok_kind(ts, i) == |lex|::TOK_PIPE && |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_IDENT && |lcor|::tok_kind(
+            ts,
+            i + 2
+        ) == |lex|::TOK_PIPE && |lcor|::tok_kind(ts, i + 3) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, i + 4) == |lex|::TOK_IDENT;
+        let name: u64 = match qualified && i < 4089 {
+            true -> i + 4,
+            _ -> i
+        };
+        let start: u64 = |lcor|::tok_abs_start(ts, name, base);
+        let len: u64 = |lcor|::tok_len(ts, name);
+        transition |lcor|::tok_kind(ts, name) == |lex|::TOK_IDENT && |lcor|::span_eq(src, start, len, "Nat") {
+            true -> {
+                let did: u64 = match qualified && i < 4089 {
+                    true ->
+                        |lcor|::lookup_qualified_decl(
+                            src,
+                            prog,
+                            file,
+                            |lcor|::tok_abs_start(ts, i + 1, base),
+                            |lcor|::tok_len(ts, i + 1),
+                            start,
+                            len,
+                            |arena|::DECL_DATA
+                        ),
+                    _ -> |arena|::lookup_decl_scoped(src, prog, 0, file, |arena|::DECL_DATA, false, start, len)
+                };
+                transition did > 0 && did < |arena|::MAX_DECLS {
+                    true -> {
+                        let fid: u64 = prog.decls[did].file_id;
+                        transition fid > 0 && fid < |arena|::MAX_FILES {
+                            true ->
+                                (prog.mods.file_pkg_id[fid] == |arena|::PKG_OMEGA && |lcor|::span_eq(
+                                    src,
+                                    prog.files[fid].path_start,
+                                    prog.files[fid].path_len,
+                                    "language/core/math/nat.omg"
+                                )),
+                            _ -> false
+                        }
+                    },
+                    _ -> false
+                }
+            },
+            _ -> false
         }
     }
 
