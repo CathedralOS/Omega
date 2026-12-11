@@ -101,12 +101,13 @@ impl TerminalExecution<'_> {
                     return Err(malformed()
                         .in_argument_preparation("original frame write lost its resident cell"));
                 }
-                let path = terminal_semantics::scalar_array_leaf_path(
-                    self.structural_types().values(),
-                    structural_type,
-                    u64::try_from(index).map_err(|_| malformed())?,
-                )
-                .ok_or(malformed())?;
+                let path = self
+                    .structural_types()
+                    .scalar_array_leaf_path(
+                        structural_type,
+                        u64::try_from(index).map_err(|_| malformed())?,
+                    )
+                    .ok_or(malformed())?;
                 Some(StructuralRuntimePlace {
                     opaque_identity: array.storage_identity.ok_or(malformed())?,
                     path,

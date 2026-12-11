@@ -969,8 +969,8 @@ impl ConstructorStorage {
             PrimitiveStorageEndpoint, scalar_field_projection,
         };
 
-        let expected = terminal_semantics::inline_carrier_declaration(
-            execution.structural_types().values(),
+        let expected = terminal_semantics::StructuralDeclarations::inline_carrier(
+            &execution.structural_types(),
             declaration,
         )
         .ok_or(malformed())?;

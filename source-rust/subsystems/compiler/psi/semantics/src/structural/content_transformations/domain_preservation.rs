@@ -6,9 +6,11 @@ use semantic_vocabulary::{
     ContentProjectionScalar, PlaceId, Proposition, ScalarReadProjection, ScalarTerm, ScalarType,
     StructuralTypeId,
 };
+#[cfg(test)]
+use terminal_psi::StructuralTypeDeclaration;
 use terminal_psi::{
     StructuralDomainDeclaration, StructuralDomainPredicate, StructuralPathQualification,
-    StructuralPathSegment, StructuralTypeDeclaration, TerminalIdentityTable,
+    StructuralPathSegment, TerminalIdentityTable,
 };
 
 fn term_dependencies<'a>(
@@ -329,7 +331,7 @@ pub fn content_scalar_path<'a>(
 }
 
 pub(crate) fn domain_write_is_disjoint<'a>(
-    types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'a>,
     identities: &TerminalIdentityTable,
     domain: &StructuralDomainDeclaration,
     write: &[StructuralPathSegment],
@@ -356,7 +358,7 @@ pub(crate) fn domain_write_is_disjoint<'a>(
 }
 
 fn content_dependencies<'a>(
-    types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'a>,
     identities: &TerminalIdentityTable,
     domain: &StructuralDomainDeclaration,
     paths: &mut Vec<Vec<Segment>>,
@@ -393,7 +395,7 @@ pub(crate) fn content_observes_no_storage(expression: &ContentProjectionExpressi
 }
 
 fn domain_content_write_is_disjoint<'a>(
-    types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'a>,
     identities: &TerminalIdentityTable,
     domain: &StructuralDomainDeclaration,
     write: &[StructuralPathSegment],
@@ -418,7 +420,7 @@ fn domain_content_write_is_disjoint<'a>(
 }
 
 fn store_preserves_qualifications<'a, 'q>(
-    types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'a>,
     domains: impl Iterator<Item = &'a StructuralDomainDeclaration> + Clone,
     identities: &TerminalIdentityTable,
     whole: &[semantic_vocabulary::StructuralDomainId],
@@ -444,7 +446,7 @@ fn store_preserves_qualifications<'a, 'q>(
 }
 
 pub(crate) fn store_preserves_domain_content<'a>(
-    types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'a>,
     domains: impl Iterator<Item = &'a StructuralDomainDeclaration> + Clone,
     identities: &TerminalIdentityTable,
     whole: &[semantic_vocabulary::StructuralDomainId],
@@ -468,7 +470,7 @@ pub(crate) fn store_preserves_domain_content<'a>(
 }
 
 pub fn scalar_field_store_preserves_domain_content<'a>(
-    types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'a>,
     domains: impl Iterator<Item = &'a StructuralDomainDeclaration> + Clone,
     identities: &TerminalIdentityTable,
     root: StructuralTypeId,
@@ -487,7 +489,7 @@ pub fn scalar_field_store_preserves_domain_content<'a>(
 }
 
 pub fn reference_preserves_ancestor_qualifications<'a>(
-    types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'a>,
     domains: impl Iterator<Item = &'a StructuralDomainDeclaration> + Clone,
     identities: &TerminalIdentityTable,
     whole: &[semantic_vocabulary::StructuralDomainId],
@@ -505,7 +507,7 @@ pub fn reference_preserves_ancestor_qualifications<'a>(
 }
 
 pub fn scalar_field_store_preserves_content<'a>(
-    types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'a>,
     domains: impl Iterator<Item = &'a StructuralDomainDeclaration> + Clone,
     identities: &TerminalIdentityTable,
     root: StructuralTypeId,
@@ -524,7 +526,7 @@ pub fn scalar_field_store_preserves_content<'a>(
 }
 
 pub fn store_preserves_content<'a>(
-    types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'a>,
     domains: impl Iterator<Item = &'a StructuralDomainDeclaration> + Clone,
     identities: &TerminalIdentityTable,
     root: StructuralTypeId,

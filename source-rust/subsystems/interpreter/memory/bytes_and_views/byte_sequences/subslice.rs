@@ -21,8 +21,8 @@ impl TerminalExecution<'_> {
         let start = count(start)?;
         let end = count(end)?;
         let length = count(length)?;
-        let access = terminal_semantics::descriptor_results::descriptor_value_access(
-            self.structural_types().values(),
+        let access = terminal_semantics::descriptor_results::descriptor_value_access_in(
+            self.structural_types(),
             result.structural_type,
             result.multiplicity,
         )

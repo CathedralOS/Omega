@@ -1,5 +1,5 @@
 use semantic_vocabulary::{ScalarType, StructuralFieldId, StructuralTypeId};
-use terminal_psi::{StructuralFieldDeclaration, StructuralFieldType, StructuralTypeDeclaration};
+use terminal_psi::{StructuralFieldDeclaration, StructuralFieldType};
 
 pub struct ByteCarrierScalarLeaf {
     pub field: StructuralFieldId,
@@ -38,10 +38,10 @@ fn leaf_scalar_carriers(field: &StructuralFieldDeclaration) -> Option<(u64, Scal
 }
 
 pub fn byte_carrier_scalar_layout<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     root: StructuralTypeId,
 ) -> Option<ByteCarrierLayout> {
-    let declaration = types.clone().find(|item| item.id == root)?;
+    let declaration = types.unique(root)?;
     let fields = declaration.shape.record_fields()?;
     let size = crate::reference_storage_size(types.clone(), root)?;
     let mut leaves = Vec::with_capacity(fields.len());

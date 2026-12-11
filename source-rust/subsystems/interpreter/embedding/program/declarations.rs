@@ -169,6 +169,21 @@ impl<'storage> ProgramDeclarations<'storage, StructuralTypeDeclaration> {
         }
         None
     }
+
+    /// Indexed O(depth * log T) equivalent of
+    /// `terminal_semantics::scalar_array_leaf_path(self.values(), root, ordinal)`.
+    pub(crate) fn scalar_array_leaf_path(
+        &self,
+        root: semantic_vocabulary::StructuralTypeId,
+        ordinal: u64,
+    ) -> Option<Vec<terminal_psi::StructuralPathSegment>> {
+        terminal_semantics::scalar_array_leaf_path_with(
+            *self,
+            self.declarations.len(),
+            root,
+            ordinal,
+        )
+    }
 }
 
 impl<'storage> terminal_semantics::StructuralDeclarations<'storage>

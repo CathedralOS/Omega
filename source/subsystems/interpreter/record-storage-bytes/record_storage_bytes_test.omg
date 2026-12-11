@@ -1,3 +1,4 @@
+use byte_carrier_and_membership_presentation.omg as bcmp;
 use byte_fields.omg as bf;
 use constructor_storage.omg as cs;
 
@@ -225,4 +226,129 @@ machine test_resident_field_bindings_short_circuit_and_overlap()
 
     assert_true(|cs|::resident_field_has_bindings_check(1u64, empty_bindings, sibling) && |cs|::resident_field_has_bindings_check(0u64, bindings, ancestor)
         && !|cs|::resident_field_has_bindings_check(0u64, bindings, sibling) && !|cs|::resident_field_has_bindings_check(0u64, bindings, foreign));
+}
+
+machine test_byte_carrier_layout_sorted_array_path_and_membership_presentation()
+    satisfies RecordStorageBytesTests::run
+    crashes? Trap
+{
+    // 1. Byte-carrier scalar leaf layout validation & fits_at.
+    let valid_fields: [|bcmp|::ByteCarrierFieldSpec; 3] = [
+        |bcmp|::ByteCarrierFieldSpec {
+            is_erased: false,
+            carrier_kind: |bcmp|::FIELD_CARRIER_BOOLEAN,
+            has_known_bit_width: true,
+            bit_width: 8u64,
+            logical_matches_stored: true,
+            byte_offset: 0u64
+        },
+        |bcmp|::ByteCarrierFieldSpec {
+            is_erased: false,
+            carrier_kind: |bcmp|::FIELD_CARRIER_INTEGER,
+            has_known_bit_width: true,
+            bit_width: 32u64,
+            logical_matches_stored: true,
+            byte_offset: 4u64
+        },
+        |bcmp|::ByteCarrierFieldSpec {
+            is_erased: false,
+            carrier_kind: |bcmp|::FIELD_CARRIER_BOUNDED_INTEGER,
+            has_known_bit_width: true,
+            bit_width: 16u64,
+            logical_matches_stored: true,
+            byte_offset: 8u64
+        }
+    ];
+    assert_true(|bcmp|::validate_byte_carrier_fields(@valid_fields[..], 3u64, 12u64));
+    assert_true(!|bcmp|::validate_byte_carrier_fields(@valid_fields[..], 3u64, 9u64));
+    assert_true(|bcmp|::fits_byte_carrier_layout_at(4u64, 12u64, 16u64));
+    assert_true(!|bcmp|::fits_byte_carrier_layout_at(5u64, 12u64, 16u64));
+
+    let non_byte_field: [|bcmp|::ByteCarrierFieldSpec; 1] = [|bcmp|::ByteCarrierFieldSpec { is_erased: false, carrier_kind: |bcmp|::FIELD_CARRIER_INTEGER, has_known_bit_width: true, bit_width: 13u64, logical_matches_stored: true, byte_offset: 0u64 }];
+    assert_true(!|bcmp|::validate_byte_carrier_fields(@non_byte_field[..], 1u64, 8u64));
+
+    // 2. O(depth * log T) sorted FixedArray leaf coordinate resolution.
+    // Sorted types: id 10 = PrimitiveScalar, id 20 = FixedArray[4] of 10, id 30 = FixedArray[3] of 20.
+    let sorted_types: [|bcmp|::SortedArrayTypeRow; 3] = [
+        |bcmp|::SortedArrayTypeRow {
+            type_id: 10u64,
+            shape_kind: |bcmp|::SHAPE_PRIMITIVE_SCALAR,
+            element_type_id: 0u64,
+            has_literal_length: false,
+            literal_length: 0u64
+        },
+        |bcmp|::SortedArrayTypeRow {
+            type_id: 20u64,
+            shape_kind: |bcmp|::SHAPE_FIXED_ARRAY,
+            element_type_id: 10u64,
+            has_literal_length: true,
+            literal_length: 4u64
+        },
+        |bcmp|::SortedArrayTypeRow {
+            type_id: 30u64,
+            shape_kind: |bcmp|::SHAPE_FIXED_ARRAY,
+            element_type_id: 20u64,
+            has_literal_length: true,
+            literal_length: 3u64
+        }
+    ];
+    mutable dims_scratch: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable coords_out: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    // Ordinal 9 in [3, 4] -> (2, 1) since 2*4 + 1 = 9.
+    let path_res: |bcmp|::ArrayLeafPathResult = |bcmp|::resolve_scalar_array_leaf_coordinates(
+        @sorted_types[..],
+        3u64,
+        30u64,
+        9u64,
+        @mutable dims_scratch[..],
+        @mutable coords_out[..]
+    );
+    assert_true(path_res.is_valid && path_res.dimension_count == 2u64 && path_res.total_leaf_count == 12u64 && coords_out[0u64] == 2u64 && coords_out[1u64] == 1u64);
+    let oob_res: |bcmp|::ArrayLeafPathResult = |bcmp|::resolve_scalar_array_leaf_coordinates(
+        @sorted_types[..],
+        3u64,
+        30u64,
+        12u64,
+        @mutable dims_scratch[..],
+        @mutable coords_out[..]
+    );
+    assert_true(!oob_res.is_valid);
+
+    // 3. Structural domain membership presentation (identity, unique transfer, changed carrier, ambiguous).
+    let domains: [|bcmp|::DomainTheoryRow; 4] = [
+        |bcmp|::DomainTheoryRow {
+            domain_id: 1u64,
+            carrier_type_id: 100u64,
+            semantic_domain_id: 5u64,
+            theory_fingerprint: 777u64
+        },
+        |bcmp|::DomainTheoryRow {
+            domain_id: 2u64,
+            carrier_type_id: 200u64,
+            semantic_domain_id: 5u64,
+            theory_fingerprint: 777u64
+        },
+        |bcmp|::DomainTheoryRow {
+            domain_id: 3u64,
+            carrier_type_id: 300u64,
+            semantic_domain_id: 5u64,
+            theory_fingerprint: 777u64
+        },
+        |bcmp|::DomainTheoryRow {
+            domain_id: 4u64,
+            carrier_type_id: 300u64,
+            semantic_domain_id: 5u64,
+            theory_fingerprint: 777u64
+        }
+    ];
+    let same_carrier: |bcmp|::MembershipPresentationResult = |bcmp|::present_structural_domain_membership(@domains[..], 4u64, 1u64, 100u64, false);
+    assert_true(same_carrier.status == |bcmp|::PRESENT_OK && same_carrier.destination_domain_id == 1u64);
+    let unique_dest: |bcmp|::MembershipPresentationResult = |bcmp|::present_structural_domain_membership(@domains[..], 4u64, 1u64, 200u64, true);
+    assert_true(unique_dest.status == |bcmp|::PRESENT_OK && unique_dest.destination_domain_id == 2u64);
+    let changed: |bcmp|::MembershipPresentationResult = |bcmp|::present_structural_domain_membership(@domains[..], 4u64, 1u64, 200u64, false);
+    assert_true(changed.status == |bcmp|::PRESENT_CHANGED_CARRIER);
+    let ambiguous: |bcmp|::MembershipPresentationResult = |bcmp|::present_structural_domain_membership(@domains[..], 4u64, 1u64, 300u64, true);
+    assert_true(ambiguous.status == |bcmp|::PRESENT_AMBIGUOUS_DESTINATION);
+    let missing_dest: |bcmp|::MembershipPresentationResult = |bcmp|::present_structural_domain_membership(@domains[..], 4u64, 1u64, 999u64, true);
+    assert_true(missing_dest.status == |bcmp|::PRESENT_MISSING_DESTINATION);
 }

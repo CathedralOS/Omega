@@ -7,7 +7,7 @@ use terminal_psi::{
 
 pub fn structural_store_value_admitted<'types>(
     machine: &TerminalMachine,
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     disposition: StructuralStoreDisposition,
     value: PlaceId,
 ) -> bool {

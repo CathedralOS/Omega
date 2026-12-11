@@ -201,7 +201,7 @@ impl TerminalExecution<'_> {
             return Err(malformed());
         }
         terminal_semantics::present_structural_memberships(
-            self.structural_types().values(),
+            self.structural_types(),
             self.program.catalogs.types.structural_domains.iter(),
             expected,
             &mut value.qualifications,

@@ -15,7 +15,7 @@ impl TerminalExecution<'_> {
         let module = &self.program.catalogs;
         let preserves = |root, whole: &[_], projected: &[_]| {
             terminal_semantics::scalar_field_store_preserves_domain_content(
-                self.structural_types().values(),
+                self.structural_types(),
                 module.types.structural_domains.iter(),
                 &module.identities,
                 root,
@@ -24,7 +24,7 @@ impl TerminalExecution<'_> {
                 path,
                 field,
             ) && terminal_semantics::scalar_field_store_preserves_content(
-                self.structural_types().values(),
+                self.structural_types(),
                 module.types.structural_domains.iter(),
                 &module.identities,
                 root,
@@ -440,7 +440,7 @@ impl TerminalExecution<'_> {
         let machine = self.program.machine(self.current_machine)?;
         if !terminal_semantics::structural_store_value_admitted(
             machine,
-            self.structural_types().values(),
+            self.structural_types(),
             disposition,
             value.place,
         ) {

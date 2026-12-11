@@ -1,10 +1,8 @@
 use semantic_vocabulary::{StructuralDomainId, StructuralTypeId};
-use terminal_psi::{
-    StructuralDomainDeclaration, StructuralPathQualification, StructuralTypeDeclaration,
-};
+use terminal_psi::{StructuralDomainDeclaration, StructuralPathQualification};
 
 pub fn present_structural_memberships<'types, 'domains>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     domains: impl Iterator<Item = &'domains StructuralDomainDeclaration> + Clone,
     destination: StructuralTypeId,
     whole: &mut Vec<StructuralDomainId>,
@@ -21,7 +19,7 @@ pub fn present_structural_memberships<'types, 'domains>(
 }
 
 pub(crate) fn present_structural_membership_contract<'types, 'domains>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     domains: impl Iterator<Item = &'domains StructuralDomainDeclaration> + Clone,
     destination: StructuralTypeId,
     whole: &mut Vec<StructuralDomainId>,

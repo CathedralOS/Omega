@@ -1057,7 +1057,7 @@ impl TerminalExecution<'_> {
         };
         let mut value = value;
         terminal_semantics::present_structural_memberships(
-            self.structural_types().values(),
+            self.structural_types(),
             self.program.catalogs.types.structural_domains.iter(),
             parameter.structural_type,
             &mut value.qualifications,

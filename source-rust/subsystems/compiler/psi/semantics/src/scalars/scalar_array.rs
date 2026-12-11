@@ -242,12 +242,7 @@ pub fn packed_integer_array_type<'types>(
             | AlignRightBytesU8x32 { count: 0..=15 },
             _,
         ) => (IntegerSign::Unsigned, 8, 32),
-        (
-            ShuffleI16x8 { .. }
-            | AlignRightBytesU8x16 { .. }
-            | AlignRightBytesU8x32 { .. },
-            _,
-        )
+        (ShuffleI16x8 { .. } | AlignRightBytesU8x16 { .. } | AlignRightBytesU8x32 { .. }, _)
         | (_, PackedArrayRole::ThirdInput) => return None,
     };
     packed_array_lane_type(types, root, sign, bits, lanes)
@@ -777,7 +772,7 @@ pub(crate) fn scalar_array_leaf_path_indexed(
     scalar_array_leaf_path_with(types, types.len(), root, ordinal)
 }
 
-fn scalar_array_leaf_path_with<'types>(
+pub fn scalar_array_leaf_path_with<'types>(
     types: impl crate::StructuralDeclarations<'types>,
     limit: usize,
     root: StructuralTypeId,
