@@ -180,19 +180,31 @@ impl<Contains: FnMut(PackageKeyIdentity) -> bool> Visitor<Contains> {
         if digest.len() != 64 {
             return Err(Error::MalformedIdentity);
         }
-        let mut bytes = [0; 32];
-        for (slot, pair) in bytes.iter_mut().zip(digest.as_bytes().as_chunks::<2>().0) {
-            let digit = |byte| match byte {
-                b'0'..=b'9' => Ok(byte - b'0'),
-                b'a'..=b'f' => Ok(byte - b'a' + 10),
-                _ => Err(Error::MalformedIdentity),
-            };
-            *slot = digit(pair[0])? * 16 + digit(pair[1])?;
-        }
         match kind {
-            "package" => self
-                .package(PackageKeyIdentity::from_digest(bytes).ok_or(Error::MalformedIdentity)?),
-            "toolchain-source" => Ok(()),
+            "package" => {
+                let mut bytes = [0; 32];
+                for (slot, pair) in bytes.iter_mut().zip(digest.as_bytes().as_chunks::<2>().0) {
+                    let digit = |byte| match byte {
+                        b'0'..=b'9' => Ok(byte - b'0'),
+                        b'a'..=b'f' => Ok(byte - b'a' + 10),
+                        _ => Err(Error::MalformedIdentity),
+                    };
+                    *slot = digit(pair[0])? * 16 + digit(pair[1])?;
+                }
+                self.package(
+                    PackageKeyIdentity::from_digest(bytes).ok_or(Error::MalformedIdentity)?,
+                )
+            }
+            "toolchain-source" => {
+                if digest
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+                {
+                    Ok(())
+                } else {
+                    Err(Error::MalformedIdentity)
+                }
+            }
             _ => Err(Error::MalformedIdentity),
         }
     }
@@ -400,7 +412,11 @@ impl MalformedIdentityExcerpt {
         }
         start = start.min(end);
         let window = &identity[start..end];
-        let text = if window.chars().any(char::is_control) {
+        let text = if window.bytes().all(|byte| (0x20..=0x7e).contains(&byte))
+            || !window.chars().any(char::is_control)
+        {
+            window.to_owned()
+        } else {
             window
                 .chars()
                 .map(|character| {
@@ -411,8 +427,6 @@ impl MalformedIdentityExcerpt {
                     }
                 })
                 .collect()
-        } else {
-            window.to_owned()
         };
         Self {
             field,

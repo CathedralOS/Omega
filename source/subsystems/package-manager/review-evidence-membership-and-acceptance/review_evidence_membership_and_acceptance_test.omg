@@ -1,0 +1,161 @@
+// Functional tests for `pm_review_evidence_membership_and_acceptance`.
+
+use review_evidence_membership_and_acceptance.omg as ma;
+
+public data Bufs {
+    digest: [u8; 32];
+    budget: |ma|::VisitorBudget;
+    accepted: [|ma|::PermRow; 3];
+    candidate: [|ma|::PermRow; 3];
+    scratch_cand: [|ma|::PermRow; 3];
+    scratch_acc: [|ma|::PermRow; 3];
+}
+
+public trait ReviewEvidenceMembershipAndAcceptanceTests {
+    machine run(
+        bufs: @mutable Bufs
+    )
+        crashes? Trap;
+}
+
+public data TestFn = machine(bufs: @mutable Bufs) crashes? Trap;
+
+public machine with_bufs<const Test: TestFn>()
+    crashes? Trap
+{
+    mutable bufs: Bufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_fields_ordinals_owners_and_budgets(
+    bufs: @mutable Bufs
+)
+    satisfies ReviewEvidenceMembershipAndAcceptanceTests::run
+    crashes? Trap
+{
+    // Length-framed fields: "14:signature-type3:abc"
+    let framed: @[u8] = "14:signature-type3:abc";
+    let f1: |ma|::FieldSlice = |ma|::parse_next_field(framed, 0);
+    require_true(f1.ok && f1.val_start == 3 && f1.val_len == 14 && f1.next_cursor == 17);
+    let f2: |ma|::FieldSlice = |ma|::parse_next_field(framed, f1.next_cursor);
+    require_true(f2.ok && f2.val_start == 19 && f2.val_len == 3 && f2.next_cursor == 22);
+
+    // Leading zero rejected
+    let bad_lz: @[u8] = "01:a";
+    require_true(!|ma|::parse_next_field(bad_lz, 0).ok);
+
+    // Canonical u32 ordinals
+    let o0: @[u8] = "0";
+    let o42: @[u8] = "42";
+    let o_lz: @[u8] = "042";
+    let o_over: @[u8] = "4294967296";
+    require_true(|ma|::parse_canonical_u32_ordinal(o0));
+    require_true(|ma|::parse_canonical_u32_ordinal(o42));
+    require_true(!|ma|::parse_canonical_u32_ordinal(o_lz));
+    require_true(!|ma|::parse_canonical_u32_ordinal(o_over));
+
+    // Prefix-first owner labels
+    let pkg_ok: @[u8] = "package:0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20";
+    require_true(|ma|::parse_owner_label(pkg_ok, @mutable bufs.digest[..]) == |ma|::OWNER_PACKAGE);
+    require_true(bufs.digest[0] == 1 && bufs.digest[31] == 32);
+
+    // All-zero package digest rejected
+    let pkg_zero: @[u8] = "package:0000000000000000000000000000000000000000000000000000000000000000";
+    require_true(|ma|::parse_owner_label(pkg_zero, @mutable bufs.digest[..]) == |ma|::OWNER_ERR_MALFORMED);
+
+    // Toolchain-source valid and uppercase hex rejected
+    let tc_ok: @[u8] = "toolchain-source:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    require_true(|ma|::parse_owner_label(tc_ok, @mutable bufs.digest[..]) == |ma|::OWNER_TOOLCHAIN_SOURCE);
+    let tc_bad: @[u8] = "toolchain-source:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    require_true(|ma|::parse_owner_label(tc_bad, @mutable bufs.digest[..]) == |ma|::OWNER_ERR_MALFORMED);
+
+    // Visitor budgets & excerpt window
+    let limits: |ma|::MembershipLimits = |ma|::clamp_membership_limits(|ma|::MembershipLimits {
+        maximum_owned_bytes: 100,
+        maximum_identity_nodes: 2,
+        maximum_depth: 1
+    });
+    bufs.budget.owned_bytes = 0;
+    bufs.budget.identity_nodes = 0;
+    bufs.budget.depth = 0;
+    require_true(|ma|::visitor_enter_node(@mutable bufs.budget, limits) == |ma|::VISIT_OK);
+    require_true(|ma|::visitor_enter_node(@mutable bufs.budget, limits) == |ma|::VISIT_ERR_NESTING_LIMIT);
+    require_true(|ma|::visitor_reserve_bytes(@mutable bufs.budget, limits, 60) == |ma|::VISIT_OK);
+    require_true(|ma|::visitor_reserve_bytes(@mutable bufs.budget, limits, 50) == |ma|::VISIT_ERR_OWNED_BYTES_LIMIT);
+
+    let win: |ma|::ExcerptWindow = |ma|::compute_excerpt_window(1000, true, 500);
+    require_true(win.start == 308 && win.end == 564);
+}
+
+machine test_permission_acceptance_comparison(
+    bufs: @mutable Bufs
+)
+    satisfies ReviewEvidenceMembershipAndAcceptanceTests::run
+    crashes? Trap
+{
+    require_true(|ma|::check_acceptance_subject(|ma|::PACKAGE_POLICY_ROW_VERSION, 1, 1, 5, 5) == |ma|::ACCEPT_OK);
+    require_true(|ma|::check_acceptance_subject(11, 1, 1, 5, 5) == |ma|::ACCEPT_ERR_OBSOLETE_SCHEMA);
+    require_true(|ma|::check_acceptance_subject(|ma|::PACKAGE_POLICY_ROW_VERSION, 1, 2, 5, 5) == |ma|::ACCEPT_ERR_SUBJECT_MISMATCH);
+
+    // Empty-empty fast path
+    let empty_res: |ma|::CompareResult = |ma|::compare_permission_rows(
+        @bufs.accepted[0..0],
+        @bufs.candidate[0..0],
+        @mutable bufs.scratch_cand[..],
+        @mutable bufs.scratch_acc[..]
+    );
+    require_true(empty_res.status == |ma|::ACCEPT_OK);
+
+    // Reordered matching sets succeed after sort comparison
+    bufs.accepted[0] = |ma|::PermRow { is_component: false, key_hash: 10, text_hash: 100 };
+    bufs.accepted[1] = |ma|::PermRow { is_component: true, key_hash: 20, text_hash: 200 };
+    bufs.accepted[2] = |ma|::PermRow { is_component: false, key_hash: 30, text_hash: 300 };
+
+    bufs.candidate[0] = |ma|::PermRow { is_component: false, key_hash: 30, text_hash: 300 };
+    bufs.candidate[1] = |ma|::PermRow { is_component: false, key_hash: 10, text_hash: 100 };
+    bufs.candidate[2] = |ma|::PermRow { is_component: true, key_hash: 20, text_hash: 200 };
+
+    let ok_res: |ma|::CompareResult = |ma|::compare_permission_rows(
+        @bufs.accepted[..],
+        @bufs.candidate[..],
+        @mutable bufs.scratch_cand[..],
+        @mutable bufs.scratch_acc[..]
+    );
+    require_true(ok_res.status == |ma|::ACCEPT_OK);
+
+    // Both-sorted mismatch takes fast reject path
+    bufs.candidate[0] = |ma|::PermRow { is_component: false, key_hash: 10, text_hash: 100 };
+    bufs.candidate[1] = |ma|::PermRow { is_component: true, key_hash: 20, text_hash: 200 };
+    bufs.candidate[2] = |ma|::PermRow { is_component: false, key_hash: 30, text_hash: 999 };
+    let diff_res: |ma|::CompareResult = |ma|::compare_permission_rows(
+        @bufs.accepted[..],
+        @bufs.candidate[..],
+        @mutable bufs.scratch_cand[..],
+        @mutable bufs.scratch_acc[..]
+    );
+    require_true(diff_res.status == |ma|::ACCEPT_ERR_POLICY_DIFFERS);
+
+    // Unaccepted component assumption reports specific error + count
+    bufs.candidate[1].text_hash = 777;
+    let comp_res: |ma|::CompareResult = |ma|::compare_permission_rows(
+        @bufs.accepted[..],
+        @bufs.candidate[..],
+        @mutable bufs.scratch_cand[..],
+        @mutable bufs.scratch_acc[..]
+    );
+    require_true(comp_res.status == |ma|::ACCEPT_ERR_UNACCEPTED_COMPONENT && comp_res.unaccepted_components == 1);
+}
