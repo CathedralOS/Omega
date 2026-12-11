@@ -1272,14 +1272,18 @@ impl Denotation {
     pub(super) fn prove_closed_nonneg_bitwise(
         &mut self,
         is_and: bool,
-        a: u128,
-        b: u128,
+        left_value: u128,
+        right_value: u128,
         left_t: TermHandle,
         right_t: TermHandle,
     ) -> Result<Option<(TermHandle, TermHandle)>, BoundedDenotationError> {
-        let res = if is_and { a & b } else { a | b };
-        let res_big = BigInt::from_u128(res);
-        if !closed_predicates::PredicateBudget::admits_literal_bits(res_big.bit_length()) {
+        let bitwise_result = if is_and {
+            left_value & right_value
+        } else {
+            left_value | right_value
+        };
+        let result_integer = BigInt::from_u128(bitwise_result);
+        if !closed_predicates::PredicateBudget::admits_literal_bits(result_integer.bit_length()) {
             return Ok(None);
         }
         let (core, order, _, _, _, bw_laws) = self.integer_bitwise_laws()?;
@@ -1287,7 +1291,7 @@ impl Denotation {
         let dbl = self.constant(core.int_double);
         let odd = self.constant(core.int_odd);
         let zero = self.binary_term(false, 0)?;
-        let res_t = self.math_literal(res_big)?;
+        let result_term = self.math_literal(result_integer)?;
 
         let applied_u128 = |s: &mut Self, v: u128| -> Result<TermHandle, BoundedDenotationError> {
             let mut cur = zero;
@@ -1295,8 +1299,8 @@ impl Denotation {
                 return Ok(cur);
             }
             let bits = 128 - v.leading_zeros();
-            for shift_idx in (0..bits).rev() {
-                let bit = ((v >> shift_idx) & 1) != 0;
+            for bit_index in (0..bits).rev() {
+                let bit = ((v >> bit_index) & 1) != 0;
                 cur = s.app(if bit { odd } else { dbl }, cur);
             }
             Ok(cur)
@@ -1308,8 +1312,8 @@ impl Denotation {
                 return Ok(cur_h);
             }
             let bits = 128 - v.leading_zeros();
-            for shift_idx in (0..bits).rev() {
-                let bit = ((v >> shift_idx) & 1) != 0;
+            for bit_index in (0..bits).rev() {
+                let bit = ((v >> bit_index) & 1) != 0;
                 let next_t = s.app(if bit { odd } else { dbl }, cur_t);
                 let eq_next = s.refl(int, next_t);
                 let decl = if bit {
@@ -1326,14 +1330,14 @@ impl Denotation {
             Ok(cur_h)
         };
 
-        let eq = if a == 0 {
+        let eq = if left_value == 0 {
             let head = self.constant(if is_and {
                 bw_laws.int_and_zero_left
             } else {
                 bw_laws.int_or_zero_left
             });
             self.app(head, right_t)
-        } else if b == 0 {
+        } else if right_value == 0 {
             let head = self.constant(if is_and {
                 bw_laws.int_and_zero_right
             } else {
@@ -1343,7 +1347,7 @@ impl Denotation {
         } else {
             let mut a_bits = Vec::new();
             let mut b_bits = Vec::new();
-            let (mut ta, mut tb) = (a, b);
+            let (mut ta, mut tb) = (left_value, right_value);
             while ta > 0 && tb > 0 {
                 a_bits.push((ta & 1) != 0);
                 b_bits.push((tb & 1) != 0);
@@ -1433,10 +1437,10 @@ impl Denotation {
             }
             cur_eq
         };
-        Ok(Some((res_t, eq)))
+        Ok(Some((result_term, eq)))
     }
 
-    /// Discharge a `Two` equality goal from a conjunction (`Sigma`) of integer relations
+    /// Discharge left_value `Two` equality goal from left_value conjunction (`Sigma`) of integer relations
     /// and/or `Two` equalities by converting each conjunct into `Id Two` rewrite equations
     /// and reducing the rewritten boolean goal.
     pub(super) fn conjunction_to_two(

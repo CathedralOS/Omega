@@ -421,12 +421,12 @@ impl Denotation {
         }
         for _ in 0..4 {
             let mut changed = false;
-            let len = ctx.len();
-            for idx in 0..len {
+            let context_length = ctx.len();
+            for context_index in 0..context_length {
                 if ctx.len() >= MAX_CTX {
                     break;
                 }
-                let (h_ty, h_ev) = ctx[idx];
+                let (h_ty, h_ev) = ctx[context_index];
                 let Some((c, l, r)) = self.identity_parts(h_ty) else {
                     continue;
                 };
@@ -533,12 +533,12 @@ impl Denotation {
 
         // Promote `Id Two cmp_app lit` into integer relations (with cycle-free guard for `!=`).
         if let Some(ops) = self.tables.integer_theory.compare_ops() {
-            let len = ctx.len();
-            for idx in 0..len {
+            let context_length = ctx.len();
+            for context_index in 0..context_length {
                 if ctx.len() >= MAX_CTX {
                     break;
                 }
-                let (h_ty, h_ev) = ctx[idx];
+                let (h_ty, h_ev) = ctx[context_index];
                 let Some((c, l, r)) = self.identity_parts(h_ty) else {
                     continue;
                 };
