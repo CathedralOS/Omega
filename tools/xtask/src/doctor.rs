@@ -408,12 +408,12 @@ pub fn collect_checks(root: &Path) -> Vec<CheckEntry> {
 
 pub fn run(args: &[String]) -> Result<(), u8> {
     let mut json_path: Option<PathBuf> = None;
-    let mut i = 0;
-    while i < args.len() {
-        match args[i].as_str() {
+    let mut argument_index = 0;
+    while argument_index < args.len() {
+        match args[argument_index].as_str() {
             "--json" => {
-                i += 1;
-                let Some(path) = args.get(i) else {
+                argument_index += 1;
+                let Some(path) = args.get(argument_index) else {
                     eprintln!("doctor: `--json` requires a path");
                     return Err(2);
                 };
@@ -428,13 +428,13 @@ pub fn run(args: &[String]) -> Result<(), u8> {
                 return Err(2);
             }
         }
-        i += 1;
+        argument_index += 1;
     }
 
     let root = repo_root()?;
     let checks = collect_checks(&root);
-    let failed = checks.iter().filter(|c| c.status == "fail").count();
-    let warned = checks.iter().filter(|c| c.status == "warn").count();
+    let failed = checks.iter().filter(|check| check.status == "fail").count();
+    let warned = checks.iter().filter(|check| check.status == "warn").count();
 
     for entry in &checks {
         let mut line = format!("{:>4}  {}: {}", entry.status, entry.name, entry.detail);
