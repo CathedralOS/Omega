@@ -1,0 +1,8 @@
+use call_operations_test.omg as cotest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_wire_call_operations" };
+    _ = builder.tests.group::<|cotest|::CallOperationsTests::run>();
+}
