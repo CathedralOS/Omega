@@ -171,15 +171,31 @@ impl ReferenceCompletionError {
     }
 }
 
-pub fn validate_reference_result_completion<Identity: PartialEq>(
+fn lookup_occurrence<Identity: Ord>(
+    id_index: &[(&Identity, usize)],
+    target: &Identity,
+) -> Option<usize> {
+    id_index
+        .binary_search_by(|&(identity, _)| identity.cmp(target))
+        .ok()
+        .map(|slot| id_index[slot].1)
+}
+
+pub fn validate_reference_result_completion<Identity: Ord>(
     occurrences: &[ReferenceCompletionOccurrence<'_, Identity>],
 ) -> Result<(), ReferenceCompletionError> {
-    for (position, occurrence) in occurrences.iter().enumerate() {
-        if occurrences[..position]
-            .iter()
-            .any(|previous| previous.identity == occurrence.identity)
-        {
-            return Err(ReferenceCompletionError::DuplicateOccurrence);
+    let mut id_index: Vec<(&Identity, usize)> = occurrences
+        .iter()
+        .enumerate()
+        .map(|(position, occurrence)| (occurrence.identity, position))
+        .collect();
+    if id_index.len() > 1 {
+        let strictly_sorted = id_index.windows(2).all(|pair| pair[0].0 < pair[1].0);
+        if !strictly_sorted {
+            id_index.sort_unstable_by(|a, b| a.0.cmp(b.0));
+            if id_index.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+                return Err(ReferenceCompletionError::DuplicateOccurrence);
+            }
         }
     }
     let mut visited = vec![0u8; occurrences.len()];
@@ -209,9 +225,7 @@ pub fn validate_reference_result_completion<Identity: PartialEq>(
             visited[position] = 1;
             pending.push((position, true));
             for parent in occurrences[position].parents.iter().rev() {
-                let parent_position = occurrences
-                    .iter()
-                    .position(|candidate| candidate.identity == *parent)
+                let parent_position = lookup_occurrence(&id_index, parent)
                     .ok_or(ReferenceCompletionError::MissingParent)?;
                 let parent = &occurrences[parent_position];
                 if !parent.in_caller_storage && (!parent.disposed || parent.returned) {
@@ -225,21 +239,130 @@ pub fn validate_reference_result_completion<Identity: PartialEq>(
         }
     }
     if any_closing {
-        for (position, occurrence) in occurrences.iter().enumerate() {
-            if !closing[position] {
+        for child in occurrences {
+            if child.returned || child.in_caller_storage || child.disposed {
                 continue;
             }
-            if occurrences.iter().any(|child| {
-                child.parents.contains(&occurrence.identity)
-                    && !child.returned
-                    && !child.in_caller_storage
-                    && !child.disposed
-            }) {
+            if child
+                .parents
+                .iter()
+                .any(|parent| lookup_occurrence(&id_index, parent).is_some_and(|pos| closing[pos]))
+            {
                 return Err(ReferenceCompletionError::SurvivingChild);
             }
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn flat_completion_validator_handles_unsorted_ids_and_all_rejections() {
+    let id10 = 10u32;
+    let id20 = 20u32;
+    let id30 = 30u32;
+    let id40 = 40u32;
+    let id99 = 99u32;
+
+    // Valid out-of-order occurrences: 30 (returned) -> 20 (disposed) -> 10 (caller storage).
+    let valid_unsorted = [
+        ReferenceCompletionOccurrence {
+            identity: &id30,
+            parents: vec![&id20],
+            returned: true,
+            in_caller_storage: false,
+            disposed: false,
+        },
+        ReferenceCompletionOccurrence {
+            identity: &id10,
+            parents: vec![],
+            returned: false,
+            in_caller_storage: true,
+            disposed: false,
+        },
+        ReferenceCompletionOccurrence {
+            identity: &id20,
+            parents: vec![&id10],
+            returned: false,
+            in_caller_storage: false,
+            disposed: true,
+        },
+    ];
+    assert_eq!(
+        validate_reference_result_completion(&valid_unsorted),
+        Ok(())
+    );
+
+    // Duplicate identity refused.
+    let dup = [
+        ReferenceCompletionOccurrence {
+            identity: &id20,
+            parents: vec![],
+            returned: false,
+            in_caller_storage: true,
+            disposed: false,
+        },
+        ReferenceCompletionOccurrence {
+            identity: &id20,
+            parents: vec![],
+            returned: false,
+            in_caller_storage: true,
+            disposed: false,
+        },
+    ];
+    assert_eq!(
+        validate_reference_result_completion(&dup),
+        Err(ReferenceCompletionError::DuplicateOccurrence)
+    );
+
+    // Missing parent refused.
+    let missing = [ReferenceCompletionOccurrence {
+        identity: &id30,
+        parents: vec![&id99],
+        returned: true,
+        in_caller_storage: false,
+        disposed: false,
+    }];
+    assert_eq!(
+        validate_reference_result_completion(&missing),
+        Err(ReferenceCompletionError::MissingParent)
+    );
+
+    // Surviving child of closing parent refused.
+    let surviving = [
+        ReferenceCompletionOccurrence {
+            identity: &id30,
+            parents: vec![&id20],
+            returned: true,
+            in_caller_storage: false,
+            disposed: false,
+        },
+        ReferenceCompletionOccurrence {
+            identity: &id40,
+            parents: vec![&id20],
+            returned: false,
+            in_caller_storage: false,
+            disposed: false,
+        },
+        ReferenceCompletionOccurrence {
+            identity: &id10,
+            parents: vec![],
+            returned: false,
+            in_caller_storage: true,
+            disposed: false,
+        },
+        ReferenceCompletionOccurrence {
+            identity: &id20,
+            parents: vec![&id10],
+            returned: false,
+            in_caller_storage: false,
+            disposed: true,
+        },
+    ];
+    assert_eq!(
+        validate_reference_result_completion(&surviving),
+        Err(ReferenceCompletionError::SurvivingChild)
+    );
 }
 
 #[cfg(test)]
