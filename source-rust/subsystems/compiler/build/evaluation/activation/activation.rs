@@ -58,7 +58,9 @@ use terminal_interpreter::{
 };
 
 use crate::build_execution::host::bindings::TerminalBuildBindingHost;
-use crate::build_execution::host::requests::{BuildValidationRequest, IssuedBuildRequest, TerminalBuildRequestHost};
+use crate::build_execution::host::requests::{
+    BuildValidationRequest, IssuedBuildRequest, TerminalBuildRequestHost,
+};
 
 pub(crate) fn measurement() -> build_model::contracts::EvaluationMeasurementIdentity {
     build_model::contracts::EvaluationMeasurementIdentity::TerminalPsi {
@@ -158,7 +160,8 @@ pub struct ReturnedBuild {
     pub(crate) validation_subjects: Vec<crate::build_execution::DependencyValidationSubject>,
     pub(crate) demanded_sources: Vec<BuildDependencySelection>,
     pub(crate) settings: EvaluatedBuildSettings,
-    pub(crate) optimization_report: package_compilation::optimization_requests::OptimizationReportRequest,
+    pub(crate) optimization_report:
+        package_compilation::optimization_requests::OptimizationReportRequest,
     pub(crate) enabled_unsafe_atoms:
         std::collections::BTreeSet<language_core::core_vocabulary::UnsafeAtom>,
     pub(crate) root_bindings: Vec<ProductEntryBinding>,
@@ -184,8 +187,10 @@ impl ReturnedBuild {
         mut resolve: impl FnMut(
             &[IssuedBuildRequest],
             &BuildValidationRequest,
-        )
-            -> Result<crate::build_execution::DependencyValidationSubject, crate::build_execution::CompileFailure>,
+        ) -> Result<
+            crate::build_execution::DependencyValidationSubject,
+            crate::build_execution::CompileFailure,
+        >,
     ) -> Result<(), crate::build_execution::CompileFailure> {
         let prepares_build = self.successor_entry().is_some();
         for request in &self.validation_requests {
@@ -233,13 +238,17 @@ impl ReturnedBuild {
         BuildSourceResult::executed(self)
     }
 
-    pub fn declaration(&self) -> Option<&package_compilation::build_declarations::BuildDeclaration> {
+    pub fn declaration(
+        &self,
+    ) -> Option<&package_compilation::build_declarations::BuildDeclaration> {
         self.destination
             .as_ref()
             .and_then(project::Destination::project)
     }
 
-    pub fn successor_entry(&self) -> Option<&package_compilation::build_declarations::BuildEntryPath> {
+    pub fn successor_entry(
+        &self,
+    ) -> Option<&package_compilation::build_declarations::BuildEntryPath> {
         match self.destination.as_ref()? {
             project::Destination::Successor(path) => Some(path),
             project::Destination::Project(_) => None,
@@ -286,7 +295,8 @@ pub struct TerminalBuildHost {
     execution_purpose: artifacts::compile_timings::counters::BuildExecutionPurpose,
     produced: Arc<ProducedTerminalProgram>,
     accepted: Arc<source_compiler::publication::AcceptedTerminalSource>,
-    providers: Arc<crate::build_execution::admission::provider_execution::BuildProviderInstallation>,
+    providers:
+        Arc<crate::build_execution::admission::provider_execution::BuildProviderInstallation>,
     account: EvaluationInvocationAccount,
     original: TerminalStructuralValue,
     requests: Arc<TerminalBuildRequestHost>,
@@ -304,7 +314,9 @@ impl TerminalBuildHost {
         execution_purpose: artifacts::compile_timings::counters::BuildExecutionPurpose,
         produced: Arc<ProducedTerminalProgram>,
         accepted: Arc<source_compiler::publication::AcceptedTerminalSource>,
-        providers: Arc<crate::build_execution::admission::provider_execution::BuildProviderInstallation>,
+        providers: Arc<
+            crate::build_execution::admission::provider_execution::BuildProviderInstallation,
+        >,
         account: &EvaluationInvocationAccount,
         machine: Arc<package_compilation::build_execution::SelectedBuildMachine>,
         filesystem_scope: &package_compilation::BuildMachineFilesystemScope,
@@ -348,15 +360,16 @@ impl TerminalBuildHost {
             parameter.qualifications.clone(),
         );
         original.projected_qualifications = parameter.projected_qualifications.clone();
-        let filesystem = crate::build_execution::host::filesystem::TerminalBuildFilesystemHost::new(
-            &produced,
-            &original,
-            &providers.imports,
-            account,
-            filesystem_scope,
-            &machine.name,
-            programs.uses_files(),
-        )?;
+        let filesystem =
+            crate::build_execution::host::filesystem::TerminalBuildFilesystemHost::new(
+                &produced,
+                &original,
+                &providers.imports,
+                account,
+                filesystem_scope,
+                &machine.name,
+                programs.uses_files(),
+            )?;
         let requests = TerminalBuildRequestHost::new(
             artifact,
             produced.build_requests(),
@@ -469,13 +482,10 @@ impl TerminalBuildHost {
                 ..Default::default()
             })
             .map_err(describe)?;
+        let module = artifact.module();
         for &(boundary, binding) in &self.providers.host_bindings {
-            let declaration = artifact
-                .module()
-                .interfaces
-                .boundary_machines
-                .iter()
-                .find(|declaration| declaration.id == boundary)
+            let declaration = module
+                .boundary_machine(boundary)
                 .ok_or("Build import has no Terminal declaration")?;
             match binding {
                 crate::build_execution::admission::provider_execution::BuildHostBinding::Request => {
@@ -494,13 +504,9 @@ impl TerminalBuildHost {
             if self.providers.awaited.binary_search(&boundary).is_ok() {
                 continue;
             }
-            let operation = artifact
-                .module()
-                .interfaces
-                .boundary_machines
-                .iter()
-                .find(|declaration| declaration.id == boundary)
-                .and_then(|declaration| artifact.module().identities.text(declaration.identity))
+            let operation = module
+                .boundary_machine(boundary)
+                .and_then(|declaration| module.identities.text(declaration.identity))
                 .ok_or("Build import has no callable identity")?;
             return Err(format!(
                 "Build import `{operation}` has no allowed host operation or installed provider"
@@ -570,25 +576,22 @@ impl TerminalBuildActivation {
             return Err("Product query answer requires a live activation".into());
         }
         self.state = ActivationState::Refused;
-        for selected in dependencies {
-            if selected.purpose != package_compilation::build_declarations::DependencyPurpose::Product
-                || self
-                    .requests
-                    .iter()
-                    .filter(|issued| {
-                        matches!(
-                            issued.request(),
-                            package_compilation::build_declarations::BuildRequest::Dependency {
-                                purpose: package_compilation::build_declarations::DependencyPurpose::Product,
-                                ..
-                            }
-                        )
-                    })
-                    .nth(selected.request_ordinal)
-                    .is_none()
-            {
-                return Err("Product query dependency has no issued Product request".into());
-            }
+        if !dependencies.is_empty() {
+            let product_dependency_count = self
+                .requests
+                .iter()
+                .filter(|issued| {
+                    matches!(
+                        issued.request(),
+                        package_compilation::build_declarations::BuildRequest::Dependency {
+                            purpose:
+                                package_compilation::build_declarations::DependencyPurpose::Product,
+                            ..
+                        }
+                    )
+                })
+                .count();
+            validate_query_dependency_ordinals(dependencies, product_dependency_count)?;
         }
         if request.operation.requires_named_source() {
             let current = self.project_declaration()?;
@@ -613,7 +616,9 @@ impl TerminalBuildActivation {
     }
 
     /// A paused declaration query reads the product currently stored in this activation's plan.
-    pub fn project_declaration(&self) -> Result<package_compilation::build_declarations::BuildDeclaration, String> {
+    pub fn project_declaration(
+        &self,
+    ) -> Result<package_compilation::build_declarations::BuildDeclaration, String> {
         let current = project::destination(
             &self.instance,
             &self.host.machine,
@@ -959,6 +964,53 @@ impl TerminalBuildActivation {
     }
 }
 
+fn validate_query_dependency_ordinals(
+    dependencies: &[BuildDependencySelection],
+    product_dependency_count: usize,
+) -> Result<(), String> {
+    for selected in dependencies {
+        if selected.purpose != package_compilation::build_declarations::DependencyPurpose::Product
+            || selected.request_ordinal >= product_dependency_count
+        {
+            return Err("Product query dependency has no issued Product request".into());
+        }
+    }
+    Ok(())
+}
+
 fn describe(error: impl std::fmt::Debug) -> String {
     format!("Terminal Build: {error:?}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use package_compilation::build_declarations::DependencyPurpose;
+    use semantic_vocabulary::PackageKeyIdentity;
+
+    #[test]
+    fn query_dependency_ordinals_require_product_purpose_within_issued_count() {
+        let pkg = PackageKeyIdentity::from_digest([3; 32]).unwrap();
+        let valid = [
+            BuildDependencySelection {
+                purpose: DependencyPurpose::Product,
+                request_ordinal: 0,
+                package: pkg,
+            },
+            BuildDependencySelection {
+                purpose: DependencyPurpose::Product,
+                request_ordinal: 1,
+                package: pkg,
+            },
+        ];
+        validate_query_dependency_ordinals(&valid, 2).unwrap();
+        assert!(validate_query_dependency_ordinals(&valid, 1).is_err());
+
+        let build_purpose = [BuildDependencySelection {
+            purpose: DependencyPurpose::Build,
+            request_ordinal: 0,
+            package: pkg,
+        }];
+        assert!(validate_query_dependency_ordinals(&build_purpose, 2).is_err());
+    }
 }
