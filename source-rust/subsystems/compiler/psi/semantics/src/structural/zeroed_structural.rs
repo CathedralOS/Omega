@@ -145,15 +145,28 @@ trait ZeroedDeclarations<'types>: Copy {
 struct CollectedDeclarations<'a, 'types> {
     rows: &'a [&'types StructuralTypeDeclaration],
     dense: bool,
+    strictly_sorted: bool,
 }
 
 impl<'a, 'types> CollectedDeclarations<'a, 'types> {
     fn new(rows: &'a [&'types StructuralTypeDeclaration]) -> Self {
-        let dense = rows
-            .iter()
-            .enumerate()
-            .all(|(index, declaration)| declaration.id.get() == (index as u64) + 1);
-        Self { rows, dense }
+        let mut dense = true;
+        let mut strictly_sorted = true;
+        let mut previous_id: Option<StructuralTypeId> = None;
+        for (index, declaration) in rows.iter().enumerate() {
+            if declaration.id.get() != (index as u64) + 1 {
+                dense = false;
+            }
+            if previous_id.is_some_and(|prev| declaration.id <= prev) {
+                strictly_sorted = false;
+            }
+            previous_id = Some(declaration.id);
+        }
+        Self {
+            rows,
+            dense,
+            strictly_sorted,
+        }
     }
 }
 
@@ -166,6 +179,12 @@ impl<'types> ZeroedDeclarations<'types> for CollectedDeclarations<'_, 'types> {
         if self.dense {
             let index = usize::try_from(id.get().checked_sub(1)?).ok()?;
             return (index < self.rows.len()).then_some(index);
+        }
+        if self.strictly_sorted {
+            return self
+                .rows
+                .binary_search_by_key(&id, |declaration| declaration.id)
+                .ok();
         }
         self.rows
             .iter()
@@ -188,6 +207,13 @@ impl<'types> ZeroedDeclarations<'types> for CollectedDeclarations<'_, 'types> {
                 .and_then(|raw| usize::try_from(raw).ok())
                 .and_then(|index| self.rows.get(index))
                 .is_some_and(|declaration| predicate(declaration));
+        }
+        if self.strictly_sorted {
+            return self
+                .rows
+                .binary_search_by_key(&id, |declaration| declaration.id)
+                .ok()
+                .is_some_and(|index| predicate(self.rows[index]));
         }
         self.rows
             .iter()

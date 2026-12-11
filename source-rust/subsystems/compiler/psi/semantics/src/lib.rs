@@ -97,7 +97,9 @@ pub use storage::run_custody::{
 pub use storage::storage_dependencies::{
     inline_storage_extent_dependencies, storage_operand_dependencies,
 };
-pub use storage::structural_locals::validate_vacant_structural_local;
+pub use storage::structural_locals::{
+    validate_vacant_structural_local, validate_vacant_structural_local_declaration,
+};
 pub use structural::nominal_cleanup;
 pub use structural::owned_structure;
 pub(crate) mod exactly_one {

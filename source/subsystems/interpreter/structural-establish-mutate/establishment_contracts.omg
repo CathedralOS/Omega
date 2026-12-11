@@ -1,0 +1,429 @@
+// Vacant structural-local qualification rules, zero-allocation case constructor
+// roster matching, and host-referent resident/reference-path validation.
+// Mirrors:
+//   - source-rust/subsystems/compiler/psi/semantics/src/storage/structural_locals.rs
+//   - source-rust/subsystems/interpreter/instructions/structural/establishment.rs
+
+public const SHAPE_RECORD: u8 = 0u8;
+public const SHAPE_SUM: u8 = 1u8;
+public const SHAPE_MIXED: u8 = 2u8;
+public const SHAPE_REFERENCE: u8 = 3u8;
+public const SHAPE_FIXED_ARRAY: u8 = 4u8;
+public const SHAPE_ELEMENT_VIEW: u8 = 5u8;
+public const SHAPE_BORROWED_BYTE_VIEW: u8 = 6u8;
+public const SHAPE_OTHER: u8 = 7u8;
+
+public const VACANT_LOCAL_OK: u8 = 0u8;
+public const VACANT_LOCAL_INTRODUCES_CUSTODY: u8 = 1u8;
+public const VACANT_LOCAL_INVALID_QUALIFICATIONS: u8 = 2u8;
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED_BORROW: u8 = 1u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
+public const ACCESS_WRITE_ONLY_BORROW: u8 = 3u8;
+
+public const ROSTER_OK: u8 = 0u8;
+public const ROSTER_LENGTH_MISMATCH: u8 = 1u8;
+public const ROSTER_FIELD_MISMATCH: u8 = 2u8;
+public const ROSTER_ERASED_RELEVANCE: u8 = 3u8;
+
+public const RESIDENT_OK: u8 = 0u8;
+public const RESIDENT_INVALID_HEADER: u8 = 1u8;
+public const RESIDENT_UNSORTED_SCALARS: u8 = 2u8;
+public const RESIDENT_COUNT_MISMATCH: u8 = 3u8;
+public const RESIDENT_PATH_MISMATCH: u8 = 4u8;
+
+public data ProjectedQualificationSummary [copy] {
+    starts_with_referent: bool;
+    is_element_membership: bool;
+}
+
+public data CaseFieldSpec [copy] {
+    field_id: u64;
+    is_erased_type: bool;
+    is_erased_relevance: bool;
+}
+
+machine all_projected_start_with_referent(
+    rows: @[ProjectedQualificationSummary],
+    row_index: u64,
+    row_count: u64
+) -> bool
+    requires row_count <= rows.length
+    requires row_index <= row_count
+    reaches none
+    terminates by row_count - row_index
+{
+    match row_index == row_count {
+        true -> true,
+        false ->
+            match rows[row_index].starts_with_referent {
+                false -> false,
+                true -> all_projected_start_with_referent(rows, row_index + 1u64, row_count)
+            }
+    }
+}
+
+machine all_projected_are_element_memberships(
+    rows: @[ProjectedQualificationSummary],
+    row_index: u64,
+    row_count: u64
+) -> bool
+    requires row_count <= rows.length
+    requires row_index <= row_count
+    reaches none
+    terminates by row_count - row_index
+{
+    match row_index == row_count {
+        true -> true,
+        false ->
+            match rows[row_index].is_element_membership {
+                false -> false,
+                true -> all_projected_are_element_memberships(rows, row_index + 1u64, row_count)
+            }
+    }
+}
+
+// Mirrors `terminal_semantics::validate_vacant_structural_local_declaration`.
+public machine validate_vacant_structural_local_contract(
+    shape_kind: u8,
+    claim_count: u64,
+    qualification_establishment_count: u64,
+    whole_qualification_count: u64,
+    projected_rows: @[ProjectedQualificationSummary],
+    projected_count: u64
+) -> u8
+    reaches none
+{
+    match projected_count > projected_rows.length {
+        true -> VACANT_LOCAL_INVALID_QUALIFICATIONS,
+        false ->
+            match claim_count != 0u64 || qualification_establishment_count != 0u64 {
+                true -> VACANT_LOCAL_INTRODUCES_CUSTODY,
+                false -> {
+                    let is_byte_view: bool = shape_kind == SHAPE_BORROWED_BYTE_VIEW;
+                    let is_record_like: bool = (shape_kind == SHAPE_RECORD) || (shape_kind == SHAPE_SUM) || (shape_kind == SHAPE_MIXED);
+                    let declares_contents: bool = match is_record_like {
+                        true -> true,
+                        false ->
+                            match shape_kind == SHAPE_REFERENCE {
+                                true -> all_projected_start_with_referent(projected_rows, 0u64, projected_count),
+                                false ->
+                                    match shape_kind == SHAPE_FIXED_ARRAY || shape_kind == SHAPE_ELEMENT_VIEW {
+                                        true -> all_projected_are_element_memberships(projected_rows, 0u64, projected_count),
+                                        false -> projected_count == 0u64
+                                    }
+                            }
+                    };
+                    match (!declares_contents) || ((whole_qualification_count != 0u64) && (!is_byte_view) && (!is_record_like)) {
+                        true -> VACANT_LOCAL_INVALID_QUALIFICATIONS,
+                        false -> VACANT_LOCAL_OK
+                    }
+                }
+            }
+    }
+}
+
+data RosterPhaseOutcome [copy] {
+    status: u8;
+    next_initializer_index: u64;
+}
+
+machine match_common_fields_loop(
+    common_fields: @[CaseFieldSpec],
+    common_index: u64,
+    common_count: u64,
+    initializer_field_ids: @[u64],
+    initializer_index: u64,
+    initializer_count: u64
+) -> RosterPhaseOutcome
+    requires common_count <= common_fields.length
+    requires common_index <= common_count
+    requires initializer_count <= initializer_field_ids.length
+    requires initializer_index <= initializer_count
+    reaches none
+    terminates by common_count - common_index
+{
+    match common_index == common_count {
+        true -> RosterPhaseOutcome { status: ROSTER_OK, next_initializer_index: initializer_index },
+        false -> {
+            let field_spec: CaseFieldSpec = common_fields[common_index];
+            match field_spec.is_erased_type {
+                true -> match_common_fields_loop(common_fields, common_index + 1u64, common_count, initializer_field_ids, initializer_index, initializer_count),
+                false ->
+                    match initializer_index == initializer_count {
+                        true -> RosterPhaseOutcome {
+                                status: ROSTER_LENGTH_MISMATCH,
+                                next_initializer_index: initializer_index
+                            },
+                        false ->
+                            match initializer_field_ids[initializer_index] != field_spec.field_id {
+                                true -> RosterPhaseOutcome {
+                                        status: ROSTER_FIELD_MISMATCH,
+                                        next_initializer_index: initializer_index
+                                    },
+                                false ->
+                                    match field_spec.is_erased_relevance {
+                                        true -> RosterPhaseOutcome {
+                                                status: ROSTER_ERASED_RELEVANCE,
+                                                next_initializer_index: initializer_index
+                                            },
+                                        false ->
+                                            match_common_fields_loop(
+                                                common_fields,
+                                                common_index + 1u64,
+                                                common_count,
+                                                initializer_field_ids,
+                                                initializer_index + 1u64,
+                                                initializer_count
+                                            )
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine match_case_payload_fields_loop(
+    payload_fields: @[CaseFieldSpec],
+    payload_index: u64,
+    payload_count: u64,
+    initializer_field_ids: @[u64],
+    initializer_index: u64,
+    initializer_count: u64
+) -> RosterPhaseOutcome
+    requires payload_count <= payload_fields.length
+    requires payload_index <= payload_count
+    requires initializer_count <= initializer_field_ids.length
+    requires initializer_index <= initializer_count
+    reaches none
+    terminates by payload_count - payload_index
+{
+    match payload_index == payload_count {
+        true -> RosterPhaseOutcome { status: ROSTER_OK, next_initializer_index: initializer_index },
+        false -> {
+            let field_spec: CaseFieldSpec = payload_fields[payload_index];
+            match field_spec.is_erased_relevance && field_spec.is_erased_type {
+                true ->
+                    match_case_payload_fields_loop(
+                        payload_fields,
+                        payload_index + 1u64,
+                        payload_count,
+                        initializer_field_ids,
+                        initializer_index,
+                        initializer_count
+                    ),
+                false ->
+                    match initializer_index == initializer_count {
+                        true -> RosterPhaseOutcome {
+                                status: ROSTER_LENGTH_MISMATCH,
+                                next_initializer_index: initializer_index
+                            },
+                        false ->
+                            match initializer_field_ids[initializer_index] != field_spec.field_id {
+                                true -> RosterPhaseOutcome {
+                                        status: ROSTER_FIELD_MISMATCH,
+                                        next_initializer_index: initializer_index
+                                    },
+                                false ->
+                                    match field_spec.is_erased_relevance {
+                                        true -> RosterPhaseOutcome {
+                                                status: ROSTER_ERASED_RELEVANCE,
+                                                next_initializer_index: initializer_index
+                                            },
+                                        false ->
+                                            match_case_payload_fields_loop(
+                                                payload_fields,
+                                                payload_index + 1u64,
+                                                payload_count,
+                                                initializer_field_ids,
+                                                initializer_index + 1u64,
+                                                initializer_count
+                                            )
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors zero-allocation chained roster matching in `establish_structural_case`.
+public machine validate_case_constructor_roster(
+    common_fields: @[CaseFieldSpec],
+    common_count: u64,
+    payload_fields: @[CaseFieldSpec],
+    payload_count: u64,
+    initializer_field_ids: @[u64],
+    initializer_count: u64
+) -> u8
+    reaches none
+{
+    match common_count > common_fields.length || payload_count > payload_fields.length || initializer_count > initializer_field_ids.length {
+        true -> ROSTER_LENGTH_MISMATCH,
+        false -> {
+            let common_outcome: RosterPhaseOutcome = match_common_fields_loop(common_fields, 0u64, common_count, initializer_field_ids, 0u64, initializer_count);
+            match common_outcome.status != ROSTER_OK || common_outcome.next_initializer_index > initializer_count {
+                true -> common_outcome.status,
+                false -> {
+                    let payload_outcome: RosterPhaseOutcome = match_case_payload_fields_loop(
+                        payload_fields,
+                        0u64,
+                        payload_count,
+                        initializer_field_ids,
+                        common_outcome.next_initializer_index,
+                        initializer_count
+                    );
+                    match payload_outcome.status != ROSTER_OK {
+                        true -> payload_outcome.status,
+                        false ->
+                            match payload_outcome.next_initializer_index == initializer_count {
+                                true -> ROSTER_OK,
+                                false -> ROSTER_LENGTH_MISMATCH
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine verify_strictly_increasing_loop(
+    keys: @[u64],
+    key_index: u64,
+    key_count: u64,
+    has_previous: bool,
+    previous_key: u64
+) -> bool
+    requires key_count <= keys.length
+    requires key_index <= key_count
+    reaches none
+    terminates by key_count - key_index
+{
+    match key_index == key_count {
+        true -> true,
+        false -> {
+            let current_key: u64 = keys[key_index];
+            match has_previous && current_key <= previous_key {
+                true -> false,
+                false -> verify_strictly_increasing_loop(keys, key_index + 1u64, key_count, true, current_key)
+            }
+        }
+    }
+}
+
+machine verify_strictly_increasing_u64(
+    keys: @[u64],
+    key_index: u64,
+    key_count: u64
+) -> bool
+    requires key_count <= keys.length
+    requires key_index <= key_count
+    reaches none
+{
+    verify_strictly_increasing_loop(keys, key_index, key_count, false, 0u64)
+}
+
+machine verify_lockstep_triple_paths(
+    leaf_path_keys: @[u64],
+    scalar_path_keys: @[u64],
+    value_path_keys: @[u64],
+    entry_index: u64,
+    entry_count: u64
+) -> bool
+    requires entry_count <= leaf_path_keys.length
+    requires entry_count <= scalar_path_keys.length
+    requires entry_count <= value_path_keys.length
+    requires entry_index <= entry_count
+    reaches none
+    terminates by entry_count - entry_index
+{
+    match entry_index == entry_count {
+        true -> true,
+        false -> {
+            let expected: u64 = scalar_path_keys[entry_index];
+            match leaf_path_keys[entry_index] != expected || value_path_keys[entry_index] != expected {
+                true -> false,
+                false -> verify_lockstep_triple_paths(leaf_path_keys, scalar_path_keys, value_path_keys, entry_index + 1u64, entry_count)
+            }
+        }
+    }
+}
+
+// Mirrors `stage_host_referent` Resident payload contract validation.
+public machine validate_resident_host_referent_contract(
+    nested_reference_count: u64,
+    access: u8,
+    requires_erased_establishment: bool,
+    requires_atomic_storage: bool,
+    leaf_path_keys: @[u64],
+    leaf_count: u64,
+    scalar_path_keys: @[u64],
+    scalar_count: u64,
+    value_path_keys: @[u64],
+    value_count: u64
+) -> u8
+    reaches none
+{
+    let access_ok: bool = (access == ACCESS_SHARED_BORROW) || (access == ACCESS_MUTABLE_BORROW);
+    match nested_reference_count != 0u64 || (!access_ok) || requires_erased_establishment || requires_atomic_storage {
+        true -> RESIDENT_INVALID_HEADER,
+        false ->
+            match leaf_count > leaf_path_keys.length || scalar_count > scalar_path_keys.length || value_count > value_path_keys.length {
+                true -> RESIDENT_COUNT_MISMATCH,
+                false ->
+                    match !verify_strictly_increasing_u64(scalar_path_keys, 0u64, scalar_count) {
+                        true -> RESIDENT_UNSORTED_SCALARS,
+                        false ->
+                            match leaf_count != scalar_count || value_count != scalar_count {
+                                true -> RESIDENT_COUNT_MISMATCH,
+                                false ->
+                                    match verify_lockstep_triple_paths(leaf_path_keys, scalar_path_keys, value_path_keys, 0u64, scalar_count) {
+                                        true -> RESIDENT_OK,
+                                        false -> RESIDENT_PATH_MISMATCH
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine verify_lockstep_pair_paths(
+    left_keys: @[u64],
+    right_keys: @[u64],
+    entry_index: u64,
+    entry_count: u64
+) -> bool
+    requires entry_count <= left_keys.length
+    requires entry_count <= right_keys.length
+    requires entry_index <= entry_count
+    reaches none
+    terminates by entry_count - entry_index
+{
+    match entry_index == entry_count {
+        true -> true,
+        false ->
+            match left_keys[entry_index] != right_keys[entry_index] {
+                true -> false,
+                false -> verify_lockstep_pair_paths(left_keys, right_keys, entry_index + 1u64, entry_count)
+            }
+    }
+}
+
+// Mirrors exact sorted reference-path set equality in `stage_host_referent`.
+public machine validate_sorted_reference_path_set(
+    declared_path_keys: @[u64],
+    declared_count: u64,
+    offered_path_keys: @[u64],
+    offered_count: u64
+) -> bool
+    reaches none
+{
+    match declared_count != offered_count || declared_count > declared_path_keys.length || offered_count > offered_path_keys.length {
+        true -> false,
+        false ->
+            verify_strictly_increasing_u64(declared_path_keys, 0u64, declared_count) && verify_strictly_increasing_u64(offered_path_keys, 0u64, offered_count)
+                && verify_lockstep_pair_paths(declared_path_keys, offered_path_keys, 0u64, declared_count)
+    }
+}
