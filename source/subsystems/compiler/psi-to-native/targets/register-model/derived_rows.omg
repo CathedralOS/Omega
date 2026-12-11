@@ -1,0 +1,1619 @@
+// Shared derived-row builders and canonical row comparison for ISA register
+// constraint catalogs (system-call rows, scalar-float call rows, and O(N+M)
+// canonical row mismatch detection).
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/register-model/src/derived_rows.rs` 1:1.
+
+use register_vocabulary.omg as rv;
+use constraint_catalog.omg as cc;
+
+// Status codes for derived-row pool appends.
+public const DERIVED_OK: u8 = 0u8;
+public const DERIVED_ERR_UNKNOWN_VIEW: u8 = 1u8;
+public const DERIVED_ERR_MISSING_BASE_ROW: u8 = 2u8;
+public const DERIVED_ERR_ARITY_OUT_OF_RANGE: u8 = 3u8;
+public const DERIVED_ERR_BUFFER_TOO_SMALL: u8 = 4u8;
+
+public data CanonicalRowMismatch [copy] {
+    has_mismatch: bool;
+    key: |cc|::RegisterConstraintKey;
+}
+
+public data DerivedRowsCursor [copy] {
+    status: u8;
+    row_count: u64;
+    operand_count: u64;
+    unit_count: u64;
+}
+
+// One ISA's Linux supervisor-call registers. Key `position` carries
+// `position / 2` arguments and returns a value when `position` is odd.
+public data SystemCallRoster [copy] {
+    argument_names: [|rv|::SliceRange; 6];
+    result_name: |rv|::SliceRange;
+    clobber_names: |rv|::SliceRange;
+    instruction_pointer_name: |rv|::SliceRange;
+}
+
+// One calling convention's scalar-float call rows. Each input call row,
+// followed again by each mixed input row, becomes the next key in `keys` with
+// one more `Def` operand: `float_result` for the inputs and `integer_result`
+// for the repeated mixed rows.
+public data FloatScalarCallRoster [copy] {
+    inputs: |rv|::SliceRange;
+    mixed: |rv|::SliceRange;
+    keys: |rv|::SliceRange;
+    return_base: |cc|::RegisterConstraintKey;
+    return_key: |cc|::RegisterConstraintKey;
+}
+
+public machine operand_fixed(
+    operand: u16,
+    access: u8,
+    view: |rv|::RegisterView
+) -> |cc|::RegisterOperandConstraint {
+    |cc|::RegisterOperandConstraint {
+        operand: operand,
+        access: access,
+        class_id: view.class_id,
+        has_fixed_view: true,
+        fixed_view: view.id,
+        has_tied_to: false,
+        tied_to: 0u16,
+        early_clobber: false
+    }
+}
+
+public machine operand_allocatable(
+    operand: u16,
+    access: u8,
+    class_id: u16
+) -> |cc|::RegisterOperandConstraint {
+    |cc|::RegisterOperandConstraint {
+        operand: operand,
+        access: access,
+        class_id: class_id,
+        has_fixed_view: false,
+        fixed_view: 0u16,
+        has_tied_to: false,
+        tied_to: 0u16,
+        early_clobber: false
+    }
+}
+
+public machine register_operand_constraint_eq(
+    left: |cc|::RegisterOperandConstraint,
+    right: |cc|::RegisterOperandConstraint
+) -> bool {
+    let fixed_view_matches: bool = left.has_fixed_view == right.has_fixed_view && (!left.has_fixed_view || left.fixed_view == right.fixed_view);
+    let tied_to_matches: bool = left.has_tied_to == right.has_tied_to && (!left.has_tied_to || left.tied_to == right.tied_to);
+    left.operand == right.operand && left.access == right.access && left.class_id == right.class_id && fixed_view_matches && tied_to_matches && left.early_clobber == right.early_clobber
+}
+
+machine operand_slices_eq(
+    left: @[|cc|::RegisterOperandConstraint],
+    right: @[|cc|::RegisterOperandConstraint]
+) -> bool {
+    transition left.length == right.length {
+        true -> walk(left, right, 0u64),
+        _ -> false
+    }
+
+    machine walk(
+        left: @[|cc|::RegisterOperandConstraint],
+        right: @[|cc|::RegisterOperandConstraint],
+        operand_index: u64
+    ) -> bool
+        requires left.length == right.length && operand_index <= left.length
+        terminates by left.length - operand_index
+    {
+        transition operand_index < left.length {
+            true -> {
+                transition register_operand_constraint_eq(left[operand_index], right[operand_index]) {
+                    true -> walk(left, right, operand_index + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+machine unit_range_eq(
+    left_range: |rv|::SliceRange,
+    left_pool: @[u16],
+    right_range: |rv|::SliceRange,
+    right_pool: @[u16]
+) -> bool {
+    transition left_range.start <= left_range.end && left_range.end <= left_pool.length && right_range.start <= right_range.end && right_range.end <= right_pool.length {
+        true -> |rv|::u16_slices_eq(left_pool[left_range.start..left_range.end], right_pool[right_range.start..right_range.end]),
+        _ -> false
+    }
+}
+
+public machine register_instruction_constraint_eq(
+    left_row: |cc|::RegisterInstructionConstraint,
+    left_operands: @[|cc|::RegisterOperandConstraint],
+    left_units: @[u16],
+    right_row: |cc|::RegisterInstructionConstraint,
+    right_operands: @[|cc|::RegisterOperandConstraint],
+    right_units: @[u16]
+) -> bool {
+    transition left_row.id == right_row.id && |cc|::constraint_key_eq(left_row.key, right_row.key) {
+        true -> {
+            transition left_row.operands.start <= left_row.operands.end && left_row.operands.end <= left_operands.length && right_row.operands.start <= right_row.operands.end
+                    && right_row.operands.end <= right_operands.length {
+                true -> {
+                    let ops_match: bool = operand_slices_eq(
+                        left_operands[left_row.operands.start..left_row.operands.end],
+                        right_operands[right_row.operands.start..right_row.operands.end]
+                    );
+                    transition ops_match {
+                        true -> {
+                            let uses_match: bool = unit_range_eq(left_row.implicit_uses, left_units, right_row.implicit_uses, right_units);
+                            let defs_match: bool = unit_range_eq(left_row.implicit_defs, left_units, right_row.implicit_defs, right_units);
+                            let clobbers_match: bool = unit_range_eq(left_row.clobbers, left_units, right_row.clobbers, right_units);
+                            uses_match && defs_match && clobbers_match
+                        },
+                        _ -> false
+                    }
+                },
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+public machine find_view_by_name(
+    model_views: @[|rv|::RegisterView],
+    model_name_pool: @[u8],
+    target_name: @[u8]
+) -> u64 {
+    walk(model_views, model_name_pool, target_name, 0u64)
+
+    machine walk(
+        model_views: @[|rv|::RegisterView],
+        model_name_pool: @[u8],
+        target_name: @[u8],
+        view_index: u64
+    ) -> u64
+        requires view_index <= model_views.length
+        terminates by model_views.length - view_index
+    {
+        transition view_index < model_views.length {
+            true -> {
+                let name_range: |rv|::SliceRange = model_views[view_index].name;
+                transition name_range.start <= name_range.end && name_range.end <= model_name_pool.length {
+                    true -> {
+                        transition |rv|::bytes_eq(target_name, model_name_pool[name_range.start..name_range.end]) {
+                            true -> view_index,
+                            _ -> walk(model_views, model_name_pool, target_name, view_index + 1u64)
+                        }
+                    },
+                    _ -> walk(model_views, model_name_pool, target_name, view_index + 1u64)
+                }
+            },
+            _ -> model_views.length
+        }
+    }
+}
+
+machine find_view_by_range(
+    model_views: @[|rv|::RegisterView],
+    model_name_pool: @[u8],
+    name_range: |rv|::SliceRange,
+    roster_name_pool: @[u8]
+) -> u64 {
+    transition name_range.start <= name_range.end && name_range.end <= roster_name_pool.length {
+        true -> find_view_by_name(model_views, model_name_pool, roster_name_pool[name_range.start..name_range.end]),
+        _ -> model_views.length
+    }
+}
+
+machine keys_non_decreasing(
+    keys: @[|cc|::RegisterConstraintKey]
+) -> bool {
+    transition keys.length <= 1u64 {
+        true -> true,
+        _ -> walk(keys, 0u64)
+    }
+
+    machine walk(
+        keys: @[|cc|::RegisterConstraintKey],
+        key_index: u64
+    ) -> bool
+        requires keys.length >= 2u64 && key_index <= keys.length - 1u64
+        terminates by keys.length - key_index
+    {
+        transition key_index < keys.length - 1u64 {
+            true -> {
+                transition |cc|::constraint_key_cmp(keys[key_index], keys[key_index + 1u64]) <= 0i8 {
+                    true -> walk(keys, key_index + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+machine rows_non_decreasing(
+    rows: @[|cc|::RegisterInstructionConstraint]
+) -> bool {
+    transition rows.length <= 1u64 {
+        true -> true,
+        _ -> walk(rows, 0u64)
+    }
+
+    machine walk(
+        rows: @[|cc|::RegisterInstructionConstraint],
+        row_index: u64
+    ) -> bool
+        requires rows.length >= 2u64 && row_index <= rows.length - 1u64
+        terminates by rows.length - row_index
+    {
+        transition row_index < rows.length - 1u64 {
+            true -> {
+                transition |cc|::constraint_key_cmp(rows[row_index].key, rows[row_index + 1u64].key) <= 0i8 {
+                    true -> walk(rows, row_index + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+machine find_key_sorted(
+    keys: @[|cc|::RegisterConstraintKey],
+    target: |cc|::RegisterConstraintKey
+) -> u64 {
+    bsearch(keys, target, 0u64, keys.length)
+
+    machine bsearch(
+        keys: @[|cc|::RegisterConstraintKey],
+        target: |cc|::RegisterConstraintKey,
+        low_index: u64,
+        high_index: u64
+    ) -> u64
+        requires low_index <= high_index && high_index <= keys.length
+        terminates by high_index - low_index
+    {
+        transition low_index < high_index {
+            true -> {
+                let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
+                let cmp: i8 = |cc|::constraint_key_cmp(keys[mid_index], target);
+                transition cmp == 0i8 {
+                    true -> mid_index,
+                    _ -> {
+                        transition cmp < 0i8 {
+                            true -> {
+                                let next_low: u64 = mid_index + 1u64;
+                                transition next_low <= high_index && high_index - next_low < high_index - low_index {
+                                    true -> bsearch(keys, target, next_low, high_index),
+                                    _ -> keys.length
+                                }
+                            },
+                            _ -> {
+                                transition low_index <= mid_index && mid_index - low_index < high_index - low_index {
+                                    true -> bsearch(keys, target, low_index, mid_index),
+                                    _ -> keys.length
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> keys.length
+        }
+    }
+}
+
+machine advance_row_cursor(
+    rows: @[|cc|::RegisterInstructionConstraint],
+    cursor: u64,
+    target: |cc|::RegisterConstraintKey
+) -> u64
+    requires cursor <= rows.length
+    ensures result <= rows.length
+    terminates by rows.length - cursor
+{
+    transition cursor < rows.length {
+        true -> {
+            transition |cc|::constraint_key_cmp(rows[cursor].key, target) < 0i8 {
+                true -> advance_row_cursor(rows, cursor + 1u64, target),
+                _ -> cursor
+            }
+        },
+        _ -> cursor
+    }
+}
+
+machine advance_key_cursor(
+    keys: @[|cc|::RegisterConstraintKey],
+    cursor: u64,
+    target: |cc|::RegisterConstraintKey
+) -> u64
+    requires cursor <= keys.length
+    ensures result <= keys.length
+    terminates by keys.length - cursor
+{
+    transition cursor < keys.length {
+        true -> {
+            transition |cc|::constraint_key_cmp(keys[cursor], target) < 0i8 {
+                true -> advance_key_cursor(keys, cursor + 1u64, target),
+                _ -> cursor
+            }
+        },
+        _ -> cursor
+    }
+}
+
+// Returns the first required key whose row is missing from `actual` or differs
+// from `canonical`, or else the first row `canonical` does not require.
+public machine canonical_row_mismatch(
+    actual_rows: @[|cc|::RegisterInstructionConstraint],
+    actual_operands: @[|cc|::RegisterOperandConstraint],
+    actual_units: @[u16],
+    canonical_required: @[|cc|::RegisterConstraintKey],
+    canonical_rows: @[|cc|::RegisterInstructionConstraint],
+    canonical_operands: @[|cc|::RegisterOperandConstraint],
+    canonical_units: @[u16]
+) -> CanonicalRowMismatch {
+    let all_sorted: bool = keys_non_decreasing(canonical_required) && rows_non_decreasing(actual_rows) && rows_non_decreasing(canonical_rows);
+    transition all_sorted {
+        true -> {
+            let req_check: CanonicalRowMismatch = merge_required(
+                actual_rows,
+                actual_operands,
+                actual_units,
+                canonical_required,
+                canonical_rows,
+                canonical_operands,
+                canonical_units,
+                0u64,
+                0u64,
+                0u64
+            );
+            transition req_check.has_mismatch {
+                true -> req_check,
+                _ -> merge_unexpected(actual_rows, canonical_required, 0u64, 0u64)
+            }
+        },
+        _ -> {
+            let req_check: CanonicalRowMismatch = search_required(
+                actual_rows,
+                actual_operands,
+                actual_units,
+                canonical_required,
+                canonical_rows,
+                canonical_operands,
+                canonical_units,
+                0u64
+            );
+            transition req_check.has_mismatch {
+                true -> req_check,
+                _ -> search_unexpected(actual_rows, canonical_required, 0u64)
+            }
+        }
+    }
+
+    machine no_mismatch(
+    ) -> CanonicalRowMismatch {
+        CanonicalRowMismatch { has_mismatch: false, key: |cc|::constraint_key(0u8, 0u32) }
+    }
+
+    machine mismatch(
+        key: |cc|::RegisterConstraintKey
+    ) -> CanonicalRowMismatch {
+        CanonicalRowMismatch { has_mismatch: true, key: key }
+    }
+
+    machine merge_required(
+        actual_rows: @[|cc|::RegisterInstructionConstraint],
+        actual_operands: @[|cc|::RegisterOperandConstraint],
+        actual_units: @[u16],
+        canonical_required: @[|cc|::RegisterConstraintKey],
+        canonical_rows: @[|cc|::RegisterInstructionConstraint],
+        canonical_operands: @[|cc|::RegisterOperandConstraint],
+        canonical_units: @[u16],
+        required_index: u64,
+        actual_cursor: u64,
+        canonical_cursor: u64
+    ) -> CanonicalRowMismatch
+        requires required_index <= canonical_required.length && actual_cursor <= actual_rows.length && canonical_cursor <= canonical_rows.length
+        terminates by canonical_required.length - required_index
+    {
+        transition required_index < canonical_required.length {
+            true -> {
+                let key: |cc|::RegisterConstraintKey = canonical_required[required_index];
+                let next_actual: u64 = advance_row_cursor(actual_rows, actual_cursor, key);
+                transition next_actual >= actual_rows.length {
+                    true -> mismatch(key),
+                    _ -> {
+                        transition !|cc|::constraint_key_eq(actual_rows[next_actual].key, key) {
+                            true -> mismatch(key),
+                            _ -> {
+                                let next_canonical: u64 = advance_row_cursor(canonical_rows, canonical_cursor, key);
+                                transition next_canonical >= canonical_rows.length {
+                                    true -> mismatch(key),
+                                    _ -> {
+                                        transition !|cc|::constraint_key_eq(canonical_rows[next_canonical].key, key) {
+                                            true -> mismatch(key),
+                                            _ -> {
+                                                let rows_equal: bool = register_instruction_constraint_eq(
+                                                    actual_rows[next_actual],
+                                                    actual_operands,
+                                                    actual_units,
+                                                    canonical_rows[next_canonical],
+                                                    canonical_operands,
+                                                    canonical_units
+                                                );
+                                                transition !rows_equal {
+                                                    true -> mismatch(key),
+                                                    _ ->
+                                                        merge_required(
+                                                            actual_rows,
+                                                            actual_operands,
+                                                            actual_units,
+                                                            canonical_required,
+                                                            canonical_rows,
+                                                            canonical_operands,
+                                                            canonical_units,
+                                                            required_index + 1u64,
+                                                            next_actual,
+                                                            next_canonical
+                                                        )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> no_mismatch()
+        }
+    }
+
+    machine merge_unexpected(
+        actual_rows: @[|cc|::RegisterInstructionConstraint],
+        canonical_required: @[|cc|::RegisterConstraintKey],
+        row_index: u64,
+        required_cursor: u64
+    ) -> CanonicalRowMismatch
+        requires row_index <= actual_rows.length && required_cursor <= canonical_required.length
+        terminates by actual_rows.length - row_index
+    {
+        transition row_index < actual_rows.length {
+            true -> {
+                let row_key: |cc|::RegisterConstraintKey = actual_rows[row_index].key;
+                let next_req: u64 = advance_key_cursor(canonical_required, required_cursor, row_key);
+                transition next_req >= canonical_required.length {
+                    true -> mismatch(row_key),
+                    _ -> {
+                        transition !|cc|::constraint_key_eq(canonical_required[next_req], row_key) {
+                            true -> mismatch(row_key),
+                            _ -> merge_unexpected(actual_rows, canonical_required, row_index + 1u64, next_req)
+                        }
+                    }
+                }
+            },
+            _ -> no_mismatch()
+        }
+    }
+
+    machine search_required(
+        actual_rows: @[|cc|::RegisterInstructionConstraint],
+        actual_operands: @[|cc|::RegisterOperandConstraint],
+        actual_units: @[u16],
+        canonical_required: @[|cc|::RegisterConstraintKey],
+        canonical_rows: @[|cc|::RegisterInstructionConstraint],
+        canonical_operands: @[|cc|::RegisterOperandConstraint],
+        canonical_units: @[u16],
+        required_index: u64
+    ) -> CanonicalRowMismatch
+        requires required_index <= canonical_required.length
+        terminates by canonical_required.length - required_index
+    {
+        transition required_index < canonical_required.length {
+            true -> {
+                let key: |cc|::RegisterConstraintKey = canonical_required[required_index];
+                let actual_position: u64 = |cc|::find_constraint_by_key_sorted(actual_rows, key);
+                transition actual_position >= actual_rows.length {
+                    true -> mismatch(key),
+                    _ -> {
+                        let expected_position: u64 = |cc|::find_constraint_by_key_sorted(canonical_rows, key);
+                        transition expected_position >= canonical_rows.length {
+                            true -> mismatch(key),
+                            _ -> {
+                                let rows_equal: bool = register_instruction_constraint_eq(
+                                    actual_rows[actual_position],
+                                    actual_operands,
+                                    actual_units,
+                                    canonical_rows[expected_position],
+                                    canonical_operands,
+                                    canonical_units
+                                );
+                                transition !rows_equal {
+                                    true -> mismatch(key),
+                                    _ ->
+                                        search_required(
+                                            actual_rows,
+                                            actual_operands,
+                                            actual_units,
+                                            canonical_required,
+                                            canonical_rows,
+                                            canonical_operands,
+                                            canonical_units,
+                                            required_index + 1u64
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> no_mismatch()
+        }
+    }
+
+    machine search_unexpected(
+        actual_rows: @[|cc|::RegisterInstructionConstraint],
+        canonical_required: @[|cc|::RegisterConstraintKey],
+        row_index: u64
+    ) -> CanonicalRowMismatch
+        requires row_index <= actual_rows.length
+        terminates by actual_rows.length - row_index
+    {
+        transition row_index < actual_rows.length {
+            true -> {
+                let row_key: |cc|::RegisterConstraintKey = actual_rows[row_index].key;
+                let found_index: u64 = find_key_sorted(canonical_required, row_key);
+                transition found_index >= canonical_required.length {
+                    true -> mismatch(row_key),
+                    _ -> search_unexpected(actual_rows, canonical_required, row_index + 1u64)
+                }
+            },
+            _ -> no_mismatch()
+        }
+    }
+}
+
+machine add_within_limit(
+    base: u64,
+    delta: u64,
+    limit: u64
+) -> u64
+    requires base <= limit && delta <= limit - base
+    ensures result <= limit
+{
+    base + delta
+}
+
+data CopyRangeResult [copy] {
+    ok: bool;
+    range: |rv|::SliceRange;
+    next_count: u64;
+}
+
+machine append_units_copy(
+    out_units: @mutable [u16],
+    unit_count: u64,
+    source: @[u16]
+) -> CopyRangeResult
+    requires unit_count <= out_units.length
+    ensures !result.ok || result.next_count <= out_units.length
+{
+    transition source.length <= out_units.length - unit_count {
+        true -> {
+            copy_loop(out_units, unit_count, source, 0u64);
+            CopyRangeResult {
+                ok: true,
+                range: |rv|::SliceRange { start: unit_count, end: unit_count + source.length },
+                next_count: unit_count + source.length
+            }
+        },
+        _ -> CopyRangeResult {
+                ok: false,
+                range: |rv|::SliceRange { start: unit_count, end: unit_count },
+                next_count: unit_count
+            }
+    }
+
+    machine copy_loop(
+        out_units: @mutable [u16],
+        base: u64,
+        source: @[u16],
+        element_index: u64
+    )
+        requires base <= out_units.length && source.length <= out_units.length - base && element_index <= source.length
+        terminates by source.length - element_index
+    {
+        transition element_index < source.length {
+            true -> {
+                out_units[base + element_index] = source[element_index];
+                copy_loop(out_units, base, source, element_index + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine append_system_call_constraints(
+    out_rows: @mutable [|cc|::RegisterInstructionConstraint],
+    out_operands: @mutable [|cc|::RegisterOperandConstraint],
+    out_units: @mutable [u16],
+    cursor: DerivedRowsCursor,
+    model_views: @[|rv|::RegisterView],
+    model_name_pool: @[u8],
+    model_unit_pool: @[u16],
+    keys: @[|cc|::RegisterConstraintKey],
+    roster: SystemCallRoster,
+    clobber_name_ranges: @[|rv|::SliceRange],
+    roster_name_pool: @[u8]
+) -> DerivedRowsCursor
+    requires cursor.row_count <= out_rows.length && cursor.operand_count <= out_operands.length && cursor.unit_count <= out_units.length
+    ensures result.row_count <= out_rows.length && result.operand_count <= out_operands.length && result.unit_count <= out_units.length
+{
+    transition keys.length == 0u64 {
+        true -> cursor,
+        _ -> {
+            let result_view_index: u64 = find_view_by_range(model_views, model_name_pool, roster.result_name, roster_name_pool);
+            let ip_view_index: u64 = find_view_by_range(model_views, model_name_pool, roster.instruction_pointer_name, roster_name_pool);
+            transition result_view_index < model_views.length && ip_view_index < model_views.length {
+                true -> {
+                    mutable arg_view_indices: [u64; 6];
+                    let args_ok: bool = resolve_arg_views(
+                        @mutable arg_view_indices[..],
+                        model_views,
+                        model_name_pool,
+                        @roster.argument_names[..],
+                        roster_name_pool,
+                        0u64
+                    );
+                    transition args_ok {
+                        true -> {
+                            let result_view: |rv|::RegisterView = model_views[result_view_index];
+                            let ip_view: |rv|::RegisterView = model_views[ip_view_index];
+                            let res_start: u64 = result_view.units.start;
+                            let res_end: u64 = result_view.units.end;
+                            let ip_start: u64 = ip_view.units.start;
+                            let ip_end: u64 = ip_view.units.end;
+                            let clob_start: u64 = roster.clobber_names.start;
+                            let clob_end: u64 = roster.clobber_names.end;
+                            transition res_start <= res_end && res_end <= model_unit_pool.length && ip_start <= ip_end && ip_end <= model_unit_pool.length
+                                    && clob_start <= clob_end && clob_end <= clobber_name_ranges.length {
+                                true -> {
+                                    // Copy instruction-pointer units once into `out_units`.
+                                    let ip_copy: CopyRangeResult = append_units_copy(out_units, cursor.unit_count, model_unit_pool[ip_start..ip_end]);
+                                    transition ip_copy.ok && ip_copy.next_count <= out_units.length {
+                                        true -> {
+                                            // Gather, sort, and deduplicate all kernel clobber units directly in `out_units`.
+                                            let clobber_slice: @[|rv|::SliceRange] = clobber_name_ranges[clob_start..clob_end];
+                                            let clobber_all_start: u64 = ip_copy.next_count;
+                                            let gathered: DerivedRowsCursor = gather_clobbers(
+                                                out_units,
+                                                DerivedRowsCursor {
+                                                    status: DERIVED_OK,
+                                                    row_count: cursor.row_count,
+                                                    operand_count: cursor.operand_count,
+                                                    unit_count: clobber_all_start
+                                                },
+                                                model_views,
+                                                model_name_pool,
+                                                model_unit_pool,
+                                                clobber_slice,
+                                                roster_name_pool,
+                                                0u64
+                                            );
+                                            transition gathered.status == DERIVED_OK && clobber_all_start <= gathered.unit_count && gathered.unit_count <= out_units.length {
+                                                true -> {
+                                                    let raw_clobber_len: u64 = gathered.unit_count - clobber_all_start;
+                                                    let dedup_clobber_len: u64 = |rv|::sort_dedup_u16(
+                                                        @mutable out_units[clobber_all_start..gathered.unit_count],
+                                                        raw_clobber_len
+                                                    );
+                                                    let after_all: u64 = clobber_all_start + dedup_clobber_len;
+                                                    let clobbers_all_range: |rv|::SliceRange = |rv|::SliceRange { start: clobber_all_start, end: after_all };
+                                                    let without_copy: CopyRangeResult = append_filtered_from_pool(
+                                                        out_units,
+                                                        clobbers_all_range,
+                                                        after_all,
+                                                        model_unit_pool[res_start..res_end]
+                                                    );
+                                                    transition without_copy.ok && without_copy.next_count <= out_units.length {
+                                                        true ->
+                                                            emit_syscall_rows(
+                                                                out_rows,
+                                                                out_operands,
+                                                                out_units.length,
+                                                                DerivedRowsCursor {
+                                                                    status: DERIVED_OK,
+                                                                    row_count: cursor.row_count,
+                                                                    operand_count: cursor.operand_count,
+                                                                    unit_count: without_copy.next_count
+                                                                },
+                                                                model_views,
+                                                                @arg_view_indices[..],
+                                                                result_view,
+                                                                ip_copy.range,
+                                                                clobbers_all_range,
+                                                                without_copy.range,
+                                                                keys,
+                                                                0u64
+                                                            ),
+                                                        _ -> fail_cursor(cursor, DERIVED_ERR_BUFFER_TOO_SMALL)
+                                                    }
+                                                },
+                                                _ -> fail_cursor(cursor, gathered.status)
+                                            }
+                                        },
+                                        _ -> fail_cursor(cursor, DERIVED_ERR_BUFFER_TOO_SMALL)
+                                    }
+                                },
+                                _ -> fail_cursor(cursor, DERIVED_ERR_UNKNOWN_VIEW)
+                            }
+                        },
+                        _ -> fail_cursor(cursor, DERIVED_ERR_UNKNOWN_VIEW)
+                    }
+                },
+                _ -> fail_cursor(cursor, DERIVED_ERR_UNKNOWN_VIEW)
+            }
+        }
+    }
+
+    machine fail_cursor(
+        cur: DerivedRowsCursor,
+        status: u8
+    ) -> DerivedRowsCursor
+        ensures result.row_count == cur.row_count && result.operand_count == cur.operand_count && result.unit_count == cur.unit_count
+    {
+        DerivedRowsCursor {
+            status: status,
+            row_count: cur.row_count,
+            operand_count: cur.operand_count,
+            unit_count: cur.unit_count
+        }
+    }
+
+    machine resolve_arg_views(
+        arg_view_indices: @mutable [u64],
+        model_views: @[|rv|::RegisterView],
+        model_name_pool: @[u8],
+        argument_names: @[|rv|::SliceRange],
+        roster_name_pool: @[u8],
+        arg_index: u64
+    ) -> bool
+        requires arg_view_indices.length == 6u64 && argument_names.length == 6u64 && arg_index <= 6u64
+        terminates by 6u64 - arg_index
+    {
+        transition arg_index < 6u64 {
+            true -> {
+                let view_index: u64 = find_view_by_range(model_views, model_name_pool, argument_names[arg_index], roster_name_pool);
+                transition view_index >= model_views.length {
+                    true -> false,
+                    _ -> {
+                        arg_view_indices[arg_index] = view_index;
+                        resolve_arg_views(arg_view_indices, model_views, model_name_pool, argument_names, roster_name_pool, arg_index + 1u64)
+                    }
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine gather_clobbers(
+        out_units: @mutable [u16],
+        cur: DerivedRowsCursor,
+        model_views: @[|rv|::RegisterView],
+        model_name_pool: @[u8],
+        model_unit_pool: @[u16],
+        clobber_slice: @[|rv|::SliceRange],
+        roster_name_pool: @[u8],
+        clobber_index: u64
+    ) -> DerivedRowsCursor
+        requires cur.unit_count <= out_units.length && clobber_index <= clobber_slice.length
+        ensures result.unit_count <= out_units.length
+        terminates by clobber_slice.length - clobber_index
+    {
+        transition clobber_index < clobber_slice.length {
+            true -> {
+                let view_index: u64 = find_view_by_range(model_views, model_name_pool, clobber_slice[clobber_index], roster_name_pool);
+                transition view_index < model_views.length {
+                    true -> {
+                        let units_range: |rv|::SliceRange = model_views[view_index].units;
+                        transition units_range.start <= units_range.end && units_range.end <= model_unit_pool.length {
+                            true -> {
+                                let copied: CopyRangeResult = append_units_copy(out_units, cur.unit_count, model_unit_pool[units_range.start..units_range.end]);
+                                transition copied.ok && copied.next_count <= out_units.length {
+                                    true ->
+                                        gather_clobbers(
+                                            out_units,
+                                            DerivedRowsCursor {
+                                                status: DERIVED_OK,
+                                                row_count: cur.row_count,
+                                                operand_count: cur.operand_count,
+                                                unit_count: copied.next_count
+                                            },
+                                            model_views,
+                                            model_name_pool,
+                                            model_unit_pool,
+                                            clobber_slice,
+                                            roster_name_pool,
+                                            clobber_index + 1u64
+                                        ),
+                                    _ -> fail_cursor(cur, DERIVED_ERR_BUFFER_TOO_SMALL)
+                                }
+                            },
+                            _ -> fail_cursor(cur, DERIVED_ERR_UNKNOWN_VIEW)
+                        }
+                    },
+                    _ -> fail_cursor(cur, DERIVED_ERR_UNKNOWN_VIEW)
+                }
+            },
+            _ -> cur
+        }
+    }
+
+    machine append_filtered_from_pool(
+        out_units: @mutable [u16],
+        source_range: |rv|::SliceRange,
+        dest_start: u64,
+        excluded: @[u16]
+    ) -> CopyRangeResult
+        requires source_range.start <= source_range.end && source_range.end <= dest_start && dest_start <= out_units.length
+        ensures !result.ok || result.next_count <= out_units.length
+    {
+        loop_filter(out_units, source_range.start, source_range.end, dest_start, dest_start, excluded)
+
+        machine loop_filter(
+            out_units: @mutable [u16],
+            read_pos: u64,
+            read_end: u64,
+            write_start: u64,
+            write_pos: u64,
+            excluded: @[u16]
+        ) -> CopyRangeResult
+            requires read_pos <= read_end && read_end <= write_start && write_start <= write_pos && write_pos <= out_units.length
+            ensures !result.ok || result.next_count <= out_units.length
+            terminates by read_end - read_pos
+        {
+            transition read_pos < read_end {
+                true -> {
+                    let unit_id: u16 = out_units[read_pos];
+                    transition |rv|::u16_slice_contains_linear(excluded, unit_id) {
+                        true -> loop_filter(out_units, read_pos + 1u64, read_end, write_start, write_pos, excluded),
+                        _ -> {
+                            transition write_pos < out_units.length {
+                                true -> {
+                                    out_units[write_pos] = unit_id;
+                                    loop_filter(out_units, read_pos + 1u64, read_end, write_start, write_pos + 1u64, excluded)
+                                },
+                                _ -> CopyRangeResult {
+                                        ok: false,
+                                        range: |rv|::SliceRange { start: write_start, end: write_start },
+                                        next_count: write_pos
+                                    }
+                            }
+                        }
+                    }
+                },
+                _ -> CopyRangeResult {
+                        ok: true,
+                        range: |rv|::SliceRange { start: write_start, end: write_pos },
+                        next_count: write_pos
+                    }
+            }
+        }
+    }
+
+    machine emit_syscall_rows(
+        out_rows: @mutable [|cc|::RegisterInstructionConstraint],
+        out_operands: @mutable [|cc|::RegisterOperandConstraint],
+        out_units_len: u64,
+        cur: DerivedRowsCursor,
+        model_views: @[|rv|::RegisterView],
+        arg_view_indices: @[u64],
+        result_view: |rv|::RegisterView,
+        ip_range: |rv|::SliceRange,
+        clobbers_all_range: |rv|::SliceRange,
+        clobbers_without_result_range: |rv|::SliceRange,
+        keys: @[|cc|::RegisterConstraintKey],
+        position: u64
+    ) -> DerivedRowsCursor
+        requires cur.row_count <= out_rows.length
+            && cur.operand_count <= out_operands.length
+            && cur.unit_count <= out_units_len
+            && arg_view_indices.length == 6u64
+            && position <= keys.length
+        ensures result.row_count <= out_rows.length && result.operand_count <= out_operands.length && result.unit_count <= out_units_len
+        terminates by keys.length - position
+    {
+        transition position < keys.length {
+            true -> {
+                let argument_count: u64 = position / 2u64;
+                let returns_value: bool = (position % 2u64) != 0u64;
+                transition argument_count <= 6u64 {
+                    true -> {
+                        let op_start: u64 = cur.operand_count;
+                        transition returns_value {
+                            true -> {
+                                let needed_ops: u64 = argument_count + 1u64;
+                                transition cur.row_count < out_rows.length {
+                                    true -> {
+                                        transition needed_ops <= out_operands.length - op_start {
+                                            true -> {
+                                                transition argument_count <= out_operands.length - op_start {
+                                                    true -> {
+                                                        let result_slot: u64 = add_within_limit(op_start, argument_count, out_operands.length);
+                                                        let next_op_count: u64 = add_within_limit(op_start, needed_ops, out_operands.length);
+                                                        let written_args: bool = write_arg_operands(
+                                                            out_operands,
+                                                            op_start,
+                                                            model_views,
+                                                            arg_view_indices,
+                                                            argument_count,
+                                                            0u64
+                                                        );
+                                                        transition written_args && result_slot < out_operands.length && next_op_count <= out_operands.length {
+                                                            true -> {
+                                                                out_operands[result_slot] = operand_fixed(
+                                                                    argument_count as u16,
+                                                                    |cc|::OP_ACCESS_DEF,
+                                                                    result_view
+                                                                );
+                                                                out_rows[cur.row_count] = |cc|::RegisterInstructionConstraint {
+                                                                    id: 0u16,
+                                                                    key: keys[position],
+                                                                    operands: |rv|::SliceRange { start: op_start, end: next_op_count },
+                                                                    implicit_uses: ip_range,
+                                                                    implicit_defs: ip_range,
+                                                                    clobbers: clobbers_without_result_range
+                                                                };
+                                                                emit_syscall_rows(
+                                                                    out_rows,
+                                                                    out_operands,
+                                                                    out_units_len,
+                                                                    DerivedRowsCursor {
+                                                                        status: DERIVED_OK,
+                                                                        row_count: cur.row_count + 1u64,
+                                                                        operand_count: next_op_count,
+                                                                        unit_count: cur.unit_count
+                                                                    },
+                                                                    model_views,
+                                                                    arg_view_indices,
+                                                                    result_view,
+                                                                    ip_range,
+                                                                    clobbers_all_range,
+                                                                    clobbers_without_result_range,
+                                                                    keys,
+                                                                    position + 1u64
+                                                                )
+                                                            },
+                                                            _ -> fail_cursor(cur, DERIVED_ERR_UNKNOWN_VIEW)
+                                                        }
+                                                    },
+                                                    _ -> fail_cursor(cur, DERIVED_ERR_BUFFER_TOO_SMALL)
+                                                }
+                                            },
+                                            _ -> fail_cursor(cur, DERIVED_ERR_BUFFER_TOO_SMALL)
+                                        }
+                                    },
+                                    _ -> fail_cursor(cur, DERIVED_ERR_BUFFER_TOO_SMALL)
+                                }
+                            },
+                            _ -> {
+                                transition cur.row_count < out_rows.length {
+                                    true -> {
+                                        transition argument_count <= out_operands.length - op_start {
+                                            true -> {
+                                                let next_op_count: u64 = add_within_limit(op_start, argument_count, out_operands.length);
+                                                let written_args: bool = write_arg_operands(
+                                                    out_operands,
+                                                    op_start,
+                                                    model_views,
+                                                    arg_view_indices,
+                                                    argument_count,
+                                                    0u64
+                                                );
+                                                transition written_args && next_op_count <= out_operands.length {
+                                                    true -> {
+                                                        out_rows[cur.row_count] = |cc|::RegisterInstructionConstraint {
+                                                            id: 0u16,
+                                                            key: keys[position],
+                                                            operands: |rv|::SliceRange { start: op_start, end: next_op_count },
+                                                            implicit_uses: ip_range,
+                                                            implicit_defs: ip_range,
+                                                            clobbers: clobbers_all_range
+                                                        };
+                                                        emit_syscall_rows(
+                                                            out_rows,
+                                                            out_operands,
+                                                            out_units_len,
+                                                            DerivedRowsCursor {
+                                                                status: DERIVED_OK,
+                                                                row_count: cur.row_count + 1u64,
+                                                                operand_count: next_op_count,
+                                                                unit_count: cur.unit_count
+                                                            },
+                                                            model_views,
+                                                            arg_view_indices,
+                                                            result_view,
+                                                            ip_range,
+                                                            clobbers_all_range,
+                                                            clobbers_without_result_range,
+                                                            keys,
+                                                            position + 1u64
+                                                        )
+                                                    },
+                                                    _ -> fail_cursor(cur, DERIVED_ERR_UNKNOWN_VIEW)
+                                                }
+                                            },
+                                            _ -> fail_cursor(cur, DERIVED_ERR_BUFFER_TOO_SMALL)
+                                        }
+                                    },
+                                    _ -> fail_cursor(cur, DERIVED_ERR_BUFFER_TOO_SMALL)
+                                }
+                            }
+                        }
+                    },
+                    _ -> fail_cursor(cur, DERIVED_ERR_ARITY_OUT_OF_RANGE)
+                }
+            },
+            _ -> cur
+        }
+    }
+
+    machine write_arg_operands(
+        out_operands: @mutable [|cc|::RegisterOperandConstraint],
+        op_start: u64,
+        model_views: @[|rv|::RegisterView],
+        arg_view_indices: @[u64],
+        argument_count: u64,
+        arg_index: u64
+    ) -> bool
+        requires argument_count <= 6u64
+            && arg_view_indices.length == 6u64
+            && op_start <= out_operands.length
+            && argument_count <= out_operands.length - op_start
+            && arg_index <= argument_count
+        terminates by argument_count - arg_index
+    {
+        transition arg_index < argument_count {
+            true -> {
+                let view_index: u64 = arg_view_indices[arg_index];
+                transition view_index >= model_views.length {
+                    true -> false,
+                    _ -> {
+                        out_operands[op_start + arg_index] = operand_fixed(arg_index as u16, |cc|::OP_ACCESS_USE, model_views[view_index]);
+                        write_arg_operands(out_operands, op_start, model_views, arg_view_indices, argument_count, arg_index + 1u64)
+                    }
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+machine find_row_by_key_linear(
+    rows: @[|cc|::RegisterInstructionConstraint],
+    target: |cc|::RegisterConstraintKey,
+    row_index: u64
+) -> u64
+    requires row_index <= rows.length
+    ensures result <= rows.length
+    terminates by rows.length - row_index
+{
+    transition row_index < rows.length {
+        true -> {
+            transition |cc|::constraint_key_eq(rows[row_index].key, target) {
+                true -> row_index,
+                _ -> find_row_by_key_linear(rows, target, row_index + 1u64)
+            }
+        },
+        _ -> rows.length
+    }
+}
+
+machine find_base_row_index(
+    rows: @[|cc|::RegisterInstructionConstraint],
+    base_len: u64,
+    base_sorted: bool,
+    target: |cc|::RegisterConstraintKey
+) -> u64
+    requires base_len <= rows.length
+    ensures result <= rows.length
+{
+    transition base_sorted {
+        true -> {
+            let found_in_base: u64 = |cc|::find_constraint_by_key_sorted(rows[0u64..base_len], target);
+            transition found_in_base < base_len {
+                true -> found_in_base,
+                _ -> {
+                    let tail_offset: u64 = find_row_by_key_linear(rows[base_len..rows.length], target, 0u64);
+                    match tail_offset < rows.length - base_len {
+                        true -> base_len + tail_offset,
+                        _ -> rows.length
+                    }
+                }
+            }
+        },
+        _ -> find_row_by_key_linear(rows, target, 0u64)
+    }
+}
+
+// Appends every convention's scalar-float call rows, or stops at the first
+// missing register or base row so the catalog validator refuses the incomplete
+// roster (matching `derived_rows.rs::append_float_scalar_call_constraints` 1:1).
+public machine append_float_scalar_call_constraints(
+    out_rows: @mutable [|cc|::RegisterInstructionConstraint],
+    out_operands: @mutable [|cc|::RegisterOperandConstraint],
+    out_units: @mutable [u16],
+    cursor: DerivedRowsCursor,
+    model_views: @[|rv|::RegisterView],
+    model_name_pool: @[u8],
+    model_unit_pool: @[u16],
+    float_result_name: @[u8],
+    integer_result_name: @[u8],
+    rosters: @[FloatScalarCallRoster],
+    roster_key_pool: @[|cc|::RegisterConstraintKey]
+) -> DerivedRowsCursor
+    requires cursor.row_count <= out_rows.length && cursor.operand_count <= out_operands.length && cursor.unit_count <= out_units.length
+    ensures result.row_count <= out_rows.length && result.operand_count <= out_operands.length && result.unit_count <= out_units.length
+{
+    transition rosters.length == 0u64 {
+        true -> cursor,
+        _ -> {
+            let float_view_index: u64 = find_view_by_name(model_views, model_name_pool, float_result_name);
+            transition float_view_index >= model_views.length {
+                true -> cursor,
+                _ -> {
+                    let float_home: |rv|::RegisterView = model_views[float_view_index];
+                    let int_view_index: u64 = find_view_by_name(model_views, model_name_pool, integer_result_name);
+                    let base_len: u64 = cursor.row_count;
+                    let base_sorted: bool = rows_non_decreasing(@out_rows[0u64..base_len]);
+                    process_rosters(
+                        out_rows,
+                        out_operands,
+                        out_units,
+                        cursor,
+                        base_len,
+                        base_sorted,
+                        model_views,
+                        model_unit_pool,
+                        float_home,
+                        int_view_index,
+                        rosters,
+                        roster_key_pool,
+                        0u64
+                    )
+                }
+            }
+        }
+    }
+
+    machine fail_cursor(
+        cur: DerivedRowsCursor,
+        status: u8
+    ) -> DerivedRowsCursor
+        ensures result.row_count == cur.row_count && result.operand_count == cur.operand_count && result.unit_count == cur.unit_count
+    {
+        DerivedRowsCursor {
+            status: status,
+            row_count: cur.row_count,
+            operand_count: cur.operand_count,
+            unit_count: cur.unit_count
+        }
+    }
+
+    machine copy_operands_in_pool(
+        out_operands: @mutable [|cc|::RegisterOperandConstraint],
+        src_start: u64,
+        src_len: u64,
+        dest_start: u64,
+        operand_index: u64
+    )
+        requires src_start <= out_operands.length
+            && src_len <= out_operands.length - src_start
+            && dest_start <= out_operands.length
+            && src_len <= out_operands.length - dest_start
+            && operand_index <= src_len
+        terminates by src_len - operand_index
+    {
+        transition operand_index < src_len {
+            true -> {
+                out_operands[dest_start + operand_index] = out_operands[src_start + operand_index];
+                copy_operands_in_pool(out_operands, src_start, src_len, dest_start, operand_index + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine filter_clobbers_in_pool(
+        out_units: @mutable [u16],
+        read_pos: u64,
+        read_end: u64,
+        write_start: u64,
+        write_pos: u64,
+        excluded: @[u16]
+    ) -> CopyRangeResult
+        requires read_pos <= read_end && read_end <= write_start && write_start <= write_pos && write_pos <= out_units.length
+        ensures !result.ok || result.next_count <= out_units.length
+        terminates by read_end - read_pos
+    {
+        transition read_pos < read_end {
+            true -> {
+                let unit_id: u16 = out_units[read_pos];
+                transition |rv|::u16_slice_contains_linear(excluded, unit_id) {
+                    true -> filter_clobbers_in_pool(out_units, read_pos + 1u64, read_end, write_start, write_pos, excluded),
+                    _ -> {
+                        transition write_pos < out_units.length {
+                            true -> {
+                                out_units[write_pos] = unit_id;
+                                filter_clobbers_in_pool(out_units, read_pos + 1u64, read_end, write_start, write_pos + 1u64, excluded)
+                            },
+                            _ -> CopyRangeResult {
+                                    ok: false,
+                                    range: |rv|::SliceRange { start: write_start, end: write_start },
+                                    next_count: write_pos
+                                }
+                        }
+                    }
+                }
+            },
+            _ -> CopyRangeResult {
+                    ok: true,
+                    range: |rv|::SliceRange { start: write_start, end: write_pos },
+                    next_count: write_pos
+                }
+        }
+    }
+
+    machine append_derived_call_row(
+        out_rows: @mutable [|cc|::RegisterInstructionConstraint],
+        out_operands: @mutable [|cc|::RegisterOperandConstraint],
+        out_units: @mutable [u16],
+        cur: DerivedRowsCursor,
+        base_len: u64,
+        base_sorted: bool,
+        model_unit_pool: @[u16],
+        input_key: |cc|::RegisterConstraintKey,
+        output_key: |cc|::RegisterConstraintKey,
+        result_view: |rv|::RegisterView
+    ) -> DerivedRowsCursor
+        requires base_len <= cur.row_count && cur.row_count <= out_rows.length && cur.operand_count <= out_operands.length && cur.unit_count <= out_units.length
+        ensures result.row_count <= out_rows.length && result.operand_count <= out_operands.length && result.unit_count <= out_units.length
+    {
+        let base_row_index: u64 = find_base_row_index(@out_rows[0u64..cur.row_count], base_len, base_sorted, input_key);
+        transition base_row_index < cur.row_count {
+            true -> {
+                let base_row: |cc|::RegisterInstructionConstraint = out_rows[base_row_index];
+                let src_op_start: u64 = base_row.operands.start;
+                let src_op_end: u64 = base_row.operands.end;
+                let src_clob_start: u64 = base_row.clobbers.start;
+                let src_clob_end: u64 = base_row.clobbers.end;
+                let wu_start: u64 = result_view.write_units.start;
+                let wu_end: u64 = result_view.write_units.end;
+                transition src_op_start <= src_op_end && src_op_end <= cur.operand_count && src_clob_start <= src_clob_end && src_clob_end <= cur.unit_count
+                        && wu_start <= wu_end && wu_end <= model_unit_pool.length {
+                    true -> {
+                        let base_op_count: u64 = src_op_end - src_op_start;
+                        let op_start: u64 = cur.operand_count;
+                        transition cur.row_count < out_rows.length {
+                            true -> {
+                                transition base_op_count <= 65534u64 {
+                                    true -> {
+                                        let needed_ops: u64 = add_within_limit(base_op_count, 1u64, 65535u64);
+                                        transition needed_ops <= out_operands.length - op_start {
+                                            true -> {
+                                                transition base_op_count <= out_operands.length - op_start && base_op_count <= out_operands.length - src_op_start {
+                                                    true -> {
+                                                        let result_slot: u64 = add_within_limit(op_start, base_op_count, out_operands.length);
+                                                        let next_op_count: u64 = add_within_limit(op_start, needed_ops, out_operands.length);
+                                                        copy_operands_in_pool(out_operands, src_op_start, base_op_count, op_start, 0u64);
+                                                        transition result_slot < out_operands.length && next_op_count <= out_operands.length {
+                                                            true -> {
+                                                                out_operands[result_slot] = operand_fixed(
+                                                                    base_op_count as u16,
+                                                                    |cc|::OP_ACCESS_DEF,
+                                                                    result_view
+                                                                );
+                                                                let filtered: CopyRangeResult = filter_clobbers_in_pool(
+                                                                    out_units,
+                                                                    src_clob_start,
+                                                                    src_clob_end,
+                                                                    cur.unit_count,
+                                                                    cur.unit_count,
+                                                                    model_unit_pool[wu_start..wu_end]
+                                                                );
+                                                                transition filtered.ok && filtered.next_count <= out_units.length {
+                                                                    true -> {
+                                                                        out_rows[cur.row_count] = |cc|::RegisterInstructionConstraint {
+                                                                            id: base_row.id,
+                                                                            key: output_key,
+                                                                            operands: |rv|::SliceRange { start: op_start, end: next_op_count },
+                                                                            implicit_uses: base_row.implicit_uses,
+                                                                            implicit_defs: base_row.implicit_defs,
+                                                                            clobbers: filtered.range
+                                                                        };
+                                                                        DerivedRowsCursor {
+                                                                            status: DERIVED_OK,
+                                                                            row_count: cur.row_count + 1u64,
+                                                                            operand_count: next_op_count,
+                                                                            unit_count: filtered.next_count
+                                                                        }
+                                                                    },
+                                                                    _ -> fail_cursor(cur, DERIVED_ERR_BUFFER_TOO_SMALL)
+                                                                }
+                                                            },
+                                                            _ -> fail_cursor(cur, DERIVED_ERR_BUFFER_TOO_SMALL)
+                                                        }
+                                                    },
+                                                    _ -> fail_cursor(cur, DERIVED_ERR_BUFFER_TOO_SMALL)
+                                                }
+                                            },
+                                            _ -> fail_cursor(cur, DERIVED_ERR_BUFFER_TOO_SMALL)
+                                        }
+                                    },
+                                    _ -> fail_cursor(cur, DERIVED_ERR_BUFFER_TOO_SMALL)
+                                }
+                            },
+                            _ -> fail_cursor(cur, DERIVED_ERR_BUFFER_TOO_SMALL)
+                        }
+                    },
+                    _ -> fail_cursor(cur, DERIVED_ERR_MISSING_BASE_ROW)
+                }
+            },
+            _ -> fail_cursor(cur, DERIVED_ERR_MISSING_BASE_ROW)
+        }
+    }
+
+    machine emit_input_keys(
+        out_rows: @mutable [|cc|::RegisterInstructionConstraint],
+        out_operands: @mutable [|cc|::RegisterOperandConstraint],
+        out_units: @mutable [u16],
+        cur: DerivedRowsCursor,
+        base_len: u64,
+        base_sorted: bool,
+        model_unit_pool: @[u16],
+        input_keys: @[|cc|::RegisterConstraintKey],
+        output_keys: @[|cc|::RegisterConstraintKey],
+        result_view: |rv|::RegisterView,
+        pair_index: u64
+    ) -> DerivedRowsCursor
+        requires base_len <= cur.row_count
+            && cur.row_count <= out_rows.length
+            && cur.operand_count <= out_operands.length
+            && cur.unit_count <= out_units.length
+            && pair_index <= input_keys.length
+            && pair_index <= output_keys.length
+        ensures result.row_count <= out_rows.length && result.operand_count <= out_operands.length && result.unit_count <= out_units.length
+        terminates by input_keys.length - pair_index
+    {
+        transition pair_index < input_keys.length && pair_index < output_keys.length {
+            true -> {
+                let next_cur: DerivedRowsCursor = append_derived_call_row(
+                    out_rows,
+                    out_operands,
+                    out_units,
+                    cur,
+                    base_len,
+                    base_sorted,
+                    model_unit_pool,
+                    input_keys[pair_index],
+                    output_keys[pair_index],
+                    result_view
+                );
+                transition next_cur.status == DERIVED_OK && base_len <= next_cur.row_count {
+                    true ->
+                        emit_input_keys(
+                            out_rows,
+                            out_operands,
+                            out_units,
+                            next_cur,
+                            base_len,
+                            base_sorted,
+                            model_unit_pool,
+                            input_keys,
+                            output_keys,
+                            result_view,
+                            pair_index + 1u64
+                        ),
+                    _ -> next_cur
+                }
+            },
+            _ -> cur
+        }
+    }
+
+    machine process_rosters(
+        out_rows: @mutable [|cc|::RegisterInstructionConstraint],
+        out_operands: @mutable [|cc|::RegisterOperandConstraint],
+        out_units: @mutable [u16],
+        cur: DerivedRowsCursor,
+        base_len: u64,
+        base_sorted: bool,
+        model_views: @[|rv|::RegisterView],
+        model_unit_pool: @[u16],
+        float_home: |rv|::RegisterView,
+        int_view_index: u64,
+        rosters: @[FloatScalarCallRoster],
+        roster_key_pool: @[|cc|::RegisterConstraintKey],
+        roster_index: u64
+    ) -> DerivedRowsCursor
+        requires base_len <= cur.row_count
+            && cur.row_count <= out_rows.length
+            && cur.operand_count <= out_operands.length
+            && cur.unit_count <= out_units.length
+            && roster_index <= rosters.length
+        ensures result.row_count <= out_rows.length && result.operand_count <= out_operands.length && result.unit_count <= out_units.length
+        terminates by rosters.length - roster_index
+    {
+        transition roster_index < rosters.length {
+            true -> {
+                let roster: FloatScalarCallRoster = rosters[roster_index];
+                transition roster.inputs.start <= roster.inputs.end && roster.inputs.end <= roster_key_pool.length && roster.mixed.start <= roster.mixed.end
+                        && roster.mixed.end <= roster_key_pool.length && roster.keys.start <= roster.keys.end && roster.keys.end <= roster_key_pool.length {
+                    true -> {
+                        let inputs_slice: @[|cc|::RegisterConstraintKey] = roster_key_pool[roster.inputs.start..roster.inputs.end];
+                        let mixed_slice: @[|cc|::RegisterConstraintKey] = roster_key_pool[roster.mixed.start..roster.mixed.end];
+                        let keys_slice: @[|cc|::RegisterConstraintKey] = roster_key_pool[roster.keys.start..roster.keys.end];
+                        let after_inputs: DerivedRowsCursor = emit_input_keys(
+                            out_rows,
+                            out_operands,
+                            out_units,
+                            cur,
+                            base_len,
+                            base_sorted,
+                            model_unit_pool,
+                            inputs_slice,
+                            keys_slice,
+                            float_home,
+                            0u64
+                        );
+                        transition after_inputs.status == DERIVED_OK && base_len <= after_inputs.row_count {
+                            true -> {
+                                let after_mixed: DerivedRowsCursor = process_mixed_and_return(
+                                    out_rows,
+                                    out_operands,
+                                    out_units,
+                                    after_inputs,
+                                    base_len,
+                                    base_sorted,
+                                    model_views,
+                                    model_unit_pool,
+                                    float_home,
+                                    int_view_index,
+                                    inputs_slice.length,
+                                    mixed_slice,
+                                    keys_slice,
+                                    roster.return_base,
+                                    roster.return_key
+                                );
+                                transition after_mixed.status == DERIVED_OK && base_len <= after_mixed.row_count {
+                                    true ->
+                                        process_rosters(
+                                            out_rows,
+                                            out_operands,
+                                            out_units,
+                                            after_mixed,
+                                            base_len,
+                                            base_sorted,
+                                            model_views,
+                                            model_unit_pool,
+                                            float_home,
+                                            int_view_index,
+                                            rosters,
+                                            roster_key_pool,
+                                            roster_index + 1u64
+                                        ),
+                                    _ -> after_mixed
+                                }
+                            },
+                            _ -> after_inputs
+                        }
+                    },
+                    _ -> cur
+                }
+            },
+            _ -> cur
+        }
+    }
+
+    machine process_mixed_and_return(
+        out_rows: @mutable [|cc|::RegisterInstructionConstraint],
+        out_operands: @mutable [|cc|::RegisterOperandConstraint],
+        out_units: @mutable [u16],
+        cur: DerivedRowsCursor,
+        base_len: u64,
+        base_sorted: bool,
+        model_views: @[|rv|::RegisterView],
+        model_unit_pool: @[u16],
+        float_home: |rv|::RegisterView,
+        int_view_index: u64,
+        inputs_len: u64,
+        mixed_slice: @[|cc|::RegisterConstraintKey],
+        keys_slice: @[|cc|::RegisterConstraintKey],
+        return_base: |cc|::RegisterConstraintKey,
+        return_key: |cc|::RegisterConstraintKey
+    ) -> DerivedRowsCursor
+        requires base_len <= cur.row_count && cur.row_count <= out_rows.length && cur.operand_count <= out_operands.length && cur.unit_count <= out_units.length
+        ensures result.row_count <= out_rows.length && result.operand_count <= out_operands.length && result.unit_count <= out_units.length
+    {
+        transition inputs_len < keys_slice.length && mixed_slice.length > 0u64 {
+            true -> {
+                transition int_view_index < model_views.length {
+                    true -> {
+                        let mixed_keys: @[|cc|::RegisterConstraintKey] = keys_slice[inputs_len..keys_slice.length];
+                        let after_mixed: DerivedRowsCursor = emit_input_keys(
+                            out_rows,
+                            out_operands,
+                            out_units,
+                            cur,
+                            base_len,
+                            base_sorted,
+                            model_unit_pool,
+                            mixed_slice,
+                            mixed_keys,
+                            model_views[int_view_index],
+                            0u64
+                        );
+                        transition after_mixed.status == DERIVED_OK && base_len <= after_mixed.row_count {
+                            true -> append_return_row(out_rows, out_operands, after_mixed, base_len, base_sorted, float_home, return_base, return_key),
+                            _ -> after_mixed
+                        }
+                    },
+                    _ -> fail_cursor(cur, DERIVED_ERR_UNKNOWN_VIEW)
+                }
+            },
+            _ -> append_return_row(out_rows, out_operands, cur, base_len, base_sorted, float_home, return_base, return_key)
+        }
+    }
+
+    machine append_return_row(
+        out_rows: @mutable [|cc|::RegisterInstructionConstraint],
+        out_operands: @mutable [|cc|::RegisterOperandConstraint],
+        cur: DerivedRowsCursor,
+        base_len: u64,
+        base_sorted: bool,
+        float_home: |rv|::RegisterView,
+        return_base: |cc|::RegisterConstraintKey,
+        return_key: |cc|::RegisterConstraintKey
+    ) -> DerivedRowsCursor
+        requires base_len <= cur.row_count && cur.row_count <= out_rows.length && cur.operand_count <= out_operands.length
+        ensures result.row_count <= out_rows.length && result.operand_count <= out_operands.length && result.unit_count == cur.unit_count
+    {
+        let base_row_index: u64 = find_base_row_index(@out_rows[0u64..cur.row_count], base_len, base_sorted, return_base);
+        transition base_row_index < cur.row_count {
+            true -> {
+                transition cur.row_count < out_rows.length && cur.operand_count < out_operands.length {
+                    true -> {
+                        let base_row: |cc|::RegisterInstructionConstraint = out_rows[base_row_index];
+                        out_operands[cur.operand_count] = operand_fixed(0u16, |cc|::OP_ACCESS_USE, float_home);
+                        out_rows[cur.row_count] = |cc|::RegisterInstructionConstraint {
+                            id: base_row.id,
+                            key: return_key,
+                            operands: |rv|::SliceRange { start: cur.operand_count, end: cur.operand_count + 1u64 },
+                            implicit_uses: base_row.implicit_uses,
+                            implicit_defs: base_row.implicit_defs,
+                            clobbers: base_row.clobbers
+                        };
+                        DerivedRowsCursor {
+                            status: DERIVED_OK,
+                            row_count: cur.row_count + 1u64,
+                            operand_count: cur.operand_count + 1u64,
+                            unit_count: cur.unit_count
+                        }
+                    },
+                    _ -> fail_cursor(cur, DERIVED_ERR_BUFFER_TOO_SMALL)
+                }
+            },
+            _ -> fail_cursor(cur, DERIVED_ERR_MISSING_BASE_ROW)
+        }
+    }
+}

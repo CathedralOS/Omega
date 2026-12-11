@@ -81,29 +81,27 @@ public machine range_valid(
 public machine bytes_cmp(
     a: @[u8],
     b: @[u8]
-) -> i8
-    terminates?
-{
+) -> i8 {
     walk(a, b, 0u64)
 
     machine walk(
         a: @[u8],
         b: @[u8],
-        i: u64
+        byte_index: u64
     ) -> i8
-        requires i <= a.length && i <= b.length
-        terminates?
+        requires byte_index <= a.length && byte_index <= b.length
+        terminates by a.length - byte_index
     {
-        transition i < a.length && i < b.length {
+        transition byte_index < a.length && byte_index < b.length {
             true -> {
-                let ab: u8 = a[i];
-                let bb: u8 = b[i];
+                let ab: u8 = a[byte_index];
+                let bb: u8 = b[byte_index];
                 transition ab < bb {
                     true -> -1i8,
                     _ -> {
                         transition ab > bb {
                             true -> 1i8,
-                            _ -> walk(a, b, i + 1u64)
+                            _ -> walk(a, b, byte_index + 1u64)
                         }
                     }
                 }
@@ -124,17 +122,13 @@ public machine bytes_cmp(
 public machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     bytes_cmp(a, b) == 0i8
 }
 
 public machine u16_slice_is_strictly_sorted(
     vals: @[u16]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition vals.length <= 1u64 {
         true -> true,
         _ -> walk(vals, 0u64)
@@ -142,15 +136,15 @@ public machine u16_slice_is_strictly_sorted(
 
     machine walk(
         vals: @[u16],
-        i: u64
+        element_index: u64
     ) -> bool
-        requires vals.length >= 2u64 && i <= vals.length - 1u64
-        terminates?
+        requires vals.length >= 2u64 && element_index <= vals.length - 1u64
+        terminates by vals.length - element_index
     {
-        transition i < vals.length - 1u64 {
+        transition element_index < vals.length - 1u64 {
             true -> {
-                transition vals[i] < vals[i + 1u64] {
-                    true -> walk(vals, i + 1u64),
+                transition vals[element_index] < vals[element_index + 1u64] {
+                    true -> walk(vals, element_index + 1u64),
                     _ -> false
                 }
             },
@@ -162,30 +156,39 @@ public machine u16_slice_is_strictly_sorted(
 public machine u16_slice_contains_sorted(
     vals: @[u16],
     target: u16
-) -> bool
-    terminates?
-{
+) -> bool {
     bsearch(vals, target, 0u64, vals.length)
 
     machine bsearch(
         vals: @[u16],
         target: u16,
-        lo: u64,
-        hi: u64
+        low_index: u64,
+        high_index: u64
     ) -> bool
-        requires lo <= hi && hi <= vals.length
-        terminates?
+        requires low_index <= high_index && high_index <= vals.length
+        terminates by high_index - low_index
     {
-        transition lo < hi {
+        transition low_index < high_index {
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                let v: u16 = vals[mid];
-                transition v == target {
+                let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
+                let value: u16 = vals[mid_index];
+                transition value == target {
                     true -> true,
                     _ -> {
-                        transition v < target {
-                            true -> bsearch(vals, target, mid + 1u64, hi),
-                            _ -> bsearch(vals, target, lo, mid)
+                        transition value < target {
+                            true -> {
+                                let next_low: u64 = mid_index + 1u64;
+                                transition next_low <= high_index && high_index - next_low < high_index - low_index {
+                                    true -> bsearch(vals, target, next_low, high_index),
+                                    _ -> false
+                                }
+                            },
+                            _ -> {
+                                transition low_index <= mid_index && mid_index - low_index < high_index - low_index {
+                                    true -> bsearch(vals, target, low_index, mid_index),
+                                    _ -> false
+                                }
+                            }
                         }
                     }
                 }
@@ -198,24 +201,22 @@ public machine u16_slice_contains_sorted(
 public machine u16_slice_contains_linear(
     vals: @[u16],
     target: u16
-) -> bool
-    terminates?
-{
+) -> bool {
     walk(vals, target, 0u64)
 
     machine walk(
         vals: @[u16],
         target: u16,
-        i: u64
+        element_index: u64
     ) -> bool
-        requires i <= vals.length
-        terminates?
+        requires element_index <= vals.length
+        terminates by vals.length - element_index
     {
-        transition i < vals.length {
+        transition element_index < vals.length {
             true -> {
-                transition vals[i] == target {
+                transition vals[element_index] == target {
                     true -> true,
-                    _ -> walk(vals, target, i + 1u64)
+                    _ -> walk(vals, target, element_index + 1u64)
                 }
             },
             _ -> false
@@ -226,9 +227,7 @@ public machine u16_slice_contains_linear(
 public machine u16_slices_eq(
     a: @[u16],
     b: @[u16]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition a.length == b.length {
         true -> walk(a, b, 0u64),
         _ -> false
@@ -237,15 +236,15 @@ public machine u16_slices_eq(
     machine walk(
         a: @[u16],
         b: @[u16],
-        i: u64
+        element_index: u64
     ) -> bool
-        requires a.length == b.length && i <= a.length
-        terminates?
+        requires a.length == b.length && element_index <= a.length
+        terminates by a.length - element_index
     {
-        transition i < a.length {
+        transition element_index < a.length {
             true -> {
-                transition a[i] == b[i] {
-                    true -> walk(a, b, i + 1u64),
+                transition a[element_index] == b[element_index] {
+                    true -> walk(a, b, element_index + 1u64),
                     _ -> false
                 }
             },
@@ -261,7 +260,6 @@ public machine sort_dedup_u16(
 ) -> u64
     requires len <= vals.length
     ensures result <= len
-    terminates?
 {
     transition len <= 1u64 {
         true -> len,
@@ -274,16 +272,16 @@ public machine sort_dedup_u16(
     machine sort_outer(
         vals: @mutable [u16],
         len: u64,
-        i: u64
+        element_index: u64
     )
-        requires len <= vals.length && i <= len
-        terminates?
+        requires len <= vals.length && element_index <= len
+        terminates by len - element_index
     {
-        transition i < len {
+        transition element_index < len {
             true -> {
-                let key: u16 = vals[i];
-                sort_shift(vals, key, i);
-                sort_outer(vals, len, i + 1u64)
+                let key: u16 = vals[element_index];
+                sort_shift(vals, key, element_index);
+                sort_outer(vals, len, element_index + 1u64)
             },
             _ -> {
             }
@@ -293,21 +291,21 @@ public machine sort_dedup_u16(
     machine sort_shift(
         vals: @mutable [u16],
         key: u16,
-        j: u64
+        shift_index: u64
     )
-        requires j < vals.length
-        terminates?
+        requires shift_index < vals.length
+        terminates by shift_index
     {
-        transition j > 0u64 {
+        transition shift_index > 0u64 {
             true -> {
-                let prev: u16 = vals[j - 1u64];
+                let prev: u16 = vals[shift_index - 1u64];
                 transition prev > key {
                     true -> {
-                        vals[j] = prev;
-                        sort_shift(vals, key, j - 1u64)
+                        vals[shift_index] = prev;
+                        sort_shift(vals, key, shift_index - 1u64)
                     },
                     _ -> {
-                        vals[j] = key;
+                        vals[shift_index] = key;
                     }
                 }
             },
@@ -320,26 +318,26 @@ public machine sort_dedup_u16(
     machine dedup_walk(
         vals: @mutable [u16],
         len: u64,
-        read: u64,
-        write: u64
+        read_index: u64,
+        write_index: u64
     ) -> u64
-        requires len <= vals.length && len >= 1u64 && read <= len && write >= 1u64 && write <= read
+        requires len <= vals.length && len >= 1u64 && read_index <= len && write_index >= 1u64 && write_index <= read_index
         ensures result <= len
-        terminates?
+        terminates by len - read_index
     {
-        transition read < len {
+        transition read_index < len {
             true -> {
-                let cur: u16 = vals[read];
-                let last: u16 = vals[write - 1u64];
-                transition cur != last {
+                let current_value: u16 = vals[read_index];
+                let last_value: u16 = vals[write_index - 1u64];
+                transition current_value != last_value {
                     true -> {
-                        vals[write] = cur;
-                        dedup_walk(vals, len, read + 1u64, write + 1u64)
+                        vals[write_index] = current_value;
+                        dedup_walk(vals, len, read_index + 1u64, write_index + 1u64)
                     },
-                    _ -> dedup_walk(vals, len, read + 1u64, write)
+                    _ -> dedup_walk(vals, len, read_index + 1u64, write_index)
                 }
             },
-            _ -> write
+            _ -> write_index
         }
     }
 }
@@ -348,9 +346,7 @@ public machine view_footprints_overlap(
     a: RegisterView,
     b: RegisterView,
     unit_pool: @[u16]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition a.units.start <= a.units.end && a.units.end <= unit_pool.length && a.write_units.start <= a.write_units.end && a.write_units.end <= unit_pool.length
             && b.units.start <= b.units.end && b.units.end <= unit_pool.length && b.write_units.start <= b.write_units.end && b.write_units.end <= unit_pool.length {
         true -> {
@@ -367,17 +363,17 @@ public machine view_footprints_overlap(
         src: @[u16],
         bu: @[u16],
         bw: @[u16],
-        i: u64
+        unit_index: u64
     ) -> bool
-        requires i <= src.length
-        terminates?
+        requires unit_index <= src.length
+        terminates by src.length - unit_index
     {
-        transition i < src.length {
+        transition unit_index < src.length {
             true -> {
-                let u: u16 = src[i];
-                transition u16_slice_contains_linear(bu, u) || u16_slice_contains_linear(bw, u) {
+                let unit_id: u16 = src[unit_index];
+                transition u16_slice_contains_linear(bu, unit_id) || u16_slice_contains_linear(bw, unit_id) {
                     true -> true,
-                    _ -> any_in(src, bu, bw, i + 1u64)
+                    _ -> any_in(src, bu, bw, unit_index + 1u64)
                 }
             },
             _ -> false
