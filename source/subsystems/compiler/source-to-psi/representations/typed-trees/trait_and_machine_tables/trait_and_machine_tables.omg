@@ -1,0 +1,259 @@
+// Pure-Omega port of typed-trees trait and machine table queries:
+// implementation value-identity canonicalization, O(N) unused-binder marking,
+// conformance row set equivalence, and state-holding machine selection.
+//
+// Mirrors:
+// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/storage/declaration_tables_and_index/trait_and_machine_tables.rs`
+
+public const ROW_REFERENCE: u8 = 0u8;
+public const ROW_TRAIT_DEFAULT: u8 = 1u8;
+public const ROW_INLINE: u8 = 2u8;
+public const ROW_SYNTHESIZED: u8 = 3u8;
+
+public const NO_OFFSET: u64 = 18446744073709551615u64;
+
+public data ConformanceRowKey [copy] {
+    source: u8;
+    declaring_trait: u64;
+    requirement: u64;
+    realization_machine: u64;
+    realization_state: u64;
+}
+
+public data AppearanceOutcome [copy] {
+    canonical_ordinal: u64;
+    new_len: u64;
+}
+
+public data StateCandidate [copy] {
+    machine_offset: u64;
+    machine_symbol: u64;
+    live_in_machine: bool;
+}
+
+public machine row_is_value_transparent(
+    source: u8
+) -> bool
+    reaches none
+{
+    source == ROW_REFERENCE || source == ROW_TRAIT_DEFAULT
+}
+
+public machine conformance_row_matches(
+    left: ConformanceRowKey,
+    right: ConformanceRowKey
+) -> bool
+    reaches none
+{
+    left.source == right.source && left.declaring_trait == right.declaring_trait && left.requirement == right.requirement && match left.source == ROW_REFERENCE {
+        true -> left.realization_machine == right.realization_machine && left.realization_state == right.realization_state,
+        false -> left.source == ROW_TRAIT_DEFAULT
+    }
+}
+
+machine any_row_matches(
+    rows: @[ConformanceRowKey],
+    needle: ConformanceRowKey,
+    idx: u64
+) -> bool
+    requires idx <= rows.length
+    reaches none
+    terminates by rows.length - idx
+{
+    match idx == rows.length {
+        true -> false,
+        false ->
+            match conformance_row_matches(rows[idx], needle) {
+                true -> true,
+                false -> any_row_matches(rows, needle, idx + 1u64)
+            }
+    }
+}
+
+machine all_rows_contained(
+    subset: @[ConformanceRowKey],
+    superset: @[ConformanceRowKey],
+    idx: u64
+) -> bool
+    requires idx <= subset.length
+    reaches none
+    terminates by subset.length - idx
+{
+    match idx == subset.length {
+        true -> true,
+        false ->
+            match any_row_matches(superset, subset[idx], 0u64) {
+                false -> false,
+                true -> all_rows_contained(subset, superset, idx + 1u64)
+            }
+    }
+}
+
+public machine conformance_rows_equivalent(
+    left: @[ConformanceRowKey],
+    right: @[ConformanceRowKey]
+) -> bool
+    reaches none
+{
+    left.length == right.length && all_rows_contained(left, right, 0u64) && all_rows_contained(right, left, 0u64)
+}
+
+// First-appearance binder alpha-renaming (`Uses::record_lifetime` / `record_parameter`).
+machine find_ordinal_pos(
+    seen: @[u64],
+    len: u64,
+    ordinal: u64,
+    idx: u64
+) -> u64
+    requires len <= seen.length
+    requires idx <= len
+    ensures result <= len
+    reaches none
+    terminates by len - idx
+{
+    match idx == len {
+        true -> len,
+        false ->
+            match seen[idx] == ordinal {
+                true -> idx,
+                false -> find_ordinal_pos(seen, len, ordinal, idx + 1u64)
+            }
+    }
+}
+
+public machine record_first_appearance(
+    seen: @mutable [u64],
+    len: u64,
+    ordinal: u64
+) -> AppearanceOutcome
+    requires len <= seen.length
+    requires seen.length <= 1000000u64
+    reaches none
+{
+    let pos: u64 = find_ordinal_pos(seen, len, ordinal, 0u64);
+    match pos < len {
+        true -> AppearanceOutcome { canonical_ordinal: pos, new_len: len },
+        false ->
+            match len < seen.length {
+                true -> {
+                    seen[len] = ordinal;
+                    AppearanceOutcome { canonical_ordinal: len, new_len: len + 1u64 }
+                },
+                false -> AppearanceOutcome { canonical_ordinal: len, new_len: len }
+            }
+    }
+}
+
+// O(N) dense unused-binder marking (replaces O(N^2) per-ordinal `.contains`).
+machine fill_true_step(
+    flags: @mutable [bool],
+    idx: u64
+) -> u64
+    requires idx <= flags.length
+    reaches none
+    terminates by flags.length - idx
+{
+    match idx == flags.length {
+        true -> idx,
+        false -> {
+            flags[idx] = true;
+            fill_true_step(flags, idx + 1u64)
+        }
+    }
+}
+
+machine clear_seen_step(
+    seen: @[u64],
+    seen_len: u64,
+    idx: u64,
+    unused: @mutable [bool]
+) -> u64
+    requires seen_len <= seen.length
+    requires idx <= seen_len
+    reaches none
+    terminates by seen_len - idx
+{
+    match idx == seen_len {
+        true -> idx,
+        false -> {
+            let ord: u64 = seen[idx];
+            let _: u64 = match ord < unused.length {
+                true -> {
+                    unused[ord] = false;
+                    0u64
+                },
+                false -> 0u64
+            };
+            clear_seen_step(seen, seen_len, idx + 1u64, unused)
+        }
+    }
+}
+
+public machine compute_unused_binders(
+    seen: @[u64],
+    seen_len: u64,
+    unused_out: @mutable [bool]
+) -> u64
+    requires seen_len <= seen.length
+    reaches none
+{
+    let _: u64 = fill_true_step(unused_out, 0u64);
+    clear_seen_step(seen, seen_len, 0u64, unused_out)
+}
+
+// 1:1 port of `machine_holding_state` selection policy:
+// prefers exact parent machine roster match; otherwise chooses minimum roster
+// offset when `may_name_stored_state` is true.
+machine select_state_owner_step(
+    candidates: @[StateCandidate],
+    idx: u64,
+    parent_symbol: u64,
+    has_parent_pos: bool,
+    parent_pos: u64,
+    may_name_stored: bool,
+    best_other: u64
+) -> u64
+    requires idx <= candidates.length
+    reaches none
+    terminates by candidates.length - idx
+{
+    match idx == candidates.length {
+        true ->
+            match may_name_stored {
+                true -> best_other,
+                false -> NO_OFFSET
+            },
+        false -> {
+            let cand: StateCandidate = candidates[idx];
+            match !cand.live_in_machine {
+                true -> select_state_owner_step(candidates, idx + 1u64, parent_symbol, has_parent_pos, parent_pos, may_name_stored, best_other),
+                false ->
+                    match has_parent_pos && cand.machine_offset == parent_pos {
+                        true -> cand.machine_offset,
+                        false -> {
+                            let next_best: u64 = match cand.machine_symbol != parent_symbol && cand.machine_offset < best_other {
+                                true -> cand.machine_offset,
+                                false -> best_other
+                            };
+                            select_state_owner_step(candidates, idx + 1u64, parent_symbol, has_parent_pos, parent_pos, may_name_stored, next_best)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine select_machine_holding_state(
+    candidates: @[StateCandidate],
+    parent_symbol: u64,
+    has_parent_pos: bool,
+    parent_pos: u64,
+    may_name_stored: bool
+) -> u64
+    reaches none
+{
+    match !has_parent_pos && !may_name_stored {
+        true -> NO_OFFSET,
+        false -> select_state_owner_step(candidates, 0u64, parent_symbol, has_parent_pos, parent_pos, may_name_stored, NO_OFFSET)
+    }
+}

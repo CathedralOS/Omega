@@ -38,8 +38,8 @@ impl TypedTrees {
         counts as a use, and inline or synthesized rows keep their own
         declaration identity.
     */
-    pub fn implementation_value_identity(
-        &self,
+    pub fn implementation_value_identity<'program>(
+        &'program self,
         conformance: &trait_definition::Conformance,
     ) -> trait_definition::ImplementationValueIdentity {
         use crate::source_state::expression::ExpressionNode;
@@ -69,27 +69,26 @@ impl TypedTrees {
             equal.
         */
         #[derive(PartialEq, Eq)]
-        enum Shape {
+        enum Shape<'program> {
             Declared(symbols::SymbolHandle),
             Parameter(usize),
             Lifetime(usize),
-            Primitive(String),
-            Integer(String),
+            Primitive(&'program str),
+            Integer(bignum::BigInt),
             Reference(language_core::ReferenceAccess),
             Generic(symbols::SymbolHandle, usize, usize),
             Slice,
             Unit,
         }
-        struct Uses<'program> {
+        struct Uses<'program, 'conformance> {
             program: &'program TypedTrees,
-            conformance_lifetimes: &'program [crate::source_state::name::Identifier],
-            conformance_parameter_symbols: Vec<symbols::SymbolHandle>,
+            conformance: &'conformance trait_definition::Conformance,
             seen_lifetimes: Vec<u32>,
             seen_parameters: Vec<u32>,
-            shape: Vec<Shape>,
+            shape: Vec<Shape<'program>>,
             closed: bool,
         }
-        impl Uses<'_> {
+        impl<'program, 'conformance> Uses<'program, 'conformance> {
             fn record_lifetime(&mut self, ordinal: u32) -> usize {
                 if let Some(position) = self.seen_lifetimes.iter().position(|seen| *seen == ordinal)
                 {
@@ -103,7 +102,8 @@ impl TypedTrees {
 
             fn record_lifetime_name(&mut self, name: &str) {
                 if let Some(ordinal) = self
-                    .conformance_lifetimes
+                    .conformance
+                    .lifetime_parameters
                     .iter()
                     .position(|lifetime| lifetime.as_str() == name)
                 {
@@ -128,12 +128,14 @@ impl TypedTrees {
                 }
             }
 
-            fn read_symbol(&mut self, symbol: symbols::SymbolHandle, name: &str) {
+            fn read_symbol(&mut self, symbol: symbols::SymbolHandle, name: &'program str) {
                 if symbol.is_valid() {
                     if let Some(ordinal) = self
-                        .conformance_parameter_symbols
+                        .program
+                        .data_type_parameters
+                        .span_or_empty(self.conformance.type_parameters)
                         .iter()
-                        .position(|parameter| *parameter == symbol)
+                        .position(|parameter| parameter.symbol == symbol)
                     {
                         let canonical = self.record_parameter(ordinal as u32);
                         self.shape.push(Shape::Parameter(canonical));
@@ -141,11 +143,14 @@ impl TypedTrees {
                         self.shape.push(Shape::Declared(symbol));
                     }
                 } else {
-                    self.shape.push(Shape::Primitive(name.to_owned()));
+                    self.shape.push(Shape::Primitive(name));
                 }
             }
 
             fn read(&mut self, reference: TypeReferenceHandle) {
+                if !self.closed {
+                    return;
+                }
                 match self.program.type_reference_table.type_reference(reference) {
                     TypeReferenceNode::Named { symbol, name } => {
                         self.read_symbol(*symbol, name.as_str());
@@ -181,9 +186,15 @@ impl TypedTrees {
                         ));
                         for lifetime in lifetime_arguments {
                             self.record_lifetime_name(lifetime.as_str());
+                            if !self.closed {
+                                return;
+                            }
                         }
                         for argument in handles {
                             self.read(*argument);
+                            if !self.closed {
+                                return;
+                            }
                         }
                     }
                     TypeReferenceNode::ConstExpression(expression) => {
@@ -198,7 +209,7 @@ impl TypedTrees {
                         match self.program.expression_table.expression(*expression) {
                             ExpressionNode::Integer(literal) => {
                                 if let Some(value) = literal.value_bignum() {
-                                    self.shape.push(Shape::Integer(value.to_string()));
+                                    self.shape.push(Shape::Integer(value));
                                 } else {
                                     self.closed = false;
                                 }
@@ -216,22 +227,16 @@ impl TypedTrees {
                 }
             }
         }
-        struct UsesResult {
+        struct UsesResult<'program> {
             seen_lifetimes: Vec<u32>,
             seen_parameters: Vec<u32>,
-            shape: Vec<Shape>,
+            shape: Vec<Shape<'program>>,
             closed: bool,
         }
-        let uses = |conformance: &trait_definition::Conformance| -> UsesResult {
+        let uses = |conformance: &trait_definition::Conformance| -> UsesResult<'program> {
             let mut uses = Uses {
                 program: self,
-                conformance_lifetimes: &conformance.lifetime_parameters,
-                conformance_parameter_symbols: self
-                    .data_type_parameters
-                    .span_or_empty(conformance.type_parameters)
-                    .iter()
-                    .map(|parameter| parameter.symbol)
-                    .collect(),
+                conformance,
                 seen_lifetimes: Vec::new(),
                 seen_parameters: Vec::new(),
                 shape: Vec::new(),
@@ -243,10 +248,16 @@ impl TypedTrees {
                     uses.shape.push(Shape::Lifetime(canonical));
                 } else {
                     uses.closed = false;
+                    break;
                 }
             }
-            for argument in self.type_reference_handles(conformance.arguments) {
-                uses.read(*argument);
+            if uses.closed {
+                for argument in self.type_reference_handles(conformance.arguments) {
+                    uses.read(*argument);
+                    if !uses.closed {
+                        break;
+                    }
+                }
             }
             UsesResult {
                 seen_lifetimes: uses.seen_lifetimes,
@@ -259,15 +270,22 @@ impl TypedTrees {
         if !own.closed {
             return Default::default();
         }
-        let unused_lifetimes = (0..conformance.lifetime_parameters.len())
-            .map(|ordinal| !own.seen_lifetimes.contains(&(ordinal as u32)))
-            .collect::<Vec<_>>();
-        let unused_parameters = (0..self
+        let mut unused_lifetimes = vec![true; conformance.lifetime_parameters.len()];
+        for &ordinal in &own.seen_lifetimes {
+            if let Some(slot) = unused_lifetimes.get_mut(ordinal as usize) {
+                *slot = false;
+            }
+        }
+        let parameter_count = self
             .data_type_parameters
             .span_or_empty(conformance.type_parameters)
-            .len())
-            .map(|ordinal| !own.seen_parameters.contains(&(ordinal as u32)))
-            .collect::<Vec<_>>();
+            .len();
+        let mut unused_parameters = vec![true; parameter_count];
+        for &ordinal in &own.seen_parameters {
+            if let Some(slot) = unused_parameters.get_mut(ordinal as usize) {
+                *slot = false;
+            }
+        }
         let rows_match = |left: &trait_definition::ConformanceRow,
                           right: &trait_definition::ConformanceRow| {
             left.source == right.source
@@ -290,6 +308,8 @@ impl TypedTrees {
                     !known.representative.is_valid()
                         && known.canonicalized
                         && earlier.trait_symbol == conformance.trait_symbol
+                        && known.canonical_lifetime_order.len() == own.seen_lifetimes.len()
+                        && known.canonical_parameter_order.len() == own.seen_parameters.len()
                         && earlier.rows.len() == conformance.rows.len()
                         && conformance
                             .rows
@@ -803,6 +823,10 @@ impl TypedTrees {
         let symbol = self.symbols.get(state_symbol);
         let parent = symbol.parent;
         let parent_machine_position = self.machine_position_by_symbol(parent);
+        let may_name_other = self.may_name_stored_state(symbol);
+        if parent_machine_position.is_none() && !may_name_other {
+            return None;
+        }
         let mut min_other: Option<(u32, &machine::Machine)> = None;
         for &state_handle in candidates {
             for &machine_handle in self.tables.machines.machines_owning_state(state_handle) {
@@ -823,15 +847,13 @@ impl TypedTrees {
                 if parent_machine_position == Some(machine_offset as usize) {
                     return Some(machine);
                 }
-                if machine.symbol != parent
+                if may_name_other
+                    && machine.symbol != parent
                     && min_other.is_none_or(|(best, _)| machine_offset < best)
                 {
                     min_other = Some((machine_offset, machine));
                 }
             }
-        }
-        if !self.may_name_stored_state(symbol) {
-            return None;
         }
         min_other.map(|(_, machine)| machine)
     }
