@@ -1321,6 +1321,7 @@ public machine lower_qualified_atom(
             true -> |fir|::strip_domains(prog, fi.type_id),
             _ -> fi.type_id
         };
+        stamp_projected_borrow(src, prog, d.file_id, fi, vid, ir);
         transition vid > 0 && (expected_ty == |fir|::TY_NONE || exp_b == f_b) {
             true -> |lcor|::ExprResult { val_id: vid, type_id: fi.type_id, next_tok: res.next_tok + 2 },
             _ -> |lcor|::err_expr_d(ir, 165, f_pos)
@@ -5047,6 +5048,25 @@ machine lower_pratt_match(
     }
 }
 
+machine stamp_projected_borrow(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    file: u64,
+    field: |lcor|::FieldInfo,
+    vid: u64,
+    ir: @mutable |fir|::FlatIR
+)
+    terminates?
+{
+    match vid > 0 && vid < |fir|::MAX_VALS && |fir|::is_borrow_type(|fir|::strip_domains(prog, field.type_id)) {
+        true -> {
+            ir.val_elem_types[vid] = |llfp|::resolve_member_borrow_elem_in_file(src, prog, field.member_slot, file);
+        },
+        _ -> {
+        }
+    }
+}
+
 // Standalone acyclic atom lowerer (no parens/match/prefix; postfix `as` handled here).
 public machine lower_simple_atom(
     src: @[u8],
@@ -5575,6 +5595,11 @@ public machine lower_simple_atom(
         terminates?
     {
         transition k1 {
+            |lex|::TOK_EQ2 ->
+                match i < 4092 && |lcor|::tok_kind(ts, i + 3) == |lex|::TOK_ARROW {
+                    true -> lower_type_guard_atom(src, prog, mono, prov, ts, i, base, expected_ty, ir),
+                    _ -> ident_leaf_or_const(src, prog, mono, prov, ts, i, base, expected_ty, ir)
+                },
             71 ->
                 match i < 4088 && |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_LT {
                     true -> lower_turbofish_atom(src, prog, mono, prov, ts, i, base, expected_ty, ir),
@@ -5663,6 +5688,50 @@ public machine lower_simple_atom(
             _ -> ident_leaf_or_const(src, prog, mono, prov, ts, i, base, expected_ty, ir)
         }
     }
+    // Resolve a closed scalar type binder before emitting a static guard.
+    machine lower_type_guard_atom(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        prov: @|ptab|::ProviderTable,
+        ts: @|lex|::TokenStream,
+        i: u64,
+        base: u64,
+        expected_ty: u16,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        requires i < 4092
+        terminates?
+    {
+        let pos: u64 = |lcor|::tok_abs_start(ts, i, base);
+        let len: u64 = |lcor|::tok_len(ts, i);
+        let sub: |mcor|::TypeSubst = mono.cur_subst;
+        let slot: u64 = |mono|::find_non_lt_gparam(src, prog, sub.template_decl, |arena|::GPARAM_TYPE, pos, len);
+        transition slot > 0 && slot <= 16 && slot <= (sub.arg_count as u64) && |lcor|::lookup_place(src, ir, pos, len) == 0 {
+            true -> {
+                let rhs_pos: u64 = |lcor|::tok_abs_start(ts, i + 2, base);
+                let rhs_len: u64 = |lcor|::tok_len(ts, i + 2);
+                let rhs: u16 = |mcor|::resolve_fast_builtin(src, rhs_pos, rhs_len);
+                let lhs: u16 = sub.arg_types[slot - 1];
+                let lhs_scalar: bool = lhs == |fir|::TY_BOOL || |fir|::int_bit_width(lhs) > 0;
+                let rhs_scalar: bool = rhs == |fir|::TY_BOOL || |fir|::int_bit_width(rhs) > 0;
+                let rhs_is_type: bool = |lcor|::lookup_place(src, ir, rhs_pos, rhs_len) == 0 && |lcor|::lookup_const_decl(src, prog, rhs_pos, rhs_len) == 0;
+                transition sub.arg_kinds[slot - 1] == |arena|::GPARAM_TYPE && lhs_scalar && rhs_scalar && rhs_is_type {
+                    true -> {
+                        let equal: u64 = match lhs == rhs {
+                            true -> 1,
+                            _ -> 0
+                        };
+                        let v: u64 = |lcor|::emit_val_inst_local(|fir|::OP_CONST_INT, |fir|::TY_BOOL, 0, 0, equal, pos, ir);
+                        |lcor|::ExprResult { val_id: v, type_id: |fir|::TY_BOOL, next_tok: i + 3 }
+                    },
+                    _ -> |lcor|::err_expr_d(ir, 164, pos)
+                }
+            },
+            _ -> ident_leaf_or_const(src, prog, mono, prov, ts, i, base, expected_ty, ir)
+        }
+    }
+
     machine has_second_subscript(
         ts: @|lex|::TokenStream,
         i: u64,
@@ -5941,8 +6010,102 @@ public machine lower_simple_atom(
                 ts,
                 res.next_tok + 1
             ) == |lex|::TOK_IDENT {
-            true -> proj_call_field(src, prog, ts, res, expected_ty, base, ir),
+            true -> {
+                let projected_ty: u16 = match |lcor|::tok_kind(ts, res.next_tok + 2) == |lex|::TOK_DOT {
+                    true -> |fir|::TY_NONE,
+                    _ -> expected_ty
+                };
+                let field: |lcor|::ExprResult = proj_call_field(src, prog, ts, res, projected_ty, base, ir);
+                project_shared_call_fields(src, prog, ts, field, base, ir)
+            },
             _ -> res
+        }
+    }
+    machine project_shared_call_fields(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ts: @|lex|::TokenStream,
+        value: |lcor|::ExprResult,
+        base: u64,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        terminates?
+    {
+        transition value.val_id > 0 && value.val_id < |fir|::MAX_VALS && value.type_id == |fir|::TY_BORROW && value.next_tok < 4093 && |lcor|::tok_kind(
+                ts,
+                value.next_tok
+            ) == |lex|::TOK_DOT && |lcor|::is_field_name_tok(|lcor|::tok_kind(ts, value.next_tok + 1)) {
+            true -> project_one_shared_field(src, prog, ts, value, base, ir),
+            _ -> value
+        }
+    }
+    machine project_one_shared_field(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ts: @|lex|::TokenStream,
+        value: |lcor|::ExprResult,
+        base: u64,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        requires value.val_id < |fir|::MAX_VALS, value.next_tok < 4093
+        terminates?
+    {
+        let elem: u16 = ir.val_elem_types[value.val_id];
+        let record: u16 = |fir|::strip_domains(prog, elem);
+        let did: u64 = |fir|::data_decl_id(record);
+        let pos: u64 = |lcor|::tok_abs_start(ts, value.next_tok + 1, base);
+        let path: |lcor|::FieldPathResult = |lidx|::resolve_field_path(src, prog, ts, value.next_tok, record, base);
+        let copy_field: bool = |lcor|::type_copy_kind(prog, path.type_id) == |arena|::COPY_COPY && (|lcor|::is_int_type_p(prog, path.type_id)
+            || path.type_id == |fir|::TY_BOOL);
+        transition did > 0 && did < |arena|::MAX_DECLS && !|lcor|::is_sum_decl(prog, did) && path.ok && copy_field && path.next_tok > value.next_tok {
+            true -> {
+                let place: u64 = |fir|::push_place_sized_anon(
+                    ir,
+                    |fir|::Place {
+                        kind: |fir|::PLACE_LOCAL,
+                        mutable_flag: 0,
+                        copy_kind: |arena|::COPY_COPY,
+                        lifetime_origin: 0,
+                        type_id: value.type_id,
+                        elem_type: elem,
+                        name_start: 0,
+                        name_len: 0,
+                        byte_offset: 0,
+                        check_slot: 0,
+                        field_count: 1
+                    },
+                    8,
+                    8,
+                    pos
+                );
+                let stored: u64 = match place > 0 {
+                    true ->
+                        |fir|::push_inst(
+                            ir,
+                            |fir|::Inst {
+                                op: |fir|::OP_STORE,
+                                type_id: value.type_id,
+                                dst: place,
+                                arg0: value.val_id,
+                                arg1: 0,
+                                imm: 0,
+                                src_tok: pos
+                            },
+                            pos
+                        ),
+                    _ -> 0
+                };
+                let field: u64 = match stored > 0 {
+                    true -> |lcor|::emit_val_inst_local(|fir|::OP_DEREF_FIELD_READ, path.type_id, place, path.leaf_slot, path.byte_off, pos, ir),
+                    _ -> 0
+                };
+                |lcor|::ExprResult {
+                    val_id: field,
+                    type_id: path.type_id,
+                    next_tok: path.next_tok
+                }
+            },
+            _ -> |lcor|::err_expr_d(ir, 170, pos)
         }
     }
     machine proj_call_field(
@@ -6070,6 +6233,7 @@ public machine lower_simple_atom(
             true -> |fir|::strip_domains(prog, fi.type_id),
             _ -> fi.type_id
         };
+        stamp_projected_borrow(src, prog, d.file_id, fi, vid, ir);
         transition vid > 0 && (expected_ty == |fir|::TY_NONE || exp_b == f_b) {
             true -> |lcor|::ExprResult { val_id: vid, type_id: fi.type_id, next_tok: res.next_tok + 2 },
             _ -> |lcor|::err_expr_d(ir, 170, f_pos)
