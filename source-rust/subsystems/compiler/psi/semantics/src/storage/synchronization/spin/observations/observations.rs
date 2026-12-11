@@ -266,14 +266,15 @@ impl Analysis<'_> {
         let prior = self.reached.get(&target).copied().unwrap_or(NEVER);
         for (formal, arg) in block.parameters.iter().zip(scalars) {
             let incoming = self.words.get(arg)?.clone();
-            let merged = if let Some(previous) = self.words.get(&formal.id).cloned()
-                && previous != incoming
-            {
-                let before = self.boolean(&previous)?;
-                let after = self.boolean(&incoming)?;
-                Word::Boolean(self.predicate.select(guard, after, before))
-            } else {
-                incoming
+            let merged = match self.words.get(&formal.id) {
+                Some(previous) if *previous == incoming => continue,
+                Some(previous) => {
+                    let previous = previous.clone();
+                    let before = self.boolean(&previous)?;
+                    let after = self.boolean(&incoming)?;
+                    Word::Boolean(self.predicate.select(guard, after, before))
+                }
+                None => incoming,
             };
             self.words.insert(formal.id, merged);
         }
@@ -364,21 +365,19 @@ fn derive_region(
     retry_region: Option<&[BlockId]>,
 ) -> Option<(OperationId, Predicate)> {
     let header = header(machine)?;
+    if !machine.operations().any(|op| {
+        matches!(
+            &op.kind,
+            OperationKind::AtomicAccess {
+                event: AtomicAccessEvent::Load { .. },
+                ..
+            }
+        )
+    }) {
+        return None;
+    }
     let analyze = |types| derive_with(module, machine, header, retry_region, types);
-    analyze(None).or_else(|| {
-        if !machine.operations().any(|op| {
-            matches!(
-                &op.kind,
-                OperationKind::AtomicAccess {
-                    event: AtomicAccessEvent::Load { .. },
-                    ..
-                }
-            )
-        }) {
-            return None;
-        }
-        analyze(Some(crate::MachineScalarIndex::new(machine)))
-    })
+    analyze(None).or_else(|| analyze(Some(crate::MachineScalarIndex::new(machine))))
 }
 
 fn derive_with<'a>(
@@ -420,40 +419,55 @@ fn derive_with<'a>(
     let internal_edge = |target| {
         target != header && retry_region.is_none_or(|blocks| blocks.binary_search(&target).is_ok())
     };
-    let mut incoming = BTreeMap::from([(header, 0usize)]);
-    let mut pending = vec![header];
-    while let Some(id) = pending.pop() {
-        for (_, target) in machine.block(&id)?.terminator.successor_edges() {
-            if !internal_edge(target) {
-                continue;
-            }
-            let count = incoming.entry(target).or_default();
-            if *count == 0 {
-                pending.push(target);
-            }
-            *count += 1;
-        }
-    }
-    let mut ready = VecDeque::from([header]);
-    let mut done = 0;
-    while let Some(id) = ready.pop_front() {
-        let block = machine.block(&id)?;
-        analysis.block(block)?;
-        done += 1;
-        for (_, target) in block.terminator.successor_edges() {
-            if !internal_edge(target) {
-                continue;
-            }
-            let count = incoming.get_mut(&target)?;
-            *count -= 1;
-            if *count == 0 {
-                ready.push_back(target);
+    let header_block = machine.block(&header)?;
+    let single_block = match &header_block.terminator {
+        Terminator::ReturnUnit { .. } => true,
+        Terminator::Jump { target, .. } => !internal_edge(*target),
+        Terminator::Conditional {
+            when_true,
+            when_false,
+            ..
+        } => !internal_edge(when_true.target) && !internal_edge(when_false.target),
+        _ => return None,
+    };
+    if single_block {
+        analysis.block(header_block)?;
+    } else {
+        let mut incoming = BTreeMap::from([(header, 0usize)]);
+        let mut pending = vec![header];
+        while let Some(id) = pending.pop() {
+            for (_, target) in machine.block(&id)?.terminator.successor_edges() {
+                if !internal_edge(target) {
+                    continue;
+                }
+                let count = incoming.entry(target).or_default();
+                if *count == 0 {
+                    pending.push(target);
+                }
+                *count += 1;
             }
         }
+        let mut ready = VecDeque::from([header]);
+        let mut done = 0;
+        while let Some(id) = ready.pop_front() {
+            let block = machine.block(&id)?;
+            analysis.block(block)?;
+            done += 1;
+            for (_, target) in block.terminator.successor_edges() {
+                if !internal_edge(target) {
+                    continue;
+                }
+                let count = incoming.get_mut(&target)?;
+                *count -= 1;
+                if *count == 0 {
+                    ready.push_back(target);
+                }
+            }
+        }
+        if done != incoming.len() {
+            return None;
+        }
     }
-    (done == incoming.len()
-        && analysis.returned
-        && analysis.predicate.retry != NEVER
-        && analysis.predicate.retry != ALWAYS)
+    (analysis.returned && analysis.predicate.retry != NEVER && analysis.predicate.retry != ALWAYS)
         .then_some((analysis.first_read?, analysis.predicate))
 }

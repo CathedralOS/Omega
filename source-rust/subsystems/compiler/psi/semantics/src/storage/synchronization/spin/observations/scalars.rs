@@ -82,10 +82,10 @@ impl Expressions {
         Some(self.steps.len() - 1)
     }
 
-    fn unresolved_call(&mut self, arguments: Vec<Input>) -> Input {
+    fn unresolved_call(&mut self, arguments: &[Input]) -> Input {
         let reads_cell = arguments
-            .into_iter()
-            .any(|input| matches!(input, Input::Previous(i) if self.reads_cell(i)));
+            .iter()
+            .any(|input| matches!(input, Input::Previous(i) if self.reads_cell(*i)));
         self.steps.push(Step::UnresolvedCall { reads_cell });
         Input::Previous(self.steps.len() - 1)
     }
@@ -115,7 +115,11 @@ impl Expressions {
         cell: impl Fn(&Subject, ScalarType) -> ResultWord,
         formal: impl Fn(Operand) -> Option<Scalar>,
     ) -> Result<Vec<ResultWord>, Observation> {
+        if self.steps.is_empty() {
+            return Ok(Vec::new());
+        }
         let mut results: Vec<ResultWord> = Vec::with_capacity(self.steps.len());
+        let mut bindings = Vec::new();
         for step in &self.steps {
             let answer = match step {
                 Step::Load(subject, ty) => cell(subject, *ty),
@@ -126,7 +130,7 @@ impl Expressions {
                     can_trap,
                     ..
                 } => {
-                    let mut bindings = Vec::with_capacity(inputs.len());
+                    bindings.clear();
                     let mut unknown: Option<Observation> = None;
                     for (id, input) in inputs {
                         let value = match input {
@@ -136,7 +140,11 @@ impl Expressions {
                             }
                         };
                         match value {
-                            Ok(literal) => bindings.push((*id, literal)),
+                            Ok(literal) => {
+                                if unknown.is_none() {
+                                    bindings.push((*id, literal));
+                                }
+                            }
                             Err(cause) => {
                                 unknown = Some(unknown.map_or(cause, |old| old.and(cause)))
                             }

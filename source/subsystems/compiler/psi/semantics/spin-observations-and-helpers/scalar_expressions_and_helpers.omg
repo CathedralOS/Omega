@@ -1,0 +1,669 @@
+// 1:1 Omega port of `storage/synchronization/spin/observations/{scalars.rs, scalars/helpers.rs}`:
+// - `Expressions` step evaluation (`Load`, `UnresolvedCall`, `Apply` with
+//   `can_trap`, `reads_cell` propagation, and `Observation` cause merging).
+// - `inline_scalar_helper`: straight-line and tail-call scalar helper
+//   inlining with `direct` invocation gating, lazy machine/block cycle
+//   detection, and fallback to `UnresolvedCall` preserving `reads_cell`.
+
+public const INPUT_SUPPLIED_LITERAL: u64 = 0u64;
+public const INPUT_SUPPLIED_PARAM: u64 = 1u64;
+public const INPUT_PREVIOUS: u64 = 2u64;
+
+public const STEP_LOAD: u64 = 0u64;
+public const STEP_UNRESOLVED_CALL: u64 = 1u64;
+public const STEP_APPLY: u64 = 2u64;
+
+public const APPLY_ADD: u64 = 0u64;
+public const APPLY_BITAND: u64 = 1u64;
+public const APPLY_EQ: u64 = 2u64;
+public const APPLY_LT: u64 = 3u64;
+public const APPLY_DIV_TRAP: u64 = 4u64;
+
+public const RES_OK: u64 = 0u64;
+public const RES_ERR_ABSENT: u64 = 1u64;
+public const RES_ERR_UNPROVED: u64 = 2u64;
+
+public const TERM_RETURN: u64 = 0u64;
+public const TERM_JUMP: u64 = 1u64;
+public const TERM_TAIL_CALL: u64 = 2u64;
+public const TERM_OTHER: u64 = 3u64;
+
+public data ExprInput [copy] {
+    kind: u64;
+    // Literal value, parameter index, or previous step index (0..15).
+    val: u64;
+}
+
+public data ExprStep [copy] {
+    kind: u64;
+    // For STEP_LOAD: cell slot index (0..7).
+    cell_slot: u64;
+    // For STEP_APPLY: binary operation over lhs & rhs.
+    op: u64;
+    can_trap: bool;
+    lhs: ExprInput;
+    rhs: ExprInput;
+    reads_cell: bool;
+}
+
+public data CellReading [copy] {
+    status: u64;
+    value: u64;
+}
+
+public data EvalOutcome [copy] {
+    failed: bool;
+    fail_cause: u64;
+    last_status: u64;
+    last_value: u64;
+}
+
+public data HelperCallGate [copy] {
+    is_local_machine: bool;
+    target_machine: u64;
+    structural_arg_count: u64;
+    claim_transfer_count: u64;
+    completion_receipt_count: u64;
+}
+
+public data HelperBlockSpec [copy] {
+    present: bool;
+    // Number of scalar parameters on this block (for entry or jump targets).
+    param_count: u64;
+    structural_param_count: u64;
+    // Whether all non-tail operations in this block are valid scalar ops.
+    ops_valid: bool;
+    // Whether block applies at least one non-constant scalar expression (marking reads_cell if input reads cell).
+    applies_expr: bool;
+    // Delta added by this block's scalar op to arg0 (models computed scalar expression).
+    op_delta: u64;
+    terminator_kind: u64;
+    cleanup_empty: bool;
+    // For TERM_JUMP: target block id (0..7) and structural_arguments empty.
+    jump_target_block: u64;
+    jump_structural_empty: bool;
+    // For TERM_TAIL_CALL: direct gate for tail callee.
+    tail_is_local: bool;
+    tail_machine: u64;
+    tail_direct_clean: bool;
+}
+
+public data HelperMachineSpec [copy] {
+    present: bool;
+    param_count: u64;
+    structural_param_count: u64;
+    entry_block: u64;
+    // Block index base in the shared block table (each machine uses up to 4 blocks).
+    block_base: u64;
+}
+
+public data HelperInlineResult [copy] {
+    inlined: bool;
+    result_reads_cell: bool;
+    accum_delta: u64;
+    steps_emitted: u64;
+}
+
+machine obs_and(
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (a == RES_ERR_UNPROVED || b == RES_ERR_UNPROVED) {
+        true -> RES_ERR_UNPROVED,
+        false -> RES_ERR_ABSENT
+    }
+}
+
+machine eval_input(
+    input: ExprInput,
+    params: @[CellReading; 8],
+    results: @[CellReading; 16],
+    limit: u64
+) -> CellReading {
+    transition (input.kind == INPUT_SUPPLIED_LITERAL) {
+        true -> {
+            CellReading { status: RES_OK, value: input.val }
+        },
+        false -> {
+            transition (input.kind == INPUT_SUPPLIED_PARAM) {
+                true -> {
+                    transition (input.val < 8u64) {
+                        true -> {
+                            params[input.val]
+                        },
+                        false -> {
+                            CellReading { status: RES_ERR_UNPROVED, value: 0u64 }
+                        }
+                    }
+                },
+                false -> {
+                    transition (input.val < limit && input.val < 16u64) {
+                        true -> {
+                            results[input.val]
+                        },
+                        false -> {
+                            CellReading { status: RES_ERR_UNPROVED, value: 0u64 }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine apply_scalar_op(
+    op: u64,
+    lv: u64,
+    rv: u64
+) -> CellReading {
+    transition (op == APPLY_ADD) {
+        true -> {
+            transition (lv <= 1000000u64 && rv <= 1000000u64) {
+                true -> {
+                    CellReading { status: RES_OK, value: lv + rv }
+                },
+                false -> {
+                    CellReading { status: RES_ERR_UNPROVED, value: 0u64 }
+                }
+            }
+        },
+        false -> {
+            transition (op == APPLY_BITAND) {
+                true -> {
+                    CellReading { status: RES_OK, value: lv & rv }
+                },
+                false -> {
+                    transition (op == APPLY_EQ) {
+                        true -> {
+                            transition (lv == rv) {
+                                true -> {
+                                    CellReading { status: RES_OK, value: 1u64 }
+                                },
+                                false -> {
+                                    CellReading { status: RES_OK, value: 0u64 }
+                                }
+                            }
+                        },
+                        false -> {
+                            transition (op == APPLY_LT) {
+                                true -> {
+                                    transition (lv < rv) {
+                                        true -> {
+                                            CellReading { status: RES_OK, value: 1u64 }
+                                        },
+                                        false -> {
+                                            CellReading { status: RES_OK, value: 0u64 }
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    transition (op == APPLY_DIV_TRAP) {
+                                        true -> {
+                                            transition (rv == 0u64) {
+                                                true -> {
+                                                    CellReading { status: RES_ERR_UNPROVED, value: 0u64 }
+                                                },
+                                                false -> {
+                                                    CellReading { status: RES_OK, value: lv / rv }
+                                                }
+                                            }
+                                        },
+                                        false -> {
+                                            CellReading { status: RES_ERR_UNPROVED, value: 0u64 }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine eval_apply_pair(
+    op: u64,
+    l: CellReading,
+    r: CellReading
+) -> CellReading {
+    transition (l.status == RES_OK && r.status == RES_OK) {
+        true -> {
+            apply_scalar_op(op, l.value, r.value)
+        },
+        false -> {
+            transition (l.status != RES_OK && r.status != RES_OK) {
+                true -> {
+                    CellReading { status: obs_and(l.status, r.status), value: 0u64 }
+                },
+                false -> {
+                    transition (l.status != RES_OK) {
+                        true -> {
+                            CellReading { status: l.status, value: 0u64 }
+                        },
+                        false -> {
+                            CellReading { status: r.status, value: 0u64 }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine load_cell_reading(
+    cells: @[CellReading; 8],
+    slot: u64
+) -> CellReading {
+    transition (slot < 8u64) {
+        true -> {
+            cells[slot]
+        },
+        false -> {
+            CellReading { status: RES_ERR_UNPROVED, value: 0u64 }
+        }
+    }
+}
+
+machine eval_steps_fixed(
+    steps: @[ExprStep; 16],
+    step_len: u64,
+    cells: @[CellReading; 8],
+    params: @[CellReading; 8],
+    results: @mutable [CellReading; 16],
+    idx: u64,
+    fuel: u64
+) -> EvalOutcome
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> {
+            EvalOutcome {
+                failed: true,
+                fail_cause: RES_ERR_UNPROVED,
+                last_status: RES_ERR_UNPROVED,
+                last_value: 0u64
+            }
+        },
+        false -> {
+            transition (idx < step_len && idx < 16u64) {
+                false -> {
+                    transition (idx == 0u64) {
+                        true -> {
+                            EvalOutcome {
+                                failed: false,
+                                fail_cause: RES_OK,
+                                last_status: RES_OK,
+                                last_value: 0u64
+                            }
+                        },
+                        false -> {
+                            let prev_idx: u64 = idx - 1u64;
+                            transition (prev_idx < 16u64) {
+                                true -> {
+                                    let last: CellReading = results[prev_idx];
+                                    EvalOutcome {
+                                        failed: false,
+                                        fail_cause: RES_OK,
+                                        last_status: last.status,
+                                        last_value: last.value
+                                    }
+                                },
+                                false -> {
+                                    EvalOutcome {
+                                        failed: true,
+                                        fail_cause: RES_ERR_UNPROVED,
+                                        last_status: RES_ERR_UNPROVED,
+                                        last_value: 0u64
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                true -> {
+                    let s: ExprStep = steps[idx];
+                    transition (s.kind == STEP_UNRESOLVED_CALL) {
+                        true -> {
+                            EvalOutcome {
+                                failed: true,
+                                fail_cause: RES_ERR_UNPROVED,
+                                last_status: RES_ERR_UNPROVED,
+                                last_value: 0u64
+                            }
+                        },
+                        false -> {
+                            transition (s.kind == STEP_LOAD) {
+                                true -> {
+                                    results[idx] = load_cell_reading(cells, s.cell_slot);
+                                    eval_steps_fixed(steps, step_len, cells, params, results, idx + 1u64, fuel - 1u64)
+                                },
+                                false -> {
+                                    let l: CellReading = eval_input(s.lhs, params, results, idx);
+                                    let r: CellReading = eval_input(s.rhs, params, results, idx);
+                                    let answer: CellReading = eval_apply_pair(s.op, l, r);
+                                    transition (s.can_trap && answer.status != RES_OK) {
+                                        true -> {
+                                            EvalOutcome {
+                                                failed: true,
+                                                fail_cause: RES_ERR_UNPROVED,
+                                                last_status: RES_ERR_UNPROVED,
+                                                last_value: 0u64
+                                            }
+                                        },
+                                        false -> {
+                                            results[idx] = answer;
+                                            eval_steps_fixed(steps, step_len, cells, params, results, idx + 1u64, fuel - 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine evaluate_expressions(
+    steps: @[ExprStep; 16],
+    step_len: u64,
+    cells: @[CellReading; 8],
+    params: @[CellReading; 8]
+) -> EvalOutcome {
+    // Empty-steps fast path matching Rust backport.
+    transition (step_len == 0u64) {
+        true -> {
+            EvalOutcome {
+                failed: false,
+                fail_cause: RES_OK,
+                last_status: RES_OK,
+                last_value: 0u64
+            }
+        },
+        false -> {
+            let r0: CellReading = CellReading { status: RES_ERR_UNPROVED, value: 0u64 };
+            mutable results: [CellReading; 16] = [r0, r0, r0, r0, r0, r0, r0, r0, r0, r0, r0, r0, r0, r0, r0, r0];
+            eval_steps_fixed(steps, step_len, cells, params, @mutable results, 0u64, 17u64)
+        }
+    }
+}
+
+public machine is_direct_helper_call(
+    gate: HelperCallGate
+) -> bool {
+    gate.is_local_machine && gate.structural_arg_count == 0u64 && gate.claim_transfer_count == 0u64 && gate.completion_receipt_count == 0u64
+}
+
+machine bit_of(
+    idx: u64
+) -> u64 {
+    transition (idx < 64u64) {
+        true -> {
+            1u64 << idx
+        },
+        false -> 0u64
+    }
+}
+
+machine inc_if(
+    cond: bool,
+    v: u64
+) -> u64
+    requires v <= 32u64
+{
+    transition (cond) {
+        true -> {
+            v + 1u64
+        },
+        false -> v
+    }
+}
+
+machine inline_walk(
+    machines: @[HelperMachineSpec; 8],
+    blocks: @[HelperBlockSpec; 32],
+    callee: u64,
+    cur_block: u64,
+    arg_count: u64,
+    entered_mask: u64,
+    visited_mask: u64,
+    arg_reads_cell: bool,
+    accum_delta: u64,
+    steps_emitted: u64,
+    fuel: u64
+) -> HelperInlineResult
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> {
+            HelperInlineResult {
+                inlined: false,
+                result_reads_cell: arg_reads_cell,
+                accum_delta: 0u64,
+                steps_emitted: 0u64
+            }
+        },
+        false -> {
+            transition (callee < 8u64 && cur_block < 4u64 && accum_delta <= 1000000u64 && steps_emitted <= 32u64) {
+                false -> {
+                    HelperInlineResult {
+                        inlined: false,
+                        result_reads_cell: arg_reads_cell,
+                        accum_delta: 0u64,
+                        steps_emitted: 0u64
+                    }
+                },
+                true -> {
+                    let m: HelperMachineSpec = machines[callee];
+                    let base: u64 = m.block_base;
+                    transition (m.present && base <= 28u64) {
+                        false -> {
+                            HelperInlineResult {
+                                inlined: false,
+                                result_reads_cell: arg_reads_cell,
+                                accum_delta: 0u64,
+                                steps_emitted: 0u64
+                            }
+                        },
+                        true -> {
+                            let bidx: u64 = base + cur_block;
+                            let b: HelperBlockSpec = blocks[bidx];
+                            let delta: u64 = b.op_delta;
+                            transition (b.present && b.ops_valid && b.cleanup_empty && delta <= 1000000u64) {
+                                false -> {
+                                    HelperInlineResult {
+                                        inlined: false,
+                                        result_reads_cell: arg_reads_cell,
+                                        accum_delta: 0u64,
+                                        steps_emitted: 0u64
+                                    }
+                                },
+                                true -> {
+                                    let next_delta: u64 = accum_delta + delta;
+                                    let next_steps: u64 = inc_if(b.applies_expr, steps_emitted);
+                                    transition (b.terminator_kind == TERM_RETURN) {
+                                        true -> {
+                                            HelperInlineResult {
+                                                inlined: true,
+                                                result_reads_cell: arg_reads_cell,
+                                                accum_delta: next_delta,
+                                                steps_emitted: next_steps
+                                            }
+                                        },
+                                        false -> {
+                                            let jt: u64 = b.jump_target_block;
+                                            transition (b.terminator_kind == TERM_JUMP && b.jump_structural_empty && jt < 4u64) {
+                                                true -> {
+                                                    let tbit: u64 = bit_of(jt);
+                                                    let bbit: u64 = bit_of(cur_block);
+                                                    let block_cycle: bool = jt == cur_block || ((visited_mask & tbit) != 0u64);
+                                                    transition (block_cycle) {
+                                                        true -> {
+                                                            HelperInlineResult {
+                                                                inlined: false,
+                                                                result_reads_cell: arg_reads_cell,
+                                                                accum_delta: 0u64,
+                                                                steps_emitted: 0u64
+                                                            }
+                                                        },
+                                                        false -> {
+                                                            let tbidx: u64 = base + jt;
+                                                            let tb: HelperBlockSpec = blocks[tbidx];
+                                                            transition (!tb.present || tb.structural_param_count != 0u64 || tb.param_count != arg_count) {
+                                                                true -> {
+                                                                    HelperInlineResult {
+                                                                        inlined: false,
+                                                                        result_reads_cell: arg_reads_cell,
+                                                                        accum_delta: 0u64,
+                                                                        steps_emitted: 0u64
+                                                                    }
+                                                                },
+                                                                false -> {
+                                                                    inline_walk(
+                                                                        machines,
+                                                                        blocks,
+                                                                        callee,
+                                                                        jt,
+                                                                        arg_count,
+                                                                        entered_mask,
+                                                                        visited_mask | bbit,
+                                                                        arg_reads_cell,
+                                                                        next_delta,
+                                                                        next_steps,
+                                                                        fuel - 1u64
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                false -> {
+                                                    let tm: u64 = b.tail_machine;
+                                                    transition (b.terminator_kind == TERM_TAIL_CALL && b.tail_is_local && b.tail_direct_clean && tm < 8u64) {
+                                                        false -> {
+                                                            HelperInlineResult {
+                                                                inlined: false,
+                                                                result_reads_cell: arg_reads_cell,
+                                                                accum_delta: 0u64,
+                                                                steps_emitted: 0u64
+                                                            }
+                                                        },
+                                                        true -> {
+                                                            let mbit: u64 = bit_of(callee);
+                                                            let nbit: u64 = bit_of(tm);
+                                                            let call_cycle: bool = tm == callee || ((entered_mask & nbit) != 0u64);
+                                                            transition (call_cycle) {
+                                                                true -> {
+                                                                    HelperInlineResult {
+                                                                        inlined: false,
+                                                                        result_reads_cell: arg_reads_cell,
+                                                                        accum_delta: 0u64,
+                                                                        steps_emitted: 0u64
+                                                                    }
+                                                                },
+                                                                false -> {
+                                                                    let nm: HelperMachineSpec = machines[tm];
+                                                                    transition (!nm.present || nm.structural_param_count != 0u64 || nm.param_count != arg_count) {
+                                                                        true -> {
+                                                                            HelperInlineResult {
+                                                                                inlined: false,
+                                                                                result_reads_cell: arg_reads_cell,
+                                                                                accum_delta: 0u64,
+                                                                                steps_emitted: 0u64
+                                                                            }
+                                                                        },
+                                                                        false -> {
+                                                                            inline_walk(
+                                                                                machines,
+                                                                                blocks,
+                                                                                tm,
+                                                                                nm.entry_block,
+                                                                                arg_count,
+                                                                                entered_mask | mbit,
+                                                                                0u64,
+                                                                                arg_reads_cell,
+                                                                                next_delta,
+                                                                                next_steps,
+                                                                                fuel - 1u64
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine inline_scalar_helper(
+    machines: @[HelperMachineSpec; 8],
+    blocks: @[HelperBlockSpec; 32],
+    gate: HelperCallGate,
+    arg_count: u64,
+    any_arg_reads_cell: bool
+) -> HelperInlineResult {
+    transition (!is_direct_helper_call(gate) || gate.target_machine >= 8u64) {
+        true -> {
+            // Unresolved call fallback: 1 UnresolvedCall step preserving reads_cell.
+            HelperInlineResult {
+                inlined: false,
+                result_reads_cell: any_arg_reads_cell,
+                accum_delta: 0u64,
+                steps_emitted: 1u64
+            }
+        },
+        false -> {
+            let m: HelperMachineSpec = machines[gate.target_machine];
+            transition (!m.present || m.structural_param_count != 0u64 || m.param_count != arg_count) {
+                true -> {
+                    HelperInlineResult {
+                        inlined: false,
+                        result_reads_cell: any_arg_reads_cell,
+                        accum_delta: 0u64,
+                        steps_emitted: 1u64
+                    }
+                },
+                false -> {
+                    let res: HelperInlineResult = inline_walk(
+                        machines,
+                        blocks,
+                        gate.target_machine,
+                        m.entry_block,
+                        arg_count,
+                        0u64,
+                        0u64,
+                        any_arg_reads_cell,
+                        0u64,
+                        0u64,
+                        24u64
+                    );
+                    transition (res.inlined) {
+                        true -> res,
+                        false -> {
+                            // Rollback emitted steps and emit 1 UnresolvedCall preserving reads_cell.
+                            HelperInlineResult {
+                                inlined: false,
+                                result_reads_cell: any_arg_reads_cell,
+                                accum_delta: 0u64,
+                                steps_emitted: 1u64
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
