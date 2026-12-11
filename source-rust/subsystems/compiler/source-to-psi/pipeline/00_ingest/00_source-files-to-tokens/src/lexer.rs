@@ -448,10 +448,10 @@ pub(crate) const FAST_TOKEN_KIND: [TokenKind; 256] = {
 /// Direct byte -> 1-byte compact `TokenKind` table (256 bytes, 4 cache lines).
 const FAST_TOKEN_KIND_U8: [u8; 256] = {
     let mut table = [0u8; 256];
-    let mut i = 0;
-    while i < 256 {
-        table[i] = CompactTokenKind::from_token_kind(FAST_TOKEN_KIND[i]).0;
-        i += 1;
+    let mut byte_index = 0;
+    while byte_index < 256 {
+        table[byte_index] = CompactTokenKind::from_token_kind(FAST_TOKEN_KIND[byte_index]).0;
+        byte_index += 1;
     }
     table
 };
@@ -579,21 +579,21 @@ const FAST_MULTI_ENTRIES: &[(&[u8], TokenKind)] = &[
 
 pub(crate) const KEYWORD_HASH_TABLE: [KeywordSlot; 128] = {
     let mut table = [EMPTY_KW_SLOT; 128];
-    let mut i = 0;
-    while i < FAST_MULTI_ENTRIES.len() {
-        let (bytes, kind) = FAST_MULTI_ENTRIES[i];
-        let w16 = u16::from_le_bytes([bytes[0], bytes[1]]);
-        let slot = fast_multi_slot(w16, bytes.len());
+    let mut entry_index = 0;
+    while entry_index < FAST_MULTI_ENTRIES.len() {
+        let (bytes, kind) = FAST_MULTI_ENTRIES[entry_index];
+        let leading_byte_pair = u16::from_le_bytes([bytes[0], bytes[1]]);
+        let slot = fast_multi_slot(leading_byte_pair, bytes.len());
         assert!(
             table[slot].word == u64::MAX,
             "fast multi perfect hash collision"
         );
         let mut word = 0u64;
-        let mut j = 0;
-        let n = if bytes.len() < 8 { bytes.len() } else { 8 };
-        while j < n {
-            word |= (bytes[j] as u64) << (j * 8);
-            j += 1;
+        let mut packed_byte_index = 0;
+        let packed_byte_count = if bytes.len() < 8 { bytes.len() } else { 8 };
+        while packed_byte_index < packed_byte_count {
+            word |= (bytes[packed_byte_index] as u64) << (packed_byte_index * 8);
+            packed_byte_index += 1;
         }
         let shift = if bytes.len() <= 8 {
             ((8 - bytes.len()) * 8) as u8
@@ -612,20 +612,20 @@ pub(crate) const KEYWORD_HASH_TABLE: [KeywordSlot; 128] = {
             compact_kind: CompactTokenKind::from_token_kind(kind).0,
             _pad: 0,
         };
-        i += 1;
+        entry_index += 1;
     }
     table
 };
 
 const KEYWORD_BYTES_TABLE: [&[u8]; 128] = {
     let mut table: [&[u8]; 128] = [b""; 128];
-    let mut i = 0;
-    while i < FAST_MULTI_ENTRIES.len() {
-        let (bytes, _) = FAST_MULTI_ENTRIES[i];
-        let w16 = u16::from_le_bytes([bytes[0], bytes[1]]);
-        let slot = fast_multi_slot(w16, bytes.len());
+    let mut entry_index = 0;
+    while entry_index < FAST_MULTI_ENTRIES.len() {
+        let (bytes, _) = FAST_MULTI_ENTRIES[entry_index];
+        let leading_byte_pair = u16::from_le_bytes([bytes[0], bytes[1]]);
+        let slot = fast_multi_slot(leading_byte_pair, bytes.len());
         table[slot] = bytes;
-        i += 1;
+        entry_index += 1;
     }
     table
 };
