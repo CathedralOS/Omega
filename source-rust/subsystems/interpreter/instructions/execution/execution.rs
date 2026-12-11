@@ -165,25 +165,27 @@ impl<'artifact> TerminalExecution<'artifact> {
             return Ok(TerminalExecutionStatus::Crashed(crash.clone()));
         }
 
-        let missing = self
-            .external_demands
-            .iter()
-            .copied()
-            .filter(|demand| {
-                !self
-                    .external_bindings
-                    .get(&demand.boundary)
-                    .is_some_and(|admission| {
-                        admission.answers(
-                            self.program.identity.semantic(),
-                            self.process_domain.as_ref(),
-                            *demand,
-                        )
-                    })
-            })
-            .collect::<Vec<_>>();
-        if !missing.is_empty() {
-            return Err(TerminalInterpretError::UnboundExternalCompletions { missing });
+        if !self.external_demands.is_empty() {
+            let missing = self
+                .external_demands
+                .iter()
+                .copied()
+                .filter(|demand| {
+                    !self
+                        .external_bindings
+                        .get(&demand.boundary)
+                        .is_some_and(|admission| {
+                            admission.answers(
+                                self.program.identity.semantic(),
+                                self.process_domain.as_ref(),
+                                *demand,
+                            )
+                        })
+                })
+                .collect::<Vec<_>>();
+            if !missing.is_empty() {
+                return Err(TerminalInterpretError::UnboundExternalCompletions { missing });
+            }
         }
 
         let program = std::sync::Arc::clone(&self.program);
@@ -576,7 +578,9 @@ impl<'artifact> TerminalExecution<'artifact> {
                                 );
                 match flow {
                     OperationFlow::Advance => {
-                        if let Some(result) = operation.result.scalar() {
+                        if self.entry_results.is_some()
+                            && let Some(result) = operation.result.scalar()
+                        {
                             self.observe_completed_entry_result(result.id)?;
                         }
                     }

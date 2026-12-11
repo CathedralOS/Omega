@@ -50,8 +50,11 @@ pub struct TerminalExecution<'artifact> {
     pub(crate) retired_descriptor_homes: Vec<StructuralRuntimePlace>,
     pub(crate) retired_storage_dirty: bool,
     pub(crate) retired_on_block_entry: BTreeMap<(MachineId, BlockId), std::sync::Arc<[PlaceId]>>,
-    pub(crate) retired_structural_homes:
-        Vec<(PlaceId, TerminalStructuralValue, Option<Box<ReferenceReferent>>)>,
+    pub(crate) retired_structural_homes: Vec<(
+        PlaceId,
+        TerminalStructuralValue,
+        Option<Box<ReferenceReferent>>,
+    )>,
     pub(crate) structural_primitive_storage: ScalarStorageRows<StructuralRuntimePlace>,
     pub(crate) structural_primitive_entry_places: RuntimeRows<u32, StructuralRuntimePlace>,
     pub(crate) local_structural_identities: LocalStructuralIdentities,
@@ -119,8 +122,11 @@ pub struct TerminalExecution<'artifact> {
 
 pub(crate) struct SuspendedCall {
     // A retired producer only witnesses a return made by this call.
-    pub(crate) retired_structural_homes:
-        Vec<(PlaceId, TerminalStructuralValue, Option<Box<ReferenceReferent>>)>,
+    pub(crate) retired_structural_homes: Vec<(
+        PlaceId,
+        TerminalStructuralValue,
+        Option<Box<ReferenceReferent>>,
+    )>,
     pub(crate) access_view_occurrences: BTreeMap<TerminalAccessViewInput, AccessViewOccurrence>,
     pub(crate) loan_completions: Vec<terminal_psi::LoanCompletion>,
     pub(crate) values: crate::storage::scalar_slots::ScalarSlots,
@@ -187,15 +193,21 @@ impl ResultClaimOrigin {
         result: &terminal_psi::StructuralOperationResult,
         declared: &[semantic_vocabulary::StructuralDomainId],
     ) -> bool {
-        let mut expected = declared.to_vec();
-        if self == Self::CheckedProvider {
-            for establishment in &result.qualification_establishments {
-                if !expected.contains(&establishment.domain) {
-                    expected.push(establishment.domain);
-                }
-            }
-            expected.sort();
+        if self != Self::CheckedProvider {
+            return result.qualifications == declared;
         }
+        if result.qualification_establishments.is_empty() && declared.is_sorted() {
+            return result.qualifications == declared;
+        }
+        let mut expected =
+            Vec::with_capacity(declared.len() + result.qualification_establishments.len());
+        expected.extend_from_slice(declared);
+        for establishment in &result.qualification_establishments {
+            if !expected.contains(&establishment.domain) {
+                expected.push(establishment.domain);
+            }
+        }
+        expected.sort();
         result.qualifications == expected
     }
 
@@ -213,8 +225,11 @@ impl ResultClaimOrigin {
                 .projected_qualifications
                 .iter()
                 .all(|row| declared.contains(row))
+        } else if preserved.is_empty() && declared.windows(2).all(|pair| pair[0] < pair[1]) {
+            result.projected_qualifications == declared
         } else {
-            let mut expected = declared.to_vec();
+            let mut expected = Vec::with_capacity(declared.len() + preserved.len());
+            expected.extend_from_slice(declared);
             expected.extend_from_slice(preserved);
             expected.sort();
             expected.dedup();
