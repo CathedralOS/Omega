@@ -7,15 +7,13 @@ use vm_dispatch.omg as vm;
 
 public trait VmAndProcessorTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -29,7 +27,6 @@ machine assert_true(
 machine test_machine_table_and_retirement()
     satisfies VmAndProcessorTests::run
     crashes? Trap
-    terminates?
 {
     let t0: |vm|::MachineIndexTable = |vm|::empty_machine_table();
     let t1: |vm|::MachineIndexTable = |vm|::register_machine(t0, 1u64, 0u64);
@@ -100,7 +97,6 @@ machine test_machine_table_and_retirement()
 machine test_fast_ops_and_edge_swap()
     satisfies VmAndProcessorTests::run
     crashes? Trap
-    terminates?
 {
     let s0: |vm|::VmFrameSlots = |vm|::empty_frame_slots();
     let s1: |vm|::VmFrameSlots = |vm|::set_frame_slot(s0, 0u64, 40u64);
@@ -133,7 +129,6 @@ machine test_fast_ops_and_edge_swap()
 machine test_processor_state_and_descriptors()
     satisfies VmAndProcessorTests::run
     crashes? Trap
-    terminates?
 {
     let base_gdt_addr: u64 = 4096u64;
     let tss_addr: u64 = 131072u64;

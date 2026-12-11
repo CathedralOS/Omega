@@ -58,11 +58,12 @@ machine binary_search_declaration_loop(
     target_id: u64,
     low_index: u64,
     high_index: u64,
+    remaining: u64,
     source_kind: u8
 ) -> DeclarationLookupResult
     requires high_index <= sorted_entries.length
     requires low_index <= high_index
-    terminates?
+    terminates by remaining
 {
     match low_index < high_index {
         false -> DeclarationLookupResult {
@@ -82,8 +83,29 @@ machine binary_search_declaration_loop(
                     },
                 false ->
                     match entry.declaration_id < target_id {
-                        true -> binary_search_declaration_loop(sorted_entries, target_id, middle_index + 1u64, high_index, source_kind),
-                        false -> binary_search_declaration_loop(sorted_entries, target_id, low_index, middle_index, source_kind)
+                        true -> {
+                            let next_low: u64 = middle_index + 1u64;
+                            let next_rem: u64 = high_index - next_low;
+                            match next_rem < remaining {
+                                true -> binary_search_declaration_loop(sorted_entries, target_id, next_low, high_index, next_rem, source_kind),
+                                false -> DeclarationLookupResult {
+                                        source_kind: DECLARATION_SOURCE_MISSING,
+                                        entry_index: 0u64,
+                                        payload_revision: 0u64
+                                    }
+                            }
+                        },
+                        false -> {
+                            let next_rem: u64 = middle_index - low_index;
+                            match next_rem < remaining {
+                                true -> binary_search_declaration_loop(sorted_entries, target_id, low_index, middle_index, next_rem, source_kind),
+                                false -> DeclarationLookupResult {
+                                        source_kind: DECLARATION_SOURCE_MISSING,
+                                        entry_index: 0u64,
+                                        payload_revision: 0u64
+                                    }
+                            }
+                        }
                     }
             }
         }
@@ -99,21 +121,21 @@ public machine lookup_program_declaration(
 ) -> DeclarationLookupResult
     requires base_count <= base_declarations.length
     requires replacement_count <= replacement_declarations.length
-    terminates?
 {
     match replacement_count == 0u64 {
-        true -> binary_search_declaration_loop(base_declarations, target_id, 0u64, base_count, DECLARATION_SOURCE_BASE),
+        true -> binary_search_declaration_loop(base_declarations, target_id, 0u64, base_count, base_count, DECLARATION_SOURCE_BASE),
         false -> {
             let replacement_hit: DeclarationLookupResult = binary_search_declaration_loop(
                 replacement_declarations,
                 target_id,
                 0u64,
                 replacement_count,
+                replacement_count,
                 DECLARATION_SOURCE_REPLACEMENT
             );
             match replacement_hit.source_kind == DECLARATION_SOURCE_REPLACEMENT {
                 true -> replacement_hit,
-                false -> binary_search_declaration_loop(base_declarations, target_id, 0u64, base_count, DECLARATION_SOURCE_BASE)
+                false -> binary_search_declaration_loop(base_declarations, target_id, 0u64, base_count, base_count, DECLARATION_SOURCE_BASE)
             }
         }
     }

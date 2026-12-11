@@ -84,7 +84,8 @@ machine admit_regions_loop(
     count: u64,
     idx: u64
 ) -> u8
-    terminates?
+    requires idx <= regions.length
+    terminates by regions.length - idx
 {
     transition (idx >= count || idx >= regions.length) {
         true -> SA_OK,
@@ -107,9 +108,7 @@ public machine admit_resource_profile(
     grant: BoundProfileAuthority,
     regions: @[ResourceRegion],
     region_count: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     let range_st: u8 = validate_grant_range(grant.base, grant.length);
     transition (range_st != SA_OK) {
         true -> range_st,

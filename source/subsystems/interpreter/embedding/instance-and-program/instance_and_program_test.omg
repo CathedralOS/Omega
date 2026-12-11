@@ -5,8 +5,7 @@ use program_execution.omg as pexec;
 
 public trait InterpreterEmbeddingInstanceAndProgramTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -27,7 +26,6 @@ machine require_true(
 public machine test_declaration_overlay_and_discard_custody()
     satisfies InterpreterEmbeddingInstanceAndProgramTests::run
     crashes? Trap
-    terminates?
 {
     let base: [|dai|::DeclarationEntry; 3] = [
         |dai|::DeclarationEntry { declaration_id: 2u64, payload_revision: 10u64 },
@@ -83,7 +81,6 @@ public machine test_declaration_overlay_and_discard_custody()
 public machine test_component_return_and_import_binding_contracts()
     satisfies InterpreterEmbeddingInstanceAndProgramTests::run
     crashes? Trap
-    terminates?
 {
     let valid_linear_return: |dai|::ComponentReturnCheckInput = |dai|::ComponentReturnCheckInput {
         instance_closed: false,
@@ -163,7 +160,6 @@ public machine test_component_return_and_import_binding_contracts()
 public machine test_call_observations_adapters_and_case_preservation()
     satisfies InterpreterEmbeddingInstanceAndProgramTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Parameter carrier index counting.
     let order: [u8; 5] = [
@@ -242,7 +238,6 @@ public machine test_call_observations_adapters_and_case_preservation()
 public machine test_storage_observation_roots_walker_and_array_offsets()
     satisfies InterpreterEmbeddingInstanceAndProgramTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Observation root admission across closed, pending host call, and return kinds.
     require_true(|sobs|::admit_observation_root(true, |sobs|::OBS_ROOT_RESULT, |sobs|::EXECUTION_RESULT_STRUCTURAL, false, false).status == |sobs|::OBS_ERR_CLOSED);
@@ -375,7 +370,6 @@ public machine test_storage_observation_roots_walker_and_array_offsets()
 public machine test_program_execution_supplies_preparation_and_readiness()
     satisfies InterpreterEmbeddingInstanceAndProgramTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Fail-fast runtime supply admission & external supply selection.
     let valid_supply_req: |pexec|::RuntimeSupplyRequestCheck = |pexec|::RuntimeSupplyRequestCheck {

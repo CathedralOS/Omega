@@ -7,15 +7,13 @@ use structural_establishment.omg as est;
 
 public trait StructuralEstablishMutateTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -29,7 +27,6 @@ machine assert_true(
 machine test_establishment_and_host_reference_tree()
     satisfies StructuralEstablishMutateTests::run
     crashes? Trap
-    terminates?
 {
     let s0: |est|::PlaceOccupancy = |est|::empty_occupancy();
     let lin: |est|::EstablishOutcome = |est|::establish_structural_local(s0, 1u64, |est|::MULT_LINEAR);
@@ -99,7 +96,6 @@ machine test_establishment_and_host_reference_tree()
 machine test_scalar_store_and_move_validation()
     satisfies StructuralEstablishMutateTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|fm|::scalar_store_projection_access(|fm|::ACCESS_OWNED) == |fm|::ACCESS_WRITE_ONLY);
     assert_true(|fm|::scalar_store_projection_access(|fm|::ACCESS_MUTABLE) == |fm|::ACCESS_MUTABLE);
@@ -121,7 +117,6 @@ machine test_scalar_store_and_move_validation()
 machine test_enclosing_membership_repair()
     satisfies StructuralEstablishMutateTests::run
     crashes? Trap
-    terminates?
 {
     let empty: |fm|::EnclosingOwner = |fm|::EnclosingOwner {
         present: false,

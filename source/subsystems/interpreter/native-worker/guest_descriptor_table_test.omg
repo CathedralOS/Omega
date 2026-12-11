@@ -2,8 +2,7 @@ use guest_descriptor_table.omg as gdt;
 
 public trait GuestDescriptorTableTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -27,7 +26,6 @@ machine require_true(
 public machine test_dense_guest_descriptor_table_and_tombstones()
     satisfies GuestDescriptorTableTests::run
     crashes? Trap
-    terminates?
 {
     let free_slot: |gdt|::DescriptorSlot = |gdt|::DescriptorSlot {
         state: |gdt|::SLOT_FREE,

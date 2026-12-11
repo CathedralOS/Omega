@@ -12,14 +12,15 @@ public data AllocIdentityResult [copy] {
     next: u64;
 }
 
-public machine sorted_contains_loop(
+machine sorted_contains_inner(
     reserved: @[u64],
     lo: u64,
     hi: u64,
+    remaining: u64,
     target: u64
 ) -> bool
     requires lo <= hi && hi <= reserved.length
-    terminates?
+    terminates by remaining
 {
     transition (lo >= hi) {
         true -> false,
@@ -30,13 +31,37 @@ public machine sorted_contains_loop(
                 true -> true,
                 false -> {
                     transition (v < target) {
-                        true -> sorted_contains_loop(reserved, mid + 1u64, hi, target),
-                        false -> sorted_contains_loop(reserved, lo, mid, target)
+                        true -> {
+                            let next_lo: u64 = mid + 1u64;
+                            let next_rem: u64 = hi - next_lo;
+                            transition (next_rem < remaining) {
+                                true -> sorted_contains_inner(reserved, next_lo, hi, next_rem, target),
+                                false -> false
+                            }
+                        },
+                        false -> {
+                            let next_rem: u64 = mid - lo;
+                            transition (next_rem < remaining) {
+                                true -> sorted_contains_inner(reserved, lo, mid, next_rem, target),
+                                false -> false
+                            }
+                        }
                     }
                 }
             }
         }
     }
+}
+
+public machine sorted_contains_loop(
+    reserved: @[u64],
+    lo: u64,
+    hi: u64,
+    target: u64
+) -> bool
+    requires lo <= hi && hi <= reserved.length
+{
+    sorted_contains_inner(reserved, lo, hi, hi - lo, target)
 }
 
 // Mirrors `LocalStructuralIdentities::owns_allocated`.
@@ -48,7 +73,6 @@ public machine owns_allocated(
     identity: u64
 ) -> bool
     requires reserved_len <= reserved.length
-    terminates?
 {
     (!has_next || identity < next) && !sorted_contains_loop(reserved, 0u64, reserved_len, identity)
 }
@@ -73,7 +97,7 @@ public machine allocate_staged_loop(
     fuel: u64
 ) -> AllocIdentityResult
     requires reserved_len <= reserved.length
-    terminates?
+    terminates by fuel
 {
     transition (!has_cursor || fuel == 0u64) {
         true -> AllocIdentityResult { ok: false, identity: 0u64, has_next: false, next: 0u64 },
@@ -104,7 +128,6 @@ public machine validate_reserve_host_at_cursor(
     host_identity: u64
 ) -> u8
     requires reserved_len <= reserved.length
-    terminates?
 {
     let cursor_regressed: bool = (cur_has_next && staged_has_next && staged_next < cur_next) || (!cur_has_next && staged_has_next);
     transition (cursor_regressed) {

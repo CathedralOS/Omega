@@ -4,15 +4,13 @@ use scalar_array_snapshots.omg as snapshots;
 
 public trait ScalarArrayInitLoansTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -47,7 +45,6 @@ machine mk_row(
 machine test_containing_longest_prefix_and_zeroed_elements()
     satisfies ScalarArrayInitLoansTests::run
     crashes? Trap
-    terminates?
 {
     // Root [1] is zeroed; child [1, 2] has an uninitialized vacancy.
     let r0: |ai|::InitRow = mk_row(10u64, 1u64, 1u64, 0u64, 100u64, true, |ai|::VALUE_ZEROED_ELEMENTS);
@@ -76,7 +73,6 @@ machine test_containing_longest_prefix_and_zeroed_elements()
 machine test_prepare_retirement_vacancy_preserves_kind()
     satisfies ScalarArrayInitLoansTests::run
     crashes? Trap
-    terminates?
 {
     let r0: |ai|::InitRow = mk_row(20u64, 1u64, 4u64, 0u64, 200u64, true, |ai|::VALUE_ZEROED_ELEMENTS);
     let r1: |ai|::InitRow = mk_row(30u64, 1u64, 4u64, 0u64, 300u64, false, |ai|::VALUE_EMPTY_ARRAY);
@@ -109,7 +105,6 @@ machine test_prepare_retirement_vacancy_preserves_kind()
 machine test_borrowed_array_memberships_and_loan_capture()
     satisfies ScalarArrayInitLoansTests::run
     crashes? Trap
-    terminates?
 {
     let shared_weaken: |al|::LoanCheckInput = |al|::LoanCheckInput {
         param_access: |al|::ACCESS_SHARED,
@@ -175,7 +170,6 @@ machine test_borrowed_array_memberships_and_loan_capture()
 machine test_scalar_array_snapshots_and_leaf_coordinates()
     satisfies ScalarArrayInitLoansTests::run
     crashes? Trap
-    terminates?
 {
     let entry_claims: [u64; 2] = [10u64, 12u64];
     let content_claims: [u64; 1] = [14u64];

@@ -7,15 +7,13 @@ use component_references.omg as cref;
 
 public trait AtomicsAndCallArgsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -29,7 +27,6 @@ machine assert_true(
 machine test_atomic_operations()
     satisfies AtomicsAndCallArgsTests::run
     crashes? Trap
-    terminates?
 {
     // WriteOnlyBorrow or illegal ordering is malformed.
     let wo: |atom|::AtomicOutcome = |atom|::execute_atomic_u64(|atom|::ACCESS_WRITE_ONLY, true, |atom|::ATOMIC_LOAD, 10u64, 0u64, 0u64, 0u64, 0u64);
@@ -74,7 +71,6 @@ machine test_atomic_operations()
 machine test_call_argument_partitioning()
     satisfies AtomicsAndCallArgsTests::run
     crashes? Trap
-    terminates?
 {
     let z: |args|::CallParamSpec = |args|::CallParamSpec {
         place_id: 0u64,
@@ -121,7 +117,6 @@ machine test_call_argument_partitioning()
 machine test_component_reference_reanchoring()
     satisfies AtomicsAndCallArgsTests::run
     crashes? Trap
-    terminates?
 {
     let owned_arg: |cref|::CallerBorrowArg = |cref|::CallerBorrowArg {
         place_id: 1u64,

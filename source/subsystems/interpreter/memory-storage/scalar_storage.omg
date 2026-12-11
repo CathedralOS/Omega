@@ -91,7 +91,8 @@ machine find_cell_row_loop(
     key: u64,
     idx: u64
 ) -> u64
-    terminates?
+    requires idx <= rows.length
+    terminates by rows.length - idx
 {
     transition (idx >= count || idx >= rows.length) {
         true -> count,
@@ -111,7 +112,8 @@ machine check_original_residents_covered_loop(
     inc_count: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= original.length
+    terminates by original.length - idx
 {
     transition (idx >= orig_count || idx >= original.length) {
         true -> true,
@@ -133,7 +135,8 @@ machine count_resident_writes_loop(
     idx: u64,
     writes: u64
 ) -> ReplacementPreflight
-    terminates?
+    requires idx <= incoming.length
+    terminates by incoming.length - idx
 {
     transition (idx >= inc_count || idx >= incoming.length) {
         true -> ReplacementPreflight { status: REPLACE_OK, write_count: writes },
@@ -176,9 +179,7 @@ public machine prepare_resident_replacement(
     incoming: @[CellRow],
     inc_count: u64,
     require_full_root_coverage: bool
-) -> ReplacementPreflight
-    terminates?
-{
+) -> ReplacementPreflight {
     transition (!require_full_root_coverage && (orig_count == 0u64 || inc_count == 0u64)) {
         true -> ReplacementPreflight { status: REPLACE_OK, write_count: 0u64 },
         false -> {

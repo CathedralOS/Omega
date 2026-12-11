@@ -3,15 +3,13 @@ use constructor_storage.omg as cs;
 
 public trait RecordStorageBytesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -49,7 +47,6 @@ machine base_input(
 machine test_prepare_constructor_byte_field_all_carriers()
     satisfies RecordStorageBytesTests::run
     crashes? Trap
-    terminates?
 {
     let shared_ok: |bf|::ByteFieldCheckInput = base_input();
     let mut_arg_bad: |bf|::ByteFieldCheckInput = |bf|::ByteFieldCheckInput {
@@ -161,7 +158,6 @@ machine test_prepare_constructor_byte_field_all_carriers()
 machine test_relocate_place_and_packed_scalar_indexing()
     satisfies RecordStorageBytesTests::run
     crashes? Trap
-    terminates?
 {
     let src: |cs|::RuntimePlace = |cs|::RuntimePlace {
         opaque_identity: 10u64,
@@ -202,7 +198,6 @@ machine test_relocate_place_and_packed_scalar_indexing()
 machine test_resident_field_bindings_short_circuit_and_overlap()
     satisfies RecordStorageBytesTests::run
     crashes? Trap
-    terminates?
 {
     let b0: |cs|::RuntimePlace = |cs|::RuntimePlace {
         opaque_identity: 5u64,

@@ -7,15 +7,13 @@ use storage_access.omg as sa;
 
 public trait InterpreterStorageAccessTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -29,7 +27,6 @@ machine assert_true(
 machine test_authorization_polarity_permissions_and_ordering()
     satisfies InterpreterStorageAccessTests::run
     crashes? Trap
-    terminates?
 {
     let stable_rw: |auth|::FieldAccessDescriptor = |auth|::FieldAccessDescriptor {
         field_key: 1u64,
@@ -93,7 +90,6 @@ machine test_authorization_polarity_permissions_and_ordering()
 machine test_resource_profile_grant_and_admission()
     satisfies InterpreterStorageAccessTests::run
     crashes? Trap
-    terminates?
 {
     let grant: |sa|::BoundProfileAuthority = |sa|::BoundProfileAuthority {
         receipt: 1u64,
@@ -125,7 +121,6 @@ machine test_resource_profile_grant_and_admission()
 machine test_restrict_to_loan_and_initialization_congruence()
     satisfies InterpreterStorageAccessTests::run
     crashes? Trap
-    terminates?
 {
     let authority: |sa|::BoundProfileAuthority = |sa|::BoundProfileAuthority {
         receipt: 1u64,
