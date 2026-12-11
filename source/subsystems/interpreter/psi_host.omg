@@ -1545,6 +1545,37 @@ machine pending_provider_request(
     }
 }
 
+public data PendingNativeProviderSignature [copy] {
+    signature: |pw_cod|::NativeProviderSignature;
+    result_type: u16;
+}
+
+// Match the checked requirement against the pending operation before using
+// its parameter types to construct a native call interface.
+public machine pending_native_provider_signature(
+    module: @|pw_cod|::PsiModule,
+    state: @|pw_cod|::PsiExecState,
+    request: |pw_cod|::PsiHostStep,
+    request_step: u64
+) -> PendingNativeProviderSignature
+    terminates?
+{
+    mutable absent: PendingNativeProviderSignature;
+    transition request.cid > 0 && request.cid <= 32 && request.oidx < |pw_cod|::PSI_MAX_OPS && pending_provider_request(module, state, request, request_step) {
+        true -> {
+            let signature: |pw_cod|::NativeProviderSignature = module.native_provider_signatures[request.cid - 1];
+            transition signature.requirement > 0 && signature.requirement == module.op_arg0[request.oidx] && signature.parameter_count == module.op_imm[request.oidx] {
+                true -> PendingNativeProviderSignature {
+                        signature: signature,
+                        result_type: module.op_res_ty[request.oidx]
+                    },
+                _ -> absent
+            }
+        },
+        _ -> absent
+    }
+}
+
 public const PROVIDER_ARGUMENT_SCALAR: u8 = 1;
 public const PROVIDER_ARGUMENT_AGGREGATE: u8 = 2;
 public const PROVIDER_ARGUMENT_BORROW: u8 = 3;
@@ -2663,7 +2694,7 @@ public machine psi_run_module_with_host(
     {
         let init_ok: bool = |psi_wire|::psi_exec_init_host(m, cfg.budget, cfg.has_entry_ram, ram_slot, cfg.entry_ram_pos, cfg.entry_ram_val, st);
         transition init_ok {
-            true -> step_loop(m, ram_slot, 0, st, mem, env),
+            true -> run_host_steps(m, ram_slot, 0, st, mem, env),
             _ ->
                 PsiHostRunResult {
                     outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
@@ -2676,42 +2707,80 @@ public machine psi_run_module_with_host(
                 }
         }
     }
+}
 
-    machine step_loop(
-        m: @|pw_cod|::PsiModule,
-        ram_slot: u64,
-        host_calls: u64,
-        st: @mutable |pw_cod|::PsiExecState,
-        mem: @mutable |pmem|::PsiMemArena,
-        env: @mutable PsiHostEnv
-    ) -> PsiHostRunResult
-        terminates?
-    {
-        let s: |pw_cod|::PsiHostStep = |psi_wire|::psi_exec_step_or_host(m, st);
-        transition s.status {
-            0 -> step_loop(m, ram_slot, host_calls, st, mem, env),
-            |pw_cod|::PSI_STEP_HOST_CALL -> handle_host(m, ram_slot, host_calls, s.frame, s.oidx, s.cid, st, mem, env),
-            |pw_cod|::PSI_STEP_NATIVE_PROVIDER ->
-                PsiHostRunResult {
-                    outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
-                    exit_code: 0,
-                    steps_used: st.steps,
-                    host_calls: host_calls,
-                    host_err: CHK_HOST_NATIVE_PROVIDER_UNAVAILABLE,
-                    entry_ram_slot: ram_slot,
-                    exited_via_host: false
-                },
-            _ ->
-                PsiHostRunResult {
-                    outcome: s.status,
-                    exit_code: s.exit_code,
-                    steps_used: st.steps,
-                    host_calls: host_calls,
-                    host_err: CHK_HOST_OK,
-                    entry_ram_slot: ram_slot,
-                    exited_via_host: false
-                }
-        }
+// Apply a reply to the suspended call before running any more guest operations.
+// The caller recovers the stable request with psi_exec_step_or_host and keeps
+// the same execution state, host environment, and memory arena across calls.
+public machine psi_resume_native_provider_with_host(
+    module: @|pw_cod|::PsiModule,
+    previous: PsiHostRunResult,
+    request: |pw_cod|::PsiHostStep,
+    result_bytes: @[u8],
+    state: @mutable |pw_cod|::PsiExecState,
+    memory: @mutable |pmem|::PsiMemArena,
+    environment: @mutable PsiHostEnv
+) -> PsiHostRunResult
+    terminates?
+{
+    let matching_suspension: bool = previous.host_err == CHK_HOST_NATIVE_PROVIDER_UNAVAILABLE && previous.steps_used == state.steps;
+    let status: u8 = match matching_suspension {
+        true -> complete_native_provider_result(module, state, request, previous.steps_used, result_bytes),
+        _ -> CHK_HOST_DENIED
+    };
+    let answered_calls: u64 = match previous.host_calls < 1000000000 {
+        true -> previous.host_calls + 1,
+        _ -> previous.host_calls
+    };
+    transition status == CHK_HOST_OK {
+        true -> run_host_steps(module, previous.entry_ram_slot, answered_calls, state, memory, environment),
+        _ ->
+            PsiHostRunResult {
+                outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
+                exit_code: 0,
+                steps_used: state.steps,
+                host_calls: previous.host_calls,
+                host_err: status,
+                entry_ram_slot: previous.entry_ram_slot,
+                exited_via_host: false
+            }
+    }
+}
+
+machine run_host_steps(
+    m: @|pw_cod|::PsiModule,
+    ram_slot: u64,
+    host_calls: u64,
+    st: @mutable |pw_cod|::PsiExecState,
+    mem: @mutable |pmem|::PsiMemArena,
+    env: @mutable PsiHostEnv
+) -> PsiHostRunResult
+    terminates?
+{
+    let s: |pw_cod|::PsiHostStep = |psi_wire|::psi_exec_step_or_host(m, st);
+    transition s.status {
+        0 -> run_host_steps(m, ram_slot, host_calls, st, mem, env),
+        |pw_cod|::PSI_STEP_HOST_CALL -> handle_host(m, ram_slot, host_calls, s.frame, s.oidx, s.cid, st, mem, env),
+        |pw_cod|::PSI_STEP_NATIVE_PROVIDER ->
+            PsiHostRunResult {
+                outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
+                exit_code: 0,
+                steps_used: st.steps,
+                host_calls: host_calls,
+                host_err: CHK_HOST_NATIVE_PROVIDER_UNAVAILABLE,
+                entry_ram_slot: ram_slot,
+                exited_via_host: false
+            },
+        _ ->
+            PsiHostRunResult {
+                outcome: s.status,
+                exit_code: s.exit_code,
+                steps_used: st.steps,
+                host_calls: host_calls,
+                host_err: CHK_HOST_OK,
+                entry_ram_slot: ram_slot,
+                exited_via_host: false
+            }
     }
 
     machine handle_host(
@@ -2781,7 +2850,7 @@ public machine psi_run_module_with_host(
                     _ -> {
                     }
                 };
-                step_loop(m, ram_slot, next_hc, st, mem, env)
+                run_host_steps(m, ram_slot, next_hc, st, mem, env)
             }
         }
     }

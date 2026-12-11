@@ -178,6 +178,132 @@ public data PsiBuffer {
     ok: bool;
 }
 
+// The resolved coordinates are live-only. A linker soname does not supply
+// an absolute object path for the provider loader.
+public data NativeProviderLocator [copy] {
+    absolute_image: bool;
+    object_length: u64;
+    symbol_length: u64;
+    version_length: u64;
+    object: [u8; 256];
+    symbol: [u8; 256];
+    version: [u8; 256];
+}
+
+public machine native_provider_locator(
+    object: @[u8],
+    symbol: @[u8],
+    version: @[u8]
+) -> NativeProviderLocator
+    terminates?
+{
+    mutable locator: NativeProviderLocator;
+    transition object.length > 0 && object.length < 256 && symbol.length > 0 && symbol.length < 256 && version.length > 0 && version.length < 256 {
+        true -> {
+            let copied: bool = copy_coordinate(object, @mutable locator.object, 0) && copy_coordinate(symbol, @mutable locator.symbol, 0) && copy_coordinate(
+                version,
+                @mutable locator.version,
+                0
+            );
+            match copied {
+                true -> {
+                    locator.object_length = object.length;
+                    locator.symbol_length = symbol.length;
+                    locator.version_length = version.length;
+                    locator.absolute_image = object[0] == 47;
+                },
+                _ -> {
+                }
+            };
+            locator
+        },
+        _ -> locator
+    }
+
+    machine copy_coordinate(
+        input: @[u8],
+        destination: @mutable [u8; 256],
+        byte_index: u64
+    ) -> bool
+        requires input.length < 256
+        terminates?
+    {
+        transition {
+            byte_index == input.length -> true,
+            byte_index < input.length && input[byte_index] != 0 -> {
+                destination[byte_index] = input[byte_index];
+                copy_coordinate(input, destination, byte_index + 1)
+            },
+            _ -> false
+        }
+    }
+}
+
+// Live signature retained from the checked requirement selected by Build.
+// Parameter IDs belong to the checked program's type arena.
+public data NativeProviderSignature [copy] {
+    requirement: u64;
+    result_type: u16;
+    parameter_count: u64;
+    parameter_types: [u16; 16];
+    locator: NativeProviderLocator;
+}
+
+public machine checked_native_provider_signature(
+    program: @|pops|::ProgramArena,
+    requirement: u64
+) -> NativeProviderSignature
+    terminates?
+{
+    mutable signature: NativeProviderSignature;
+    transition requirement > 0 && requirement < |arena|::MAX_DECLS {
+        true -> {
+            let declaration: |ptab|::Decl = program.decls[requirement];
+            let start: u64 = declaration.first_param;
+            let count: u64 = declaration.param_count;
+            let result_type: u16 = program.callables.ret_ty[requirement];
+            match declaration.kind == |ptab|::DECL_MACHINE && result_type != 0 && count <= 16 && start <= |arena|::MAX_PARAMS && count <= |arena|::MAX_PARAMS - start
+                    && collect_parameter_types(program, start, count, 0, @mutable signature.parameter_types) {
+                true -> {
+                    signature.requirement = requirement;
+                    signature.result_type = result_type;
+                    signature.parameter_count = count;
+                },
+                _ -> {
+                }
+            };
+            signature
+        },
+        _ -> signature
+    }
+
+    machine collect_parameter_types(
+        program: @|pops|::ProgramArena,
+        start: u64,
+        count: u64,
+        parameter_index: u64,
+        types: @mutable [u16; 16]
+    ) -> bool
+        requires start <= |arena|::MAX_PARAMS, count <= |arena|::MAX_PARAMS - start
+        terminates?
+    {
+        transition {
+            parameter_index == count -> true,
+            parameter_index < count && parameter_index < 16 -> {
+                let type_id: u16 = program.params[start + parameter_index].type_id;
+                transition type_id != 0 {
+                    true -> {
+                        types[parameter_index] = type_id;
+                        collect_parameter_types(program, start, count, parameter_index + 1, types)
+                    },
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
 public data PsiModule {
     build_invocation: bool;
     entry_machine_id: u64;
@@ -214,6 +340,7 @@ public data PsiModule {
     op_memset_extent: [u32; 4096];
     has_native_provider_calls: bool;
     op_native_provider_import: [u8; 4096]; // One-based ELF import roster row, live only.
+    native_provider_signatures: [NativeProviderSignature; 32];
     // Flat call args across all ops (1-based 1..=call_arg_count):
     call_arg_count: u64; // <= 2047
     call_args: [u64; 2048];
@@ -331,7 +458,10 @@ public machine reset_psi_module(
     terminates?
 {
     match m.has_memset_admission || m.has_native_provider_calls {
-        true -> clear_live_foreign_calls(m, 0),
+        true -> {
+            clear_live_foreign_calls(m, 0);
+            clear_native_provider_signatures(m, 0);
+        },
         _ -> {
         }
     };
@@ -363,6 +493,21 @@ public machine reset_psi_module(
                 m.op_memset_extent[i] = 0;
                 m.op_native_provider_import[i] = 0;
                 clear_live_foreign_calls(m, i + 1)
+            },
+            _ -> {
+            }
+        }
+    }
+    machine clear_native_provider_signatures(
+        module: @mutable PsiModule,
+        import_index: u64
+    )
+        terminates?
+    {
+        transition import_index < 32 {
+            true -> {
+                module.native_provider_signatures[import_index].requirement = 0;
+                clear_native_provider_signatures(module, import_index + 1)
             },
             _ -> {
             }
