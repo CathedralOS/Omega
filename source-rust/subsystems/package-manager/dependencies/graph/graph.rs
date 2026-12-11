@@ -175,40 +175,46 @@ impl ResolvedPackageClosure {
         let mut errors = Vec::new();
         let mut package_indices: Vec<(PackageKey, usize)> = Vec::with_capacity(packages.len());
 
+        let mut aliases: Vec<(DependencyPurpose, &AliasName)> = Vec::new();
         for (index, package) in packages.iter().enumerate() {
             let key = package.source.key();
-            match package_indices.binary_search_by(|(candidate, _)| candidate.cmp(key)) {
-                Ok(position) => {
-                    let previous_index = package_indices[position].1;
-                    let previous = &packages[previous_index];
-                    if previous.source.resolution() == package.source.resolution() {
-                        errors.push(PackageClosureValidationError::DuplicatePackage {
-                            key: key.clone(),
-                        });
-                    } else {
-                        errors.push(PackageClosureValidationError::ConflictingResolution {
-                            key: key.clone(),
-                            first: previous.source.resolution().clone(),
-                            conflicting: package.source.resolution().clone(),
-                        });
+            if package_indices.last().is_some_and(|(last, _)| last < key) {
+                package_indices.push((key.clone(), index));
+            } else {
+                match package_indices.binary_search_by(|(candidate, _)| candidate.cmp(key)) {
+                    Ok(position) => {
+                        let previous_index = package_indices[position].1;
+                        let previous = &packages[previous_index];
+                        if previous.source.resolution() == package.source.resolution() {
+                            errors.push(PackageClosureValidationError::DuplicatePackage {
+                                key: key.clone(),
+                            });
+                        } else {
+                            errors.push(PackageClosureValidationError::ConflictingResolution {
+                                key: key.clone(),
+                                first: previous.source.resolution().clone(),
+                                conflicting: package.source.resolution().clone(),
+                            });
+                        }
                     }
-                }
-                Err(position) => {
-                    package_indices.insert(position, (key.clone(), index));
+                    Err(position) => {
+                        package_indices.insert(position, (key.clone(), index));
+                    }
                 }
             }
 
-            let mut aliases: Vec<(DependencyPurpose, &AliasName)> =
-                Vec::with_capacity(package.dependencies().len());
-            for dependency in package.dependencies() {
-                let entry = (dependency.purpose(), dependency.alias());
-                match aliases.binary_search(&entry) {
-                    Ok(_) => errors.push(PackageClosureValidationError::DuplicateAlias {
-                        requester: key.clone(),
-                        purpose: dependency.purpose(),
-                        alias: dependency.alias().clone(),
-                    }),
-                    Err(position) => aliases.insert(position, entry),
+            if package.dependencies().len() > 1 {
+                aliases.clear();
+                for dependency in package.dependencies() {
+                    let entry = (dependency.purpose(), dependency.alias());
+                    match aliases.binary_search(&entry) {
+                        Ok(_) => errors.push(PackageClosureValidationError::DuplicateAlias {
+                            requester: key.clone(),
+                            purpose: dependency.purpose(),
+                            alias: dependency.alias().clone(),
+                        }),
+                        Err(position) => aliases.insert(position, entry),
+                    }
                 }
             }
         }
@@ -343,15 +349,19 @@ pub(crate) fn reachable_packages<'node>(
     let mut reachable: Vec<PackageKey> = Vec::new();
     let mut pending = vec![root.clone()];
     while let Some(key) = pending.pop() {
-        match reachable.binary_search(&key) {
+        let position = match reachable.binary_search(&key) {
             Ok(_) => continue,
-            Err(position) => reachable.insert(position, key.clone()),
-        }
-        let Some(node) = node(&key) else {
+            Err(position) => {
+                reachable.insert(position, key);
+                position
+            }
+        };
+        let key = &reachable[position];
+        let Some(node) = node(key) else {
             continue;
         };
         for dependency in node.dependencies().iter().rev() {
-            if follow(&key, dependency) {
+            if follow(key, dependency) {
                 pending.push(dependency.target().clone());
             }
         }

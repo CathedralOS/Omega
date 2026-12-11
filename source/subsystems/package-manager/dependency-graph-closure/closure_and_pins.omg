@@ -1,0 +1,1038 @@
+// Package dependency-graph closure validation, reachable-package traversal,
+// Git pin preservation policy, and accepted-source lock admission.
+// Mirrors `source-rust/subsystems/package-manager/dependencies/graph/`:
+//   - `graph.rs`
+//   - `git_pins.rs`
+//   - `accepted.rs`
+
+public const MAX_NODES: u64 = 16u64;
+public const MAX_EDGES: u64 = 32u64;
+public const NONE_POS: u64 = 18446744073709551615u64;
+
+// BuildDeclarationKind tags.
+public const ROLE_PACKAGE: u8 = 0u8;
+public const ROLE_APPLICATION: u8 = 1u8;
+public const ROLE_WORKSPACE: u8 = 2u8;
+
+// DependencyPurpose tags.
+public const PURPOSE_PRODUCT: u8 = 0u8;
+public const PURPOSE_BUILD: u8 = 1u8;
+public const PURPOSE_ANY: u8 = 255u8;
+
+// Validation error bitflags (`PackageClosureValidationError` in `graph.rs`).
+public const ERR_BIT_INVALID_ROOT_ROLE: u32 = 1u32;
+public const ERR_BIT_MISSING_ROOT: u32 = 2u32;
+public const ERR_BIT_DUPLICATE_PACKAGE: u32 = 4u32;
+public const ERR_BIT_CONFLICTING_RESOLUTION: u32 = 8u32;
+public const ERR_BIT_DUPLICATE_ALIAS: u32 = 16u32;
+public const ERR_BIT_MISSING_TARGET: u32 = 32u32;
+public const ERR_BIT_UNREACHABLE_PACKAGE: u32 = 64u32;
+public const ERR_BIT_DEPENDENCY_CYCLE: u32 = 128u32;
+
+// Git pin init statuses (`GitDependencyPinsError` in `git_pins.rs`).
+public const PIN_INIT_OK: u8 = 0u8;
+public const PIN_INIT_ERR_UNKNOWN_PACKAGE: u8 = 1u8;
+public const PIN_INIT_ERR_DUPLICATE_PACKAGE: u8 = 2u8;
+
+// GitExactRevisionAcquisition modes (`git_pins.rs`).
+public const ACQ_OFFLINE: u8 = 0u8;
+public const ACQ_ALLOW_FETCH: u8 = 1u8;
+public const ACQ_LOCKED_CACHE_ONLY: u8 = 2u8;
+
+// GitResolutionOptions::exact_revision result statuses.
+public const GIT_RES_NONE: u8 = 0u8;
+public const GIT_RES_EXACT: u8 = 1u8;
+public const GIT_ERR_NON_GIT_RESOLUTION: u8 = 2u8;
+public const GIT_ERR_PIN_DISAGREEMENT: u8 = 3u8;
+public const GIT_ERR_OFFLINE_NEEDS_FULL_COMMIT: u8 = 4u8;
+public const GIT_ERR_OFFLINE_NEEDS_RECORDED_PIN: u8 = 5u8;
+
+// Accepted-source build activation statuses (`accepted.rs`).
+public const ADMIT_OK: u8 = 0u8;
+public const ADMIT_ERR_SOURCE_CHANGED: u8 = 1u8;
+public const ADMIT_ERR_UNRECORDED_SOURCE: u8 = 2u8;
+
+public data ClosureNode [copy] {
+    key_id: u32;
+    resolution_hash: u64;
+    edges_start: u64;
+    edges_len: u64;
+}
+
+public data ClosureEdge [copy] {
+    purpose: u8;
+    dependency_index: u64;
+    alias_id: u32;
+    target_key: u32;
+}
+
+public data ClosureValidationResult [copy] {
+    error_mask: u32;
+    cycle_len: u64;
+}
+
+public data GitPinRecord [copy] {
+    locator_id: u32;
+    revision_id: u32;
+    is_git_resolution: bool;
+    commit_id: u64;
+    tree_id: u64;
+}
+
+public data GitPinInitResult [copy] {
+    status: u8;
+    bad_key: u32;
+}
+
+public data GitExactRevisionResult [copy] {
+    status: u8;
+    commit_id: u64;
+    has_tree: bool;
+    tree_id: u64;
+    acquisition: u8;
+}
+
+public data LockedPackageEntry [copy] {
+    key_id: u32;
+    lineage_id: u32;
+    navigation_id: u32;
+    resolution_hash: u64;
+    projection_hash: u64;
+}
+
+// ---- graph.rs: ResolvedPackageClosure validation, reachability & cycle extraction ----
+
+machine find_first_node_by_key(
+    nodes: @[ClosureNode],
+    idx: u64,
+    limit: u64,
+    key_id: u32
+) -> u64
+    requires limit <= nodes.length && idx <= limit
+    terminates by limit - idx
+{
+    transition idx >= limit {
+        true -> NONE_POS,
+        false ->
+            match nodes[idx].key_id == key_id {
+                true -> idx,
+                false -> find_first_node_by_key(nodes, idx + 1u64, limit, key_id)
+            }
+    }
+}
+
+machine find_dup_alias_prior(
+    edges: @[ClosureEdge],
+    start: u64,
+    idx: u64,
+    limit: u64,
+    purpose: u8,
+    alias_id: u32
+) -> bool
+    requires start <= edges.length && limit <= edges.length - start && idx <= limit
+    terminates by limit - idx
+{
+    transition idx >= limit {
+        true -> false,
+        false -> {
+            let e: ClosureEdge = edges[start + idx];
+            match e.purpose == purpose && e.alias_id == alias_id {
+                true -> true,
+                false -> find_dup_alias_prior(edges, start, idx + 1u64, limit, purpose, alias_id)
+            }
+        }
+    }
+}
+
+machine check_node_aliases_loop(
+    edges: @[ClosureEdge],
+    start: u64,
+    idx: u64,
+    len: u64
+) -> bool
+    requires start <= edges.length && len <= edges.length - start && idx <= len
+    terminates by len - idx
+{
+    transition idx >= len {
+        true -> false,
+        false -> {
+            let e: ClosureEdge = edges[start + idx];
+            let dup: bool = match idx <= edges.length - start {
+                true -> find_dup_alias_prior(edges, start, 0u64, idx, e.purpose, e.alias_id),
+                false -> false
+            };
+            match dup {
+                true -> true,
+                false -> check_node_aliases_loop(edges, start, idx + 1u64, len)
+            }
+        }
+    }
+}
+
+machine check_duplicates_and_aliases_loop(
+    nodes: @[ClosureNode],
+    edges: @[ClosureEdge],
+    idx: u64,
+    count: u64,
+    mask: u32
+) -> u32
+    requires count <= nodes.length && idx <= count
+    terminates by count - idx
+{
+    transition idx >= count {
+        true -> mask,
+        false -> {
+            let nd: ClosureNode = nodes[idx];
+            let prior: u64 = find_first_node_by_key(nodes, 0u64, idx, nd.key_id);
+            let m1: u32 = match prior < idx {
+                true ->
+                    match nodes[prior].resolution_hash == nd.resolution_hash {
+                        true -> mask | ERR_BIT_DUPLICATE_PACKAGE,
+                        false -> mask | ERR_BIT_CONFLICTING_RESOLUTION
+                    },
+                false -> mask
+            };
+            let has_dup_alias: bool = match nd.edges_start <= edges.length && nd.edges_len <= edges.length - nd.edges_start {
+                true -> check_node_aliases_loop(edges, nd.edges_start, 0u64, nd.edges_len),
+                false -> false
+            };
+            let m2: u32 = match has_dup_alias {
+                true -> m1 | ERR_BIT_DUPLICATE_ALIAS,
+                false -> m1
+            };
+            check_duplicates_and_aliases_loop(nodes, edges, idx + 1u64, count, m2)
+        }
+    }
+}
+
+machine check_missing_targets_edges_loop(
+    nodes: @[ClosureNode],
+    node_count: u64,
+    edges: @[ClosureEdge],
+    start: u64,
+    idx: u64,
+    len: u64
+) -> bool
+    requires node_count <= nodes.length
+    requires start <= edges.length && len <= edges.length - start && idx <= len
+    terminates by len - idx
+{
+    transition idx >= len {
+        true -> false,
+        false -> {
+            let t_pos: u64 = find_first_node_by_key(nodes, 0u64, node_count, edges[start + idx].target_key);
+            match t_pos >= node_count {
+                true -> true,
+                false -> check_missing_targets_edges_loop(nodes, node_count, edges, start, idx + 1u64, len)
+            }
+        }
+    }
+}
+
+machine check_missing_targets_nodes_loop(
+    nodes: @[ClosureNode],
+    node_count: u64,
+    edges: @[ClosureEdge],
+    idx: u64
+) -> bool
+    requires node_count <= nodes.length && idx <= node_count
+    terminates by node_count - idx
+{
+    transition idx >= node_count {
+        true -> false,
+        false -> {
+            let nd: ClosureNode = nodes[idx];
+            let miss: bool = match nd.edges_start <= edges.length && nd.edges_len <= edges.length - nd.edges_start {
+                true -> check_missing_targets_edges_loop(nodes, node_count, edges, nd.edges_start, 0u64, nd.edges_len),
+                false -> false
+            };
+            match miss {
+                true -> true,
+                false -> check_missing_targets_nodes_loop(nodes, node_count, edges, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Reachability BFS from `root_pos`.
+machine push_reach_edges_loop(
+    nodes: @[ClosureNode],
+    node_count: u64,
+    edges: @[ClosureEdge],
+    start: u64,
+    idx: u64,
+    len: u64,
+    purpose_filter: u8,
+    reachable: @mutable [bool; 16],
+    queue: @mutable [u64; 16],
+    q_tail: u64
+) -> u64
+    requires node_count <= nodes.length && node_count <= MAX_NODES
+    requires start <= edges.length && len <= edges.length - start && idx <= len
+    requires q_tail <= MAX_NODES
+    ensures result <= MAX_NODES
+    terminates by len - idx
+{
+    transition idx >= len {
+        true -> q_tail,
+        false -> {
+            let e: ClosureEdge = edges[start + idx];
+            let allowed: bool = purpose_filter == PURPOSE_ANY || e.purpose == purpose_filter;
+            match !allowed {
+                true -> push_reach_edges_loop(nodes, node_count, edges, start, idx + 1u64, len, purpose_filter, reachable, queue, q_tail),
+                false -> {
+                    let t_pos: u64 = find_first_node_by_key(nodes, 0u64, node_count, e.target_key);
+                    match t_pos < node_count && t_pos < MAX_NODES && !reachable[t_pos] && q_tail < MAX_NODES {
+                        true -> {
+                            reachable[t_pos] = true;
+                            queue[q_tail] = t_pos;
+                            push_reach_edges_loop(nodes, node_count, edges, start, idx + 1u64, len, purpose_filter, reachable, queue, q_tail + 1u64)
+                        },
+                        false -> push_reach_edges_loop(nodes, node_count, edges, start, idx + 1u64, len, purpose_filter, reachable, queue, q_tail)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine mark_reachable_bfs_loop(
+    nodes: @[ClosureNode],
+    node_count: u64,
+    edges: @[ClosureEdge],
+    purpose_filter: u8,
+    reachable: @mutable [bool; 16],
+    queue: @mutable [u64; 16],
+    q_head: u64,
+    q_tail: u64
+)
+    requires node_count <= nodes.length && node_count <= MAX_NODES
+    requires q_head <= MAX_NODES && q_tail <= MAX_NODES
+    terminates by MAX_NODES - q_head
+{
+    transition q_head >= q_tail || q_head >= MAX_NODES {
+        true -> {
+        },
+        false -> {
+            let cur: u64 = queue[q_head];
+            let next_tail: u64 = match cur < node_count {
+                true -> {
+                    let nd: ClosureNode = nodes[cur];
+                    match nd.edges_start <= edges.length && nd.edges_len <= edges.length - nd.edges_start {
+                        true -> push_reach_edges_loop(nodes, node_count, edges, nd.edges_start, 0u64, nd.edges_len, purpose_filter, reachable, queue, q_tail),
+                        false -> q_tail
+                    }
+                },
+                false -> q_tail
+            };
+            mark_reachable_bfs_loop(nodes, node_count, edges, purpose_filter, reachable, queue, q_head + 1u64, next_tail)
+        }
+    }
+}
+
+machine any_unreachable_loop(
+    reachable: @[bool; 16],
+    idx: u64,
+    node_count: u64
+) -> bool
+    requires node_count <= MAX_NODES && idx <= node_count
+    terminates by node_count - idx
+{
+    transition idx >= node_count {
+        true -> false,
+        false ->
+            match !reachable[idx] {
+                true -> true,
+                false -> any_unreachable_loop(reachable, idx + 1u64, node_count)
+            }
+    }
+}
+
+// Iterative 3-color DFS cycle extraction returning exact cycle `[k0, ..., k0]` in `cycle_out`.
+// `color`: 0 = unvisited, 1 = visiting (on stack), 2 = finished.
+machine find_in_stack_loop(
+    stack_node: @[u64; 16],
+    idx: u64,
+    sp: u64,
+    target_node: u64
+) -> u64
+    requires sp <= MAX_NODES && idx <= sp
+    terminates by sp - idx
+{
+    transition idx >= sp {
+        true -> NONE_POS,
+        false ->
+            match stack_node[idx] == target_node {
+                true -> idx,
+                false -> find_in_stack_loop(stack_node, idx + 1u64, sp, target_node)
+            }
+    }
+}
+
+machine copy_cycle_keys_loop(
+    nodes: @[ClosureNode],
+    node_count: u64,
+    stack_node: @[u64; 16],
+    start: u64,
+    idx: u64,
+    sp: u64,
+    cycle_out: @mutable [u32; 17],
+    out_idx: u64
+) -> u64
+    requires node_count <= nodes.length && node_count <= MAX_NODES
+    requires start <= sp && sp <= MAX_NODES && idx <= sp && out_idx <= 16u64
+    ensures result <= 16u64
+    terminates by sp - idx
+{
+    transition idx >= sp || out_idx >= 16u64 {
+        true -> out_idx,
+        false -> {
+            let nidx: u64 = stack_node[idx];
+            match nidx < node_count {
+                true -> {
+                    cycle_out[out_idx] = nodes[nidx].key_id;
+                    copy_cycle_keys_loop(nodes, node_count, stack_node, start, idx + 1u64, sp, cycle_out, out_idx + 1u64)
+                },
+                false -> out_idx
+            }
+        }
+    }
+}
+
+machine dfs_cycle_step_loop(
+    nodes: @[ClosureNode],
+    node_count: u64,
+    edges: @[ClosureEdge],
+    color: @mutable [u8; 16],
+    stack_node: @mutable [u64; 16],
+    stack_edge: @mutable [u64; 16],
+    sp: u64,
+    fuel: u64,
+    cycle_out: @mutable [u32; 17]
+) -> u64
+    requires node_count <= nodes.length && node_count <= MAX_NODES
+    requires sp <= MAX_NODES
+    terminates by fuel
+{
+    transition sp == 0u64 || fuel == 0u64 {
+        true -> 0u64,
+        false -> {
+            let top_slot: u64 = sp - 1u64;
+            let cur: u64 = stack_node[top_slot];
+            let e_off: u64 = stack_edge[top_slot];
+            match cur >= node_count || cur >= MAX_NODES {
+                true -> 0u64,
+                false -> {
+                    let nd: ClosureNode = nodes[cur];
+                    match e_off >= nd.edges_len || nd.edges_start > edges.length || nd.edges_len > edges.length - nd.edges_start {
+                        true -> {
+                            color[cur] = 2u8;
+                            dfs_cycle_step_loop(nodes, node_count, edges, color, stack_node, stack_edge, top_slot, fuel - 1u64, cycle_out)
+                        },
+                        false -> {
+                            stack_edge[top_slot] = e_off + 1u64;
+                            let t_pos: u64 = find_first_node_by_key(nodes, 0u64, node_count, edges[nd.edges_start + e_off].target_key);
+                            match t_pos >= node_count || t_pos >= MAX_NODES {
+                                true -> dfs_cycle_step_loop(nodes, node_count, edges, color, stack_node, stack_edge, sp, fuel - 1u64, cycle_out),
+                                false -> {
+                                    let tc: u8 = color[t_pos];
+                                    match tc == 1u8 {
+                                        true -> {
+                                            let cstart: u64 = find_in_stack_loop(stack_node, 0u64, sp, t_pos);
+                                            match cstart < sp {
+                                                true -> {
+                                                    let n_written: u64 = copy_cycle_keys_loop(
+                                                        nodes,
+                                                        node_count,
+                                                        stack_node,
+                                                        cstart,
+                                                        cstart,
+                                                        sp,
+                                                        cycle_out,
+                                                        0u64
+                                                    );
+                                                    cycle_out[n_written] = nodes[t_pos].key_id;
+                                                    n_written + 1u64
+                                                },
+                                                false -> 0u64
+                                            }
+                                        },
+                                        false ->
+                                            match tc == 0u8 && sp < MAX_NODES {
+                                                true -> {
+                                                    color[t_pos] = 1u8;
+                                                    stack_node[sp] = t_pos;
+                                                    stack_edge[sp] = 0u64;
+                                                    dfs_cycle_step_loop(
+                                                        nodes,
+                                                        node_count,
+                                                        edges,
+                                                        color,
+                                                        stack_node,
+                                                        stack_edge,
+                                                        sp + 1u64,
+                                                        fuel - 1u64,
+                                                        cycle_out
+                                                    )
+                                                },
+                                                false ->
+                                                    dfs_cycle_step_loop(nodes, node_count, edges, color, stack_node, stack_edge, sp, fuel - 1u64, cycle_out)
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_cycle_outer_loop(
+    nodes: @[ClosureNode],
+    node_count: u64,
+    edges: @[ClosureEdge],
+    color: @mutable [u8; 16],
+    stack_node: @mutable [u64; 16],
+    stack_edge: @mutable [u64; 16],
+    idx: u64,
+    cycle_out: @mutable [u32; 17]
+) -> u64
+    requires node_count <= nodes.length && node_count <= MAX_NODES && idx <= node_count
+    terminates by node_count - idx
+{
+    transition idx >= node_count {
+        true -> 0u64,
+        false ->
+            match color[idx] != 0u8 {
+                true -> find_cycle_outer_loop(nodes, node_count, edges, color, stack_node, stack_edge, idx + 1u64, cycle_out),
+                false -> {
+                    color[idx] = 1u8;
+                    stack_node[0u64] = idx;
+                    stack_edge[0u64] = 0u64;
+                    let clen: u64 = dfs_cycle_step_loop(nodes, node_count, edges, color, stack_node, stack_edge, 1u64, 128u64, cycle_out);
+                    match clen > 0u64 {
+                        true -> clen,
+                        false -> find_cycle_outer_loop(nodes, node_count, edges, color, stack_node, stack_edge, idx + 1u64, cycle_out)
+                    }
+                }
+            }
+    }
+}
+
+public machine validate_package_closure(
+    root_key: u32,
+    root_role: u8,
+    nodes: @[ClosureNode],
+    node_count: u64,
+    edges: @[ClosureEdge],
+    cycle_out: @mutable [u32; 17]
+) -> ClosureValidationResult
+    requires node_count <= nodes.length && node_count <= MAX_NODES
+{
+    let m0: u32 = check_duplicates_and_aliases_loop(nodes, edges, 0u64, node_count, 0u32);
+    let m1: u32 = match root_role == ROLE_WORKSPACE {
+        true -> m0 | ERR_BIT_INVALID_ROOT_ROLE,
+        false -> m0
+    };
+    let root_pos: u64 = find_first_node_by_key(nodes, 0u64, node_count, root_key);
+    let m2: u32 = match root_pos >= node_count {
+        true -> m1 | ERR_BIT_MISSING_ROOT,
+        false -> m1
+    };
+    let m3: u32 = match check_missing_targets_nodes_loop(nodes, node_count, edges, 0u64) {
+        true -> m2 | ERR_BIT_MISSING_TARGET,
+        false -> m2
+    };
+    let m4: u32 = match root_pos < node_count && root_pos < MAX_NODES {
+        false -> m3,
+        true -> {
+            mutable reachable: [bool; 16];
+            mutable queue: [u64; 16];
+            reachable[root_pos] = true;
+            queue[0u64] = root_pos;
+            mark_reachable_bfs_loop(nodes, node_count, edges, PURPOSE_ANY, @mutable reachable, @mutable queue, 0u64, 1u64);
+            match any_unreachable_loop(@reachable, 0u64, node_count) {
+                true -> m3 | ERR_BIT_UNREACHABLE_PACKAGE,
+                false -> m3
+            }
+        }
+    };
+    mutable color: [u8; 16];
+    mutable stack_node: [u64; 16];
+    mutable stack_edge: [u64; 16];
+    let clen: u64 = find_cycle_outer_loop(nodes, node_count, edges, @mutable color, @mutable stack_node, @mutable stack_edge, 0u64, cycle_out);
+    let m5: u32 = match clen > 0u64 {
+        true -> m4 | ERR_BIT_DEPENDENCY_CYCLE,
+        false -> m4
+    };
+    ClosureValidationResult { error_mask: m5, cycle_len: clen }
+}
+
+// 1:1 port of `graph.rs::reachable_packages` returning sorted reachable keys.
+machine insert_sorted_u32(
+    out: @mutable [u32; 16],
+    len: u64,
+    val: u32
+) -> u64
+    requires len <= MAX_NODES
+    ensures result <= MAX_NODES
+{
+    match len >= MAX_NODES {
+        true -> len,
+        false -> shift_step(out, len, val)
+    }
+
+    machine shift_step(
+        out: @mutable [u32; 16],
+        j: u64,
+        val: u32
+    ) -> u64
+        requires j < MAX_NODES
+        ensures result <= MAX_NODES
+        terminates by j
+    {
+        transition j == 0u64 {
+            true -> {
+                out[0u64] = val;
+                1u64
+            },
+            false -> {
+                let prev: u32 = out[j - 1u64];
+                match prev > val {
+                    true -> {
+                        out[j] = prev;
+                        shift_step(out, j - 1u64, val)
+                    },
+                    false -> {
+                        out[j] = val;
+                        j + 1u64
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_reachable_keys_loop(
+    nodes: @[ClosureNode],
+    reachable: @[bool; 16],
+    idx: u64,
+    node_count: u64,
+    out_keys: @mutable [u32; 16],
+    out_len: u64
+) -> u64
+    requires node_count <= nodes.length && node_count <= MAX_NODES
+    requires idx <= node_count && out_len <= MAX_NODES
+    terminates by node_count - idx
+{
+    transition idx >= node_count {
+        true -> out_len,
+        false ->
+            match reachable[idx] && out_len < MAX_NODES {
+                true -> {
+                    _ = insert_sorted_u32(out_keys, out_len, nodes[idx].key_id);
+                    collect_reachable_keys_loop(nodes, reachable, idx + 1u64, node_count, out_keys, out_len + 1u64)
+                },
+                false -> collect_reachable_keys_loop(nodes, reachable, idx + 1u64, node_count, out_keys, out_len)
+            }
+    }
+}
+
+public machine reachable_packages(
+    root_key: u32,
+    nodes: @[ClosureNode],
+    node_count: u64,
+    edges: @[ClosureEdge],
+    purpose_filter: u8,
+    out_keys: @mutable [u32; 16]
+) -> u64
+    requires node_count <= nodes.length && node_count <= MAX_NODES
+{
+    let root_pos: u64 = find_first_node_by_key(nodes, 0u64, node_count, root_key);
+    match root_pos >= node_count || root_pos >= MAX_NODES {
+        true -> {
+            out_keys[0u64] = root_key;
+            1u64
+        },
+        false -> {
+            mutable reachable: [bool; 16];
+            mutable queue: [u64; 16];
+            reachable[root_pos] = true;
+            queue[0u64] = root_pos;
+            mark_reachable_bfs_loop(nodes, node_count, edges, purpose_filter, @mutable reachable, @mutable queue, 0u64, 1u64);
+            collect_reachable_keys_loop(nodes, @reachable, 0u64, node_count, out_keys, 0u64)
+        }
+    }
+}
+
+// ---- git_pins.rs: GitDependencyPins & GitResolutionOptions ----
+
+machine contains_u32_loop(
+    arr: @[u32],
+    idx: u64,
+    limit: u64,
+    val: u32
+) -> bool
+    requires limit <= arr.length && idx <= limit
+    terminates by limit - idx
+{
+    transition idx >= limit {
+        true -> false,
+        false ->
+            match arr[idx] == val {
+                true -> true,
+                false -> contains_u32_loop(arr, idx + 1u64, limit, val)
+            }
+    }
+}
+
+machine validate_pin_updates_loop(
+    accepted_keys: @[u32],
+    accepted_count: u64,
+    update_keys: @[u32],
+    idx: u64,
+    update_count: u64
+) -> GitPinInitResult
+    requires accepted_count <= accepted_keys.length
+    requires update_count <= update_keys.length && idx <= update_count
+    terminates by update_count - idx
+{
+    transition idx >= update_count {
+        true -> GitPinInitResult { status: PIN_INIT_OK, bad_key: 0u32 },
+        false -> {
+            let k: u32 = update_keys[idx];
+            match !contains_u32_loop(accepted_keys, 0u64, accepted_count, k) {
+                true -> GitPinInitResult { status: PIN_INIT_ERR_UNKNOWN_PACKAGE, bad_key: k },
+                false ->
+                    match contains_u32_loop(update_keys, 0u64, idx, k) {
+                        true -> GitPinInitResult { status: PIN_INIT_ERR_DUPLICATE_PACKAGE, bad_key: k },
+                        false -> validate_pin_updates_loop(accepted_keys, accepted_count, update_keys, idx + 1u64, update_count)
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_git_pin_updates(
+    accepted_keys: @[u32],
+    accepted_count: u64,
+    update_keys: @[u32],
+    update_count: u64
+) -> GitPinInitResult
+    requires accepted_count <= accepted_keys.length
+    requires update_count <= update_keys.length
+{
+    validate_pin_updates_loop(accepted_keys, accepted_count, update_keys, 0u64, update_count)
+}
+
+machine is_lower_hex_loop(
+    bytes: @[u8],
+    idx: u64
+) -> bool
+    requires idx <= bytes.length
+    terminates by bytes.length - idx
+{
+    transition idx >= bytes.length {
+        true -> true,
+        false -> {
+            let b: u8 = bytes[idx];
+            let ok: bool = (b >= 48u8 && b <= 57u8) || (b >= 97u8 && b <= 102u8);
+            match ok {
+                true -> is_lower_hex_loop(bytes, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+public machine is_full_git_commit_hex(
+    rev_bytes: @[u8]
+) -> bool {
+    match rev_bytes.length == 40u64 || rev_bytes.length == 64u64 {
+        true -> is_lower_hex_loop(rev_bytes, 0u64),
+        false -> false
+    }
+}
+
+data PinScanState [copy] {
+    found: bool;
+    error_status: u8;
+    is_git_resolution: bool;
+    commit_id: u64;
+    tree_id: u64;
+}
+
+machine scan_pins_loop(
+    pins: @[GitPinRecord],
+    idx: u64,
+    pin_count: u64,
+    locator_id: u32,
+    revision_id: u32,
+    acc: PinScanState
+) -> PinScanState
+    requires pin_count <= pins.length && idx <= pin_count
+    terminates by pin_count - idx
+{
+    transition idx >= pin_count || acc.error_status != 0u8 {
+        true -> acc,
+        false -> {
+            let r: GitPinRecord = pins[idx];
+            match r.locator_id == locator_id && r.revision_id == revision_id {
+                false -> scan_pins_loop(pins, idx + 1u64, pin_count, locator_id, revision_id, acc),
+                true ->
+                    match acc.found && (acc.is_git_resolution != r.is_git_resolution || acc.commit_id != r.commit_id || acc.tree_id != r.tree_id) {
+                        true ->
+                            PinScanState {
+                                found: true,
+                                error_status: GIT_ERR_PIN_DISAGREEMENT,
+                                is_git_resolution: acc.is_git_resolution,
+                                commit_id: acc.commit_id,
+                                tree_id: acc.tree_id
+                            },
+                        false ->
+                            scan_pins_loop(
+                                pins,
+                                idx + 1u64,
+                                pin_count,
+                                locator_id,
+                                revision_id,
+                                PinScanState {
+                                    found: true,
+                                    error_status: 0u8,
+                                    is_git_resolution: r.is_git_resolution,
+                                    commit_id: r.commit_id,
+                                    tree_id: r.tree_id
+                                }
+                            )
+                    }
+            }
+        }
+    }
+}
+
+public machine resolve_git_exact_revision(
+    has_pins: bool,
+    pins: @[GitPinRecord],
+    pin_count: u64,
+    update_lineages: @[u32],
+    update_count: u64,
+    pin_acquisition: u8,
+    offline: bool,
+    req_lineage_id: u32,
+    req_locator_id: u32,
+    req_revision_id: u32,
+    req_revision_bytes: @[u8],
+    parsed_commit_id: u64
+) -> GitExactRevisionResult
+    requires pin_count <= pins.length
+    requires update_count <= update_lineages.length
+{
+    let zero: GitExactRevisionResult = GitExactRevisionResult {
+        status: GIT_RES_NONE,
+        commit_id: 0u64,
+        has_tree: false,
+        tree_id: 0u64,
+        acquisition: ACQ_ALLOW_FETCH
+    };
+    match has_pins {
+        true -> {
+            let bypassed: bool = contains_u32_loop(update_lineages, 0u64, update_count, req_lineage_id);
+            match bypassed {
+                true ->
+                    match offline {
+                        true ->
+                            GitExactRevisionResult {
+                                status: GIT_ERR_OFFLINE_NEEDS_RECORDED_PIN,
+                                commit_id: 0u64,
+                                has_tree: false,
+                                tree_id: 0u64,
+                                acquisition: ACQ_OFFLINE
+                            },
+                        false -> zero
+                    },
+                false -> {
+                    let scan: PinScanState = scan_pins_loop(
+                        pins,
+                        0u64,
+                        pin_count,
+                        req_locator_id,
+                        req_revision_id,
+                        PinScanState {
+                            found: false,
+                            error_status: 0u8,
+                            is_git_resolution: false,
+                            commit_id: 0u64,
+                            tree_id: 0u64
+                        }
+                    );
+                    match scan.error_status != 0u8 {
+                        true -> GitExactRevisionResult {
+                                status: scan.error_status,
+                                commit_id: 0u64,
+                                has_tree: false,
+                                tree_id: 0u64,
+                                acquisition: ACQ_OFFLINE
+                            },
+                        false ->
+                            match scan.found {
+                                true ->
+                                    match !scan.is_git_resolution {
+                                        true ->
+                                            GitExactRevisionResult {
+                                                status: GIT_ERR_NON_GIT_RESOLUTION,
+                                                commit_id: 0u64,
+                                                has_tree: false,
+                                                tree_id: 0u64,
+                                                acquisition: ACQ_OFFLINE
+                                            },
+                                        false ->
+                                            GitExactRevisionResult {
+                                                status: GIT_RES_EXACT,
+                                                commit_id: scan.commit_id,
+                                                has_tree: true,
+                                                tree_id: scan.tree_id,
+                                                acquisition: match offline {
+                                                    true -> ACQ_OFFLINE,
+                                                    false -> pin_acquisition
+                                                }
+                                            }
+                                    },
+                                false ->
+                                    match offline {
+                                        true ->
+                                            GitExactRevisionResult {
+                                                status: GIT_ERR_OFFLINE_NEEDS_RECORDED_PIN,
+                                                commit_id: 0u64,
+                                                has_tree: false,
+                                                tree_id: 0u64,
+                                                acquisition: ACQ_OFFLINE
+                                            },
+                                        false -> zero
+                                    }
+                            }
+                    }
+                }
+            }
+        },
+        false ->
+            match is_full_git_commit_hex(req_revision_bytes) {
+                true ->
+                    GitExactRevisionResult {
+                        status: GIT_RES_EXACT,
+                        commit_id: parsed_commit_id,
+                        has_tree: false,
+                        tree_id: 0u64,
+                        acquisition: match offline {
+                            true -> ACQ_OFFLINE,
+                            false -> ACQ_ALLOW_FETCH
+                        }
+                    },
+                false ->
+                    match offline {
+                        true ->
+                            GitExactRevisionResult {
+                                status: GIT_ERR_OFFLINE_NEEDS_FULL_COMMIT,
+                                commit_id: 0u64,
+                                has_tree: false,
+                                tree_id: 0u64,
+                                acquisition: ACQ_OFFLINE
+                            },
+                        false -> zero
+                    }
+            }
+    }
+}
+
+// ---- accepted.rs: locked build activation & mutable local graph matching ----
+
+machine scan_activation_loop(
+    packages: @[LockedPackageEntry],
+    idx: u64,
+    pkg_count: u64,
+    origin_lineage: u32,
+    origin_nav: u32,
+    origin_res: u64,
+    saw_recorded: bool
+) -> u8
+    requires pkg_count <= packages.length && idx <= pkg_count
+    terminates by pkg_count - idx
+{
+    transition idx >= pkg_count {
+        true ->
+            match saw_recorded {
+                true -> ADMIT_ERR_SOURCE_CHANGED,
+                false -> ADMIT_ERR_UNRECORDED_SOURCE
+            },
+        false -> {
+            let p: LockedPackageEntry = packages[idx];
+            match p.lineage_id == origin_lineage && p.navigation_id == origin_nav {
+                true ->
+                    match p.resolution_hash == origin_res {
+                        true -> ADMIT_OK,
+                        false -> scan_activation_loop(packages, idx + 1u64, pkg_count, origin_lineage, origin_nav, origin_res, true)
+                    },
+                false -> scan_activation_loop(packages, idx + 1u64, pkg_count, origin_lineage, origin_nav, origin_res, saw_recorded)
+            }
+        }
+    }
+}
+
+public machine admit_locked_build_activation(
+    packages: @[LockedPackageEntry],
+    pkg_count: u64,
+    origin_lineage: u32,
+    origin_nav: u32,
+    origin_res: u64
+) -> u8
+    requires pkg_count <= packages.length
+{
+    scan_activation_loop(packages, 0u64, pkg_count, origin_lineage, origin_nav, origin_res, false)
+}
+
+machine match_packages_loop(
+    recorded: @[LockedPackageEntry],
+    fresh: @[LockedPackageEntry],
+    idx: u64,
+    count: u64,
+    root_key: u32
+) -> bool
+    requires count <= recorded.length && count <= fresh.length && idx <= count
+    terminates by count - idx
+{
+    transition idx >= count {
+        true -> true,
+        false -> {
+            let b: LockedPackageEntry = recorded[idx];
+            let a: LockedPackageEntry = fresh[idx];
+            let ok: bool = b.key_id == a.key_id && (b.key_id == root_key || b.resolution_hash == a.resolution_hash) && b.navigation_id == a.navigation_id
+                && b.projection_hash == a.projection_hash;
+            match ok {
+                true -> match_packages_loop(recorded, fresh, idx + 1u64, count, root_key),
+                false -> false
+            }
+        }
+    }
+}
+
+public machine mutable_local_graph_matches(
+    rec_context_hash: u64,
+    fresh_context_hash: u64,
+    rec_target_profile: u32,
+    fresh_target_profile: u32,
+    rec_root_role: u8,
+    fresh_root_role: u8,
+    rec_root_key: u32,
+    fresh_root_key: u32,
+    recorded: @[LockedPackageEntry],
+    rec_count: u64,
+    fresh: @[LockedPackageEntry],
+    fresh_count: u64,
+    dep_requests_equal: bool
+) -> bool
+    requires rec_count <= recorded.length && fresh_count <= fresh.length
+{
+    rec_context_hash == fresh_context_hash && rec_target_profile == fresh_target_profile && rec_root_role == fresh_root_role && rec_root_key == fresh_root_key
+        && rec_count == fresh_count && dep_requests_equal && match_packages_loop(recorded, fresh, 0u64, rec_count, rec_root_key)
+}
