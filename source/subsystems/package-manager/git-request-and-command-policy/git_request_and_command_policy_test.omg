@@ -1,0 +1,151 @@
+use git_request_and_command_policy.omg as gp;
+
+public trait GitRequestAndCommandPolicyTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_single_pass_git_revision_validation()
+    satisfies GitRequestAndCommandPolicyTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable buf: [u8; 64] = |gp|::zero64();
+
+    // Empty revision -> REV_EMPTY
+    let empty: |gp|::RevisionCheckResult = |gp|::validate_git_revision(@buf, 0u64, 64u64);
+    assert_true(empty.err == |gp|::REV_EMPTY);
+
+    // Too long -> REV_TOO_LONG
+    let too_long: |gp|::RevisionCheckResult = |gp|::validate_git_revision(@buf, 20u64, 16u64);
+    assert_true(too_long.err == |gp|::REV_TOO_LONG);
+
+    // Valid "refs/tags/v1.0-rc_1" (19 bytes)
+    buf[0u64] = 114u8;
+    buf[1u64] = 101u8;
+    buf[2u64] = 102u8;
+    buf[3u64] = 115u8;
+    buf[4u64] = 47u8;
+    buf[5u64] = 116u8;
+    buf[6u64] = 97u8;
+    buf[7u64] = 103u8;
+    buf[8u64] = 115u8;
+    buf[9u64] = 47u8;
+    buf[10u64] = 118u8;
+    buf[11u64] = 49u8;
+    buf[12u64] = 46u8;
+    buf[13u64] = 48u8;
+    buf[14u64] = 45u8;
+    buf[15u64] = 114u8;
+    buf[16u64] = 99u8;
+    buf[17u64] = 95u8;
+    buf[18u64] = 49u8;
+    let valid: |gp|::RevisionCheckResult = |gp|::validate_git_revision(@buf, 19u64, 64u64);
+    assert_true(valid.err == |gp|::REV_OK);
+    assert_true(valid.passes == 1u64);
+
+    // Leading '-' rejected
+    buf[0u64] = 45u8;
+    assert_true(|gp|::validate_git_revision(@buf, 19u64, 64u64).err == |gp|::REV_INVALID);
+    buf[0u64] = 114u8;
+
+    // Component starting with '.' ("refs/.ags/...") rejected
+    buf[5u64] = 46u8;
+    assert_true(|gp|::validate_git_revision(@buf, 19u64, 64u64).err == |gp|::REV_INVALID);
+    buf[5u64] = 116u8;
+
+    // Double slash ("refs//ags/...") rejected
+    buf[5u64] = 47u8;
+    assert_true(|gp|::validate_git_revision(@buf, 19u64, 64u64).err == |gp|::REV_INVALID);
+    buf[5u64] = 116u8;
+
+    // Double dot ("...v1..rc_1") rejected
+    buf[13u64] = 46u8;
+    assert_true(|gp|::validate_git_revision(@buf, 19u64, 64u64).err == |gp|::REV_INVALID);
+
+    // Trailing ".lock" ("a.lock") rejected
+    mutable lock_buf: [u8; 64] = |gp|::zero64();
+    lock_buf[0u64] = 97u8;
+    lock_buf[1u64] = 46u8;
+    lock_buf[2u64] = 108u8;
+    lock_buf[3u64] = 111u8;
+    lock_buf[4u64] = 99u8;
+    lock_buf[5u64] = 107u8;
+    assert_true(|gp|::validate_git_revision(@lock_buf, 6u64, 64u64).err == |gp|::REV_INVALID);
+
+    // Interior component ".lock" ("a.lock/b") rejected
+    lock_buf[6u64] = 47u8;
+    lock_buf[7u64] = 98u8;
+    assert_true(|gp|::validate_git_revision(@lock_buf, 8u64, 64u64).err == |gp|::REV_INVALID);
+
+    // "a.lock2" (not ending in .lock) allowed
+    lock_buf[6u64] = 50u8;
+    assert_true(|gp|::validate_git_revision(@lock_buf, 7u64, 64u64).err == |gp|::REV_OK);
+
+    // "@{0}" rejected via allowed charset
+    lock_buf[1u64] = 64u8;
+    lock_buf[2u64] = 123u8;
+    assert_true(|gp|::validate_git_revision(@lock_buf, 7u64, 64u64).err == |gp|::REV_INVALID);
+}
+
+public machine test_transport_policy_zero_alloc_config()
+    satisfies GitRequestAndCommandPolicyTests::run
+    crashes? Trap
+    terminates?
+{
+    let https_pol: |gp|::SealedTransportPolicy = |gp|::sealed_transport_policy(|gp|::TRANSPORT_HTTPS, false);
+    assert_true(https_pol.allow_https == |gp|::ALLOW_ALWAYS);
+    assert_true(https_pol.allow_ssh == |gp|::ALLOW_ALWAYS);
+    assert_true(https_pol.allow_file == |gp|::ALLOW_NEVER);
+    assert_true(https_pol.allow_http == |gp|::ALLOW_NEVER);
+    assert_true(https_pol.allow_git == |gp|::ALLOW_NEVER);
+    assert_true(https_pol.allow_ext == |gp|::ALLOW_NEVER);
+    assert_true(https_pol.format_heap_allocs == 0u64);
+
+    let file_denied: |gp|::SealedTransportPolicy = |gp|::sealed_transport_policy(|gp|::TRANSPORT_FILE, false);
+    assert_true(file_denied.allow_file == |gp|::ALLOW_NEVER);
+    assert_true(file_denied.allow_https == |gp|::ALLOW_NEVER);
+    assert_true(file_denied.allow_ssh == |gp|::ALLOW_NEVER);
+
+    let file_allowed: |gp|::SealedTransportPolicy = |gp|::sealed_transport_policy(|gp|::TRANSPORT_FILE, true);
+    assert_true(file_allowed.allow_file == |gp|::ALLOW_ALWAYS);
+    assert_true(file_allowed.allow_https == |gp|::ALLOW_NEVER);
+    assert_true(file_allowed.allow_ssh == |gp|::ALLOW_NEVER);
+    assert_true(file_allowed.format_heap_allocs == 0u64);
+}
+
+public machine test_command_and_cache_reconciliation_precedence()
+    satisfies GitRequestAndCommandPolicyTests::run
+    crashes? Trap
+    terminates?
+{
+    // Cleanup failure outranks budget expiry
+    assert_true(|gp|::reconcile_git_command_result(|gp|::OUTCOME_CLEANUP_FAILED, |gp|::OUTCOME_BUDGET_EXPIRED) == |gp|::OUTCOME_CLEANUP_FAILED);
+    // Budget expiry outranks ordinary command failure and success
+    assert_true(|gp|::reconcile_git_command_result(|gp|::OUTCOME_GIT_FAILED, |gp|::OUTCOME_BUDGET_EXPIRED) == |gp|::OUTCOME_BUDGET_EXPIRED);
+    assert_true(|gp|::reconcile_git_command_result(|gp|::OUTCOME_OK, |gp|::OUTCOME_BUDGET_EXPIRED) == |gp|::OUTCOME_BUDGET_EXPIRED);
+    // When budget is OK, preserve command outcome
+    assert_true(|gp|::reconcile_git_command_result(|gp|::OUTCOME_GIT_FAILED, |gp|::OUTCOME_OK) == |gp|::OUTCOME_GIT_FAILED);
+
+    // Cache reconciliation: namespace > invalidation > operation
+    assert_true(|gp|::reconcile_git_cache_operation_result(|gp|::OUTCOME_GIT_FAILED, |gp|::OUTCOME_NAMESPACE_INVALID, true, |gp|::OUTCOME_INVALIDATION_FAILED) == |gp|::OUTCOME_NAMESPACE_INVALID);
+    assert_true(|gp|::reconcile_git_cache_operation_result(|gp|::OUTCOME_GIT_FAILED, |gp|::OUTCOME_OK, true, |gp|::OUTCOME_INVALIDATION_FAILED) == |gp|::OUTCOME_INVALIDATION_FAILED);
+    assert_true(|gp|::reconcile_git_cache_operation_result(|gp|::OUTCOME_GIT_FAILED, |gp|::OUTCOME_OK, true, |gp|::OUTCOME_OK) == |gp|::OUTCOME_GIT_FAILED);
+    assert_true(|gp|::reconcile_git_cache_operation_result(|gp|::OUTCOME_OK, |gp|::OUTCOME_OK, false, |gp|::OUTCOME_INVALIDATION_FAILED) == |gp|::OUTCOME_OK);
+}

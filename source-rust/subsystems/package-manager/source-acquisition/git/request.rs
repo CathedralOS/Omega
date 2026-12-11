@@ -78,12 +78,12 @@ impl GitExecutionTransport {
         }
     }
 
-    pub(crate) fn permits(self, transport: Self) -> &'static str {
+    pub(crate) fn permits(self, transport: Self) -> bool {
         let permitted =
             matches!(self, Self::Https | Self::Ssh) && matches!(transport, Self::Https | Self::Ssh);
         #[cfg(any(test, feature = "test-fixtures"))]
         let permitted = permitted || matches!((self, transport), (Self::File, Self::File));
-        if permitted { "always" } else { "never" }
+        permitted
     }
 
     pub(crate) fn profile(self) -> GitTransportProfile {
@@ -237,26 +237,33 @@ impl fmt::Display for GitSourceRequestError {
 impl std::error::Error for GitSourceRequestError {}
 
 fn validate_git_revision(revision: &str) -> Result<(), GitSourceRequestError> {
-    if revision.is_empty() {
+    let bytes = revision.as_bytes();
+    if bytes.is_empty() {
         return Err(GitSourceRequestError::EmptyRevision);
     }
-    if revision.len() > GIT_REVISION_BYTE_LIMIT {
+    if bytes.len() > GIT_REVISION_BYTE_LIMIT {
         return Err(GitSourceRequestError::RevisionTooLong {
             limit: GIT_REVISION_BYTE_LIMIT,
         });
     }
-    if revision.starts_with(['-', '/', '.'])
-        || revision.ends_with(['/', '.'])
-        || revision.contains("..")
-        || revision.contains("//")
-        || revision.contains("@{")
-        || revision.split('/').any(|component| {
-            component.is_empty() || component.starts_with('.') || component.ends_with(".lock")
-        })
-        || !revision
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'.' | b'_' | b'-'))
-    {
+    if matches!(bytes[0], b'-' | b'/' | b'.') || matches!(bytes[bytes.len() - 1], b'/' | b'.') {
+        return Err(GitSourceRequestError::InvalidRevision);
+    }
+    let mut previous = 0_u8;
+    for (index, &byte) in bytes.iter().enumerate() {
+        if !(byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'.' | b'_' | b'-')) {
+            return Err(GitSourceRequestError::InvalidRevision);
+        }
+        if byte == b'/' {
+            if previous == b'/' || bytes[..index].ends_with(b".lock") {
+                return Err(GitSourceRequestError::InvalidRevision);
+            }
+        } else if byte == b'.' && (previous == b'.' || previous == b'/') {
+            return Err(GitSourceRequestError::InvalidRevision);
+        }
+        previous = byte;
+    }
+    if bytes.ends_with(b".lock") {
         return Err(GitSourceRequestError::InvalidRevision);
     }
     Ok(())

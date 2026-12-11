@@ -1,0 +1,268 @@
+// Git revision selector validation (`git/request.rs`), sealed Git command
+// transport policy (`git/git_command/policy.rs`), and command/cache error
+// reconciliation precedence (`git/git_command/reconciliation.rs`), ported 1:1 from
+// source-rust/subsystems/package-manager/source-acquisition/git/.
+
+public const REV_OK: u64 = 0u64;
+public const REV_EMPTY: u64 = 1u64;
+public const REV_TOO_LONG: u64 = 2u64;
+public const REV_INVALID: u64 = 3u64;
+
+public const TRANSPORT_HTTPS: u64 = 1u64;
+public const TRANSPORT_SSH: u64 = 2u64;
+public const TRANSPORT_FILE: u64 = 3u64;
+
+public const ALLOW_NEVER: u64 = 0u64;
+public const ALLOW_ALWAYS: u64 = 1u64;
+
+public const OUTCOME_OK: u64 = 0u64;
+public const OUTCOME_GIT_FAILED: u64 = 1u64;
+public const OUTCOME_CLEANUP_FAILED: u64 = 2u64;
+public const OUTCOME_BUDGET_EXPIRED: u64 = 3u64;
+public const OUTCOME_NAMESPACE_INVALID: u64 = 4u64;
+public const OUTCOME_INVALIDATION_FAILED: u64 = 5u64;
+
+public data RevisionCheckResult [copy] {
+    err: u64;
+    passes: u64;
+}
+
+public data SealedTransportPolicy [copy] {
+    allow_file: u64;
+    allow_https: u64;
+    allow_ssh: u64;
+    allow_http: u64;
+    allow_git: u64;
+    allow_ext: u64;
+    format_heap_allocs: u64;
+}
+
+public machine zero64(
+) -> [u8; 64] {
+    [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ]
+}
+
+machine is_revision_byte(
+    b: u8
+) -> bool {
+    (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b == 47u8 || b == 46u8 || b == 95u8 || b == 45u8
+}
+
+machine ends_with_dot_lock(
+    buf: @[u8; 64],
+    end: u64
+) -> bool {
+    transition (end >= 5u64 && end <= 64u64) {
+        false -> false,
+        true -> {
+            let base: u64 = end - 5u64;
+            // ".lock" = [46, 108, 111, 99, 107]
+            buf[base] == 46u8 && buf[base + 1u64] == 108u8 && buf[base + 2u64] == 111u8 && buf[base + 3u64] == 99u8 && buf[base + 4u64] == 107u8
+        }
+    }
+}
+
+machine validate_revision_loop(
+    buf: @[u8; 64],
+    pos: u64,
+    len: u64,
+    prev: u8,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem == 0u64 || pos >= len || pos >= 64u64) {
+        true -> {
+            transition (ends_with_dot_lock(buf, len)) {
+                true -> REV_INVALID,
+                false -> REV_OK
+            }
+        },
+        false -> {
+            let b: u8 = buf[pos];
+            transition (is_revision_byte(b)) {
+                false -> REV_INVALID,
+                true -> {
+                    transition (b == 47u8) {
+                        true -> {
+                            transition (prev == 47u8 || ends_with_dot_lock(buf, pos)) {
+                                true -> REV_INVALID,
+                                false -> validate_revision_loop(buf, pos + 1u64, len, b, rem - 1u64)
+                            }
+                        },
+                        false -> {
+                            transition (b == 46u8 && (prev == 46u8 || prev == 47u8)) {
+                                true -> REV_INVALID,
+                                false -> validate_revision_loop(buf, pos + 1u64, len, b, rem - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_git_revision(
+    buf: @[u8; 64],
+    len: u64,
+    max_len: u64
+) -> RevisionCheckResult {
+    transition (len == 0u64) {
+        true -> RevisionCheckResult { err: REV_EMPTY, passes: 0u64 },
+        false -> {
+            transition (len > max_len) {
+                true -> RevisionCheckResult { err: REV_TOO_LONG, passes: 0u64 },
+                false -> {
+                    transition (len > 64u64) {
+                        true -> RevisionCheckResult { err: REV_INVALID, passes: 0u64 },
+                        false -> {
+                            let first: u8 = buf[0u64];
+                            let last_idx: u64 = len - 1u64;
+                            let last: u8 = buf[last_idx];
+                            let bad_edge: bool = first == 45u8 || first == 47u8 || first == 46u8 || last == 47u8 || last == 46u8;
+                            transition (bad_edge) {
+                                true -> RevisionCheckResult { err: REV_INVALID, passes: 1u64 },
+                                false -> {
+                                    let err: u64 = validate_revision_loop(buf, 0u64, len, 0u8, len);
+                                    RevisionCheckResult { err: err, passes: 1u64 }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine transport_permits(
+    active: u64,
+    target: u64,
+    allow_test_file: bool
+) -> bool {
+    let net_ok: bool = (active == TRANSPORT_HTTPS || active == TRANSPORT_SSH) && (target == TRANSPORT_HTTPS || target == TRANSPORT_SSH);
+    let file_ok: bool = allow_test_file && active == TRANSPORT_FILE && target == TRANSPORT_FILE;
+    net_ok || file_ok
+}
+
+machine bool_to_allow(
+    flag: bool
+) -> u64 {
+    transition (flag) {
+        true -> ALLOW_ALWAYS,
+        false -> ALLOW_NEVER
+    }
+}
+
+public machine sealed_transport_policy(
+    active: u64,
+    allow_test_file: bool
+) -> SealedTransportPolicy {
+    SealedTransportPolicy {
+        allow_file: bool_to_allow(transport_permits(active, TRANSPORT_FILE, allow_test_file)),
+        allow_https: bool_to_allow(transport_permits(active, TRANSPORT_HTTPS, allow_test_file)),
+        allow_ssh: bool_to_allow(transport_permits(active, TRANSPORT_SSH, allow_test_file)),
+        allow_http: ALLOW_NEVER,
+        allow_git: ALLOW_NEVER,
+        allow_ext: ALLOW_NEVER,
+        format_heap_allocs: 0u64
+    }
+}
+
+public machine reconcile_git_command_result(
+    command_outcome: u64,
+    budget_outcome: u64
+) -> u64 {
+    transition (command_outcome == OUTCOME_CLEANUP_FAILED) {
+        true -> OUTCOME_CLEANUP_FAILED,
+        false -> {
+            transition (budget_outcome != OUTCOME_OK) {
+                true -> budget_outcome,
+                false -> command_outcome
+            }
+        }
+    }
+}
+
+public machine reconcile_git_cache_operation_result(
+    operation_outcome: u64,
+    namespace_outcome: u64,
+    has_invalidation: bool,
+    invalidation_outcome: u64
+) -> u64 {
+    transition (namespace_outcome != OUTCOME_OK) {
+        true -> namespace_outcome,
+        false -> {
+            transition (has_invalidation && invalidation_outcome != OUTCOME_OK) {
+                true -> invalidation_outcome,
+                false -> operation_outcome
+            }
+        }
+    }
+}
