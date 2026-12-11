@@ -51,8 +51,8 @@ impl<T> RetainedRows<T> {
             .expect("retained row roster names an empty record")
     }
     #[inline]
-    pub fn get(&self, position: usize) -> Option<&T> {
-        self.order.get(position).map(|handle| self.row(*handle))
+    pub fn get(&self, roster_index: usize) -> Option<&T> {
+        self.order.get(roster_index).map(|handle| self.row(*handle))
     }
     #[inline]
     pub fn first(&self) -> Option<&T> {
@@ -66,20 +66,20 @@ impl<T> RetainedRows<T> {
     pub fn iter(&self) -> RetainedRowsIter<'_, T> {
         RetainedRowsIter {
             owner: self,
-            positions: self.order.iter(),
+            row_handles: self.order.iter(),
         }
     }
     pub fn push(&mut self, value: T) {
         let row = self.records.insert(Some(value));
         Arc::make_mut(&mut self.order).push(row);
     }
-    pub fn insert(&mut self, position: usize, value: T) {
+    pub fn insert(&mut self, roster_index: usize, value: T) {
         assert!(
-            position <= self.len(),
+            roster_index <= self.len(),
             "retained row insertion is out of range"
         );
         let row = self.records.insert(Some(value));
-        Arc::make_mut(&mut self.order).insert(position, row);
+        Arc::make_mut(&mut self.order).insert(roster_index, row);
     }
     #[inline]
     pub fn partition_point(&self, mut predicate: impl FnMut(&T) -> bool) -> usize {
@@ -205,8 +205,8 @@ impl<T> RetainedRows<T> {
 }
 
 impl<T: Clone> RetainedRows<T> {
-    pub fn get_mut(&mut self, position: usize) -> Option<&mut T> {
-        let handle = *self.order.get(position)?;
+    pub fn get_mut(&mut self, roster_index: usize) -> Option<&mut T> {
+        let handle = *self.order.get(roster_index)?;
         Some(
             self.records
                 .get_mut(handle)
@@ -222,14 +222,14 @@ impl<T: Clone> RetainedRows<T> {
 impl<T> Index<usize> for RetainedRows<T> {
     type Output = T;
     #[inline]
-    fn index(&self, position: usize) -> &T {
-        self.get(position)
+    fn index(&self, roster_index: usize) -> &T {
+        self.get(roster_index)
             .expect("retained row index is out of range")
     }
 }
 impl<T: Clone> IndexMut<usize> for RetainedRows<T> {
-    fn index_mut(&mut self, position: usize) -> &mut T {
-        self.get_mut(position)
+    fn index_mut(&mut self, roster_index: usize) -> &mut T {
+        self.get_mut(roster_index)
             .expect("retained row index is out of range")
     }
 }
@@ -260,9 +260,10 @@ impl<T> FromIterator<T> for RetainedRows<T> {
             .expect("retained row count exceeds slot identity")
             .into();
         let order = (0..length)
-            .map(|position| {
+            .map(|roster_index| {
                 Row::from_parts(
-                    u32::try_from(position + 1).expect("retained row count exceeds slot identity"),
+                    u32::try_from(roster_index + 1)
+                        .expect("retained row count exceeds slot identity"),
                     1,
                 )
             })
@@ -288,27 +289,31 @@ impl<T: Eq> Eq for RetainedRows<T> {}
 
 pub struct RetainedRowsIter<'a, T> {
     owner: &'a RetainedRows<T>,
-    positions: std::slice::Iter<'a, Row<T>>,
+    row_handles: std::slice::Iter<'a, Row<T>>,
 }
 impl<'a, T> Iterator for RetainedRowsIter<'a, T> {
     type Item = &'a T;
     #[inline]
     fn next(&mut self) -> Option<Self::Item> {
-        self.positions.next().map(|handle| self.owner.row(*handle))
+        self.row_handles
+            .next()
+            .map(|handle| self.owner.row(*handle))
     }
     #[inline]
     fn nth(&mut self, n: usize) -> Option<Self::Item> {
-        self.positions.nth(n).map(|handle| self.owner.row(*handle))
+        self.row_handles
+            .nth(n)
+            .map(|handle| self.owner.row(*handle))
     }
     #[inline]
     fn size_hint(&self) -> (usize, Option<usize>) {
-        self.positions.size_hint()
+        self.row_handles.size_hint()
     }
 }
 impl<T> DoubleEndedIterator for RetainedRowsIter<'_, T> {
     #[inline]
     fn next_back(&mut self) -> Option<Self::Item> {
-        self.positions
+        self.row_handles
             .next_back()
             .map(|handle| self.owner.row(*handle))
     }
@@ -375,7 +380,7 @@ impl<T: record_storage::Record> record_storage::Record for RetainedRows<T> {
                 .map_err(|reason| input.error(reason))?
                 .into();
             let order = (0..length)
-                .map(|position| Row::from_parts((position + 1) as u32, 1))
+                .map(|roster_index| Row::from_parts((roster_index + 1) as u32, 1))
                 .collect();
             Ok(Self {
                 records,

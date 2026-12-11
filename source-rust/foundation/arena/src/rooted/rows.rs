@@ -57,18 +57,18 @@ impl<'arena, T> RootRows<'arena, T> {
         self.len() == 0
     }
     #[inline]
-    pub fn get(self, position: usize) -> Option<&'arena T> {
+    pub fn get(self, row_index: usize) -> Option<&'arena T> {
         // The view checked the complete span once. Its immutable arena borrow
         // keeps those slots live, even when another fork changes its own rows.
         match self.source {
-            RowSource::Retained(arena, span) => (position < span.len())
-                .then(|| arena.record_at_slot(span.start().arena_index() as usize - 1 + position)),
-            RowSource::Slice(rows) => rows.get(position),
+            RowSource::Retained(arena, span) => (row_index < span.len())
+                .then(|| arena.record_at_slot(span.start().arena_index() as usize - 1 + row_index)),
+            RowSource::Slice(rows) => rows.get(row_index),
         }
     }
     #[track_caller]
-    pub fn at(self, position: usize) -> &'arena T {
-        self.get(position)
+    pub fn at(self, row_index: usize) -> &'arena T {
+        self.get(row_index)
             .expect("declaration view position out of bounds")
     }
     pub fn first(self) -> Option<&'arena T> {
@@ -77,7 +77,7 @@ impl<'arena, T> RootRows<'arena, T> {
     pub fn last(self) -> Option<&'arena T> {
         self.len()
             .checked_sub(1)
-            .and_then(|position| self.get(position))
+            .and_then(|row_index| self.get(row_index))
     }
     /// Borrow the final row and its preceding logical view without flattening.
     pub fn split_last(self) -> Option<(&'arena T, Self)> {
@@ -87,7 +87,7 @@ impl<'arena, T> RootRows<'arena, T> {
 
     /// Borrow exactly N rows, returning none for any other cardinality.
     pub fn as_array<const N: usize>(self) -> Option<[&'arena T; N]> {
-        (self.len() == N).then(|| std::array::from_fn(|position| self.at(position)))
+        (self.len() == N).then(|| std::array::from_fn(|row_index| self.at(row_index)))
     }
 
     /// Borrow a subrange in logical order; invalid bounds panic like a slice.
@@ -114,7 +114,7 @@ impl<'arena, T> RootRows<'arena, T> {
     pub fn iter(self) -> RootRowsIter<'arena, T> {
         RootRowsIter {
             rows: self,
-            positions: 0..self.len(),
+            row_indexes: 0..self.len(),
         }
     }
 
@@ -223,27 +223,27 @@ impl<'arena, T> From<&'arena Vec<T>> for RootRows<'arena, T> {
 }
 impl<T> Index<usize> for RootRows<'_, T> {
     type Output = T;
-    fn index(&self, position: usize) -> &T {
-        self.get(position)
+    fn index(&self, row_index: usize) -> &T {
+        self.get(row_index)
             .expect("declaration view position out of bounds")
     }
 }
 pub struct RootRowsIter<'arena, T> {
     rows: RootRows<'arena, T>,
-    positions: Range<usize>,
+    row_indexes: Range<usize>,
 }
 impl<'arena, T> Iterator for RootRowsIter<'arena, T> {
     type Item = &'arena T;
     fn next(&mut self) -> Option<Self::Item> {
-        self.rows.get(self.positions.next()?)
+        self.rows.get(self.row_indexes.next()?)
     }
     fn size_hint(&self) -> (usize, Option<usize>) {
-        self.positions.size_hint()
+        self.row_indexes.size_hint()
     }
 }
 impl<T> DoubleEndedIterator for RootRowsIter<'_, T> {
     fn next_back(&mut self) -> Option<Self::Item> {
-        self.rows.get(self.positions.next_back()?)
+        self.rows.get(self.row_indexes.next_back()?)
     }
 }
 impl<T> ExactSizeIterator for RootRowsIter<'_, T> {}
