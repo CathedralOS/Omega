@@ -95,24 +95,63 @@ fn validate_rows<'a, 'bytes>(
     if functions.next().is_some() {
         return Err(Error::SourceShapeMismatch(machine));
     }
-    let mut offsets: Vec<_> = current
+    let blocks_strictly_sorted = current
         .blocks
-        .iter()
-        .map(|block| (block.block, block.offset))
-        .collect();
-    offsets.sort_unstable_by_key(|row| row.0);
-    if offsets.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-        return Err(Error::SourceShapeMismatch(machine));
-    }
-    let mut identities: Vec<_> = source_function
+        .windows(2)
+        .all(|pair| pair[0].block < pair[1].block);
+    let sorted_offsets = if blocks_strictly_sorted {
+        None
+    } else {
+        let mut offsets: Vec<_> = current
+            .blocks
+            .iter()
+            .map(|block| (block.block, block.offset))
+            .collect();
+        offsets.sort_unstable_by_key(|row| row.0);
+        if offsets.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err(Error::SourceShapeMismatch(machine));
+        }
+        Some(offsets)
+    };
+    let branches_strictly_sorted = source_function
         .branches
-        .iter()
-        .map(|row| row.instruction)
-        .collect();
-    identities.sort_unstable();
-    if identities.windows(2).any(|pair| pair[0] == pair[1]) {
-        return Err(Error::SourceShapeMismatch(machine));
+        .windows(2)
+        .all(|pair| pair[0].instruction < pair[1].instruction);
+    if !branches_strictly_sorted {
+        let mut identities: Vec<_> = source_function
+            .branches
+            .iter()
+            .map(|row| row.instruction)
+            .collect();
+        identities.sort_unstable();
+        if identities.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err(Error::SourceShapeMismatch(machine));
+        }
     }
+    let lookup_block_offset = |block: SelectedBlockId| -> Option<u64> {
+        if let Some(offsets) = sorted_offsets.as_deref() {
+            if let Some(&(id, offset)) = offsets.get(block.0 as usize)
+                && id == block
+            {
+                return Some(offset);
+            }
+            offsets
+                .binary_search_by_key(&block, |row| row.0)
+                .ok()
+                .map(|index| offsets[index].1)
+        } else {
+            if let Some(entry) = current.blocks.get(block.0 as usize)
+                && entry.block == block
+            {
+                return Some(entry.offset);
+            }
+            current
+                .blocks
+                .binary_search_by_key(&block, |entry| entry.block)
+                .ok()
+                .map(|index| current.blocks[index].offset)
+        }
+    };
     let mut source_rows = source_function.branches.iter();
     let mut candidates = candidates.into_iter();
     for retained in current.instructions().filter(|row| row.branch.is_some()) {
@@ -156,12 +195,7 @@ fn validate_rows<'a, 'bytes>(
             bytes,
             fragments.target.architecture,
             &source_function.controls,
-            |block| {
-                offsets
-                    .binary_search_by_key(&block, |row| row.0)
-                    .ok()
-                    .map(|index| offsets[index].1)
-            },
+            lookup_block_offset,
         )?;
         record(candidate, bytes)?;
     }

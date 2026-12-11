@@ -9,8 +9,7 @@ use post_alloc_scheduler.omg as pas;
 
 public trait EncodingAndLayoutTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -36,7 +35,6 @@ machine require_true(
 public machine test_cascading_x86_branch_relaxation()
     satisfies EncodingAndLayoutTests::run
     crashes? Trap
-    terminates?
 {
     // 3 blocks:
     //   B0: 6B conditional branch to B2 (fallthrough B1)
@@ -142,7 +140,6 @@ public machine test_cascading_x86_branch_relaxation()
 public machine test_fallthrough_elision_and_relative_branches()
     satisfies EncodingAndLayoutTests::run
     crashes? Trap
-    terminates?
 {
     // Fallthrough jump at end of B0 -> B1 (5B -> 0B) reflows B1 from offset 8 to offset 3.
     mutable blocks: [|br|::BlockLayout; 2] = [
@@ -223,7 +220,6 @@ public machine test_fallthrough_elision_and_relative_branches()
 public machine test_jump_threading_chains_and_cycles()
     satisfies EncodingAndLayoutTests::run
     crashes? Trap
-    terminates?
 {
     // 5 blocks (unsorted IDs to test sorted index lookup):
     //   B50 (offset 0): conditional jump -> B20 (trampoline -> B10 -> B40)
@@ -352,7 +348,6 @@ public machine test_jump_threading_chains_and_cycles()
 public machine test_branch_patching_widening_and_order()
     satisfies EncodingAndLayoutTests::run
     crashes? Trap
-    terminates?
 {
     // Frame-application widening: B0 has a 2B short x86 conditional branch to B2
     // across a 130B body in B1 (target offset 132, ref = 2, disp = 130 > 127!).
@@ -493,7 +488,6 @@ public machine test_branch_patching_widening_and_order()
 public machine test_text_placement_dense_calls_trampolines_and_fields()
     satisfies EncodingAndLayoutTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Dense function offset placement + alignment & duplicate detection.
     let ids: [u32; 3] = [0u32, 2u32, 1u32];
@@ -577,7 +571,6 @@ public machine test_text_placement_dense_calls_trampolines_and_fields()
 public machine test_post_alloc_latency_scheduler_and_aliasing()
     satisfies EncodingAndLayoutTests::run
     crashes? Trap
-    terminates?
 {
     mutable ws: |pas|::SchedulerWorkspace;
 

@@ -2,8 +2,7 @@ use pgo_layout.omg as pgo;
 
 public trait PgoLayoutTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_ok(
@@ -30,7 +29,6 @@ machine require_ok(
 public machine test_cold_fallthrough_flips_and_sinks_to_tail()
     satisfies PgoLayoutTests::run
     crashes? Trap
-    terminates?
 {
     let blocks: [|pgo|::BlockSummary; 4] = [
         |pgo|::BlockSummary {
@@ -168,7 +166,6 @@ public machine test_cold_fallthrough_flips_and_sinks_to_tail()
 public machine test_loop_detection_and_cold_conditional_call_sinking()
     satisfies PgoLayoutTests::run
     crashes? Trap
-    terminates?
 {
     let blocks: [|pgo|::BlockSummary; 4] = [
         |pgo|::BlockSummary {
@@ -325,7 +322,6 @@ public machine test_loop_detection_and_cold_conditional_call_sinking()
 public machine test_empirical_profile_overrides_static_priors()
     satisfies PgoLayoutTests::run
     crashes? Trap
-    terminates?
 {
     let blocks: [|pgo|::BlockSummary; 3] = [
         |pgo|::BlockSummary {
