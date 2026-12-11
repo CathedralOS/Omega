@@ -1208,8 +1208,8 @@ public machine find_contract_end_ex(
             true -> tok_kind(ts, cur - 1),
             _ -> |lex|::TOK_EOF
         };
-        let is_callable_projection: bool = previous_kind == |lex|::TOK_COLON2 && (k == |lex|::TOK_REQUIRES || k == |lex|::TOK_ENSURES);
-        let is_clause_kw: bool = is_header_clause_kw(k) && !is_callable_projection;
+        let is_selection_segment: bool = previous_kind == |lex|::TOK_COLON2;
+        let is_clause_kw: bool = is_header_clause_kw(k) && !is_selection_segment;
         let is_ev_brace: bool = k == |lex|::TOK_LBRACE && previous_kind == |lex|::TOK_ARROW;
         transition {
             depth == 0 && is_ev_brace -> walk(ts, cur + 1, 1, allow_semi),
