@@ -12,6 +12,7 @@ use representations/mono_core.omg as mcor;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower.omg;
 use pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
 use pipeline/03_check/06_lowered-psi-to-checked-psi/check_intervals.omg as intervals;
+use pipeline/03_check/06_lowered-psi-to-checked-psi/check_ownership.omg as ownership;
 use {compiler_foundation}/check_state.omg as cst;
 use case_copies_test.omg as case_copies;
 
@@ -5497,4 +5498,31 @@ machine check_wave5_pr2(
     terminates?
 {
     require_true(test_check_wave5_pr2(ts, prog, mono, ir, cs) == 0);
+}
+
+machine check_live_call_alias_holds_backing_loan(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    state.loan_count = 2;
+    state.loan_active[1] = |cst|::LOAN_ACTIVE;
+    state.loan_active[2] = |cst|::LOAN_ACTIVE;
+    state.loan_kind[1] = |psi|::ACCESS_SHARED as u8;
+    state.loan_val[1] = 1;
+    state.loan_alias_mask[2] = 2u32; // The second loan holds backing loan 1.
+    state.nll_uses.val_last_use[1] = 1;
+
+    require_true(|ownership|::expire_nll_loans(program, ir, 1, state));
+    require_true(state.loan_active[1] == |cst|::LOAN_ACTIVE);
+
+    state.loan_active[2] = |cst|::LOAN_DEAD;
+    require_true(|ownership|::expire_nll_loans(program, ir, 2, state));
+    require_true(state.loan_active[1] == |cst|::LOAN_DEAD);
 }

@@ -872,7 +872,7 @@ machine release_one_call_loan(
     {
         let is_temp: bool = cs.loan_active[lid] == |cst|::LOAN_ACTIVE && cs.loan_carrier[lid] == 0 && cs.loan_child_cnt[lid] == 0;
         let is_param_root: bool = cs.loan_origin_param[lid] > 0 && cs.loan_origin_param[lid] < 255 && cs.loan_parent[lid] == 0 && cs.loan_val[lid] == 0;
-        transition is_temp && !is_param_root && !has_live_holder(ir, cs, lid, 1) {
+        transition lid > 0 && is_temp && !is_param_root && !|cown|::loan_has_live_alias(cs, lid) && !has_live_holder(ir, cs, lid, 1) {
             true -> close_one(prog, ir, lid, keep_facts, keep_case, cs),
             _ -> {
             }
@@ -1014,7 +1014,7 @@ machine release_one_call_loan(
             terminates?
         {
             match (amask & ((1u64 << alid) as u32)) != 0 && cs.loan_active[alid] == |cst|::LOAN_ACTIVE && cs.loan_carrier[alid] == 0 && cs.loan_child_cnt[alid] == 0
-                    && !has_live_holder(ir, cs, alid, 1) {
+                    && alid > 0 && !|cown|::loan_has_live_alias(cs, alid) && !has_live_holder(ir, cs, alid, 1) {
                 true -> clear_alias_loan(prog, ir, alid, cs),
                 _ -> {
                 }
