@@ -1,0 +1,545 @@
+/*
+Source/rewrite/transaction.omg:
+1:1 Omega port of durable rewrite transaction framing, manifest validation,
+concurrent-edit detection, and rollback state transitions from
+`source-rust/subsystems/source/rewrite/transaction.rs`.
+*/
+
+public const RECOVERY_DIR_NAME_LENGTH: u64 = 23u64;
+public const MANIFEST_NAME_LENGTH: u64 = 12u64;
+public const BACKUP_NAME_LENGTH: u64 = 18u64;
+public const MAX_BACKUP_INDEX: u64 = 999999u64;
+public const MAX_MANIFEST_ENTRIES: u64 = 64u64;
+
+public const TXN_OK: u8 = 0u8;
+public const TXN_ERR_PENDING_JOURNAL: u8 = 1u8;
+public const TXN_ERR_CONCURRENT_EDIT: u8 = 2u8;
+public const TXN_ERR_INVALID_TARGET_PATH: u8 = 3u8;
+public const TXN_ERR_CAPACITY_EXCEEDED: u8 = 4u8;
+public const TXN_ERR_CORRUPT_MANIFEST: u8 = 5u8;
+public const TXN_ERR_BACKUP_INDEX_RANGE: u8 = 6u8;
+public const TXN_ERR_WRITE_FAILED: u8 = 7u8;
+public const TXN_ERR_ROLLBACK_FAILED: u8 = 8u8;
+public const TXN_ERR_INVALID_PHASE: u8 = 9u8;
+
+public const PHASE_IDLE: u8 = 0u8;
+public const PHASE_STAGING_BACKUPS: u8 = 1u8;
+public const PHASE_APPLYING_WRITES: u8 = 2u8;
+public const PHASE_COMMITTED: u8 = 3u8;
+public const PHASE_ROLLED_BACK: u8 = 4u8;
+public const PHASE_RECOVERY_RETAINED: u8 = 5u8;
+
+const BACKUP_PREFIX: [u8; 7] = "backup_";
+const BACKUP_SUFFIX: [u8; 5] = ".orig";
+
+public data ManifestEntryRow [copy] {
+    backup_start: u64;
+    backup_end: u64;
+    target_start: u64;
+    target_end: u64;
+}
+
+public data ManifestEntryTable {
+    entries: [ManifestEntryRow; 64];
+    entry_count: u64;
+}
+
+public data ManifestWriteResult [copy] {
+    status: u8;
+    next_offset: u64;
+}
+
+public data RewriteTransactionState [copy] {
+    phase: u8;
+    journal_exists: bool;
+    total_files: u64;
+    staged_backups: u64;
+    applied_writes: u64;
+    restored_files: u64;
+}
+
+public machine is_control_or_delimiter_byte(
+    byte: u8
+) -> bool
+    reaches none
+{
+    byte == 0u8 || byte == 9u8 || byte == 10u8 || byte == 13u8
+}
+
+public machine validate_manifest_target_path(
+    target_path: @[u8]
+) -> u8
+    reaches none
+{
+    transition target_path.length == 0u64 {
+        true -> TXN_ERR_INVALID_TARGET_PATH,
+        _ -> scan_target_byte(target_path, 0u64)
+    }
+
+    machine scan_target_byte(
+        target_path: @[u8],
+        byte_index: u64
+    ) -> u8
+        requires byte_index <= target_path.length
+        reaches none
+        terminates by target_path.length - byte_index
+    {
+        transition byte_index < target_path.length {
+            true -> {
+                transition is_control_or_delimiter_byte(target_path[byte_index]) {
+                    true -> TXN_ERR_INVALID_TARGET_PATH,
+                    _ -> scan_target_byte(target_path, byte_index + 1u64)
+                }
+            },
+            _ -> TXN_OK
+        }
+    }
+}
+
+public machine validate_backup_name(
+    backup_name: @[u8]
+) -> bool
+    reaches none
+{
+    transition backup_name.length == 0u64 {
+        true -> false,
+        _ -> {
+            let is_single_dot: bool = match backup_name.length == 1u64 {
+                true -> backup_name[0u64] == 46u8,
+                false -> false
+            };
+            transition is_single_dot {
+                true -> false,
+                _ -> scan_backup_byte(backup_name, 0u64, false)
+            }
+        }
+    }
+
+    machine scan_backup_byte(
+        backup_name: @[u8],
+        byte_index: u64,
+        previous_was_dot: bool
+    ) -> bool
+        requires byte_index <= backup_name.length
+        reaches none
+        terminates by backup_name.length - byte_index
+    {
+        transition byte_index < backup_name.length {
+            true -> {
+                let current_byte: u8 = backup_name[byte_index];
+                let forbidden_byte: bool = is_control_or_delimiter_byte(current_byte) || current_byte == 47u8 || current_byte == 92u8;
+                let double_dot: bool = previous_was_dot && current_byte == 46u8;
+                transition forbidden_byte || double_dot {
+                    true -> false,
+                    _ -> scan_backup_byte(backup_name, byte_index + 1u64, current_byte == 46u8)
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+public machine verify_no_concurrent_edit(
+    current_bytes: @[u8],
+    original_bytes: @[u8]
+) -> bool
+    reaches none
+{
+    transition current_bytes.length != original_bytes.length {
+        true -> false,
+        _ -> compare_byte(current_bytes, original_bytes, 0u64)
+    }
+
+    machine compare_byte(
+        current_bytes: @[u8],
+        original_bytes: @[u8],
+        byte_index: u64
+    ) -> bool
+        requires current_bytes.length == original_bytes.length && byte_index <= current_bytes.length
+        reaches none
+        terminates by current_bytes.length - byte_index
+    {
+        transition byte_index < current_bytes.length {
+            true -> {
+                transition current_bytes[byte_index] == original_bytes[byte_index] {
+                    false -> false,
+                    true -> compare_byte(current_bytes, original_bytes, byte_index + 1u64)
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+machine copy_bytes_into(
+    source: @[u8],
+    output: @mutable [u8],
+    dest_index: u64,
+    byte_index: u64
+) -> u64
+    requires byte_index <= source.length && dest_index <= output.length
+    ensures result <= output.length
+    reaches none
+    terminates by source.length - byte_index
+{
+    transition byte_index < source.length && dest_index < output.length {
+        true -> {
+            output[dest_index] = source[byte_index];
+            copy_bytes_into(source, output, dest_index + 1u64, byte_index + 1u64)
+        },
+        _ -> dest_index
+    }
+}
+
+machine ascii_decimal_digit(
+    value: u64
+) -> u8
+    reaches none
+{
+    (48u64 + (value % 10u64)) as u8
+}
+
+// Formats `backup_NNNNNN.orig` into `output[write_offset..write_offset + 18]`.
+public machine format_backup_name(
+    backup_index: u64,
+    output: @mutable [u8],
+    write_offset: u64
+) -> ManifestWriteResult
+    reaches none
+{
+    transition backup_index > MAX_BACKUP_INDEX {
+        true -> ManifestWriteResult {
+                status: TXN_ERR_BACKUP_INDEX_RANGE,
+                next_offset: write_offset
+            },
+        _ -> {
+            transition output.length >= BACKUP_NAME_LENGTH && write_offset <= output.length - BACKUP_NAME_LENGTH {
+                false -> ManifestWriteResult { status: TXN_ERR_CAPACITY_EXCEEDED, next_offset: write_offset },
+                true -> {
+                    output[write_offset] = BACKUP_PREFIX[0u64];
+                    output[write_offset + 1u64] = BACKUP_PREFIX[1u64];
+                    output[write_offset + 2u64] = BACKUP_PREFIX[2u64];
+                    output[write_offset + 3u64] = BACKUP_PREFIX[3u64];
+                    output[write_offset + 4u64] = BACKUP_PREFIX[4u64];
+                    output[write_offset + 5u64] = BACKUP_PREFIX[5u64];
+                    output[write_offset + 6u64] = BACKUP_PREFIX[6u64];
+                    output[write_offset + 7u64] = ascii_decimal_digit(backup_index / 100000u64);
+                    output[write_offset + 8u64] = ascii_decimal_digit(backup_index / 10000u64);
+                    output[write_offset + 9u64] = ascii_decimal_digit(backup_index / 1000u64);
+                    output[write_offset + 10u64] = ascii_decimal_digit(backup_index / 100u64);
+                    output[write_offset + 11u64] = ascii_decimal_digit(backup_index / 10u64);
+                    output[write_offset + 12u64] = ascii_decimal_digit(backup_index);
+                    output[write_offset + 13u64] = BACKUP_SUFFIX[0u64];
+                    output[write_offset + 14u64] = BACKUP_SUFFIX[1u64];
+                    output[write_offset + 15u64] = BACKUP_SUFFIX[2u64];
+                    output[write_offset + 16u64] = BACKUP_SUFFIX[3u64];
+                    output[write_offset + 17u64] = BACKUP_SUFFIX[4u64];
+                    ManifestWriteResult {
+                        status: TXN_OK,
+                        next_offset: write_offset + BACKUP_NAME_LENGTH
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Appends one `backup_NNNNNN.orig\t<target_path>\n` line to `output`.
+public machine append_manifest_entry(
+    backup_index: u64,
+    target_path: @[u8],
+    output: @mutable [u8],
+    write_offset: u64
+) -> ManifestWriteResult
+    reaches none
+{
+    let path_status: u8 = validate_manifest_target_path(target_path);
+    transition path_status != TXN_OK {
+        true -> ManifestWriteResult { status: path_status, next_offset: write_offset },
+        _ -> {
+            transition backup_index > MAX_BACKUP_INDEX {
+                true -> ManifestWriteResult {
+                        status: TXN_ERR_BACKUP_INDEX_RANGE,
+                        next_offset: write_offset
+                    },
+                _ -> {
+                    transition output.length >= 20u64 && write_offset <= output.length - 20u64 {
+                        false -> ManifestWriteResult { status: TXN_ERR_CAPACITY_EXCEEDED, next_offset: write_offset },
+                        true -> {
+                            let tab_offset: u64 = write_offset + BACKUP_NAME_LENGTH;
+                            let target_offset: u64 = tab_offset + 1u64;
+                            transition target_path.length < output.length && target_offset < output.length - target_path.length {
+                                false -> ManifestWriteResult { status: TXN_ERR_CAPACITY_EXCEEDED, next_offset: write_offset },
+                                true -> {
+                                    let name_result: ManifestWriteResult = format_backup_name(backup_index, output, write_offset);
+                                    transition name_result.status != TXN_OK {
+                                        true -> name_result,
+                                        _ -> {
+                                            output[tab_offset] = 9u8;
+                                            let newline_offset: u64 = copy_bytes_into(target_path, output, target_offset, 0u64);
+                                            transition newline_offset < output.length {
+                                                false -> ManifestWriteResult { status: TXN_ERR_CAPACITY_EXCEEDED, next_offset: write_offset },
+                                                true -> {
+                                                    output[newline_offset] = 10u8;
+                                                    ManifestWriteResult { status: TXN_OK, next_offset: newline_offset + 1u64 }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_line_end(
+    manifest_bytes: @[u8],
+    scan_index: u64
+) -> u64
+    requires scan_index <= manifest_bytes.length
+    ensures result >= scan_index && result <= manifest_bytes.length
+    reaches none
+    terminates by manifest_bytes.length - scan_index
+{
+    transition scan_index < manifest_bytes.length {
+        true -> {
+            transition manifest_bytes[scan_index] == 10u8 {
+                true -> scan_index,
+                _ -> find_line_end(manifest_bytes, scan_index + 1u64)
+            }
+        },
+        _ -> manifest_bytes.length
+    }
+}
+
+machine find_tab_in_range(
+    manifest_bytes: @[u8],
+    scan_index: u64,
+    line_end: u64
+) -> u64
+    requires scan_index <= line_end && line_end <= manifest_bytes.length
+    ensures result >= scan_index && result <= line_end
+    reaches none
+    terminates by line_end - scan_index
+{
+    transition scan_index < line_end {
+        true -> {
+            transition manifest_bytes[scan_index] == 9u8 {
+                true -> scan_index,
+                _ -> find_tab_in_range(manifest_bytes, scan_index + 1u64, line_end)
+            }
+        },
+        _ -> line_end
+    }
+}
+
+public machine parse_manifest_entries(
+    manifest_bytes: @[u8],
+    table: @mutable ManifestEntryTable
+) -> u8
+    reaches none
+{
+    table.entry_count = 0u64;
+    parse_lines_from(manifest_bytes, 0u64, manifest_bytes.length, table)
+
+    machine parse_lines_from(
+        manifest_bytes: @[u8],
+        line_start: u64,
+        remaining_steps: u64,
+        table: @mutable ManifestEntryTable
+    ) -> u8
+        requires line_start <= manifest_bytes.length
+        reaches none
+        terminates by remaining_steps
+    {
+        transition line_start < manifest_bytes.length {
+            false -> TXN_OK,
+            true -> {
+                transition remaining_steps == 0u64 {
+                    true -> TXN_ERR_CORRUPT_MANIFEST,
+                    _ -> {
+                        let raw_line_end: u64 = find_line_end(manifest_bytes, line_start);
+                        let line_end: u64 = match raw_line_end > line_start {
+                            true ->
+                                match manifest_bytes[raw_line_end - 1u64] == 13u8 {
+                                    true -> raw_line_end - 1u64,
+                                    false -> raw_line_end
+                                },
+                            false -> raw_line_end
+                        };
+                        let next_line_start: u64 = match raw_line_end < manifest_bytes.length {
+                            true -> raw_line_end + 1u64,
+                            false -> manifest_bytes.length
+                        };
+                        transition line_end == line_start {
+                            true -> parse_lines_from(manifest_bytes, next_line_start, remaining_steps - 1u64, table),
+                            _ -> {
+                                let tab_index: u64 = find_tab_in_range(manifest_bytes, line_start, line_end);
+                                transition tab_index == line_end {
+                                    true -> TXN_ERR_CORRUPT_MANIFEST,
+                                    _ -> {
+                                        let target_start: u64 = tab_index + 1u64;
+                                        let backup_valid: bool = validate_backup_name(@manifest_bytes[line_start..tab_index]);
+                                        let target_status: u8 = validate_manifest_target_path(@manifest_bytes[target_start..line_end]);
+                                        transition backup_valid && target_status == TXN_OK {
+                                            false -> TXN_ERR_CORRUPT_MANIFEST,
+                                            true -> {
+                                                let current_count: u64 = table.entry_count;
+                                                transition current_count < MAX_MANIFEST_ENTRIES {
+                                                    false -> TXN_ERR_CAPACITY_EXCEEDED,
+                                                    true -> {
+                                                        table.entries[current_count] = ManifestEntryRow {
+                                                            backup_start: line_start,
+                                                            backup_end: tab_index,
+                                                            target_start: target_start,
+                                                            target_end: line_end
+                                                        };
+                                                        table.entry_count = current_count + 1u64;
+                                                        parse_lines_from(manifest_bytes, next_line_start, remaining_steps - 1u64, table)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Initializes a commit transaction after verifying no unfinished journal exists,
+// all target paths are manifest-safe, and no concurrent edits occurred.
+public machine transaction_begin_commit(
+    state: @mutable RewriteTransactionState,
+    pending_journal_exists: bool,
+    all_paths_valid: bool,
+    all_originals_match: bool,
+    file_count: u64
+) -> u8
+    reaches none
+{
+    state.total_files = file_count;
+    state.staged_backups = 0u64;
+    state.applied_writes = 0u64;
+    state.restored_files = 0u64;
+    transition file_count == 0u64 {
+        true -> {
+            state.phase = PHASE_COMMITTED;
+            state.journal_exists = pending_journal_exists;
+            TXN_OK
+        },
+        _ -> {
+            transition pending_journal_exists {
+                true -> {
+                    state.phase = PHASE_RECOVERY_RETAINED;
+                    state.journal_exists = true;
+                    TXN_ERR_PENDING_JOURNAL
+                },
+                _ -> {
+                    transition all_paths_valid {
+                        false -> {
+                            state.phase = PHASE_IDLE;
+                            state.journal_exists = false;
+                            TXN_ERR_INVALID_TARGET_PATH
+                        },
+                        true -> {
+                            transition all_originals_match {
+                                false -> {
+                                    state.phase = PHASE_IDLE;
+                                    state.journal_exists = false;
+                                    TXN_ERR_CONCURRENT_EDIT
+                                },
+                                true -> {
+                                    state.phase = PHASE_STAGING_BACKUPS;
+                                    state.journal_exists = true;
+                                    TXN_OK
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine transaction_finish_staging(
+    state: @mutable RewriteTransactionState,
+    staged_count: u64,
+    manifest_synced: bool
+) -> u8
+    reaches none
+{
+    transition state.phase != PHASE_STAGING_BACKUPS {
+        true -> TXN_ERR_INVALID_PHASE,
+        _ -> {
+            transition manifest_synced && staged_count == state.total_files {
+                false -> {
+                    state.phase = PHASE_IDLE;
+                    state.journal_exists = false;
+                    TXN_ERR_WRITE_FAILED
+                },
+                true -> {
+                    state.staged_backups = staged_count;
+                    state.phase = PHASE_APPLYING_WRITES;
+                    TXN_OK
+                }
+            }
+        }
+    }
+}
+
+public machine transaction_apply_write_step(
+    state: @mutable RewriteTransactionState,
+    write_succeeded: bool,
+    rollback_succeeded: bool
+) -> u8
+    reaches none
+{
+    transition state.phase != PHASE_APPLYING_WRITES {
+        true -> TXN_ERR_INVALID_PHASE,
+        _ -> {
+            transition write_succeeded {
+                true -> {
+                    let next_applied: u64 = match
+                    state.applied_writes < state.total_files {
+                        true -> state.applied_writes + 1u64, false -> state.total_files
+                    }
+                    ;
+                    state.applied_writes = next_applied;
+                    transition next_applied == state.total_files {
+                        true -> {
+                            state.phase = PHASE_COMMITTED;
+                            state.journal_exists = false;
+                            TXN_OK
+                        },
+                        _ -> TXN_OK
+                    }
+                },
+                false -> {
+                    transition rollback_succeeded {
+                        true -> {
+                            state.restored_files = state.staged_backups;
+                            state.phase = PHASE_ROLLED_BACK;
+                            state.journal_exists = false;
+                            TXN_ERR_WRITE_FAILED
+                        },
+                        false -> {
+                            state.phase = PHASE_RECOVERY_RETAINED;
+                            state.journal_exists = true;
+                            TXN_ERR_ROLLBACK_FAILED
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

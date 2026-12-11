@@ -1,16 +1,19 @@
 /*
 Source/rewrite/rewrite_test.omg:
 Positive and negative twin tests for `source/subsystems/source/rewrite/`
-(`rules.omg`, `tokens.omg`, and `plan.omg`), validated under both Psi interpreter and native.
+(`rules.omg`, `tokens.omg`, `plan.omg`, and `transaction.omg`), validated under
+both Psi interpreter and native.
 */
 
 use plan.omg;
 use rules.omg;
 use tokens.omg as tok;
+use transaction.omg as txn;
 
 public data RewriteTestWorkspace {
     stream: |tok|::CodeTokenTable;
     edits: |plan|::PlannedEditTable;
+    manifest: |txn|::ManifestEntryTable;
     output: [u8; 512];
 }
 
@@ -339,4 +342,122 @@ public machine test_rewrite_call_markers_dedup_and_refusals(
     workspace.edits.edit_count = 2u64;
     let bad_apply: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits(@plain_call[..], @workspace.edits, @mutable workspace.output[..]);
     require_true(bad_apply.status == |plan|::PLAN_ERR_OUT_OF_BOUNDS);
+}
+
+machine require_subslice_equal(
+    buffer: @[u8],
+    start: u64,
+    end_offset: u64,
+    expected: @[u8]
+)
+    crashes? Trap
+    reaches none
+{
+    transition start <= end_offset && end_offset <= buffer.length {
+        true -> require_true(slice_bytes_equal(@buffer[start..end_offset], expected)),
+        false -> require_true(false)
+    }
+}
+
+public machine test_transaction_manifest_roundtrip_and_refusals(
+    workspace: @mutable RewriteTestWorkspace
+)
+    satisfies RewriteTests::run
+    crashes? Trap
+{
+    let target_first: [u8; 12] = "src/main.omg";
+    let target_second: [u8; 14] = "src/helper.omg";
+    let expected_first_backup: [u8; 18] = "backup_000000.orig";
+    let expected_second_backup: [u8; 18] = "backup_000042.orig";
+
+    // 1. Positive twin: append two manifest lines and parse them back losslessly.
+    let first_write: |txn|::ManifestWriteResult = |txn|::append_manifest_entry(0u64, @target_first[..], @mutable workspace.output[..], 0u64);
+    require_true(first_write.status == |txn|::TXN_OK);
+    let second_write: |txn|::ManifestWriteResult = |txn|::append_manifest_entry(
+        42u64,
+        @target_second[..],
+        @mutable workspace.output[..],
+        first_write.next_offset
+    );
+    require_true(second_write.status == |txn|::TXN_OK);
+
+    let total_length: u64 = match second_write.next_offset <= 512u64 {
+        true -> second_write.next_offset,
+        false -> 512u64
+    };
+    require_true(|txn|::parse_manifest_entries(@workspace.output[0u64..total_length], @mutable workspace.manifest) == |txn|::TXN_OK);
+    require_true(workspace.manifest.entry_count == 2u64);
+
+    let row_0: |txn|::ManifestEntryRow = workspace.manifest.entries[0u64];
+    require_subslice_equal(@workspace.output[0u64..total_length], row_0.backup_start, row_0.backup_end, @expected_first_backup[..]);
+    require_subslice_equal(@workspace.output[0u64..total_length], row_0.target_start, row_0.target_end, @target_first[..]);
+
+    let row_1: |txn|::ManifestEntryRow = workspace.manifest.entries[1u64];
+    require_subslice_equal(@workspace.output[0u64..total_length], row_1.backup_start, row_1.backup_end, @expected_second_backup[..]);
+    require_subslice_equal(@workspace.output[0u64..total_length], row_1.target_start, row_1.target_end, @target_second[..]);
+
+    // 2. Negative twins: control characters in target paths refused before manifest write.
+    let bad_tab_path: [u8; 11] = "bad\tdir.omg";
+    let bad_newline_path: [u8; 11] = "bad\ndir.omg";
+    require_true(|txn|::validate_manifest_target_path(@bad_tab_path[..]) == |txn|::TXN_ERR_INVALID_TARGET_PATH);
+    require_true(|txn|::validate_manifest_target_path(@bad_newline_path[..]) == |txn|::TXN_ERR_INVALID_TARGET_PATH);
+    let refused_write: |txn|::ManifestWriteResult = |txn|::append_manifest_entry(0u64, @bad_tab_path[..], @mutable workspace.output[..], 0u64);
+    require_true(refused_write.status == |txn|::TXN_ERR_INVALID_TARGET_PATH);
+
+    // 3. Negative twins: path-traversal backup names, missing tabs, and empty targets refused on parse.
+    let traversal_manifest: [u8; 28] = "../escape.orig\tsrc/main.omg\n";
+    let slash_manifest: [u8; 29] = "sub/backup.orig\tsrc/main.omg\n";
+    let missing_tab_manifest: [u8; 17] = "missing_tab_line\n";
+    let empty_target_manifest: [u8; 20] = "backup_000000.orig\t\n";
+    require_true(|txn|::parse_manifest_entries(@traversal_manifest[..], @mutable workspace.manifest) == |txn|::TXN_ERR_CORRUPT_MANIFEST);
+    require_true(|txn|::parse_manifest_entries(@slash_manifest[..], @mutable workspace.manifest) == |txn|::TXN_ERR_CORRUPT_MANIFEST);
+    require_true(|txn|::parse_manifest_entries(@missing_tab_manifest[..], @mutable workspace.manifest) == |txn|::TXN_ERR_CORRUPT_MANIFEST);
+    require_true(|txn|::parse_manifest_entries(@empty_target_manifest[..], @mutable workspace.manifest) == |txn|::TXN_ERR_CORRUPT_MANIFEST);
+}
+
+public machine test_transaction_commit_concurrent_edit_and_rollback_protocol(
+    workspace: @mutable RewriteTestWorkspace
+)
+    satisfies RewriteTests::run
+    crashes? Trap
+{
+    let original_source: [u8; 28] = "machine a() terminates? { }\n";
+    let modified_source: [u8; 20] = "machine stale() { }\n";
+    require_true(|txn|::verify_no_concurrent_edit(@original_source[..], @original_source[..]));
+    require_true(!|txn|::verify_no_concurrent_edit(@original_source[..], @modified_source[..]));
+
+    // 1. Concurrent edit refuses before creating a recovery journal.
+    mutable state: |txn|::RewriteTransactionState;
+    require_true(|txn|::transaction_begin_commit(@mutable state, false, true, false, 2u64) == |txn|::TXN_ERR_CONCURRENT_EDIT);
+    require_true(!state.journal_exists);
+    require_true(state.phase == |txn|::PHASE_IDLE);
+
+    // 2. Pending recovery journal blocks new commits and preserves journal_exists.
+    require_true(|txn|::transaction_begin_commit(@mutable state, true, true, true, 2u64) == |txn|::TXN_ERR_PENDING_JOURNAL);
+    require_true(state.journal_exists);
+    require_true(state.phase == |txn|::PHASE_RECOVERY_RETAINED);
+
+    // 3. Clean 2-file commit transitions Staging -> Applying -> Committed and cleans journal.
+    require_true(|txn|::transaction_begin_commit(@mutable state, false, true, true, 2u64) == |txn|::TXN_OK);
+    require_true(state.phase == |txn|::PHASE_STAGING_BACKUPS && state.journal_exists);
+    require_true(|txn|::transaction_finish_staging(@mutable state, 2u64, true) == |txn|::TXN_OK);
+    require_true(state.phase == |txn|::PHASE_APPLYING_WRITES);
+    require_true(|txn|::transaction_apply_write_step(@mutable state, true, true) == |txn|::TXN_OK);
+    require_true(state.phase == |txn|::PHASE_APPLYING_WRITES && state.applied_writes == 1u64);
+    require_true(|txn|::transaction_apply_write_step(@mutable state, true, true) == |txn|::TXN_OK);
+    require_true(state.phase == |txn|::PHASE_COMMITTED && !state.journal_exists);
+
+    // 4. Mid-commit write failure triggers rollback of all staged backups and cleans journal.
+    require_true(|txn|::transaction_begin_commit(@mutable state, false, true, true, 2u64) == |txn|::TXN_OK);
+    require_true(|txn|::transaction_finish_staging(@mutable state, 2u64, true) == |txn|::TXN_OK);
+    require_true(|txn|::transaction_apply_write_step(@mutable state, true, true) == |txn|::TXN_OK);
+    require_true(|txn|::transaction_apply_write_step(@mutable state, false, true) == |txn|::TXN_ERR_WRITE_FAILED);
+    require_true(state.phase == |txn|::PHASE_ROLLED_BACK && state.restored_files == 2u64 && !state.journal_exists);
+
+    // 5. Failed rollback retains recovery journal for manual recovery.
+    require_true(|txn|::transaction_begin_commit(@mutable state, false, true, true, 2u64) == |txn|::TXN_OK);
+    require_true(|txn|::transaction_finish_staging(@mutable state, 2u64, true) == |txn|::TXN_OK);
+    require_true(|txn|::transaction_apply_write_step(@mutable state, false, false) == |txn|::TXN_ERR_ROLLBACK_FAILED);
+    require_true(state.phase == |txn|::PHASE_RECOVERY_RETAINED && state.journal_exists);
+    require_true(workspace.edits.edit_count == 0u64);
 }

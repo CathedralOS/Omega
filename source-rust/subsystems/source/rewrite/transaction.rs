@@ -25,6 +25,48 @@ pub fn pending_recovery_journal(root_dir: &Path) -> Option<PathBuf> {
     dir.exists().then_some(dir)
 }
 
+fn validate_manifest_target_path(path: &Path) -> Result<&str, String> {
+    let Some(path_text) = path.to_str() else {
+        return Err(format!(
+            "cannot record non-UTF-8 rewrite target path {} in recovery manifest",
+            path.display()
+        ));
+    };
+    if path_text.is_empty()
+        || path_text
+            .bytes()
+            .any(|byte| matches!(byte, b'\t' | b'\n' | b'\r' | b'\0'))
+    {
+        return Err(format!(
+            "cannot record rewrite target path {} containing control or delimiter characters in recovery manifest",
+            path.display()
+        ));
+    }
+    Ok(path_text)
+}
+
+fn validate_backup_name(backup_name: &str) -> bool {
+    !backup_name.is_empty()
+        && backup_name != "."
+        && !backup_name.contains("..")
+        && !backup_name
+            .bytes()
+            .any(|byte| matches!(byte, b'/' | b'\\' | b'\t' | b'\n' | b'\r' | b'\0'))
+}
+
+fn parse_manifest_entry(line: &str) -> Option<(&str, &str)> {
+    let (backup_name, target_path) = line.split_once('\t')?;
+    if !validate_backup_name(backup_name)
+        || target_path.is_empty()
+        || target_path
+            .bytes()
+            .any(|byte| matches!(byte, b'\t' | b'\n' | b'\r' | b'\0'))
+    {
+        return None;
+    }
+    Some((backup_name, target_path))
+}
+
 /// Roll back an interrupted rewrite transaction from its durable journal,
 /// restoring every original file and removing the recovery directory.
 pub fn rollback_recovery_journal(root_dir: &Path) -> Result<usize, String> {
@@ -44,7 +86,7 @@ pub fn rollback_recovery_journal(root_dir: &Path) -> Result<usize, String> {
         if line.is_empty() {
             continue;
         }
-        let Some((backup_name, target_path)) = line.split_once('\t') else {
+        let Some((backup_name, target_path)) = parse_manifest_entry(line) else {
             return Err(format!(
                 "corrupted rewrite recovery manifest entry in {}",
                 manifest_path.display()
@@ -71,8 +113,8 @@ pub fn rollback_recovery_journal(root_dir: &Path) -> Result<usize, String> {
 
 /// Commit a set of validated file rewrites as one logical transaction:
 /// 1. Refuses if a previous unfinished recovery journal exists under `root_dir`.
-/// 2. Re-reads every target file and verifies it still matches `original_bytes`
-///    exactly (refusing concurrent edits).
+/// 2. Validates manifest-safe target paths and re-reads every target file to
+///    verify it still matches `original_bytes` exactly (refusing concurrent edits).
 /// 3. Persists synced backup copies + manifest under `<root_dir>/.omega-rewrite-recovery/`.
 /// 4. Writes and syncs every updated file; if any write fails, restores every
 ///    original file from the backup journal before returning the error.
@@ -88,8 +130,12 @@ pub fn commit_file_edits(root_dir: &Path, commits: &[FileRewriteCommit]) -> Resu
         ));
     }
 
-    // Check every file for intervening concurrent edits before touching disk.
+    // Validate manifest-safe paths and check every file for intervening concurrent edits
+    // before creating the recovery journal on disk.
+    let mut validated_target_paths = Vec::with_capacity(commits.len());
+    let mut manifest_byte_capacity = 0usize;
     for file_edit in commits {
+        let target_path_text = validate_manifest_target_path(&file_edit.path)?;
         let current = fs::read(&file_edit.path).map_err(|error| {
             format!(
                 "cannot verify current contents of {} before rewrite commit: {error}",
@@ -102,6 +148,10 @@ pub fn commit_file_edits(root_dir: &Path, commits: &[FileRewriteCommit]) -> Resu
                 file_edit.path.display()
             ));
         }
+        manifest_byte_capacity = manifest_byte_capacity
+            .saturating_add(20)
+            .saturating_add(target_path_text.len());
+        validated_target_paths.push(target_path_text);
     }
 
     let journal_dir = root_dir.join(RECOVERY_DIR_NAME);
@@ -113,8 +163,12 @@ pub fn commit_file_edits(root_dir: &Path, commits: &[FileRewriteCommit]) -> Resu
     })?;
 
     // Persist backups and manifest durably before modifying any original file.
-    let mut manifest = String::new();
-    for (backup_index, file_edit) in commits.iter().enumerate() {
+    let mut manifest = String::with_capacity(manifest_byte_capacity);
+    for (backup_index, (file_edit, target_path_text)) in commits
+        .iter()
+        .zip(validated_target_paths.iter())
+        .enumerate()
+    {
         let backup_name = format!("backup_{backup_index:06}.orig");
         let backup_path = journal_dir.join(&backup_name);
         if let Err(error) = write_and_sync(&backup_path, &file_edit.original_bytes) {
@@ -123,7 +177,7 @@ pub fn commit_file_edits(root_dir: &Path, commits: &[FileRewriteCommit]) -> Resu
         }
         manifest.push_str(&backup_name);
         manifest.push('\t');
-        manifest.push_str(&file_edit.path.to_string_lossy());
+        manifest.push_str(target_path_text);
         manifest.push('\n');
     }
     if let Err(error) = write_and_sync(&journal_dir.join(MANIFEST_NAME), manifest.as_bytes()) {
