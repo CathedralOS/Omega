@@ -1,0 +1,347 @@
+// Stage 05 Storage location queries (`address_of`, `location_alignment`),
+// data/code layout queries (`size_of`, `align_of`, `code_layout`), machine
+// address queries, and sealed borrow factories (`Resident`, placed RAM,
+// identity views) (ported 1:1 from `read/invocations/calls/primitives/layout_and_borrows.rs`).
+
+use collections.omg as col;
+
+public const SHAPE_ELEMENT_VIEW: u64 = 1u64;
+public const SHAPE_BYTE_BORROWED_VIEW: u64 = 2u64;
+public const SHAPE_BYTE_BOUNDED_VIEW: u64 = 3u64;
+public const SHAPE_OTHER: u64 = 4u64;
+
+public const LOC_QUERY_ADDRESS: u64 = 1u64;
+public const LOC_QUERY_ALIGNMENT: u64 = 2u64;
+
+public const LAYOUT_SIZE: u64 = 1u64;
+public const LAYOUT_ALIGNMENT: u64 = 2u64;
+
+public const VT_RECORD: u64 = 1u64;
+public const VT_SCALAR: u64 = 2u64;
+public const VT_RIGID: u64 = 3u64;
+
+public const BACKING_ORDINARY: u64 = 0u64;
+public const BACKING_RESIDENT: u64 = 1u64;
+
+public const BORROW_EMIT_NONE: u64 = 0u64;
+public const BORROW_EMIT_RESIDENT_ACCESS: u64 = 1u64;
+public const BORROW_EMIT_PLACED_RAM_ACCESS: u64 = 2u64;
+public const BORROW_EMIT_IDENTITY_BORROW: u64 = 3u64;
+
+public data StorageLocationInput [copy] {
+    query: u64;
+    argument_count: u64;
+    is_direct_borrowed_slot: bool;
+    is_referent_place_expr: bool;
+    result_is_record: bool;
+    record_is_reference: bool;
+    record_shape: u64;
+    element_storage_row: u64;
+    u8_storage_row: u64;
+    names_storage: bool;
+    is_unhomed_nonborrowed_scalar_slot: bool;
+    scalar_policy_ref_found: bool;
+}
+
+public data StorageLocationResult [copy] {
+    status: u64;
+    has_first_element: bool;
+    first_element_row: u64;
+    first_element_uses_array_contract: bool;
+    needs_scalar_home: bool;
+    result_is_address: bool;
+}
+
+public data LayoutQueryInput [copy] {
+    is_type_query: bool;
+    measurement_kind: u64;
+    type_ref_valid: bool;
+    runtime_arg_count: u64;
+    evidence_arg_count: u64;
+    receiver_valid: bool;
+    value_type_kind: u64;
+}
+
+public data LayoutQueryResult [copy] {
+    status: u64;
+    measurement_kind: u64;
+    needed_scalar_storage: bool;
+}
+
+public data CodeLayoutInput [copy] {
+    runtime_arg_count: u64;
+    evidence_arg_count: u64;
+    receiver_valid: bool;
+    has_unclosed_application: bool;
+    operand_symbol_valid: bool;
+    operand_is_machine: bool;
+    visible_ok: bool;
+    result_ref_valid: bool;
+    result_is_record: bool;
+    expected_matches_record_with_regions: bool;
+    result_has_regions: bool;
+}
+
+public data CodeLayoutResult [copy] {
+    status: u64;
+    adopted_expected_regions: bool;
+    allocated_fresh_region: bool;
+}
+
+public data MachineAddressInput [copy] {
+    has_unclosed_application: bool;
+    operand_symbol_valid: bool;
+    has_const_literal: bool;
+    has_evidence_projection: bool;
+    operand_is_machine: bool;
+    visible_ok: bool;
+}
+
+public data BorrowFactoryInput [copy] {
+    is_borrow_factory: bool;
+    visible_ok: bool;
+    direct_selection_ok: bool;
+    receiver_valid: bool;
+    receiver_names_requirement: bool;
+    evidence_arg_count: u64;
+    acknowledges_suspend_or_block: bool;
+    conflicting_metadata: bool;
+    has_prepared_signature: bool;
+    owns_call_arguments: bool;
+    closed_operational_contract_ok: bool;
+    source_and_view_bound: bool;
+    single_ref_param_and_return_ok: bool;
+    view_and_access_match_factory: bool;
+    argument_count: u64;
+    backing_kind: u64;
+    // Resident backing fields.
+    placement_bound: bool;
+    extent_carrier_and_two_domains_ok: bool;
+    lent_matches_expected: bool;
+    placement_domains_subset_of_view: bool;
+    has_access_view_for_carrier: bool;
+    access_view_schema_matches_source: bool;
+    // Ordinary / placed RAM backing fields.
+    has_remaining_contracts: bool;
+    declared_source_matches_bound: bool;
+    view_and_source_unqualified_records: bool;
+    same_source_and_view_type: bool;
+}
+
+public data BorrowFactoryResult [copy] {
+    status: u64;
+    emit_kind: u64;
+}
+
+public machine alignment_view_element(
+    shape_kind: u64,
+    element_storage_row: u64,
+    u8_storage_row: u64
+) -> u64 {
+    match shape_kind == SHAPE_ELEMENT_VIEW {
+        true -> element_storage_row,
+        false ->
+            match shape_kind == SHAPE_BYTE_BORROWED_VIEW || shape_kind == SHAPE_BYTE_BOUNDED_VIEW {
+                true -> u8_storage_row,
+                false -> 0u64
+            }
+    }
+}
+
+public machine lower_storage_location(
+    input: StorageLocationInput
+) -> StorageLocationResult {
+    let err_reject: StorageLocationResult = StorageLocationResult {
+        status: |col|::PRIM_ERR_REJECT,
+        has_first_element: false,
+        first_element_row: 0u64,
+        first_element_uses_array_contract: false,
+        needs_scalar_home: false,
+        result_is_address: false
+    };
+    match input.argument_count != 1u64 {
+        true -> err_reject,
+        false -> {
+            let init_ref: bool = input.is_direct_borrowed_slot || input.is_referent_place_expr;
+            let auto_deref: bool = input.result_is_record && !init_ref && input.record_is_reference;
+            let is_ref: bool = init_ref || auto_deref;
+            let first_elem: u64 = match input.result_is_record && !auto_deref && input.query == LOC_QUERY_ALIGNMENT {
+                true -> alignment_view_element(input.record_shape, input.element_storage_row, input.u8_storage_row),
+                false -> 0u64
+            };
+            let has_first: bool = first_elem != 0u64;
+            match input.query == LOC_QUERY_ADDRESS && !is_ref {
+                true -> err_reject,
+                false -> {
+                    let is_referent_now: bool = input.is_referent_place_expr || auto_deref;
+                    match !has_first && !is_referent_now && !input.names_storage {
+                        true -> err_reject,
+                        false ->
+                            match input.is_unhomed_nonborrowed_scalar_slot && !input.scalar_policy_ref_found {
+                                true -> err_reject,
+                                false ->
+                                    StorageLocationResult {
+                                        status: |col|::PRIM_OK,
+                                        has_first_element: has_first,
+                                        first_element_row: first_elem,
+                                        first_element_uses_array_contract: has_first && input.record_shape == SHAPE_BYTE_BOUNDED_VIEW,
+                                        needs_scalar_home: input.is_unhomed_nonborrowed_scalar_slot,
+                                        result_is_address: input.query == LOC_QUERY_ADDRESS
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine lower_layout_query(
+    input: LayoutQueryInput
+) -> LayoutQueryResult {
+    match !input.is_type_query {
+        true -> LayoutQueryResult {
+                status: |col|::PRIM_ERR_FOREIGN,
+                measurement_kind: 0u64,
+                needed_scalar_storage: false
+            },
+        false ->
+            match !input.type_ref_valid || input.runtime_arg_count > 0u64 || input.evidence_arg_count > 0u64 || input.receiver_valid {
+                true -> LayoutQueryResult {
+                        status: |col|::PRIM_ERR_REJECT,
+                        measurement_kind: 0u64,
+                        needed_scalar_storage: false
+                    },
+                false ->
+                    match input.value_type_kind == VT_RIGID {
+                        true -> LayoutQueryResult {
+                                status: |col|::PRIM_ERR_UNSERVED,
+                                measurement_kind: 0u64,
+                                needed_scalar_storage: false
+                            },
+                        false ->
+                            LayoutQueryResult {
+                                status: |col|::PRIM_OK,
+                                measurement_kind: input.measurement_kind,
+                                needed_scalar_storage: input.value_type_kind == VT_SCALAR
+                            }
+                    }
+            }
+    }
+}
+
+public machine lower_native_code_layout_query(
+    input: CodeLayoutInput
+) -> CodeLayoutResult {
+    let err_reject: CodeLayoutResult = CodeLayoutResult {
+        status: |col|::PRIM_ERR_REJECT,
+        adopted_expected_regions: false,
+        allocated_fresh_region: false
+    };
+    match input.runtime_arg_count > 0u64 || input.evidence_arg_count > 0u64 || input.receiver_valid || input.has_unclosed_application || !input.operand_symbol_valid
+            || !input.operand_is_machine || !input.visible_ok {
+        true -> err_reject,
+        false ->
+            match !input.result_ref_valid {
+                true -> CodeLayoutResult {
+                        status: |col|::PRIM_ERR_FOREIGN,
+                        adopted_expected_regions: false,
+                        allocated_fresh_region: false
+                    },
+                false ->
+                    CodeLayoutResult {
+                        status: |col|::PRIM_OK,
+                        adopted_expected_regions: input.result_is_record && input.expected_matches_record_with_regions,
+                        allocated_fresh_region: input.result_is_record && !input.expected_matches_record_with_regions && !input.result_has_regions
+                    }
+            }
+    }
+}
+
+public machine lower_machine_address_query(
+    input: MachineAddressInput
+) -> u64 {
+    match input.has_unclosed_application || !input.operand_symbol_valid || input.has_const_literal || input.has_evidence_projection || !input.operand_is_machine
+            || !input.visible_ok {
+        true -> |col|::PRIM_ERR_REJECT,
+        false -> |col|::PRIM_OK
+    }
+}
+
+public machine lower_borrow_factory_call(
+    input: BorrowFactoryInput
+) -> BorrowFactoryResult {
+    let err_foreign: BorrowFactoryResult = BorrowFactoryResult { status: |col|::PRIM_ERR_FOREIGN, emit_kind: BORROW_EMIT_NONE };
+    let err_reject: BorrowFactoryResult = BorrowFactoryResult { status: |col|::PRIM_ERR_REJECT, emit_kind: BORROW_EMIT_NONE };
+    let err_unserved: BorrowFactoryResult = BorrowFactoryResult {
+        status: |col|::PRIM_ERR_UNSERVED,
+        emit_kind: BORROW_EMIT_NONE
+    };
+
+    match !input.is_borrow_factory {
+        true -> BorrowFactoryResult { status: |col|::PRIM_NONE, emit_kind: BORROW_EMIT_NONE },
+        false ->
+            match !input.visible_ok || !input.direct_selection_ok || (input.receiver_valid && !input.receiver_names_requirement) || input.evidence_arg_count > 0u64
+                    || input.acknowledges_suspend_or_block {
+                true -> err_reject,
+                false ->
+                    match input.conflicting_metadata || !input.has_prepared_signature || !input.owns_call_arguments || !input.closed_operational_contract_ok
+                            || !input.source_and_view_bound || !input.single_ref_param_and_return_ok || !input.view_and_access_match_factory {
+                        true -> err_foreign,
+                        false ->
+                            match input.argument_count != 1u64 {
+                                true -> err_reject,
+                                false ->
+                                    match input.backing_kind == BACKING_RESIDENT {
+                                        true ->
+                                            match !input.placement_bound || !input.extent_carrier_and_two_domains_ok {
+                                                true -> err_foreign,
+                                                false ->
+                                                    match !input.lent_matches_expected || !input.placement_domains_subset_of_view {
+                                                        true -> err_reject,
+                                                        false ->
+                                                            match !input.has_access_view_for_carrier {
+                                                                true -> err_unserved,
+                                                                false ->
+                                                                    match !input.access_view_schema_matches_source {
+                                                                        true -> err_reject,
+                                                                        false ->
+                                                                            BorrowFactoryResult {
+                                                                                status: |col|::PRIM_OK,
+                                                                                emit_kind: BORROW_EMIT_RESIDENT_ACCESS
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            },
+                                        false ->
+                                            match input.has_remaining_contracts {
+                                                true -> err_unserved,
+                                                false ->
+                                                    match !input.declared_source_matches_bound {
+                                                        true -> err_foreign,
+                                                        false ->
+                                                            match input.has_access_view_for_carrier && input.view_and_source_unqualified_records
+                                                                    && input.access_view_schema_matches_source {
+                                                                true -> BorrowFactoryResult {
+                                                                        status: |col|::PRIM_OK,
+                                                                        emit_kind: BORROW_EMIT_PLACED_RAM_ACCESS
+                                                                    },
+                                                                false ->
+                                                                    match !input.same_source_and_view_type {
+                                                                        true -> err_unserved,
+                                                                        false ->
+                                                                            BorrowFactoryResult {
+                                                                                status: |col|::PRIM_OK,
+                                                                                emit_kind: BORROW_EMIT_IDENTITY_BORROW
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}

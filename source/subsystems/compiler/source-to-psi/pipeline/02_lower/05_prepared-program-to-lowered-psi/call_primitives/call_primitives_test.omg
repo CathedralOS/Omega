@@ -1,0 +1,311 @@
+use collections.omg as col;
+use layout_and_borrows.omg as lb;
+
+public trait Stage05CallPrimitivesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    ensures cond
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine base_collection_input(
+    primitive: u64,
+    arity: u64
+) -> |col|::CollectionPrimitiveInput {
+    |col|::CollectionPrimitiveInput {
+        primitive: primitive,
+        schema_checked_matches: true,
+        has_evidence_arguments: false,
+        conflicting_metadata: false,
+        has_runtime_receiver: false,
+        visible_ok: true,
+        direct_selection_ok: true,
+        owns_call_arguments: true,
+        formal_count: arity,
+        argument_count: arity,
+        arg0_formed_borrow: true,
+        base_is_record: true,
+        result_is_record: true,
+        result_is_element_view: true,
+        backing_shape_matches_result: true,
+        backing_is_copyable: true,
+        backing_is_readable_slice: true,
+        backing_is_readable_byte_view: false,
+        range_endpoints_plain_u64: true,
+        index_is_fixed_int: true,
+        index_is_address: false,
+        index_matches_formal: true,
+        index_is_u64: true,
+        element_is_copyable: true,
+        has_declared_result: true,
+        write_replacement_matches: true
+    }
+}
+
+public machine test_collection_primitive_views_and_ranges()
+    satisfies Stage05CallPrimitivesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Arity, mutability, and array-op classification helpers.
+    assert_true(|col|::primitive_expected_arity(|col|::COLL_ARRAY_VIEW) == 1u64);
+    assert_true(|col|::primitive_expected_arity(|col|::COLL_BORROW_MUT) == 2u64);
+    assert_true(|col|::primitive_expected_arity(|col|::COLL_RANGE_MUT) == 3u64);
+    assert_true(|col|::primitive_is_mutable(|col|::COLL_WRITE_ARRAY));
+    assert_true(!|col|::primitive_is_mutable(|col|::COLL_READ_ARRAY));
+    assert_true(|col|::primitive_is_array_op(|col|::COLL_ARRAY_VIEW_MUT));
+    assert_true(!|col|::primitive_is_array_op(|col|::COLL_RANGE));
+
+    // ArrayViewMut emits CollectionView and merges element regions when ElementView.
+    let av: |col|::CollectionPrimitiveResult = |col|::lower_collection_primitive(base_collection_input(|col|::COLL_ARRAY_VIEW_MUT, 1u64));
+    assert_true(av.status == |col|::PRIM_OK);
+    assert_true(av.emit_kind == |col|::EMIT_COLLECTION_VIEW);
+    assert_true(av.is_mutable_access);
+    assert_true(av.merged_element_regions);
+
+    // RangeMut over non-copyable backing reborrows into fresh subslice base.
+    mutable rm_in: |col|::CollectionPrimitiveInput = base_collection_input(|col|::COLL_RANGE_MUT, 3u64);
+    rm_in.backing_is_copyable = false;
+    let rm: |col|::CollectionPrimitiveResult = |col|::lower_collection_primitive(rm_in);
+    assert_true(rm.status == |col|::PRIM_OK);
+    assert_true(rm.emit_kind == |col|::EMIT_COLLECTION_SUBSLICE);
+    assert_true(rm.reborrowed_subslice_base);
+    assert_true(rm.merged_element_regions);
+
+    // Shared Range with matching shape skips reborrow; non-u64 endpoint rejects.
+    let r_in: |col|::CollectionPrimitiveInput = base_collection_input(|col|::COLL_RANGE, 3u64);
+    let r_ok: |col|::CollectionPrimitiveResult = |col|::lower_collection_primitive(r_in);
+    assert_true(r_ok.status == |col|::PRIM_OK);
+    assert_true(!r_ok.reborrowed_subslice_base);
+
+    mutable bad_end: |col|::CollectionPrimitiveInput = r_in;
+    bad_end.range_endpoints_plain_u64 = false;
+    assert_true(|col|::lower_collection_primitive(bad_end).status == |col|::PRIM_ERR_REJECT);
+}
+
+public machine test_collection_primitive_indexing_borrows_and_writes()
+    satisfies Stage05CallPrimitivesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Read on byte view emits ByteElement; Read on non-byte slice emits Index.
+    mutable byte_rd: |col|::CollectionPrimitiveInput = base_collection_input(|col|::COLL_READ, 2u64);
+    byte_rd.backing_is_readable_byte_view = true;
+    let br: |col|::CollectionPrimitiveResult = |col|::lower_collection_primitive(byte_rd);
+    assert_true(br.status == |col|::PRIM_OK);
+    assert_true(br.emit_kind == |col|::EMIT_BYTE_ELEMENT);
+
+    // Non-copyable Read rejects; non-u64 slice selector rejects.
+    mutable noncopy_rd: |col|::CollectionPrimitiveInput = base_collection_input(|col|::COLL_READ, 2u64);
+    noncopy_rd.element_is_copyable = false;
+    assert_true(|col|::lower_collection_primitive(noncopy_rd).status == |col|::PRIM_ERR_REJECT);
+
+    mutable non_u64_slice: |col|::CollectionPrimitiveInput = base_collection_input(|col|::COLL_READ, 2u64);
+    non_u64_slice.index_is_u64 = false;
+    assert_true(|col|::lower_collection_primitive(non_u64_slice).status == |col|::PRIM_ERR_REJECT);
+
+    // ReadArray allows non-u64 fixed integer selectors (e.g. u8/u32).
+    mutable u8_arr_rd: |col|::CollectionPrimitiveInput = base_collection_input(|col|::COLL_READ_ARRAY, 2u64);
+    u8_arr_rd.index_is_u64 = false;
+    let ar: |col|::CollectionPrimitiveResult = |col|::lower_collection_primitive(u8_arr_rd);
+    assert_true(ar.status == |col|::PRIM_OK);
+    assert_true(ar.emit_kind == |col|::EMIT_INDEX);
+
+    // BorrowArrayMut emits Borrow; WriteArray emits StoreBlock and refuses mistyped replacement.
+    let bm: |col|::CollectionPrimitiveResult = |col|::lower_collection_primitive(base_collection_input(|col|::COLL_BORROW_ARRAY_MUT, 2u64));
+    assert_true(bm.status == |col|::PRIM_OK);
+    assert_true(bm.emit_kind == |col|::EMIT_BORROW);
+    assert_true(bm.is_mutable_access);
+
+    mutable wa: |col|::CollectionPrimitiveInput = base_collection_input(|col|::COLL_WRITE_ARRAY, 3u64);
+    let wa_ok: |col|::CollectionPrimitiveResult = |col|::lower_collection_primitive(wa);
+    assert_true(wa_ok.status == |col|::PRIM_OK);
+    assert_true(wa_ok.emit_kind == |col|::EMIT_STORE_BLOCK);
+
+    wa.write_replacement_matches = false;
+    assert_true(|col|::lower_collection_primitive(wa).status == |col|::PRIM_ERR_REJECT);
+}
+
+public machine test_storage_location_layout_and_machine_address_queries()
+    satisfies Stage05CallPrimitivesTests::run
+    crashes? Trap
+    terminates?
+{
+    // alignment_view_element maps ElementView -> elem, ByteView -> u8, others -> 0.
+    assert_true(|lb|::alignment_view_element(|lb|::SHAPE_ELEMENT_VIEW, 11u64, 8u64) == 11u64);
+    assert_true(|lb|::alignment_view_element(|lb|::SHAPE_BYTE_BOUNDED_VIEW, 11u64, 8u64) == 8u64);
+    assert_true(|lb|::alignment_view_element(|lb|::SHAPE_OTHER, 11u64, 8u64) == 0u64);
+
+    // Alignment on BoundedView attaches BorrowArray first-element contract.
+    let align_bv: |lb|::StorageLocationResult = |lb|::lower_storage_location(|lb|::StorageLocationInput {
+        query: |lb|::LOC_QUERY_ALIGNMENT,
+        argument_count: 1u64,
+        is_direct_borrowed_slot: false,
+        is_referent_place_expr: false,
+        result_is_record: true,
+        record_is_reference: false,
+        record_shape: |lb|::SHAPE_BYTE_BOUNDED_VIEW,
+        element_storage_row: 0u64,
+        u8_storage_row: 8u64,
+        names_storage: false,
+        is_unhomed_nonborrowed_scalar_slot: false,
+        scalar_policy_ref_found: true
+    });
+    assert_true(align_bv.status == |col|::PRIM_OK);
+    assert_true(align_bv.has_first_element);
+    assert_true(align_bv.first_element_row == 8u64);
+    assert_true(align_bv.first_element_uses_array_contract);
+    assert_true(!align_bv.result_is_address);
+
+    // Address query requires a reference; non-reference rejects.
+    let addr_bad: |lb|::StorageLocationResult = |lb|::lower_storage_location(|lb|::StorageLocationInput {
+        query: |lb|::LOC_QUERY_ADDRESS,
+        argument_count: 1u64,
+        is_direct_borrowed_slot: false,
+        is_referent_place_expr: false,
+        result_is_record: false,
+        record_is_reference: false,
+        record_shape: |lb|::SHAPE_OTHER,
+        element_storage_row: 0u64,
+        u8_storage_row: 8u64,
+        names_storage: true,
+        is_unhomed_nonborrowed_scalar_slot: false,
+        scalar_policy_ref_found: true
+    });
+    assert_true(addr_bad.status == |col|::PRIM_ERR_REJECT);
+
+    // size_of on Scalar succeeds needing scalar storage; on Rigid refuses as Unserved.
+    let sz_sc: |lb|::LayoutQueryResult = |lb|::lower_layout_query(|lb|::LayoutQueryInput {
+        is_type_query: true,
+        measurement_kind: |lb|::LAYOUT_SIZE,
+        type_ref_valid: true,
+        runtime_arg_count: 0u64,
+        evidence_arg_count: 0u64,
+        receiver_valid: false,
+        value_type_kind: |lb|::VT_SCALAR
+    });
+    assert_true(sz_sc.status == |col|::PRIM_OK);
+    assert_true(sz_sc.needed_scalar_storage);
+
+    let sz_rigid: |lb|::LayoutQueryResult = |lb|::lower_layout_query(|lb|::LayoutQueryInput {
+        is_type_query: true,
+        measurement_kind: |lb|::LAYOUT_SIZE,
+        type_ref_valid: true,
+        runtime_arg_count: 0u64,
+        evidence_arg_count: 0u64,
+        receiver_valid: false,
+        value_type_kind: |lb|::VT_RIGID
+    });
+    assert_true(sz_rigid.status == |col|::PRIM_ERR_UNSERVED);
+
+    // code_layout adopts expected regions when matching; allocates fresh region when none.
+    let cl_exp: |lb|::CodeLayoutResult = |lb|::lower_native_code_layout_query(|lb|::CodeLayoutInput {
+        runtime_arg_count: 0u64,
+        evidence_arg_count: 0u64,
+        receiver_valid: false,
+        has_unclosed_application: false,
+        operand_symbol_valid: true,
+        operand_is_machine: true,
+        visible_ok: true,
+        result_ref_valid: true,
+        result_is_record: true,
+        expected_matches_record_with_regions: true,
+        result_has_regions: false
+    });
+    assert_true(cl_exp.status == |col|::PRIM_OK);
+    assert_true(cl_exp.adopted_expected_regions);
+
+    // machine_address_query accepts closed executable machine and rejects const literal.
+    assert_true(|lb|::lower_machine_address_query(|lb|::MachineAddressInput {
+        has_unclosed_application: false,
+        operand_symbol_valid: true,
+        has_const_literal: false,
+        has_evidence_projection: false,
+        operand_is_machine: true,
+        visible_ok: true
+    }) == |col|::PRIM_OK);
+    assert_true(|lb|::lower_machine_address_query(|lb|::MachineAddressInput {
+        has_unclosed_application: false,
+        operand_symbol_valid: true,
+        has_const_literal: true,
+        has_evidence_projection: false,
+        operand_is_machine: true,
+        visible_ok: true
+    }) == |col|::PRIM_ERR_REJECT);
+}
+
+public machine test_borrow_factory_resident_placed_ram_and_identity()
+    satisfies Stage05CallPrimitivesTests::run
+    crashes? Trap
+    terminates?
+{
+    let base_bf: |lb|::BorrowFactoryInput = |lb|::BorrowFactoryInput {
+        is_borrow_factory: true,
+        visible_ok: true,
+        direct_selection_ok: true,
+        receiver_valid: false,
+        receiver_names_requirement: false,
+        evidence_arg_count: 0u64,
+        acknowledges_suspend_or_block: false,
+        conflicting_metadata: false,
+        has_prepared_signature: true,
+        owns_call_arguments: true,
+        closed_operational_contract_ok: true,
+        source_and_view_bound: true,
+        single_ref_param_and_return_ok: true,
+        view_and_access_match_factory: true,
+        argument_count: 1u64,
+        backing_kind: |lb|::BACKING_RESIDENT,
+        placement_bound: true,
+        extent_carrier_and_two_domains_ok: true,
+        lent_matches_expected: true,
+        placement_domains_subset_of_view: true,
+        has_access_view_for_carrier: true,
+        access_view_schema_matches_source: true,
+        has_remaining_contracts: false,
+        declared_source_matches_bound: true,
+        view_and_source_unqualified_records: true,
+        same_source_and_view_type: true
+    };
+
+    // Valid Resident borrow emits EstablishAccessReference(Resident).
+    let res_ok: |lb|::BorrowFactoryResult = |lb|::lower_borrow_factory_call(base_bf);
+    assert_true(res_ok.status == |col|::PRIM_OK);
+    assert_true(res_ok.emit_kind == |lb|::BORROW_EMIT_RESIDENT_ACCESS);
+
+    // Resident placement domains not a subset of view rejects.
+    mutable res_sub: |lb|::BorrowFactoryInput = base_bf;
+    res_sub.placement_domains_subset_of_view = false;
+    assert_true(|lb|::lower_borrow_factory_call(res_sub).status == |col|::PRIM_ERR_REJECT);
+
+    // Ordinary placed-RAM access view emits EstablishAccessReference(None).
+    mutable ram_bf: |lb|::BorrowFactoryInput = base_bf;
+    ram_bf.backing_kind = |lb|::BACKING_ORDINARY;
+    let ram_ok: |lb|::BorrowFactoryResult = |lb|::lower_borrow_factory_call(ram_bf);
+    assert_true(ram_ok.status == |col|::PRIM_OK);
+    assert_true(ram_ok.emit_kind == |lb|::BORROW_EMIT_PLACED_RAM_ACCESS);
+
+    // Identity borrow without access view succeeds; differing qualified view refuses as Unserved.
+    mutable id_bf: |lb|::BorrowFactoryInput = ram_bf;
+    id_bf.has_access_view_for_carrier = false;
+    let id_ok: |lb|::BorrowFactoryResult = |lb|::lower_borrow_factory_call(id_bf);
+    assert_true(id_ok.status == |col|::PRIM_OK);
+    assert_true(id_ok.emit_kind == |lb|::BORROW_EMIT_IDENTITY_BORROW);
+
+    id_bf.same_source_and_view_type = false;
+    assert_true(|lb|::lower_borrow_factory_call(id_bf).status == |col|::PRIM_ERR_UNSERVED);
+}
