@@ -2016,6 +2016,9 @@ fn encoded_effects(
         | S::PackedMinI16x16Reg
         | S::PackedMaxI16x16Reg
         | S::PackedSllI16x16Reg
+        | S::PackedCmpGtI16x16Reg
+        | S::PackedAndNotU8x32Reg
+        | S::PackedAbsDiffI16x16Reg
         | S::PackedWidenU8x16ToI16x16Reg
         | S::PackedWidenI16x8ToI32x8Reg
         | S::PackedAddU8x32Reg

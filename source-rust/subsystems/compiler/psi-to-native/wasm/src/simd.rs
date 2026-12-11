@@ -1212,7 +1212,8 @@ pub fn emit_packed_integer_binary(
         PackedIntegerBinaryOperation::MaxI32x8 => {
             emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I32X4_MAX_S, out);
         }
-        PackedIntegerBinaryOperation::BitAndI32x8 => {
+        PackedIntegerBinaryOperation::BitAndI32x8
+        | PackedIntegerBinaryOperation::BitAndI16x16 => {
             emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_V128_AND, out);
         }
         PackedIntegerBinaryOperation::BitOrI32x8 | PackedIntegerBinaryOperation::BitOrI16x16 => {
@@ -1223,6 +1224,36 @@ pub fn emit_packed_integer_binary(
         }
         PackedIntegerBinaryOperation::MaxI16x16 => {
             emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I16X8_MAX_S, out);
+        }
+        PackedIntegerBinaryOperation::CmpGtI16x16 => {
+            emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I16X8_GT_S, out);
+        }
+        PackedIntegerBinaryOperation::BitAndNotI16x16 => {
+            // Semantics: !left & right == v128.andnot(right, left).
+            emit_256_binop(right_ptr, left_ptr, dst_ptr, SUBOP_V128_ANDNOT, out);
+        }
+        PackedIntegerBinaryOperation::AbsDiffI16x16 => {
+            let l = alloc.alloc_local(ValType::V128);
+            let r = alloc.alloc_local(ValType::V128);
+            for off in [0u64, 16u64] {
+                out.extend([
+                    Instruction::LocalGet(left_ptr),
+                    v128_load(off),
+                    Instruction::LocalSet(l),
+                    Instruction::LocalGet(right_ptr),
+                    v128_load(off),
+                    Instruction::LocalSet(r),
+                    Instruction::LocalGet(dst_ptr),
+                    Instruction::LocalGet(l),
+                    Instruction::LocalGet(r),
+                    simd_op(SUBOP_I16X8_MAX_S),
+                    Instruction::LocalGet(l),
+                    Instruction::LocalGet(r),
+                    simd_op(SUBOP_I16X8_MIN_S),
+                    simd_op(SUBOP_I16X8_SUB),
+                    v128_store(off),
+                ]);
+            }
         }
         PackedIntegerBinaryOperation::PermuteVarI32x8 => {
             let is_mem64 = alloc.is_memory64();

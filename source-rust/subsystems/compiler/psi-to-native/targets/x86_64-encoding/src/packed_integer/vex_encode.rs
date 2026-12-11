@@ -1615,6 +1615,11 @@ impl Instruction {
                 left_ymm,
                 right_ymm,
             } => reg_bin_256(1, 0xee, destination_ymm, left_ymm, right_ymm),
+            Self::VpcmpgtwYmm {
+                destination_ymm,
+                left_ymm,
+                right_ymm,
+            } => reg_bin_256(1, 0x65, destination_ymm, left_ymm, right_ymm),
             Self::VpmovzxbwYmm {
                 destination_ymm,
                 source_xmm,

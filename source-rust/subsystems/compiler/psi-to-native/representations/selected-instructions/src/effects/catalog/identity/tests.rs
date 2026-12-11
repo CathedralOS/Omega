@@ -1112,7 +1112,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 602] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 605] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::CpuPause, 1902),
@@ -1809,6 +1809,9 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 602] = [
         726,
     ),
     (MachineAlternativeFamily::PackedConvertI32x8ToF32x8Reg, 727),
+    (MachineAlternativeFamily::PackedCmpGtI16x16Reg, 728),
+    (MachineAlternativeFamily::PackedAndNotU8x32Reg, 729),
+    (MachineAlternativeFamily::PackedAbsDiffI16x16Reg, 730),
     (MachineAlternativeFamily::ShiftedAluI64, 604),
     (MachineAlternativeFamily::ShiftedAluI32, 698),
     (MachineAlternativeFamily::HostedReadByte, 32),

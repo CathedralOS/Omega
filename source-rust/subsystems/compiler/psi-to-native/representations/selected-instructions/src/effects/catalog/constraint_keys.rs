@@ -773,7 +773,8 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedMulHighRoundScaleI16x8Reg => {
                 return self.rows.packed_mul_high_round_scale_i16x8_reg;
             }
-            MachineSemanticKind::PackedMulHighRoundScaleI16x16Reg => {
+            MachineSemanticKind::PackedMulHighRoundScaleI16x16Reg
+            | MachineSemanticKind::PackedAbsDiffI16x16Reg => {
                 return self.rows.packed_mul_high_round_scale_i16x16_reg;
             }
             MachineSemanticKind::PackedAddU64x2Reg => return self.rows.packed_add_u64x2_reg,
@@ -908,6 +909,8 @@ impl SelectedConstraintKeys {
             | MachineSemanticKind::PackedPermuteVarI32x8Reg
             | MachineSemanticKind::PackedMinI16x16Reg
             | MachineSemanticKind::PackedMaxI16x16Reg
+            | MachineSemanticKind::PackedCmpGtI16x16Reg
+            | MachineSemanticKind::PackedAndNotU8x32Reg
             | MachineSemanticKind::PackedSubI32x8Reg
             | MachineSemanticKind::PackedMulI32x8Reg
             | MachineSemanticKind::PackedPackI32x8ToI16x16Reg

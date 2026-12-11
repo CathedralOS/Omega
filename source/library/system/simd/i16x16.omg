@@ -310,3 +310,43 @@ public machine to_u8x32(input: @|simd|::Lanes<i16, 16>) -> |simd|::Lanes<u8, 32>
     asm { bitcast_i16x16_to_u8x32 values, input.values }
     |simd|::Lanes { values: values }
 }
+
+// Lane-wise signed greater-than mask across sixteen i16 lanes: -1 when left > right, else 0.
+public machine gt_mask(
+    left: @|simd|::Lanes<i16, 16>,
+    right: @|simd|::Lanes<i16, 16>
+) -> |simd|::Lanes<i16, 16> {
+    mutable values: [i16; 16];
+    asm { vpcmpgtw_i16x16 values, left.values, right.values }
+    |simd|::Lanes { values: values }
+}
+
+// Bitwise AND across sixteen i16 lanes.
+public machine bit_and(
+    left: @|simd|::Lanes<i16, 16>,
+    right: @|simd|::Lanes<i16, 16>
+) -> |simd|::Lanes<i16, 16> {
+    mutable values: [i16; 16];
+    asm { vpand_i16x16 values, left.values, right.values }
+    |simd|::Lanes { values: values }
+}
+
+// Bitwise AND-NOT across sixteen i16 lanes: (!mask) & value.
+public machine bit_and_not(
+    mask: @|simd|::Lanes<i16, 16>,
+    value: @|simd|::Lanes<i16, 16>
+) -> |simd|::Lanes<i16, 16> {
+    mutable values: [i16; 16];
+    asm { vpandn_i16x16 values, mask.values, value.values }
+    |simd|::Lanes { values: values }
+}
+
+// Lane-wise signed absolute difference across sixteen i16 lanes.
+public machine abs_diff(
+    left: @|simd|::Lanes<i16, 16>,
+    right: @|simd|::Lanes<i16, 16>
+) -> |simd|::Lanes<i16, 16> {
+    mutable values: [i16; 16];
+    asm { abs_diff_i16x16 values, left.values, right.values }
+    |simd|::Lanes { values: values }
+}

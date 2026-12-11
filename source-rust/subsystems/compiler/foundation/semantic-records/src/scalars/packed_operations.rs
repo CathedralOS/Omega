@@ -141,6 +141,10 @@ pub enum PackedIntegerBinaryOperation {
     MinI16x16,
     MaxI16x16,
     BitOrI16x16,
+    CmpGtI16x16,
+    BitAndI16x16,
+    BitAndNotI16x16,
+    AbsDiffI16x16,
 }
 
 /// One read-only packed array produces a fresh fixed array.

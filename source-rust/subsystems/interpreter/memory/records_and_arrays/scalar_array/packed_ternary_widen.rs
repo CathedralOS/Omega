@@ -470,7 +470,11 @@ impl TerminalExecution<'_> {
                     | Bin::PermuteVarI32x8
                     | Bin::MinI16x16
                     | Bin::MaxI16x16
-                    | Bin::BitOrI16x16),
+                    | Bin::BitOrI16x16
+                    | Bin::CmpGtI16x16
+                    | Bin::BitAndI16x16
+                    | Bin::BitAndNotI16x16
+                    | Bin::AbsDiffI16x16),
                 left,
                 right,
             } => Some(self.execute_packed_int256_binary(result, *op, left, right)),
@@ -525,7 +529,11 @@ impl TerminalExecution<'_> {
             | PackedIntegerBinaryOperation::MulHighRoundScaleI16x16
             | PackedIntegerBinaryOperation::MinI16x16
             | PackedIntegerBinaryOperation::MaxI16x16
-            | PackedIntegerBinaryOperation::BitOrI16x16 => {
+            | PackedIntegerBinaryOperation::BitOrI16x16
+            | PackedIntegerBinaryOperation::CmpGtI16x16
+            | PackedIntegerBinaryOperation::BitAndI16x16
+            | PackedIntegerBinaryOperation::BitAndNotI16x16
+            | PackedIntegerBinaryOperation::AbsDiffI16x16 => {
                 let l: [i64; 16] = self.packed_input_i64_lanes(left, input_check)?;
                 let r: [i64; 16] = self.packed_input_i64_lanes(right, input_check)?;
                 (0..16)
@@ -543,6 +551,18 @@ impl TerminalExecution<'_> {
                             PackedIntegerBinaryOperation::MinI16x16 => a.min(b),
                             PackedIntegerBinaryOperation::MaxI16x16 => a.max(b),
                             PackedIntegerBinaryOperation::BitOrI16x16 => a | b,
+                            PackedIntegerBinaryOperation::CmpGtI16x16 => {
+                                if a > b {
+                                    -1
+                                } else {
+                                    0
+                                }
+                            }
+                            PackedIntegerBinaryOperation::BitAndI16x16 => a & b,
+                            PackedIntegerBinaryOperation::BitAndNotI16x16 => (!a) & b,
+                            PackedIntegerBinaryOperation::AbsDiffI16x16 => {
+                                (i32::from(a) - i32::from(b)).unsigned_abs() as u16 as i16
+                            }
                             _ => unreachable!(),
                         };
                         TerminalScalarValue::Integer {

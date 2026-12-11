@@ -406,7 +406,11 @@ pub const fn packed_primitive_features(
         | P::MinF32x8
         | P::MaxF32x8
         | P::ConvertF32x8ToI32x8Saturating
-        | P::ConvertI32x8ToF32x8 => SimdTargetFeatureRequirement {
+        | P::ConvertI32x8ToF32x8
+        | P::CmpGtI16x16
+        | P::BitAndI16x16
+        | P::BitAndNotI16x16
+        | P::AbsDiffI16x16 => SimdTargetFeatureRequirement {
             x86_64: avx2,
             aarch64: neon,
         },

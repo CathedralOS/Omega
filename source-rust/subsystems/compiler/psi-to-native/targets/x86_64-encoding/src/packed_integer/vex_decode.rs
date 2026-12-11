@@ -582,6 +582,14 @@ impl Instruction {
                         },
                         after_modrm,
                     ),
+                    (1, 1, false, 0x65) => (
+                        Self::VpcmpgtwYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
                     (2, 1, false, 0x30) if vvvv == 0 => (
                         Self::VpmovzxbwYmm {
                             destination_ymm: reg,

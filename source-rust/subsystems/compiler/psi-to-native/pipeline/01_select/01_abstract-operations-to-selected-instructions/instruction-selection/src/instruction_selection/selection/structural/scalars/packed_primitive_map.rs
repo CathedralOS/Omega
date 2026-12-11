@@ -211,6 +211,10 @@ pub(super) fn packed_instruction_primitive(
                 PackedIntegerBinaryOperation::MinI16x16 => P::MinI16x16,
                 PackedIntegerBinaryOperation::MaxI16x16 => P::MaxI16x16,
                 PackedIntegerBinaryOperation::BitOrI16x16 => P::BitOrI16x16,
+                PackedIntegerBinaryOperation::CmpGtI16x16 => P::CmpGtI16x16,
+                PackedIntegerBinaryOperation::BitAndI16x16 => P::BitAndI16x16,
+                PackedIntegerBinaryOperation::BitAndNotI16x16 => P::BitAndNotI16x16,
+                PackedIntegerBinaryOperation::AbsDiffI16x16 => P::AbsDiffI16x16,
             })
         }
         LegalizedScalarInstructionKind::PackedIntegerUnary { operation, .. } => {
@@ -1102,7 +1106,11 @@ pub(super) fn packed_consumer_admits_vector(
                 | PackedIntegerBinaryOperation::PermuteVarI32x8
                 | PackedIntegerBinaryOperation::MinI16x16
                 | PackedIntegerBinaryOperation::MaxI16x16
-                | PackedIntegerBinaryOperation::BitOrI16x16 => {
+                | PackedIntegerBinaryOperation::BitOrI16x16
+                | PackedIntegerBinaryOperation::CmpGtI16x16
+                | PackedIntegerBinaryOperation::BitAndI16x16
+                | PackedIntegerBinaryOperation::BitAndNotI16x16
+                | PackedIntegerBinaryOperation::AbsDiffI16x16 => {
                     return false;
                 }
             };

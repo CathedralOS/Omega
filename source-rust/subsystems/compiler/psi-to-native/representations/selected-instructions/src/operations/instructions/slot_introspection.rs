@@ -415,6 +415,9 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::PackedMaxF32x8Reg
         | SelectedInstructionKind::PackedConvertF32x8ToI32x8SaturatingReg
         | SelectedInstructionKind::PackedConvertI32x8ToF32x8Reg
+        | SelectedInstructionKind::PackedCmpGtI16x16Reg
+        | SelectedInstructionKind::PackedAndNotU8x32Reg
+        | SelectedInstructionKind::PackedAbsDiffI16x16Reg
         | SelectedInstructionKind::PackedWidenU8x16ToI16x16Reg
         | SelectedInstructionKind::PackedWidenI16x8ToI32x8Reg
         | SelectedInstructionKind::PackedAddU8x32Reg

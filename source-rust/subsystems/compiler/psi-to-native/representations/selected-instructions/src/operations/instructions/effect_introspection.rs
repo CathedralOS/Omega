@@ -484,6 +484,9 @@ impl SelectedInstructionKind {
             | Self::PackedMaxF32x8Reg
             | Self::PackedConvertF32x8ToI32x8SaturatingReg
             | Self::PackedConvertI32x8ToF32x8Reg
+            | Self::PackedCmpGtI16x16Reg
+            | Self::PackedAndNotU8x32Reg
+            | Self::PackedAbsDiffI16x16Reg
             | Self::PackedWidenU8x16ToI16x16Reg
             | Self::PackedWidenI16x8ToI32x8Reg
             | Self::PackedAddU8x32Reg
@@ -1434,6 +1437,9 @@ impl SelectedInstructionKind {
             | Self::PackedMaxF32x8Reg
             | Self::PackedConvertF32x8ToI32x8SaturatingReg
             | Self::PackedConvertI32x8ToF32x8Reg
+            | Self::PackedCmpGtI16x16Reg
+            | Self::PackedAndNotU8x32Reg
+            | Self::PackedAbsDiffI16x16Reg
             | Self::PackedWidenU8x16ToI16x16Reg
             | Self::PackedWidenI16x8ToI32x8Reg
             | Self::PackedAddU8x32Reg

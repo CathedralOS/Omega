@@ -56,7 +56,11 @@ pub(super) fn is_int256_op(kind: &LegalizedScalarInstructionKind) -> bool {
                 | Bin::PermuteVarI32x8
                 | Bin::MinI16x16
                 | Bin::MaxI16x16
-                | Bin::BitOrI16x16,
+                | Bin::BitOrI16x16
+                | Bin::CmpGtI16x16
+                | Bin::BitAndI16x16
+                | Bin::BitAndNotI16x16
+                | Bin::AbsDiffI16x16,
             ..
         } | LegalizedScalarInstructionKind::PackedIntegerUnary {
             operation: Un::ShiftRightArithmeticI16x16 { .. }
@@ -546,6 +550,22 @@ pub(super) fn emit_int256(
                         SelectedInstructionKind::PackedOrU8x32Reg,
                         MachineSemanticKind::PackedOrU8x32Reg,
                     ),
+                    Bin::CmpGtI16x16 => (
+                        SelectedInstructionKind::PackedCmpGtI16x16Reg,
+                        MachineSemanticKind::PackedCmpGtI16x16Reg,
+                    ),
+                    Bin::BitAndI16x16 => (
+                        SelectedInstructionKind::PackedAndU8x32Reg,
+                        MachineSemanticKind::PackedAndU8x32Reg,
+                    ),
+                    Bin::BitAndNotI16x16 => (
+                        SelectedInstructionKind::PackedAndNotU8x32Reg,
+                        MachineSemanticKind::PackedAndNotU8x32Reg,
+                    ),
+                    Bin::AbsDiffI16x16 => (
+                        SelectedInstructionKind::PackedAbsDiffI16x16Reg,
+                        MachineSemanticKind::PackedAbsDiffI16x16Reg,
+                    ),
                     Bin::PackI32x8PairToI16x16Saturating => (
                         SelectedInstructionKind::PackedPackI32x8ToI16x16Reg,
                         MachineSemanticKind::PackedPackI32x8ToI16x16Reg,
@@ -974,7 +994,11 @@ pub(super) fn emit_int256(
             | Bin::BitOrI32x8
             | Bin::MinI16x16
             | Bin::MaxI16x16
-            | Bin::BitOrI16x16 => {
+            | Bin::BitOrI16x16
+            | Bin::CmpGtI16x16
+            | Bin::BitAndI16x16
+            | Bin::BitAndNotI16x16
+            | Bin::AbsDiffI16x16 => {
                 let (reg_kind, sem) = match operation {
                     Bin::WrappingAddI16x16 => (
                         SelectedInstructionKind::PackedAddI16x8Reg,
@@ -1035,6 +1059,22 @@ pub(super) fn emit_int256(
                     Bin::BitOrI16x16 => (
                         SelectedInstructionKind::PackedBitOrU8x16Reg,
                         MachineSemanticKind::PackedBitOrU8x16Reg,
+                    ),
+                    Bin::CmpGtI16x16 => (
+                        SelectedInstructionKind::PackedCmpGtI16x8Reg,
+                        MachineSemanticKind::PackedCmpGtI16x8Reg,
+                    ),
+                    Bin::BitAndI16x16 => (
+                        SelectedInstructionKind::PackedBitAndU8x16Reg,
+                        MachineSemanticKind::PackedBitAndU8x16Reg,
+                    ),
+                    Bin::BitAndNotI16x16 => (
+                        SelectedInstructionKind::PackedBitAndNotI16x8Reg,
+                        MachineSemanticKind::PackedBitAndNotI16x8Reg,
+                    ),
+                    Bin::AbsDiffI16x16 => (
+                        SelectedInstructionKind::PackedAbsDiffI16x8Reg,
+                        MachineSemanticKind::PackedAbsDiffI16x8Reg,
                     ),
                     Bin::WrappingAddU8x32 => (
                         SelectedInstructionKind::PackedAddU8x16Reg,
