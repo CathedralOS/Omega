@@ -8603,6 +8603,292 @@ public machine main() -> u8 { let a: [u8; 2] = [1u8, 2u8]; let _x: u64 = bad(@a[
         ],
     )
 
+
+def guarded_place_snapshot_joined_match_diff_order_and_literal_set_cases():
+    pos_snap = b"""
+data Cursor [copy] { offset: u64; other: u64; }
+machine read_step(encoded: @[u8], cursor: @mutable Cursor) -> u8 {
+    match cursor.offset < encoded.length {
+        true -> {
+            let p: u64 = cursor.offset;
+            let b: u8 = encoded[p];
+            cursor.offset = p + 1u64;
+            b
+        },
+        _ -> 0u8
+    }
+}
+machine main() -> u8 {
+    mutable c: Cursor = Cursor { offset: 0u64, other: 0u64 };
+    let b0: u8 = read_step("AB", @mutable c);
+    let b1: u8 = read_step("AB", @mutable c);
+    let b2: u8 = read_step("AB", @mutable c);
+    match b0 == 65u8 && b1 == 66u8 && b2 == 0u8 && c.offset == 2u64 { true -> 42, _ -> 1 }
+}
+"""
+    pos_joined_diff = b"""
+machine need_le56(x: u64, limit: u64) -> u64
+    requires limit <= 64u64 && x <= limit
+{ x }
+machine sum_chunks(data: @[u8], pos: u64) -> u64
+    requires pos <= data.length
+    terminates by data.length - pos
+{
+    transition data.length - pos >= 4u64 {
+        true -> sum_chunks(data, pos + 4u64),
+        _ -> pos
+    }
+}
+machine clamp_and_index(s: @[u8], a: u64) -> u8
+    requires s.length >= 64u64
+{
+    mutable touched: u64 = 0u64;
+    let bl2: u64 = match a > 56u64 {
+        true -> { touched = 1u64; 0u64 },
+        _ -> a
+    };
+    let ok_val: u64 = need_le56(bl2, 56u64);
+    let idx: u64 = match a < s.length {
+        true -> { touched = 2u64; a },
+        _ -> 0u64
+    };
+    let byte_val: u8 = s[idx];
+    let end_pos: u64 = sum_chunks(s, 0u64);
+    match ok_val == 0u64 && byte_val == 65u8 && end_pos == 64u64 && touched >= 1u64 { true -> 42, _ -> 1 }
+}
+machine main() -> u8 {
+    clamp_and_index("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", 60u64)
+}
+"""
+    pos_lit_set = b"""
+machine use_radix(r: u8) -> u8
+    requires r == 2u8 || r == 8u8 || r == 10u8 || r == 16u8
+{
+    let q: u64 = 100u64 / (r as u64);
+    (q as u8) + r
+}
+machine fwd_subset(r: u8) -> u8
+    requires r == 2u8 || r == 16u8
+{
+    use_radix(r)
+}
+machine pick_joined(k: u8) -> u8 {
+    mutable t: u8 = 0u8;
+    let r: u8 = match k == 0u8 {
+        true -> { t = 1u8; 8u8 },
+        _ -> 10u8
+    };
+    use_radix(r)
+}
+machine main() -> u8 {
+    let a: u8 = fwd_subset(2u8);
+    let b: u8 = fwd_subset(16u8);
+    let c: u8 = pick_joined(0u8);
+    let d: u8 = pick_joined(1u8);
+    match a == 52u8 && b == 22u8 && c == 20u8 && d == 20u8 { true -> 42, _ -> 1 }
+}
+"""
+    neg_mut_before_idx = b"""
+data C { offset: u64; other: u64; }
+machine f(s: @[u8], c: @mutable C) -> u8 {
+    match c.offset < s.length {
+        true -> { c.offset = 999u64; let p: u64 = c.offset; s[p] },
+        _ -> 0u8
+    }
+}
+machine main() -> u8 { mutable c: C = C { offset: 0u64, other: 0u64 }; f("ab", @mutable c) }
+"""
+    neg_mut_before_add = b"""
+data C { offset: u64; other: u64; }
+machine f(s: @[u8], c: @mutable C) -> u64 {
+    match c.offset < s.length {
+        true -> { c.offset = 18446744073709551615u64; let p: u64 = c.offset; p + 1u64 },
+        _ -> 0u64
+    }
+}
+machine main() -> u8 { mutable c: C = C { offset: 0u64, other: 0u64 }; let _x: u64 = f("ab", @mutable c); 42 }
+"""
+    neg_mut_local = b"""
+data C { offset: u64; other: u64; }
+machine f(s: @[u8], c: @mutable C) -> u8 {
+    match c.offset < s.length {
+        true -> { mutable p: u64 = c.offset; p = 999u64; s[p] },
+        _ -> 0u8
+    }
+}
+machine main() -> u8 { mutable c: C = C { offset: 0u64, other: 0u64 }; f("ab", @mutable c) }
+"""
+    neg_mut_slice = b"""
+data C { offset: u64; other: u64; }
+machine f(s: @[u8], c: @mutable C) -> u8 {
+    mutable sl: @[u8] = s;
+    match c.offset < sl.length {
+        true -> { let p: u64 = c.offset; sl = ""; sl[p] },
+        _ -> 0u8
+    }
+}
+machine main() -> u8 { mutable c: C = C { offset: 0u64, other: 0u64 }; f("ab", @mutable c) }
+"""
+    neg_inclusive = b"""
+data C { offset: u64; other: u64; }
+machine f(s: @[u8], c: @mutable C) -> u8 {
+    match c.offset <= s.length {
+        true -> { let p: u64 = c.offset; s[p] },
+        _ -> 0u8
+    }
+}
+machine main() -> u8 { mutable c: C = C { offset: 0u64, other: 0u64 }; f("ab", @mutable c) }
+"""
+    neg_unrelated = b"""
+data C { offset: u64; other: u64; }
+machine f(s: @[u8], c: @mutable C) -> u8 {
+    match c.other < s.length {
+        true -> { let p: u64 = c.offset; s[p] },
+        _ -> 0u8
+    }
+}
+machine main() -> u8 { mutable c: C = C { offset: 0u64, other: 0u64 }; f("ab", @mutable c) }
+"""
+    neg_joined_arm_hi = b"""
+machine need56(x: u64) -> u64 requires x <= 56u64 { x }
+machine f(a: u64) -> u64 {
+    mutable t: u64 = 0u64;
+    let bl2: u64 = match a > 56u64 {
+        true -> { t = 1u64; 57u64 },
+        _ -> a
+    };
+    need56(bl2)
+}
+machine main() -> u8 { let _x: u64 = f(10u64); 42 }
+"""
+    neg_joined_fallback = b"""
+machine need56(x: u64) -> u64 requires x <= 56u64 { x }
+machine f(a: u64) -> u64 {
+    mutable t: u64 = 0u64;
+    let bl2: u64 = match a > 57u64 {
+        true -> { t = 1u64; 0u64 },
+        _ -> a
+    };
+    need56(bl2)
+}
+machine main() -> u8 { let _x: u64 = f(10u64); 42 }
+"""
+    neg_joined_mut = b"""
+machine need56(x: u64) -> u64 requires x <= 56u64 { x }
+machine f(a: u64) -> u64 {
+    mutable t: u64 = 0u64;
+    mutable bl2: u64 = match a > 56u64 {
+        true -> { t = 1u64; 0u64 },
+        _ -> a
+    };
+    bl2 = 64u64;
+    need56(bl2)
+}
+machine main() -> u8 { let _x: u64 = f(10u64); 42 }
+"""
+    neg_diff_zero = b"""
+machine loop(data: @[u8], pos: u64) -> u64
+    requires pos <= data.length
+    terminates by data.length - pos
+{
+    transition data.length - pos >= 0u64 {
+        true -> loop(data, pos + 1u64),
+        _ -> pos
+    }
+}
+machine main() -> u8 { let _x: u64 = loop("abc", 0u64); 42 }
+"""
+    neg_diff_fallback = b"""
+machine loop(data: @[u8], pos: u64) -> u64
+    requires pos <= data.length
+    terminates by data.length - pos
+{
+    transition data.length - pos >= 64u64 {
+        true -> pos,
+        _ -> loop(data, pos + 1u64)
+    }
+}
+machine main() -> u8 { let _x: u64 = loop("abc", 0u64); 42 }
+"""
+    neg_lit_hull = b"""
+machine use_radix(r: u8) -> u8
+    requires r == 2u8 || r == 8u8 || r == 10u8 || r == 16u8
+{ r }
+machine main() -> u8 { use_radix(12u8) }
+"""
+    neg_lit_superset = b"""
+machine narrow(r: u8) -> u8
+    requires r == 2u8 || r == 10u8 || r == 16u8
+{ r }
+machine wide(r: u8) -> u8
+    requires r == 2u8 || r == 8u8 || r == 10u8 || r == 16u8
+{ narrow(r) }
+machine main() -> u8 { wide(2u8) }
+"""
+    neg_lit_mixed = b"""
+machine bad(a: u8, b: u8) -> u8
+    requires a == 2u8 || b == 8u8 || a == 16u8
+{ a }
+machine main() -> u8 { bad(2u8, 8u8) }
+"""
+    neg_lit_joined = b"""
+machine use_radix(r: u8) -> u8
+    requires r == 2u8 || r == 8u8 || r == 10u8 || r == 16u8
+{ r }
+machine pick(k: u8) -> u8 {
+    mutable t: u8 = 0u8;
+    let r: u8 = match k == 0u8 {
+        true -> { t = 1u8; 12u8 },
+        _ -> 10u8
+    };
+    use_radix(r)
+}
+machine main() -> u8 { pick(0u8) }
+"""
+    return (
+        [
+            ("guarded-place-snapshot-index-and-u64-add",
+             encode([("app", 0)], [], [(0, pos_snap)], 0, b"main", paths=["main.omg"])[0], 42),
+            ("joined-match-interval-word-slice-and-diff-ordered-rank",
+             encode([("app", 0)], [], [(0, pos_joined_diff)], 0, b"main", paths=["main.omg"])[0], 42),
+            ("nway-literal-set-entry-bounds-and-subset-forwarding",
+             encode([("app", 0)], [], [(0, pos_lit_set)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("guarded-place-mutated-before-snapshot-index-refused",
+             encode([("app", 0)], [], [(0, neg_mut_before_idx)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("guarded-place-mutated-before-snapshot-add-refused",
+             encode([("app", 0)], [], [(0, neg_mut_before_add)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("guarded-place-mutable-snapshot-local-refused",
+             encode([("app", 0)], [], [(0, neg_mut_local)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("guarded-place-snapshot-mutated-slice-refused",
+             encode([("app", 0)], [], [(0, neg_mut_slice)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("guarded-place-snapshot-inclusive-guard-refused",
+             encode([("app", 0)], [], [(0, neg_inclusive)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("guarded-place-snapshot-unrelated-field-refused",
+             encode([("app", 0)], [], [(0, neg_unrelated)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("joined-match-arm-exceeds-ceiling-refused",
+             encode([("app", 0)], [], [(0, neg_joined_arm_hi)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("joined-match-fallback-unguarded-refused",
+             encode([("app", 0)], [], [(0, neg_joined_fallback)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("joined-match-mutated-local-refused",
+             encode([("app", 0)], [], [(0, neg_joined_mut)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("diff-ordered-zero-floor-rank-refused",
+             encode([("app", 0)], [], [(0, neg_diff_zero)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("diff-ordered-fallback-arm-rank-refused",
+             encode([("app", 0)], [], [(0, neg_diff_fallback)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("literal-set-in-hull-not-member-refused",
+             encode([("app", 0)], [], [(0, neg_lit_hull)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("literal-set-superset-forward-refused",
+             encode([("app", 0)], [], [(0, neg_lit_superset)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("literal-set-mixed-params-refused",
+             encode([("app", 0)], [], [(0, neg_lit_mixed)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("literal-set-joined-arm-not-member-refused",
+             encode([("app", 0)], [], [(0, neg_lit_joined)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -8783,5 +9069,8 @@ if __name__ == "__main__":
     md_pr59_pos, md_pr59_neg = match_diff_upper_difference_ranking_and_arm_tail_calls_cases()
     programs.extend(md_pr59_pos)
     refusals.extend(md_pr59_neg)
+    gp_pr60_pos, gp_pr60_neg = guarded_place_snapshot_joined_match_diff_order_and_literal_set_cases()
+    programs.extend(gp_pr60_pos)
+    refusals.extend(gp_pr60_neg)
     run_cases(__doc__, programs, refusals)
 

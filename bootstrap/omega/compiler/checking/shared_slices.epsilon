@@ -928,7 +928,8 @@ machine OmegaScalarCompiler::derived_scalar_order(
     transition self.value_kinds[origin] {
         OmegaCheckedValueKind::MatchExpr -> left_match(origin)
         OmegaCheckedValueKind::JoinedMatchValue ->
-            return self.joined_match_scalar_upper(source, state_index, self.value_payloads[origin], right, strict)
+            return self.joined_match_meets_bound(source, state_index, self.value_payloads[origin],
+                OmegaMatchBound::ScalarUpper(right, strict))
         OmegaCheckedValueKind::ExactSubtraction -> sub(origin, self.parser.binary_expressions[self.value_payloads[origin]])
         OmegaCheckedValueKind::WordOperation -> word_op(origin, self.parser.binary_expressions[self.parser.expressions[origin].payload0])
         OmegaCheckedValueKind::ExactAddition -> midpoint_left(origin, self.parser.binary_expressions[self.value_payloads[origin]])
@@ -1342,17 +1343,18 @@ machine OmegaScalarCompiler::arm_belongs_to_match(@mutable self, statement: i32,
     }
 }
 
-// Prove `JoinedMatchValue(test) <= right` (or `<` when strict == 1) by proving
-// the bound on every ArmResult owned by `test`. Requires `right` to be immutable
-// or a literal so intervening writes between arms and use cannot invalidate it.
-machine OmegaScalarCompiler::joined_match_scalar_upper(
-    @mutable self, source: @[u8], state_index: i32, test: i32, right: i32, strict: i32
+// Prove an OmegaMatchBound on `JoinedMatchValue(test)` by proving the bound on
+// every ArmResult owned by `test` at that arm's own statement offset. Any bound
+// that references another place requires that place to be immutable or literal
+// so intervening arm mutations cannot invalidate it.
+machine OmegaScalarCompiler::joined_match_meets_bound(
+    @mutable self, source: @[u8], state_index: i32, test: i32, bound: OmegaMatchBound
 ) -> i32 {
     let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
     let end: i32 = self.parser.match_ends[test];
     transition (test >= body.first_statement) && (end > test) &&
         (end < body.first_statement + body.statement_count) &&
-        ((self.immutable_integer_place(state_index, right) == 1) || (self.interval_literal(right) >= 0)) {
+        (self.joined_match_bound_stable(state_index, bound) == 1) {
         true -> walk(body.first_statement, test + 1, end, 0)
         _ -> return 0
     }
@@ -1376,10 +1378,51 @@ machine OmegaScalarCompiler::joined_match_scalar_upper(
     }
     machine prove_arm(first_stmt: i32, cursor: i32, limit: i32, expr: i32) {
         transition (expr >= 0) &&
-            (self.prove_actual_scalar_order(source, state_index, cursor - first_stmt, expr, right, -1, 0, strict) == 1) {
+            (self.joined_match_arm_meets_bound(source, state_index, cursor - first_stmt, expr, bound) == 1) {
             true -> walk(first_stmt, cursor + 1, limit, 1)
             _ -> return 0
         }
+    }
+}
+
+machine OmegaScalarCompiler::joined_match_bound_stable(
+    @mutable self, state_index: i32, bound: OmegaMatchBound
+) -> i32 {
+    transition bound {
+        OmegaMatchBound::Interval{minimum, maximum} -> return 1
+        OmegaMatchBound::Word{low, high} -> return 1
+        OmegaMatchBound::ScalarUpper{upper, strict} ->
+            return (self.immutable_integer_place(state_index, upper) == 1) || (self.interval_literal(upper) >= 0)
+        OmegaMatchBound::ScalarLower{lower, strict} ->
+            return (self.immutable_integer_place(state_index, lower) == 1) || (self.interval_literal(lower) >= 0)
+        OmegaMatchBound::SliceLength{slot, strict} ->
+            return (self.immutable_slice_length_cell(state_index, slot, 8, -1) == 1) ||
+                ((slot >= 16384) && (slot < 32768) &&
+                 (self.parser.local_data_statements[slot - 16384].is_mutable == 0) &&
+                 (omega_slice_element(self.view_cell_type(slot)) > 0))
+        OmegaMatchBound::LiteralSet{lit_first, lit_count} -> return 1
+        OmegaMatchBound::Signed{has_min, minimum, has_max, maximum} -> return 1
+    }
+}
+
+machine OmegaScalarCompiler::joined_match_arm_meets_bound(
+    @mutable self, source: @[u8], state_index: i32, before: i32, value: i32, bound: OmegaMatchBound
+) -> i32 {
+    transition bound {
+        OmegaMatchBound::Interval{minimum, maximum} ->
+            return self.prove_bound(source, state_index, before, value, minimum, maximum, -1, 0)
+        OmegaMatchBound::Word{low, high} ->
+            return self.prove_word_ceiling(source, state_index, before, value, low, high, -1, 0)
+        OmegaMatchBound::ScalarUpper{upper, strict} ->
+            return self.prove_actual_scalar_order(source, state_index, before, value, upper, -1, 0, strict)
+        OmegaMatchBound::ScalarLower{lower, strict} ->
+            return self.prove_actual_scalar_order(source, state_index, before, lower, value, -1, 0, strict)
+        OmegaMatchBound::SliceLength{slot, strict} ->
+            return self.prove_index_at_length(source, state_index, before, value, slot, -1, 0, strict)
+        OmegaMatchBound::LiteralSet{lit_first, lit_count} ->
+            return self.prove_literal_set(source, state_index, before, value, lit_first, lit_count, -1, 0)
+        OmegaMatchBound::Signed{has_min, minimum, has_max, maximum} ->
+            return self.prove_signed_range(source, state_index, before, value, has_min, minimum, has_max, maximum, -1, 0)
     }
 }
 
@@ -1719,6 +1762,47 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
              (self.statement_arm_stable_goal(state_index, before,
                 OmegaGuardGoal::IndexAtLength(expr, slot, strict)) == 1)) {
             true -> return 1
+            _ -> guarded_place(expr)
+        }
+    }
+    machine guarded_place(expr: i32) {
+        transition self.value_kinds[expr] {
+            OmegaCheckedValueKind::Place -> guarded_place_direct(expr)
+            _ -> subtraction(expr)
+        }
+    }
+    machine guarded_place_direct(expr: i32) {
+        transition (self.place_roots[expr] >= 0) && (self.place_offsets[expr] >= 0) &&
+            (self.place_extent[expr] == 8) {
+            true -> guarded_place_point(expr)
+            _ -> subtraction(expr)
+        }
+    }
+    machine guarded_place_point(expr: i32) {
+        transition expr == index {
+            true -> guarded_place_check(expr, before)
+            _ -> guarded_place_snapshot(expr)
+        }
+    }
+    // An immutable local initialized from a mutable guarded place inherits its
+    // index-at-length proof only while the slice descriptor itself is immutable
+    // so the length cannot shrink between initialization and indexing.
+    machine guarded_place_snapshot(expr: i32) {
+        transition (self.value_states[expr] == state_index) &&
+            ((self.immutable_slice_length_cell(state_index, slot, 8, -1) == 1) ||
+             ((slot >= 16384) && (slot < 32768) &&
+              (self.parser.local_data_statements[slot - 16384].is_mutable == 0) &&
+              (omega_slice_element(self.view_cell_type(slot)) > 0))) {
+            true -> guarded_place_check(expr, self.value_befores[expr])
+            _ -> subtraction(expr)
+        }
+    }
+    machine guarded_place_check(expr: i32, check_before: i32) {
+        transition self.statement_arm_place_pair_goal(state_index, check_before,
+            self.place_roots[expr], self.place_offsets[expr],
+            self.place_fields[expr], self.place_types[expr],
+            slot, 8, -1, 64, OmegaGuardGoal::IndexAtLength(expr, slot, strict)) {
+            1 -> return 1
             _ -> subtraction(expr)
         }
     }
@@ -1730,6 +1814,8 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
         transition self.value_kinds[expr] {
             OmegaCheckedValueKind::ExactSubtraction -> difference(expr, self.parser.binary_expressions[self.value_payloads[expr]])
             OmegaCheckedValueKind::MatchExpr -> match_length(expr)
+            OmegaCheckedValueKind::JoinedMatchValue -> return self.joined_match_meets_bound(source, state_index,
+                self.value_payloads[expr], OmegaMatchBound::SliceLength(slot, strict))
             OmegaCheckedValueKind::WordOperation -> word_op_length(expr, self.parser.binary_expressions[self.parser.expressions[expr].payload0])
             OmegaCheckedValueKind::ExactAddition -> midpoint_len_add(expr, self.parser.binary_expressions[self.value_payloads[expr]])
             OmegaCheckedValueKind::ExactWordArithmetic -> midpoint_len_word(expr, self.parser.binary_expressions[self.parser.expressions[expr].payload0])

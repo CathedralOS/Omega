@@ -301,12 +301,13 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
         OmegaGuardGoal::VariableSum{state, a, b, limit, reverse, strength} ->
             return (strict >= strength) && (self.guard_variable_sum(state, a, b, limit, reverse, subject, other) == 1)
         OmegaGuardGoal::OrderedCells{left, left_offset, right, right_offset, strength} ->
-            return (self.ordered_right_read(subject, left, left_offset) == 1) &&
+            return ((self.ordered_right_read(subject, left, left_offset) == 1) &&
                 (((strict >= strength) &&
                     ((self.ordered_right_read(other, right, right_offset) == 1) ||
                      (self.ordered_upper_difference(other, right, right_offset) == 1))) ||
                  ((depth > 0) &&
-                    (self.transitive_guard_ordered(other, right, right_offset, strength, strict, scope, scope_truth, use_active, stable_only) == 1)))
+                    (self.transitive_guard_ordered(other, right, right_offset, strength, strict, scope, scope_truth, use_active, stable_only) == 1)))) ||
+                (self.ordered_diff_implies_cells(left, left_offset, right, right_offset, strength, subject, other, strict) == 1)
         OmegaGuardGoal::PlaceOrder{left, left_offset, left_field, right, right_offset, right_field, strictness} ->
             return (strict >= strictness) && (self.guard_scalar_field(subject, left, left_offset, left_field) == 1) &&
                 (self.guard_scalar_field(other, right, right_offset, right_field) == 1)
@@ -888,6 +889,39 @@ machine OmegaScalarCompiler::ordered_upper_difference(@mutable self, expression:
     }
     machine sub(row: OmegaBinaryExpressionSyntax) {
         return self.ordered_right_read(row.left, root, offset);
+    }
+}
+
+// A checked unsigned difference `right - left` bounded below (`subject <= right - left`
+// with `subject >= 1`, or `subject < right - left` with unsigned `subject`) proves `left < right`,
+// and any checked unsigned difference proves `left <= right`.
+machine OmegaScalarCompiler::ordered_diff_implies_cells(
+    @mutable self, left: i32, left_offset: i32, right: i32, right_offset: i32,
+    strength: i32, subject: i32, other: i32, strict: i32
+) -> i32 {
+    transition omega_unsigned_width(self.cell_types[49152 + other]) > 0 {
+        true -> kind()
+        _ -> return 0
+    }
+    machine kind() {
+        transition self.value_kinds[other] {
+            OmegaCheckedValueKind::ExactSubtraction -> check(self.parser.binary_expressions[self.value_payloads[other]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> word(self.parser.binary_expressions[self.parser.expressions[other].payload0])
+            _ -> return 0
+        }
+    }
+    machine word(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Subtract -> check(row)
+            _ -> return 0
+        }
+    }
+    machine check(row: OmegaBinaryExpressionSyntax) {
+        return (self.ordered_right_read(row.left, right, right_offset) == 1) &&
+            (self.ordered_right_read(row.right, left, left_offset) == 1) &&
+            ((strength == 0) ||
+             (self.literal_above_floor(subject, 1, strict) == 1) ||
+             ((strict == 1) && (omega_unsigned_width(self.cell_types[49152 + subject]) > 0)));
     }
 }
 

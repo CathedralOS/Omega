@@ -96,7 +96,7 @@ data OmegaEntryBoundKind {
     case TermCeiling(term: i32);
     case VariableSum(limit: i32, relation: OmegaSumRelation);
     case SliceExtent(term: i32, relation: OmegaSumRelation, width: i32);
-    case LiteralPair;
+    case LiteralSet(lit_first: i32, lit_count: i32);
     case DifferenceOrder(strength: i32);
 }
 
@@ -265,6 +265,8 @@ data OmegaScalarCompiler {
     equation_term_count: i32;
     equation_terms: [OmegaEquationTerm;16384];
     entry_bounds: [OmegaEntryBound; 16384];
+    entry_literal_values: [i32; 4096];
+    entry_literal_total: i32;
     order_search: OmegaEntryOrderSearch;
     value_states: [i32; 16384];
     value_befores: [i32; 16384];
@@ -4827,6 +4829,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         self.cell_count = 0;
         self.storage_size = 0;
         self.bound_total = 0;
+        self.entry_literal_total = 0;
         self.equation_term_count = 0;
         self.call_effects.rewind(0);
         transition true { true -> reset_case_names(0) }
@@ -9242,6 +9245,8 @@ machine OmegaScalarCompiler::prove_bound(
         transition self.value_kinds[expression] {
             OmegaCheckedValueKind::MatchExpr -> return self.match_meets_bound(source, state_index, before,
                 self.parser.expressions[expression], OmegaMatchBound::Interval(minimum, maximum))
+            OmegaCheckedValueKind::JoinedMatchValue -> return self.joined_match_meets_bound(source, state_index,
+                self.value_payloads[expression], OmegaMatchBound::Interval(minimum, maximum))
             OmegaCheckedValueKind::Literal -> literal(self.value_payloads[expression])
             OmegaCheckedValueKind::NegativeI32Literal -> negative(self.value_payloads[expression])
             OmegaCheckedValueKind::RepresentationCast -> return self.prove_bound(source, state_index, before, self.value_payloads[expression], minimum, maximum, guard, truth)
@@ -9710,7 +9715,7 @@ machine OmegaScalarCompiler::prove_place_bound(
     machine bound(index: i32, bound: OmegaEntryBound) {
         transition bound.kind {
             OmegaEntryBoundKind::Interval -> interval(index, bound)
-            OmegaEntryBoundKind::LiteralPair -> interval(index, bound)
+            OmegaEntryBoundKind::LiteralSet{lit_first, lit_count} -> interval(index, bound)
             OmegaEntryBoundKind::SignedRange{has_min, has_max} -> signed_range_bound(index, bound, has_min, has_max)
             OmegaEntryBoundKind::StrictOrder -> strict_upper_operand(index, bound)
             OmegaEntryBoundKind::InclusiveOrder -> ordered_ceiling(index, bound, 0)
