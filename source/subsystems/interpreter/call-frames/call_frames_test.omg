@@ -9,15 +9,13 @@ use call_arguments_and_references.omg as car;
 
 public trait InterpreterCallFramesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -31,7 +29,6 @@ machine assert_true(
 machine test_call_frame_transfer_and_contract()
     satisfies InterpreterCallFramesTests::run
     crashes? Trap
-    terminates?
 {
     let empty_b: |cf|::CallArgBinding = |cf|::CallArgBinding {
         source_place: 0u64,
@@ -91,7 +88,6 @@ machine test_call_frame_transfer_and_contract()
 machine test_component_contents_rehoming()
     satisfies InterpreterCallFramesTests::run
     crashes? Trap
-    terminates?
 {
     let z: |cc|::PathStepSpec = |cc|::PathStepSpec {
         kind: |cc|::SEG_FIELD,
@@ -164,7 +160,6 @@ machine test_component_contents_rehoming()
 machine test_component_scalar_loans_and_addresses()
     satisfies InterpreterCallFramesTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|csa|::loans_may_alias(|csa|::BORROW_SHARED, false, |csa|::BORROW_SHARED, false));
     assert_true(!|csa|::loans_may_alias(|csa|::BORROW_MUTABLE, false, |csa|::BORROW_SHARED, false));
@@ -188,7 +183,6 @@ machine test_component_scalar_loans_and_addresses()
 machine test_call_arguments_element_views_and_component_references()
     satisfies InterpreterCallFramesTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Carrier partition validation.
     let valid_partition: [|car|::CarrierPartitionEntry; 2] = [

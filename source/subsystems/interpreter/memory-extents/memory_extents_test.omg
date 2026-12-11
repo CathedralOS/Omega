@@ -7,15 +7,13 @@ use mapping.omg as map;
 
 public trait InterpreterMemoryExtentsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -29,7 +27,6 @@ machine assert_true(
 machine test_extent_split_partition_merge_and_loans()
     satisfies InterpreterMemoryExtentsTests::run
     crashes? Trap
-    terminates?
 {
     let root: |ext|::Extent = |ext|::Extent {
         base: 4096u64,
@@ -89,7 +86,6 @@ machine test_extent_split_partition_merge_and_loans()
 machine test_activation_claims_external_loans_and_ordering_events()
     satisfies InterpreterMemoryExtentsTests::run
     crashes? Trap
-    terminates?
 {
     let empty_claim: |lc|::ActivationClaim = |lc|::ActivationClaim {
         id: 0u64,
@@ -240,7 +236,6 @@ machine test_activation_claims_external_loans_and_ordering_events()
 machine test_mapping_activation_revocation_and_unmap()
     satisfies InterpreterMemoryExtentsTests::run
     crashes? Trap
-    terminates?
 {
     let dest: |ext|::Extent = |ext|::Extent {
         base: 8192u64,

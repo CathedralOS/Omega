@@ -7,15 +7,13 @@ use trapping_integer.omg as ti;
 
 public trait InterpreterScalarOperationsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -29,7 +27,6 @@ machine assert_true(
 machine test_trapping_unsigned_integer_operations()
     satisfies InterpreterScalarOperationsTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|ti|::max_unsigned_for_bits(8u64) == 255u64);
     assert_true(|ti|::max_unsigned_for_bits(64u64) == |ti|::U64_MAX_TI);
@@ -69,7 +66,6 @@ machine test_trapping_unsigned_integer_operations()
 machine test_float_result_policies_and_compile_time_nan()
     satisfies InterpreterScalarOperationsTests::run
     crashes? Trap
-    terminates?
 {
     let ct_nan: |fp|::FloatValueMeta = |fp|::arithmetic_result_meta(|fp|::EVAL_COMPILE_TIME, |fp|::FMT_BINARY64, |fp|::FLOAT_NAN, false, 0u64);
     let rt_nan: |fp|::FloatValueMeta = |fp|::arithmetic_result_meta(|fp|::EVAL_RUNTIME, |fp|::FMT_BINARY64, |fp|::FLOAT_NAN, false, 99u64);
@@ -103,7 +99,6 @@ machine test_float_result_policies_and_compile_time_nan()
 machine test_boolean_float_and_host_address_comparisons()
     satisfies InterpreterScalarOperationsTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|bf|::eval_boolean_not(false) && !|bf|::eval_boolean_not(true));
     assert_true(|bf|::eval_boolean_equal(true, true) && !|bf|::eval_boolean_equal(true, false));

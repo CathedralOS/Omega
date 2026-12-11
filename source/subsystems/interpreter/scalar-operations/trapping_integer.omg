@@ -37,7 +37,7 @@ machine max_unsigned_loop(
     acc: u64
 ) -> u64
     requires rem <= 64u64
-    terminates?
+    terminates by rem
 {
     transition (rem == 0u64) {
         true -> acc,
@@ -57,7 +57,6 @@ public machine max_unsigned_for_bits(
     bits: u64
 ) -> u64
     requires bits >= 1u64 && bits <= 64u64
-    terminates?
 {
     transition (bits == 64u64) {
         true -> U64_MAX_TI,
@@ -71,7 +70,7 @@ machine checked_mul_bounded_loop(
     acc: u64,
     max_val: u64
 ) -> TrappingResult
-    terminates?
+    terminates by b
 {
     transition (b == 0u64) {
         true -> ok_val(acc),
@@ -84,7 +83,7 @@ machine checked_mul_bounded_loop(
                         true -> trapped_val(),
                         false -> {
                             let next_acc: u64 = acc + a;
-                            transition (half == 0u64) {
+                            transition (half == 0u64 || half >= b) {
                                 true -> ok_val(next_acc),
                                 false -> {
                                     transition (a > max_val - a) {
@@ -97,7 +96,7 @@ machine checked_mul_bounded_loop(
                     }
                 },
                 false -> {
-                    transition (a > max_val || a > max_val - a) {
+                    transition (half >= b || a > max_val || a > max_val - a) {
                         true -> trapped_val(),
                         false -> checked_mul_bounded_loop(a + a, half, acc, max_val)
                     }
@@ -112,7 +111,7 @@ machine checked_shl_bounded_loop(
     rem: u64,
     max_val: u64
 ) -> TrappingResult
-    terminates?
+    terminates by rem
 {
     transition (rem == 0u64) {
         true -> {
@@ -134,7 +133,7 @@ machine exact_shr_loop(
     v: u64,
     rem: u64
 ) -> u64
-    terminates?
+    terminates by rem
 {
     transition (rem == 0u64 || v == 0u64) {
         true -> v,
@@ -150,7 +149,6 @@ public machine eval_trapping_unsigned(
     right: u64
 ) -> TrappingResult
     requires bits >= 1u64 && bits <= 64u64
-    terminates?
 {
     let max_val: u64 = max_unsigned_for_bits(bits);
     transition (op == TRAP_OP_CONVERT) {

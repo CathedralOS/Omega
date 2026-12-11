@@ -6,15 +6,13 @@ use operand_frontier.omg as ofr;
 
 public trait RecordOperandsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -28,7 +26,6 @@ machine assert_true(
 machine test_transported_claims_and_nominal_root()
     satisfies RecordOperandsTests::run
     crashes? Trap
-    terminates?
 {
     let zb: |cc|::ClaimBindingSpec = |cc|::ClaimBindingSpec {
         claim_id: 0u64,
@@ -108,7 +105,6 @@ machine test_transported_claims_and_nominal_root()
 machine test_inactive_case_cannot_hide_transported_claim()
     satisfies RecordOperandsTests::run
     crashes? Trap
-    terminates?
 {
     let zb: |cc|::ClaimBindingSpec = |cc|::ClaimBindingSpec {
         claim_id: 0u64,
@@ -159,7 +155,6 @@ machine test_inactive_case_cannot_hide_transported_claim()
 machine test_range_scoped_operand_frontier_staging()
     satisfies RecordOperandsTests::run
     crashes? Trap
-    terminates?
 {
     let r0: |ofr|::OperandFrontierRow = |ofr|::OperandFrontierRow { place_id: 1u64, overlaps_arg: true };
     let r1: |ofr|::OperandFrontierRow = |ofr|::OperandFrontierRow { place_id: 6u64, overlaps_arg: false };

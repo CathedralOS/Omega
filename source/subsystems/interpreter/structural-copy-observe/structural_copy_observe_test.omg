@@ -7,15 +7,13 @@ use structural_observations.omg as obs;
 
 public trait StructuralCopyObserveTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -29,7 +27,6 @@ machine assert_true(
 machine test_byte_carrier_record_decode()
     satisfies StructuralCopyObserveTests::run
     crashes? Trap
-    terminates?
 {
     // Two u16 fields at offsets 0 and 2 (total 4 bytes) starting at index 2:
     // bytes[2..4] = 0x0102 = 258, bytes[4..6] = 0x0203 = 515.
@@ -122,7 +119,6 @@ machine test_byte_carrier_record_decode()
 machine test_leaf_copy_and_range_referents()
     satisfies StructuralCopyObserveTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|lc|::validate_leaf_copy_header(false, |lc|::MULT_UNRESTRICTED, false, false, false) == |lc|::COPY_OK);
     assert_true(|lc|::validate_leaf_copy_header(true, |lc|::MULT_AFFINE, false, false, false) == |lc|::COPY_AFFINE_CASE_FORBIDDEN);
@@ -179,7 +175,6 @@ machine test_leaf_copy_and_range_referents()
 machine test_structural_observations_and_byte_seq_read()
     satisfies StructuralCopyObserveTests::run
     crashes? Trap
-    terminates?
 {
     let empty_row: |obs|::OwnerStorageRow = |obs|::OwnerStorageRow {
         present: false,

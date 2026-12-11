@@ -5,9 +5,11 @@
 
 #![cfg(unix)]
 
+#[cfg(target_os = "linux")]
+use super::run_bounded_process_truncating;
 use super::{
     BoundedCaptureBudget, BoundedCaptureLimits, BoundedProcessInput, BoundedProcessRunError,
-    BoundedProcessStream, run_bounded_process, run_bounded_process_truncating,
+    BoundedProcessStream, run_bounded_process,
 };
 use crate::{BoundedProcessLimits, BoundedProcessPrepared};
 use std::path::Path;

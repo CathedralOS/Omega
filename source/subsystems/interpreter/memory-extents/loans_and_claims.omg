@@ -139,10 +139,11 @@ machine claim_bsearch_loop(
     live: @[ActivationClaim],
     lo: u64,
     hi: u64,
+    remaining: u64,
     target: u64
 ) -> ClaimLookupResult
     requires lo <= hi && hi <= live.length
-    terminates?
+    terminates by remaining
 {
     transition (lo >= hi) {
         true -> ClaimLookupResult { found: false, index: lo },
@@ -153,8 +154,21 @@ machine claim_bsearch_loop(
                 true -> ClaimLookupResult { found: true, index: mid },
                 false -> {
                     transition (mid_id < target) {
-                        true -> claim_bsearch_loop(live, mid + 1u64, hi, target),
-                        false -> claim_bsearch_loop(live, lo, mid, target)
+                        true -> {
+                            let next_lo: u64 = mid + 1u64;
+                            let next_rem: u64 = hi - next_lo;
+                            transition (next_rem < remaining) {
+                                true -> claim_bsearch_loop(live, next_lo, hi, next_rem, target),
+                                false -> ClaimLookupResult { found: false, index: lo }
+                            }
+                        },
+                        false -> {
+                            let next_rem: u64 = mid - lo;
+                            transition (next_rem < remaining) {
+                                true -> claim_bsearch_loop(live, lo, mid, next_rem, target),
+                                false -> ClaimLookupResult { found: false, index: lo }
+                            }
+                        }
                     }
                 }
             }
@@ -168,9 +182,8 @@ public machine ledger_find_claim(
     id: u64
 ) -> ClaimLookupResult
     requires live_len <= live.length
-    terminates?
 {
-    claim_bsearch_loop(live, 0u64, live_len, id)
+    claim_bsearch_loop(live, 0u64, live_len, live_len, id)
 }
 
 // Mirrors `ActivationClaimLedger::establish`.
@@ -285,8 +298,8 @@ machine shift_claims_left_loop(
     pos: u64,
     end_len: u64
 )
-    requires end_len <= live.length
-    terminates?
+    requires pos <= end_len && end_len <= live.length
+    terminates by end_len - pos
 {
     transition (end_len == 0u64 || pos >= end_len - 1u64) {
         true -> {
@@ -309,7 +322,6 @@ public machine ledger_split_claim(
 ) -> ClaimLedgerOpResult
     requires live_len <= live.length
     ensures result.new_len <= live.length
-    terminates?
 {
     let lookup: ClaimLookupResult = ledger_find_claim(live, live_len, id);
     transition (!lookup.found || lookup.index >= live_len) {
@@ -404,7 +416,6 @@ public machine ledger_merge_claims(
 ) -> ClaimLedgerOpResult
     requires live_len <= live.length
     ensures result.new_len <= live.length
-    terminates?
 {
     transition (live_len < 2u64) {
         true -> ClaimLedgerOpResult {
@@ -613,7 +624,8 @@ machine admit_role_coverage_loop(
     idx: u64,
     covered_mask: u8
 ) -> u8
-    terminates?
+    requires idx <= events.length
+    terminates by events.length - idx
 {
     transition (idx >= event_count || idx >= events.length) {
         true -> {
@@ -661,9 +673,7 @@ public machine admit_role_coverage(
     required_roles: u8,
     events: @[OrderingEvent],
     event_count: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     admit_role_coverage_loop(device, scope, request, authority, required_roles, events, event_count, 0u64, 0u8)
 }
 

@@ -48,6 +48,9 @@ pub fn mark_ambient_close_on_exec(command: &mut Command) -> io::Result<()> {
                         }
                         return Err(error);
                     }
+                    if (flags & libc::FD_CLOEXEC) != 0 {
+                        continue;
+                    }
                     if libc::fcntl(*descriptor, libc::F_SETFD, flags | libc::FD_CLOEXEC) == -1 {
                         return Err(io::Error::last_os_error());
                     }
@@ -87,7 +90,8 @@ fn ambient_descriptors() -> io::Result<Vec<i32>> {
     let mut descriptors = Vec::new();
     for entry in std::fs::read_dir("/dev/fd")? {
         let entry = entry?;
-        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+        let file_name = entry.file_name();
+        let Some(name) = file_name.to_str() else {
             continue;
         };
         let Ok(descriptor) = name.parse::<i32>() else {
@@ -97,7 +101,9 @@ fn ambient_descriptors() -> io::Result<Vec<i32>> {
             descriptors.push(descriptor);
         }
     }
-    descriptors.sort_unstable();
-    descriptors.dedup();
+    if descriptors.len() > 1 {
+        descriptors.sort_unstable();
+        descriptors.dedup();
+    }
     Ok(descriptors)
 }

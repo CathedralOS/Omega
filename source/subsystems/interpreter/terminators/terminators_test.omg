@@ -8,15 +8,13 @@ use terminator_dispatch.omg as td;
 
 public trait InterpreterTerminatorsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -30,7 +28,6 @@ machine assert_true(
 machine test_terminator_dispatch_and_bounds()
     satisfies InterpreterTerminatorsTests::run
     crashes? Trap
-    terminates?
 {
     let plain: |td|::EdgeStructArg = |td|::EdgeStructArg { place_id: 1u64, has_runtime_index: false };
     let dyn_arg: |td|::EdgeStructArg = |td|::EdgeStructArg { place_id: 2u64, has_runtime_index: true };
@@ -56,7 +53,6 @@ machine test_terminator_dispatch_and_bounds()
 machine test_return_completion_and_opened_owner()
     satisfies InterpreterTerminatorsTests::run
     crashes? Trap
-    terminates?
 {
     let no_norm: |rc|::ReturnInstallResult = |rc|::settle_and_install_return(
         |rc|::CALLER_NO_NORMAL,
@@ -134,7 +130,6 @@ machine test_return_completion_and_opened_owner()
 machine test_structural_return_range_frontier()
     satisfies InterpreterTerminatorsTests::run
     crashes? Trap
-    terminates?
 {
     let r0: |sr|::ReturnFrontierRow = |sr|::ReturnFrontierRow { place_id: 1u64, path_tag: 10u64 };
     let r1: |sr|::ReturnFrontierRow = |sr|::ReturnFrontierRow { place_id: 5u64, path_tag: 1u64 };
@@ -166,7 +161,6 @@ machine test_structural_return_range_frontier()
 machine test_borrowed_descriptor_and_carried_multiplicity()
     satisfies InterpreterTerminatorsTests::run
     crashes? Trap
-    terminates?
 {
     let valid_borrowed: |sr|::BorrowedDescriptorReturnInput = |sr|::BorrowedDescriptorReturnInput {
         signature_multiplicity: |sr|::RETURN_MULTIPLICITY_AFFINE,

@@ -5,15 +5,13 @@ use structural_identities.omg as si;
 
 public trait InterpreterMemoryStorageTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -27,7 +25,6 @@ machine assert_true(
 machine test_scalar_slots_and_runtime_rows()
     satisfies InterpreterMemoryStorageTests::run
     crashes? Trap
-    terminates?
 {
     // Dense index boundaries and slab recycling limits.
     let d1: |slots|::DenseIndexResult = |slots|::dense_index(1u64);
@@ -93,7 +90,6 @@ machine test_scalar_slots_and_runtime_rows()
 machine test_scalar_storage_and_loans()
     satisfies InterpreterMemoryStorageTests::run
     crashes? Trap
-    terminates?
 {
     let shared_atomic: |ss|::ScalarLoanAccess = |ss|::ScalarLoanAccess {
         borrow: |ss|::ACCESS_SHARED,
@@ -145,7 +141,6 @@ machine test_scalar_storage_and_loans()
 machine test_structural_identities()
     satisfies InterpreterMemoryStorageTests::run
     crashes? Trap
-    terminates?
 {
     let reserved: [u64; 3] = [0u64, 1u64, 3u64];
     // Allocation skips reserved 0 and 1, returns 2 with next=3.

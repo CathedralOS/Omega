@@ -3,15 +3,13 @@ use component_dispatch.omg as comp;
 
 public trait CallsAndComponentsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -25,7 +23,6 @@ machine assert_true(
 machine test_direct_call_roles_and_provider_partition()
     satisfies CallsAndComponentsTests::run
     crashes? Trap
-    terminates?
 {
     let role_ok: bool = |cd|::direct_call_role_matches(|cd|::ROLE_UNIT, |cd|::ROLE_UNIT) == |cd|::ROLE_OK && |cd|::direct_call_role_matches(
         |cd|::ROLE_STRUCTURAL,
@@ -46,7 +43,6 @@ machine test_direct_call_roles_and_provider_partition()
 machine test_boundary_wait_suspension_and_park_reuse()
     satisfies CallsAndComponentsTests::run
     crashes? Trap
-    terminates?
 {
     let no_crossing: |cd|::BoundaryWaitResult = |cd|::boundary_wait_decision(false, false, false, false, 0u64, 5u64);
     let fresh_park: |cd|::BoundaryWaitResult = |cd|::boundary_wait_decision(false, false, true, false, 0u64, 5u64);
@@ -70,7 +66,6 @@ machine test_boundary_wait_suspension_and_park_reuse()
 machine test_component_result_custody_and_empty_argument()
     satisfies CallsAndComponentsTests::run
     crashes? Trap
-    terminates?
 {
     let linear_ok: |comp|::ComponentResultInput = |comp|::ComponentResultInput {
         provider_matches: true,
