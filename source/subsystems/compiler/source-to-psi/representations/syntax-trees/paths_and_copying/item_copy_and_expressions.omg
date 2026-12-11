@@ -1,0 +1,159 @@
+public data LifetimeSubRow [copy] {
+    site_start: u32;
+    site_end: u32;
+    spelling_id: u32;
+    actual_id: u32;
+}
+
+public data ScopedLifetimeRow [copy] {
+    spelling_id: u32;
+    actual_id: u32;
+}
+
+public data LifetimeCopyKind [copy] {
+    case KeepOriginal;
+    case ExactSubstitution;
+    case ScopedLifetime;
+}
+
+public data LifetimeCopyDecision [copy] {
+    kind: LifetimeCopyKind;
+    actual_id: u32;
+}
+
+public data BinderShadowingPlan [copy] {
+    filter_scoped_args: bool;
+    filter_scoped_lifetimes: bool;
+}
+
+public data SelectedNameMode [copy] {
+    case Empty;
+    case SingleMemberZeroAlloc;
+    case JoinedMultiMember;
+}
+
+public data CallAckUpdate [copy] {
+    case NotACall;
+    case UnchangedSkipCow;
+    case MutateCallAck;
+}
+
+machine find_exact_lifetime_sub(
+    subs: @[LifetimeSubRow],
+    site_start: u32,
+    site_end: u32,
+    spelling_id: u32,
+    idx: u64
+) -> LifetimeCopyDecision
+    requires idx <= subs.length
+    terminates by subs.length - idx
+{
+    match idx >= subs.length {
+        true -> LifetimeCopyDecision { kind: LifetimeCopyKind::KeepOriginal, actual_id: 0u32 },
+        false -> {
+            let row: LifetimeSubRow = subs[idx];
+            match row.site_start == site_start && row.site_end == site_end && row.spelling_id == spelling_id {
+                true -> LifetimeCopyDecision {
+                        kind: LifetimeCopyKind::ExactSubstitution,
+                        actual_id: row.actual_id
+                    },
+                false -> find_exact_lifetime_sub(subs, site_start, site_end, spelling_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine find_scoped_lifetime(
+    scoped: @[ScopedLifetimeRow],
+    spelling_id: u32,
+    idx: u64
+) -> LifetimeCopyDecision
+    requires idx <= scoped.length
+    terminates by scoped.length - idx
+{
+    match idx >= scoped.length {
+        true -> LifetimeCopyDecision { kind: LifetimeCopyKind::KeepOriginal, actual_id: 0u32 },
+        false -> {
+            let row: ScopedLifetimeRow = scoped[idx];
+            match row.spelling_id == spelling_id {
+                true -> LifetimeCopyDecision {
+                        kind: LifetimeCopyKind::ScopedLifetime,
+                        actual_id: row.actual_id
+                    },
+                false -> find_scoped_lifetime(scoped, spelling_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine decide_lifetime_copy(
+    site_start: u32,
+    site_end: u32,
+    spelling_id: u32,
+    exact_subs: @[LifetimeSubRow],
+    scoped: @[ScopedLifetimeRow]
+) -> LifetimeCopyDecision {
+    match exact_subs.length == 0u64 && scoped.length == 0u64 {
+        true -> LifetimeCopyDecision { kind: LifetimeCopyKind::KeepOriginal, actual_id: 0u32 },
+        false -> {
+            let exact: LifetimeCopyDecision = find_exact_lifetime_sub(exact_subs, site_start, site_end, spelling_id, 0u64);
+            match exact.kind {
+                LifetimeCopyKind::ExactSubstitution -> exact,
+                _ -> find_scoped_lifetime(scoped, spelling_id, 0u64)
+            }
+        }
+    }
+}
+
+public machine plan_binder_shadowing(
+    scoped_arg_count: u64,
+    scoped_lifetime_count: u64,
+    param_count: u64,
+    lifetime_count: u64
+) -> BinderShadowingPlan {
+    BinderShadowingPlan {
+        filter_scoped_args: scoped_arg_count > 0u64 && param_count > 0u64,
+        filter_scoped_lifetimes: scoped_lifetime_count > 0u64 && lifetime_count > 0u64
+    }
+}
+
+public machine classify_selected_name(
+    member_count: u64
+) -> SelectedNameMode {
+    match member_count == 0u64 {
+        true -> SelectedNameMode::Empty,
+        false -> {
+            match member_count == 1u64 {
+                true -> SelectedNameMode::SingleMemberZeroAlloc,
+                false -> SelectedNameMode::JoinedMultiMember
+            }
+        }
+    }
+}
+
+public machine plan_call_acknowledgement_update(
+    is_call: bool,
+    current_ack: u32,
+    next_ack: u32
+) -> CallAckUpdate {
+    match !is_call {
+        true -> CallAckUpdate::NotACall,
+        false -> {
+            match current_ack == next_ack {
+                true -> CallAckUpdate::UnchangedSkipCow,
+                false -> CallAckUpdate::MutateCallAck
+            }
+        }
+    }
+}
+
+public machine source_span_needs_cow_write(
+    current_source: u32,
+    current_start: u32,
+    current_end: u32,
+    next_source: u32,
+    next_start: u32,
+    next_end: u32
+) -> bool {
+    current_source != next_source || current_start != next_start || current_end != next_end
+}

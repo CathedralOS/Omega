@@ -270,18 +270,30 @@ impl SyntaxCopy<'_> {
         other: &SyntaxTrees,
         name: &crate::identifier::Identifier,
     ) -> crate::identifier::Identifier {
-        self.lifetime_substitutions
-            .iter()
-            .find_map(|(source, spelling, actual)| {
-                (*source == name.source_span() && spelling == name.as_str(other))
-                    .then(|| actual.clone())
-            })
-            .or_else(|| {
-                self.scoped_lifetimes.iter().find_map(|(spelling, actual)| {
-                    (spelling == name.as_str(other)).then(|| actual.clone())
-                })
-            })
-            .unwrap_or_else(|| name.clone())
+        if self.lifetime_substitutions.is_empty() && self.scoped_lifetimes.is_empty() {
+            return name.clone();
+        }
+        let name_str = name.as_str(other);
+        let name_span = name.source_span();
+        if !self.lifetime_substitutions.is_empty()
+            && let Some(actual) =
+                self.lifetime_substitutions
+                    .iter()
+                    .find_map(|(source, spelling, actual)| {
+                        (*source == name_span && spelling == name_str).then(|| actual.clone())
+                    })
+        {
+            return actual;
+        }
+        if !self.scoped_lifetimes.is_empty()
+            && let Some(actual) = self
+                .scoped_lifetimes
+                .iter()
+                .find_map(|(spelling, actual)| (spelling == name_str).then(|| actual.clone()))
+        {
+            return actual;
+        }
+        name.clone()
     }
 
     fn copy_proof_fact(
@@ -308,6 +320,29 @@ impl SyntaxCopy<'_> {
         copied
     }
 
+    fn copy_mathematical_parameter_span(
+        &mut self,
+        other: &SyntaxTrees,
+        span: HandleSpan<Handle<MathematicalParameterNode>>,
+    ) -> HandleSpan<Handle<MathematicalParameterNode>> {
+        if span.is_empty() {
+            return HandleSpan::empty();
+        }
+        self.copy_mapped_span(
+            other.items.mathematical_parameters(span).iter().copied(),
+            |this, handle| {
+                let parameter = other.items.mathematical_parameter(handle);
+                let node = MathematicalParameterNode {
+                    name: parameter.name.clone(),
+                    relevance: parameter.relevance,
+                    ty: this.copy_mathematical_type(other, parameter.ty),
+                };
+                this.items.insert_mathematical_parameter(node)
+            },
+            |this, handle| this.items.append_mathematical_parameter_handle(handle),
+        )
+    }
+
     pub(crate) fn copy_mathematical_definition(
         &mut self,
         other: &SyntaxTrees,
@@ -317,22 +352,7 @@ impl SyntaxCopy<'_> {
             name: definition.name.clone(),
             is_public: definition.is_public,
             type_parameters: self.copy_type_parameter_span(other, definition.type_parameters),
-            parameters: self.copy_mapped_span(
-                other
-                    .items
-                    .mathematical_parameters(definition.parameters)
-                    .to_vec(),
-                |this, handle| {
-                    let parameter = other.items.mathematical_parameter(handle);
-                    let node = MathematicalParameterNode {
-                        name: parameter.name.clone(),
-                        relevance: parameter.relevance,
-                        ty: this.copy_mathematical_type(other, parameter.ty),
-                    };
-                    this.items.insert_mathematical_parameter(node)
-                },
-                |this, handle| this.items.append_mathematical_parameter_handle(handle),
-            ),
+            parameters: self.copy_mathematical_parameter_span(other, definition.parameters),
             result: self.copy_mathematical_type(other, definition.result),
             body: match definition.body {
                 MathematicalDefinitionBody::Definition(term) => {
@@ -340,19 +360,7 @@ impl SyntaxCopy<'_> {
                 }
                 MathematicalDefinitionBody::DependentArrow { binders, body } => {
                     MathematicalDefinitionBody::DependentArrow {
-                        binders: self.copy_mapped_span(
-                            other.items.mathematical_parameters(binders).to_vec(),
-                            |this, handle| {
-                                let parameter = other.items.mathematical_parameter(handle);
-                                let node = MathematicalParameterNode {
-                                    name: parameter.name.clone(),
-                                    relevance: parameter.relevance,
-                                    ty: this.copy_mathematical_type(other, parameter.ty),
-                                };
-                                this.items.insert_mathematical_parameter(node)
-                            },
-                            |this, handle| this.items.append_mathematical_parameter_handle(handle),
-                        ),
+                        binders: self.copy_mathematical_parameter_span(other, binders),
                         body: self.copy_expression_handle(other, body),
                     }
                 }
@@ -395,52 +403,43 @@ impl SyntaxCopy<'_> {
                 Item::Capability(self.copy_capability_definition(other, capability))
             }
             Item::Conformance(conformance) => {
-                let copied = other
-                    .items
-                    .conformance_members(conformance.members)
-                    .iter()
-                    .map(|member| match member {
-                        ConformanceMember::Machine(machine) => {
-                            ConformanceMember::Machine(self.copy_machine(other, machine))
-                        }
-                        ConformanceMember::Synthesized(machine) => {
-                            ConformanceMember::Synthesized(self.copy_machine(other, machine))
-                        }
-                        ConformanceMember::TraitDefault {
-                            declaring_trait,
-                            requirement_ordinal,
-                            machine,
-                        } => ConformanceMember::TraitDefault {
-                            declaring_trait: declaring_trait.clone(),
-                            requirement_ordinal: *requirement_ordinal,
-                            machine: self.copy_machine(other, machine),
-                        },
-                        ConformanceMember::Selection {
-                            declaring_trait,
-                            requirement,
-                            target,
-                        } => ConformanceMember::Selection {
-                            declaring_trait: declaring_trait.clone(),
-                            requirement: requirement.clone(),
-                            target: self.copy_item_identifier_span(other, *target),
-                        },
-                    })
-                    .collect::<Vec<_>>();
-                let mut copied_start = arena::Handle::invalid();
-                let mut copied_count = 0u32;
-                for member in copied {
-                    let handle = self.items.append_conformance_member(member);
-                    if copied_count == 0 {
-                        copied_start = handle;
-                    }
-                    copied_count = copied_count
-                        .checked_add(1)
-                        .expect("conformance member span count overflow");
-                }
-                let members = if copied_count == 0 {
+                let members = if conformance.members.is_empty() {
                     arena::HandleSpan::empty()
                 } else {
-                    arena::HandleSpan::from_parts(copied_start, copied_count)
+                    let copied = other
+                        .items
+                        .conformance_members(conformance.members)
+                        .iter()
+                        .map(|member| match member {
+                            ConformanceMember::Machine(machine) => {
+                                ConformanceMember::Machine(self.copy_machine(other, machine))
+                            }
+                            ConformanceMember::Synthesized(machine) => {
+                                ConformanceMember::Synthesized(self.copy_machine(other, machine))
+                            }
+                            ConformanceMember::TraitDefault {
+                                declaring_trait,
+                                requirement_ordinal,
+                                machine,
+                            } => ConformanceMember::TraitDefault {
+                                declaring_trait: declaring_trait.clone(),
+                                requirement_ordinal: *requirement_ordinal,
+                                machine: self.copy_machine(other, machine),
+                            },
+                            ConformanceMember::Selection {
+                                declaring_trait,
+                                requirement,
+                                target,
+                            } => ConformanceMember::Selection {
+                                declaring_trait: declaring_trait.clone(),
+                                requirement: requirement.clone(),
+                                target: self.copy_item_identifier_span(other, *target),
+                            },
+                        })
+                        .collect::<Vec<_>>();
+                    self.copy_span(copied, |this, member| {
+                        this.items.append_conformance_member(member)
+                    })
                 };
                 Item::Conformance(ConformanceItem {
                     is_public: conformance.is_public,
@@ -699,32 +698,49 @@ impl SyntaxCopy<'_> {
         lifetimes: &[Identifier],
         copy: impl FnOnce(&mut Self) -> T,
     ) -> T {
-        if self.scoped_arguments.is_empty() && self.scoped_lifetimes.is_empty() {
+        let filter_args = !self.scoped_arguments.is_empty() && !parameters.is_empty();
+        let filter_lifetimes = !self.scoped_lifetimes.is_empty() && !lifetimes.is_empty();
+        if !filter_args && !filter_lifetimes {
             return copy(self);
         }
-        let arguments = std::mem::take(&mut self.scoped_arguments);
-        let regions = std::mem::take(&mut self.scoped_lifetimes);
-        self.scoped_arguments.extend(
-            arguments
-                .iter()
-                .filter(|argument| {
-                    !other
-                        .items
-                        .type_parameters(parameters)
-                        .iter()
-                        .any(|p| p.name.as_str(other) == argument.binder)
-                })
-                .cloned(),
-        );
-        self.scoped_lifetimes.extend(
-            regions
-                .iter()
-                .filter(|(name, _)| !lifetimes.iter().any(|region| region.as_str(other) == name))
-                .cloned(),
-        );
+        let saved_arguments = if filter_args {
+            let arguments = std::mem::take(&mut self.scoped_arguments);
+            let parameter_slice = other.items.type_parameters(parameters);
+            self.scoped_arguments.extend(
+                arguments
+                    .iter()
+                    .filter(|argument| {
+                        !parameter_slice
+                            .iter()
+                            .any(|p| p.name.as_str(other) == argument.binder)
+                    })
+                    .cloned(),
+            );
+            Some(arguments)
+        } else {
+            None
+        };
+        let saved_regions = if filter_lifetimes {
+            let regions = std::mem::take(&mut self.scoped_lifetimes);
+            self.scoped_lifetimes.extend(
+                regions
+                    .iter()
+                    .filter(|(name, _)| {
+                        !lifetimes.iter().any(|region| region.as_str(other) == name)
+                    })
+                    .cloned(),
+            );
+            Some(regions)
+        } else {
+            None
+        };
         let result = copy(self);
-        self.scoped_arguments = arguments;
-        self.scoped_lifetimes = regions;
+        if let Some(arguments) = saved_arguments {
+            self.scoped_arguments = arguments;
+        }
+        if let Some(regions) = saved_regions {
+            self.scoped_lifetimes = regions;
+        }
         result
     }
 
@@ -733,6 +749,9 @@ impl SyntaxCopy<'_> {
         other: &SyntaxTrees,
         children: HandleSpan<Item>,
     ) -> HandleSpan<Item> {
+        if children.is_empty() {
+            return HandleSpan::empty();
+        }
         self.copy_mapped_span(
             children.handles(),
             |this, handle| this.copy_item(other, other.items.item(handle)),
@@ -750,6 +769,32 @@ impl SyntaxCopy<'_> {
     }
 
     fn copy_machine_fields(&mut self, other: &SyntaxTrees, machine: &Machine) -> Machine {
+        let satisfies = if machine.satisfies.is_empty() {
+            HandleSpan::empty()
+        } else {
+            self.copy_mapped_span(
+                other.items.satisfies_clauses(machine.satisfies),
+                |scope, clause| SatisfiesClause {
+                    trait_name: clause.trait_name.clone(),
+                    lifetime_arguments: clause
+                        .lifetime_arguments
+                        .iter()
+                        .map(|name| scope.copied_lifetime(other, name))
+                        .collect(),
+                    arguments: scope.copy_type_reference_handle_span(other, clause.arguments),
+                    requirement: clause.requirement.clone(),
+                    alias: clause.alias.clone(),
+                    via: clause.via.clone(),
+                    via_expression: if clause.via_expression.is_valid() {
+                        scope.copy_expression_handle(other, clause.via_expression)
+                    } else {
+                        ExpressionHandle::invalid()
+                    },
+                    via_keyword_source_span: clause.via_keyword_source_span,
+                },
+                |this, clause| this.items.append_satisfies_clause(clause),
+            )
+        };
         Machine {
             name: machine.name.clone(),
             generic_data_template: machine.generic_data_template.clone(),
@@ -761,28 +806,7 @@ impl SyntaxCopy<'_> {
             bodyless: machine.bodyless,
             lifetime_parameters: machine.lifetime_parameters.clone(),
             type_parameters: self.copy_type_parameter_span(other, machine.type_parameters),
-            satisfies: self.copy_mapped_span(
-                other.items.satisfies_clauses(machine.satisfies).to_vec(),
-                |scope, clause| SatisfiesClause {
-                    trait_name: clause.trait_name,
-                    lifetime_arguments: clause
-                        .lifetime_arguments
-                        .iter()
-                        .map(|name| scope.copied_lifetime(other, name))
-                        .collect(),
-                    arguments: scope.copy_type_reference_handle_span(other, clause.arguments),
-                    requirement: clause.requirement,
-                    alias: clause.alias,
-                    via: clause.via,
-                    via_expression: if clause.via_expression.is_valid() {
-                        scope.copy_expression_handle(other, clause.via_expression)
-                    } else {
-                        ExpressionHandle::invalid()
-                    },
-                    via_keyword_source_span: clause.via_keyword_source_span,
-                },
-                |this, clause| this.items.append_satisfies_clause(clause),
-            ),
+            satisfies,
             conformance_bounds: machine
                 .conformance_bounds
                 .iter()
@@ -870,8 +894,11 @@ impl SyntaxCopy<'_> {
         other: &SyntaxTrees,
         span: HandleSpan<TypeParameter>,
     ) -> HandleSpan<TypeParameter> {
+        if span.is_empty() {
+            return HandleSpan::empty();
+        }
         self.copy_mapped_span(
-            other.items.type_parameters(span).to_vec(),
+            other.items.type_parameters(span),
             |this, parameter| {
                 let kind = match &parameter.kind {
                     TypeParameterKind::Type => TypeParameterKind::Type,
@@ -935,6 +962,9 @@ impl SyntaxCopy<'_> {
         other: &SyntaxTrees,
         span: HandleSpan<CapabilityMember>,
     ) -> HandleSpan<CapabilityMember> {
+        if span.is_empty() {
+            return HandleSpan::empty();
+        }
         self.copy_mapped_span(
             other.items.capability_members(span),
             |this, member| match member {
@@ -956,6 +986,9 @@ impl SyntaxCopy<'_> {
         other: &SyntaxTrees,
         span: HandleSpan<CapabilityContract>,
     ) -> HandleSpan<CapabilityContract> {
+        if span.is_empty() {
+            return HandleSpan::empty();
+        }
         let contracts = other
             .items
             .capability_contracts(span)
@@ -991,6 +1024,9 @@ impl SyntaxCopy<'_> {
         other: &SyntaxTrees,
         span: HandleSpan<DataMember>,
     ) -> HandleSpan<DataMember> {
+        if span.is_empty() {
+            return HandleSpan::empty();
+        }
         self.copy_mapped_span(
             other.items.data_members(span),
             |this, member| match member {
@@ -1021,6 +1057,9 @@ impl SyntaxCopy<'_> {
         other: &SyntaxTrees,
         span: HandleSpan<DataField>,
     ) -> HandleSpan<DataField> {
+        if span.is_empty() {
+            return HandleSpan::empty();
+        }
         self.copy_mapped_span(
             other.items.data_payload_fields(span),
             |this, field| DataField {
@@ -1041,6 +1080,9 @@ impl SyntaxCopy<'_> {
         other: &SyntaxTrees,
         span: HandleSpan<DataField>,
     ) -> HandleSpan<DataField> {
+        if span.is_empty() {
+            return HandleSpan::empty();
+        }
         self.copy_mapped_span(
             other.items.trait_fields(span),
             |this, field| DataField {
@@ -1061,6 +1103,9 @@ impl SyntaxCopy<'_> {
         other: &SyntaxTrees,
         span: HandleSpan<ProofFact>,
     ) -> HandleSpan<ProofFact> {
+        if span.is_empty() {
+            return HandleSpan::empty();
+        }
         let mut copied = HandleSpan::empty();
         for source in span.handles() {
             copied.push_contiguous(self.copy_proof_fact(other, source));

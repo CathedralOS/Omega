@@ -1,4 +1,5 @@
 use body_copy_rules.omg as bcr;
+use item_copy_and_expressions.omg as ice;
 use statement_paths.omg as sp;
 use static_arg_remap.omg as sar;
 
@@ -191,4 +192,83 @@ public machine test_body_copy_fast_paths()
     require_true(|bcr|::needs_static_name_lookup(0u64, 2u64));
     require_true(!|bcr|::name_expression_needs_application_remap(false));
     require_true(|bcr|::name_expression_needs_application_remap(true));
+}
+
+public machine test_item_copy_and_expression_guards()
+    satisfies PathsAndCopyingTests::run
+    crashes? Trap
+{
+    let exact: [|ice|::LifetimeSubRow; 1] = [|ice|::LifetimeSubRow { site_start: 10u32, site_end: 14u32, spelling_id: 7u32, actual_id: 100u32, }];
+    let scoped: [|ice|::ScopedLifetimeRow; 1] = [|ice|::ScopedLifetimeRow { spelling_id: 7u32, actual_id: 200u32 }];
+    let empty_exact: [|ice|::LifetimeSubRow; 0] = [];
+    let empty_scoped: [|ice|::ScopedLifetimeRow; 0] = [];
+
+    let d_empty: |ice|::LifetimeCopyDecision = |ice|::decide_lifetime_copy(10u32, 14u32, 7u32, @empty_exact[..], @empty_scoped[..]);
+    require_true(
+        match d_empty.kind {
+            |ice|::LifetimeCopyKind::KeepOriginal -> true,
+            _ -> false
+        }
+    );
+
+    let d_exact: |ice|::LifetimeCopyDecision = |ice|::decide_lifetime_copy(10u32, 14u32, 7u32, @exact[..], @scoped[..]);
+    require_true(
+        match d_exact.kind {
+            |ice|::LifetimeCopyKind::ExactSubstitution -> d_exact.actual_id == 100u32,
+            _ -> false
+        }
+    );
+
+    let d_scoped: |ice|::LifetimeCopyDecision = |ice|::decide_lifetime_copy(30u32, 34u32, 7u32, @exact[..], @scoped[..]);
+    require_true(
+        match d_scoped.kind {
+            |ice|::LifetimeCopyKind::ScopedLifetime -> d_scoped.actual_id == 200u32,
+            _ -> false
+        }
+    );
+
+    let p_none: |ice|::BinderShadowingPlan = |ice|::plan_binder_shadowing(2u64, 1u64, 0u64, 0u64);
+    require_true(!p_none.filter_scoped_args && !p_none.filter_scoped_lifetimes);
+    let p_args: |ice|::BinderShadowingPlan = |ice|::plan_binder_shadowing(2u64, 1u64, 3u64, 0u64);
+    require_true(p_args.filter_scoped_args && !p_args.filter_scoped_lifetimes);
+
+    require_true(
+        match |ice|::classify_selected_name(0u64) {
+            |ice|::SelectedNameMode::Empty -> true,
+            _ -> false
+        }
+    );
+    require_true(
+        match |ice|::classify_selected_name(1u64) {
+            |ice|::SelectedNameMode::SingleMemberZeroAlloc -> true,
+            _ -> false
+        }
+    );
+    require_true(
+        match |ice|::classify_selected_name(3u64) {
+            |ice|::SelectedNameMode::JoinedMultiMember -> true,
+            _ -> false
+        }
+    );
+
+    require_true(
+        match |ice|::plan_call_acknowledgement_update(false, 1u32, 2u32) {
+            |ice|::CallAckUpdate::NotACall -> true,
+            _ -> false
+        }
+    );
+    require_true(
+        match |ice|::plan_call_acknowledgement_update(true, 2u32, 2u32) {
+            |ice|::CallAckUpdate::UnchangedSkipCow -> true,
+            _ -> false
+        }
+    );
+    require_true(
+        match |ice|::plan_call_acknowledgement_update(true, 1u32, 2u32) {
+            |ice|::CallAckUpdate::MutateCallAck -> true,
+            _ -> false
+        }
+    );
+    require_true(!|ice|::source_span_needs_cow_write(1u32, 4u32, 9u32, 1u32, 4u32, 9u32));
+    require_true(|ice|::source_span_needs_cow_write(1u32, 4u32, 9u32, 1u32, 4u32, 10u32));
 }
