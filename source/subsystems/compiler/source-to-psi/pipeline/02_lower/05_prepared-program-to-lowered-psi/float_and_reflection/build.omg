@@ -1,0 +1,8 @@
+use float_and_reflection_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage05_float_and_reflection" };
+    _ = builder.tests.group::<|tests|::Stage05FloatAndReflectionTests::run>();
+}

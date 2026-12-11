@@ -1,0 +1,439 @@
+use float_meaning.omg as fm;
+use reflection.omg as rf;
+
+public trait Stage05FloatAndReflectionTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    ensures cond
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_float_meaning_primitive_format_and_interning()
+    satisfies Stage05FloatAndReflectionTests::run
+    crashes? Trap
+    terminates?
+{
+    // Meaning64 with f64 parameter succeeds; f32 mismatch refuses.
+    let proj64: |fm|::FloatPrimitiveDecl = |fm|::FloatPrimitiveDecl {
+        family: |fm|::FAMILY_PROJECTION,
+        served: true,
+        is_compiler_provided: true,
+        body_is_present: false,
+        target_matches_machine_or_entry: true,
+        returns_float_meaning: true,
+        has_namespace: true,
+        any_param_const_or_mutable: false,
+        projection_op: |fm|::PROJ_MEANING64,
+        param_count: 1u64,
+        first_param_atom: |fm|::ATOM_F64,
+        catalog_signature_matches: false,
+        semantic_op_id: 0u64
+    };
+    let r64: |fm|::FloatPrimitiveResult = |fm|::classify_meaning_primitive(proj64);
+    assert_true(r64.status == |fm|::FM_OK);
+    assert_true(r64.expected_format == |fm|::FORMAT_BINARY64);
+
+    mutable bad_carrier: |fm|::FloatPrimitiveDecl = proj64;
+    bad_carrier.first_param_atom = |fm|::ATOM_F32;
+    assert_true(|fm|::classify_meaning_primitive(bad_carrier).status == |fm|::FM_ERR_REJECT);
+
+    mutable non_prim: |fm|::FloatPrimitiveDecl = proj64;
+    non_prim.family = |fm|::FAMILY_NONE;
+    assert_true(|fm|::classify_meaning_primitive(non_prim).status == |fm|::FM_NONE);
+
+    // Format constant resolution (selected named const + struct literal fallback scan).
+    mutable consts: [|fm|::FormatConstRow; 2];
+    consts[0u64] = |fm|::FormatConstRow {
+        symbol: 10u64,
+        is_float_format_type: true,
+        materialization_matches: true,
+        format_kind: |fm|::FORMAT_BINARY32
+    };
+    consts[1u64] = |fm|::FormatConstRow {
+        symbol: 20u64,
+        is_float_format_type: true,
+        materialization_matches: true,
+        format_kind: |fm|::FORMAT_BINARY64
+    };
+
+    let named_b64: |fm|::FormatResolveResult = |fm|::resolve_meaning_format(
+        @consts[..],
+        |fm|::FormatArgInput {
+            is_name: true,
+            is_struct_literal: false,
+            has_static_application: false,
+            has_named_const: true,
+            named_const_symbol: 20u64,
+            has_authored_const: true,
+            authored_const_symbol: 20u64
+        }
+    );
+    assert_true(named_b64.status == |fm|::FM_OK);
+    assert_true(named_b64.format == |fm|::FORMAT_BINARY64);
+
+    // Mismatched authored vs named constant rejects.
+    let bad_named: |fm|::FormatResolveResult = |fm|::resolve_meaning_format(
+        @consts[..],
+        |fm|::FormatArgInput {
+            is_name: true,
+            is_struct_literal: false,
+            has_static_application: false,
+            has_named_const: true,
+            named_const_symbol: 20u64,
+            has_authored_const: true,
+            authored_const_symbol: 10u64
+        }
+    );
+    assert_true(bad_named.status == |fm|::FM_ERR_REJECT);
+
+    // Interning deduplicates equal values and canonicalizes (min, max) slots.
+    mutable table: [|fm|::FloatMeaningValue; 8];
+    let v_a: |fm|::FloatMeaningValue = |fm|::FloatMeaningValue {
+        kind: |fm|::VAL_PROJECTION,
+        contract_id: 1u64,
+        format: |fm|::FORMAT_BINARY64,
+        source_or_op0: 100u64,
+        op1: 0u64,
+        op2: 0u64,
+        operand_count: 1u64,
+        needs_formation: false
+    };
+    let v_b: |fm|::FloatMeaningValue = |fm|::FloatMeaningValue {
+        kind: |fm|::VAL_PROJECTION,
+        contract_id: 1u64,
+        format: |fm|::FORMAT_BINARY64,
+        source_or_op0: 200u64,
+        op1: 0u64,
+        op2: 0u64,
+        operand_count: 1u64,
+        needs_formation: false
+    };
+    let id_same: |fm|::MeaningIdentityResult = |fm|::canonicalize_meaning_identity(@mutable table[..], 0u64, v_a, v_a);
+    assert_true(id_same.status == |fm|::FM_OK);
+    assert_true(id_same.low_slot == 0u64);
+    assert_true(id_same.high_slot == 0u64);
+    assert_true(id_same.value_count == 1u64);
+
+    let id_rev: |fm|::MeaningIdentityResult = |fm|::canonicalize_meaning_identity(@mutable table[..], 1u64, v_b, v_a);
+    assert_true(id_rev.status == |fm|::FM_OK);
+    assert_true(id_rev.low_slot == 0u64);
+    assert_true(id_rev.high_slot == 1u64);
+    assert_true(id_rev.value_count == 2u64);
+}
+
+public machine test_float_meaning_wrapper_verification()
+    satisfies Stage05FloatAndReflectionTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable vals: [|fm|::FloatMeaningValue; 4];
+    vals[0u64] = |fm|::FloatMeaningValue {
+        kind: |fm|::VAL_PROJECTION,
+        contract_id: 1u64,
+        format: |fm|::FORMAT_BINARY64,
+        source_or_op0: 10u64,
+        op1: 0u64,
+        op2: 0u64,
+        operand_count: 1u64,
+        needs_formation: false
+    };
+    vals[1u64] = |fm|::FloatMeaningValue {
+        kind: |fm|::VAL_PROJECTION,
+        contract_id: 1u64,
+        format: |fm|::FORMAT_BINARY64,
+        source_or_op0: 20u64,
+        op1: 0u64,
+        op2: 0u64,
+        operand_count: 1u64,
+        needs_formation: true
+    };
+
+    // Matching formed wrapper guarantee passes.
+    let ok_g: |fm|::WrapperGuaranteeInput = |fm|::WrapperGuaranteeInput {
+        is_call_expr: true,
+        is_fixed_identity: true,
+        subject_is_float_meaning: true,
+        left_slot: 0u64,
+        right_slot: 0u64
+    };
+    assert_true(|fm|::verify_wrapper_guarantee(@vals[..], 1u64, ok_g) == |fm|::FM_OK);
+
+    // Unformed scalar source inside wrapper rejects.
+    assert_true(|fm|::verify_wrapper_guarantee(@vals[..], 2u64, ok_g) == |fm|::FM_ERR_REJECT);
+
+    // Unequal left/right guarantee rejects.
+    mutable diff_g: |fm|::WrapperGuaranteeInput = ok_g;
+    diff_g.right_slot = 1u64;
+    assert_true(|fm|::verify_wrapper_guarantee(@vals[..], 1u64, diff_g) == |fm|::FM_ERR_REJECT);
+
+    // Non-Identity guarantee rejects.
+    mutable non_id: |fm|::WrapperGuaranteeInput = ok_g;
+    non_id.is_fixed_identity = false;
+    assert_true(|fm|::verify_wrapper_guarantee(@vals[..], 1u64, non_id) == |fm|::FM_ERR_REJECT);
+}
+
+public machine test_reflection_parameter_and_member_descriptions()
+    satisfies Stage05FloatAndReflectionTests::run
+    crashes? Trap
+    terminates?
+{
+    // Valid ParameterInfo 6-field roster.
+    mutable param_fields: [|rf|::RecordFieldRow; 6];
+    param_fields[0u64] = |rf|::RecordFieldRow {
+        name_id: |rf|::FNAME_REQUIREMENT_IDENTITY,
+        type_kind: |rf|::TYPE_BYTES
+    };
+    param_fields[1u64] = |rf|::RecordFieldRow {
+        name_id: |rf|::FNAME_REQUIREMENT_APPLICATION,
+        type_kind: |rf|::TYPE_BYTES
+    };
+    param_fields[2u64] = |rf|::RecordFieldRow {
+        name_id: |rf|::FNAME_PARAMETER_IDENTITY,
+        type_kind: |rf|::TYPE_BYTES
+    };
+    param_fields[3u64] = |rf|::RecordFieldRow {
+        name_id: |rf|::FNAME_QUALIFIED_TYPE,
+        type_kind: |rf|::TYPE_BYTES
+    };
+    param_fields[4u64] = |rf|::RecordFieldRow {
+        name_id: |rf|::FNAME_SOURCE_REVISION,
+        type_kind: |rf|::TYPE_BYTES
+    };
+    param_fields[5u64] = |rf|::RecordFieldRow {
+        name_id: |rf|::FNAME_DECLARATION_POSITION,
+        type_kind: |rf|::TYPE_PLAIN_U64
+    };
+    assert_true(|rf|::validate_parameter_description_roster(@param_fields[..], 0u64) == |rf|::REF_OK);
+
+    // Wrong position scalar type or non-zero cases fails.
+    assert_true(|rf|::validate_parameter_description_roster(@param_fields[..], 1u64) == |rf|::REF_ERR_FOREIGN);
+    param_fields[5u64].type_kind = |rf|::TYPE_PLAIN_BOOL;
+    assert_true(|rf|::validate_parameter_description_roster(@param_fields[..], 0u64) == |rf|::REF_ERR_FOREIGN);
+
+    // Valid CaseInfo 7-field roster.
+    mutable case_fields: [|rf|::RecordFieldRow; 7];
+    case_fields[0u64] = |rf|::RecordFieldRow {
+        name_id: |rf|::FNAME_MEMBER_IDENTITY,
+        type_kind: |rf|::TYPE_BYTES
+    };
+    case_fields[1u64] = |rf|::RecordFieldRow {
+        name_id: |rf|::FNAME_OWNER_IDENTITY,
+        type_kind: |rf|::TYPE_BYTES
+    };
+    case_fields[2u64] = |rf|::RecordFieldRow {
+        name_id: |rf|::FNAME_OWNER_APPLICATION,
+        type_kind: |rf|::TYPE_BYTES
+    };
+    case_fields[3u64] = |rf|::RecordFieldRow { name_id: |rf|::FNAME_NAME, type_kind: |rf|::TYPE_BYTES };
+    case_fields[4u64] = |rf|::RecordFieldRow {
+        name_id: |rf|::FNAME_DECLARATION_POSITION,
+        type_kind: |rf|::TYPE_PLAIN_U64
+    };
+    case_fields[5u64] = |rf|::RecordFieldRow {
+        name_id: |rf|::FNAME_STABLE_NUMBER,
+        type_kind: |rf|::TYPE_PLAIN_U64
+    };
+    case_fields[6u64] = |rf|::RecordFieldRow {
+        name_id: |rf|::FNAME_HAS_STABLE_NUMBER,
+        type_kind: |rf|::TYPE_PLAIN_BOOL
+    };
+    assert_true(|rf|::validate_member_description_roster(|rf|::RES_CASE_INFO, @case_fields[..], 0u64) == |rf|::REF_OK);
+
+    // Duplicate field fails.
+    case_fields[1u64].name_id = |rf|::FNAME_MEMBER_IDENTITY;
+    assert_true(|rf|::validate_member_description_roster(|rf|::RES_CASE_INFO, @case_fields[..], 0u64) == |rf|::REF_ERR_FOREIGN);
+
+    // Valid FieldInfo 11-field roster.
+    mutable field_fields: [|rf|::RecordFieldRow; 11];
+    field_fields[0u64] = |rf|::RecordFieldRow {
+        name_id: |rf|::FNAME_MEMBER_IDENTITY,
+        type_kind: |rf|::TYPE_BYTES
+    };
+    field_fields[1u64] = |rf|::RecordFieldRow {
+        name_id: |rf|::FNAME_CASE_IDENTITY,
+        type_kind: |rf|::TYPE_BYTES
+    };
+    field_fields[2u64] = |rf|::RecordFieldRow {
+        name_id: |rf|::FNAME_OWNER_IDENTITY,
+        type_kind: |rf|::TYPE_BYTES
+    };
+    field_fields[3u64] = |rf|::RecordFieldRow {
+        name_id: |rf|::FNAME_OWNER_APPLICATION,
+        type_kind: |rf|::TYPE_BYTES
+    };
+    field_fields[4u64] = |rf|::RecordFieldRow { name_id: |rf|::FNAME_NAME, type_kind: |rf|::TYPE_BYTES };
+    field_fields[5u64] = |rf|::RecordFieldRow {
+        name_id: |rf|::FNAME_QUALIFIED_TYPE,
+        type_kind: |rf|::TYPE_BYTES
+    };
+    field_fields[6u64] = |rf|::RecordFieldRow {
+        name_id: |rf|::FNAME_SOURCE_REVISION,
+        type_kind: |rf|::TYPE_BYTES
+    };
+    field_fields[7u64] = |rf|::RecordFieldRow {
+        name_id: |rf|::FNAME_DECLARATION_POSITION,
+        type_kind: |rf|::TYPE_PLAIN_U64
+    };
+    field_fields[8u64] = |rf|::RecordFieldRow {
+        name_id: |rf|::FNAME_STABLE_NUMBER,
+        type_kind: |rf|::TYPE_PLAIN_U64
+    };
+    field_fields[9u64] = |rf|::RecordFieldRow {
+        name_id: |rf|::FNAME_HAS_STABLE_NUMBER,
+        type_kind: |rf|::TYPE_PLAIN_BOOL
+    };
+    field_fields[10u64] = |rf|::RecordFieldRow {
+        name_id: |rf|::FNAME_IS_ERASED,
+        type_kind: |rf|::TYPE_PLAIN_BOOL
+    };
+    assert_true(|rf|::validate_member_description_roster(|rf|::RES_FIELD_INFO, @field_fields[..], 0u64) == |rf|::REF_OK);
+}
+
+public machine test_reflection_schema_callable_and_query_dispatch()
+    satisfies Stage05FloatAndReflectionTests::run
+    crashes? Trap
+    terminates?
+{
+    // Query dispatch: clean Schema succeeds; disallowed receiver fails; invisible fails.
+    let clean_call: |rf|::ReflectionCallFlags = |rf|::ReflectionCallFlags {
+        query_kind: |rf|::QUERY_SCHEMA,
+        has_receiver: false,
+        evidence_arg_count: 0u64,
+        has_static_requirement_dispatch: false,
+        has_build_selection: false,
+        has_quotient_operation: false,
+        has_private_layout_operation: false,
+        has_installed_interrupt_operation: false,
+        has_layout_query: false,
+        has_native_code_layout: false,
+        has_static_machine_parameter: false,
+        has_requirement_application: false,
+        has_exact_coercion_target: false,
+        acknowledges_suspend: false,
+        acknowledges_block: false,
+        direct_selection_ok: true,
+        visible_ok: true
+    };
+    let disp: |rf|::QueryDispatchResult = |rf|::dispatch_declaration_query(clean_call);
+    assert_true(disp.status == |rf|::REF_OK);
+    assert_true(disp.result_kind == |rf|::RES_TYPE_SCHEMA);
+
+    mutable with_recv: |rf|::ReflectionCallFlags = clean_call;
+    with_recv.has_receiver = true;
+    assert_true(|rf|::dispatch_declaration_query(with_recv).status == |rf|::REF_ERR_FOREIGN);
+
+    // Schema description: rigid open emits empty bytes; visibility error classifies as Violation.
+    mutable storage_fields: [|rf|::RecordFieldRow; 1];
+    storage_fields[0u64] = |rf|::RecordFieldRow { name_id: |rf|::FNAME_STORAGE, type_kind: |rf|::TYPE_BYTES };
+
+    let rigid_open: |rf|::SchemaQueryResult = |rf|::validate_schema_description(
+        |rf|::SchemaQueryInput {
+            result_kind: |rf|::RES_TYPE_SCHEMA,
+            runtime_arg_count: 0u64,
+            runtime_arg_is_type_expr: false,
+            static_arg_count: 1u64,
+            static_arg_valid_type_only: true,
+            type_ref_valid: true,
+            is_rigid: true,
+            index_is_closed: false,
+            schema_graph_ok: false,
+            schema_error_is_visibility_or_quotient: false,
+            result_vocab_matches: true,
+            case_count: 0u64
+        },
+        @storage_fields[..]
+    );
+    assert_true(rigid_open.status == |rf|::REF_OK);
+    assert_true(rigid_open.emitted_empty_rigid_bytes);
+
+    let vis_err: |rf|::SchemaQueryResult = |rf|::validate_schema_description(
+        |rf|::SchemaQueryInput {
+            result_kind: |rf|::RES_FIELD_COLLECTION,
+            runtime_arg_count: 1u64,
+            runtime_arg_is_type_expr: true,
+            static_arg_count: 0u64,
+            static_arg_valid_type_only: false,
+            type_ref_valid: true,
+            is_rigid: false,
+            index_is_closed: true,
+            schema_graph_ok: false,
+            schema_error_is_visibility_or_quotient: true,
+            result_vocab_matches: true,
+            case_count: 0u64
+        },
+        @storage_fields[..]
+    );
+    assert_true(vis_err.status == |rf|::REF_ERR_VIOLATION);
+
+    // CallableInfo selects unique Machine case and maps exact 3 identity fields.
+    mutable cases: [|rf|::CaseHeaderRow; 2];
+    cases[0u64] = |rf|::CaseHeaderRow {
+        case_kind: |rf|::CASE_REQUIREMENT,
+        field_start: 0u64,
+        field_count: 3u64
+    };
+    cases[1u64] = |rf|::CaseHeaderRow {
+        case_kind: |rf|::CASE_MACHINE,
+        field_start: 3u64,
+        field_count: 3u64
+    };
+
+    mutable cfields: [|rf|::RecordFieldRow; 6];
+    cfields[0u64] = |rf|::RecordFieldRow {
+        name_id: |rf|::FNAME_DECLARATION_IDENTITY,
+        type_kind: |rf|::TYPE_BYTES
+    };
+    cfields[1u64] = |rf|::RecordFieldRow {
+        name_id: |rf|::FNAME_CALLABLE_IDENTITY,
+        type_kind: |rf|::TYPE_BYTES
+    };
+    cfields[2u64] = |rf|::RecordFieldRow {
+        name_id: |rf|::FNAME_SOURCE_REVISION,
+        type_kind: |rf|::TYPE_BYTES
+    };
+    cfields[3u64] = |rf|::RecordFieldRow {
+        name_id: |rf|::FNAME_SOURCE_REVISION,
+        type_kind: |rf|::TYPE_BYTES
+    };
+    cfields[4u64] = |rf|::RecordFieldRow {
+        name_id: |rf|::FNAME_DECLARATION_IDENTITY,
+        type_kind: |rf|::TYPE_BYTES
+    };
+    cfields[5u64] = |rf|::RecordFieldRow {
+        name_id: |rf|::FNAME_CALLABLE_IDENTITY,
+        type_kind: |rf|::TYPE_BYTES
+    };
+
+    let cal_res: |rf|::CallableQueryResult = |rf|::validate_callable_description(
+        |rf|::CallableQueryInput {
+            machine_arg_count: 0u64,
+            runtime_arg_count: 1u64,
+            operand_valid: true,
+            author_span_present: true,
+            selected_in_author_scope: true,
+            is_requirement: false,
+            result_vocab_matches: true
+        },
+        @cases[..],
+        @cfields[..]
+    );
+    assert_true(cal_res.status == |rf|::REF_OK);
+    assert_true(cal_res.case_index == 1u64);
+    assert_true(cal_res.pos_decl == 1u64);
+    assert_true(cal_res.pos_callable == 2u64);
+    assert_true(cal_res.pos_rev == 0u64);
+}
