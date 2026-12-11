@@ -866,3 +866,104 @@ machine g8_case_payload_keeps_tag(
     let refused: bool = !|psi|::append_checked_ir_to_psi(prog, ir, cs, m);
     require_true(preserved && refused);
 }
+
+machine g9_activation_claim_owns_view(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    m: @mutable |pw_cod|::PsiModule,
+    st: @mutable |pw_cod|::PsiExecState
+)
+    satisfies PsiParityTests::run
+    crashes? Trap
+    terminates?
+{
+    reset_clean(prog, ir, cs, m, 1, |fir|::TY_U8);
+    let claim: u16 = |fir|::TY_DATA_BASE + 1;
+    prog.decls[1].kind = |arena|::DECL_DATA;
+    prog.decls[1].flags = |arena|::FLAG_BOUNDARY_OP;
+    prog.decls[1].byte_size = 16;
+    prog.decls[1].align = 8;
+    m.decl_byte_sizes[1] = 16;
+    let backing: u64 = view_array_place(ir, |fir|::TY_U8, 8, 8);
+    let header: u64 = claim_test_place(ir, |fir|::TY_SLICE, 16);
+    let owner: u64 = claim_test_place(ir, claim, 16);
+    let ref_place: u64 = claim_test_place(ir, |fir|::TY_BORROW_MUT, 8);
+    let slice_place: u64 = claim_test_place(ir, |fir|::TY_SLICE, 16);
+    let zero: u64 = add_c(ir, |fir|::TY_U64, 0);
+    let two: u64 = add_c(ir, |fir|::TY_U64, 2);
+    let three: u64 = add_c(ir, |fir|::TY_U64, 3);
+    let observed: u64 = add_c(ir, |fir|::TY_U8, 37);
+    let initial: u64 = add_v(ir, |fir|::VAL_OP_RESULT, |fir|::TY_SLICE);
+    _ = |fir|::push_inst(
+        ir,
+        |fir|::Inst {
+            op: |fir|::OP_MAKE_SUBSLICE,
+            type_id: |fir|::TY_SLICE,
+            dst: initial,
+            arg0: backing,
+            arg1: header,
+            imm: ((zero & 65535) << 16) | (three & 65535),
+            src_tok: 0
+        },
+        0
+    );
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: claim, dst: owner, arg0: initial, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let borrowed: u64 = add_v(ir, |fir|::VAL_OP_RESULT, |fir|::TY_BORROW_MUT);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_BORROW, type_id: |fir|::TY_BORROW_MUT, dst: borrowed, arg0: owner, arg1: 0, imm: 1, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_BORROW_MUT, dst: ref_place, arg0: borrowed, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let bytes: u64 = add_v(ir, |fir|::VAL_OP_RESULT, |fir|::TY_SLICE);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_DEREF_READ, type_id: |fir|::TY_SLICE, dst: bytes, arg0: ref_place, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_SLICE, dst: slice_place, arg0: bytes, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let len: u64 = add_v(ir, |fir|::VAL_OP_RESULT, |fir|::TY_U64);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_SLICE_LEN, type_id: |fir|::TY_U64, dst: len, arg0: slice_place, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(
+        ir,
+        |fir|::Inst {
+            op: |fir|::OP_SLICE_WRITE,
+            type_id: |fir|::TY_U8,
+            dst: slice_place,
+            arg0: two,
+            arg1: observed,
+            imm: 0,
+            src_tok: 0
+        },
+        0
+    );
+    let read: u64 = add_v(ir, |fir|::VAL_OP_RESULT, |fir|::TY_U8);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_INDEX_READ, type_id: |fir|::TY_U8, dst: read, arg0: backing, arg1: two, imm: 0, src_tok: 0 }, 0);
+    let ret: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U8, dst: 0, arg0: read, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |fir|::push_block(ir, |fir|::Block { first_inst: 1, inst_count: ret, term_inst: ret }, 0);
+    m.entry_machine_id = 1;
+    let appended: bool = |psi|::append_checked_ir_to_psi(prog, ir, cs, m);
+    let run: |pw_cod|::PsiExecResult = |psi|::run_psi_module(m, 1000, st);
+    require_true(appended && run.outcome == |pw_cod|::PSI_OUTCOME_RETURNED && run.exit_code == 37 && |pw_cod|::get_val(st, 0, len) == 3);
+}
+
+machine claim_test_place(
+    ir: @mutable |fir|::FlatIR,
+    ty: u16,
+    size: u64
+) -> u64
+    terminates?
+{
+    |fir|::push_place_sized(
+        ir,
+        |fir|::Place {
+            kind: |fir|::PLACE_LOCAL,
+            mutable_flag: 1,
+            copy_kind: |arena|::COPY_COPY,
+            lifetime_origin: 0,
+            type_id: ty,
+            elem_type: |fir|::TY_U8,
+            name_start: 0,
+            name_len: 0,
+            byte_offset: 0,
+            check_slot: 0,
+            field_count: 1
+        },
+        size,
+        8,
+        0
+    )
+}
