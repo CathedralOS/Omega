@@ -320,9 +320,12 @@ impl ReachedSolver<'_, '_> {
         };
         let mut sites = Vec::with_capacity(indices.len());
         let mut operations = Vec::new();
-        for &occ_idx in indices {
-            let site = body.invocations[occ_idx].site;
-            let invocation = self.program.bound(body.invocation(site)?)?.into_owned();
+        for &occurrence_index in indices {
+            let stored = body.invocations[occurrence_index]
+                .value
+                .as_ref()
+                .map_err(|reason| *reason)?;
+            let invocation = self.program.bound(stored)?.into_owned();
             if let Some(operation) = invocation.operation
                 && !insert_ordered(&mut operations, operation)
             {
@@ -640,7 +643,11 @@ pub fn reachable_callable_invocations_with_roots<'p>(
         break;
     }
     let mut invocations = solver.invocations;
-    invocations.sort_unstable_by_key(|row| (row.caller, row.invocation.site));
+    if invocations.windows(2).any(|pair| {
+        (pair[0].caller, pair[0].invocation.site) > (pair[1].caller, pair[1].invocation.site)
+    }) {
+        invocations.sort_unstable_by_key(|row| (row.caller, row.invocation.site));
+    }
     for row in invocations.iter_mut() {
         if let ReachedCallableTarget::Callable(values) = &mut row.target {
             let CallableInvocationTarget::Value(_, contract) = row.invocation.target else {

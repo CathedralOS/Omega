@@ -69,13 +69,22 @@ impl PackageCallableSites {
                 Some(field),
             )
             .ok_or("package callable write has no storage path")?;
-            match self.writes.binary_search_by(|(p, loc, _, _)| {
-                p.cmp(&position).then_with(|| loc.cmp(&location))
+            if self.writes.last().is_none_or(|(last_pos, last_loc, _, _)| {
+                last_pos
+                    .cmp(&position)
+                    .then_with(|| last_loc.cmp(&location))
+                    .is_lt()
             }) {
-                Ok(_) => return Err("package callable field has two writes at one site"),
-                Err(idx) => self
-                    .writes
-                    .insert(idx, (position, location, public, actual)),
+                self.writes.push((position, location, public, actual));
+            } else {
+                match self.writes.binary_search_by(|(p, loc, _, _)| {
+                    p.cmp(&position).then_with(|| loc.cmp(&location))
+                }) {
+                    Ok(_) => return Err("package callable field has two writes at one site"),
+                    Err(insert_index) => self
+                        .writes
+                        .insert(insert_index, (position, location, public, actual)),
+                }
             }
         }
         Ok(())
@@ -103,6 +112,19 @@ impl PackageCallableSites {
             {
                 return Err("package call names an invalid opened argument");
             }
+        }
+        if self
+            .calls
+            .last()
+            .is_none_or(|last_call| last_call.operation < operation)
+        {
+            self.calls.push(OpenedCall {
+                operation,
+                contract,
+                admitted,
+                stored_arguments,
+            });
+            return Ok(());
         }
         let Err(index) = self
             .calls

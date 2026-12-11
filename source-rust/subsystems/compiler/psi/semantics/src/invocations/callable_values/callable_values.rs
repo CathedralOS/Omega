@@ -40,6 +40,10 @@ pub use terminal_psi::execution::callable_reach::{
 };
 
 fn insert_ordered<T: Ord>(values: &mut Vec<T>, value: T) -> bool {
+    if values.last().is_none_or(|last| *last < value) {
+        values.push(value);
+        return true;
+    }
     match values.binary_search(&value) {
         Ok(_) => false,
         Err(position) => {
@@ -143,6 +147,14 @@ impl CallableValueBody {
         edge: EdgeId,
         actions: Vec<terminal_psi::TerminalAffineCleanupAction>,
     ) -> Option<Vec<terminal_psi::TerminalAffineCleanupAction>> {
+        if self
+            .cleanup_actions
+            .last()
+            .is_none_or(|(last_edge, _)| *last_edge < edge)
+        {
+            self.cleanup_actions.push((edge, actions));
+            return None;
+        }
         match self
             .cleanup_actions
             .binary_search_by_key(&edge, |(edge, _)| *edge)
@@ -159,6 +171,14 @@ impl CallableValueBody {
     }
 
     pub fn retain_structural_result(&mut self, position: DescriptorPosition, place: PlaceId) {
+        if self
+            .structural_results
+            .last()
+            .is_none_or(|(last_position, _)| *last_position < position)
+        {
+            self.structural_results.push((position, place));
+            return;
+        }
         match self
             .structural_results
             .binary_search_by_key(&position, |(position, _)| *position)
@@ -181,15 +201,27 @@ impl CallableValueBody {
         position: DescriptorPosition,
         invocation: CallableValueResult<CallableInvocation>,
     ) -> CallableValueResult<()> {
-        let Err(index) = self.invocations.binary_search_by_key(&site, |row| row.site) else {
-            return Err("callable invocation has an ambiguous source occurrence identity");
-        };
         if invocation
             .as_ref()
             .is_ok_and(|invocation| invocation.site != site || invocation.position != position)
         {
             return Err("callable invocation changed its source occurrence identity");
         }
+        if self
+            .invocations
+            .last()
+            .is_none_or(|last_row| last_row.site < site)
+        {
+            self.invocations.push(CallableInvocationRecord {
+                site,
+                position,
+                value: invocation,
+            });
+            return Ok(());
+        }
+        let Err(index) = self.invocations.binary_search_by_key(&site, |row| row.site) else {
+            return Err("callable invocation has an ambiguous source occurrence identity");
+        };
         self.invocations.insert(
             index,
             CallableInvocationRecord {
@@ -256,6 +288,18 @@ impl CallableValueBody {
         definition: CallableDefinition,
         entry_parameter: bool,
     ) -> CallableValueResult<()> {
+        if self
+            .values
+            .last()
+            .is_none_or(|last_row| last_row.value < value)
+        {
+            self.values.push(CallableValueDefinition {
+                value,
+                scalar_type,
+                definition,
+            });
+            return Ok(());
+        }
         let position = match self.values.binary_search_by_key(&value, |row| row.value) {
             Ok(position) => {
                 let previous = &self.values[position];
