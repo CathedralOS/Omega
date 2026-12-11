@@ -174,9 +174,6 @@ pub(super) fn publish(
             applied_requirement: row.requirement,
         });
     }
-    if demands.is_empty() {
-        return Ok(Vec::new());
-    }
     demands.sort_unstable_by_key(|demand| {
         (
             demand.key,
