@@ -1,5 +1,21 @@
 use super::*;
 
+fn structural_type_index(
+    structural_types: &[terminal_psi::StructuralTypeDeclaration],
+    id: StructuralTypeId,
+) -> Option<usize> {
+    if let Some(probe) = usize::try_from(id.get())
+        .ok()
+        .and_then(|raw| raw.checked_sub(1))
+        && structural_types
+            .get(probe)
+            .is_some_and(|decl| decl.id == id)
+    {
+        return Some(probe);
+    }
+    structural_types.iter().position(|decl| decl.id == id)
+}
+
 impl Program<'_> {
     /// Patch `StructuralRecordStorage::AccessView` / `Accessor` and field direct byte offsets
     /// onto `module.types.structural_types`.
@@ -19,12 +35,9 @@ impl Program<'_> {
                 .size
                 .ok_or_else(|| malformed("access view placement lost its fixed byte size"))?;
             let layout_align = view.placement.layout().align;
-            let carrier_decl = module
-                .types
-                .structural_types
-                .iter_mut()
-                .find(|decl| decl.id == view.carrier)
+            let carrier_index = structural_type_index(&module.types.structural_types, view.carrier)
                 .ok_or_else(|| malformed("access view carrier is absent from structural types"))?;
+            let carrier_decl = &mut module.types.structural_types[carrier_index];
             let StructuralTypeShape::Record { fields, storage } = &mut carrier_decl.shape else {
                 return Err(malformed("access view carrier is not a record"));
             };
@@ -42,12 +55,12 @@ impl Program<'_> {
                 });
             }
             for field in &view.fields {
-                let accessor_decl = module
-                    .types
-                    .structural_types
-                    .iter_mut()
-                    .find(|decl| decl.id == field.accessor_leaf)
-                    .ok_or_else(|| malformed("accessor leaf is absent from structural types"))?;
+                let accessor_index =
+                    structural_type_index(&module.types.structural_types, field.accessor_leaf)
+                        .ok_or_else(|| {
+                            malformed("accessor leaf is absent from structural types")
+                        })?;
+                let accessor_decl = &mut module.types.structural_types[accessor_index];
                 let StructuralTypeShape::Record { storage, .. } = &mut accessor_decl.shape else {
                     return Err(malformed("accessor leaf is not a record"));
                 };
@@ -109,7 +122,7 @@ impl Program<'_> {
         diagnostic: MachineId,
         module: &mut TerminalModule,
     ) -> Checked<()> {
-        if self.access_views.is_empty() {
+        if self.access_views.is_empty() || module.access.access_view_plans.is_empty() {
             return Ok(());
         }
         let malformed = |detail| foreign(diagnostic, detail);
@@ -121,12 +134,21 @@ impl Program<'_> {
                 let Some(declaration) = &machine.declaration else {
                     continue;
                 };
+                if !machine.structural_parameters.iter().any(|parameter| {
+                    parameter.access != StructuralAccess::Owned
+                        && module
+                            .access
+                            .access_view_plans
+                            .iter()
+                            .any(|plan| plan.carrier == parameter.structural_type)
+                }) {
+                    continue;
+                }
                 let machine_symbol = self.symbols.get(machine.id).copied();
-                let source_params: Vec<_> = machine_symbol
+                let source_params = machine_symbol
                     .and_then(|sym| self.typed.machine_by_symbol(sym))
                     .and_then(|m| self.typed.machine_states(m).first())
-                    .map(|state| self.typed.state_parameters(state).to_vec())
-                    .unwrap_or_default();
+                    .map(|state| self.typed.state_parameters(state));
 
                 // Map runtime structural parameter position back to source formal position.
                 let sig_borrowed: Vec<_> = self
@@ -160,17 +182,17 @@ impl Program<'_> {
                     else {
                         continue;
                     };
-                    let carrier_decl = module
-                        .types
-                        .structural_types
-                        .iter()
-                        .find(|row| row.id == parameter.structural_type)
-                        .ok_or_else(|| malformed("access view input carrier is missing"))?;
+                    let carrier_index = structural_type_index(
+                        &module.types.structural_types,
+                        parameter.structural_type,
+                    )
+                    .ok_or_else(|| malformed("access view input carrier is missing"))?;
+                    let carrier_decl = &module.types.structural_types[carrier_index];
                     let source_pos = sig_borrowed
                         .get(runtime_position)
                         .copied()
                         .unwrap_or(runtime_position);
-                    let source_param = source_params.get(source_pos);
+                    let source_param = source_params.and_then(|params| params.get(source_pos));
                     let source_param_text = source_param
                         .map(|p| {
                             self.typed
@@ -204,7 +226,9 @@ impl Program<'_> {
                     });
                 }
             }
-            inputs.sort_unstable_by_key(|row| (row.machine, row.runtime_position));
+            if inputs.len() > 1 {
+                inputs.sort_unstable_by_key(|row| (row.machine, row.runtime_position));
+            }
             module.access.access_view_inputs = inputs;
             Ok(())
         })();
