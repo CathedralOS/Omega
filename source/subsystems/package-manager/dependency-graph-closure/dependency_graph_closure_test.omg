@@ -1,0 +1,424 @@
+// Functional tests for `pm_dependency_graph_closure` (`graph.rs`, `git_pins.rs`, `accepted.rs`).
+
+use closure_and_pins.omg as cg;
+
+public data ClosureTestBufs {
+    nodes: [|cg|::ClosureNode; 16];
+    edges: [|cg|::ClosureEdge; 32];
+    cycle_out: [u32; 17];
+    reach_out: [u32; 16];
+    pins: [|cg|::GitPinRecord; 4];
+    accepted_keys: [u32; 8];
+    update_keys: [u32; 4];
+    locked_a: [|cg|::LockedPackageEntry; 4];
+    locked_b: [|cg|::LockedPackageEntry; 4];
+}
+
+public trait DependencyGraphClosureTests {
+    machine run(
+        bufs: @mutable ClosureTestBufs
+    )
+        crashes? Trap;
+}
+
+public data TestFn = machine(bufs: @mutable ClosureTestBufs) crashes? Trap;
+
+public machine with_closure_bufs<const Test: TestFn>()
+    crashes? Trap
+{
+    mutable bufs: ClosureTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+// Test 1: Closure validation (valid DAG, all 8 error flags, exact cycle extraction, purpose-filtered reachability).
+machine test_closure_validation_cycle_and_reachability(
+    bufs: @mutable ClosureTestBufs
+)
+    satisfies DependencyGraphClosureTests::run
+    crashes? Trap
+{
+    // Valid DAG: root(1) -> [Product: 2 (alias 20), Build: 3 (alias 20)], 2 -> [Product: 4]
+    // Notice alias 20 repeated across Product & Build is ALLOWED!
+    bufs.edges[0u64] = |cg|::ClosureEdge {
+        purpose: |cg|::PURPOSE_PRODUCT,
+        dependency_index: 0u64,
+        alias_id: 20u32,
+        target_key: 2u32
+    };
+    bufs.edges[1u64] = |cg|::ClosureEdge {
+        purpose: |cg|::PURPOSE_BUILD,
+        dependency_index: 0u64,
+        alias_id: 20u32,
+        target_key: 3u32
+    };
+    bufs.edges[2u64] = |cg|::ClosureEdge {
+        purpose: |cg|::PURPOSE_PRODUCT,
+        dependency_index: 0u64,
+        alias_id: 40u32,
+        target_key: 4u32
+    };
+    bufs.nodes[0u64] = |cg|::ClosureNode {
+        key_id: 1u32,
+        resolution_hash: 10u64,
+        edges_start: 0u64,
+        edges_len: 2u64
+    };
+    bufs.nodes[1u64] = |cg|::ClosureNode {
+        key_id: 2u32,
+        resolution_hash: 20u64,
+        edges_start: 2u64,
+        edges_len: 1u64
+    };
+    bufs.nodes[2u64] = |cg|::ClosureNode {
+        key_id: 3u32,
+        resolution_hash: 30u64,
+        edges_start: 0u64,
+        edges_len: 0u64
+    };
+    bufs.nodes[3u64] = |cg|::ClosureNode {
+        key_id: 4u32,
+        resolution_hash: 40u64,
+        edges_start: 0u64,
+        edges_len: 0u64
+    };
+
+    let ok: |cg|::ClosureValidationResult = |cg|::validate_package_closure(
+        1u32,
+        |cg|::ROLE_APPLICATION,
+        @bufs.nodes[..],
+        4u64,
+        @bufs.edges[0u64..3u64],
+        @mutable bufs.cycle_out
+    );
+    require_true(ok.error_mask == 0u32 && ok.cycle_len == 0u64);
+
+    // Product-only reachability from root(1): [1, 2, 4] (excludes Build-only 3!)
+    let r_prod: u64 = |cg|::reachable_packages(1u32, @bufs.nodes[..], 4u64, @bufs.edges[0u64..3u64], |cg|::PURPOSE_PRODUCT, @mutable bufs.reach_out);
+    require_true(r_prod == 3u64 && bufs.reach_out[0u64] == 1u32 && bufs.reach_out[1u64] == 2u32 && bufs.reach_out[2u64] == 4u32);
+
+    // Invalid root role (Workspace), duplicate package (node 4 == key 3 same res), conflicting resolution (node 5 == key 2 diff res),
+    // unreachable node (node 6 == key 99), missing target (edge 3 -> 777), duplicate Product alias on node 0
+    bufs.edges[1u64].purpose = |cg|::PURPOSE_PRODUCT; // now duplicate Product alias 20 on node 0!
+    bufs.edges[3u64] = |cg|::ClosureEdge {
+        purpose: |cg|::PURPOSE_PRODUCT,
+        dependency_index: 0u64,
+        alias_id: 99u32,
+        target_key: 777u32
+    };
+    bufs.nodes[4u64] = |cg|::ClosureNode {
+        key_id: 3u32,
+        resolution_hash: 30u64,
+        edges_start: 0u64,
+        edges_len: 0u64
+    };
+    bufs.nodes[5u64] = |cg|::ClosureNode {
+        key_id: 2u32,
+        resolution_hash: 999u64,
+        edges_start: 0u64,
+        edges_len: 0u64
+    };
+    bufs.nodes[6u64] = |cg|::ClosureNode {
+        key_id: 99u32,
+        resolution_hash: 99u64,
+        edges_start: 3u64,
+        edges_len: 1u64
+    };
+
+    let bad: |cg|::ClosureValidationResult = |cg|::validate_package_closure(
+        1u32,
+        |cg|::ROLE_WORKSPACE,
+        @bufs.nodes[..],
+        7u64,
+        @bufs.edges[0u64..4u64],
+        @mutable bufs.cycle_out
+    );
+    let expected_bits: u32 = |cg|::ERR_BIT_INVALID_ROOT_ROLE | |cg|::ERR_BIT_DUPLICATE_PACKAGE | |cg|::ERR_BIT_CONFLICTING_RESOLUTION | |cg|::ERR_BIT_DUPLICATE_ALIAS | |cg|::ERR_BIT_MISSING_TARGET | |cg|::ERR_BIT_UNREACHABLE_PACKAGE;
+    require_true((bad.error_mask & expected_bits) == expected_bits);
+
+    // Cycle extraction: 1 -> 2 -> 3 -> 2 produces exact cycle [2, 3, 2]
+    bufs.edges[0u64] = |cg|::ClosureEdge {
+        purpose: |cg|::PURPOSE_PRODUCT,
+        dependency_index: 0u64,
+        alias_id: 1u32,
+        target_key: 2u32
+    };
+    bufs.edges[1u64] = |cg|::ClosureEdge {
+        purpose: |cg|::PURPOSE_PRODUCT,
+        dependency_index: 0u64,
+        alias_id: 2u32,
+        target_key: 3u32
+    };
+    bufs.edges[2u64] = |cg|::ClosureEdge {
+        purpose: |cg|::PURPOSE_PRODUCT,
+        dependency_index: 0u64,
+        alias_id: 3u32,
+        target_key: 2u32
+    };
+    bufs.nodes[0u64] = |cg|::ClosureNode {
+        key_id: 1u32,
+        resolution_hash: 1u64,
+        edges_start: 0u64,
+        edges_len: 1u64
+    };
+    bufs.nodes[1u64] = |cg|::ClosureNode {
+        key_id: 2u32,
+        resolution_hash: 2u64,
+        edges_start: 1u64,
+        edges_len: 1u64
+    };
+    bufs.nodes[2u64] = |cg|::ClosureNode {
+        key_id: 3u32,
+        resolution_hash: 3u64,
+        edges_start: 2u64,
+        edges_len: 1u64
+    };
+    let cyc: |cg|::ClosureValidationResult = |cg|::validate_package_closure(
+        1u32,
+        |cg|::ROLE_PACKAGE,
+        @bufs.nodes[..],
+        3u64,
+        @bufs.edges[0u64..3u64],
+        @mutable bufs.cycle_out
+    );
+    require_true((cyc.error_mask & |cg|::ERR_BIT_DEPENDENCY_CYCLE) != 0u32);
+    require_true(cyc.cycle_len == 3u64 && bufs.cycle_out[0u64] == 2u32 && bufs.cycle_out[1u64] == 3u32 && bufs.cycle_out[2u64] == 2u32);
+}
+
+// Test 2: GitDependencyPins & GitResolutionOptions (mirrors `git_pins.rs::tests`).
+machine test_git_pins_and_offline_commit_policy(
+    bufs: @mutable ClosureTestBufs
+)
+    satisfies DependencyGraphClosureTests::run
+    crashes? Trap
+{
+    let sha1_hex: [u8; 40] = "72bc01f59de8a314c60155e8c3b7474b261490fe";
+    let floating: [u8; 6] = "stable";
+    let short_hex: [u8; 12] = "72bc01f59de8";
+
+    // Without pins: full 40-hex commit accepted offline (ACQ_OFFLINE) and online (ACQ_ALLOW_FETCH)
+    let off_ok: |cg|::GitExactRevisionResult = |cg|::resolve_git_exact_revision(
+        false,
+        @bufs.pins[..],
+        0u64,
+        @bufs.update_keys[..],
+        0u64,
+        |cg|::ACQ_LOCKED_CACHE_ONLY,
+        true,
+        1u32,
+        10u32,
+        20u32,
+        @sha1_hex[..],
+        777u64
+    );
+    require_true(off_ok.status == |cg|::GIT_RES_EXACT && off_ok.commit_id == 777u64 && !off_ok.has_tree && off_ok.acquisition == |cg|::ACQ_OFFLINE);
+
+    let on_ok: |cg|::GitExactRevisionResult = |cg|::resolve_git_exact_revision(
+        false,
+        @bufs.pins[..],
+        0u64,
+        @bufs.update_keys[..],
+        0u64,
+        |cg|::ACQ_LOCKED_CACHE_ONLY,
+        false,
+        1u32,
+        10u32,
+        20u32,
+        @sha1_hex[..],
+        777u64
+    );
+    require_true(on_ok.status == |cg|::GIT_RES_EXACT && on_ok.acquisition == |cg|::ACQ_ALLOW_FETCH);
+
+    // Floating or short commit refused offline, returns None online
+    let off_flt: |cg|::GitExactRevisionResult = |cg|::resolve_git_exact_revision(
+        false,
+        @bufs.pins[..],
+        0u64,
+        @bufs.update_keys[..],
+        0u64,
+        |cg|::ACQ_LOCKED_CACHE_ONLY,
+        true,
+        1u32,
+        10u32,
+        20u32,
+        @floating[..],
+        0u64
+    );
+    require_true(off_flt.status == |cg|::GIT_ERR_OFFLINE_NEEDS_FULL_COMMIT);
+
+    let on_short: |cg|::GitExactRevisionResult = |cg|::resolve_git_exact_revision(
+        false,
+        @bufs.pins[..],
+        0u64,
+        @bufs.update_keys[..],
+        0u64,
+        |cg|::ACQ_LOCKED_CACHE_ONLY,
+        false,
+        1u32,
+        10u32,
+        20u32,
+        @short_hex[..],
+        0u64
+    );
+    require_true(on_short.status == |cg|::GIT_RES_NONE);
+
+    // Pin update validation: unknown & duplicate rejected
+    bufs.accepted_keys[0u64] = 1u32;
+    bufs.accepted_keys[1u64] = 2u32;
+    bufs.update_keys[0u64] = 9u32;
+    let init_unk: |cg|::GitPinInitResult = |cg|::validate_git_pin_updates(@bufs.accepted_keys[..], 2u64, @bufs.update_keys[..], 1u64);
+    require_true(init_unk.status == |cg|::PIN_INIT_ERR_UNKNOWN_PACKAGE && init_unk.bad_key == 9u32);
+
+    bufs.update_keys[0u64] = 2u32;
+    bufs.update_keys[1u64] = 2u32;
+    let init_dup: |cg|::GitPinInitResult = |cg|::validate_git_pin_updates(@bufs.accepted_keys[..], 2u64, @bufs.update_keys[..], 2u64);
+    require_true(init_dup.status == |cg|::PIN_INIT_ERR_DUPLICATE_PACKAGE && init_dup.bad_key == 2u32);
+
+    // With pins: returns pinned (commit, tree), bypasses pin when lineage is selected for update, refuses disagreeing pins
+    bufs.pins[0u64] = |cg|::GitPinRecord {
+        locator_id: 10u32,
+        revision_id: 20u32,
+        is_git_resolution: true,
+        commit_id: 555u64,
+        tree_id: 666u64
+    };
+    let pinned: |cg|::GitExactRevisionResult = |cg|::resolve_git_exact_revision(
+        true,
+        @bufs.pins[..],
+        1u64,
+        @bufs.update_keys[..],
+        0u64,
+        |cg|::ACQ_LOCKED_CACHE_ONLY,
+        false,
+        1u32,
+        10u32,
+        20u32,
+        @floating[..],
+        0u64
+    );
+    require_true(pinned.status == |cg|::GIT_RES_EXACT && pinned.commit_id == 555u64 && pinned.has_tree && pinned.tree_id == 666u64 && pinned.acquisition == |cg|::ACQ_LOCKED_CACHE_ONLY);
+
+    bufs.update_keys[0u64] = 1u32;
+    let refreshed: |cg|::GitExactRevisionResult = |cg|::resolve_git_exact_revision(
+        true,
+        @bufs.pins[..],
+        1u64,
+        @bufs.update_keys[..],
+        1u64,
+        |cg|::ACQ_LOCKED_CACHE_ONLY,
+        false,
+        1u32,
+        10u32,
+        20u32,
+        @floating[..],
+        0u64
+    );
+    require_true(refreshed.status == |cg|::GIT_RES_NONE);
+
+    bufs.pins[1u64] = |cg|::GitPinRecord {
+        locator_id: 10u32,
+        revision_id: 20u32,
+        is_git_resolution: true,
+        commit_id: 999u64,
+        tree_id: 666u64
+    };
+    let disagree: |cg|::GitExactRevisionResult = |cg|::resolve_git_exact_revision(
+        true,
+        @bufs.pins[..],
+        2u64,
+        @bufs.update_keys[..],
+        0u64,
+        |cg|::ACQ_LOCKED_CACHE_ONLY,
+        false,
+        1u32,
+        10u32,
+        20u32,
+        @floating[..],
+        0u64
+    );
+    require_true(disagree.status == |cg|::GIT_ERR_PIN_DISAGREEMENT);
+}
+
+// Test 3: Accepted-source build activation and mutable local graph matching (`accepted.rs`).
+machine test_accepted_source_activation_and_mutable_local_match(
+    bufs: @mutable ClosureTestBufs
+)
+    satisfies DependencyGraphClosureTests::run
+    crashes? Trap
+{
+    bufs.locked_a[0u64] = |cg|::LockedPackageEntry {
+        key_id: 1u32,
+        lineage_id: 10u32,
+        navigation_id: 1u32,
+        resolution_hash: 100u64,
+        projection_hash: 500u64
+    };
+    bufs.locked_a[1u64] = |cg|::LockedPackageEntry {
+        key_id: 2u32,
+        lineage_id: 20u32,
+        navigation_id: 1u32,
+        resolution_hash: 200u64,
+        projection_hash: 600u64
+    };
+
+    // Build activation admission
+    require_true(|cg|::admit_locked_build_activation(@bufs.locked_a[..], 2u64, 20u32, 1u32, 200u64) == |cg|::ADMIT_OK);
+    require_true(|cg|::admit_locked_build_activation(@bufs.locked_a[..], 2u64, 20u32, 1u32, 201u64) == |cg|::ADMIT_ERR_SOURCE_CHANGED);
+    require_true(|cg|::admit_locked_build_activation(@bufs.locked_a[..], 2u64, 99u32, 1u32, 200u64) == |cg|::ADMIT_ERR_UNRECORDED_SOURCE);
+
+    // Mutable local graph matching: root resolution hash MAY change while non-root must stay identical
+    bufs.locked_b[0u64] = |cg|::LockedPackageEntry {
+        key_id: 1u32,
+        lineage_id: 10u32,
+        navigation_id: 1u32,
+        resolution_hash: 999u64,
+        projection_hash: 500u64
+    };
+    bufs.locked_b[1u64] = bufs.locked_a[1u64];
+    require_true(|cg|::mutable_local_graph_matches(
+        42u64,
+        42u64,
+        7u32,
+        7u32,
+        |cg|::ROLE_APPLICATION,
+        |cg|::ROLE_APPLICATION,
+        1u32,
+        1u32,
+        @bufs.locked_a[..],
+        2u64,
+        @bufs.locked_b[..],
+        2u64,
+        true
+    ));
+
+    // Non-root resolution change must mismatch!
+    bufs.locked_b[1u64].resolution_hash = 201u64;
+    require_true(!|cg|::mutable_local_graph_matches(
+        42u64,
+        42u64,
+        7u32,
+        7u32,
+        |cg|::ROLE_APPLICATION,
+        |cg|::ROLE_APPLICATION,
+        1u32,
+        1u32,
+        @bufs.locked_a[..],
+        2u64,
+        @bufs.locked_b[..],
+        2u64,
+        true
+    ));
+}

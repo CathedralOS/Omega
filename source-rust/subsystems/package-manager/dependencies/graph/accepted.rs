@@ -46,12 +46,18 @@ pub(crate) fn admit_locked_issued_source_request(
 ) -> Result<(), String> {
     let mut matching = subject
         .execution_source_graphs()
-        .flat_map(|graph| graph.packages().iter().map(move |package| (graph, package)))
-        .filter(|(graph, package)| {
+        .flat_map(|graph| {
+            graph
+                .packages()
+                .iter()
+                .enumerate()
+                .map(move |(index, package)| (graph, index, package))
+        })
+        .filter(|(graph, index, package)| {
             package.key().source_lineage() == origin.lineage
-                && graph.package_navigation(package.key()) == Some(origin.navigation)
+                && &graph.package_navigations[*index] == origin.navigation
         });
-    let Some((graph, expected)) = matching.next() else {
+    let Some((graph, _, expected)) = matching.next() else {
         let dependency = subject
             .catalog_dependencies()
             .iter()
@@ -71,7 +77,7 @@ pub(crate) fn admit_locked_issued_source_request(
         }
         return Ok(());
     };
-    if matching.any(|(_, package)| package != expected) {
+    if matching.any(|(_, _, package)| package != expected) {
         return Err("locked graph has multiple package owners for requesting source".into());
     }
     if expected.key() != subject.root().selected().key()
@@ -95,9 +101,9 @@ pub(crate) fn admit_locked_build_activation(
 ) -> Result<(), String> {
     let mut recorded = None;
     for graph in subject.execution_source_graphs() {
-        for package in graph.packages() {
+        for (index, package) in graph.packages().iter().enumerate() {
             if package.key().source_lineage() == origin.lineage
-                && graph.package_navigation(package.key()) == Some(origin.navigation)
+                && &graph.package_navigations[index] == origin.navigation
             {
                 if package.resolution() == origin.resolution {
                     return Ok(());
@@ -122,10 +128,11 @@ pub(crate) fn admit_locked_build_activation(
 
 fn checked_custody(
     subject: &CanonicalSourceClosureSubject,
-    expected: &ResolvedSourceIdentity,
+    package_index: usize,
     actual: &PackageSourceCustody,
     mutable_root: bool,
 ) -> Result<(), AcceptedSourceError> {
+    let expected = &subject.packages()[package_index];
     if actual.key() != expected.key()
         || (!mutable_root && actual.resolution() != expected.resolution())
     {
@@ -134,15 +141,13 @@ fn checked_custody(
             "fresh source key or immutable content differs",
         ));
     }
-    if subject.package_navigation(expected.key()) != Some(actual.navigation()) {
+    if &subject.package_navigations[package_index] != actual.navigation() {
         return Err(AcceptedSourceError::mismatch(
             expected.key(),
             "fresh source navigation differs",
         ));
     }
-    if subject.package_dependency_projection(expected.key())
-        != Some(actual.dependency_projections())
-    {
+    if &subject.package_dependency_projections[package_index] != actual.dependency_projections() {
         return Err(AcceptedSourceError::mismatch(
             expected.key(),
             "complete fresh dependency projection differs",
@@ -162,7 +167,7 @@ fn edge<'a>(
 ) -> Result<&'a CanonicalDependencySourceSelection, AcceptedSourceError> {
     checked_custody(
         subject,
-        &subject.packages()[package_index],
+        package_index,
         requester,
         mutable_root && requester.key() == subject.root().selected().key(),
     )?;
@@ -234,11 +239,9 @@ pub(crate) fn mutable_local_graph_matches(
             .all(|(before, after)| {
                 before.key() == after.key()
                     && (before.key() == root_key || before.resolution() == after.resolution())
-                    && recorded.package_navigation(before.key())
-                        == fresh.package_navigation(after.key())
-                    && recorded.package_dependency_projection(before.key())
-                        == fresh.package_dependency_projection(after.key())
             })
+        && recorded.package_navigations == fresh.package_navigations
+        && recorded.package_dependency_projections == fresh.package_dependency_projections
         && recorded.dependency_requests() == fresh.dependency_requests()
         && recorded.catalog_dependencies() == fresh.catalog_dependencies())
 }
