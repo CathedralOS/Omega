@@ -145,8 +145,16 @@ public machine lower_empty_array_member(
         true -> {
             let array: |ptab|::TypeEntry = prog.types[tid];
             let element_type_index: u64 = array.elem_ty as u64;
-            transition array.kind == |arena|::TYK_ARRAY && array.array_len == 0 && element_type_index > 0 && element_type_index < |arena|::MAX_TYPES {
-                true -> emit_empty(|lcor|::resolve_type_entry_to_psi(prog, element_type_index), i + 2, pos, ir),
+            let resolved_elem: u16 = match element_type_index > 0 && element_type_index < |arena|::MAX_TYPES {
+                true ->
+                    match element_type_index < 32 {
+                        true -> array.elem_ty,
+                        _ -> |lcor|::resolve_type_entry_to_psi(prog, element_type_index)
+                    },
+                _ -> array.elem_ty
+            };
+            transition array.kind == |arena|::TYK_ARRAY && array.array_len == 0 && resolved_elem != |psi|::TY_NONE {
+                true -> emit_empty(resolved_elem, i + 2, pos, ir),
                 _ -> |lcor|::err_expr_d(ir, 123, pos)
             }
         },

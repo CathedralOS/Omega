@@ -4458,8 +4458,8 @@ machine clone_machine_params_and_reqs(
                 _ -> seen
             };
             let scalar: bool = |psi|::int_bit_width(gp.const_ty_id) > 0 || gp.const_ty_id == |psi|::TY_BOOL;
-            match scalar && is_nl && gp.kind == |arena|::GPARAM_CONST && seen < (subst.arg_count as u64) && subst.arg_kinds[seen] == |arena|::GPARAM_CONST
-                    && gp.name_len > 0 {
+            match scalar && is_nl && (gp.kind == |arena|::GPARAM_CONST || gp.kind == |arena|::GPARAM_RUNTIME_VAL) && seen < (subst.arg_count as u64)
+                    && subst.arg_kinds[seen] == |arena|::GPARAM_CONST && gp.name_len > 0 {
                 true -> {
                     let cd: |ptab|::Decl = |ptab|::Decl {
                         kind: |arena|::DECL_CONST,
