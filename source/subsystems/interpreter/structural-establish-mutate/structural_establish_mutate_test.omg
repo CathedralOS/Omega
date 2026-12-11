@@ -3,6 +3,7 @@
 // field/value move guards, and enclosing-membership repair.
 
 use field_mutations.omg as fm;
+use store_validation.omg as sv;
 use structural_establishment.omg as est;
 
 public trait StructuralEstablishMutateTests {
@@ -178,4 +179,104 @@ machine test_enclosing_membership_repair()
     // Non-restorable matching owner rejects the store.
     let bad: |fm|::MembershipRepairResult = |fm|::repair_enclosing_memberships(owners, 3u64, 99u64, false, 8u64, 16u64);
     assert_true(bad.status == |fm|::MUT_MEMBERSHIP_MISMATCH);
+}
+
+machine test_whole_element_view_replace_and_field_type_match()
+    satisfies StructuralEstablishMutateTests::run
+    crashes? Trap
+{
+    // Identity-scoped byte-region store routing skips byte-region path when no anchor matches.
+    assert_true(|sv|::select_scalar_store_route_by_identity(false, false) == |sv|::ROUTE_SCALAR_DIRECT);
+    assert_true(|sv|::select_scalar_store_route_by_identity(false, true) == |sv|::ROUTE_SCALAR_BYTE_REGION);
+    assert_true(|sv|::select_scalar_store_route_by_identity(true, true) == |sv|::ROUTE_SCALAR_AGGREGATE_VIEW);
+
+    // Scalar field store type matching: exact match, callable widening, package descriptor admission, and erased refusal.
+    let exact_ok: |sv|::ScalarFieldStoreCheck = |sv|::ScalarFieldStoreCheck {
+        member_is_erased: false,
+        has_package_stored_field_type: false,
+        member_is_callable_scalar: false,
+        source_is_callable_scalar: false,
+        callable_selected_and_admitted: false,
+        scalar_types_equal: true,
+        callable_structurally_widens: false,
+        scalar_belongs_to_type: true
+    };
+    let widened_ok: |sv|::ScalarFieldStoreCheck = |sv|::ScalarFieldStoreCheck {
+        member_is_erased: false,
+        has_package_stored_field_type: false,
+        member_is_callable_scalar: true,
+        source_is_callable_scalar: true,
+        callable_selected_and_admitted: false,
+        scalar_types_equal: false,
+        callable_structurally_widens: true,
+        scalar_belongs_to_type: true
+    };
+    let pkg_unadmitted: |sv|::ScalarFieldStoreCheck = |sv|::ScalarFieldStoreCheck {
+        member_is_erased: false,
+        has_package_stored_field_type: true,
+        member_is_callable_scalar: true,
+        source_is_callable_scalar: true,
+        callable_selected_and_admitted: false,
+        scalar_types_equal: true,
+        callable_structurally_widens: true,
+        scalar_belongs_to_type: true
+    };
+    let erased_bad: |sv|::ScalarFieldStoreCheck = |sv|::ScalarFieldStoreCheck {
+        member_is_erased: true,
+        has_package_stored_field_type: false,
+        member_is_callable_scalar: false,
+        source_is_callable_scalar: false,
+        callable_selected_and_admitted: false,
+        scalar_types_equal: true,
+        callable_structurally_widens: false,
+        scalar_belongs_to_type: true
+    };
+    assert_true(|sv|::validate_scalar_field_store_type(exact_ok) == |sv|::STORE_VALID);
+    assert_true(|sv|::validate_scalar_field_store_type(widened_ok) == |sv|::STORE_VALID);
+    assert_true(|sv|::validate_scalar_field_store_type(pkg_unadmitted) == |sv|::STORE_MALFORMED);
+    assert_true(|sv|::validate_scalar_field_store_type(erased_bad) == |sv|::STORE_MALFORMED);
+
+    // Whole element-view replacement: matching length succeeds, length mismatch or shared view fails, non-empty path skips.
+    let view_ok: |sv|::WholeElementViewReplaceCheck = |sv|::WholeElementViewReplaceCheck {
+        path_empty: true,
+        field_absent: true,
+        has_representation_element_view: true,
+        copies_storage: true,
+        disposition: |sv|::DISPOSITION_REPLACE_DISCARDABLE,
+        view_access: |sv|::VIEW_ACCESS_MUTABLE,
+        value_is_fixed_array: true,
+        element_is_primitive_scalar: true,
+        has_literal_array_length: true,
+        array_length: 4u64,
+        view_length: 4u64
+    };
+    let view_len_mismatch: |sv|::WholeElementViewReplaceCheck = |sv|::WholeElementViewReplaceCheck {
+        path_empty: true,
+        field_absent: true,
+        has_representation_element_view: true,
+        copies_storage: true,
+        disposition: |sv|::DISPOSITION_REPLACE_DISCARDABLE,
+        view_access: |sv|::VIEW_ACCESS_MUTABLE,
+        value_is_fixed_array: true,
+        element_is_primitive_scalar: true,
+        has_literal_array_length: true,
+        array_length: 8u64,
+        view_length: 4u64
+    };
+    let view_non_empty_path: |sv|::WholeElementViewReplaceCheck = |sv|::WholeElementViewReplaceCheck {
+        path_empty: false,
+        field_absent: true,
+        has_representation_element_view: true,
+        copies_storage: true,
+        disposition: |sv|::DISPOSITION_REPLACE_DISCARDABLE,
+        view_access: |sv|::VIEW_ACCESS_MUTABLE,
+        value_is_fixed_array: true,
+        element_is_primitive_scalar: true,
+        has_literal_array_length: true,
+        array_length: 4u64,
+        view_length: 4u64
+    };
+    assert_true(|sv|::validate_whole_element_view_replace(view_ok) == |sv|::STORE_VALID);
+    assert_true(|sv|::validate_whole_element_view_replace(view_len_mismatch) == |sv|::STORE_MALFORMED);
+    assert_true(|sv|::validate_whole_element_view_replace(view_non_empty_path) == |sv|::STORE_SKIP_VIEW_PATH);
 }

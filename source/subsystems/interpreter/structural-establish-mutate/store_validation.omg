@@ -1,0 +1,95 @@
+// Scalar field store type-admission and whole element-view array replacement rules.
+// Mirrors `source-rust/subsystems/interpreter/instructions/structural/field_mutations.rs`
+// (`execute_structural_scalar_field_store`, `execute_store_structural_field`).
+
+public const STORE_VALID: u8 = 0u8;
+public const STORE_MALFORMED: u8 = 1u8;
+public const STORE_SKIP_VIEW_PATH: u8 = 2u8;
+
+public const DISPOSITION_INITIALIZE_VACANT: u8 = 0u8;
+public const DISPOSITION_REPLACE_DISCARDABLE: u8 = 1u8;
+
+public const VIEW_ACCESS_SHARED: u8 = 0u8;
+public const VIEW_ACCESS_MUTABLE: u8 = 1u8;
+
+public const ROUTE_SCALAR_DIRECT: u8 = 1u8;
+public const ROUTE_SCALAR_BYTE_REGION: u8 = 2u8;
+public const ROUTE_SCALAR_AGGREGATE_VIEW: u8 = 3u8;
+
+public data ScalarFieldStoreCheck [copy] {
+    member_is_erased: bool;
+    has_package_stored_field_type: bool;
+    member_is_callable_scalar: bool;
+    source_is_callable_scalar: bool;
+    callable_selected_and_admitted: bool;
+    scalar_types_equal: bool;
+    callable_structurally_widens: bool;
+    scalar_belongs_to_type: bool;
+}
+
+public data WholeElementViewReplaceCheck [copy] {
+    path_empty: bool;
+    field_absent: bool;
+    has_representation_element_view: bool;
+    copies_storage: bool;
+    disposition: u8;
+    view_access: u8;
+    value_is_fixed_array: bool;
+    element_is_primitive_scalar: bool;
+    has_literal_array_length: bool;
+    array_length: u64;
+    view_length: u64;
+}
+
+// Mirrors `execute_structural_scalar_field_store` type and relevance admission.
+public machine validate_scalar_field_store_type(
+    check: ScalarFieldStoreCheck
+) -> u8
+    reaches none
+{
+    let matches_field: bool = match check.has_package_stored_field_type {
+        true -> check.member_is_callable_scalar && check.source_is_callable_scalar && check.callable_selected_and_admitted,
+        false -> check.scalar_types_equal || (check.member_is_callable_scalar && check.source_is_callable_scalar && check.callable_structurally_widens)
+    };
+    match check.member_is_erased || !matches_field || !check.scalar_belongs_to_type {
+        true -> STORE_MALFORMED,
+        false -> STORE_VALID
+    }
+}
+
+// Mirrors `execute_structural_scalar_field_store` identity-scoped byte-region routing:
+// skips leaf-path allocation when no byte-region anchor matches the target identity.
+public machine select_scalar_store_route_by_identity(
+    has_aggregate_view: bool,
+    has_matching_byte_region: bool
+) -> u8
+    reaches none
+{
+    match has_aggregate_view {
+        true -> ROUTE_SCALAR_AGGREGATE_VIEW,
+        false ->
+            match has_matching_byte_region {
+                true -> ROUTE_SCALAR_BYTE_REGION,
+                false -> ROUTE_SCALAR_DIRECT
+            }
+    }
+}
+
+// Mirrors `execute_store_structural_field` whole-array element-view replacement gate.
+public machine validate_whole_element_view_replace(
+    check: WholeElementViewReplaceCheck
+) -> u8
+    reaches none
+{
+    match !check.path_empty || !check.field_absent || !check.has_representation_element_view {
+        true -> STORE_SKIP_VIEW_PATH,
+        false -> {
+            let valid: bool = check.copies_storage && check.disposition == DISPOSITION_REPLACE_DISCARDABLE && check.view_access == VIEW_ACCESS_MUTABLE
+                && check.value_is_fixed_array && check.element_is_primitive_scalar && check.has_literal_array_length && check.array_length == check.view_length;
+            match valid {
+                true -> STORE_VALID,
+                false -> STORE_MALFORMED
+            }
+        }
+    }
+}

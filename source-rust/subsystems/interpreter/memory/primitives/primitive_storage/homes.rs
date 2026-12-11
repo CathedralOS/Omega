@@ -528,12 +528,21 @@ impl TerminalExecution<'_> {
                     .map(Some);
             }
             let suffix = &path[crossing + 1..];
-            let mut projected = referent.clone();
-            projected.path.extend_from_slice(suffix);
-            if let Some((storage, scalar_type)) =
-                self.reference_byte_region_access(&referent, &projected)?
-            {
-                return Ok(Some((storage, scalar_type, !writing)));
+            if self.has_reference_byte_region_for(referent.opaque_identity) {
+                let mut owned_projected_path;
+                let projected_path: &[StructuralPathSegment] = if suffix.is_empty() {
+                    &referent.path
+                } else {
+                    owned_projected_path = Vec::with_capacity(referent.path.len() + suffix.len());
+                    owned_projected_path.extend_from_slice(&referent.path);
+                    owned_projected_path.extend_from_slice(suffix);
+                    &owned_projected_path
+                };
+                if let Some((storage, scalar_type)) =
+                    self.reference_byte_region_access_at_path(&referent, projected_path)?
+                {
+                    return Ok(Some((storage, scalar_type, !writing)));
+                }
             }
             let projection_type = if writing {
                 terminal_semantics::primitive_projection_type

@@ -315,25 +315,36 @@ impl TerminalExecution<'_> {
                         ) || matches!(observation, ScalarStorageObservation::ExclusiveSnapshot))
                         && field.field_type.scalar_type() == Some(scalar_type)
                     {
-                        let mut leaf = projected.clone();
-                        leaf.path
-                            .extend(payload_case.map(StructuralPathSegment::Case));
-                        leaf.path.push(StructuralPathSegment::Field(field.identity));
-                        if let Some((storage, logical_scalar)) =
-                            self.reference_byte_region_access(backing_view, &leaf)?
+                        if projected.opaque_identity != backing_view.opaque_identity
+                            || !projected.path.starts_with(&backing_view.path)
                         {
-                            if logical_scalar != scalar_type
-                                || matches!(
-                                    field.field_type,
-                                    terminal_psi::StructuralFieldType::Atomic(_)
-                                        | terminal_psi::StructuralFieldType::AtomicBoundedInteger(
-                                            _
-                                        )
-                                )
-                            {
-                                return Err(malformed());
+                            return Err(malformed());
+                        }
+                        if self.has_reference_byte_region_for(backing_view.opaque_identity) {
+                            let mut leaf_path = Vec::with_capacity(
+                                projected.path.len() + 1 + usize::from(payload_case.is_some()),
+                            );
+                            leaf_path.extend_from_slice(&projected.path);
+                            if let Some(case) = payload_case {
+                                leaf_path.push(StructuralPathSegment::Case(case));
                             }
-                            return Ok((storage, scalar_type, shared_view));
+                            leaf_path.push(StructuralPathSegment::Field(field.identity));
+                            if let Some((storage, logical_scalar)) =
+                                self.reference_byte_region_access_at_path(backing_view, &leaf_path)?
+                            {
+                                if logical_scalar != scalar_type
+                                    || matches!(
+                                        field.field_type,
+                                        terminal_psi::StructuralFieldType::Atomic(_)
+                                            | terminal_psi::StructuralFieldType::AtomicBoundedInteger(
+                                                _
+                                            )
+                                    )
+                                {
+                                    return Err(malformed());
+                                }
+                                return Ok((storage, scalar_type, shared_view));
+                            }
                         }
                         return Ok((
                             PrimitiveStorage::canonical(PrimitiveStorageEndpoint::ScalarField(
