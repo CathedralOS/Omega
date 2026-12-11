@@ -209,7 +209,9 @@ impl TerminalExecution<'_> {
         let mut qualifications = original_extent.qualifications.clone();
         qualifications.retain(|domain| *domain != resident_domain);
         qualifications.push(vacant);
-        qualifications.sort();
+        if !qualifications.is_sorted() {
+            qualifications.sort();
+        }
         StructuralPathQualification::append_under(
             &qualifications,
             &original_extent.projected_qualifications,
@@ -249,8 +251,8 @@ impl TerminalExecution<'_> {
         }
         self.stage_result_affine_frontier(result, &mut frontier, &selected)?;
         let mut actual_affine = frontier
-            .iter()
-            .filter(|region| region.place == result.place)
+            .range(crate::engine::custody::frontier_place_start(result.place)..)
+            .take_while(|region| region.place == result.place)
             .filter_map(|region| {
                 region
                     .path
@@ -258,14 +260,18 @@ impl TerminalExecution<'_> {
                     .map(|path| (path.to_vec(), region.structural_type))
             })
             .collect::<Vec<_>>();
-        actual_affine.sort();
+        if !actual_affine.is_sorted() {
+            actual_affine.sort();
+        }
         actual_affine.dedup();
         let mut expected_affine = custody
             .affine_regions
             .iter()
             .map(|region| (region.path.clone(), region.structural_type))
             .collect::<Vec<_>>();
-        expected_affine.sort();
+        if !expected_affine.is_sorted() {
+            expected_affine.sort();
+        }
         expected_affine.dedup();
         if actual_affine != expected_affine {
             return Err(TerminalInterpretError::AffineFrontierMismatch);

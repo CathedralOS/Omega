@@ -170,9 +170,11 @@ impl BlockBindings {
             execution.element_view_values.remove(source);
             execution.primitive_loan_values.remove(source);
             if !execution.live_affine_frontier.is_empty() {
-                execution
-                    .live_affine_frontier
-                    .retain(|entry| entry.place != *source);
+                crate::engine::custody::remove_frontier_entries_for_place(
+                    &mut execution.live_affine_frontier,
+                    *source,
+                    |_| true,
+                );
             }
         }
         execution.retire_reentered_results(target)?;

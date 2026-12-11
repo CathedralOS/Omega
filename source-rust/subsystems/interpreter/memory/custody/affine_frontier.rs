@@ -130,12 +130,29 @@ pub(crate) fn exclude_linear_regions<'a>(
     let Some(first_claim) = claims.next() else {
         return Ok(());
     };
-    let affine_roots = frontier
-        .iter()
-        .map(|entry| entry.place)
-        .collect::<BTreeSet<_>>();
+    let first_place = first_claim.0;
+    let first_is_affine = frontier
+        .range(frontier_place_start(first_place)..)
+        .next()
+        .is_some_and(|entry| entry.place == first_place);
+    // Avoid scanning or allocating a root roster in the common single-place case.
+    let mut extra_affine_roots: Option<Vec<PlaceId>> = None;
     for (place, path) in std::iter::once(first_claim).chain(claims) {
-        if !affine_roots.contains(&place) {
+        let place_is_affine = if place == first_place {
+            first_is_affine
+        } else {
+            let roots = extra_affine_roots.get_or_insert_with(|| {
+                let mut places = Vec::new();
+                for entry in frontier.iter() {
+                    if places.last() != Some(&entry.place) {
+                        places.push(entry.place);
+                    }
+                }
+                places
+            });
+            roots.binary_search(&place).is_ok()
+        };
+        if !place_is_affine {
             continue;
         }
         let containing = frontier

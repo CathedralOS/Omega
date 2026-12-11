@@ -472,8 +472,11 @@ impl TerminalExecution<'_> {
         self.scalar_array_values.remove(source);
         self.byte_sequence_values.remove(source);
         self.element_view_values.remove(source);
-        self.live_affine_frontier
-            .retain(|entry| entry.place != *source);
+        crate::engine::custody::remove_frontier_entries_for_place(
+            &mut self.live_affine_frontier,
+            *source,
+            |_| true,
+        );
         for binding in &active_returned_claims {
             self.live_claims.remove(&binding.claim);
         }

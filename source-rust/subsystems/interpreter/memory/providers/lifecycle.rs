@@ -182,7 +182,9 @@ impl TerminalExecution<'_> {
                 );
             }
         }
-        retained_extent.value.qualifications.sort();
+        if !retained_extent.value.qualifications.is_sorted() {
+            retained_extent.value.qualifications.sort();
+        }
         terminal_psi::StructuralPathQualification::append_under(
             &retained_extent.value.qualifications,
             &retained_extent.value.projected_qualifications,
@@ -401,7 +403,9 @@ impl TerminalExecution<'_> {
             value.opaque_identity,
             rejected.id,
         )?;
-        value.projected_qualifications.sort();
+        if !value.projected_qualifications.is_sorted() {
+            value.projected_qualifications.sort();
+        }
         value.projected_qualifications.dedup();
         storage.validate_projected_memberships(self, &value, &result.projected_qualifications)?;
         let selected = |region: &StructuralAffineDiscard| {

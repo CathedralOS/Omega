@@ -145,3 +145,31 @@ machine test_value_image_carrier_and_endian_codecs()
     assert_true(dec_le.ok && dec_le.bits == val);
     assert_true(dec_be.ok && dec_be.bits == val);
 }
+
+machine test_replacement_receipt_sorted_validation()
+    satisfies InterpreterMemoryProvidersTests::run
+    crashes? Trap
+{
+    let projected: [|ps|::ProjectedClaimRow; 2] = [
+        |ps|::ProjectedClaimRow { claim_id: 10u64, path_tag: 100u64 },
+        |ps|::ProjectedClaimRow { claim_id: 20u64, path_tag: 200u64 }
+    ];
+    let matching_receipts: [|ps|::CompletionReceiptRow; 2] = [
+        |ps|::CompletionReceiptRow { argument_index: 1u32, claim_id: 10u64, path_tag: 100u64 },
+        |ps|::CompletionReceiptRow { argument_index: 1u32, claim_id: 20u64, path_tag: 200u64 }
+    ];
+    let wrong_argument_receipts: [|ps|::CompletionReceiptRow; 2] = [
+        |ps|::CompletionReceiptRow { argument_index: 0u32, claim_id: 10u64, path_tag: 100u64 },
+        |ps|::CompletionReceiptRow { argument_index: 1u32, claim_id: 20u64, path_tag: 200u64 }
+    ];
+    let wrong_path_receipts: [|ps|::CompletionReceiptRow; 2] = [
+        |ps|::CompletionReceiptRow { argument_index: 1u32, claim_id: 10u64, path_tag: 100u64 },
+        |ps|::CompletionReceiptRow { argument_index: 1u32, claim_id: 20u64, path_tag: 999u64 }
+    ];
+
+    assert_true(|ps|::validate_replacement_receipts_sorted(@projected[..], 2u64, @matching_receipts[..], 2u64));
+    assert_true(|ps|::validate_replacement_receipts_sorted(@projected[..], 0u64, @matching_receipts[..], 0u64));
+    assert_true(!|ps|::validate_replacement_receipts_sorted(@projected[..], 2u64, @matching_receipts[..], 1u64));
+    assert_true(!|ps|::validate_replacement_receipts_sorted(@projected[..], 2u64, @wrong_argument_receipts[..], 2u64));
+    assert_true(!|ps|::validate_replacement_receipts_sorted(@projected[..], 2u64, @wrong_path_receipts[..], 2u64));
+}

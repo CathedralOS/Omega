@@ -26,6 +26,18 @@ fn validate_replacement_receipts(
         return Ok(());
     }
     // The live claim projection follows the calling frame's claim identity order.
+    if receipts.is_sorted_by_key(|receipt| receipt.claim) {
+        if receipts
+            .iter()
+            .zip(projected)
+            .any(|(receipt, (id, claim))| {
+                receipt.argument_index != 1 || receipt.claim != *id || receipt.path != claim.path
+            })
+        {
+            return Err(TerminalInterpretError::CompletionReceiptMismatch);
+        }
+        return Ok(());
+    }
     let mut supplied: Vec<_> = receipts.iter().collect();
     supplied.sort_unstable_by_key(|receipt| receipt.claim);
     if supplied

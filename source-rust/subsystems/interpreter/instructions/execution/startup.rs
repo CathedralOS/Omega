@@ -524,8 +524,9 @@ impl<'artifact> TerminalExecution<'artifact> {
 
     pub fn live_affine_discard_at(&self, place: PlaceId) -> Option<&StructuralAffineDiscard> {
         self.live_affine_frontier
-            .iter()
-            .find(|entry| entry.place == place)
+            .range(crate::engine::custody::frontier_place_start(place)..)
+            .next()
+            .filter(|entry| entry.place == place)
     }
 
     pub(crate) fn mint_staged(
