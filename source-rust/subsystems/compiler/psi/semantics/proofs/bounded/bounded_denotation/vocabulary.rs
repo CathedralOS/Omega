@@ -15,18 +15,18 @@ impl BinaryOp {
     pub(super) const fn slot(self) -> usize {
         self as usize
     }
-    pub(super) fn eval_big(self, l: &BigInt, r: &BigInt) -> BigInt {
+    pub(super) fn eval_big(self, left: &BigInt, right: &BigInt) -> BigInt {
         match self {
-            Self::Add => l.add(r),
-            Self::Sub => l.sub(r),
-            Self::Mul => l.mul(r),
+            Self::Add => left.add(right),
+            Self::Sub => left.sub(right),
+            Self::Mul => left.mul(right),
         }
     }
-    pub(super) fn eval_i128(self, l: i128, r: i128) -> Option<i128> {
+    pub(super) fn eval_i128(self, left: i128, right: i128) -> Option<i128> {
         match self {
-            Self::Add => l.checked_add(r),
-            Self::Sub => l.checked_sub(r),
-            Self::Mul => l.checked_mul(r),
+            Self::Add => left.checked_add(right),
+            Self::Sub => left.checked_sub(right),
+            Self::Mul => left.checked_mul(right),
         }
     }
 }

@@ -55,14 +55,14 @@ pub struct SourceIntegerPositions {
 
 impl SourceIntegerPositions {
     pub(super) fn in_declaration_order(&self) -> [u32; 10] {
-        let v = self.vocabulary;
+        let vocabulary = self.vocabulary;
         [
-            v.carrier,
-            v.less_than,
-            v.less_or_equal,
-            v.add,
-            v.subtract,
-            v.multiply,
+            vocabulary.carrier,
+            vocabulary.less_than,
+            vocabulary.less_or_equal,
+            vocabulary.add,
+            vocabulary.subtract,
+            vocabulary.multiply,
             self.numeral_zero,
             self.numeral_double,
             self.numeral_odd,
@@ -294,15 +294,15 @@ impl Denotation {
     pub(super) fn with_external<T>(
         &mut self,
         arena: &mut TermArena,
-        decls: &mut Vec<Declaration>,
-        f: impl FnOnce(&mut Self) -> Result<T, BoundedDenotationError>,
+        declarations: &mut Vec<Declaration>,
+        operation: impl FnOnce(&mut Self) -> Result<T, BoundedDenotationError>,
     ) -> Result<T, BoundedDenotationError> {
         std::mem::swap(arena, &mut self.arena);
-        std::mem::swap(decls, &mut self.declarations);
-        let res = f(self);
+        std::mem::swap(declarations, &mut self.declarations);
+        let result = operation(self);
         std::mem::swap(arena, &mut self.arena);
-        std::mem::swap(decls, &mut self.declarations);
-        res
+        std::mem::swap(declarations, &mut self.declarations);
+        result
     }
 
     pub(super) fn declare_source_integer(
@@ -320,31 +320,35 @@ impl Denotation {
             subtract: self.binary_op_position(BinaryOp::Sub)?,
             multiply: self.binary_op_position(BinaryOp::Mul)?,
         };
-        let n = self.declare_numerals()?;
+        let numeral_positions = self.declare_numerals()?;
         self.math_literal(BigInt::zero())?;
         Ok(SourceIntegerPositions {
             vocabulary,
-            numeral_zero: n.zero,
-            numeral_double: n.double,
-            numeral_odd: n.odd,
-            numeral_negate: n.negate,
+            numeral_zero: numeral_positions.zero,
+            numeral_double: numeral_positions.double,
+            numeral_odd: numeral_positions.odd,
+            numeral_negate: numeral_positions.negate,
         })
     }
 
     pub(super) fn adopt_source_integer(
         &mut self,
-        p: SourceIntegerPositions,
+        positions: SourceIntegerPositions,
     ) -> Result<(), BoundedDenotationError> {
-        let v = p.vocabulary;
-        self.tables.integer = Some(v.carrier);
-        self.tables.integer_less_than = Some(v.less_than);
-        self.tables.integer_less_or_equal = Some(v.less_or_equal);
-        self.tables.binary_ops = [Some(v.add), Some(v.subtract), Some(v.multiply)];
+        let vocabulary = positions.vocabulary;
+        self.tables.integer = Some(vocabulary.carrier);
+        self.tables.integer_less_than = Some(vocabulary.less_than);
+        self.tables.integer_less_or_equal = Some(vocabulary.less_or_equal);
+        self.tables.binary_ops = [
+            Some(vocabulary.add),
+            Some(vocabulary.subtract),
+            Some(vocabulary.multiply),
+        ];
         self.adopt_numerals(NumeralPositions {
-            zero: p.numeral_zero,
-            double: p.numeral_double,
-            odd: p.numeral_odd,
-            negate: p.numeral_negate,
+            zero: positions.numeral_zero,
+            double: positions.numeral_double,
+            odd: positions.numeral_odd,
+            negate: positions.numeral_negate,
         })
     }
 
