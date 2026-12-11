@@ -1,0 +1,292 @@
+// 1:1 Omega port of `references/reference_origins/call_results.rs`:
+// - `ReferenceCallSource::projected_origin_suffix`
+// - `bind_reference_call_results` (`ReferenceCallContract::Machine` branch, short-circuiting
+//   `!upgraded_mutability` before `transfers_existing` and checking actual bounds early)
+// - `bind_public_reference_call_results` (filtering Reference leaves, early actual bounds check,
+//   grouping dynamic regions by destination path in first-seen order)
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED_BORROW: u8 = 1u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
+public const ACCESS_WRITE_ONLY_BORROW: u8 = 3u8;
+
+public const EXTENT_WITHIN_REGION: u8 = 0u8;
+public const EXTENT_PROJECTED: u8 = 1u8;
+
+public const SUFFIX_REJECT: u8 = 0u8;
+public const SUFFIX_BORROWED: u8 = 1u8;
+public const SUFFIX_APPEND_REPR_VIEW: u8 = 2u8;
+
+public const ORIGIN_PARAMETER: u8 = 0u8;
+public const ORIGIN_UPGRADED_PARAMETER: u8 = 1u8;
+public const ORIGIN_INVOCATION: u8 = 2u8;
+
+public const LEAF_VIEW: u8 = 0u8;
+public const LEAF_LIFETIME_RETAINER: u8 = 1u8;
+public const LEAF_REFERENCE: u8 = 2u8;
+
+public data SuffixPlanResult [copy] {
+    kind: u8;
+    view_type_id: u32;
+}
+
+// 1:1 port of `ReferenceCallSource::projected_origin_suffix`.
+public machine projected_origin_suffix_plan(
+    endpoint_resolved: bool,
+    endpoint_type_id: u32,
+    expected_type_id: u32,
+    extent: u8,
+    endpoint_is_unrestricted_scalar: bool,
+    expected_is_unrestricted_scalar: bool,
+    scalar_view_admitted: bool
+) -> SuffixPlanResult {
+    match endpoint_resolved {
+        false -> SuffixPlanResult { kind: SUFFIX_REJECT, view_type_id: 0u32 },
+        true -> {
+            match extent != EXTENT_PROJECTED || endpoint_type_id == expected_type_id {
+                true -> SuffixPlanResult { kind: SUFFIX_BORROWED, view_type_id: 0u32 },
+                false -> {
+                    match endpoint_is_unrestricted_scalar && expected_is_unrestricted_scalar && scalar_view_admitted {
+                        true -> SuffixPlanResult {
+                                kind: SUFFIX_APPEND_REPR_VIEW,
+                                view_type_id: expected_type_id
+                            },
+                        false -> SuffixPlanResult { kind: SUFFIX_REJECT, view_type_id: 0u32 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data MachineOriginRow [copy] {
+    kind: u8;
+    formal_index: u32;
+    has_formal: bool;
+    origin_access: u8;
+    endpoint_resolved: bool;
+    binding_ok: bool;
+    binding_transfers_existing: bool;
+    extent: u8;
+}
+
+public data BoundMachineSource [copy] {
+    is_invocation: bool;
+    actual_index: u32;
+    access: u8;
+    transfers_existing: bool;
+    upgraded_mutability: bool;
+    extent: u8;
+}
+
+public data BindMachineResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
+machine bind_machine_origins_loop(
+    origins: @[MachineOriginRow],
+    actual_count: u64,
+    idx: u64,
+    out_sources: @mutable [BoundMachineSource]
+) -> BindMachineResult
+    requires origins.length <= out_sources.length
+    requires idx <= origins.length
+    terminates by origins.length - idx
+{
+    match idx < origins.length {
+        false -> BindMachineResult { ok: true, count: origins.length },
+        true -> {
+            let row: MachineOriginRow = origins[idx];
+            match row.kind == ORIGIN_INVOCATION {
+                true -> {
+                    match row.endpoint_resolved {
+                        false -> BindMachineResult { ok: false, count: 0u64 },
+                        true -> {
+                            out_sources[idx] = BoundMachineSource {
+                                is_invocation: true,
+                                actual_index: 0u32,
+                                access: row.origin_access,
+                                transfers_existing: false,
+                                upgraded_mutability: false,
+                                extent: row.extent
+                            };
+                            bind_machine_origins_loop(origins, actual_count, idx + 1u64, out_sources)
+                        }
+                    }
+                },
+                false -> {
+                    let upgraded: bool = row.kind == ORIGIN_UPGRADED_PARAMETER;
+                    match row.has_formal && (row.formal_index as u64) < actual_count && row.binding_ok {
+                        false -> BindMachineResult { ok: false, count: 0u64 },
+                        true -> {
+                            let transfers: bool = !upgraded && row.binding_transfers_existing;
+                            out_sources[idx] = BoundMachineSource {
+                                is_invocation: false,
+                                actual_index: row.formal_index,
+                                access: row.origin_access,
+                                transfers_existing: transfers,
+                                upgraded_mutability: upgraded,
+                                extent: row.extent
+                            };
+                            bind_machine_origins_loop(origins, actual_count, idx + 1u64, out_sources)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of the `ReferenceCallContract::Machine` origin-binding loop in `bind_reference_call_results`.
+public machine bind_machine_reference_origins(
+    origins: @[MachineOriginRow],
+    actual_count: u64,
+    out_sources: @mutable [BoundMachineSource]
+) -> BindMachineResult
+    requires origins.length <= out_sources.length
+{
+    bind_machine_origins_loop(origins, actual_count, 0u64, out_sources)
+}
+
+public data PublicRegionRow [copy] {
+    leaf_kind: u8;
+    dest_path_id: u32;
+    is_invocation: bool;
+    argument_index: u32;
+    formal_exists: bool;
+    endpoint_resolved: bool;
+    region_access: u8;
+}
+
+public data PublicPathBucket [copy] {
+    dest_path_id: u32;
+    source_count: u64;
+    invocation_count: u64;
+    transfers_existing_count: u64;
+}
+
+public data BindPublicResult [copy] {
+    ok: bool;
+    bucket_count: u64;
+}
+
+machine find_bucket_loop(
+    buckets: @[PublicPathBucket],
+    bucket_count: u64,
+    dest_path_id: u32,
+    idx: u64
+) -> u64
+    requires bucket_count <= buckets.length
+    requires idx <= bucket_count
+    ensures result <= bucket_count
+    terminates by bucket_count - idx
+{
+    match idx < bucket_count {
+        false -> bucket_count,
+        true -> {
+            match buckets[idx].dest_path_id == dest_path_id {
+                true -> idx,
+                false -> find_bucket_loop(buckets, bucket_count, dest_path_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine sat_inc_u64(
+    v: u64
+) -> u64 {
+    match v < 18446744073709551615u64 {
+        true -> v + 1u64,
+        false -> v
+    }
+}
+
+machine bind_public_regions_loop(
+    regions: @[PublicRegionRow],
+    actual_accesses: @[u8],
+    idx: u64,
+    bucket_count: u64,
+    out_buckets: @mutable [PublicPathBucket]
+) -> BindPublicResult
+    requires idx <= regions.length
+    requires bucket_count <= out_buckets.length
+    terminates by regions.length - idx
+{
+    match idx < regions.length {
+        false -> BindPublicResult { ok: true, bucket_count: bucket_count },
+        true -> {
+            let r: PublicRegionRow = regions[idx];
+            match r.leaf_kind == LEAF_REFERENCE {
+                false -> bind_public_regions_loop(regions, actual_accesses, idx + 1u64, bucket_count, out_buckets),
+                true -> {
+                    let valid: bool = match r.is_invocation {
+                        true -> r.endpoint_resolved,
+                        false -> r.formal_exists && (r.argument_index as u64) < actual_accesses.length && r.endpoint_resolved
+                    };
+                    match valid {
+                        false -> BindPublicResult { ok: false, bucket_count: 0u64 },
+                        true -> {
+                            let transfers: bool = match r.is_invocation {
+                                true -> false,
+                                false -> actual_accesses[r.argument_index as u64] == ACCESS_OWNED
+                            };
+                            let slot: u64 = find_bucket_loop(out_buckets, bucket_count, r.dest_path_id, 0u64);
+                            match slot < bucket_count {
+                                true -> {
+                                    let cur: PublicPathBucket = out_buckets[slot];
+                                    let next_inv: u64 = match r.is_invocation {
+                                        true -> sat_inc_u64(cur.invocation_count),
+                                        false -> cur.invocation_count
+                                    };
+                                    let next_tr: u64 = match transfers {
+                                        true -> sat_inc_u64(cur.transfers_existing_count),
+                                        false -> cur.transfers_existing_count
+                                    };
+                                    out_buckets[slot] = PublicPathBucket {
+                                        dest_path_id: cur.dest_path_id,
+                                        source_count: sat_inc_u64(cur.source_count),
+                                        invocation_count: next_inv,
+                                        transfers_existing_count: next_tr
+                                    };
+                                    bind_public_regions_loop(regions, actual_accesses, idx + 1u64, bucket_count, out_buckets)
+                                },
+                                false -> {
+                                    match bucket_count < out_buckets.length {
+                                        false -> BindPublicResult { ok: false, bucket_count: 0u64 },
+                                        true -> {
+                                            let init_inv: u64 = match r.is_invocation {
+                                                true -> 1u64,
+                                                false -> 0u64
+                                            };
+                                            let init_tr: u64 = match transfers {
+                                                true -> 1u64,
+                                                false -> 0u64
+                                            };
+                                            out_buckets[bucket_count] = PublicPathBucket {
+                                                dest_path_id: r.dest_path_id,
+                                                source_count: 1u64,
+                                                invocation_count: init_inv,
+                                                transfers_existing_count: init_tr
+                                            };
+                                            bind_public_regions_loop(regions, actual_accesses, idx + 1u64, bucket_count + 1u64, out_buckets)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `bind_public_reference_call_results`.
+public machine bind_public_reference_origins(
+    regions: @[PublicRegionRow],
+    actual_accesses: @[u8],
+    out_buckets: @mutable [PublicPathBucket]
+) -> BindPublicResult {
+    bind_public_regions_loop(regions, actual_accesses, 0u64, 0u64, out_buckets)
+}

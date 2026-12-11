@@ -1,0 +1,190 @@
+use reference_call_results.omg as rcr;
+
+public trait ReferenceCallResultsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_projected_suffix_and_machine_origins()
+    satisfies ReferenceCallResultsTests::run
+    crashes? Trap
+    terminates?
+{
+    // WithinRegion returns borrowed suffix even when endpoint != expected.
+    let s1: |rcr|::SuffixPlanResult = |rcr|::projected_origin_suffix_plan(true, 10u32, 20u32, |rcr|::EXTENT_WITHIN_REGION, false, false, false);
+    assert_true(s1.kind == |rcr|::SUFFIX_BORROWED);
+
+    // Projected + distinct unrestricted scalars admitted by view -> append RepresentationView(expected).
+    let s2: |rcr|::SuffixPlanResult = |rcr|::projected_origin_suffix_plan(true, 10u32, 20u32, |rcr|::EXTENT_PROJECTED, true, true, true);
+    assert_true(s2.kind == |rcr|::SUFFIX_APPEND_REPR_VIEW && s2.view_type_id == 20u32);
+
+    // Restricted scalar endpoint rejects recast.
+    let s3: |rcr|::SuffixPlanResult = |rcr|::projected_origin_suffix_plan(true, 10u32, 20u32, |rcr|::EXTENT_PROJECTED, false, true, true);
+    assert_true(s3.kind == |rcr|::SUFFIX_REJECT);
+
+    // Machine origins: Parameter keeps transfers_existing, UpgradedParameter suppresses it, Invocation sets is_invocation.
+    let origins: [|rcr|::MachineOriginRow; 3] = [
+        |rcr|::MachineOriginRow {
+            kind: |rcr|::ORIGIN_PARAMETER,
+            formal_index: 0u32,
+            has_formal: true,
+            origin_access: |rcr|::ACCESS_SHARED_BORROW,
+            endpoint_resolved: true,
+            binding_ok: true,
+            binding_transfers_existing: true,
+            extent: |rcr|::EXTENT_WITHIN_REGION
+        },
+        |rcr|::MachineOriginRow {
+            kind: |rcr|::ORIGIN_UPGRADED_PARAMETER,
+            formal_index: 1u32,
+            has_formal: true,
+            origin_access: |rcr|::ACCESS_MUTABLE_BORROW,
+            endpoint_resolved: true,
+            binding_ok: true,
+            binding_transfers_existing: true,
+            extent: |rcr|::EXTENT_PROJECTED
+        },
+        |rcr|::MachineOriginRow {
+            kind: |rcr|::ORIGIN_INVOCATION,
+            formal_index: 0u32,
+            has_formal: false,
+            origin_access: |rcr|::ACCESS_SHARED_BORROW,
+            endpoint_resolved: true,
+            binding_ok: true,
+            binding_transfers_existing: false,
+            extent: |rcr|::EXTENT_PROJECTED
+        }
+    ];
+    mutable bound: [|rcr|::BoundMachineSource; 3] = [
+        |rcr|::BoundMachineSource {
+            is_invocation: false,
+            actual_index: 0u32,
+            access: 0u8,
+            transfers_existing: false,
+            upgraded_mutability: false,
+            extent: 0u8
+        },
+        |rcr|::BoundMachineSource {
+            is_invocation: false,
+            actual_index: 0u32,
+            access: 0u8,
+            transfers_existing: false,
+            upgraded_mutability: false,
+            extent: 0u8
+        },
+        |rcr|::BoundMachineSource {
+            is_invocation: false,
+            actual_index: 0u32,
+            access: 0u8,
+            transfers_existing: false,
+            upgraded_mutability: false,
+            extent: 0u8
+        }
+    ];
+    let b_ok: |rcr|::BindMachineResult = |rcr|::bind_machine_reference_origins(@origins[..], 2u64, @mutable bound[..]);
+    assert_true(b_ok.ok && b_ok.count == 3u64);
+    assert_true(!bound[0u64].is_invocation && bound[0u64].transfers_existing && !bound[0u64].upgraded_mutability);
+    assert_true(!bound[1u64].is_invocation && !bound[1u64].transfers_existing && bound[1u64].upgraded_mutability);
+    assert_true(bound[2u64].is_invocation && !bound[2u64].transfers_existing);
+
+    // Out-of-range actual_count rejects early.
+    let b_oob: |rcr|::BindMachineResult = |rcr|::bind_machine_reference_origins(@origins[..], 1u64, @mutable bound[..]);
+    assert_true(!b_oob.ok);
+}
+
+public machine test_public_reference_origins_grouping()
+    satisfies ReferenceCallResultsTests::run
+    crashes? Trap
+    terminates?
+{
+    let actual_accesses: [u8; 2] = [|rcr|::ACCESS_OWNED, |rcr|::ACCESS_SHARED_BORROW];
+    let regions: [|rcr|::PublicRegionRow; 4] = [
+        // Non-reference leaf (View) is skipped.
+        |rcr|::PublicRegionRow {
+            leaf_kind: |rcr|::LEAF_VIEW,
+            dest_path_id: 99u32,
+            is_invocation: false,
+            argument_index: 9u32,
+            formal_exists: false,
+            endpoint_resolved: false,
+            region_access: |rcr|::ACCESS_SHARED_BORROW
+        },
+        // Path 10 gets Owned Parameter (transfers_existing=true) + Invocation.
+        |rcr|::PublicRegionRow {
+            leaf_kind: |rcr|::LEAF_REFERENCE,
+            dest_path_id: 10u32,
+            is_invocation: false,
+            argument_index: 0u32,
+            formal_exists: true,
+            endpoint_resolved: true,
+            region_access: |rcr|::ACCESS_SHARED_BORROW
+        },
+        |rcr|::PublicRegionRow {
+            leaf_kind: |rcr|::LEAF_REFERENCE,
+            dest_path_id: 10u32,
+            is_invocation: true,
+            argument_index: 0u32,
+            formal_exists: false,
+            endpoint_resolved: true,
+            region_access: |rcr|::ACCESS_MUTABLE_BORROW
+        },
+        // Path 20 gets SharedBorrow Parameter (transfers_existing=false).
+        |rcr|::PublicRegionRow {
+            leaf_kind: |rcr|::LEAF_REFERENCE,
+            dest_path_id: 20u32,
+            is_invocation: false,
+            argument_index: 1u32,
+            formal_exists: true,
+            endpoint_resolved: true,
+            region_access: |rcr|::ACCESS_SHARED_BORROW
+        }
+    ];
+    mutable buckets: [|rcr|::PublicPathBucket; 4] = [
+        |rcr|::PublicPathBucket {
+            dest_path_id: 0u32,
+            source_count: 0u64,
+            invocation_count: 0u64,
+            transfers_existing_count: 0u64
+        },
+        |rcr|::PublicPathBucket {
+            dest_path_id: 0u32,
+            source_count: 0u64,
+            invocation_count: 0u64,
+            transfers_existing_count: 0u64
+        },
+        |rcr|::PublicPathBucket {
+            dest_path_id: 0u32,
+            source_count: 0u64,
+            invocation_count: 0u64,
+            transfers_existing_count: 0u64
+        },
+        |rcr|::PublicPathBucket {
+            dest_path_id: 0u32,
+            source_count: 0u64,
+            invocation_count: 0u64,
+            transfers_existing_count: 0u64
+        }
+    ];
+    let res: |rcr|::BindPublicResult = |rcr|::bind_public_reference_origins(@regions[..], @actual_accesses[..], @mutable buckets[..]);
+    assert_true(res.ok && res.bucket_count == 2u64);
+    assert_true(buckets[0u64].dest_path_id == 10u32 && buckets[0u64].source_count == 2u64);
+    assert_true(buckets[0u64].invocation_count == 1u64 && buckets[0u64].transfers_existing_count == 1u64);
+    assert_true(buckets[1u64].dest_path_id == 20u32 && buckets[1u64].source_count == 1u64);
+    assert_true(buckets[1u64].invocation_count == 0u64 && buckets[1u64].transfers_existing_count == 0u64);
+}

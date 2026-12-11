@@ -1,0 +1,8 @@
+use reference_call_results_test.omg as rcrtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "reference_call_results" };
+    _ = builder.tests.group::<|rcrtest|::ReferenceCallResultsTests::run>();
+}
