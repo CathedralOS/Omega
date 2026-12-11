@@ -108,8 +108,8 @@ impl<'t> Program<'t> {
         if left != right {
             return Err(reject(id, source, "equality operand types differ"));
         }
+        let _ = right_record;
         self.require_intrinsic_tag_equality(id, left_record)?;
-        self.require_intrinsic_tag_equality(id, right_record)?;
         Ok(true)
     }
 
@@ -126,14 +126,14 @@ impl<'t> Program<'t> {
         value: Expression,
         expected: Option<ValueType>,
     ) -> Checked<Expression> {
+        let Some(held @ ValueType::Record(..)) = value.result else {
+            return Ok(value);
+        };
         if let Some(expected) = expected
             && self.reference_referent(id, expected)?.is_some()
         {
             return Ok(value);
         }
-        let Some(held) = value.result else {
-            return Ok(value);
-        };
         let Some((referent, _)) = self.reference_referent(id, held)? else {
             return Ok(value);
         };
@@ -231,14 +231,14 @@ impl<'t> Program<'t> {
                 _ => self.expression(id, slots, target, expected),
             };
         }
-        let constant = self.constant_value(id, target)? != target;
+        let resolved = self.constant_value(id, target)?;
+        let constant = resolved != target;
         if constant && access != Access::Borrow {
             let source = SourceOrigin::of(self.typed.expression_table.source_span(target));
             return Err(reject(id, source, "a constant has no writable storage"));
         }
-        if access == Access::Borrow
-            && (constant || Self::produces_borrow_temporary(self.node(id, target)?))
-        {
+        let node = self.typed.expression_table.expression(resolved);
+        if access == Access::Borrow && (constant || Self::produces_borrow_temporary(node)) {
             // Each occurrence owns its evaluated value for the lifetime of the loan,
             // except non-constant expressions that already yield a borrowed view or a
             // reference whose referent is expected.
@@ -292,7 +292,7 @@ impl<'t> Program<'t> {
         } else {
             access
         };
-        let value = match self.node(id, target)? {
+        let value = match node {
             ExpressionNode::Member(member) => {
                 let source = SourceOrigin::of(self.typed.expression_table.source_span(target));
                 self.member(id, slots, target, member, source, projection)?

@@ -368,44 +368,39 @@ impl<'t> Program<'t> {
                     Qualification::NONE,
                 )
             }
-            ExpressionNode::Binary(_)
-                if self.wholly_anonymous(handle)
-                    && matches!(expected, Some(ScalarType::IeeeFloat(_))) =>
-            {
-                let Some(ScalarType::IeeeFloat(format)) = expected else {
-                    unreachable!("float destination selected this landing");
-                };
-                let (value, operators) = self.anonymous_float(id, handle, format)?;
-                if !operators.is_empty() {
-                    let owner = self.machine_symbol(id)?;
-                    self.complete_anonymous_operators(id, owner, &operators)?;
-                }
-                (
-                    ExpressionKind::Float(value),
-                    ScalarType::IeeeFloat(format),
-                    Qualification::NONE,
-                )
-            }
             ExpressionNode::Binary(_) if self.wholly_anonymous(handle) => {
-                let landed = self.anonymous_value(
-                    id,
-                    handle,
-                    expected,
-                    crate::read::types::AnonymousLanding::Implicit,
-                )?;
-                if !landed.operators.is_empty() {
-                    let owner = self.machine_symbol(id)?;
-                    self.complete_anonymous_operators(id, owner, &landed.operators)?;
+                if let Some(ScalarType::IeeeFloat(format)) = expected {
+                    let (value, operators) = self.anonymous_float(id, handle, format)?;
+                    if !operators.is_empty() {
+                        let owner = self.machine_symbol(id)?;
+                        self.complete_anonymous_operators(id, owner, &operators)?;
+                    }
+                    (
+                        ExpressionKind::Float(value),
+                        ScalarType::IeeeFloat(format),
+                        Qualification::NONE,
+                    )
+                } else {
+                    let landed = self.anonymous_value(
+                        id,
+                        handle,
+                        expected,
+                        crate::read::types::AnonymousLanding::Implicit,
+                    )?;
+                    if !landed.operators.is_empty() {
+                        let owner = self.machine_symbol(id)?;
+                        self.complete_anonymous_operators(id, owner, &landed.operators)?;
+                    }
+                    let kind = match landed.integer.compact_literal(&landed.value) {
+                        Some(value) => ExpressionKind::Integer(value),
+                        None => ExpressionKind::WideInteger(Box::new(landed.value)),
+                    };
+                    (
+                        kind,
+                        ScalarType::Integer(landed.integer),
+                        Qualification::NONE,
+                    )
                 }
-                let kind = match landed.integer.compact_literal(&landed.value) {
-                    Some(value) => ExpressionKind::Integer(value),
-                    None => ExpressionKind::WideInteger(Box::new(landed.value)),
-                };
-                (
-                    kind,
-                    ScalarType::Integer(landed.integer),
-                    Qualification::NONE,
-                )
             }
             ExpressionNode::Boolean(value) => (
                 ExpressionKind::Boolean(*value),
@@ -479,26 +474,14 @@ impl<'t> Program<'t> {
                     ));
                 }
                 let term = crate::body::scalar_clause_value(operands);
-                if let Some(term) = &term {
-                    let mut pending = vec![term];
-                    while let Some(operand) = pending.pop() {
-                        match operand {
-                            ScalarTerm::DeclarationApplication { arguments, .. } => {
-                                pending.extend(arguments)
-                            }
-                            ScalarTerm::Value { .. }
-                            | ScalarTerm::Boolean(_)
-                            | semantic_vocabulary::scalar_integer_literal!()
-                            | ScalarTerm::IeeeFloatLiteral(_) => {}
-                            _ => {
-                                return Err(reject(
-                                    id,
-                                    source,
-                                    "an erased application operand needs runtime formation",
-                                ));
-                            }
-                        }
-                    }
+                if let Some(term) = &term
+                    && !erased_term_operands_formed(term)
+                {
+                    return Err(reject(
+                        id,
+                        source,
+                        "an erased application operand needs runtime formation",
+                    ));
                 }
                 let kind = match term {
                     Some(term @ ScalarTerm::DeclarationApplication { .. }) => {
@@ -694,6 +677,23 @@ impl<'t> Program<'t> {
         }
         let value = self.read_expression(id, slots, handle, expected, mutable_destination)?;
         self.complete_formed_operator(id, handle, &value)?;
-        Ok(value.with_membership_tests(questions.into_iter()))
+        if questions.is_empty() {
+            Ok(value)
+        } else {
+            Ok(value.with_membership_tests(questions.into_iter()))
+        }
+    }
+}
+
+fn erased_term_operands_formed(term: &ScalarTerm) -> bool {
+    match term {
+        ScalarTerm::DeclarationApplication { arguments, .. } => {
+            arguments.iter().all(erased_term_operands_formed)
+        }
+        ScalarTerm::Value { .. }
+        | ScalarTerm::Boolean(_)
+        | semantic_vocabulary::scalar_integer_literal!()
+        | ScalarTerm::IeeeFloatLiteral(_) => true,
+        _ => false,
     }
 }
