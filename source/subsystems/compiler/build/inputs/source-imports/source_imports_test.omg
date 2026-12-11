@@ -74,3 +74,42 @@ public machine test_import_queue_and_generated_collisions()
     let g_disk: |iq|::MountGeneratedResult = |iq|::mount_generated_file(@pool[..], @mutable occupied[..], 2u64, auth_build, true);
     require_true(g_disk.status == |iq|::GEN_COLLISION && g_disk.new_len == 2u64);
 }
+
+public machine test_product_subject_source_filtering()
+    satisfies SourceImportsTests::run
+    crashes? Trap
+{
+    // Pool layout:
+    //   0..9   "build.omg"
+    //   9..17  "main.omg"
+    //   17..27 "README.txt"
+    //   27..41 "sub/nested.omg"
+    //   41..55 "sub2/extra.omg"
+    //   55..58 "sub"
+    let pool: [u8; 58] = "build.omgmain.omgREADME.txtsub/nested.omgsub2/extra.omgsub";
+    let p_build: |iq|::PathSlice = |iq|::PathSlice { start: 0u64, len: 9u64 };
+    let p_main: |iq|::PathSlice = |iq|::PathSlice { start: 9u64, len: 8u64 };
+    let p_readme: |iq|::PathSlice = |iq|::PathSlice { start: 17u64, len: 10u64 };
+    let p_nested: |iq|::PathSlice = |iq|::PathSlice { start: 27u64, len: 14u64 };
+    let p_sibling: |iq|::PathSlice = |iq|::PathSlice { start: 41u64, len: 14u64 };
+    let p_sub_root: |iq|::PathSlice = |iq|::PathSlice { start: 55u64, len: 3u64 };
+    let empty_slice: |iq|::PathSlice = |iq|::PathSlice { start: 0u64, len: 0u64 };
+
+    let captured: [|iq|::PathSlice; 5] = [p_build, p_main, p_readme, p_nested, p_sibling];
+    let build_units: [|iq|::PathSlice; 1] = [p_build];
+    let nested_roots: [|iq|::PathSlice; 1] = [p_sub_root];
+    mutable out: [|iq|::PathSlice; 5] = [
+        empty_slice,
+        empty_slice,
+        empty_slice,
+        empty_slice,
+        empty_slice
+    ];
+
+    // Excludes build.omg (in sorted build_units), README.txt (non-.omg), and sub/nested.omg (under nested "sub"),
+    // while retaining main.omg and sub2/extra.omg (sibling prefix "sub2" is not under "sub/").
+    let kept: u64 = |iq|::filter_product_subject_paths(@pool[..], @captured[..], @build_units[..], @nested_roots[..], @mutable out[..]);
+    require_true(kept == 2u64);
+    require_true(out[0u64].start == 9u64 && out[0u64].len == 8u64);
+    require_true(out[1u64].start == 41u64 && out[1u64].len == 14u64);
+}

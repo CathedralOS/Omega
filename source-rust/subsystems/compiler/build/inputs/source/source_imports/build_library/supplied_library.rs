@@ -1,10 +1,10 @@
 //! The library a caller supplied for one Build before its first statement.
 
 use super::ProductQueryDependency;
-use crate::{AnonymousSourceCapture, PackageCompilationInputs};
 use crate::build_declarations::{
     BuildDeclarationKind, BuildDependencySource, BuildRequest, DependencyPurpose, ProjectName,
 };
+use crate::{AnonymousSourceCapture, PackageCompilationInputs};
 use declaration_scope::PackageDeclarationScope;
 use semantic_vocabulary::PackageKeyIdentity;
 use source_compiler::compile_time_invocations::InvocationSourceConsent;
@@ -90,7 +90,7 @@ impl SuppliedBuildLibrary {
         if libraries.is_empty() {
             return None;
         }
-        let mut packages: std::collections::BTreeSet<_> = check_owner.into_iter().collect();
+        let mut packages: Vec<PackageKeyIdentity> = check_owner.into_iter().collect();
         let mut edges = Vec::new();
         for library in libraries {
             let closure = library.handoff().dependency_closure();

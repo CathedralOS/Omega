@@ -404,3 +404,227 @@ public machine mount_generated_file(
         }
     }
 }
+
+// =========================================================================
+// Product subject source filtering (`frontier.rs::product_subject_sources`)
+// =========================================================================
+
+public data PathSlice [copy] {
+    start: u64;
+    len: u64;
+}
+
+machine ends_with_omg(
+    pool: @[u8],
+    path: PathSlice
+) -> bool
+    requires path.start <= pool.length
+    requires path.len <= pool.length - path.start
+{
+    let start: u64 = path.start;
+    let len: u64 = path.len;
+    match len >= 4u64 && start <= pool.length && len <= pool.length - start {
+        false -> false,
+        true -> {
+            let end: u64 = start + len;
+            match end >= 4u64 && end <= pool.length {
+                false -> false,
+                true -> {
+                    let i0: u64 = end - 4u64;
+                    let i1: u64 = end - 3u64;
+                    let i2: u64 = end - 2u64;
+                    let i3: u64 = end - 1u64;
+                    match i0 < pool.length && i1 < pool.length && i2 < pool.length && i3 < pool.length {
+                        false -> false,
+                        true -> pool[i0] == 46u8 && pool[i1] == 111u8 && pool[i2] == 109u8 && pool[i3] == 103u8
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine has_prefix_bytes(
+    pool: @[u8],
+    path: PathSlice,
+    prefix: PathSlice,
+    offset: u64
+) -> bool
+    requires path.start <= pool.length
+    requires path.len <= pool.length - path.start
+    requires prefix.start <= pool.length
+    requires prefix.len <= pool.length - prefix.start
+    requires prefix.len <= path.len
+    requires offset <= prefix.len
+    terminates by prefix.len - offset
+{
+    transition offset < prefix.len {
+        false -> true,
+        true ->
+            match pool[path.start + offset] == pool[prefix.start + offset] {
+                true -> has_prefix_bytes(pool, path, prefix, offset + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine starts_with_package_root(
+    pool: @[u8],
+    path: PathSlice,
+    package_root: PathSlice
+) -> bool
+    requires path.start <= pool.length
+    requires path.len <= pool.length - path.start
+    requires package_root.start <= pool.length
+    requires package_root.len <= pool.length - package_root.start
+{
+    transition package_root.len == 0u64 {
+        true -> true,
+        false -> {
+            transition path.len < package_root.len {
+                true -> false,
+                false -> {
+                    match has_prefix_bytes(pool, path, package_root, 0u64) {
+                        false -> false,
+                        true -> {
+                            transition path.len == package_root.len {
+                                true -> true,
+                                false -> {
+                                    let sep: u8 = pool[path.start + package_root.len];
+                                    sep == 47u8
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine in_any_nested_package(
+    pool: @[u8],
+    path: PathSlice,
+    nested_packages: @[PathSlice],
+    index: u64
+) -> bool
+    requires path.start <= pool.length
+    requires path.len <= pool.length - path.start
+    requires index <= nested_packages.length
+    terminates by nested_packages.length - index
+{
+    transition index < nested_packages.length {
+        false -> false,
+        true -> {
+            let pkg: PathSlice = nested_packages[index];
+            transition pkg.start <= pool.length && pkg.len <= pool.length - pkg.start {
+                true ->
+                    match starts_with_package_root(pool, path, pkg) {
+                        true -> true,
+                        false -> in_any_nested_package(pool, path, nested_packages, index + 1u64)
+                    },
+                false -> in_any_nested_package(pool, path, nested_packages, index + 1u64)
+            }
+        }
+    }
+}
+
+machine bsearch_sorted_paths(
+    pool: @[u8],
+    sorted_paths: @[PathSlice],
+    target: PathSlice,
+    lo: u64,
+    len: u64
+) -> bool
+    requires target.start <= pool.length
+    requires target.len <= pool.length - target.start
+    requires lo <= sorted_paths.length
+    requires len <= sorted_paths.length - lo
+    terminates by len
+{
+    transition len == 0u64 {
+        true -> false,
+        false -> {
+            let half: u64 = len / 2u64;
+            transition half < len && half <= sorted_paths.length - lo {
+                false -> false,
+                true -> {
+                    let mid: u64 = lo + half;
+                    let entry: PathSlice = sorted_paths[mid];
+                    let es: u64 = entry.start;
+                    let el: u64 = entry.len;
+                    match es <= pool.length && el <= pool.length - es {
+                        false -> false,
+                        true -> {
+                            let ord: i8 = compare_bytes_at(pool, es, el, target.start, target.len, 0u64);
+                            match ord == 0i8 {
+                                true -> true,
+                                false ->
+                                    match ord < 0i8 {
+                                        true -> {
+                                            let rem: u64 = len - half;
+                                            match rem >= 1u64 {
+                                                true -> bsearch_sorted_paths(pool, sorted_paths, target, mid + 1u64, rem - 1u64),
+                                                false -> false
+                                            }
+                                        },
+                                        false -> bsearch_sorted_paths(pool, sorted_paths, target, lo, half)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine filter_subject_step(
+    pool: @[u8],
+    captured: @[PathSlice],
+    sorted_build_units: @[PathSlice],
+    nested_packages: @[PathSlice],
+    out: @mutable [PathSlice],
+    read_idx: u64,
+    write_idx: u64
+) -> u64
+    requires read_idx <= captured.length
+    requires write_idx <= out.length
+    ensures result <= out.length
+    terminates by captured.length - read_idx
+{
+    transition read_idx < captured.length {
+        false -> write_idx,
+        true -> {
+            let path: PathSlice = captured[read_idx];
+            transition path.start <= pool.length && path.len <= pool.length - path.start {
+                false -> filter_subject_step(pool, captured, sorted_build_units, nested_packages, out, read_idx + 1u64, write_idx),
+                true -> {
+                    let keep: bool = ends_with_omg(pool, path) && !bsearch_sorted_paths(pool, sorted_build_units, path, 0u64, sorted_build_units.length)
+                        && !in_any_nested_package(pool, path, nested_packages, 0u64);
+                    transition keep && write_idx < out.length {
+                        true -> {
+                            out[write_idx] = path;
+                            filter_subject_step(pool, captured, sorted_build_units, nested_packages, out, read_idx + 1u64, write_idx + 1u64)
+                        },
+                        false -> filter_subject_step(pool, captured, sorted_build_units, nested_packages, out, read_idx + 1u64, write_idx)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Retains captured `.omg` files that are not in sorted `sorted_build_units`
+// and do not belong to any `nested_packages` subtree.
+public machine filter_product_subject_paths(
+    pool: @[u8],
+    captured: @[PathSlice],
+    sorted_build_units: @[PathSlice],
+    nested_packages: @[PathSlice],
+    out: @mutable [PathSlice]
+) -> u64
+    ensures result <= out.length
+{
+    filter_subject_step(pool, captured, sorted_build_units, nested_packages, out, 0u64, 0u64)
+}
