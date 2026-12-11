@@ -2,13 +2,33 @@
 use crate::ParsedStageSources;
 use diagnostics::{Diagnostic, ResolvedSourceLocation};
 use source_provenance::DependencyScope;
-use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
+use std::{path::PathBuf, sync::Arc};
 use syntax_trees::item::{Item, UseItem};
+
+type ImportIdentity = (PathBuf, usize, Arc<str>);
+
+fn span_key(span: source_text::SourceSpan) -> (usize, usize, usize) {
+    (span.source_id.0, span.span.start, span.span.end)
+}
+
+fn upsert_import(
+    entries: &mut Vec<(ImportIdentity, (String, bool))>,
+    identity: ImportIdentity,
+    alias: impl FnOnce() -> String,
+) -> &mut (String, bool) {
+    match entries.binary_search_by(|(existing, _)| existing.cmp(&identity)) {
+        Ok(index) => &mut entries[index].1,
+        Err(index) => {
+            entries.insert(index, (identity, (alias(), false)));
+            &mut entries[index].1
+        }
+    }
+}
 
 /// The same captured file may be parsed under distinct Build and Product owners.
 /// Its path, contents and occurrence identify the authored import across those stages.
 #[derive(Clone, Default)]
-pub struct FileImportAdvisories(BTreeMap<(PathBuf, usize, Arc<str>), (String, bool)>);
+pub struct FileImportAdvisories(Vec<(ImportIdentity, (String, bool))>);
 
 impl FileImportAdvisories {
     pub fn observe_build(
@@ -17,7 +37,7 @@ impl FileImportAdvisories {
         program: &crate::source_state::TypedTrees,
     ) {
         use crate::source_state::machine::MachineBodyStatus;
-        let mut deferred: std::collections::HashSet<_> = program
+        let mut deferred: Vec<_> = program
             .machines()
             .iter()
             .filter(|machine| machine.body_status == MachineBodyStatus::Deferred)
@@ -25,25 +45,30 @@ impl FileImportAdvisories {
                 program
                     .symbols
                     .symbol_provenance_source_span(machine.symbol)
+                    .map(span_key)
             })
             .collect();
+        deferred.sort_unstable();
+        deferred.dedup();
         // A generic declaration counts as used if any of its instantiations was compiled.
         if !deferred.is_empty() {
-            for machine in program
+            let mut complete: Vec<_> = program
                 .machines()
                 .iter()
                 .filter(|machine| machine.body_status == MachineBodyStatus::Complete)
-            {
-                if let Some(span) = program
-                    .symbols
-                    .symbol_provenance_source_span(machine.symbol)
-                {
-                    deferred.remove(&span);
-                }
-            }
+                .filter_map(|machine| {
+                    program
+                        .symbols
+                        .symbol_provenance_source_span(machine.symbol)
+                        .map(span_key)
+                })
+                .collect();
+            complete.sort_unstable();
+            complete.dedup();
+            deferred.retain(|key| complete.binary_search(key).is_err());
         }
         self.observe(stage, DependencyScope::Build, |owner| {
-            !deferred.contains(&owner)
+            deferred.binary_search(&span_key(owner)).is_err()
         });
     }
 
@@ -81,10 +106,7 @@ impl FileImportAdvisories {
                     usage.declaration,
                 ))
             });
-            self.0
-                .entry(identity)
-                .or_insert_with(|| (alias.as_str(syntax).to_owned(), false))
-                .1 |= seen;
+            upsert_import(&mut self.0, identity, || alias.as_str(syntax).to_owned()).1 |= seen;
         }
         for deferred in &stage.syntax.deferred {
             let Some(file) = stage.files.get(deferred.id) else {
@@ -106,10 +128,7 @@ impl FileImportAdvisories {
                             usage.declaration,
                         ))
                     });
-                    self.0
-                        .entry(identity)
-                        .or_insert_with(|| (import.target.alias.clone(), false))
-                        .1 |= seen;
+                    upsert_import(&mut self.0, identity, || import.target.alias.clone()).1 |= seen;
                 }
             } else if let Ok(parsed) = deferred.unit.parsed_unit() {
                 let unit_syntax = &parsed.syntax;
@@ -130,10 +149,10 @@ impl FileImportAdvisories {
                             usage.declaration,
                         ))
                     });
-                    self.0
-                        .entry(identity)
-                        .or_insert_with(|| (alias.as_str(unit_syntax).to_owned(), false))
-                        .1 |= seen;
+                    upsert_import(&mut self.0, identity, || {
+                        alias.as_str(unit_syntax).to_owned()
+                    })
+                    .1 |= seen;
                 }
             }
         }
@@ -150,10 +169,7 @@ impl FileImportAdvisories {
 
     pub fn extend(&mut self, other: &Self) {
         for (key, (alias, used)) in &other.0 {
-            self.0
-                .entry(key.clone())
-                .or_insert_with(|| (alias.clone(), false))
-                .1 |= used;
+            upsert_import(&mut self.0, key.clone(), || alias.clone()).1 |= used;
         }
     }
 

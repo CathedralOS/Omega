@@ -46,23 +46,26 @@ impl InterpretedProviderSelections {
         loaded: &crate::representations::source_inputs::SourceMap,
     ) -> Result<Vec<std::path::PathBuf>, Vec<Diagnostic>> {
         use source_admission::SourceResolutionStratum;
-        let build_files = loaded
+        let mut build_files = loaded
             .selected_files()
             .filter(|file| file.dependency_scope == source_provenance::DependencyScope::Build)
             .map(|file| file.path.as_path())
-            .collect::<std::collections::HashSet<_>>();
+            .collect::<Vec<_>>();
+        build_files.sort_unstable();
+        build_files.dedup();
         let defaults = self.defaults.iter().filter(|choice| {
-            choice
-                .subject
-                .declarations()
-                .any(|subject| build_files.contains(subject.source().path.as_path()))
+            choice.subject.declarations().any(|subject| {
+                build_files
+                    .binary_search(&subject.source().path.as_path())
+                    .is_ok()
+            })
         });
-        let mut missing = std::collections::BTreeSet::new();
+        let mut missing = Vec::new();
         let mut require = |file: &source_admission::SourceFile| {
             if file.resolution_stratum == SourceResolutionStratum::Base
-                && !build_files.contains(file.path.as_path())
+                && build_files.binary_search(&file.path.as_path()).is_err()
             {
-                missing.insert(file.path.clone());
+                missing.push(file.path.clone());
             }
         };
         for choice in self.overrides.iter().chain(defaults) {
@@ -93,7 +96,9 @@ impl InterpretedProviderSelections {
                 }
             }
         }
-        Ok(missing.into_iter().collect())
+        missing.sort_unstable();
+        missing.dedup();
+        Ok(missing)
     }
 
     pub fn is_empty(&self) -> bool {
