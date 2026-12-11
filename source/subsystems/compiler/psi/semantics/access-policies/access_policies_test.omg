@@ -5,15 +5,13 @@ use domain_issuance.omg as iss;
 
 public trait PsiSemanticsAccessPoliciesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition cond {
         true -> {
@@ -27,7 +25,6 @@ machine assert_true(
 machine domain_issuance_routes_test()
     satisfies PsiSemanticsAccessPoliciesTests::run
     crashes? Trap
-    terminates?
 {
     let app_ids: [u32; 1] = [1u32];
     let conf_rows: [|iss|::ConformanceRow; 1] = [|iss|::ConformanceRow { app_id: 1u32, public_requirement_identity: 500u64, requirement_declaration: 400u64, has_realization_callable: true, realization_callable_identity: 200u64 }];
@@ -79,7 +76,6 @@ machine domain_issuance_routes_test()
 machine access_policy_schema_and_regions_test()
     satisfies PsiSemanticsAccessPoliciesTests::run
     crashes? Trap
-    terminates?
 {
     let src_cases: [u64; 2] = [30u64, 10u64];
     let members_ok: [|ap|::SchemaMemberRow; 3] = [
@@ -152,7 +148,6 @@ machine access_policy_schema_and_regions_test()
 machine scalar_access_policy_and_equality_test()
     satisfies PsiSemanticsAccessPoliciesTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|ap|::scalar_type_atom(|ap|::SCALAR_BOOL, false, false, false, 0u16) == |ap|::ATOM_BOOL);
     assert_true(|ap|::scalar_type_atom(|ap|::SCALAR_INT, true, false, false, 0u16) == |ap|::ATOM_ADDRESS);

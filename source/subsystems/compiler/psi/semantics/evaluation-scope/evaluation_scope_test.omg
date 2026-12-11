@@ -3,8 +3,7 @@ use evaluation_crashes.omg as ec;
 
 public trait PsiSemanticsEvaluationScopeTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine expect(
@@ -24,7 +23,6 @@ machine expect(
 machine hermetic_evaluation_and_recursive_cycle_test()
     satisfies PsiSemanticsEvaluationScopeTests::run
     crashes? Trap
-    terminates?
 {
     let headers: [|es|::CompilerEvaluationFactRow; 3] = [
         |es|::CompilerEvaluationFactRow {
@@ -140,7 +138,6 @@ machine hermetic_evaluation_and_recursive_cycle_test()
 machine header_uniqueness_and_body_lookup_test()
     satisfies PsiSemanticsEvaluationScopeTests::run
     crashes? Trap
-    terminates?
 {
     let headers: [|es|::CompilerEvaluationFactRow; 3] = [
         |es|::CompilerEvaluationFactRow {
@@ -193,7 +190,6 @@ machine header_uniqueness_and_body_lookup_test()
 machine exclude_failure_routes_admission_test()
     satisfies PsiSemanticsEvaluationScopeTests::run
     crashes? Trap
-    terminates?
 {
     let alts_ok: [|ec|::CrashRouteGuardRow; 2] = [
         |ec|::CrashRouteGuardRow { order_key: 1u64, kind: |ec|::GUARD_PRED_FALSE },

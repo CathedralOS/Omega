@@ -41,7 +41,6 @@ machine occ_index(
     requires pos < 8u64
     requires loc < 4u64
     ensures result < 64u64
-    terminates?
 {
     transition kind == RES_ADDRESS_CONTENTS {
         true -> {
@@ -55,9 +54,7 @@ machine occ_index(
 
 machine occ_kind(
     rem: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition rem >= 4u64 {
         true -> RES_ADDRESS_CONTENTS,
         false -> RES_STORAGE
@@ -68,7 +65,6 @@ machine bit_u64(
     idx: u64
 ) -> u64
     requires idx < 64u64
-    terminates?
 {
     1u64 << idx
 }
@@ -78,7 +74,6 @@ machine has_bit(
     idx: u64
 ) -> bool
     requires idx < 64u64
-    terminates?
 {
     ((mask >> idx) & 1u64) == 1u64
 }
@@ -87,9 +82,7 @@ machine or_if(
     cond: bool,
     mask: u64,
     bit: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition cond {
         true -> {
             mask | bit
@@ -108,7 +101,6 @@ machine keep_self_flag(
     defined_loc_mask: u64
 ) -> bool
     requires loc < 4u64
-    terminates?
 {
     transition kind == RES_STORAGE {
         true -> {
@@ -132,7 +124,7 @@ machine apply_derivs_step(
     requires idx <= end
     requires end <= derivs.length
     requires loc < 4u64
-    terminates?
+    terminates by end - idx
 {
     // Returns packed (out_addr_mask << 4) | out_storage_mask (each 4 bits for locs 0..4).
     transition idx == end {
@@ -179,7 +171,6 @@ machine compute_step_outputs(
     init_ad: u64
 ) -> u64
     requires loc < 4u64
-    terminates?
 {
     transition st.derivs_start <= derivs.length {
         false -> {
@@ -205,7 +196,6 @@ machine record_transition(
 ) -> u64
     requires dst_occ < 64u64
     requires preds.length == 64u64
-    terminates?
 {
     preds[dst_occ] = preds[dst_occ] | src_bit;
     or_if(!has_bit(visited_mask, dst_occ), pending_mask, bit_u64(dst_occ))
@@ -222,7 +212,6 @@ machine push_edge_binding(
 ) -> u64
     requires edge.target_pos < 8u64
     requires preds.length == 64u64
-    terminates?
 {
     transition edge.has_binding && edge.binding_src_loc == loc {
         false -> pending_mask,
@@ -277,7 +266,7 @@ machine push_edge_outputs_for_kind(
     requires src_occ < 64u64
     requires loc <= 4u64
     requires preds.length == 64u64
-    terminates?
+    terminates by 4u64 - loc
 {
     transition loc == 4u64 {
         true -> pending_mask,
@@ -312,7 +301,6 @@ machine push_edge_survival(
     requires edge.target_pos < 8u64
     requires loc < 4u64
     requires preds.length == 64u64
-    terminates?
 {
     transition has_bit(edge.killed_loc_mask, loc) {
         true -> pending_mask,
@@ -335,7 +323,7 @@ machine apply_edges_step(
     requires end <= edges.length
     requires src_occ < 64u64
     requires preds.length == 64u64
-    terminates?
+    terminates by end - idx
 {
     transition idx == end {
         true -> pending_mask,
@@ -360,7 +348,6 @@ machine dispatch_step_edges(
 ) -> u64
     requires occ < 64u64
     requires preds.length == 64u64
-    terminates?
 {
     transition (out_st | out_ad) == 0u64 {
         true -> rest_pending,
@@ -383,7 +370,7 @@ machine lowest_set_bit(
     idx: u64
 ) -> u64
     requires idx <= 64u64
-    terminates?
+    terminates by 64u64 - idx
 {
     transition idx == 64u64 {
         true -> 64u64,
@@ -404,7 +391,7 @@ machine backward_live_step(
     budget: u64
 ) -> u64
     requires preds.length == 64u64
-    terminates?
+    terminates by budget
 {
     transition budget == 0u64 || pending_occ == 0u64 {
         true -> live_pos,
@@ -438,7 +425,7 @@ machine collect_edge_targets(
 ) -> u64
     requires idx <= end
     requires end <= edges.length
-    terminates?
+    terminates by end - idx
 {
     transition idx == end {
         true -> acc,
@@ -456,9 +443,7 @@ machine step_escape_targets(
     steps: @[ResidenceStepRow],
     edges: @[ResidenceEdgeRow],
     pos: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition pos < steps.length {
         false -> 0u64,
         true -> {
@@ -484,7 +469,7 @@ machine escape_live_step(
     live_pos: u64,
     budget: u64
 ) -> u64
-    terminates?
+    terminates by budget
 {
     transition budget == 0u64 || pending_pos == 0u64 {
         true -> live_pos,
@@ -524,7 +509,7 @@ machine forward_step(
     budget: u64
 ) -> u64
     requires preds.length == 64u64
-    terminates?
+    terminates by budget
 {
     transition budget == 0u64 || pending_mask == 0u64 {
         true -> {
@@ -631,7 +616,7 @@ machine init_pending_from_birth_edges(
     requires idx <= end
     requires end <= edges.length
     requires residence_loc < 4u64
-    terminates?
+    terminates by end - idx
 {
     transition idx == end {
         true -> acc,
@@ -654,7 +639,6 @@ machine compute_initial_pending(
 ) -> u64
     requires birth_pos < 8u64
     requires residence_loc < 4u64
-    terminates?
 {
     transition at_entry {
         true -> bit_u64(occ_index(birth_pos, RES_STORAGE, residence_loc)),
@@ -686,9 +670,7 @@ public machine compute_residence_live_mask(
     birth_pos: u64,
     residence_loc: u64,
     at_entry: bool
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition birth_pos < 8u64 {
         false -> 0u64,
         true -> {

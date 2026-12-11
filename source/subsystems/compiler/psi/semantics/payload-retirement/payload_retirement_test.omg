@@ -5,15 +5,13 @@ use retirement.omg as ret;
 
 public trait PsiSemanticsPayloadRetirementTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition cond {
         true -> {
@@ -27,7 +25,6 @@ machine assert_true(
 machine entry_snapshots_walk_test()
     satisfies PsiSemanticsPayloadRetirementTests::run
     crashes? Trap
-    terminates?
 {
     // Type 0: PrimitiveScalar(7)
     // Type 1: FixedArray of Type 0, length 2
@@ -141,7 +138,6 @@ machine entry_snapshots_walk_test()
 machine premise_merge_and_intersection_test()
     satisfies PsiSemanticsPayloadRetirementTests::run
     crashes? Trap
-    terminates?
 {
     mutable retained: [u64; 8] = [10u64, 30u64, 50u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable scratch: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
@@ -177,7 +173,6 @@ machine premise_merge_and_intersection_test()
 machine retirement_and_scalar_observation_test()
     satisfies PsiSemanticsPayloadRetirementTests::run
     crashes? Trap
-    terminates?
 {
     let ci: [u64; 2] = [100u64, 300u64];
     let obs_overlaps: [bool; 3] = [true, false, false];

@@ -22,9 +22,7 @@ public data ContentsStepRow [copy] {
 public machine contents_step_may_match(
     a: ContentsStepRow,
     b: ContentsStepRow
-) -> bool
-    terminates?
-{
+) -> bool {
     transition a.kind == STEP_ELEMENT {
         true -> {
             transition b.kind == STEP_ELEMENT {
@@ -52,9 +50,7 @@ public machine contents_step_may_match(
 // Mirrors `DescriptorFlowSource::exact_location`.
 public machine flow_source_has_exact_location(
     src_kind: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     src_kind == SRC_LOCATION
 }
 
@@ -62,9 +58,7 @@ public machine flow_source_has_exact_location(
 public machine flow_binding_accepts(
     actual_access: u8,
     parameter_access: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     actual_access == parameter_access
 }
 
@@ -75,8 +69,6 @@ public machine binding_is_indexed_borrow_source(
     source_access: u8,
     has_captured: bool,
     is_captured_element: bool
-) -> bool
-    terminates?
-{
+) -> bool {
     src_kind == SRC_CONTENTS && access != ACCESS_OWNED && source_access == access && has_captured && is_captured_element
 }

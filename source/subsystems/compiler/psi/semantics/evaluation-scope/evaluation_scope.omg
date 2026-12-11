@@ -76,7 +76,7 @@ machine scan_headers_step(
 ) -> HeaderScanAcc
     requires idx <= len
     requires len <= headers.length
-    terminates?
+    terminates by len - idx
 {
     transition idx == len || acc.count > 1u64 {
         true -> acc,
@@ -97,7 +97,6 @@ public machine lookup_evaluation_header(
     require_no_refusal: bool
 ) -> HeaderLookupResult
     requires headers_len <= headers.length
-    terminates?
 {
     let acc: HeaderScanAcc = scan_headers_step(headers, 0u64, headers_len, decl_id, HeaderScanAcc { count: 0u64, index: 0u64 });
     transition acc.count == 0u64 {
@@ -130,7 +129,7 @@ machine u32_span_contains_step(
 ) -> bool
     requires idx <= end
     requires end <= items.length
-    terminates?
+    terminates by end - idx
 {
     transition idx == end {
         true -> false,
@@ -148,9 +147,7 @@ machine u32_span_contains(
     start: u64,
     len: u64,
     target: u32
-) -> bool
-    terminates?
-{
+) -> bool {
     transition start <= items.length {
         false -> false,
         true -> {
@@ -172,7 +169,7 @@ machine calls_span_contains_step(
 ) -> bool
     requires idx <= end
     requires end <= calls.length
-    terminates?
+    terminates by end - idx
 {
     transition idx == end {
         true -> false,
@@ -193,9 +190,7 @@ machine calls_span_contains(
     caller: u32,
     callee: u32,
     ordinal: u32
-) -> bool
-    terminates?
-{
+) -> bool {
     transition start <= calls.length {
         false -> false,
         true -> {
@@ -217,7 +212,7 @@ machine covered_by_component_step(
 ) -> bool
     requires idx <= len
     requires len <= comps.length
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> false,
@@ -243,7 +238,6 @@ public machine covered_recursive_edge(
     edge: InvocationEdgeRow
 ) -> bool
     requires comps_len <= comps.length
-    terminates?
 {
     transition edge.provider || !edge.has_call_ordinal {
         true -> false,
@@ -259,7 +253,7 @@ machine u64_contains_step(
 ) -> bool
     requires idx <= len
     requires len <= items.length
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> false,
@@ -283,7 +277,7 @@ machine push_outgoing_apps_step(
     requires idx <= len
     requires len <= edges.length
     requires sp <= pending.length
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> sp,
@@ -318,7 +312,7 @@ machine edge_recurrent_dfs(
     requires edges_len <= edges.length
     requires sp <= pending.length
     requires vis_len <= visited.length
-    terminates?
+    terminates by budget
 {
     transition sp == 0u64 || budget == 0u64 {
         true -> false,
@@ -357,7 +351,6 @@ public machine edge_is_recurrent(
     edge: InvocationEdgeRow
 ) -> bool
     requires edges_len <= edges.length
-    terminates?
 {
     mutable pending: [u64; 32];
     mutable visited: [u64; 32];
@@ -377,7 +370,7 @@ machine has_uncovered_recurrent_edge_step(
     requires idx <= edges_len
     requires edges_len <= edges.length
     requires comps_len <= comps.length
-    terminates?
+    terminates by edges_len - idx
 {
     transition idx == edges_len {
         true -> false,
@@ -400,9 +393,7 @@ machine or_if(
     mask: u32,
     cond: bool,
     flag: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     match cond {
         true -> {
             mask | flag
@@ -423,7 +414,7 @@ machine accumulate_machine_floor_step(
     requires idx <= machines_len
     requires machines_len <= machines.length
     requires headers_len <= headers.length
-    terminates?
+    terminates by machines_len - idx
 {
     transition idx == machines_len {
         true -> acc_viols,
@@ -476,7 +467,6 @@ public machine require_hermetic_evaluation(
     requires headers_len <= headers.length
     requires edges_len <= edges.length
     requires comps_len <= comps.length
-    terminates?
 {
     let base: u32 = accumulate_machine_floor_step(closure_machines, 0u64, machines_len, supplied_mask, headers, headers_len, 0u32);
     let with_sel: u32 = or_if(base, has_selection_violation, FLOOR_VIOL_SELECTION);

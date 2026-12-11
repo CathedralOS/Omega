@@ -5,15 +5,13 @@ use residences.omg;
 
 public trait PsiSemanticsDescriptorResidencesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition cond {
         true -> {
@@ -27,7 +25,6 @@ machine assert_true(
 machine arrivals_step_matching_and_bindings_test()
     satisfies PsiSemanticsDescriptorResidencesTests::run
     crashes? Trap
-    terminates?
 {
     let elem1: |arrivals|::ContentsStepRow = |arrivals|::ContentsStepRow { kind: |arrivals|::STEP_ELEMENT, id_or_index: 10u64 };
     let elem1_b: |arrivals|::ContentsStepRow = |arrivals|::ContentsStepRow { kind: |arrivals|::STEP_ELEMENT, id_or_index: 10u64 };
@@ -68,7 +65,6 @@ machine arrivals_step_matching_and_bindings_test()
 machine residence_storage_capture_and_liveness_test()
     satisfies PsiSemanticsDescriptorResidencesTests::run
     crashes? Trap
-    terminates?
 {
     // Flow: pos 0 -> pos 1 (captures loc 0 into AddressContents loc 1) -> pos 2 (observes loc 1).
     let derivs: [|residences|::ResidenceDerivRow; 1] = [|residences|::ResidenceDerivRow { source_loc: 0u64, dest_loc: 1u64, is_capture: true }];
@@ -134,7 +130,6 @@ machine residence_storage_capture_and_liveness_test()
 machine residence_edge_transport_kill_and_escape_test()
     satisfies PsiSemanticsDescriptorResidencesTests::run
     crashes? Trap
-    terminates?
 {
     // Flow:
     // pos 0 (entry, loc 0) --edge with borrow binding 0->2 (kills 0)--> pos 1 (observes loc 2, may_escape=true) --> pos 2 (unobserved)

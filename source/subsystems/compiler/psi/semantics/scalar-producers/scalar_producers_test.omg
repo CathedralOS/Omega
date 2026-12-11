@@ -4,8 +4,7 @@ use unchanged_scalar.omg as us;
 
 public trait PsiSemanticsScalarProducersTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine expect(
@@ -25,7 +24,6 @@ machine expect(
 machine atomic_rmw_width_wrapping_and_rejection_test()
     satisfies PsiSemanticsScalarProducersTests::run
     crashes? Trap
-    terminates?
 {
     let u8_250: |au|::AtomicScalarValue = |au|::AtomicScalarValue {
         is_integer: true,
@@ -84,7 +82,6 @@ machine atomic_rmw_width_wrapping_and_rejection_test()
 machine float_meaning_sources_collection_and_validation_test()
     satisfies PsiSemanticsScalarProducersTests::run
     crashes? Trap
-    terminates?
 {
     mutable mparams: [|fms|::ScalarParamRow; 2];
     mparams[0u64] = |fms|::ScalarParamRow { value_id: 10u32, float_format: |fms|::FLOAT_BINARY32 };
@@ -199,7 +196,6 @@ machine float_meaning_sources_collection_and_validation_test()
 machine unchanged_scalar_identity_dag_cycle_and_mismatch_test()
     satisfies PsiSemanticsScalarProducersTests::run
     crashes? Trap
-    terminates?
 {
     mutable rows: [|us|::ScalarOriginRow; 7];
     rows[0u64] = |us|::ScalarOriginRow {

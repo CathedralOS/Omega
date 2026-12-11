@@ -57,7 +57,7 @@ machine app_has_matching_row_loop(
     callable: u64
 ) -> bool
     requires idx <= rows.length
-    terminates?
+    terminates by rows.length - idx
 {
     transition idx < rows.length {
         true -> {
@@ -81,7 +81,7 @@ machine app_has_matching_callable_loop(
     machine_id: u64
 ) -> bool
     requires idx <= callables.length
-    terminates?
+    terminates by callables.length - idx
 {
     transition idx < callables.length {
         true -> {
@@ -106,7 +106,7 @@ machine closed_conformance_apps_loop(
     req_id: u64
 ) -> bool
     requires idx <= app_ids.length
-    terminates?
+    terminates by app_ids.length - idx
 {
     transition idx < app_ids.length {
         true -> {
@@ -135,9 +135,7 @@ public machine closed_conformance_authorizes(
     callable: u64,
     issuer: u64,
     req_id: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     closed_conformance_apps_loop(app_ids, 0u64, rows, callables, machine_id, callable, issuer, req_id)
 }
 
@@ -149,7 +147,7 @@ machine provider_candidates_authorize_loop(
     req_id: u64
 ) -> bool
     requires idx <= candidates.length
-    terminates?
+    terminates by candidates.length - idx
 {
     transition idx < candidates.length {
         true -> {
@@ -174,9 +172,7 @@ public machine issuer_route_authorizes(
     rows: @[ConformanceRow],
     callables: @[RealizationCallableRow],
     candidates: @[ProviderCandidateRow]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition route.kind {
         0u8 -> {
             let direct_fast: bool = !info.has_specialization && route.issuer_decl == info.semantic_declaration && route.identity == info.callable
@@ -208,7 +204,7 @@ machine any_route_authorizes_loop(
     candidates: @[ProviderCandidateRow]
 ) -> bool
     requires idx <= routes.length
-    terminates?
+    terminates by routes.length - idx
 {
     transition idx < routes.length {
         true -> {
@@ -229,9 +225,7 @@ public machine excludes_machine(
     rows: @[ConformanceRow],
     callables: @[RealizationCallableRow],
     candidates: @[ProviderCandidateRow]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition info.has_declaration {
         false -> false,
         true -> {

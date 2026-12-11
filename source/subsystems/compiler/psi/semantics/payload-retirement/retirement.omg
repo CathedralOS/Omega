@@ -41,23 +41,38 @@ machine binary_search_u64_loop(
     count: u64,
     target: u64,
     lo: u64,
-    hi: u64
+    span: u64
 ) -> bool
     requires count <= values.length
-    requires lo <= hi
-    requires hi <= count
-    terminates?
+    terminates by span
 {
-    transition lo < hi {
+    transition span > 0u64 {
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            let v: u64 = values[mid];
-            transition v == target {
-                true -> true,
-                false -> {
-                    transition v < target {
-                        true -> binary_search_u64_loop(values, count, target, mid + 1u64, hi),
-                        false -> binary_search_u64_loop(values, count, target, lo, mid)
+            let half: u64 = span / 2u64;
+            transition half < span && half <= 18446744073709551615u64 - lo {
+                false -> false,
+                true -> {
+                    let mid: u64 = lo + half;
+                    let rem: u64 = span - half;
+                    transition mid < count && mid < values.length {
+                        false -> false,
+                        true -> {
+                            let v: u64 = values[mid];
+                            transition v == target {
+                                true -> true,
+                                false -> {
+                                    transition v < target {
+                                        true -> {
+                                            transition rem >= 1u64 {
+                                                true -> binary_search_u64_loop(values, count, target, mid + 1u64, rem - 1u64),
+                                                false -> false
+                                            }
+                                        },
+                                        false -> binary_search_u64_loop(values, count, target, lo, half)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -73,7 +88,7 @@ machine is_sorted_u64_loop(
 ) -> bool
     requires count <= values.length
     requires idx <= count
-    terminates?
+    terminates by count - idx
 {
     transition idx < count {
         true -> {
@@ -100,7 +115,7 @@ machine advance_to_ge_loop(
     requires count <= values.length
     requires pos <= count
     ensures result <= count
-    terminates?
+    terminates by count - pos
 {
     transition pos < count {
         true -> {
@@ -123,7 +138,7 @@ machine contains_unsorted_loop(
     requires ret_len <= retained.length
     requires reb_len <= rebound.length
     requires idx <= reb_len
-    terminates?
+    terminates by reb_len - idx
 {
     transition idx < reb_len {
         true -> {
@@ -148,7 +163,7 @@ machine contains_sorted_loop(
     requires ret_pos <= ret_len
     requires reb_len <= rebound.length
     requires reb_idx <= reb_len
-    terminates?
+    terminates by reb_len - reb_idx
 {
     transition reb_idx < reb_len {
         true -> {
@@ -177,7 +192,6 @@ public machine contains_rebound_premises(
 ) -> bool
     requires ret_len <= retained.length
     requires reb_len <= rebound.length
-    terminates?
 {
     transition is_sorted_u64_loop(rebound, reb_len, 0u64) {
         true -> contains_sorted_loop(retained, ret_len, 0u64, rebound, reb_len, 0u64),
@@ -201,7 +215,7 @@ machine merge_sorted_loop(
     requires ri <= right_len
     requires wi <= out.length
     ensures result <= out.length
-    terminates?
+    terminates by out.length - wi
 {
     transition li < left_len {
         true -> {
@@ -270,7 +284,7 @@ machine copy_u64_loop(
     requires count <= src.length
     requires count <= dst.length
     requires idx <= count
-    terminates?
+    terminates by count - idx
 {
     transition idx < count {
         true -> {
@@ -294,7 +308,6 @@ public machine extend_canonical_premises(
     requires add_len <= additional.length
     requires scratch.length <= retained.length
     ensures result <= retained.length
-    terminates?
 {
     transition add_len == 0u64 {
         true -> ret_len,
@@ -326,7 +339,7 @@ machine retain_common_loop(
     requires inc_len <= incoming.length
     requires inc_pos <= inc_len
     ensures result <= ret_len
-    terminates?
+    terminates by ret_len - read_idx
 {
     transition read_idx < ret_len {
         true -> {
@@ -359,7 +372,6 @@ public machine retain_common_premises(
     requires ret_len <= retained.length
     requires inc_len <= incoming.length
     ensures result <= ret_len
-    terminates?
 {
     transition ret_len == 0u64 {
         true -> 0u64,
@@ -392,7 +404,7 @@ machine retain_captured_loop(
     requires common_len <= common.length
     requires cpos <= common_len
     ensures result <= inc_len
-    terminates?
+    terminates by inc_len - read_idx
 {
     transition read_idx < inc_len {
         true -> {
@@ -426,7 +438,6 @@ public machine retain_captured_premises(
     requires local_len <= local.length
     requires common_len <= common.length
     ensures result <= inc_len
-    terminates?
 {
     transition inc_len == 0u64 {
         true -> 0u64,
@@ -449,7 +460,7 @@ machine retain_non_overlapping_obs_loop(
     requires idx <= obs_count
     requires kept <= idx
     ensures result <= obs_count
-    terminates?
+    terminates by obs_count - idx
 {
     transition idx < obs_count {
         true -> {
@@ -475,7 +486,7 @@ machine retain_quals_loop(
     requires write_idx <= read_idx
     requires ci_len <= content_independent.length
     ensures result <= qual_len
-    terminates?
+    terminates by qual_len - read_idx
 {
     transition read_idx < qual_len {
         true -> {
@@ -506,7 +517,7 @@ machine retain_proj_loop(
     requires write_idx <= read_idx
     requires ci_len <= content_independent.length
     ensures result <= proj_len
-    terminates?
+    terminates by proj_len - read_idx
 {
     transition read_idx < proj_len {
         true -> {
@@ -539,7 +550,6 @@ machine retain_quals_if_ci(
     requires qual_len <= quals.length
     requires ci_len <= content_independent.length
     ensures result <= qual_len
-    terminates?
 {
     transition ci_len == 0u64 {
         true -> 0u64,
@@ -563,7 +573,6 @@ public machine retire_contract(
     requires obs_count <= obs_overlaps.length
     requires qual_len <= quals.length
     requires proj_len <= proj.length
-    terminates?
 {
     transition write_path_len == 0u64 {
         true -> RetireCounts { obs_kept: 0u64, quals_kept: 0u64, proj_kept: 0u64 },
@@ -587,9 +596,7 @@ public machine classify_scalar_observation(
     existing: ObservationSlot,
     new_value_key: u64,
     new_value_type: u8
-) -> ObserveResult
-    terminates?
-{
+) -> ObserveResult {
     transition comparable && has_existing {
         true -> {
             transition existing.has_value {
@@ -626,7 +633,7 @@ machine last_referent_loop(
     last_pos: u64
 ) -> u64
     requires idx <= steps.length
-    terminates?
+    terminates by steps.length - idx
 {
     transition idx < steps.length {
         true -> {
@@ -648,8 +655,6 @@ machine last_referent_loop(
 // when no referent crossing exists (`writes_provider_referent`).
 public machine provider_referent_prefix_len(
     steps: @[u8]
-) -> u64
-    terminates?
-{
+) -> u64 {
     last_referent_loop(steps, 0u64, false, 0u64)
 }
