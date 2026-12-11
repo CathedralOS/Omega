@@ -1,0 +1,227 @@
+use internal_and_fragment_custody.omg as ifc;
+
+public trait InternalAndFragmentCustodyTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_internal_call_rejoin_and_claim_transfers()
+    satisfies InternalAndFragmentCustodyTests::run
+    crashes? Trap
+{
+    let unit_rows: [|ifc|::CallStackOwnerRow; 1] = [|ifc|::CallStackOwnerRow { owner_kind: |ifc|::SITE_OPERATION, owner_id: 10u64 }];
+    let scalar_rows: [|ifc|::CallStackOwnerRow; 1] = [|ifc|::CallStackOwnerRow { owner_kind: |ifc|::SITE_EXTERNAL_COMPLETION, owner_id: 20u64 }];
+
+    assert_true(|ifc|::boundary_internal_call_exists(|ifc|::SITE_OPERATION, 10u64, @unit_rows[..], @scalar_rows[..]));
+    assert_true(|ifc|::boundary_internal_call_exists(|ifc|::SITE_EXTERNAL_COMPLETION, 20u64, @unit_rows[..], @scalar_rows[..]));
+    assert_true(!|ifc|::boundary_internal_call_exists(|ifc|::SITE_CLEANUP, 10u64, @unit_rows[..], @scalar_rows[..]));
+    assert_true(!|ifc|::boundary_internal_call_exists(|ifc|::SITE_OPERATION, 99u64, @unit_rows[..], @scalar_rows[..]));
+
+    let origin: |ifc|::CallOriginRecord = |ifc|::CallOriginRecord {
+        owner_kind: |ifc|::SITE_OPERATION,
+        owner_id: 10u64,
+        instruction_id: 300u64,
+        block_id: 4u64,
+        call_target_machine: 2u64,
+        instruction_callee: 2u64,
+        retains_owner: true
+    };
+    let one_origin: [|ifc|::CallOriginRecord; 1] = [origin];
+    let dup_origin: [|ifc|::CallOriginRecord; 2] = [origin, origin];
+    let res: |ifc|::PlacedInternalResolution = |ifc|::PlacedInternalResolution {
+        caller: 1u64,
+        owner_kind: |ifc|::SITE_OPERATION,
+        owner_id: 10u64,
+        instruction_id: 300u64,
+        block_id: 4u64,
+        callee: 2u64,
+        field_section_offset: 64u64
+    };
+    let one_res: [|ifc|::PlacedInternalResolution; 1] = [res];
+
+    assert_true(|ifc|::rejoin_call_custody(1u64, |ifc|::SITE_OPERATION, 10u64, 2u64, 64u64, @one_origin[..], @one_res[..]));
+    assert_true(!|ifc|::rejoin_call_custody(1u64, |ifc|::SITE_OPERATION, 10u64, 2u64, 68u64, @one_origin[..], @one_res[..]));
+    assert_true(!|ifc|::rejoin_call_custody(1u64, |ifc|::SITE_OPERATION, 10u64, 2u64, 64u64, @dup_origin[..], @one_res[..]));
+    assert_true(!|ifc|::rejoin_call_custody(1u64, |ifc|::SITE_CLEANUP, 10u64, 2u64, 64u64, @one_origin[..], @one_res[..]));
+
+    let transfers: [|ifc|::ClaimTransferRow; 2] = [
+        |ifc|::ClaimTransferRow { claim_id: 7u64, argument_index: 0u64, segments_hash: 101u64 },
+        |ifc|::ClaimTransferRow { claim_id: 8u64, argument_index: 1u64, segments_hash: 202u64 }
+    ];
+    let receipts_ok: [|ifc|::CompletionReceiptRow; 2] = [
+        |ifc|::CompletionReceiptRow { claim_id: 7u64, argument_index: 0u64, segments_hash: 101u64 },
+        |ifc|::CompletionReceiptRow { claim_id: 8u64, argument_index: 1u64, segments_hash: 202u64 }
+    ];
+    let receipts_bad: [|ifc|::CompletionReceiptRow; 2] = [
+        |ifc|::CompletionReceiptRow { claim_id: 7u64, argument_index: 0u64, segments_hash: 101u64 },
+        |ifc|::CompletionReceiptRow { claim_id: 8u64, argument_index: 1u64, segments_hash: 999u64 }
+    ];
+    assert_true(|ifc|::claim_transfers_match_receipts(@transfers[..], @receipts_ok[..]));
+    assert_true(!|ifc|::claim_transfers_match_receipts(@transfers[..], @receipts_bad[..]));
+    assert_true(!|ifc|::claim_transfers_match_receipts(@transfers[..], @receipts_ok[0u64..1u64]));
+}
+
+public machine test_fragment_callbacks_and_import_fields()
+    satisfies InternalAndFragmentCustodyTests::run
+    crashes? Trap
+{
+    let cbs: [|ifc|::CallbackTargetRow; 3] = [
+        |ifc|::CallbackTargetRow {
+            target_id: 1u64,
+            dest_kind: 0u64,
+            dest_id: 10u64,
+            is_field_dest: false,
+            shape_byte_size: 8u64,
+            shape_alignment: 8u64,
+            loc_count: 1u64,
+            loc_kind: |ifc|::LOC_REGISTER,
+            loc_register: 3u64,
+            loc_stack_offset: 0u64,
+            loc_value_offset: 0u64,
+            loc_byte_size: 8u64,
+            loc_alignment: 8u64,
+            field_layout_hash: 0u64,
+            has_field_layout: false
+        },
+        |ifc|::CallbackTargetRow {
+            target_id: 2u64,
+            dest_kind: 0u64,
+            dest_id: 11u64,
+            is_field_dest: false,
+            shape_byte_size: 8u64,
+            shape_alignment: 8u64,
+            loc_count: 1u64,
+            loc_kind: |ifc|::LOC_STACK,
+            loc_register: 0u64,
+            loc_stack_offset: 16u64,
+            loc_value_offset: 0u64,
+            loc_byte_size: 8u64,
+            loc_alignment: 8u64,
+            field_layout_hash: 0u64,
+            has_field_layout: false
+        },
+        |ifc|::CallbackTargetRow {
+            target_id: 3u64,
+            dest_kind: 1u64,
+            dest_id: 12u64,
+            is_field_dest: true,
+            shape_byte_size: 8u64,
+            shape_alignment: 8u64,
+            loc_count: 1u64,
+            loc_kind: |ifc|::LOC_REGISTER,
+            loc_register: 5u64,
+            loc_stack_offset: 0u64,
+            loc_value_offset: 0u64,
+            loc_byte_size: 8u64,
+            loc_alignment: 8u64,
+            field_layout_hash: 777u64,
+            has_field_layout: true
+        }
+    ];
+    let mats_ok: [|ifc|::CallbackMaterializationRow; 3] = [
+        |ifc|::CallbackMaterializationRow {
+            target_id: 1u64,
+            dest_kind: |ifc|::DEST_REGISTER,
+            register_id: 3u64,
+            stack_byte_offset: 0u64,
+            field_layout_hash: 0u64
+        },
+        |ifc|::CallbackMaterializationRow {
+            target_id: 2u64,
+            dest_kind: |ifc|::DEST_OUTGOING_STACK,
+            register_id: 0u64,
+            stack_byte_offset: 16u64,
+            field_layout_hash: 0u64
+        },
+        |ifc|::CallbackMaterializationRow {
+            target_id: 3u64,
+            dest_kind: |ifc|::DEST_RECORD_FIELD,
+            register_id: 5u64,
+            stack_byte_offset: 0u64,
+            field_layout_hash: 777u64
+        }
+    ];
+    let mats_bad: [|ifc|::CallbackMaterializationRow; 3] = [
+        |ifc|::CallbackMaterializationRow {
+            target_id: 1u64,
+            dest_kind: |ifc|::DEST_REGISTER,
+            register_id: 3u64,
+            stack_byte_offset: 0u64,
+            field_layout_hash: 0u64
+        },
+        |ifc|::CallbackMaterializationRow {
+            target_id: 2u64,
+            dest_kind: |ifc|::DEST_OUTGOING_STACK,
+            register_id: 0u64,
+            stack_byte_offset: 16u64,
+            field_layout_hash: 0u64
+        },
+        |ifc|::CallbackMaterializationRow {
+            target_id: 3u64,
+            dest_kind: |ifc|::DEST_RECORD_FIELD,
+            register_id: 5u64,
+            stack_byte_offset: 0u64,
+            field_layout_hash: 888u64
+        }
+    ];
+    let plan_ok: [|ifc|::PlanCallbackDestRow; 3] = [
+        |ifc|::PlanCallbackDestRow { dest_kind: 0u64, dest_id: 10u64 },
+        |ifc|::PlanCallbackDestRow { dest_kind: 0u64, dest_id: 11u64 },
+        |ifc|::PlanCallbackDestRow { dest_kind: 1u64, dest_id: 12u64 }
+    ];
+    let plan_dup: [|ifc|::PlanCallbackDestRow; 3] = [
+        |ifc|::PlanCallbackDestRow { dest_kind: 0u64, dest_id: 10u64 },
+        |ifc|::PlanCallbackDestRow { dest_kind: 0u64, dest_id: 10u64 },
+        |ifc|::PlanCallbackDestRow { dest_kind: 1u64, dest_id: 12u64 }
+    ];
+
+    assert_true(|ifc|::fragment_callback_materialization_rejoin(@cbs[..], @mats_ok[..], @plan_ok[..]));
+    assert_true(!|ifc|::fragment_callback_materialization_rejoin(@cbs[..], @mats_bad[..], @plan_ok[..]));
+    assert_true(!|ifc|::fragment_callback_materialization_rejoin(@cbs[..], @mats_ok[..], @plan_dup[..]));
+
+    let imp: |ifc|::ImportFieldResolution = |ifc|::ImportFieldResolution {
+        caller: 1u64,
+        owner_kind: |ifc|::SITE_OPERATION,
+        owner_id: 9u64,
+        call_function_offset: 12u64,
+        call_section_offset: 112u64,
+        call_byte_count: 5u64,
+        boundary: 4u64,
+        instruction_id: 7u64,
+        block_id: 2u64,
+        ordinal: 0u64,
+        field_section_offset: 113u64,
+        state: |ifc|::RES_STATE_UNRESOLVED_IMPORT_V1,
+        symbol_id: 55u64
+    };
+    assert_true(|ifc|::validate_import_field_resolution(imp, 1u64, |ifc|::SITE_OPERATION, 9u64, 12u64, 112u64, 5u64, 4u64, 7u64, 2u64, 0u64, 113u64));
+    assert_true(!|ifc|::validate_import_field_resolution(imp, 1u64, |ifc|::SITE_OPERATION, 9u64, 12u64, 112u64, 5u64, 4u64, 7u64, 2u64, 0u64, 114u64));
+
+    let fixed: |ifc|::FixedActivationField = |ifc|::FixedActivationField {
+        caller: 1u64,
+        owner_kind: |ifc|::SITE_OPERATION,
+        owner_id: 9u64,
+        instruction_id: 7u64,
+        block_id: 2u64,
+        boundary: 4u64,
+        ordinal: 0u64,
+        call_section_offset: 112u64,
+        field_section_offset: 113u64
+    };
+    assert_true(|ifc|::validate_fixed_activation_field(fixed, 1u64, |ifc|::SITE_OPERATION, 9u64, 7u64, 2u64, 4u64, 0u64, 112u64, 113u64));
+    assert_true(!|ifc|::validate_fixed_activation_field(fixed, 1u64, |ifc|::SITE_OPERATION, 9u64, 7u64, 2u64, 4u64, 1u64, 112u64, 113u64));
+}

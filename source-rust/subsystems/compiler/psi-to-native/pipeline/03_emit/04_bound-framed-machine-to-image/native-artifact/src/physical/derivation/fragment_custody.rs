@@ -295,13 +295,14 @@ fn fragment_callback_materialization_rejoin(
                     .callback_materializations
                     .iter()
                     .filter(|row| row.destination == callback.destination)
+                    .take(2)
                     .count()
                     == 1
-                && match materialization.destination.clone() {
+                && match &materialization.destination {
                     machine_code::CallbackAddressDestination::Register(register) => {
                         callback.application.placement.locations.as_slice()
                             == [ValueLocation::Register {
-                                register,
+                                register: *register,
                                 value_byte_offset: 0,
                                 byte_size: callback.application.shape.byte_size,
                             }]
@@ -309,7 +310,7 @@ fn fragment_callback_materialization_rejoin(
                     machine_code::CallbackAddressDestination::OutgoingStack { byte_offset } => {
                         callback.application.placement.locations.as_slice()
                             == [ValueLocation::Stack {
-                                stack_byte_offset: byte_offset,
+                                stack_byte_offset: *byte_offset,
                                 value_byte_offset: 0,
                                 byte_size: callback.application.shape.byte_size,
                                 alignment: callback.application.shape.alignment,
@@ -320,10 +321,10 @@ fn fragment_callback_materialization_rejoin(
                         placements,
                     } => {
                         matches!(callback.destination, NativePlace::Field { .. })
-                            && callback.field_placements.as_ref() == Some(&placements)
+                            && callback.field_placements.as_ref() == Some(placements)
                             && callback.application.placement.locations.as_slice()
                                 == [ValueLocation::Register {
-                                    register: root_register,
+                                    register: *root_register,
                                     value_byte_offset: 0,
                                     byte_size: callback.application.shape.byte_size,
                                 }]
