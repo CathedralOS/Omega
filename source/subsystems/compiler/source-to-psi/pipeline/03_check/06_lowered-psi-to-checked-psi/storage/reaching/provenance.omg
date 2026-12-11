@@ -1,0 +1,444 @@
+// Stage 06 storage reaching provenance helpers: binary-searched named cases,
+// runtime index disjointness, proved index prefix matching, window coverage,
+// and current extent checks.
+// Mirrors source-rust/.../06_lowered-program-to-checked-program/src/storage/places/reaching/provenance.rs.
+
+use lattice_and_solver.omg as lat;
+
+public const SEG_FIELD: u64 = 0u64;
+public const SEG_FIXED_INDEX: u64 = 1u64;
+public const SEG_RUNTIME_INDEX: u64 = 2u64;
+public const SEG_CASE: u64 = 3u64;
+public const SEG_REFERENT: u64 = 4u64;
+
+public const INDEX_REL_UNKNOWN: u64 = 0u64;
+public const INDEX_REL_EQUAL: u64 = 1u64;
+public const INDEX_REL_NOT_EQUAL: u64 = 2u64;
+
+public data CaseNameEntry [copy] {
+    place_id: u64;
+    case_id: u64;
+}
+
+public data BackingSegment [copy] {
+    kind: u64;
+    value: u64;
+}
+
+public data BackingPath [copy] {
+    root_id: u64;
+    seg_offset: u64;
+    seg_len: u64;
+}
+
+// Precomputed selector stability entry for (selector, from_block, to_block).
+public data SelectorStability [copy] {
+    selector: u64;
+    from_block: u64;
+    to_block: u64;
+    same_eval: bool;
+}
+
+// Pairwise index relation at a given block between two index selectors
+// (either runtime selector id or fixed constant encoded as FIXED_SELECTOR_BASE + index).
+public data IndexRelationFact [copy] {
+    block_id: u64;
+    left_selector: u64;
+    right_selector: u64;
+    relation: u64;
+}
+
+public data IndexSuffixResult [copy] {
+    matched: bool;
+    suffix_offset: u64;
+    suffix_len: u64;
+}
+
+public const FIXED_SELECTOR_BASE: u64 = 1000000u64;
+
+machine lower_bound_case_name(
+    names: @[CaseNameEntry],
+    min_bound: u64,
+    lo: u64,
+    hi: u64,
+    max_bound: u64,
+    target_place: u64
+) -> u64
+    requires min_bound <= lo
+    requires lo <= hi
+    requires hi <= max_bound
+    requires max_bound <= names.length
+    ensures min_bound <= result
+    ensures result <= max_bound
+    terminates?
+{
+    match lo < hi {
+        false -> lo,
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match lo <= mid && mid < hi {
+                false -> lo,
+                true ->
+                    match names[mid].place_id < target_place {
+                        true -> lower_bound_case_name(names, min_bound, mid + 1u64, hi, max_bound, target_place),
+                        false -> lower_bound_case_name(names, min_bound, lo, mid, max_bound, target_place)
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors provenance.rs::named_case: O(log N) partition_point lookup on sorted CaseNameEntry table.
+public machine named_case_lookup(
+    names: @[CaseNameEntry],
+    place_id: u64,
+    after_op: u64
+) -> |lat|::Reached
+    terminates?
+{
+    let first: u64 = lower_bound_case_name(names, 0u64, 0u64, names.length, names.length, place_id);
+    match first < names.length && names[first].place_id == place_id {
+        true -> |lat|::reached_named_case(place_id, after_op),
+        false -> |lat|::reached_unknown()
+    }
+}
+
+machine segment_eq(
+    a: BackingSegment,
+    b: BackingSegment
+) -> bool {
+    a.kind == b.kind && a.value == b.value
+}
+
+machine backing_index_selector(
+    seg: BackingSegment
+) -> u64 {
+    match seg.kind == SEG_RUNTIME_INDEX {
+        true -> seg.value,
+        false ->
+            match seg.kind == SEG_FIXED_INDEX && seg.value <= |lat|::NO_ID - FIXED_SELECTOR_BASE {
+                true -> FIXED_SELECTOR_BASE + seg.value,
+                false -> |lat|::NO_ID
+            }
+    }
+}
+
+machine has_runtime_index_step(
+    segments: @[BackingSegment],
+    offset: u64,
+    len: u64,
+    idx: u64
+) -> bool
+    requires offset <= segments.length
+    requires len <= segments.length - offset
+    requires idx <= len
+    terminates?
+{
+    match idx < len {
+        false -> false,
+        true ->
+            match segments[offset + idx].kind == SEG_RUNTIME_INDEX {
+                true -> true,
+                false -> has_runtime_index_step(segments, offset, len, idx + 1u64)
+            }
+    }
+}
+
+machine lookup_same_evaluation_step(
+    stabilities: @[SelectorStability],
+    selector: u64,
+    from_block: u64,
+    to_block: u64,
+    idx: u64
+) -> bool
+    requires idx <= stabilities.length
+    terminates?
+{
+    match idx < stabilities.length {
+        false -> false,
+        true -> {
+            let s: SelectorStability = stabilities[idx];
+            match s.selector == selector && s.from_block == from_block && s.to_block == to_block {
+                true -> s.same_eval,
+                false -> lookup_same_evaluation_step(stabilities, selector, from_block, to_block, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine lookup_index_relation_step(
+    relations: @[IndexRelationFact],
+    block_id: u64,
+    left_sel: u64,
+    right_sel: u64,
+    idx: u64
+) -> u64
+    requires idx <= relations.length
+    terminates?
+{
+    match idx < relations.length {
+        false -> INDEX_REL_UNKNOWN,
+        true -> {
+            let f: IndexRelationFact = relations[idx];
+            let matched: bool = f.block_id == block_id && ((f.left_selector == left_sel && f.right_selector == right_sel) || (f.left_selector == right_sel
+                && f.right_selector == left_sel));
+            match matched {
+                true -> f.relation,
+                false -> lookup_index_relation_step(relations, block_id, left_sel, right_sel, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine all_runtime_selectors_stable_step(
+    segments: @[BackingSegment],
+    offset: u64,
+    len: u64,
+    from_block: u64,
+    to_block: u64,
+    stabilities: @[SelectorStability],
+    idx: u64
+) -> bool
+    requires offset <= segments.length
+    requires len <= segments.length - offset
+    requires idx <= len
+    terminates?
+{
+    match idx < len {
+        false -> true,
+        true -> {
+            let seg: BackingSegment = segments[offset + idx];
+            match seg.kind == SEG_RUNTIME_INDEX {
+                false -> all_runtime_selectors_stable_step(segments, offset, len, from_block, to_block, stabilities, idx + 1u64),
+                true ->
+                    match lookup_same_evaluation_step(stabilities, seg.value, from_block, to_block, 0u64) {
+                        false -> false,
+                        true -> all_runtime_selectors_stable_step(segments, offset, len, from_block, to_block, stabilities, idx + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine disjoint_segments_step(
+    segments: @[BackingSegment],
+    left_offset: u64,
+    right_offset: u64,
+    common_len: u64,
+    use_block: u64,
+    relations: @[IndexRelationFact],
+    idx: u64
+) -> bool
+    requires left_offset <= segments.length
+    requires common_len <= segments.length - left_offset
+    requires right_offset <= segments.length
+    requires common_len <= segments.length - right_offset
+    requires idx <= common_len
+    terminates?
+{
+    match idx < common_len {
+        false -> false,
+        true -> {
+            let a: BackingSegment = segments[left_offset + idx];
+            let b: BackingSegment = segments[right_offset + idx];
+            let s1: u64 = backing_index_selector(a);
+            let s2: u64 = backing_index_selector(b);
+            match s1 != |lat|::NO_ID && s2 != |lat|::NO_ID {
+                true ->
+                    match lookup_index_relation_step(relations, use_block, s1, s2, 0u64) == INDEX_REL_NOT_EQUAL {
+                        true -> true,
+                        false -> disjoint_segments_step(segments, left_offset, right_offset, common_len, use_block, relations, idx + 1u64)
+                    },
+                false ->
+                    match segment_eq(a, b) {
+                        false -> false,
+                        true -> disjoint_segments_step(segments, left_offset, right_offset, common_len, use_block, relations, idx + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors provenance.rs::row_disjoint_from_watched lines 64-125.
+public machine row_disjoint_from_watched(
+    segments: @[BackingSegment],
+    row_path: BackingPath,
+    row_block: u64,
+    watched_path: BackingPath,
+    use_block: u64,
+    stabilities: @[SelectorStability],
+    relations: @[IndexRelationFact]
+) -> bool
+    terminates?
+{
+    match row_path.root_id == watched_path.root_id && row_path.seg_offset <= segments.length && row_path.seg_len <= segments.length - row_path.seg_offset
+            && watched_path.seg_offset <= segments.length && watched_path.seg_len <= segments.length - watched_path.seg_offset {
+        false -> false,
+        true -> {
+            let any_runtime: bool = has_runtime_index_step(segments, row_path.seg_offset, row_path.seg_len, 0u64) || has_runtime_index_step(
+                segments,
+                watched_path.seg_offset,
+                watched_path.seg_len,
+                0u64
+            );
+            match any_runtime {
+                false -> false,
+                true -> {
+                    let stable: bool = all_runtime_selectors_stable_step(
+                        segments,
+                        row_path.seg_offset,
+                        row_path.seg_len,
+                        row_block,
+                        use_block,
+                        stabilities,
+                        0u64
+                    ) && all_runtime_selectors_stable_step(segments, watched_path.seg_offset, watched_path.seg_len, use_block, use_block, stabilities, 0u64);
+                    match stable {
+                        false -> false,
+                        true -> {
+                            let common_len: u64 = |lat|::min_u64(row_path.seg_len, watched_path.seg_len);
+                            match common_len <= segments.length - row_path.seg_offset && common_len <= segments.length - watched_path.seg_offset {
+                                false -> false,
+                                true -> disjoint_segments_step(segments, row_path.seg_offset, watched_path.seg_offset, common_len, use_block, relations, 0u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine equal_prefix_segments_step(
+    segments: @[BackingSegment],
+    written_offset: u64,
+    goal_offset: u64,
+    prefix_len: u64,
+    relation_block: u64,
+    relations: @[IndexRelationFact],
+    idx: u64
+) -> bool
+    requires written_offset <= segments.length
+    requires prefix_len <= segments.length - written_offset
+    requires goal_offset <= segments.length
+    requires prefix_len <= segments.length - goal_offset
+    requires idx <= prefix_len
+    terminates?
+{
+    match idx < prefix_len {
+        false -> true,
+        true -> {
+            let a: BackingSegment = segments[written_offset + idx];
+            let b: BackingSegment = segments[goal_offset + idx];
+            match segment_eq(a, b) {
+                true -> equal_prefix_segments_step(segments, written_offset, goal_offset, prefix_len, relation_block, relations, idx + 1u64),
+                false -> {
+                    let s1: u64 = backing_index_selector(a);
+                    let s2: u64 = backing_index_selector(b);
+                    match s1 != |lat|::NO_ID && s2 != |lat|::NO_ID && lookup_index_relation_step(relations, relation_block, s1, s2, 0u64) == INDEX_REL_EQUAL {
+                        true -> equal_prefix_segments_step(segments, written_offset, goal_offset, prefix_len, relation_block, relations, idx + 1u64),
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors provenance.rs::proved_index_suffix lines 127-189.
+public machine proved_index_suffix(
+    segments: @[BackingSegment],
+    written_path: BackingPath,
+    row_block: u64,
+    goal_path: BackingPath,
+    use_block: u64,
+    stabilities: @[SelectorStability],
+    relations: @[IndexRelationFact]
+) -> IndexSuffixResult
+    terminates?
+{
+    match written_path.root_id == goal_path.root_id && written_path.seg_len <= goal_path.seg_len && written_path.seg_offset <= segments.length
+            && written_path.seg_len <= segments.length - written_path.seg_offset && goal_path.seg_offset <= segments.length && goal_path.seg_len <= segments.length - goal_path.seg_offset
+            && written_path.seg_len <= segments.length - goal_path.seg_offset {
+        false -> IndexSuffixResult { matched: false, suffix_offset: 0u64, suffix_len: 0u64 },
+        true -> {
+            let prefix_len: u64 = written_path.seg_len;
+            let any_runtime: bool = has_runtime_index_step(segments, written_path.seg_offset, prefix_len, 0u64) || has_runtime_index_step(
+                segments,
+                goal_path.seg_offset,
+                prefix_len,
+                0u64
+            );
+            match any_runtime {
+                false -> IndexSuffixResult { matched: false, suffix_offset: 0u64, suffix_len: 0u64 },
+                true -> {
+                    let stable: bool = all_runtime_selectors_stable_step(segments, written_path.seg_offset, prefix_len, row_block, use_block, stabilities, 0u64)
+                        && all_runtime_selectors_stable_step(segments, goal_path.seg_offset, prefix_len, use_block, use_block, stabilities, 0u64);
+                    match stable && equal_prefix_segments_step(segments, written_path.seg_offset, goal_path.seg_offset, prefix_len, use_block, relations, 0u64) {
+                        true ->
+                            IndexSuffixResult {
+                                matched: true,
+                                suffix_offset: goal_path.seg_offset + prefix_len,
+                                suffix_len: goal_path.seg_len - prefix_len
+                            },
+                        false -> IndexSuffixResult { matched: false, suffix_offset: 0u64, suffix_len: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors provenance.rs::row_covers_window_at lines 191-246.
+public machine row_covers_window_at(
+    segments: @[BackingSegment],
+    written_path: BackingPath,
+    row_block: u64,
+    target_path: BackingPath,
+    target_block: u64,
+    stabilities: @[SelectorStability],
+    relations: @[IndexRelationFact]
+) -> bool
+    terminates?
+{
+    match written_path.root_id == target_path.root_id && written_path.seg_len <= target_path.seg_len && written_path.seg_offset <= segments.length
+            && written_path.seg_len <= segments.length - written_path.seg_offset && target_path.seg_offset <= segments.length && target_path.seg_len <= segments.length - target_path.seg_offset
+            && written_path.seg_len <= segments.length - target_path.seg_offset {
+        false -> false,
+        true -> {
+            let prefix_len: u64 = written_path.seg_len;
+            let any_runtime: bool = has_runtime_index_step(segments, written_path.seg_offset, prefix_len, 0u64) || has_runtime_index_step(
+                segments,
+                target_path.seg_offset,
+                prefix_len,
+                0u64
+            );
+            match any_runtime {
+                false -> false,
+                true -> {
+                    let stable: bool = all_runtime_selectors_stable_step(
+                        segments,
+                        target_path.seg_offset,
+                        prefix_len,
+                        target_block,
+                        row_block,
+                        stabilities,
+                        0u64
+                    ) && all_runtime_selectors_stable_step(segments, written_path.seg_offset, prefix_len, row_block, row_block, stabilities, 0u64);
+                    stable && equal_prefix_segments_step(segments, written_path.seg_offset, target_path.seg_offset, prefix_len, row_block, relations, 0u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors provenance.rs::current_extent lines 307-314.
+public machine current_extent(
+    producer_owner_block: u64,
+    crossed_entries: @[bool]
+) -> bool {
+    match producer_owner_block < crossed_entries.length {
+        false -> false,
+        true -> !crossed_entries[producer_owner_block]
+    }
+}
