@@ -149,7 +149,7 @@ machine OmegaScalarCompiler::check_slice_range(
         }
     }
     machine constant_count(collection: i32, range: OmegaRangeExpressionSyntax, image: i32, count: i32) {
-        transition count > 0 {
+        transition count >= 0 {
             true -> constant_bounds(collection, range, image, count)
             _ -> unsupported()
         }
@@ -196,7 +196,7 @@ machine OmegaScalarCompiler::check_slice_range(
         }
     }
     machine count(collection: i32, range: OmegaRangeExpressionSyntax, length: i32) {
-        transition length > 0 {
+        transition length >= 0 {
             true -> bounds(collection, range, length)
             _ -> unsupported()
         }
@@ -2045,7 +2045,7 @@ machine OmegaScalarCompiler::check_array_view_cast(@mutable self, source: @[u8],
         }
     }
     machine extent(collection: i32, length: i32) {
-        transition length > 0 {
+        transition length >= 0 {
             true -> return self.retain_fixed_slice(source, expression, collection, 0, length, target)
             _ -> unsupported()
         }

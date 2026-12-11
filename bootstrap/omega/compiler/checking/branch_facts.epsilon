@@ -584,7 +584,9 @@ machine OmegaScalarCompiler::statement_arm_indexed_goal(
 
 // A slice parameter's `.length` lives in its by-value descriptor (offset 8)
 // and never changes when its element storage is mutated through a `@mutable`
-// slice, provided the parameter binding itself is not mutable.
+// slice. The parser marks `@mutable [T]` parameters with `is_mutable == 1`,
+// while their type encoding (`parameter_types[root] / 100000 == 5`) identifies
+// an immutable slice descriptor with mutable element access.
 machine OmegaScalarCompiler::immutable_slice_length_cell(
     @mutable self, state: i32, root: i32, offset: i32, field: i32
 ) -> i32 {
@@ -592,7 +594,8 @@ machine OmegaScalarCompiler::immutable_slice_length_cell(
     return (field < 0) && (offset == 8) && (root >= first) &&
         (root < first + self.state_parameter_count(state)) &&
         (omega_slice_element(self.parameter_types[root]) > 0) &&
-        (self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0);
+        ((self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0) ||
+         (self.parameter_types[root] / 100000 == 5));
 }
 
 // An immutable by-value integer or slice descriptor length retains a learned

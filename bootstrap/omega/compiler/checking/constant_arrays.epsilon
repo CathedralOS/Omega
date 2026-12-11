@@ -34,7 +34,7 @@ machine OmegaScalarCompiler::evaluate_constant_array(@mutable self, source: @[u8
         }
     }
     machine initializer(scalar: i32, count: i32) {
-        transition count > 0 { true -> layout(scalar, count) _ -> unsupported() }
+        transition count >= 0 { true -> layout(scalar, count) _ -> unsupported() }
     }
     machine layout(scalar: i32, count: i32) {
         self.construction.arrays[49152 + index].element = scalar;
