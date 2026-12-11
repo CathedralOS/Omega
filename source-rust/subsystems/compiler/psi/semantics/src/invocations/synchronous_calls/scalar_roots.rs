@@ -24,10 +24,12 @@ impl SynchronousCallGraph<'_> {
         let scope = &module.scalars.scalar_applications.proof_scope;
         let conditions = &module.scalars.scalar_applications.conditions;
         let mut condition_demand = ScalarConditionDemand::new(conditions)?;
+        let has_invocation_conditions = condition_demand.has_invocation_conditions();
         let mut proof_entries = Vec::new();
         let mut proof_providers = Vec::new();
-        if condition_demand.has_invocation_conditions() {
+        if has_invocation_conditions {
             proof_providers = proof_provider_edges(scope, selected.iter().copied())?;
+            proof_entries.reserve(roots.len());
             for &root in roots {
                 proof_entries.push(
                     scope
@@ -37,6 +39,7 @@ impl SynchronousCallGraph<'_> {
             }
         }
         let mut pending = VecDeque::new();
+        let mut current_applications = VecDeque::new();
         let mut discovered = IdSet::<ScalarApplicationId>::new();
         let enqueue = |pending: &mut VecDeque<_>,
                        discovered: &mut IdSet<ScalarApplicationId>,
@@ -51,7 +54,8 @@ impl SynchronousCallGraph<'_> {
         let mut selected_proof_machines = Vec::<bool>::new();
         let applications = scope.applications();
         let _ = target;
-        let mut proof_walk = applications.invocation_machines_walk(&proof_providers);
+        let mut proof_walk = has_invocation_conditions
+            .then(|| applications.invocation_machines_walk(&proof_providers));
         let mut callable_roots = roots
             .iter()
             .copied()
@@ -66,8 +70,10 @@ impl SynchronousCallGraph<'_> {
         let mut storage = storage.reachability();
         let mut storage_roots = Vec::new();
         loop {
-            if !proof_entries.is_empty() {
-                let machines = proof_walk(&proof_entries);
+            if !proof_entries.is_empty()
+                && let Some(walk) = proof_walk.as_mut()
+            {
+                let machines = walk(&proof_entries);
                 let declarations = invocation_declarations(scope, &proof_entries, &machines);
                 proof_entries.clear();
                 condition_demand.include_invocation(&machines, &declarations, |application| {
@@ -135,11 +141,11 @@ impl SynchronousCallGraph<'_> {
                     })
                     .map_err(|error| format!("scalar demand storage closure: {error:?}"))?;
             }
-            let mut applications = std::mem::take(&mut pending);
-            if applications.is_empty() {
+            std::mem::swap(&mut current_applications, &mut pending);
+            if current_applications.is_empty() {
                 break;
             }
-            while let Some(application) = applications.pop_front() {
+            while let Some(application) = current_applications.pop_front() {
                 condition_demand.include_application(application, |dependency| {
                     enqueue(&mut pending, &mut discovered, dependency);
                 })?;
@@ -164,27 +170,29 @@ impl SynchronousCallGraph<'_> {
                         if evaluated_seen.insert(entry) {
                             evaluated.push(entry);
                             callable_roots.push(entry);
-                            let machine = match entry {
-                                TargetMachineCallable::Machine(machine) => Some(machine),
-                                TargetMachineCallable::Boundary(boundary) => selected
-                                    .binary_search_by_key(&boundary, |(boundary, _)| *boundary)
-                                    .ok()
-                                    .map(|index| selected[index].1),
-                            };
-                            if condition_demand.has_invocation_conditions()
-                                && let Some(machine) = machine
-                            {
-                                let declaration = scope
-                                    .callable_declaration(TargetMachineCallable::Machine(machine))
-                                    .ok_or(
-                                        "scalar evaluation entry has no checked proof declaration",
-                                    )?;
-                                if !selected_proof_machines
-                                    .get(declaration.0 as usize)
-                                    .copied()
-                                    .unwrap_or(false)
-                                {
-                                    proof_entries.push(declaration);
+                            if has_invocation_conditions {
+                                let machine = match entry {
+                                    TargetMachineCallable::Machine(machine) => Some(machine),
+                                    TargetMachineCallable::Boundary(boundary) => selected
+                                        .binary_search_by_key(&boundary, |(boundary, _)| *boundary)
+                                        .ok()
+                                        .map(|index| selected[index].1),
+                                };
+                                if let Some(machine) = machine {
+                                    let declaration = scope
+                                        .callable_declaration(TargetMachineCallable::Machine(
+                                            machine,
+                                        ))
+                                        .ok_or(
+                                            "scalar evaluation entry has no checked proof declaration",
+                                        )?;
+                                    if !selected_proof_machines
+                                        .get(declaration.0 as usize)
+                                        .copied()
+                                        .unwrap_or(false)
+                                    {
+                                        proof_entries.push(declaration);
+                                    }
                                 }
                             }
                         }
