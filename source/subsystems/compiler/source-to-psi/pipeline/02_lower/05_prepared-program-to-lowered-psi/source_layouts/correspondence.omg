@@ -1,0 +1,366 @@
+// Stage 05 source record correspondence, O(1) dense structural lookup, and declaration publication.
+// Mirrors source-rust/.../05_prepared-typed-trees-to-lowered-program/src/read/storage/source_records/correspondence.rs.
+
+public const STATUS_OK: u64 = 0u64;
+public const STATUS_MALFORMED: u64 = 1u64;
+
+public const NOT_FOUND: u64 = 18446744073709551615u64;
+
+public data LayoutPlanEntry [copy] {
+    identity: u64;
+    plan_index: u64;
+}
+
+public data StructuralTypeRow [copy] {
+    record_id: u64;
+    declaration_identity: u64;
+    case_count: u64;
+    field_start: u64;
+    field_len: u64;
+}
+
+public data StructuralFieldRow [copy] {
+    field_id: u64;
+    declaration_identity: u64;
+}
+
+public data SourceRecordSpec [copy] {
+    record_id: u64;
+    declaration_identity: u64;
+    case_count: u64;
+    field_start: u64;
+    field_len: u64;
+}
+
+public data SourceFieldSpec [copy] {
+    field_id: u64;
+    declaration_identity: u64;
+}
+
+public data PublishDeclResult [copy] {
+    status: u64;
+    published_records: u64;
+    dense_hits: u64;
+    skipped_empty: bool;
+}
+
+machine bsearch_plan_loop(
+    plans: @[LayoutPlanEntry],
+    target: u64,
+    lo: u64,
+    hi: u64,
+    steps: u64
+) -> u64
+    requires lo <= hi
+    requires hi <= plans.length
+    terminates by steps
+{
+    match steps == 0u64 || lo >= hi {
+        true -> NOT_FOUND,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match lo <= mid && mid < hi {
+                false -> NOT_FOUND,
+                true -> {
+                    let cand: u64 = plans[mid].identity;
+                    match cand == target {
+                        true -> plans[mid].plan_index,
+                        false ->
+                            match cand < target {
+                                true -> bsearch_plan_loop(plans, target, mid + 1u64, hi, steps - 1u64),
+                                false -> bsearch_plan_loop(plans, target, lo, mid, steps - 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine lookup_layout_plan(
+    plans: @[LayoutPlanEntry],
+    identity: u64
+) -> u64 {
+    match plans.length == 0u64 {
+        true -> NOT_FOUND,
+        false -> bsearch_plan_loop(plans, identity, 0u64, plans.length, plans.length)
+    }
+}
+
+machine bsearch_structural_loop(
+    rows: @[StructuralTypeRow],
+    record_id: u64,
+    lo: u64,
+    hi: u64,
+    steps: u64
+) -> u64
+    requires lo <= hi
+    requires hi <= rows.length
+    terminates by steps
+{
+    match steps == 0u64 || lo >= hi {
+        true -> NOT_FOUND,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match lo <= mid && mid < hi {
+                false -> NOT_FOUND,
+                true -> {
+                    let cand: u64 = rows[mid].record_id;
+                    match cand == record_id {
+                        true -> mid,
+                        false ->
+                            match cand < record_id {
+                                true -> bsearch_structural_loop(rows, record_id, mid + 1u64, hi, steps - 1u64),
+                                false -> bsearch_structural_loop(rows, record_id, lo, mid, steps - 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data StructuralLookup [copy] {
+    position: u64;
+    dense_hit: bool;
+}
+
+// O(1) dense 1-based probe with O(log N) binary-search fallback on sparse tables.
+public machine lookup_structural_type(
+    rows: @[StructuralTypeRow],
+    record_id: u64
+) -> StructuralLookup {
+    match record_id >= 1u64 && record_id - 1u64 < rows.length {
+        true ->
+            match rows[record_id - 1u64].record_id == record_id {
+                true -> StructuralLookup { position: record_id - 1u64, dense_hit: true },
+                false -> StructuralLookup {
+                        position: bsearch_structural_loop(rows, record_id, 0u64, rows.length, rows.length),
+                        dense_hit: false
+                    }
+            },
+        false -> StructuralLookup {
+                position: bsearch_structural_loop(rows, record_id, 0u64, rows.length, rows.length),
+                dense_hit: false
+            }
+    }
+}
+
+machine has_dup_field_spec_loop(
+    specs: @[SourceFieldSpec],
+    cur: u64,
+    end: u64
+) -> bool
+    requires cur <= end
+    requires end <= specs.length
+    terminates by end - cur
+{
+    match end <= 1u64 || cur >= end - 1u64 {
+        true -> false,
+        false ->
+            match specs[cur].field_id == specs[cur + 1u64].field_id {
+                true -> true,
+                false -> has_dup_field_spec_loop(specs, cur + 1u64, end)
+            }
+    }
+}
+
+machine bsearch_field_spec_loop(
+    specs: @[SourceFieldSpec],
+    lo: u64,
+    hi: u64,
+    target_id: u64,
+    steps: u64
+) -> u64
+    requires lo <= hi
+    requires hi <= specs.length
+    terminates by steps
+{
+    match steps == 0u64 || lo >= hi {
+        true -> NOT_FOUND,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match lo <= mid && mid < hi {
+                false -> NOT_FOUND,
+                true -> {
+                    let cand: u64 = specs[mid].field_id;
+                    match cand == target_id {
+                        true -> mid,
+                        false ->
+                            match cand < target_id {
+                                true -> bsearch_field_spec_loop(specs, mid + 1u64, hi, target_id, steps - 1u64),
+                                false -> bsearch_field_spec_loop(specs, lo, mid, target_id, steps - 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine publish_fields_loop(
+    mod_fields: @mutable [StructuralFieldRow],
+    m_start: u64,
+    src_specs: @[SourceFieldSpec],
+    s_start: u64,
+    s_end: u64,
+    len: u64,
+    pos: u64
+) -> u64
+    requires pos <= len
+    requires m_start <= mod_fields.length
+    requires len <= mod_fields.length - m_start
+    requires s_start <= s_end
+    requires s_end <= src_specs.length
+    terminates by len - pos
+{
+    match pos >= len {
+        true -> STATUS_OK,
+        false -> {
+            let cur: StructuralFieldRow = mod_fields[m_start + pos];
+            match cur.declaration_identity != 0u64 {
+                true -> STATUS_MALFORMED,
+                false -> {
+                    let idx: u64 = match s_start < s_end && s_end - s_start == 1u64 {
+                        true ->
+                            match src_specs[s_start].field_id == cur.field_id {
+                                true -> s_start,
+                                false -> NOT_FOUND
+                            },
+                        false -> bsearch_field_spec_loop(src_specs, s_start, s_end, cur.field_id, s_end - s_start)
+                    };
+                    match idx < src_specs.length {
+                        false -> STATUS_MALFORMED,
+                        true -> {
+                            mod_fields[m_start + pos] = StructuralFieldRow {
+                                field_id: cur.field_id,
+                                declaration_identity: src_specs[idx].declaration_identity
+                            };
+                            publish_fields_loop(mod_fields, m_start, src_specs, s_start, s_end, len, pos + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine publish_records_loop(
+    records: @[SourceRecordSpec],
+    src_fields: @[SourceFieldSpec],
+    mod_types: @mutable [StructuralTypeRow],
+    mod_fields: @mutable [StructuralFieldRow],
+    pos: u64,
+    dense_hits: u64
+) -> PublishDeclResult
+    requires pos <= records.length
+    requires dense_hits <= pos
+    terminates by records.length - pos
+{
+    match pos >= records.length {
+        true -> PublishDeclResult {
+                status: STATUS_OK,
+                published_records: records.length,
+                dense_hits: dense_hits,
+                skipped_empty: false
+            },
+        false -> {
+            let src: SourceRecordSpec = records[pos];
+            let found: StructuralLookup = lookup_structural_type(mod_types, src.record_id);
+            match found.position < mod_types.length {
+                false -> PublishDeclResult {
+                        status: STATUS_MALFORMED,
+                        published_records: pos,
+                        dense_hits: dense_hits,
+                        skipped_empty: false
+                    },
+                true -> {
+                    let row: StructuralTypeRow = mod_types[found.position];
+                    match row.declaration_identity != 0u64 || row.case_count != src.case_count || row.field_len != src.field_len {
+                        true -> PublishDeclResult {
+                                status: STATUS_MALFORMED,
+                                published_records: pos,
+                                dense_hits: dense_hits,
+                                skipped_empty: false
+                            },
+                        false ->
+                            match row.field_start <= mod_fields.length && row.field_len <= mod_fields.length - row.field_start && src.field_start <= src_fields.length
+                                    && src.field_len <= src_fields.length - src.field_start {
+                                false -> PublishDeclResult {
+                                        status: STATUS_MALFORMED,
+                                        published_records: pos,
+                                        dense_hits: dense_hits,
+                                        skipped_empty: false
+                                    },
+                                true -> {
+                                    let s_end: u64 = src.field_start + src.field_len;
+                                    match has_dup_field_spec_loop(src_fields, src.field_start, s_end) {
+                                        true ->
+                                            PublishDeclResult {
+                                                status: STATUS_MALFORMED,
+                                                published_records: pos,
+                                                dense_hits: dense_hits,
+                                                skipped_empty: false
+                                            },
+                                        false -> {
+                                            let f_status: u64 = publish_fields_loop(
+                                                mod_fields,
+                                                row.field_start,
+                                                src_fields,
+                                                src.field_start,
+                                                s_end,
+                                                row.field_len,
+                                                0u64
+                                            );
+                                            match f_status != STATUS_OK {
+                                                true ->
+                                                    PublishDeclResult {
+                                                        status: f_status,
+                                                        published_records: pos,
+                                                        dense_hits: dense_hits,
+                                                        skipped_empty: false
+                                                    },
+                                                false -> {
+                                                    mod_types[found.position] = StructuralTypeRow {
+                                                        record_id: row.record_id,
+                                                        declaration_identity: src.declaration_identity,
+                                                        case_count: row.case_count,
+                                                        field_start: row.field_start,
+                                                        field_len: row.field_len
+                                                    };
+                                                    let next_hits: u64 = match found.dense_hit {
+                                                        true -> dense_hits + 1u64,
+                                                        false -> dense_hits
+                                                    };
+                                                    publish_records_loop(records, src_fields, mod_types, mod_fields, pos + 1u64, next_hits)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `Program::publish_source_declarations`.
+// Fast path: returns immediately when `records.length == 0` without rebuilding identities.
+public machine publish_source_declarations(
+    records: @[SourceRecordSpec],
+    src_fields: @[SourceFieldSpec],
+    mod_types: @mutable [StructuralTypeRow],
+    mod_fields: @mutable [StructuralFieldRow]
+) -> PublishDeclResult {
+    match records.length == 0u64 {
+        true -> PublishDeclResult {
+                status: STATUS_OK,
+                published_records: 0u64,
+                dense_hits: 0u64,
+                skipped_empty: true
+            },
+        false -> publish_records_loop(records, src_fields, mod_types, mod_fields, 0u64, 0u64)
+    }
+}

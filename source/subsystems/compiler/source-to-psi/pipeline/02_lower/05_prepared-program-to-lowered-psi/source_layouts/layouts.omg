@@ -1,0 +1,286 @@
+// Stage 05 record layout publication, lazy schema lookup, and target geometry receipt checks.
+// Mirrors source-rust/.../05_prepared-typed-trees-to-lowered-program/src/read/storage/source_records/layouts.rs.
+
+public const STATUS_OK: u64 = 0u64;
+public const STATUS_MALFORMED: u64 = 1u64;
+
+public const SHAPE_RECORD: u64 = 0u64;
+public const SHAPE_SUM: u64 = 1u64;
+public const SHAPE_MIXED: u64 = 2u64;
+public const SHAPE_TARGET_RECORD: u64 = 3u64;
+public const SHAPE_TARGET_SUM: u64 = 4u64;
+public const SHAPE_UNSUPPORTED: u64 = 5u64;
+
+public data SortedPlanKey [copy] {
+    identity: u64;
+    data_symbol: u64;
+    semantic_identity: u64;
+}
+
+public data SortedSchemaEntry [copy] {
+    semantic_identity: u64;
+    schema_record_id: u64;
+}
+
+public data LayoutCandidate [copy] {
+    record_id: u64;
+    has_old_native: bool;
+    has_storage_application: bool;
+    storage_identity: u64;
+    semantic_identity: u64;
+    declaration_symbol: u64;
+    data_symbol: u64;
+    shape_kind: u64;
+}
+
+public data LayoutApplicationOut [copy] {
+    app_id: u64;
+    record_id: u64;
+    schema_record_id: u64;
+    new_shape_kind: u64;
+}
+
+public data PublishLayoutsOutcome [copy] {
+    status: u64;
+    application_count: u64;
+    preserved_native_count: u64;
+    built_schemas_index: bool;
+}
+
+public data TargetFactsRow [copy] {
+    target_id: u64;
+    pointer_size: u64;
+    pointer_alignment: u64;
+    case_tag_size: u64;
+    case_tag_alignment: u64;
+    little_endian: bool;
+}
+
+public data TargetGeometryOutcome [copy] {
+    status: u64;
+    realization_count: u64;
+    report_count: u64;
+}
+
+machine has_dup_plan_key_loop(
+    plans: @[SortedPlanKey],
+    pos: u64
+) -> bool
+    requires pos <= plans.length
+    terminates by plans.length - pos
+{
+    match plans.length <= 1u64 || pos >= plans.length - 1u64 {
+        true -> false,
+        false ->
+            match plans[pos].identity == plans[pos + 1u64].identity {
+                true -> true,
+                false -> has_dup_plan_key_loop(plans, pos + 1u64)
+            }
+    }
+}
+
+machine count_schema_matches_loop(
+    schemas: @[SortedSchemaEntry],
+    semantic_identity: u64,
+    pos: u64,
+    matches: u64,
+    first_record: u64
+) -> SortedSchemaEntry
+    requires pos <= schemas.length
+    requires matches <= 2u64
+    terminates by schemas.length - pos
+{
+    match pos >= schemas.length {
+        true -> SortedSchemaEntry { semantic_identity: matches, schema_record_id: first_record },
+        false ->
+            match schemas[pos].semantic_identity == semantic_identity {
+                true ->
+                    match matches == 0u64 {
+                        true -> count_schema_matches_loop(schemas, semantic_identity, pos + 1u64, 1u64, schemas[pos].schema_record_id),
+                        false -> SortedSchemaEntry { semantic_identity: 2u64, schema_record_id: 0u64 }
+                    },
+                false -> count_schema_matches_loop(schemas, semantic_identity, pos + 1u64, matches, first_record)
+            }
+    }
+}
+
+machine publish_candidates_loop(
+    candidates: @[LayoutCandidate],
+    schemas: @[SortedSchemaEntry],
+    pos: u64,
+    app_count: u64,
+    preserved_count: u64,
+    built_schemas: bool,
+    out_apps: @mutable [LayoutApplicationOut]
+) -> PublishLayoutsOutcome
+    requires pos <= candidates.length
+    requires app_count <= pos
+    requires preserved_count <= pos
+    requires app_count <= out_apps.length
+    terminates by candidates.length - pos
+{
+    match pos >= candidates.length {
+        true ->
+            PublishLayoutsOutcome {
+                status: STATUS_OK,
+                application_count: app_count,
+                preserved_native_count: preserved_count,
+                built_schemas_index: built_schemas
+            },
+        false -> {
+            let cand: LayoutCandidate = candidates[pos];
+            match !cand.has_storage_application {
+                true ->
+                    match !cand.has_old_native {
+                        true ->
+                            PublishLayoutsOutcome {
+                                status: STATUS_MALFORMED,
+                                application_count: app_count,
+                                preserved_native_count: preserved_count,
+                                built_schemas_index: built_schemas
+                            },
+                        false -> publish_candidates_loop(candidates, schemas, pos + 1u64, app_count, preserved_count + 1u64, built_schemas, out_apps)
+                    },
+                false ->
+                    match cand.data_symbol != cand.declaration_symbol {
+                        true ->
+                            PublishLayoutsOutcome {
+                                status: STATUS_MALFORMED,
+                                application_count: app_count,
+                                preserved_native_count: preserved_count,
+                                built_schemas_index: true
+                            },
+                        false -> {
+                            let found: SortedSchemaEntry = count_schema_matches_loop(schemas, cand.semantic_identity, 0u64, 0u64, 0u64);
+                            match found.semantic_identity != 1u64 {
+                                true ->
+                                    PublishLayoutsOutcome {
+                                        status: STATUS_MALFORMED,
+                                        application_count: app_count,
+                                        preserved_native_count: preserved_count,
+                                        built_schemas_index: true
+                                    },
+                                false -> {
+                                    let new_shape: u64 = match cand.shape_kind == SHAPE_RECORD {
+                                        true -> SHAPE_TARGET_RECORD,
+                                        false ->
+                                            match cand.shape_kind == SHAPE_SUM || cand.shape_kind == SHAPE_MIXED {
+                                                true -> SHAPE_TARGET_SUM,
+                                                false -> SHAPE_UNSUPPORTED
+                                            }
+                                    };
+                                    match new_shape == SHAPE_UNSUPPORTED || app_count >= out_apps.length {
+                                        true ->
+                                            PublishLayoutsOutcome {
+                                                status: STATUS_MALFORMED,
+                                                application_count: app_count,
+                                                preserved_native_count: preserved_count,
+                                                built_schemas_index: true
+                                            },
+                                        false -> {
+                                            out_apps[app_count] = LayoutApplicationOut {
+                                                app_id: app_count + 1u64,
+                                                record_id: cand.record_id,
+                                                schema_record_id: found.schema_record_id,
+                                                new_shape_kind: new_shape
+                                            };
+                                            publish_candidates_loop(candidates, schemas, pos + 1u64, app_count + 1u64, preserved_count, true, out_apps)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `Program::publish_record_layouts`:
+// - Skips work when no plan_laid_layouts and no authored layouts exist.
+// - Lazily marks `built_schemas_index = true` only when a candidate actually has a storage application.
+// - Assigns strictly increasing 1-based `app_id` so output applications are already sorted by ID.
+public machine publish_record_layouts(
+    plans: @[SortedPlanKey],
+    any_authored_layout: bool,
+    candidates: @[LayoutCandidate],
+    schemas: @[SortedSchemaEntry],
+    out_apps: @mutable [LayoutApplicationOut]
+) -> PublishLayoutsOutcome {
+    match plans.length == 0u64 && !any_authored_layout {
+        true -> PublishLayoutsOutcome {
+                status: STATUS_OK,
+                application_count: 0u64,
+                preserved_native_count: 0u64,
+                built_schemas_index: false
+            },
+        false ->
+            match has_dup_plan_key_loop(plans, 0u64) {
+                true -> PublishLayoutsOutcome {
+                        status: STATUS_MALFORMED,
+                        application_count: 0u64,
+                        preserved_native_count: 0u64,
+                        built_schemas_index: false
+                    },
+                false -> publish_candidates_loop(candidates, schemas, 0u64, 0u64, 0u64, false, out_apps)
+            }
+    }
+}
+
+machine check_target_pairs_loop(
+    inputs: @[TargetFactsRow],
+    members: @[TargetFactsRow],
+    is_sum: bool,
+    pos: u64
+) -> TargetGeometryOutcome
+    requires pos <= inputs.length
+    requires inputs.length == members.length
+    terminates by inputs.length - pos
+{
+    match pos >= inputs.length {
+        true ->
+            TargetGeometryOutcome {
+                status: STATUS_OK,
+                realization_count: inputs.length,
+                report_count: match is_sum {
+                    true -> 0u64,
+                    false -> inputs.length
+                }
+            },
+        false -> {
+            let inp: TargetFactsRow = inputs[pos];
+            let mem: TargetFactsRow = members[pos];
+            let dup_prev: bool = match pos > 0u64 {
+                true -> inputs[pos - 1u64].target_id == inp.target_id,
+                false -> false
+            };
+            let facts_match: bool = inp.target_id == mem.target_id && inp.pointer_size == mem.pointer_size && inp.pointer_alignment == mem.pointer_alignment
+                && inp.case_tag_size == mem.case_tag_size && inp.case_tag_alignment == mem.case_tag_alignment && inp.little_endian == mem.little_endian;
+            match dup_prev || !facts_match {
+                true -> TargetGeometryOutcome {
+                        status: STATUS_MALFORMED,
+                        realization_count: pos,
+                        report_count: 0u64
+                    },
+                false -> check_target_pairs_loop(inputs, members, is_sum, pos + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `target_geometry`: validates non-empty unique target receipts and skips
+// allocating/emitting native layout reports when the represented type is a sum (`is_sum`).
+public machine validate_target_geometry(
+    inputs: @[TargetFactsRow],
+    members: @[TargetFactsRow],
+    is_sum: bool
+) -> TargetGeometryOutcome {
+    match inputs.length == 0u64 || inputs.length != members.length {
+        true -> TargetGeometryOutcome {
+                status: STATUS_MALFORMED,
+                realization_count: 0u64,
+                report_count: 0u64
+            },
+        false -> check_target_pairs_loop(inputs, members, is_sum, 0u64)
+    }
+}
