@@ -7,7 +7,7 @@
 
 use input.omg as input_packet;
 use input_reader.omg as reader;
-use build_sources.omg as build_sources;
+use build_sources.omg;
 use alpha_compiler.omg as alpha;
 use alpha_compiler_core.omg as acor;
 use {omega}/language/core/authority/process_authority.omg;
@@ -17,10 +17,14 @@ machine copy_buffer(
     packet: @|input_packet|::ConstructionInput,
     st: @mutable |acor|::CompilerState,
     index: u64
-) terminates? {
+)
+    requires index <= 196608
+    terminates by 2 * (196608 - index) + 1
+{
     transition index < packet.buffer_length as u64 && index < 196608 {
         true -> copy_one(packet, st, index),
-        _ -> {}
+        _ -> {
+        }
     }
 
     machine copy_one(
@@ -28,11 +32,13 @@ machine copy_buffer(
         st: @mutable |acor|::CompilerState,
         index: u64
     )
-    requires index < 196608
-    terminates?
+        requires index < 196608
+        terminates by 2 * (196608 - index)
     {
         |acor|::pkt_put(st, index, packet.bytes[index]);
-        transition { _ -> copy_buffer(packet, st, index + 1) }
+        transition {
+            _ -> copy_buffer(packet, st, index + 1)
+        }
     }
 }
 
@@ -41,26 +47,19 @@ machine scan_v2_build(
     st: @mutable |acor|::CompilerState,
     unit: u32
 )
-reaches |process_exit|::ProcessExit
-terminates?
+    requires unit <= packet.build_unit_count
+    reaches |process_exit|::ProcessExit
+    terminates by packet.build_unit_count - unit
 {
     transition unit < packet.build_unit_count {
-        true -> scan_one(packet, st, unit),
-        _ -> {}
-    }
-
-    machine scan_one(
-        packet: @|input_packet|::ConstructionInput,
-        st: @mutable |acor|::CompilerState,
-        unit: u32
-    )
-    requires unit < packet.build_unit_count
-    terminates?
-    {
-        let bs: u64 = |build_sources|::build_file_start(packet, unit);
-        let be: u64 = |build_sources|::build_file_end(packet, unit);
-        |alpha|::scan_build_env(st, bs, be);
-        transition { _ -> scan_v2_build(packet, st, unit + 1) }
+        true -> {
+            let bs: u64 = |build_sources|::build_file_start(packet, unit);
+            let be: u64 = |build_sources|::build_file_end(packet, unit);
+            |alpha|::scan_build_env(st, bs, be);
+            scan_v2_build(packet, st, unit + 1)
+        },
+        _ -> {
+        }
     }
 }
 
@@ -69,48 +68,33 @@ machine collect_authored_units(
     st: @mutable |acor|::CompilerState,
     unit: u32
 )
-reaches |process_exit|::ProcessExit
-terminates?
+    requires unit <= packet.unit_count
+    reaches |process_exit|::ProcessExit
+    terminates by packet.unit_count - unit
 {
     transition unit < packet.unit_count {
-        true -> collect_one(packet, st, unit),
-        _ -> {}
-    }
-
-    machine collect_one(
-        packet: @|input_packet|::ConstructionInput,
-        st: @mutable |acor|::CompilerState,
-        unit: u32
-    )
-    requires unit < packet.unit_count
-    terminates?
-    {
-        let role: u32 = |build_sources|::unit_owner_role(packet, unit);
-        transition role == 0 {
-            true -> collect_add(packet, st, unit),
-            _ -> collect_authored_units(packet, st, unit + 1)
+        true -> {
+            let role: u32 = |build_sources|::unit_owner_role(packet, unit);
+            match role == 0 {
+                true -> {
+                    let us: u64 = |build_sources|::unit_source_start(packet, unit);
+                    let ue: u64 = |build_sources|::unit_source_end(packet, unit);
+                    |acor|::add_src_unit(st, us, ue);
+                },
+                _ -> {
+                }
+            };
+            collect_authored_units(packet, st, unit + 1)
+        },
+        _ -> {
         }
-    }
-
-    machine collect_add(
-        packet: @|input_packet|::ConstructionInput,
-        st: @mutable |acor|::CompilerState,
-        unit: u32
-    )
-    requires unit < packet.unit_count
-    terminates?
-    {
-        let us: u64 = |build_sources|::unit_source_start(packet, unit);
-        let ue: u64 = |build_sources|::unit_source_end(packet, unit);
-        |acor|::add_src_unit(st, us, ue);
-        transition { _ -> collect_authored_units(packet, st, unit + 1) }
     }
 }
 
 machine entry_start()
-reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
-blocks?
-terminates?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
+    blocks?
+    terminates?
 {
     mutable packet: |input_packet|::ConstructionInput;
     blocks? |reader|::read_input(@mutable packet);

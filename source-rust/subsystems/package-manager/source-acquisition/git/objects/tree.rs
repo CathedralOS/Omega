@@ -11,6 +11,7 @@
 // trailing dots/spaces, and reserved Windows device names) before converting
 // slash-separated Git identity bytes into host-separator `PathBuf`s.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use crate::source_acquisition::error::{
@@ -70,13 +71,21 @@ fn parse_git_tree_entries_with_policy(
     limits: LocalSourceLimits,
     inspection_scope: GitTreeInspectionScope,
 ) -> Result<Vec<GitTreeEntry>, SourceResolveError> {
-    let mut entries = Vec::new();
-    let mut seen_paths: Vec<&[u8]> = Vec::new();
+    let mut entries: Vec<GitTreeEntry> = Vec::new();
+    let mut seen_paths: Option<HashSet<&[u8]>> = None;
     let mut entries_sorted = true;
     let mut blob_bytes = 0_u64;
     let mut submodule_edges: Vec<GitSubmoduleEdge> = Vec::new();
 
-    for record in listing.split(|byte| *byte == 0) {
+    let mut cursor = 0usize;
+    while cursor <= listing.len() {
+        let next_nul = listing[cursor..]
+            .iter()
+            .position(|byte| *byte == 0)
+            .map_or(listing.len(), |offset| cursor + offset);
+        let record_start = cursor;
+        let record = &listing[cursor..next_nul];
+        cursor = next_nul.saturating_add(1);
         if record.is_empty() {
             continue;
         }
@@ -146,14 +155,29 @@ fn parse_git_tree_entries_with_policy(
             ),
             _ => return Err(git_tree_invalid(path, "unsupported Git tree entry")),
         };
-        if seen_paths.last().is_none_or(|last| *last < path) {
-            seen_paths.push(path);
-        } else {
-            entries_sorted = false;
-            match seen_paths.binary_search(&path) {
-                Ok(_) => return Err(git_tree_invalid(path, "duplicate path")),
-                Err(position) => seen_paths.insert(position, path),
+        if let Some(seen) = &mut seen_paths {
+            if !seen.insert(path) {
+                return Err(git_tree_invalid(path, "duplicate path"));
             }
+        } else if entries
+            .last()
+            .is_some_and(|last| last.relative_bytes.as_slice() >= path)
+        {
+            if entries
+                .binary_search_by(|candidate| candidate.relative_bytes.as_slice().cmp(path))
+                .is_ok()
+            {
+                return Err(git_tree_invalid(path, "duplicate path"));
+            }
+            entries_sorted = false;
+            let mut seen = HashSet::with_capacity(entries.len().saturating_add(16));
+            for prior in listing[..record_start].split(|byte| *byte == 0) {
+                if let Some(prior_tab) = prior.iter().position(|byte| *byte == b'\t') {
+                    seen.insert(&prior[prior_tab + 1..]);
+                }
+            }
+            seen.insert(path);
+            seen_paths = Some(seen);
         }
         let identity_entry_count = entries
             .len()
@@ -189,32 +213,56 @@ fn parse_git_tree_entries_with_policy(
     if !entries_sorted && entries.len() > 1 {
         entries.sort_unstable_by(|left, right| left.relative_bytes.cmp(&right.relative_bytes));
     }
+    let mut last_verified_parent: &[u8] = &[];
     for entry in &entries {
-        for separator in entry
-            .relative_bytes
-            .iter()
-            .enumerate()
-            .filter_map(|(index, byte)| (*byte == b'/').then_some(index))
-        {
-            let parent = &entry.relative_bytes[..separator];
-            match entries
-                .binary_search_by(|candidate| candidate.relative_bytes.as_slice().cmp(parent))
+        let Some(last_slash) = entry.relative_bytes.iter().rposition(|byte| *byte == b'/') else {
+            if matches!(&entry.kind, GitTreeEntryKind::Tree) {
+                last_verified_parent = &entry.relative_bytes;
+            }
+            continue;
+        };
+        let immediate_parent = &entry.relative_bytes[..last_slash];
+        if immediate_parent != last_verified_parent {
+            for separator in entry.relative_bytes[..=last_slash]
+                .iter()
+                .enumerate()
+                .filter_map(|(index, byte)| (*byte == b'/').then_some(index))
             {
-                Ok(position) => {
-                    if !matches!(&entries[position].kind, GitTreeEntryKind::Tree) {
-                        return Err(bad!(&entry.relative_bytes => "Git path traverses a blob"));
-                    }
+                let parent = &entry.relative_bytes[..separator];
+                if is_verified_tree_prefix(last_verified_parent, parent) {
+                    continue;
                 }
-                Err(_) => {
-                    return Err(git_tree_invalid(
-                        &entry.relative_bytes,
-                        "Git listing omitted a parent-tree edge",
-                    ));
+                match entries
+                    .binary_search_by(|candidate| candidate.relative_bytes.as_slice().cmp(parent))
+                {
+                    Ok(position) => {
+                        if !matches!(&entries[position].kind, GitTreeEntryKind::Tree) {
+                            return Err(bad!(&entry.relative_bytes => "Git path traverses a blob"));
+                        }
+                    }
+                    Err(_) => {
+                        return Err(git_tree_invalid(
+                            &entry.relative_bytes,
+                            "Git listing omitted a parent-tree edge",
+                        ));
+                    }
                 }
             }
         }
+        last_verified_parent = if matches!(&entry.kind, GitTreeEntryKind::Tree) {
+            &entry.relative_bytes
+        } else {
+            immediate_parent
+        };
     }
     Ok(entries)
+}
+
+#[inline]
+fn is_verified_tree_prefix(verified_tree: &[u8], candidate: &[u8]) -> bool {
+    verified_tree.starts_with(candidate)
+        && (verified_tree.len() == candidate.len()
+            || verified_tree.get(candidate.len()) == Some(&b'/'))
 }
 
 fn parse_git_blob_size(path: &[u8], size: &[u8]) -> Result<u64, SourceResolveError> {
@@ -341,7 +389,7 @@ pub(crate) fn validate_git_symlink_target(
     if target.contains(&b'\\') {
         return Err(bad!(link => "symlink target contains a non-portable path separator"));
     }
-    let mut depth = link.split(|byte| *byte == b'/').count().saturating_sub(1);
+    let mut depth = link.iter().filter(|byte| **byte == b'/').count();
     for component in target.split(|byte| *byte == b'/') {
         match component {
             b"" | b"." => {}
@@ -360,4 +408,100 @@ pub(crate) fn validate_git_symlink_target(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+
+    const OID_A: &str = "1111111111111111111111111111111111111111";
+    const OID_B: &str = "2222222222222222222222222222222222222222";
+
+    fn tree_row(path: &str) -> Vec<u8> {
+        format!("040000 tree {OID_A}       -\t{path}\0").into_bytes()
+    }
+
+    fn blob_row(path: &str, size: u64) -> Vec<u8> {
+        format!("100644 blob {OID_B} {size:>7}\t{path}\0").into_bytes()
+    }
+
+    fn default_limits() -> LocalSourceLimits {
+        LocalSourceLimits {
+            max_entries: 64,
+            max_bytes: 1024 * 1024,
+            max_depth: 16,
+        }
+    }
+
+    #[test]
+    fn unsorted_listing_with_interleaved_siblings_and_shared_prefixes_parses_cleanly() {
+        let mut listing = Vec::new();
+        listing.extend_from_slice(&blob_row("a/b/d/file3.omg", 3));
+        listing.extend_from_slice(&tree_row("a"));
+        listing.extend_from_slice(&blob_row("a-ext", 5));
+        listing.extend_from_slice(&tree_row("a/b"));
+        listing.extend_from_slice(&tree_row("a/b/c"));
+        listing.extend_from_slice(&blob_row("a/b/c/file2.omg", 2));
+        listing.extend_from_slice(&blob_row("a/b/c/file1.omg", 1));
+        listing.extend_from_slice(&tree_row("a/b/d"));
+
+        let entries = parse_git_tree_entries(&listing, Path::new("repo"), default_limits())
+            .expect("valid unsorted listing");
+        let paths: Vec<&[u8]> = entries
+            .iter()
+            .map(|e| e.relative_bytes.as_slice())
+            .collect();
+        assert_eq!(
+            paths,
+            vec![
+                b"a".as_slice(),
+                b"a-ext",
+                b"a/b",
+                b"a/b/c",
+                b"a/b/c/file1.omg",
+                b"a/b/c/file2.omg",
+                b"a/b/d",
+                b"a/b/d/file3.omg",
+            ]
+        );
+    }
+
+    #[test]
+    fn duplicate_paths_rejected_in_both_sorted_and_unsorted_modes() {
+        let mut sorted_dup = Vec::new();
+        sorted_dup.extend_from_slice(&tree_row("a"));
+        sorted_dup.extend_from_slice(&blob_row("a/x", 1));
+        sorted_dup.extend_from_slice(&blob_row("a/x", 1));
+        let err = parse_git_tree_entries(&sorted_dup, Path::new("repo"), default_limits())
+            .expect_err("duplicate must fail");
+        assert!(format!("{err:?}").contains("duplicate path"));
+
+        let mut unsorted_dup = Vec::new();
+        unsorted_dup.extend_from_slice(&blob_row("z", 1));
+        unsorted_dup.extend_from_slice(&tree_row("a"));
+        unsorted_dup.extend_from_slice(&blob_row("a/x", 1));
+        unsorted_dup.extend_from_slice(&blob_row("z", 1));
+        let err = parse_git_tree_entries(&unsorted_dup, Path::new("repo"), default_limits())
+            .expect_err("unsorted duplicate must fail");
+        assert!(format!("{err:?}").contains("duplicate path"));
+    }
+
+    #[test]
+    fn parent_prefix_cache_preserves_blob_traversal_and_missing_parent_errors() {
+        let mut blob_parent = Vec::new();
+        blob_parent.extend_from_slice(&tree_row("a"));
+        blob_parent.extend_from_slice(&blob_row("a/b", 4));
+        blob_parent.extend_from_slice(&blob_row("a/b/c", 1));
+        let err = parse_git_tree_entries(&blob_parent, Path::new("repo"), default_limits())
+            .expect_err("blob traversal must fail");
+        assert!(format!("{err:?}").contains("traverses a blob"));
+
+        let mut missing_parent = Vec::new();
+        missing_parent.extend_from_slice(&tree_row("a"));
+        missing_parent.extend_from_slice(&blob_row("a/file", 1));
+        missing_parent.extend_from_slice(&blob_row("a/missing/child", 1));
+        let err = parse_git_tree_entries(&missing_parent, Path::new("repo"), default_limits())
+            .expect_err("missing parent must fail");
+        assert!(format!("{err:?}").contains("omitted a parent-tree edge"));
+    }
 }
