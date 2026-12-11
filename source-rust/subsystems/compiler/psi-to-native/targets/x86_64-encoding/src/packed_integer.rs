@@ -4,6 +4,7 @@
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Instruction {
+    Crypto(super::crypto::CryptoInstruction),
     LoadUnaligned {
         destination_xmm: u8,
         base: u8,

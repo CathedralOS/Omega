@@ -20,7 +20,7 @@ pub struct CryptoInstruction {
 
 impl CryptoInstruction {
     /// The destination also supplies the first input. SHA256RNDS2 additionally reads XMM0.
-    pub const fn encode(self) -> Option<([u8; 6], usize)> {
+    pub(super) const fn encode_fixed(self) -> Option<([u8; 15], u8)> {
         if self.destination_xmm >= 16 || self.source_xmm >= 16 {
             return None;
         }
@@ -33,7 +33,7 @@ impl CryptoInstruction {
             CryptoOperation::Sha256Message1 => (false, 0xcc),
             CryptoOperation::Sha256Message2 => (false, 0xcd),
         };
-        let mut bytes = [0; 6];
+        let mut bytes = [0; 15];
         let mut offset = 0;
         if aes_prefix {
             bytes[offset] = 0x66;
@@ -48,7 +48,7 @@ impl CryptoInstruction {
         bytes[offset + 1] = 0x38;
         bytes[offset + 2] = opcode;
         bytes[offset + 3] = 0xc0 | ((self.destination_xmm & 7) << 3) | (self.source_xmm & 7);
-        Some((bytes, offset + 4))
+        Some((bytes, (offset + 4) as u8))
     }
 
     /// Recover the operation and operands from the canonical form and return the remaining bytes.
@@ -93,6 +93,7 @@ impl CryptoInstruction {
 #[cfg(test)]
 mod tests {
     use super::{CryptoInstruction, CryptoOperation};
+    use crate::x86_64_encoding::packed_integer::Instruction;
 
     #[test]
     fn crypto_register_forms_match_exact_opcodes_and_round_trip() {
@@ -132,8 +133,15 @@ mod tests {
                 destination_xmm: 9,
                 source_xmm: 11,
             };
-            let (bytes, byte_count) = instruction.encode().unwrap();
-            assert_eq!(&bytes[..byte_count], expected);
+            let mut encoded = Vec::new();
+            Instruction::Crypto(instruction)
+                .encode(&mut encoded)
+                .unwrap();
+            assert_eq!(&encoded, expected);
+            assert_eq!(
+                Instruction::decode(&encoded),
+                Some((Instruction::Crypto(instruction), &[][..]))
+            );
 
             for destination_xmm in 0..16 {
                 for source_xmm in 0..16 {
@@ -142,7 +150,8 @@ mod tests {
                         destination_xmm,
                         source_xmm,
                     };
-                    let (bytes, byte_count) = instruction.encode().unwrap();
+                    let (bytes, byte_count) = instruction.encode_fixed().unwrap();
+                    let byte_count = usize::from(byte_count);
                     assert_eq!(
                         CryptoInstruction::decode(&bytes),
                         Some((instruction, &bytes[byte_count..]))
@@ -171,7 +180,7 @@ mod tests {
                 destination_xmm: 16,
                 source_xmm: 0,
             }
-            .encode()
+            .encode_fixed()
             .is_none()
         );
     }

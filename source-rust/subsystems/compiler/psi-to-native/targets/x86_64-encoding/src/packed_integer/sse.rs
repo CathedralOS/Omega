@@ -10,6 +10,9 @@ impl Instruction {
 
     /// Encode one instruction into a fixed 15-byte stack buffer and byte length.
     pub const fn encode_fixed(self) -> Option<([u8; 15], u8)> {
+        if let Self::Crypto(instruction) = self {
+            return instruction.encode_fixed();
+        }
         if matches!(self, Self::Vzeroupper) {
             let mut instruction_bytes = [0_u8; 15];
             instruction_bytes[0] = 0xc5;
@@ -486,6 +489,11 @@ impl Instruction {
 
     /// Decode the canonical selected form and return the bytes left after it.
     pub fn decode(bytes: &[u8]) -> Option<(Self, &[u8])> {
+        if let Some((instruction, remaining)) =
+            super::super::crypto::CryptoInstruction::decode(bytes)
+        {
+            return Some((Self::Crypto(instruction), remaining));
+        }
         let (&prefix, rest_after_prefix) = bytes.split_first()?;
         if matches!(prefix, 0xc4 | 0xc5) {
             return Self::decode_vex(bytes);
