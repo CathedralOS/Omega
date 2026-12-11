@@ -1,6 +1,5 @@
 use crate::exactly_one::exactly_one;
 use semantic_vocabulary::{StructuralCaseId, StructuralTypeId};
-use std::collections::BTreeSet;
 use terminal_psi::{StructuralPathSegment, StructuralTypeDeclaration, StructuralTypeShape};
 
 /// A call transfers every currently held claim beneath an owned argument,
@@ -170,12 +169,12 @@ pub fn claim_catalogue(
     possible: &ClaimTypes<'_>,
     root: StructuralTypeId,
     maximum: usize,
-) -> Result<BTreeSet<Vec<StructuralPathSegment>>, &'static str> {
+) -> Result<Vec<Vec<StructuralPathSegment>>, &'static str> {
     if !complete_claims::contains_claim(root, possible)? {
-        return Ok(BTreeSet::new());
+        return Ok(Vec::new());
     }
     let mut pending = vec![(root, Vec::new())];
-    let mut paths = BTreeSet::new();
+    let mut paths = Vec::new();
     while let Some((current, path)) = pending.pop() {
         if !complete_claims::contains_claim(current, possible)? {
             continue;
@@ -184,9 +183,10 @@ pub fn claim_catalogue(
             .declaration(current)
             .ok_or("claim catalogue type is absent")?;
         if row.owns_linear_claim || unknown_owned_claims(row) {
-            if paths.len() == maximum || !paths.insert(path) {
+            if paths.len() == maximum {
                 return Err("claim catalogue omits or repeats an intrinsic leaf");
             }
+            paths.push(path);
             continue;
         }
         if let StructuralTypeShape::FixedArray { element, length } = row.shape {
@@ -218,6 +218,12 @@ pub fn claim_catalogue(
                 selected.push(StructuralPathSegment::Field(field.identity));
                 pending.push((child, selected));
             }
+        }
+    }
+    if paths.len() > 1 && !paths.windows(2).all(|pair| pair[0] < pair[1]) {
+        paths.sort();
+        if paths.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err("claim catalogue omits or repeats an intrinsic leaf");
         }
     }
     Ok(paths)

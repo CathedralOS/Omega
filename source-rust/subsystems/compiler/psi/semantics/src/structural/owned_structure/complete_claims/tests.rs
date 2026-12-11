@@ -56,7 +56,7 @@ fn claim_scratch_follows_declared_rows_with_sparse_identities() {
         Ok(true)
     );
     let paths = super::super::claim_catalogue(&types, declarations[1].id, 1).unwrap();
-    assert_eq!(paths, BTreeSet::from([Vec::new()]));
+    assert_eq!(paths, vec![Vec::new()]);
     // A roster prepared once and read through another lookup over the same
     // declarations answers exactly as a freshly built one.
     let roster = ClaimRoster::prepare(&declarations).unwrap();
