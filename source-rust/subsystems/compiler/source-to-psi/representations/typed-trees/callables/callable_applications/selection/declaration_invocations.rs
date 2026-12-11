@@ -29,20 +29,23 @@ impl TypedTrees {
         {
             return Err("bodyless call has no retained source application");
         }
-        let invocation = self.static_machine_application(application).clone();
-        if invocation.binding_declaration != declaration
-            || !self.same_registered_machine_operation(invocation.registration_operation, target)
-            || !self
-                .symbols
-                .symbols()
-                .nodes()
-                .is_valid(invocation.lexical_owner)
-            || !invocation.input_selections.is_empty()
-            || !invocation.selected_machine_arguments.is_empty()
-            || invocation.conformance_selection.is_some()
-            || invocation.callable_contract_source.is_valid()
+        let lexical_owner;
+        let invocation_arguments_len;
         {
-            return Err("bodyless call lost its exact declaration or supplying application");
+            let invocation = self.static_machine_application(application);
+            lexical_owner = invocation.lexical_owner;
+            invocation_arguments_len = invocation.arguments.len();
+            if invocation.binding_declaration != declaration
+                || !self
+                    .same_registered_machine_operation(invocation.registration_operation, target)
+                || !self.symbols.symbols().nodes().is_valid(lexical_owner)
+                || !invocation.input_selections.is_empty()
+                || !invocation.selected_machine_arguments.is_empty()
+                || invocation.conformance_selection.is_some()
+                || invocation.callable_contract_source.is_valid()
+            {
+                return Err("bodyless call lost its exact declaration or supplying application");
+            }
         }
         if self
             .bodyless_callable_signature(application, target)?
@@ -66,7 +69,7 @@ impl TypedTrees {
         let arguments = self
             .static_machine_application_arguments(application)
             .to_vec();
-        if arguments.len() != parameters.len() || invocation.arguments.len() != arguments.len() {
+        if arguments.len() != parameters.len() || invocation_arguments_len != arguments.len() {
             return Err("bodyless call needs exactly one argument per declared type parameter");
         }
         let mut bindings = Vec::with_capacity(parameters.len());
@@ -74,10 +77,8 @@ impl TypedTrees {
         for (parameter, argument) in parameters.iter().zip(&arguments) {
             match parameter.kind {
                 crate::source_state::data::TypeParameterKind::Type => {
-                    let actual = self.static_operand_type_reference_in_scope(
-                        argument,
-                        invocation.lexical_owner,
-                    )?;
+                    let actual =
+                        self.static_operand_type_reference_in_scope(argument, lexical_owner)?;
                     if !self.type_reference_table.contains_type_reference(actual) {
                         return Err("bodyless call type argument has no live retained occurrence");
                     }
@@ -101,10 +102,8 @@ impl TypedTrees {
                             )
                         }
                         Err(_) => {
-                            let reference = self.static_operand_type_reference_in_scope(
-                                argument,
-                                invocation.lexical_owner,
-                            )?;
+                            let reference = self
+                                .static_operand_type_reference_in_scope(argument, lexical_owner)?;
                             // Open outer const parameters pass through to the
                             // ownership check below so specialized callers close them.
                             let open_const_parameter = matches!(
@@ -142,11 +141,11 @@ impl TypedTrees {
                 _ => unreachable!(),
             }
         }
-        self.require_declared_application_operands(&types, invocation.lexical_owner)?;
+        self.require_declared_application_operands(&types, lexical_owner)?;
         self.expression_table
             .set_static_machine_application_bindings(application, &bindings);
         if self
-            .require_owned_application_operands(&types, invocation.lexical_owner)
+            .require_owned_application_operands(&types, lexical_owner)
             .is_err()
         {
             // A declared outer binder is still open. Its generated
@@ -161,7 +160,7 @@ impl TypedTrees {
                             operand: crate::source_state::type_identity::IndexIdentityArgument::StaticArgument(
                                 argument,
                             ),
-                            lexical_owner: invocation.lexical_owner,
+                            lexical_owner,
                             binders: &[],
                             lifetime_binders: &[],
                             exact_toolchain_sources: &[],
@@ -178,7 +177,7 @@ impl TypedTrees {
             .map(|binding| {
                 let region = crate::source_state::type_identity::lifetime_parameter_identity(
                     self,
-                    invocation.lexical_owner,
+                    lexical_owner,
                     binding.argument.as_str(),
                 )
                 .ok_or("bodyless call lifetime has no exact supplying declaration")?;
@@ -192,7 +191,7 @@ impl TypedTrees {
             .collect::<Result<Vec<_>, &'static str>>()?;
         let mut existing = self
             .applied_callable_signatures
-            .declaration_rows(application, invocation.lexical_owner);
+            .declaration_rows(application, lexical_owner);
         let previous = existing.next().map(|(handle, row)| (handle, row.clone()));
         if existing.next().is_some() {
             return Err("bodyless call has more than one prepared declaration contract");
@@ -221,7 +220,7 @@ impl TypedTrees {
                 .zip(arguments)
                 .map(|(parameter, argument)| (parameter.symbol, argument))
                 .collect(),
-            static_argument_owner: invocation.lexical_owner,
+            static_argument_owner: lexical_owner,
             ..Default::default()
         }
         .signature(self, &declared)?;
@@ -238,7 +237,7 @@ impl TypedTrees {
             owner: AppliedCallableOwner::RequirementInvocation {
                 declaration,
                 application,
-                lexical_owner: invocation.lexical_owner,
+                lexical_owner,
                 source,
                 bindings: snapshot,
                 lifetimes,
@@ -279,9 +278,16 @@ impl TypedTrees {
         {
             return Err("selected public application has stale source coordinates");
         }
-        let invocation = self.static_machine_application(application).clone();
+        let (lexical_owner, binding_declaration, lifetimes_empty) = {
+            let invocation = self.static_machine_application(application);
+            (
+                invocation.lexical_owner,
+                invocation.binding_declaration,
+                invocation.lifetime_bindings.is_empty(),
+            )
+        };
         let receipt = self
-            .machine_instantiation(invocation.lexical_owner)?
+            .machine_instantiation(lexical_owner)?
             .ok_or("selected public application lost its supplying instance")?;
         let bound = self
             .evidence_bound_requirement(receipt.template(), dispatch.evidence_parameter, original)
@@ -292,7 +298,7 @@ impl TypedTrees {
         {
             return Err("selected public application changed its requirement");
         }
-        let source = self
+        let source_ref = self
             .applied_callable_signature(&bound.application, bound.signature.symbol)
             .or_else(|| {
                 bound
@@ -300,46 +306,47 @@ impl TypedTrees {
                     .keeps_declared_signatures(self)
                     .then_some(bound.signature)
             })
-            .ok_or("selected public application lost its applied source header")?
-            .clone();
-        let environment = bound.application.environment();
-        let required = self.state_signature_type_parameters(&source).to_vec();
-        if required.is_empty() {
+            .ok_or("selected public application lost its applied source header")?;
+        if self.state_signature_type_parameters(source_ref).is_empty() {
             return Ok(());
         }
+        let source = source_ref.clone();
+        let environment = bound.application.environment();
+        let required = self.state_signature_type_parameters(&source).to_vec();
         let (_, declaration) = self
             .trait_machine_signature(source.symbol)
             .ok_or("selected public application lost its authored requirement")?;
         let authored = self.state_signature_type_parameters(declaration).to_vec();
         let provider = self
-            .machine_by_symbol(invocation.binding_declaration)
+            .machine_by_symbol(binding_declaration)
             .ok_or("selected public application lost its binding declaration")?;
         if provider.symbol != dispatch.realization_machine {
             return Err("selected public application binds another realization");
         }
         let supplied = self.machine_callable_parameters(provider);
-        let mut bindings = self
-            .static_machine_application_bindings(application)
-            .to_vec();
+        let raw_bindings = self.static_machine_application_bindings(application);
         if required.len() != authored.len()
             || required.len() != supplied.len()
-            || supplied.len() != bindings.len()
+            || supplied.len() != raw_bindings.len()
             || !source.lifetime_parameters.is_empty()
-            || !invocation.lifetime_bindings.is_empty()
+            || !lifetimes_empty
         {
             return Err("selected public application needs its complete invocation telescope");
         }
-        bindings.sort_unstable_by_key(|binding| {
-            (
-                binding.parameter.arena_index(),
-                binding.parameter.generation(),
-            )
-        });
-        if bindings
-            .windows(2)
-            .any(|pair| pair[0].parameter == pair[1].parameter)
-        {
-            return Err("selected realization repeats an invocation binder");
+        let mut bindings = raw_bindings.to_vec();
+        if bindings.len() > 1 {
+            bindings.sort_unstable_by_key(|binding| {
+                (
+                    binding.parameter.arena_index(),
+                    binding.parameter.generation(),
+                )
+            });
+            if bindings
+                .windows(2)
+                .any(|pair| pair[0].parameter == pair[1].parameter)
+            {
+                return Err("selected realization repeats an invocation binder");
+            }
         }
         let mut public_bindings = Vec::with_capacity(required.len());
         let mut public_arguments = Vec::with_capacity(required.len());
@@ -396,7 +403,7 @@ impl TypedTrees {
         }
         let mut existing = self
             .applied_callable_signatures
-            .declaration_rows(application, invocation.lexical_owner);
+            .declaration_rows(application, lexical_owner);
         let previous = existing.next().map(|(handle, _)| handle);
         if existing.next().is_some() {
             return Err("selected call has several prepared public applications");
@@ -411,7 +418,7 @@ impl TypedTrees {
                             operand: crate::source_state::type_identity::IndexIdentityArgument::StaticArgument(
                                 argument,
                             ),
-                            lexical_owner: invocation.lexical_owner,
+                            lexical_owner,
                             binders: &[],
                             lifetime_binders: &[],
                             exact_toolchain_sources: &[],
@@ -426,7 +433,7 @@ impl TypedTrees {
             &public_arguments,
         );
         let row = self.expression_table.static_machine_application_mut(public);
-        row.lexical_owner = invocation.lexical_owner;
+        row.lexical_owner = lexical_owner;
         row.binding_declaration = source.symbol;
         self.expression_table
             .set_static_machine_application_bindings(public, &public_bindings);
@@ -450,7 +457,7 @@ impl TypedTrees {
             owner: AppliedCallableOwner::RequirementInvocation {
                 declaration: source.symbol,
                 application,
-                lexical_owner: invocation.lexical_owner,
+                lexical_owner,
                 source,
                 bindings,
                 lifetimes: Default::default(),
@@ -555,54 +562,64 @@ impl TypedTrees {
         else {
             return false;
         };
+        if *declaration != actual_declaration || *application != actual_application {
+            return false;
+        }
         let invocation = self.static_machine_application(actual_application);
-        let actual_arguments = self.static_machine_application_arguments(actual_application);
+        if *lexical_owner != invocation.lexical_owner
+            || !self.symbols.symbols().nodes().is_valid(*lexical_owner)
+        {
+            return false;
+        }
         let actual_bindings = self.static_machine_application_bindings(actual_application);
+        if bindings.len() != actual_bindings.len()
+            || invocation.bindings.len() != actual_bindings.len()
+            || source.type_parameters.len() != actual_bindings.len()
+        {
+            return false;
+        }
         let Some(known_arguments) = self.callable_argument_identities.span(*arguments) else {
             return false;
         };
+        let actual_arguments = self.static_machine_application_arguments(actual_application);
+        if invocation.arguments.len() != actual_arguments.len()
+            || known_arguments.len() != actual_arguments.len()
+        {
+            return false;
+        }
         let Some(known_lifetimes) = self.callable_lifetime_substitutions.span(*lifetimes) else {
             return false;
         };
-        *declaration == actual_declaration
-                && *application == actual_application
-                && self.symbols.symbols().nodes().is_valid(*lexical_owner)
-                && *lexical_owner == invocation.lexical_owner
-                && source == actual_source
-                && (prepared.signature.symbol == source.symbol
-                    || self
-                        .closed_requirement_application(prepared.signature.symbol)
-                        .is_some_and(|closed| closed.template == source.symbol))
-                && bindings.len() == actual_bindings.len()
-                && invocation.bindings.len() == actual_bindings.len()
-                && source.type_parameters.len() == actual_bindings.len()
-                && self
-                    .expression_table
-                    .static_machine_binding_snapshot(*bindings)
-                    == actual_bindings
-                && invocation.lifetime_bindings.len() == known_lifetimes.len()
-                && known_lifetimes
-                    .iter()
-                    .eq(self.static_machine_application_lifetimes(actual_application))
-                && invocation.arguments.len() == actual_arguments.len()
-                && known_arguments.len() == actual_arguments.len()
-                && known_arguments
-                    .iter()
-                    .zip(actual_arguments)
-                    .all(|(known, actual)| {
-                        self.declared_static_operand_identity(
-                            crate::source_state::type_identity::DeclaredStaticOperandIdentityRequest {
-                                operand:
-                                    crate::source_state::type_identity::IndexIdentityArgument::StaticArgument(
-                                        actual,
-                                    ),
-                                lexical_owner: *lexical_owner,
-                                binders: &[],
-                                lifetime_binders: &[],
-                                exact_toolchain_sources: &[],
-                            },
-                        ) == Some(*known)
-                    })
+        invocation.lifetime_bindings.len() == known_lifetimes.len()
+            && source == actual_source
+            && (prepared.signature.symbol == source.symbol
+                || self
+                    .closed_requirement_application(prepared.signature.symbol)
+                    .is_some_and(|closed| closed.template == source.symbol))
+            && self
+                .expression_table
+                .static_machine_binding_snapshot(*bindings)
+                == actual_bindings
+            && known_lifetimes
+                .iter()
+                .eq(self.static_machine_application_lifetimes(actual_application))
+            && known_arguments
+                .iter()
+                .zip(actual_arguments)
+                .all(|(known, actual)| {
+                    self.declared_static_operand_identity(
+                        crate::source_state::type_identity::DeclaredStaticOperandIdentityRequest {
+                            operand:
+                                crate::source_state::type_identity::IndexIdentityArgument::StaticArgument(
+                                    actual,
+                                ),
+                            lexical_owner: *lexical_owner,
+                            binders: &[],
+                            lifetime_binders: &[],
+                            exact_toolchain_sources: &[],
+                        },
+                    ) == Some(*known)
+                })
     }
 
     pub fn bodyless_declaration(
@@ -634,8 +651,8 @@ impl TypedTrees {
         target: SymbolHandle,
     ) -> Result<Option<(SymbolHandle, StateSignature)>, &'static str> {
         use language_core::sealed_intrinsics::{CompilerPrimitive, SealedIntrinsic};
-        if let Some(source) = self.bodyless_declaration(target)? {
-            return Ok(Some(source));
+        if !self.symbols.symbols().nodes().is_valid(target) {
+            return Err("bodyless call target has no live declaration");
         }
         let Some(machine) = self
             .machine_by_symbol(target)
@@ -643,19 +660,25 @@ impl TypedTrees {
         else {
             return Ok(None);
         };
-        if !machine.has_bodyless_signature()
-            || !matches!(
-                self.sealed_callable(machine.symbol),
-                Some(SealedIntrinsic::CompilerPrimitive(
-                    CompilerPrimitive::NativeBorrow(_)
-                        | CompilerPrimitive::RunPartition(_)
-                        | CompilerPrimitive::RunSlice(_)
-                        | CompilerPrimitive::ByteRun(_)
-                        | CompilerPrimitive::ZeroedRun
-                        | CompilerPrimitive::Collection(_)
-                ))
-            )
-        {
+        if !machine.has_bodyless_signature() {
+            return Ok(None);
+        }
+        if machine.supply_mode == source_declarations::MachineSupplyMode::Boundary {
+            return self
+                .bodyless_machine_signature_for(machine, target)
+                .map(Some);
+        }
+        if !matches!(
+            self.sealed_callable(machine.symbol),
+            Some(SealedIntrinsic::CompilerPrimitive(
+                CompilerPrimitive::NativeBorrow(_)
+                    | CompilerPrimitive::RunPartition(_)
+                    | CompilerPrimitive::RunSlice(_)
+                    | CompilerPrimitive::ByteRun(_)
+                    | CompilerPrimitive::ZeroedRun
+                    | CompilerPrimitive::Collection(_)
+            ))
+        ) {
             return Ok(None);
         }
         let template = self

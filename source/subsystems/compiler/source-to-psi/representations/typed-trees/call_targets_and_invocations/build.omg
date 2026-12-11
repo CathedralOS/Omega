@@ -1,0 +1,8 @@
+use call_targets_and_invocations_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_call_targets_and_invocations" };
+    _ = builder.tests.group::<|tests|::CallTargetsAndInvocationsTests::run>();
+}

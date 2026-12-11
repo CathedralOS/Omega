@@ -1,0 +1,116 @@
+public const SUPPLY_ORDINARY: u8 = 0u8;
+public const SUPPLY_BOUNDARY: u8 = 1u8;
+public const SUPPLY_SEALED_PRIMITIVE: u8 = 2u8;
+
+public const BODYLESS_NOT_PREPARABLE: u8 = 0u8;
+public const BODYLESS_BOUNDARY: u8 = 1u8;
+public const BODYLESS_SEALED: u8 = 2u8;
+public const BODYLESS_ERR_INVALID_TARGET: u8 = 3u8;
+
+public const MATCH_OK: u8 = 0u8;
+public const MATCH_ERR_DECL_OR_APP: u8 = 1u8;
+public const MATCH_ERR_OWNER: u8 = 2u8;
+public const MATCH_ERR_ARITY: u8 = 3u8;
+public const MATCH_ERR_IDENTITIES: u8 = 4u8;
+
+public data PreparedBodylessRecord [copy] {
+    declaration: u64;
+    application: u64;
+    lexical_owner: u64;
+    binding_count: u64;
+    lifetime_count: u64;
+    argument_count: u64;
+    signature_matches: bool;
+}
+
+public data LiveInvocationRecord [copy] {
+    declaration: u64;
+    application: u64;
+    lexical_owner: u64;
+    owner_valid: bool;
+    binding_count: u64;
+    lifetime_count: u64;
+    argument_count: u64;
+    bindings_equal: bool;
+    lifetimes_equal: bool;
+}
+
+public machine classify_preparable_bodyless(
+    target_valid: bool,
+    has_machine: bool,
+    has_bodyless_signature: bool,
+    supply_kind: u8,
+    has_checked_primitive_schema: bool
+) -> u8 {
+    match !target_valid {
+        true -> BODYLESS_ERR_INVALID_TARGET,
+        false ->
+            match !has_machine || !has_bodyless_signature {
+                true -> BODYLESS_NOT_PREPARABLE,
+                false ->
+                    match supply_kind == SUPPLY_BOUNDARY {
+                        true -> BODYLESS_BOUNDARY,
+                        false ->
+                            match supply_kind == SUPPLY_SEALED_PRIMITIVE {
+                                false -> BODYLESS_NOT_PREPARABLE,
+                                true ->
+                                    match has_checked_primitive_schema {
+                                        true -> BODYLESS_SEALED,
+                                        false -> BODYLESS_ERR_INVALID_TARGET
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine identities_equal_loop(
+    known_ids: @[u64],
+    actual_ids: @[u64],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= known_ids.length
+    requires count <= actual_ids.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> true,
+        false ->
+            match known_ids[idx] == actual_ids[idx] {
+                true -> identities_equal_loop(known_ids, actual_ids, count, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+public machine verify_bodyless_application_match(
+    prepared: PreparedBodylessRecord,
+    live: LiveInvocationRecord,
+    known_arg_ids: @[u64],
+    actual_arg_ids: @[u64]
+) -> u8
+    requires prepared.argument_count <= known_arg_ids.length
+    requires live.argument_count <= actual_arg_ids.length
+{
+    match prepared.declaration != live.declaration || prepared.application != live.application {
+        true -> MATCH_ERR_DECL_OR_APP,
+        false ->
+            match !live.owner_valid || prepared.lexical_owner != live.lexical_owner {
+                true -> MATCH_ERR_OWNER,
+                false -> {
+                    let arity_ok: bool = prepared.signature_matches && prepared.binding_count == live.binding_count && prepared.lifetime_count == live.lifetime_count
+                        && prepared.argument_count == live.argument_count && live.bindings_equal && live.lifetimes_equal;
+                    match arity_ok {
+                        false -> MATCH_ERR_ARITY,
+                        true ->
+                            match identities_equal_loop(known_arg_ids, actual_arg_ids, prepared.argument_count, 0u64) {
+                                true -> MATCH_OK,
+                                false -> MATCH_ERR_IDENTITIES
+                            }
+                    }
+                }
+            }
+    }
+}
