@@ -597,44 +597,181 @@ public machine admitted_is_subset_of(
     }
 }
 
-machine find_unique_candidate_for_selection(
+public machine candidates_sorted_by_boundary(
     module: @ProviderModule,
-    sel: @ProviderInstallationSelection,
-    count: u64
-) -> u64
-    requires count <= MAX_CANDIDATES && sel.provider_identity_len <= MAX_TEXT_LEN && sel.provider_declaration_len <= MAX_TEXT_LEN
+    candidate_count: u64
+) -> bool
+    requires candidate_count <= MAX_CANDIDATES
 {
-    scan(module, sel, count, 0u64, MAX_CANDIDATES)
+    transition candidate_count > 1u64 {
+        true -> check_order(module, candidate_count, 1u64),
+        _ -> true
+    }
 
-    machine scan(
+    machine check_order(
         module: @ProviderModule,
-        sel: @ProviderInstallationSelection,
-        count: u64,
-        i: u64,
-        found_idx: u64
-    ) -> u64
-        requires count <= MAX_CANDIDATES && i <= count && sel.provider_identity_len <= MAX_TEXT_LEN && sel.provider_declaration_len <= MAX_TEXT_LEN
-        terminates by count - i
+        candidate_count: u64,
+        candidate_index: u64
+    ) -> bool
+        requires candidate_count <= MAX_CANDIDATES
+        requires candidate_index >= 1u64
+        requires candidate_index <= candidate_count
+        terminates by candidate_count - candidate_index
     {
-        transition i < count {
+        transition candidate_index < candidate_count {
+            true ->
+                match module.candidates[candidate_index - 1u64].boundary <= module.candidates[candidate_index].boundary {
+                    true -> check_order(module, candidate_count, candidate_index + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+machine lower_bound_candidate_boundary(
+    candidates: @[ProviderCandidateConformance],
+    candidate_count: u64,
+    boundary: u32
+) -> u64
+    requires candidate_count <= candidates.length
+    ensures result <= candidate_count
+{
+    binary_search(candidates, candidate_count, boundary, 0u64, candidate_count)
+
+    machine binary_search(
+        candidates: @[ProviderCandidateConformance],
+        candidate_count: u64,
+        boundary: u32,
+        low_index: u64,
+        remaining_span: u64
+    ) -> u64
+        requires candidate_count <= candidates.length
+        requires low_index <= candidate_count
+        requires remaining_span <= candidate_count - low_index
+        ensures result <= candidate_count
+        terminates by remaining_span
+    {
+        transition remaining_span > 0u64 {
             true -> {
-                let c: ProviderCandidateConformance = module.candidates[i];
-                let matches: bool = c.boundary == sel.boundary && c.candidate == sel.candidate && identity_matches_text(
-                    @module.identities,
-                    c.provider_identity,
-                    @sel.provider_identity[..],
-                    sel.provider_identity_len
-                ) && identity_matches_text(@module.identities, c.provider_declaration, @sel.provider_declaration[..], sel.provider_declaration_len);
-                match matches {
-                    true ->
-                        match found_idx < MAX_CANDIDATES {
-                            true -> MAX_CANDIDATES,
-                            _ -> scan(module, sel, count, i + 1u64, i)
-                        },
-                    _ -> scan(module, sel, count, i + 1u64, found_idx)
+                let half_span: u64 = remaining_span / 2u64;
+                let tail_span: u64 = remaining_span - half_span;
+                match half_span < remaining_span && half_span <= candidate_count - low_index && tail_span >= 1u64 {
+                    true -> {
+                        let middle_index: u64 = low_index + half_span;
+                        match candidates[middle_index].boundary < boundary {
+                            true -> binary_search(candidates, candidate_count, boundary, middle_index + 1u64, tail_span - 1u64),
+                            _ -> binary_search(candidates, candidate_count, boundary, low_index, half_span)
+                        }
+                    },
+                    _ -> low_index
                 }
             },
-            _ -> found_idx
+            _ -> low_index
+        }
+    }
+}
+
+machine find_unique_candidate_for_selection(
+    module: @ProviderModule,
+    selection: @ProviderInstallationSelection,
+    candidate_count: u64,
+    candidates_sorted: bool
+) -> u64
+    requires candidate_count <= MAX_CANDIDATES
+    requires selection.provider_identity_len <= MAX_TEXT_LEN
+    requires selection.provider_declaration_len <= MAX_TEXT_LEN
+{
+    match candidates_sorted {
+        true -> {
+            let start_index: u64 = lower_bound_candidate_boundary(@module.candidates[..], candidate_count, selection.boundary);
+            scan_sorted(module, selection, candidate_count, start_index, MAX_CANDIDATES)
+        },
+        _ -> scan_linear(module, selection, candidate_count, 0u64, MAX_CANDIDATES)
+    }
+
+    machine scan_sorted(
+        module: @ProviderModule,
+        selection: @ProviderInstallationSelection,
+        candidate_count: u64,
+        candidate_index: u64,
+        matched_index: u64
+    ) -> u64
+        requires candidate_count <= MAX_CANDIDATES
+        requires candidate_index <= candidate_count
+        requires selection.provider_identity_len <= MAX_TEXT_LEN
+        requires selection.provider_declaration_len <= MAX_TEXT_LEN
+        terminates by candidate_count - candidate_index
+    {
+        transition candidate_index < candidate_count {
+            true -> {
+                let candidate_row: ProviderCandidateConformance = module.candidates[candidate_index];
+                match candidate_row.boundary == selection.boundary {
+                    false -> matched_index,
+                    _ -> {
+                        let matches: bool = candidate_row.candidate == selection.candidate && identity_matches_text(
+                            @module.identities,
+                            candidate_row.provider_identity,
+                            @selection.provider_identity[..],
+                            selection.provider_identity_len
+                        ) && identity_matches_text(
+                            @module.identities,
+                            candidate_row.provider_declaration,
+                            @selection.provider_declaration[..],
+                            selection.provider_declaration_len
+                        );
+                        match matches {
+                            true ->
+                                match matched_index < MAX_CANDIDATES {
+                                    true -> MAX_CANDIDATES,
+                                    _ -> scan_sorted(module, selection, candidate_count, candidate_index + 1u64, candidate_index)
+                                },
+                            _ -> scan_sorted(module, selection, candidate_count, candidate_index + 1u64, matched_index)
+                        }
+                    }
+                }
+            },
+            _ -> matched_index
+        }
+    }
+
+    machine scan_linear(
+        module: @ProviderModule,
+        selection: @ProviderInstallationSelection,
+        candidate_count: u64,
+        candidate_index: u64,
+        matched_index: u64
+    ) -> u64
+        requires candidate_count <= MAX_CANDIDATES
+        requires candidate_index <= candidate_count
+        requires selection.provider_identity_len <= MAX_TEXT_LEN
+        requires selection.provider_declaration_len <= MAX_TEXT_LEN
+        terminates by candidate_count - candidate_index
+    {
+        transition candidate_index < candidate_count {
+            true -> {
+                let candidate_row: ProviderCandidateConformance = module.candidates[candidate_index];
+                let matches: bool = candidate_row.boundary == selection.boundary && candidate_row.candidate == selection.candidate && identity_matches_text(
+                    @module.identities,
+                    candidate_row.provider_identity,
+                    @selection.provider_identity[..],
+                    selection.provider_identity_len
+                ) && identity_matches_text(
+                    @module.identities,
+                    candidate_row.provider_declaration,
+                    @selection.provider_declaration[..],
+                    selection.provider_declaration_len
+                );
+                match matches {
+                    true ->
+                        match matched_index < MAX_CANDIDATES {
+                            true -> MAX_CANDIDATES,
+                            _ -> scan_linear(module, selection, candidate_count, candidate_index + 1u64, candidate_index)
+                        },
+                    _ -> scan_linear(module, selection, candidate_count, candidate_index + 1u64, matched_index)
+                }
+            },
+            _ -> matched_index
         }
     }
 }
@@ -654,15 +791,15 @@ machine insert_provider_sorted(
     machine shift_up(
         out: @mutable AdmittedProviderSelections,
         slot: u64,
-        k: u64
+        shift_index: u64
     )
-        requires slot <= k && k < MAX_SELECTIONS
-        terminates by k - slot
+        requires slot <= shift_index && shift_index < MAX_SELECTIONS
+        terminates by shift_index - slot
     {
-        transition k > slot {
+        transition shift_index > slot {
             true -> {
-                out.providers[k] = out.providers[k - 1u64];
-                shift_up(out, slot, k - 1u64)
+                out.providers[shift_index] = out.providers[shift_index - 1u64];
+                shift_up(out, slot, shift_index - 1u64)
             },
             _ -> {
             }
@@ -672,41 +809,41 @@ machine insert_provider_sorted(
 
 machine copy_region_args(
     module: @ProviderModule,
-    src_start: u64,
-    src_len: u64,
+    source_start: u64,
+    source_length: u64,
     out: @mutable AdmittedProviderSelections
 ) -> bool
-    requires src_start <= MAX_REGION_ARGS && src_len <= MAX_REGION_ARGS - src_start
+    requires source_start <= MAX_REGION_ARGS && source_length <= MAX_REGION_ARGS - source_start
 {
-    let dst_start: u64 = out.region_arg_count;
-    match dst_start <= MAX_REGION_ARGS && src_len <= MAX_REGION_ARGS - dst_start {
+    let destination_start: u64 = out.region_arg_count;
+    match destination_start <= MAX_REGION_ARGS && source_length <= MAX_REGION_ARGS - destination_start {
         false -> false,
         _ -> {
-            copy_loop(module, src_start, dst_start, src_len, out, 0u64);
-            out.region_arg_count = dst_start + src_len;
+            copy_loop(module, source_start, destination_start, source_length, out, 0u64);
+            out.region_arg_count = destination_start + source_length;
             true
         }
     }
 
     machine copy_loop(
         module: @ProviderModule,
-        src_start: u64,
-        dst_start: u64,
-        len: u64,
+        source_start: u64,
+        destination_start: u64,
+        element_count: u64,
         out: @mutable AdmittedProviderSelections,
-        i: u64
+        element_index: u64
     )
-        requires src_start <= MAX_REGION_ARGS
-            && len <= MAX_REGION_ARGS - src_start
-            && dst_start <= MAX_REGION_ARGS
-            && len <= MAX_REGION_ARGS - dst_start
-            && i <= len
-        terminates by len - i
+        requires source_start <= MAX_REGION_ARGS
+            && element_count <= MAX_REGION_ARGS - source_start
+            && destination_start <= MAX_REGION_ARGS
+            && element_count <= MAX_REGION_ARGS - destination_start
+            && element_index <= element_count
+        terminates by element_count - element_index
     {
-        transition i < len {
+        transition element_index < element_count {
             true -> {
-                out.region_args[dst_start + i] = module.region_args[src_start + i];
-                copy_loop(module, src_start, dst_start, len, out, i + 1u64)
+                out.region_args[destination_start + element_index] = module.region_args[source_start + element_index];
+                copy_loop(module, source_start, destination_start, element_count, out, element_index + 1u64)
             },
             _ -> {
             }
@@ -730,29 +867,33 @@ public machine admit_provider_selections(
     out.folded_constant_target_len = 0u64;
     match module.candidate_count <= MAX_CANDIDATES && module.boundary_count <= MAX_BOUNDARIES && module.machine_count <= MAX_MACHINES {
         false -> AdmitProvidersResult { error: PROV_ERR_CAPACITY, boundary: 0u32, candidate: 0u32 },
-        _ -> loop_selections(module, selections, selection_count, out, 0u64)
+        _ -> {
+            let candidates_sorted: bool = candidates_sorted_by_boundary(module, module.candidate_count);
+            loop_selections(module, selections, selection_count, candidates_sorted, out, 0u64)
+        }
     }
 
     machine loop_selections(
         module: @ProviderModule,
         selections: @[ProviderInstallationSelection],
         selection_count: u64,
+        candidates_sorted: bool,
         out: @mutable AdmittedProviderSelections,
-        i: u64
+        selection_index: u64
     ) -> AdmitProvidersResult
         requires selection_count <= selections.length
-            && i <= selection_count
+            && selection_index <= selection_count
             && module.candidate_count <= MAX_CANDIDATES
             && module.boundary_count <= MAX_BOUNDARIES
             && module.machine_count <= MAX_MACHINES
-        terminates by selection_count - i
+        terminates by selection_count - selection_index
     {
-        transition i < selection_count {
+        transition selection_index < selection_count {
             true -> {
-                let res: AdmitProvidersResult = admit_one(module, @selections[i], out);
-                match res.error == PROV_OK {
-                    true -> loop_selections(module, selections, selection_count, out, i + 1u64),
-                    _ -> res
+                let selection_result: AdmitProvidersResult = admit_one(module, @selections[selection_index], candidates_sorted, out);
+                match selection_result.error == PROV_OK {
+                    true -> loop_selections(module, selections, selection_count, candidates_sorted, out, selection_index + 1u64),
+                    _ -> selection_result
                 }
             },
             _ -> AdmitProvidersResult { error: PROV_OK, boundary: 0u32, candidate: 0u32 }
@@ -761,31 +902,32 @@ public machine admit_provider_selections(
 
     machine admit_one(
         module: @ProviderModule,
-        sel: @ProviderInstallationSelection,
+        selection: @ProviderInstallationSelection,
+        candidates_sorted: bool,
         out: @mutable AdmittedProviderSelections
     ) -> AdmitProvidersResult
         requires module.candidate_count <= MAX_CANDIDATES && module.boundary_count <= MAX_BOUNDARIES && module.machine_count <= MAX_MACHINES
     {
-        let text_ok: bool = sel.provider_identity_len > 0u64 && sel.provider_identity_len <= MAX_TEXT_LEN && sel.provider_declaration_len > 0u64
-            && sel.provider_declaration_len <= MAX_TEXT_LEN;
+        let text_ok: bool = selection.provider_identity_len > 0u64 && selection.provider_identity_len <= MAX_TEXT_LEN && selection.provider_declaration_len > 0u64
+            && selection.provider_declaration_len <= MAX_TEXT_LEN;
         match text_ok {
             false -> AdmitProvidersResult {
                     error: PROV_ERR_UNKNOWN_OR_DUPLICATE,
-                    boundary: sel.boundary,
-                    candidate: sel.candidate
+                    boundary: selection.boundary,
+                    candidate: selection.candidate
                 },
             _ -> {
-                let b_idx: u64 = find_boundary_in_module(module, sel.boundary);
-                let is_callable: bool = b_idx < MAX_BOUNDARIES && module.boundaries[b_idx].role == ROLE_CALLABLE;
-                let existing: OptProviderSelection = admitted_provider_entry(out, sel.boundary);
-                let c_idx: u64 = find_unique_candidate_for_selection(module, sel, module.candidate_count);
-                match !is_callable || existing.found || c_idx >= MAX_CANDIDATES {
+                let boundary_index: u64 = find_boundary_in_module(module, selection.boundary);
+                let is_callable: bool = boundary_index < MAX_BOUNDARIES && module.boundaries[boundary_index].role == ROLE_CALLABLE;
+                let existing: OptProviderSelection = admitted_provider_entry(out, selection.boundary);
+                let candidate_index: u64 = find_unique_candidate_for_selection(module, selection, module.candidate_count, candidates_sorted);
+                match !is_callable || existing.found || candidate_index >= MAX_CANDIDATES {
                     true -> AdmitProvidersResult {
                             error: PROV_ERR_UNKNOWN_OR_DUPLICATE,
-                            boundary: sel.boundary,
-                            candidate: sel.candidate
+                            boundary: selection.boundary,
+                            candidate: selection.candidate
                         },
-                    _ -> validate_and_install(module, sel, b_idx, c_idx, existing.index, out)
+                    _ -> validate_and_install(module, selection, boundary_index, candidate_index, existing.index, out)
                 }
             }
         }

@@ -89,6 +89,7 @@ impl AdmittedProviderSelections {
             .folded_constants
             .validate_plan_inputs(target, plan_preimages)
             .map_err(str::to_owned)?;
+        let candidate_index = CandidateBoundaryIndex::new(&module.interfaces.provider_candidates);
         let mut historical = Vec::new();
         for dependency in module
             .scalars
@@ -100,13 +101,10 @@ impl AdmittedProviderSelections {
             let Some(association) = &dependency.candidate else {
                 continue;
             };
-            let candidate = module
-                .interfaces
-                .provider_candidates
-                .iter()
+            let candidate = candidate_index
+                .candidates_for_boundary(association.boundary)
                 .find(|candidate| {
-                    candidate.boundary == association.boundary
-                        && candidate.candidate == association.machine
+                    candidate.candidate == association.machine
                         && candidate.provider_declaration == association.declaration
                         && candidate.source_requirement_identity == dependency.requirement
                 })
@@ -131,8 +129,12 @@ impl AdmittedProviderSelections {
                     .into(),
             });
         }
-        historical.sort();
-        historical.dedup();
+        if historical.len() > 1 {
+            if !historical.is_sorted() {
+                historical.sort();
+            }
+            historical.dedup();
+        }
         admit_provider_selections(
             module,
             terminal_codec::TerminalExecutionIdentity::portable(artifact.identity()),
@@ -236,6 +238,80 @@ pub fn admit_provider_installation_from_artifact(
     )
 }
 
+enum CandidateBoundaryIndex<'module> {
+    Borrowed(&'module [terminal_psi::ProviderCandidateConformance]),
+    Sorted(Vec<&'module terminal_psi::ProviderCandidateConformance>),
+}
+
+impl<'module> CandidateBoundaryIndex<'module> {
+    fn new(candidates: &'module [terminal_psi::ProviderCandidateConformance]) -> Self {
+        if candidates.is_sorted_by_key(|candidate| candidate.boundary) {
+            Self::Borrowed(candidates)
+        } else {
+            let mut sorted: Vec<_> = candidates.iter().collect();
+            sorted.sort_unstable_by_key(|candidate| candidate.boundary);
+            Self::Sorted(sorted)
+        }
+    }
+
+    fn candidates_for_boundary(
+        &self,
+        boundary: BoundaryMachineId,
+    ) -> impl Iterator<Item = &'module terminal_psi::ProviderCandidateConformance> + '_ {
+        let (borrowed, sorted): (&[terminal_psi::ProviderCandidateConformance], &[&_]) = match self
+        {
+            Self::Borrowed(slice) => {
+                let start = slice.partition_point(|candidate| candidate.boundary < boundary);
+                (&slice[start..], &[])
+            }
+            Self::Sorted(slice) => {
+                let start = slice.partition_point(|candidate| candidate.boundary < boundary);
+                (&[], &slice[start..])
+            }
+        };
+        borrowed
+            .iter()
+            .take_while(move |candidate| candidate.boundary == boundary)
+            .chain(
+                sorted
+                    .iter()
+                    .copied()
+                    .take_while(move |candidate| candidate.boundary == boundary),
+            )
+    }
+}
+
+fn first_duplicate_boundary_selection(
+    selections: &[ProviderInstallationSelection],
+) -> Option<usize> {
+    if selections.len() <= 1 {
+        return None;
+    }
+    if selections.len() == 2 {
+        return (selections[0].boundary == selections[1].boundary).then_some(1);
+    }
+    if selections
+        .windows(2)
+        .all(|pair| pair[0].boundary < pair[1].boundary)
+    {
+        return None;
+    }
+    let mut indexed: Vec<_> = selections
+        .iter()
+        .enumerate()
+        .map(|(selection_index, selection)| (selection.boundary, selection_index))
+        .collect();
+    indexed.sort_unstable();
+    let mut earliest: Option<usize> = None;
+    for pair in indexed.windows(2) {
+        if pair[0].0 == pair[1].0 {
+            let duplicate_index = pair[1].1;
+            earliest = Some(earliest.map_or(duplicate_index, |best| best.min(duplicate_index)));
+        }
+    }
+    earliest
+}
+
 fn admit_provider_selections(
     module: &terminal_psi::TerminalModule,
     identity: terminal_codec::TerminalExecutionIdentity,
@@ -244,50 +320,11 @@ fn admit_provider_selections(
     let mut installed: Vec<(BoundaryMachineId, AdmittedProviderSelection)> =
         Vec::with_capacity(selections.len());
     if !selections.is_empty() {
-        let mut candidates_by_boundary = module
-            .interfaces
-            .provider_candidates
-            .iter()
-            .collect::<Vec<_>>();
-        if !candidates_by_boundary.is_sorted_by_key(|candidate| candidate.boundary) {
-            candidates_by_boundary.sort_unstable_by_key(|candidate| candidate.boundary);
-        }
-        let mut callable_boundaries = module
-            .interfaces
-            .boundary_machines
-            .iter()
-            .filter(|boundary| boundary.role == terminal_psi::BoundaryDeclarationRole::Callable)
-            .map(|boundary| boundary.id)
-            .collect::<Vec<_>>();
-        if !callable_boundaries.is_sorted() {
-            callable_boundaries.sort_unstable();
-        }
-        callable_boundaries.dedup();
-        let first_dup_boundary = if selections.len() > 1 {
-            let mut indexed: Vec<_> = selections
-                .iter()
-                .enumerate()
-                .map(|(index, selection)| (selection.boundary, index))
-                .collect();
-            indexed.sort_unstable();
-            let mut earliest: Option<usize> = None;
-            for pair in indexed.windows(2) {
-                if pair[0].0 == pair[1].0 {
-                    let dup = pair[1].1;
-                    earliest = Some(earliest.map_or(dup, |best| best.min(dup)));
-                }
-            }
-            earliest
-        } else {
-            None
-        };
+        let candidate_index = CandidateBoundaryIndex::new(&module.interfaces.provider_candidates);
+        let first_dup_boundary = first_duplicate_boundary_selection(selections);
         for (selection_index, selection) in selections.iter().enumerate() {
-            let start = candidates_by_boundary
-                .partition_point(|candidate| candidate.boundary < selection.boundary);
-            let mut candidates = candidates_by_boundary[start..]
-                .iter()
-                .copied()
-                .take_while(|candidate| candidate.boundary == selection.boundary)
+            let mut candidates = candidate_index
+                .candidates_for_boundary(selection.boundary)
                 .filter(|candidate| {
                     module.identities.text(candidate.provider_identity)
                         == Some(selection.provider_identity.as_str())
@@ -298,11 +335,12 @@ fn admit_provider_selections(
                         && candidate.candidate == selection.candidate
                 });
             let candidate = candidates.next();
+            let boundary = module.boundary_machine(selection.boundary);
+            let is_callable = boundary
+                .is_some_and(|row| row.role == terminal_psi::BoundaryDeclarationRole::Callable);
             if selection.provider_identity.is_empty()
                 || selection.provider_declaration.is_empty()
-                || callable_boundaries
-                    .binary_search(&selection.boundary)
-                    .is_err()
+                || !is_callable
                 || first_dup_boundary == Some(selection_index)
                 || candidates.next().is_some()
             {
@@ -317,7 +355,7 @@ fn admit_provider_selections(
                     candidate: selection.candidate,
                 });
             };
-            let Some(boundary) = module.boundary_machine(candidate.boundary) else {
+            let Some(boundary) = boundary else {
                 return Err(ProviderInstallationError::SemanticDecode(
                     terminal_codec::CodecError::MalformedStructuralFoundation(
                         "selected provider requirement is missing",
@@ -512,5 +550,67 @@ mod termination_tests {
         // Terminating candidate satisfies a terminates? boundary.
         let (module, selection) = fixture_module(false, Termination::Terminates);
         assert!(admit_provider_selections(&module, identity, &[selection]).is_ok());
+    }
+
+    #[test]
+    fn candidate_boundary_index_and_duplicate_scan_handle_sorted_and_unsorted_inputs() {
+        let (mut module, selection_one) = fixture_module(true, Termination::Terminates);
+        let boundary_two = BoundaryMachineId::new(2).unwrap();
+        let boundary_three = BoundaryMachineId::new(3).unwrap();
+        let mut candidate_two = module.interfaces.provider_candidates[0].clone();
+        candidate_two.boundary = boundary_two;
+        let mut candidate_three = module.interfaces.provider_candidates[0].clone();
+        candidate_three.boundary = boundary_three;
+        module.interfaces.provider_candidates.push(candidate_two);
+        module.interfaces.provider_candidates.push(candidate_three);
+
+        let sorted_index = CandidateBoundaryIndex::new(&module.interfaces.provider_candidates);
+        assert!(matches!(sorted_index, CandidateBoundaryIndex::Borrowed(_)));
+        assert_eq!(
+            sorted_index.candidates_for_boundary(boundary_two).count(),
+            1
+        );
+        assert_eq!(
+            sorted_index
+                .candidates_for_boundary(BoundaryMachineId::new(9).unwrap())
+                .count(),
+            0
+        );
+
+        module.interfaces.provider_candidates.swap(0, 2);
+        let unsorted_index = CandidateBoundaryIndex::new(&module.interfaces.provider_candidates);
+        assert!(matches!(unsorted_index, CandidateBoundaryIndex::Sorted(_)));
+        assert_eq!(
+            unsorted_index
+                .candidates_for_boundary(boundary_three)
+                .count(),
+            1
+        );
+
+        let mut selection_two = selection_one.clone();
+        selection_two.boundary = boundary_two;
+        let mut selection_three = selection_one.clone();
+        selection_three.boundary = boundary_three;
+        assert_eq!(
+            first_duplicate_boundary_selection(&[
+                selection_one.clone(),
+                selection_two.clone(),
+                selection_three.clone(),
+            ]),
+            None
+        );
+        assert_eq!(
+            first_duplicate_boundary_selection(&[selection_one.clone(), selection_one.clone()]),
+            Some(1)
+        );
+        assert_eq!(
+            first_duplicate_boundary_selection(&[
+                selection_three,
+                selection_one.clone(),
+                selection_two,
+                selection_one,
+            ]),
+            Some(3)
+        );
     }
 }

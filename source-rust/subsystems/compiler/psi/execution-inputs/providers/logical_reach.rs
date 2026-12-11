@@ -74,19 +74,31 @@ impl<'a, 'm> BoundaryCallReach<'a, 'm> {
             .map_err(defect)?;
         let mut roots = vec![entry];
         let mut boundaries = Vec::new();
+        let implementations_sorted =
+            implementations.len() > 16 && implementations.is_sorted_by_key(|row| row.boundary);
         for root in scalar_roots {
             match root {
                 semantic_vocabulary::TargetMachineCallable::Machine(machine) => roots.push(machine),
                 semantic_vocabulary::TargetMachineCallable::Boundary(boundary) => {
                     boundaries.push(boundary);
-                    if let Some(row) = implementations.iter().find(|row| row.boundary == boundary) {
+                    let matched = if implementations_sorted {
+                        implementations
+                            .binary_search_by_key(&boundary, |row| row.boundary)
+                            .ok()
+                            .map(|position| &implementations[position])
+                    } else {
+                        implementations.iter().find(|row| row.boundary == boundary)
+                    };
+                    if let Some(row) = matched {
                         roots.push(row.machine);
                     }
                 }
             }
         }
         if roots.len() > 1 {
-            roots.sort_unstable();
+            if !roots.is_sorted() {
+                roots.sort_unstable();
+            }
             roots.dedup();
         }
         let values = self
@@ -100,11 +112,15 @@ impl<'a, 'm> BoundaryCallReach<'a, 'm> {
             )
             .map_err(defect)?;
             if reached.boundaries.len() > 1 {
-                reached.boundaries.sort_unstable();
+                if !reached.boundaries.is_sorted() {
+                    reached.boundaries.sort_unstable();
+                }
                 reached.boundaries.dedup();
             }
             if reached.reached_machines.len() > 1 {
-                reached.reached_machines.sort_unstable();
+                if !reached.reached_machines.is_sorted() {
+                    reached.reached_machines.sort_unstable();
+                }
                 reached.reached_machines.dedup();
             }
             return Ok(reached);
@@ -118,11 +134,15 @@ impl<'a, 'm> BoundaryCallReach<'a, 'm> {
             reached_machines.extend(reached.reached_machines);
         }
         if boundaries.len() > 1 {
-            boundaries.sort_unstable();
+            if !boundaries.is_sorted() {
+                boundaries.sort_unstable();
+            }
             boundaries.dedup();
         }
         if reached_machines.len() > 1 {
-            reached_machines.sort_unstable();
+            if !reached_machines.is_sorted() {
+                reached_machines.sort_unstable();
+            }
             reached_machines.dedup();
         }
         Ok(terminal_semantics::callable_values::ReachedBoundaryCalls {
@@ -435,7 +455,9 @@ fn close_roots_with_analyses(
         }
         reached.extend(selected_requirements.iter().copied());
         if reached.len() > 1 {
-            reached.sort_unstable();
+            if !reached.is_sorted() {
+                reached.sort_unstable();
+            }
             reached.dedup();
         }
         let selected = terminal_semantics::logical_providers::ClosedLogicalProviders::select(
@@ -510,8 +532,12 @@ fn close_roots_with_analyses(
                 }
             }
         }
-        next.sort_unstable();
-        next.dedup();
+        if next.len() > 1 {
+            if !next.is_sorted() {
+                next.sort_unstable();
+            }
+            next.dedup();
+        }
         if next
             .windows(2)
             .any(|pair| pair[0].boundary == pair[1].boundary)
@@ -621,8 +647,12 @@ pub fn admit_interpreted_providers(
                 }
             }
         }
-        selections.sort_unstable();
-        selections.dedup();
+        if selections.len() > 1 {
+            if !selections.is_sorted() {
+                selections.sort_unstable();
+            }
+            selections.dedup();
+        }
     }
     crate::admit_provider_execution_installation(artifact, &selections).map_err(|error| {
         vec![
