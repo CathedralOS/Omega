@@ -1,0 +1,723 @@
+public const NEB_OK: u64 = 0u64;
+public const NEB_INCOMPATIBLE_PLAN: u64 = 1u64;
+public const NEB_UNSUPPORTED_ENTRY_CONTROL: u64 = 2u64;
+public const NEB_UNSUPPORTED_INTERRUPT_STATE: u64 = 3u64;
+public const NEB_UNSUPPORTED_FATAL_PRESERVATION: u64 = 4u64;
+public const NEB_MISSING_INTERRUPT_FOOTPRINT: u64 = 5u64;
+public const NEB_INTERRUPT_BODY_EXCEEDS_PLAN: u64 = 6u64;
+public const NEB_FATAL_BODY_EXCEEDS_PLAN: u64 = 7u64;
+public const NEB_UNSUPPORTED_VALUE_TRANSPORT: u64 = 8u64;
+public const NEB_MISSING_SCALAR_CODEC: u64 = 9u64;
+public const NEB_INVALID_PARAMETER_JOIN: u64 = 10u64;
+public const NEB_NO_UNOCCUPIED_SCRATCH: u64 = 11u64;
+public const NEB_FRAME_OVERFLOW: u64 = 12u64;
+public const NEB_INVALID_INSTALLED_GEOMETRY: u64 = 13u64;
+public const NEB_UNSUPPORTED_INSTALLED_SIG: u64 = 14u64;
+public const NEB_UNSUPPORTED_FATAL_SIG: u64 = 15u64;
+public const NEB_CAPACITY_EXCEEDED: u64 = 16u64;
+
+public const MAX_U32_U64: u64 = 4294967295u64;
+public const MAX_I32_U64: u64 = 2147483647u64;
+
+public const ARCH_X86_64: u64 = 0u64;
+public const ARCH_AARCH64: u64 = 1u64;
+public const ARCH_WASM: u64 = 2u64;
+
+public const CTRL_CALL_RETURN: u64 = 0u64;
+public const CTRL_INTERRUPT_RETURN: u64 = 1u64;
+public const CTRL_SUPERVISOR_CALL: u64 = 2u64;
+
+public const STACK_INTERRUPTED: u64 = 0u64;
+public const STACK_DEDICATED: u64 = 1u64;
+public const STACK_PROVIDER_SELECTED: u64 = 2u64;
+
+public const PREEMPT_ENABLED: u64 = 0u64;
+public const PREEMPT_MASKED: u64 = 1u64;
+
+public const CLASS_INTEGER: u64 = 0u64;
+public const CLASS_INTEGER_AGG: u64 = 1u64;
+public const CLASS_FLOAT: u64 = 2u64;
+public const CLASS_VECTOR128: u64 = 3u64;
+public const CLASS_HFA: u64 = 4u64;
+public const CLASS_SYSV_AGG: u64 = 5u64;
+public const CLASS_BORROWED: u64 = 6u64;
+public const CLASS_BORROWED_SCALAR: u64 = 7u64;
+
+public const ST_GPRS: u16 = 1u16;
+public const ST_FLAGS: u16 = 2u16;
+public const ST_IP: u16 = 4u16;
+public const ST_SP: u16 = 8u16;
+public const ST_VECTOR: u16 = 16u16;
+public const ST_INTERRUPT_RESTORED: u16 = 15u16;
+
+public const REG_X86_RAX: u64 = 0u64;
+public const REG_X86_RCX: u64 = 1u64;
+public const REG_X86_RDX: u64 = 2u64;
+public const REG_X86_RBX: u64 = 3u64;
+public const REG_X86_RSP: u64 = 4u64;
+public const REG_X86_RBP: u64 = 5u64;
+public const REG_X86_RSI: u64 = 6u64;
+public const REG_X86_RDI: u64 = 7u64;
+public const REG_X86_R8: u64 = 8u64;
+public const REG_X86_R9: u64 = 9u64;
+public const REG_X86_R10: u64 = 10u64;
+public const REG_X86_R11: u64 = 11u64;
+public const REG_X86_R12: u64 = 12u64;
+public const REG_X86_R13: u64 = 13u64;
+public const REG_X86_R14: u64 = 14u64;
+public const REG_X86_R15: u64 = 15u64;
+public const REG_VEC_BASE: u64 = 32u64;
+public const REG_A64_X30: u64 = 30u64;
+
+public const X86_SAVED_GPRS_MASK: u64 = 65519u64;
+
+public const OP_NONE: u64 = 0u64;
+public const OP_FRAME_PROLOGUE: u64 = 1u64;
+public const OP_FRAME_EPILOGUE: u64 = 2u64;
+public const OP_MEMORY: u64 = 3u64;
+public const OP_POINTER_MEMORY: u64 = 4u64;
+public const OP_ADDRESS: u64 = 5u64;
+public const OP_CONSTANT: u64 = 6u64;
+public const OP_CLEAR_DIRECTION: u64 = 7u64;
+public const OP_CALL: u64 = 8u64;
+public const OP_RETURN: u64 = 9u64;
+public const OP_INTERRUPT_RETURN: u64 = 10u64;
+public const OP_X86_ADJUST_STACK: u64 = 11u64;
+public const OP_X86_PUSH_POP: u64 = 12u64;
+public const OP_X86_REQUIRE_EQUAL: u64 = 13u64;
+public const OP_X86_INCREMENT_CHECKED: u64 = 14u64;
+public const OP_X86_COMPARE_EAX: u64 = 15u64;
+public const OP_X86_DESCRIPTOR_STORE: u64 = 16u64;
+public const OP_X86_FIXED_TEMPLATE: u64 = 17u64;
+public const OP_X86_REQUIRE_COND: u64 = 18u64;
+public const OP_X86_STOP: u64 = 19u64;
+
+public const PROTO_ACTIVE: u64 = 0u64;
+public const PROTO_FATAL: u64 = 1u64;
+
+public const FRAME_NO_ERROR_CODE: u64 = 0u64;
+public const FRAME_ERROR_CODE: u64 = 1u64;
+public const FRAME_OPAQUE_FATAL: u64 = 2u64;
+
+public const ACK_BYTES: u32 = 40u32;
+public const ACK_ALIGNMENT: u16 = 8u16;
+public const ACK_ROOT: u32 = 0u32;
+public const ACK_INVOCATION: u32 = 8u32;
+public const ACK_DEBT: u32 = 16u32;
+public const ACK_PROVIDER: u32 = 24u32;
+public const ACK_COMPLETION: u32 = 32u32;
+
+public const ROOT_STATE: u32 = 0u32;
+public const ROOT_DEBT: u32 = 8u32;
+public const ROOT_INVOCATION: u32 = 16u32;
+public const ROOT_PROVIDER: u32 = 24u32;
+public const ROOT_COMPLETION: u32 = 32u32;
+public const ROOT_CONTEXT: u32 = 40u32;
+public const ROOT_ARRIVAL_FRAME: u32 = 48u32;
+public const ROOT_ACTIVE_VAL: u8 = 1u8;
+
+public data CheckedU32 [copy] {
+    ok: bool;
+    value: u32;
+}
+
+public data InboundStateSpec [copy] {
+    initial_arch: u64;
+    saved_state: u16;
+    restored_state: u16;
+    interrupted_state: u16;
+    permitted_transitive_use: u16;
+    stack_kind: u64;
+    preemption: u64;
+}
+
+public data BodyFootprintSpec [copy] {
+    present: bool;
+    registers_mask: u64;
+    machine_state: u16;
+    clobbered_state: u16;
+}
+
+public data EntryProtocolResult [copy] {
+    status: u64;
+    incoming_argument_bias: u32;
+    frame_alignment_padding: u32;
+    body_clobbers_mask: u64;
+    preserved_registers_mask: u64;
+    before_body_op: u64;
+    return_op: u64;
+}
+
+public data ScratchPairResult [copy] {
+    ok: bool;
+    scratch: u64;
+    address_scratch: u64;
+}
+
+public data ValuePlacementSpec [copy] {
+    class_kind: u64;
+    byte_size: u32;
+    alignment: u16;
+    is_indirect: bool;
+    has_copy_offset: bool;
+    copy_offset: u32;
+    reg_mask: u64;
+    has_stack_piece: bool;
+    max_stack_end: u32;
+    primary_reg: u64;
+    pointer_in_reg: bool;
+    pointer_reg: u64;
+    pointer_stack_offset: u32;
+}
+
+public data TransportValidationResult [copy] {
+    status: u64;
+    byte_size: u32;
+    alignment: u16;
+}
+
+public machine reg_bit(
+    reg_id: u64
+) -> u64 {
+    match reg_id < 64u64 {
+        true -> 1u64 << reg_id,
+        false -> 0u64
+    }
+}
+
+public machine is_vector_reg(
+    reg_id: u64
+) -> bool {
+    reg_id >= REG_VEC_BASE
+}
+
+public machine is_borrowed_class(
+    class_kind: u64
+) -> bool {
+    class_kind == CLASS_BORROWED || class_kind == CLASS_BORROWED_SCALAR
+}
+
+public machine is_pow2_u16(
+    value: u16
+) -> bool {
+    let v: u64 = value as u64;
+    match v == 0u64 {
+        true -> false,
+        false -> (v & (v - 1u64)) == 0u64
+    }
+}
+
+public machine checked_add_u32(
+    lhs: u32,
+    rhs: u32
+) -> CheckedU32 {
+    let l: u64 = lhs as u64;
+    let r: u64 = rhs as u64;
+    match r > MAX_U32_U64 - l {
+        true -> CheckedU32 { ok: false, value: 0u32 },
+        false -> CheckedU32 { ok: true, value: (l + r) as u32 }
+    }
+}
+
+public machine state_contains_all(
+    superset: u16,
+    subset: u16
+) -> bool {
+    (superset & subset) == subset
+}
+
+public machine saved_gpr_hw_id(
+    idx: u64
+) -> u64 {
+    match idx {
+        0u64 -> 0u64,
+        1u64 -> 1u64,
+        2u64 -> 2u64,
+        3u64 -> 3u64,
+        4u64 -> 5u64,
+        5u64 -> 6u64,
+        6u64 -> 7u64,
+        7u64 -> 8u64,
+        8u64 -> 9u64,
+        9u64 -> 10u64,
+        10u64 -> 11u64,
+        11u64 -> 12u64,
+        12u64 -> 13u64,
+        13u64 -> 14u64,
+        _ -> 15u64
+    }
+}
+
+public machine arrival_frame_saved_offset(
+    frame_index: u64
+) -> u32 {
+    match frame_index {
+        0u64 -> 112u32,
+        1u64 -> 88u32,
+        2u64 -> 104u32,
+        3u64 -> 96u32,
+        4u64 -> 72u32,
+        5u64 -> 64u32,
+        6u64 -> 80u32,
+        7u64 -> 56u32,
+        8u64 -> 48u32,
+        9u64 -> 40u32,
+        10u64 -> 32u32,
+        11u64 -> 24u32,
+        12u64 -> 16u32,
+        13u64 -> 8u32,
+        _ -> 0u32
+    }
+}
+
+public machine checked_body_clobbers(
+    internal_ordinary_clobbers: u64,
+    footprint: BodyFootprintSpec
+) -> u64 {
+    match footprint.present {
+        false -> internal_ordinary_clobbers,
+        true -> {
+            let keep_gpr: u64 = match state_contains_all(footprint.clobbered_state, ST_GPRS) {
+                true -> 4294967295u64,
+                false -> 0u64
+            };
+            let keep_vec: u64 = match state_contains_all(footprint.clobbered_state, ST_VECTOR) {
+                true -> 18446744069414584320u64,
+                false -> 0u64
+            };
+            internal_ordinary_clobbers & (keep_gpr | keep_vec)
+        }
+    }
+}
+
+public machine check_interrupt_body_footprint(
+    state: InboundStateSpec,
+    footprint: BodyFootprintSpec
+) -> u64 {
+    match footprint.present {
+        false -> NEB_MISSING_INTERRUPT_FOOTPRINT,
+        true -> {
+            match state_contains_all(state.permitted_transitive_use, footprint.machine_state) {
+                false -> NEB_INTERRUPT_BODY_EXCEEDS_PLAN,
+                true -> NEB_OK
+            }
+        }
+    }
+}
+
+public machine select_entry_protocol(
+    arch: u64,
+    inbound_control: u64,
+    inbound_stack_align: u16,
+    inbound_has_result: bool,
+    inbound_state: InboundStateSpec,
+    internal_ordinary_clobbers: u64,
+    footprint: BodyFootprintSpec
+) -> EntryProtocolResult {
+    match (arch == ARCH_X86_64 || arch == ARCH_AARCH64) && inbound_control == CTRL_CALL_RETURN {
+        true -> {
+            let bias: u32 = match arch == ARCH_X86_64 {
+                true -> 8u32,
+                false -> 0u32
+            };
+            EntryProtocolResult {
+                status: NEB_OK,
+                incoming_argument_bias: bias,
+                frame_alignment_padding: bias,
+                body_clobbers_mask: checked_body_clobbers(internal_ordinary_clobbers, footprint),
+                preserved_registers_mask: 0u64,
+                before_body_op: OP_NONE,
+                return_op: OP_RETURN
+            }
+        },
+        false -> {
+            match arch == ARCH_X86_64 && inbound_control == CTRL_INTERRUPT_RETURN {
+                false ->
+                    EntryProtocolResult {
+                        status: NEB_UNSUPPORTED_ENTRY_CONTROL,
+                        incoming_argument_bias: 0u32,
+                        frame_alignment_padding: 0u32,
+                        body_clobbers_mask: 0u64,
+                        preserved_registers_mask: 0u64,
+                        before_body_op: OP_NONE,
+                        return_op: OP_NONE
+                    },
+                true -> {
+                    let bad_state: bool = inbound_state.initial_arch != ARCH_X86_64 || inbound_state.saved_state != ST_INTERRUPT_RESTORED || inbound_state.restored_state != ST_INTERRUPT_RESTORED
+                        || !state_contains_all(inbound_state.interrupted_state, ST_INTERRUPT_RESTORED) || !state_contains_all(
+                        inbound_state.permitted_transitive_use,
+                        ST_INTERRUPT_RESTORED
+                    ) || inbound_stack_align != 16u16 || inbound_has_result;
+                    match bad_state {
+                        true ->
+                            EntryProtocolResult {
+                                status: NEB_UNSUPPORTED_INTERRUPT_STATE,
+                                incoming_argument_bias: 0u32,
+                                frame_alignment_padding: 0u32,
+                                body_clobbers_mask: 0u64,
+                                preserved_registers_mask: 0u64,
+                                before_body_op: OP_NONE,
+                                return_op: OP_NONE
+                            },
+                        false -> {
+                            let fp_status: u64 = check_interrupt_body_footprint(inbound_state, footprint);
+                            match fp_status == NEB_OK {
+                                false ->
+                                    EntryProtocolResult {
+                                        status: fp_status,
+                                        incoming_argument_bias: 0u32,
+                                        frame_alignment_padding: 0u32,
+                                        body_clobbers_mask: 0u64,
+                                        preserved_registers_mask: 0u64,
+                                        before_body_op: OP_NONE,
+                                        return_op: OP_NONE
+                                    },
+                                true -> {
+                                    let clob_inter: u16 = footprint.clobbered_state & inbound_state.interrupted_state;
+                                    match state_contains_all(ST_INTERRUPT_RESTORED, clob_inter) {
+                                        false ->
+                                            EntryProtocolResult {
+                                                status: NEB_INTERRUPT_BODY_EXCEEDS_PLAN,
+                                                incoming_argument_bias: 0u32,
+                                                frame_alignment_padding: 0u32,
+                                                body_clobbers_mask: 0u64,
+                                                preserved_registers_mask: 0u64,
+                                                before_body_op: OP_NONE,
+                                                return_op: OP_NONE
+                                            },
+                                        true ->
+                                            EntryProtocolResult {
+                                                status: NEB_OK,
+                                                incoming_argument_bias: 40u32,
+                                                frame_alignment_padding: 8u32,
+                                                body_clobbers_mask: footprint.registers_mask,
+                                                preserved_registers_mask: X86_SAVED_GPRS_MASK,
+                                                before_body_op: OP_CLEAR_DIRECTION,
+                                                return_op: OP_INTERRUPT_RETURN
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_fatal_entry_protocol(
+    inbound_stack_align: u16,
+    inbound_has_result: bool,
+    state: InboundStateSpec,
+    footprint: BodyFootprintSpec
+) -> u64 {
+    match state.interrupted_state != 0u16 || state.saved_state != 0u16 || state.restored_state != 0u16 {
+        true -> NEB_UNSUPPORTED_FATAL_PRESERVATION,
+        false -> {
+            match state.initial_arch != ARCH_X86_64 || inbound_stack_align != 16u16 || inbound_has_result {
+                true -> NEB_UNSUPPORTED_INTERRUPT_STATE,
+                false -> {
+                    let fp: u64 = check_interrupt_body_footprint(state, footprint);
+                    match fp == NEB_INTERRUPT_BODY_EXCEEDS_PLAN {
+                        true -> NEB_FATAL_BODY_EXCEEDS_PLAN,
+                        false -> fp
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_value_transport(
+    src: ValuePlacementSpec,
+    dst: ValuePlacementSpec,
+    scalar_codec: u64
+) -> TransportValidationResult {
+    match dst.class_kind == CLASS_BORROWED {
+        true -> {
+            match src.class_kind == CLASS_INTEGER && src.byte_size == 8u32 && src.alignment == 8u16 && scalar_codec == 0u64 {
+                true -> TransportValidationResult { status: NEB_OK, byte_size: 8u32, alignment: 8u16 },
+                false -> TransportValidationResult {
+                        status: NEB_UNSUPPORTED_VALUE_TRANSPORT,
+                        byte_size: 0u32,
+                        alignment: 0u16
+                    }
+            }
+        },
+        false -> {
+            match dst.class_kind == CLASS_BORROWED_SCALAR {
+                true -> {
+                    match src.class_kind == CLASS_INTEGER && src.byte_size == 8u32 && src.alignment == 8u16 && scalar_codec != 0u64 {
+                        true -> TransportValidationResult { status: NEB_OK, byte_size: 8u32, alignment: 8u16 },
+                        false -> TransportValidationResult {
+                                status: NEB_MISSING_SCALAR_CODEC,
+                                byte_size: 0u32,
+                                alignment: 0u16
+                            }
+                    }
+                },
+                false -> {
+                    match !is_borrowed_class(src.class_kind) && src.byte_size == dst.byte_size && src.alignment == dst.alignment && scalar_codec == 0u64 {
+                        true -> TransportValidationResult {
+                                status: NEB_OK,
+                                byte_size: src.byte_size,
+                                alignment: dst.alignment
+                            },
+                        false -> TransportValidationResult {
+                                status: NEB_UNSUPPORTED_VALUE_TRANSPORT,
+                                byte_size: 0u32,
+                                alignment: 0u16
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scratch_candidate_count(
+    arch: u64
+) -> u64 {
+    match arch == ARCH_X86_64 {
+        true -> 15u64,
+        false -> {
+            match arch == ARCH_AARCH64 {
+                true -> 12u64,
+                false -> 0u64
+            }
+        }
+    }
+}
+
+machine scratch_candidate_at(
+    arch: u64,
+    idx: u64
+) -> u64 {
+    match arch == ARCH_X86_64 {
+        true -> {
+            match idx {
+                0u64 -> REG_X86_R10,
+                1u64 -> REG_X86_R11,
+                2u64 -> REG_X86_RAX,
+                3u64 -> REG_X86_RCX,
+                4u64 -> REG_X86_RDX,
+                5u64 -> REG_X86_R8,
+                6u64 -> REG_X86_R9,
+                7u64 -> REG_X86_RSI,
+                8u64 -> REG_X86_RDI,
+                9u64 -> REG_X86_RBX,
+                10u64 -> REG_X86_RBP,
+                11u64 -> REG_X86_R12,
+                12u64 -> REG_X86_R13,
+                13u64 -> REG_X86_R14,
+                _ -> REG_X86_R15
+            }
+        },
+        false -> {
+            match idx {
+                0u64 -> 16u64,
+                1u64 -> 17u64,
+                2u64 -> 9u64,
+                3u64 -> 10u64,
+                4u64 -> 11u64,
+                5u64 -> 12u64,
+                6u64 -> 13u64,
+                7u64 -> 14u64,
+                8u64 -> 15u64,
+                9u64 -> 19u64,
+                10u64 -> 20u64,
+                _ -> 21u64
+            }
+        }
+    }
+}
+
+machine select_scratch_step(
+    arch: u64,
+    cursor: u64,
+    end: u64,
+    occupied_mask: u64,
+    volatile_mask: u64,
+    need_distinct: bool,
+    has_v0: bool,
+    v0: u64,
+    has_v1: bool,
+    v1: u64,
+    has_nv0: bool,
+    nv0: u64,
+    has_nv1: bool,
+    nv1: u64
+) -> ScratchPairResult
+    requires cursor <= end
+    terminates by end - cursor
+{
+    let done: bool = cursor >= end || (has_v0 && (!need_distinct || has_v1));
+    match done {
+        true -> {
+            let has_first: bool = has_v0 || has_nv0;
+            let first: u64 = match has_v0 {
+                true -> v0,
+                false -> nv0
+            };
+            match !has_first {
+                true -> ScratchPairResult { ok: false, scratch: 0u64, address_scratch: 0u64 },
+                false -> {
+                    match !need_distinct {
+                        true -> ScratchPairResult { ok: true, scratch: first, address_scratch: first },
+                        false -> {
+                            match has_v0 && has_v1 {
+                                true -> ScratchPairResult { ok: true, scratch: v0, address_scratch: v1 },
+                                false -> {
+                                    match has_v0 && has_nv0 {
+                                        true -> ScratchPairResult { ok: true, scratch: v0, address_scratch: nv0 },
+                                        false -> {
+                                            match !has_v0 && has_nv0 && has_nv1 {
+                                                true -> ScratchPairResult { ok: true, scratch: nv0, address_scratch: nv1 },
+                                                false -> ScratchPairResult { ok: false, scratch: 0u64, address_scratch: 0u64 }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            let reg: u64 = scratch_candidate_at(arch, cursor);
+            let bit: u64 = reg_bit(reg);
+            match (occupied_mask & bit) != 0u64 {
+                true ->
+                    select_scratch_step(
+                        arch,
+                        cursor + 1u64,
+                        end,
+                        occupied_mask,
+                        volatile_mask,
+                        need_distinct,
+                        has_v0,
+                        v0,
+                        has_v1,
+                        v1,
+                        has_nv0,
+                        nv0,
+                        has_nv1,
+                        nv1
+                    ),
+                false -> {
+                    match (volatile_mask & bit) != 0u64 {
+                        true -> {
+                            match !has_v0 {
+                                true ->
+                                    select_scratch_step(
+                                        arch,
+                                        cursor + 1u64,
+                                        end,
+                                        occupied_mask,
+                                        volatile_mask,
+                                        need_distinct,
+                                        true,
+                                        reg,
+                                        has_v1,
+                                        v1,
+                                        has_nv0,
+                                        nv0,
+                                        has_nv1,
+                                        nv1
+                                    ),
+                                false ->
+                                    select_scratch_step(
+                                        arch,
+                                        cursor + 1u64,
+                                        end,
+                                        occupied_mask,
+                                        volatile_mask,
+                                        need_distinct,
+                                        has_v0,
+                                        v0,
+                                        true,
+                                        reg,
+                                        has_nv0,
+                                        nv0,
+                                        has_nv1,
+                                        nv1
+                                    )
+                            }
+                        },
+                        false -> {
+                            match !has_nv0 {
+                                true ->
+                                    select_scratch_step(
+                                        arch,
+                                        cursor + 1u64,
+                                        end,
+                                        occupied_mask,
+                                        volatile_mask,
+                                        need_distinct,
+                                        has_v0,
+                                        v0,
+                                        has_v1,
+                                        v1,
+                                        true,
+                                        reg,
+                                        has_nv1,
+                                        nv1
+                                    ),
+                                false -> {
+                                    match !has_nv1 {
+                                        true ->
+                                            select_scratch_step(
+                                                arch,
+                                                cursor + 1u64,
+                                                end,
+                                                occupied_mask,
+                                                volatile_mask,
+                                                need_distinct,
+                                                has_v0,
+                                                v0,
+                                                has_v1,
+                                                v1,
+                                                has_nv0,
+                                                nv0,
+                                                true,
+                                                reg
+                                            ),
+                                        false ->
+                                            select_scratch_step(
+                                                arch,
+                                                cursor + 1u64,
+                                                end,
+                                                occupied_mask,
+                                                volatile_mask,
+                                                need_distinct,
+                                                has_v0,
+                                                v0,
+                                                has_v1,
+                                                v1,
+                                                has_nv0,
+                                                nv0,
+                                                has_nv1,
+                                                nv1
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine select_scratch_pair(
+    arch: u64,
+    occupied_mask: u64,
+    volatile_mask: u64,
+    need_distinct: bool
+) -> ScratchPairResult {
+    let count: u64 = scratch_candidate_count(arch);
+    select_scratch_step(arch, 0u64, count, occupied_mask, volatile_mask, need_distinct, false, 0u64, false, 0u64, false, 0u64, false, 0u64)
+}
