@@ -51,9 +51,9 @@ Zig, Ada, or Dafny is the usual way Omega examples come out wrong.
   files and stays under capture limits):
   ```sh
   omega build --target <target> \
-    --build-dir ./build_app \
-    --build-input build_app.omg --build-input src/main.omg \
-    build_app.omg
+    --build-dir ./build_application \
+    --build-input build_application.omg --build-input source/main.omg \
+    build_application.omg
   ```
   Set `OMEGA_LIBRARY_ROOT=<omega-repo>/source/library` when compiling outside
   the Omega repository.
@@ -71,44 +71,52 @@ Zig, Ada, or Dafny is the usual way Omega examples come out wrong.
 
 ## Core syntax & modern idioms
 
+- **Clear, semantic naming:** Name every variable, parameter, field, and import
+  alias for what it represents (`entry_index`, `array`, `destination`,
+  `byte_count`, `remaining`, `numeric_policy`). Do not use single-letter or
+  academic names (`i`, `j`, `n`, `x`, `s`, `e`) or shorthand (`arr`, `dst`,
+  `rem`, `val`, `cur`, `lim`, `np`, `op`).
 - **Imports** are package-root-relative (never `../`); `{omega}/...` for core
   and `{system}/...` for system providers. Qualify with `|alias|::Item`:
   ```omega
-  use src/math.omg as math;
-  use {omega}/language/core/numeric/numeric_policy.omg as np;
+  use source/math.omg as math;
+  use {omega}/language/core/numeric/numeric_policy.omg as numeric_policy;
   use {system}/console.omg as console;
   ```
 - **Data (`wiki/spec/language/data_and_literals.md`):** `data` is either a
   record (fields only) or a sum (`case`s only) — never mixed. Nest a sum inside
-  a record (or inline `op: data Operation { case ... };`). Omitting runtime
-  fields in a literal requires trailing `..` (zero-initializes omitted fields).
-- **String literals & `CLayout<T>` (`wiki/spec/language/constants.md`):**
-  Quoted literals copy exact source bytes into fixed `[u8; N]` arrays
-  (`let s: [u8; 13] = "Performative\0";`). Never hand-code ASCII byte arrays
-  (`b[0]=80u8; ...`). For fixed-offset `public const` C-ABI string pools
-  (`CLayout<T>`), pair exact-length `[u8; N]` fields with explicit `_pad: [u8; P]`
-  fields so every entry is a 1-line compile-time literal assignment (no loops,
-  no `terminates?`).
+  a record (or inline `operation: data Operation { case ... };`). Omitting
+  runtime fields in a literal requires trailing `..` (zero-initializes omitted
+  fields).
+- **String literals & `CLayout<Record>` (`wiki/spec/language/constants.md`):**
+  Quoted literals copy exact source bytes into fixed `[u8; LENGTH]` arrays
+  (`let label: [u8; 13] = "Performative\0";`). Never hand-code ASCII byte arrays
+  (`bytes[0] = 80u8; ...`). For fixed-offset `public const` C-ABI string pools
+  (`CLayout<Record>`), pair exact-length `[u8; LENGTH]` fields with explicit
+  `padding: [u8; PADDING_BYTES]` fields so every entry is a 1-line compile-time
+  literal assignment (no loops, no `terminates?`).
 - **Recasts (`wiki/spec/layouts/recasts.md`):** Borrow existing storage under a
   representation-compatible type with zero copy when geometry, alignment,
   validity, and authority match:
-  - Fixed array to slice: `block as @[T]` (required when a slice is expected).
+  - Fixed array to slice: `block as @[Element]` (required when a slice is
+    expected).
   - Slice to fixed array: `@row[0..16] as @[u8; 16]` (range proves length 16).
-  - Bit views: `let v: @f32 = @bits as @f32; let x: f32 = $v;`.
-  - Exclusive casts (`@mutable x as @mutable T`) require bidirectional validity
-    or deferred establishment (invariant window).
+  - Bit views: `let float_view: @f32 = @raw_bits as @f32; let value: f32 = $float_view;`.
+  - Exclusive casts (`@mutable storage as @mutable Target`) require
+    bidirectional validity or deferred establishment (invariant window).
 - **Control flow:** `transition` is always a completing (tail) statement; no
   `if` or `loop`. Factor inline branches followed by more work into nested
-  `machine` helpers. Parenthesize binary expressions in arms: `true -> (a + b)`.
-  Use `_ ->` for the false arm when dispatching on indexed fields.
+  `machine` helpers. Parenthesize binary expressions in arms:
+  `true -> (left + right)`. Use `_ ->` for the false arm when dispatching on
+  indexed fields.
 - **Termination (`wiki/spec/language/termination.md`):**
   - **Termination is the default everywhere.** Acyclic straight-line machines
     terminate automatically — do not annotate straight-line helpers with
     `terminates?`.
   - Cyclic terminating machines prove descent with `terminates by`:
     `terminates by remaining -> |nat|::Nat::Descending`,
-    `terminates by i -> |nat|::Nat::IncreasingTo(limit)`, or
-    `terminates by (cur, lim) -> |nat|::Nat::BoundedDistance`.
+    `terminates by entry_index -> |nat|::Nat::IncreasingTo(entry_count)`, or
+    `terminates by (current_offset, end_offset) -> |nat|::Nat::BoundedDistance`.
   - Use `terminates?` only for unranked cycles or machines calling a
     `terminates?` callee.
   - `const` evaluation (`wiki/spec/language/constants.md`) requires `reaches none`
@@ -116,10 +124,11 @@ Zig, Ada, or Dafny is the usual way Omega examples come out wrong.
     closure).
 - **Effects & arithmetic:** Calls to `blocks?` machines require `blocks?` at the
   call site. Plain `+`, `-`, `*`, `<<`, and narrowing `as` are proof obligations;
-  guard bounds explicitly or use declared numeric policies (`u32 in |np|::Saturating`).
+  guard bounds explicitly or use declared numeric policies
+  (`u32 in |numeric_policy|::Saturating`).
 - **Builds & native bindings (`wiki/spec/build/foreign_bindings.md`):**
-  - Bind program entry with `Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);`.
-  - Bind native symbols with `Build::bind_native::<Trait::req>(builder, target, ForeignBinding::DllImport { import: DllImport::PeByName { library: "...", export: "..." } });`
+  - Bind program entry with `Build::bind(builder, windows_x86_64::ProgramEntry, |application|::main);`.
+  - Bind native symbols with `Build::bind_native::<HostApi::symbol_name>(builder, target, ForeignBinding::DllImport { import: DllImport::PeByName { library: "...", export: "..." } });`
     (other cases: `PeByOrdinal`, `ElfVersioned`, `MachODylibSymbol`, `WasmImport`, `Syscall`).
 - **Tests (`wiki/spec/build/testing.md`):** Register exact trait machine
   requirements via `builder.tests.group::<MyTests::unit>()`. Never wire tests
