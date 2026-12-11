@@ -102,6 +102,15 @@ pub fn pool_contents(
     Ok(Some((pool, addresses)))
 }
 
+fn hash_octets(octets: &[u8]) -> usize {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for &byte in octets {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash as usize
+}
+
 /// Packs each literal at an image position aligned to its element alignment (at most the
 /// pool's own alignment, which the text section also honors). Identical octets share an
 /// entry when that entry is already aligned enough.
@@ -111,24 +120,42 @@ fn pack_octets(
 ) -> Result<(Vec<u8>, Vec<usize>), Error> {
     let mut pool = Vec::new();
     let mut entries = Vec::<(&[u8], usize)>::with_capacity(literals.len());
+    let bucket_count = literals.len().saturating_mul(2).next_power_of_two().max(16);
+    let bucket_mask = bucket_count - 1;
+    let mut buckets = vec![usize::MAX; bucket_count];
     let mut offsets = Vec::with_capacity(literals.len());
     for &(octets, alignment) in literals {
         if !alignment.is_power_of_two() || alignment > POOL_ALIGNMENT {
             return Err(Error::Mismatch("literal alignment exceeds the pool's"));
         }
         let aligned = |offset: usize| (text_offset + offset).is_multiple_of(alignment);
-        let offset = match entries.binary_search_by_key(&octets, |&(key, _)| key) {
-            Ok(pos) if aligned(entries[pos].1) => entries[pos].1,
-            search => {
+        let mut slot = hash_octets(octets) & bucket_mask;
+        let existing_entry = loop {
+            let entry_index = buckets[slot];
+            if entry_index == usize::MAX {
+                break None;
+            }
+            if entries[entry_index].0 == octets {
+                break Some(entry_index);
+            }
+            slot = (slot + 1) & bucket_mask;
+        };
+        let offset = match existing_entry {
+            Some(entry_index) if aligned(entries[entry_index].1) => entries[entry_index].1,
+            found => {
                 let offset = (text_offset + pool.len())
                     .checked_next_multiple_of(alignment)
                     .ok_or(Error::Overflow)?
                     - text_offset;
                 pool.resize(offset, 0);
                 pool.extend_from_slice(octets);
-                match search {
-                    Ok(pos) => entries[pos].1 = offset,
-                    Err(pos) => entries.insert(pos, (octets, offset)),
+                match found {
+                    Some(entry_index) => entries[entry_index].1 = offset,
+                    None => {
+                        let entry_index = entries.len();
+                        entries.push((octets, offset));
+                        buckets[slot] = entry_index;
+                    }
                 }
                 offset
             }
