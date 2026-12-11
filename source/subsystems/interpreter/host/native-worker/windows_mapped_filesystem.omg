@@ -1,0 +1,365 @@
+// Ported from:
+//   - source-rust/subsystems/interpreter/host/native-worker/src/host_filesystem/windows_mapped.rs
+//
+// Confined Windows mapped filesystem guest path normalization (separator folding,
+// escape/drive/UNC/ADS rejection), Win32 generic-to-NT access translation,
+// CreateFile confinement & reparse-metadata policy, and Win32-to-NTSTATUS mapping.
+
+public const WIN32_ERROR_NONE: u32 = 0u32;
+public const WIN32_ERROR_FILE_NOT_FOUND: u32 = 2u32;
+public const WIN32_ERROR_PATH_NOT_FOUND: u32 = 3u32;
+public const WIN32_ERROR_ACCESS_DENIED: u32 = 5u32;
+public const WIN32_ERROR_INVALID_HANDLE: u32 = 6u32;
+public const WIN32_ERROR_NOT_SAME_DEVICE: u32 = 17u32;
+public const WIN32_ERROR_FILE_EXISTS: u32 = 80u32;
+public const WIN32_ERROR_INVALID_PARAMETER: u32 = 87u32;
+public const WIN32_ERROR_INVALID_NAME: u32 = 123u32;
+public const WIN32_ERROR_ALREADY_EXISTS: u32 = 183u32;
+
+public const NT_STATUS_OBJECT_NAME_NOT_FOUND: i32 = -1073741772i32;
+public const NT_STATUS_OBJECT_NAME_COLLISION: i32 = -1073741771i32;
+public const NT_STATUS_ACCESS_DENIED: i32 = -1073741790i32;
+public const NT_STATUS_INVALID_HANDLE: i32 = -1073741816i32;
+public const NT_STATUS_INVALID_PARAMETER: i32 = -1073741811i32;
+public const NT_STATUS_OBJECT_PATH_NOT_FOUND: i32 = -1073741766i32;
+public const NT_STATUS_NOT_SAME_DEVICE: i32 = -1073741612i32;
+
+public const FILE_READ_DATA: u32 = 1u32;
+public const FILE_WRITE_DATA: u32 = 2u32;
+public const FILE_APPEND_DATA: u32 = 4u32;
+public const FILE_READ_EA: u32 = 8u32;
+public const FILE_WRITE_EA: u32 = 16u32;
+public const FILE_EXECUTE: u32 = 32u32;
+public const FILE_READ_ATTRIBUTES: u32 = 128u32;
+public const FILE_WRITE_ATTRIBUTES: u32 = 256u32;
+public const DELETE_ACCESS: u32 = 65536u32;
+public const READ_CONTROL: u32 = 131072u32;
+public const WRITE_DAC: u32 = 262144u32;
+public const WRITE_OWNER: u32 = 524288u32;
+public const SYNCHRONIZE: u32 = 1048576u32;
+public const MAXIMUM_ALLOWED: u32 = 33554432u32;
+public const GENERIC_ALL: u32 = 268435456u32;
+public const GENERIC_EXECUTE: u32 = 536870912u32;
+public const GENERIC_WRITE: u32 = 1073741824u32;
+public const GENERIC_READ: u32 = 2147483648u32;
+
+public const FILE_GENERIC_READ: u32 = 1179785u32;
+public const FILE_GENERIC_WRITE: u32 = 1179926u32;
+public const FILE_GENERIC_EXECUTE: u32 = 1179808u32;
+public const FILE_ALL_ACCESS: u32 = 2032127u32;
+
+public const WRITE_ACCESS_MASK: u32 = 1376649558u32;
+
+public const OPEN_EXISTING_DISPOSITION: u32 = 3u32;
+public const FILE_FLAG_OPEN_REPARSE_POINT_BIT: u32 = 2097152u32;
+public const FILE_FLAG_BACKUP_SEMANTICS_BIT: u32 = 33554432u32;
+public const FILE_FLAG_DELETE_ON_CLOSE_BIT: u32 = 67108864u32;
+public const FILE_FLAG_OVERLAPPED_BIT: u32 = 1073741824u32;
+
+public data WindowsPathNormResult [copy] {
+    error_code: u32;
+    output_length: u64;
+}
+
+public data WindowsCreateFilePolicyResult [copy] {
+    error_code: u32;
+    requests_write: bool;
+    allow_reparse_metadata: bool;
+}
+
+public machine is_windows_path_separator(
+    byte_value: u8
+) -> bool
+    terminates?
+{
+    byte_value == 47u8 || byte_value == 92u8
+}
+
+machine find_nul_or_end_loop(
+    raw_bytes: @[u8],
+    byte_index: u64
+) -> u64
+    requires byte_index <= raw_bytes.length
+    ensures result <= raw_bytes.length
+    terminates?
+{
+    match byte_index < raw_bytes.length {
+        true ->
+            match raw_bytes[byte_index] == 0u8 {
+                true -> byte_index,
+                false -> find_nul_or_end_loop(raw_bytes, byte_index + 1u64)
+            },
+        false -> byte_index
+    }
+}
+
+machine contains_colon_loop(
+    raw_bytes: @[u8],
+    effective_length: u64,
+    byte_index: u64
+) -> bool
+    requires effective_length <= raw_bytes.length
+    requires byte_index <= effective_length
+    terminates?
+{
+    match byte_index < effective_length {
+        true ->
+            match raw_bytes[byte_index] == 58u8 {
+                true -> true,
+                false -> contains_colon_loop(raw_bytes, effective_length, byte_index + 1u64)
+            },
+        false -> false
+    }
+}
+
+machine find_next_separator_loop(
+    raw_bytes: @[u8],
+    end_offset: u64,
+    scan_index: u64
+) -> u64
+    requires end_offset <= raw_bytes.length
+    requires scan_index <= end_offset
+    ensures result >= scan_index
+    ensures result <= end_offset
+    terminates?
+{
+    match scan_index < end_offset {
+        true ->
+            match is_windows_path_separator(raw_bytes[scan_index]) {
+                true -> scan_index,
+                false -> find_next_separator_loop(raw_bytes, end_offset, scan_index + 1u64)
+            },
+        false -> end_offset
+    }
+}
+
+machine copy_component_bytes_loop(
+    raw_bytes: @[u8],
+    source_index: u64,
+    component_end: u64,
+    output_buffer: @mutable [u8],
+    destination_index: u64
+) -> u64
+    requires source_index <= component_end
+    requires component_end <= raw_bytes.length
+    requires destination_index <= output_buffer.length
+    ensures result <= output_buffer.length
+    terminates?
+{
+    match source_index < component_end && destination_index < output_buffer.length {
+        true -> {
+            output_buffer[destination_index] = raw_bytes[source_index];
+            copy_component_bytes_loop(raw_bytes, source_index + 1u64, component_end, output_buffer, destination_index + 1u64)
+        },
+        false -> destination_index
+    }
+}
+
+machine normalize_windows_components_loop(
+    raw_bytes: @[u8],
+    trimmed_end: u64,
+    component_start: u64,
+    output_buffer: @mutable [u8],
+    output_length: u64
+) -> WindowsPathNormResult
+    requires trimmed_end <= raw_bytes.length
+    requires component_start <= trimmed_end
+    requires output_length <= output_buffer.length
+    terminates?
+{
+    let component_end: u64 = find_next_separator_loop(raw_bytes, trimmed_end, component_start);
+    let component_length: u64 = component_end - component_start;
+    match component_start >= component_end {
+        true -> WindowsPathNormResult { error_code: WIN32_ERROR_INVALID_NAME, output_length: 0u64 },
+        false -> {
+            let is_dot: bool = component_length == 1u64 && raw_bytes[component_start] == 46u8;
+            let is_dot_dot: bool = component_length == 2u64 && component_start + 1u64 < component_end && raw_bytes[component_start] == 46u8 && raw_bytes[component_start + 1u64] == 46u8;
+            match is_dot_dot {
+                true -> WindowsPathNormResult { error_code: WIN32_ERROR_ACCESS_DENIED, output_length: 0u64 },
+                false ->
+                    match is_dot {
+                        true ->
+                            match component_end < trimmed_end {
+                                true -> normalize_windows_components_loop(raw_bytes, trimmed_end, component_end + 1u64, output_buffer, output_length),
+                                false ->
+                                    match output_length == 0u64 {
+                                        true ->
+                                            match output_buffer.length >= 1u64 {
+                                                true -> {
+                                                    output_buffer[0u64] = 47u8;
+                                                    WindowsPathNormResult { error_code: WIN32_ERROR_NONE, output_length: 1u64 }
+                                                },
+                                                false -> WindowsPathNormResult { error_code: WIN32_ERROR_INVALID_NAME, output_length: 0u64 }
+                                            },
+                                        false -> WindowsPathNormResult { error_code: WIN32_ERROR_NONE, output_length: output_length }
+                                    }
+                            },
+                        false ->
+                            match output_length < output_buffer.length && component_length <= output_buffer.length - (output_length + 1u64) {
+                                true -> {
+                                    output_buffer[output_length] = 47u8;
+                                    let next_output_length: u64 = copy_component_bytes_loop(
+                                        raw_bytes,
+                                        component_start,
+                                        component_end,
+                                        output_buffer,
+                                        output_length + 1u64
+                                    );
+                                    match component_end < trimmed_end {
+                                        true ->
+                                            normalize_windows_components_loop(raw_bytes, trimmed_end, component_end + 1u64, output_buffer, next_output_length),
+                                        false -> WindowsPathNormResult {
+                                                error_code: WIN32_ERROR_NONE,
+                                                output_length: next_output_length
+                                            }
+                                    }
+                                },
+                                false -> WindowsPathNormResult { error_code: WIN32_ERROR_INVALID_NAME, output_length: 0u64 }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine normalize_windows_guest_path(
+    raw_bytes: @[u8],
+    output_buffer: @mutable [u8]
+) -> WindowsPathNormResult
+    terminates?
+{
+    let effective_length: u64 = find_nul_or_end_loop(raw_bytes, 0u64);
+    match effective_length == 0u64 {
+        true -> WindowsPathNormResult { error_code: WIN32_ERROR_PATH_NOT_FOUND, output_length: 0u64 },
+        false -> {
+            let starts_with_double_sep: bool = effective_length >= 2u64 && ((raw_bytes[0u64] == 92u8 && raw_bytes[1u64] == 92u8) || (raw_bytes[0u64] == 47u8
+                && raw_bytes[1u64] == 47u8));
+            match starts_with_double_sep || contains_colon_loop(raw_bytes, effective_length, 0u64) {
+                true -> WindowsPathNormResult { error_code: WIN32_ERROR_ACCESS_DENIED, output_length: 0u64 },
+                false -> {
+                    let trimmed_start: u64 = match is_windows_path_separator(raw_bytes[0u64]) {
+                        true -> 1u64,
+                        false -> 0u64
+                    };
+                    let trimmed_end: u64 = match effective_length > trimmed_start && is_windows_path_separator(raw_bytes[effective_length - 1u64]) {
+                        true -> effective_length - 1u64,
+                        false -> effective_length
+                    };
+                    match trimmed_start == trimmed_end {
+                        true ->
+                            match output_buffer.length >= 1u64 {
+                                true -> {
+                                    output_buffer[0u64] = 47u8;
+                                    WindowsPathNormResult { error_code: WIN32_ERROR_NONE, output_length: 1u64 }
+                                },
+                                false -> WindowsPathNormResult { error_code: WIN32_ERROR_INVALID_NAME, output_length: 0u64 }
+                            },
+                        false -> normalize_windows_components_loop(raw_bytes, trimmed_end, trimmed_start, output_buffer, 0u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine translate_windows_generic_access(
+    desired_access: u32
+) -> u32
+    terminates?
+{
+    let generic_bits: u32 = GENERIC_READ | GENERIC_WRITE | GENERIC_EXECUTE | GENERIC_ALL;
+    let base: u32 = desired_access & (4294967295u32 - generic_bits);
+    let with_read: u32 = match (desired_access & GENERIC_READ) != 0u32 {
+        true -> base | FILE_GENERIC_READ,
+        false -> base
+    };
+    let with_write: u32 = match (desired_access & GENERIC_WRITE) != 0u32 {
+        true -> with_read | FILE_GENERIC_WRITE,
+        false -> with_read
+    };
+    let with_exec: u32 = match (desired_access & GENERIC_EXECUTE) != 0u32 {
+        true -> with_write | FILE_GENERIC_EXECUTE,
+        false -> with_write
+    };
+    match (desired_access & GENERIC_ALL) != 0u32 {
+        true -> with_exec | FILE_ALL_ACCESS,
+        false -> with_exec
+    }
+}
+
+public machine win32_to_nt_status(
+    error_code: u32
+) -> i32
+    terminates?
+{
+    match error_code == WIN32_ERROR_FILE_NOT_FOUND {
+        true -> NT_STATUS_OBJECT_NAME_NOT_FOUND,
+        false ->
+            match error_code == WIN32_ERROR_PATH_NOT_FOUND {
+                true -> NT_STATUS_OBJECT_PATH_NOT_FOUND,
+                false ->
+                    match error_code == WIN32_ERROR_FILE_EXISTS || error_code == WIN32_ERROR_ALREADY_EXISTS {
+                        true -> NT_STATUS_OBJECT_NAME_COLLISION,
+                        false ->
+                            match error_code == WIN32_ERROR_ACCESS_DENIED {
+                                true -> NT_STATUS_ACCESS_DENIED,
+                                false ->
+                                    match error_code == WIN32_ERROR_INVALID_HANDLE {
+                                        true -> NT_STATUS_INVALID_HANDLE,
+                                        false ->
+                                            match error_code == WIN32_ERROR_NOT_SAME_DEVICE {
+                                                true -> NT_STATUS_NOT_SAME_DEVICE,
+                                                false -> NT_STATUS_INVALID_PARAMETER
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine evaluate_windows_create_file_policy(
+    desired_access: u32,
+    creation_disposition: u32,
+    flags_and_attributes: u32,
+    is_read_only_mount: bool,
+    is_mount_root: bool
+) -> WindowsCreateFilePolicyResult
+    terminates?
+{
+    match (flags_and_attributes & FILE_FLAG_OVERLAPPED_BIT) != 0u32 {
+        true -> WindowsCreateFilePolicyResult {
+                error_code: WIN32_ERROR_INVALID_PARAMETER,
+                requests_write: false,
+                allow_reparse_metadata: false
+            },
+        false -> {
+            let requests_write: bool = (desired_access & WRITE_ACCESS_MASK) != 0u32 || creation_disposition != OPEN_EXISTING_DISPOSITION || (flags_and_attributes & FILE_FLAG_DELETE_ON_CLOSE_BIT) != 0u32;
+            match requests_write && is_read_only_mount {
+                true -> WindowsCreateFilePolicyResult {
+                        error_code: WIN32_ERROR_ACCESS_DENIED,
+                        requests_write: true,
+                        allow_reparse_metadata: false
+                    },
+                false ->
+                    match is_mount_root && (requests_write || (flags_and_attributes & FILE_FLAG_BACKUP_SEMANTICS_BIT) == 0u32) {
+                        true ->
+                            WindowsCreateFilePolicyResult {
+                                error_code: WIN32_ERROR_ACCESS_DENIED,
+                                requests_write: requests_write,
+                                allow_reparse_metadata: false
+                            },
+                        false -> {
+                            let allow_reparse_metadata: bool = desired_access == FILE_READ_ATTRIBUTES && creation_disposition == OPEN_EXISTING_DISPOSITION
+                                && (flags_and_attributes & FILE_FLAG_OPEN_REPARSE_POINT_BIT) != 0u32;
+                            WindowsCreateFilePolicyResult {
+                                error_code: WIN32_ERROR_NONE,
+                                requests_write: requests_write,
+                                allow_reparse_metadata: allow_reparse_metadata
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}

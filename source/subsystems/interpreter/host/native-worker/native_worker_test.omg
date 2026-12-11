@@ -7,6 +7,7 @@ use private_fs_abi.omg as fs;
 use pointer_links_and_occurrences.omg as plo;
 use private_fs_operations.omg as pfo;
 use mapped_host_filesystem.omg as mhf;
+use windows_mapped_filesystem.omg as wmf;
 
 public trait NativeWorkerTests {
     machine run()
@@ -431,4 +432,79 @@ public machine test_mapped_host_filesystem_descriptors_guards_and_fd_format()
     let f4097: |mhf|::DecimalFormatResult = |mhf|::format_nonnegative_fd_decimal(4097u32, @mutable fd_buf[..]);
     require_true(f4097.succeeded && f4097.digit_count == 4u64 && fd_buf[0u64] == 52u8 && fd_buf[1u64] == 48u8 && fd_buf[2u64] == 57u8 && fd_buf[3u64] == 55u8
         && fd_buf[4u64] == 0u8);
+}
+
+public machine test_windows_mapped_filesystem_paths_access_and_policy()
+    satisfies NativeWorkerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable out_path: [u8; 32];
+
+    // 1. Canonicalization of separators, trailing slash, dot, and NUL termination.
+    // "a\\b/c\0" -> "/a/b/c"
+    let raw_mix: [u8; 6] = [97u8, 92u8, 98u8, 47u8, 99u8, 0u8];
+    let exp_mix: [u8; 6] = [47u8, 97u8, 47u8, 98u8, 47u8, 99u8];
+    let r_mix: |wmf|::WindowsPathNormResult = |wmf|::normalize_windows_guest_path(@raw_mix[..], @mutable out_path[..]);
+    require_true(r_mix.error_code == |wmf|::WIN32_ERROR_NONE && r_mix.output_length == 6u64);
+    require_true(slice_eq(@out_path[0..6], @exp_mix[..], 0u64));
+
+    // "." -> "/"
+    let raw_dot: [u8; 1] = [46u8];
+    let r_dot: |wmf|::WindowsPathNormResult = |wmf|::normalize_windows_guest_path(@raw_dot[..], @mutable out_path[..]);
+    require_true(r_dot.error_code == |wmf|::WIN32_ERROR_NONE && r_dot.output_length == 1u64 && out_path[0u64] == 47u8);
+
+    // Rejects escapes: "..", drive letters "C:\\x", UNC "\\\\s\\x", ADS "a:b", empty component "a//b", empty "".
+    let raw_parent: [u8; 4] = [97u8, 47u8, 46u8, 46u8];
+    let raw_drive: [u8; 4] = [67u8, 58u8, 92u8, 120u8];
+    let raw_unc: [u8; 4] = [92u8, 92u8, 115u8, 120u8];
+    let raw_double_sep: [u8; 4] = [97u8, 47u8, 47u8, 98u8];
+    let raw_empty: [u8; 1] = [0u8];
+    require_true(|wmf|::normalize_windows_guest_path(@raw_parent[..], @mutable out_path[..]).error_code == |wmf|::WIN32_ERROR_ACCESS_DENIED);
+    require_true(|wmf|::normalize_windows_guest_path(@raw_drive[..], @mutable out_path[..]).error_code == |wmf|::WIN32_ERROR_ACCESS_DENIED);
+    require_true(|wmf|::normalize_windows_guest_path(@raw_unc[..], @mutable out_path[..]).error_code == |wmf|::WIN32_ERROR_ACCESS_DENIED);
+    require_true(|wmf|::normalize_windows_guest_path(@raw_double_sep[..], @mutable out_path[..]).error_code == |wmf|::WIN32_ERROR_INVALID_NAME);
+    require_true(|wmf|::normalize_windows_guest_path(@raw_empty[..], @mutable out_path[..]).error_code == |wmf|::WIN32_ERROR_PATH_NOT_FOUND);
+
+    // 2. Generic access bit translation & Win32->NTSTATUS mapping.
+    require_true(|wmf|::translate_windows_generic_access(|wmf|::GENERIC_READ) == |wmf|::FILE_GENERIC_READ);
+    require_true(|wmf|::translate_windows_generic_access(|wmf|::GENERIC_WRITE) == |wmf|::FILE_GENERIC_WRITE);
+    require_true(|wmf|::translate_windows_generic_access(|wmf|::GENERIC_ALL) == |wmf|::FILE_ALL_ACCESS);
+    require_true(|wmf|::win32_to_nt_status(|wmf|::WIN32_ERROR_FILE_NOT_FOUND) == |wmf|::NT_STATUS_OBJECT_NAME_NOT_FOUND);
+    require_true(|wmf|::win32_to_nt_status(|wmf|::WIN32_ERROR_NOT_SAME_DEVICE) == |wmf|::NT_STATUS_NOT_SAME_DEVICE);
+    require_true(|wmf|::win32_to_nt_status(999u32) == |wmf|::NT_STATUS_INVALID_PARAMETER);
+
+    // 3. CreateFile confinement policy (overlapped, read-only mount, mount root, reparse metadata).
+    let p_ov: |wmf|::WindowsCreateFilePolicyResult = |wmf|::evaluate_windows_create_file_policy(
+        |wmf|::GENERIC_READ,
+        |wmf|::OPEN_EXISTING_DISPOSITION,
+        |wmf|::FILE_FLAG_OVERLAPPED_BIT,
+        false,
+        false
+    );
+    require_true(p_ov.error_code == |wmf|::WIN32_ERROR_INVALID_PARAMETER);
+    let p_ro: |wmf|::WindowsCreateFilePolicyResult = |wmf|::evaluate_windows_create_file_policy(
+        |wmf|::GENERIC_WRITE,
+        |wmf|::OPEN_EXISTING_DISPOSITION,
+        0u32,
+        true,
+        false
+    );
+    require_true(p_ro.error_code == |wmf|::WIN32_ERROR_ACCESS_DENIED);
+    let p_root_no_backup: |wmf|::WindowsCreateFilePolicyResult = |wmf|::evaluate_windows_create_file_policy(
+        |wmf|::GENERIC_READ,
+        |wmf|::OPEN_EXISTING_DISPOSITION,
+        0u32,
+        false,
+        true
+    );
+    require_true(p_root_no_backup.error_code == |wmf|::WIN32_ERROR_ACCESS_DENIED);
+    let p_reparse: |wmf|::WindowsCreateFilePolicyResult = |wmf|::evaluate_windows_create_file_policy(
+        |wmf|::FILE_READ_ATTRIBUTES,
+        |wmf|::OPEN_EXISTING_DISPOSITION,
+        |wmf|::FILE_FLAG_OPEN_REPARSE_POINT_BIT,
+        true,
+        false
+    );
+    require_true(p_reparse.error_code == |wmf|::WIN32_ERROR_NONE && !p_reparse.requests_write && p_reparse.allow_reparse_metadata);
 }

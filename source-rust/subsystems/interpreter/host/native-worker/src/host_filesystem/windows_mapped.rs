@@ -231,6 +231,7 @@ const FIRST_GUEST_HANDLE: i64 = 3;
 pub struct WindowsFilesystem {
     roots: DirectoryMappings,
     handles: Vec<HandleState>,
+    first_free_slot: usize,
     last_error: u32,
 }
 
@@ -283,6 +284,7 @@ impl WindowsFilesystem {
         Self {
             roots,
             handles: Vec::new(),
+            first_free_slot: 0,
             last_error: 0,
         }
     }
@@ -321,21 +323,24 @@ impl WindowsFilesystem {
     }
 
     fn issue(&mut self, entry: IssuedHandle) -> Result<i64, u32> {
-        if let Some(index) = self
-            .handles
-            .iter()
-            .position(|slot| matches!(slot, HandleState::Free))
-        {
-            self.handles[index] = HandleState::Open(entry);
-            return FIRST_GUEST_HANDLE
-                .checked_add(i64::try_from(index).map_err(|_| ERROR_GEN_FAILURE)?)
-                .ok_or(ERROR_GEN_FAILURE);
+        if let Some(offset) = self.handles.get(self.first_free_slot..).and_then(|tail| {
+            tail.iter()
+                .position(|slot| matches!(slot, HandleState::Free))
+        }) {
+            let slot_index = self.first_free_slot + offset;
+            let guest = FIRST_GUEST_HANDLE
+                .checked_add(i64::try_from(slot_index).map_err(|_| ERROR_GEN_FAILURE)?)
+                .ok_or(ERROR_GEN_FAILURE)?;
+            self.handles[slot_index] = HandleState::Open(entry);
+            self.first_free_slot = slot_index + 1;
+            return Ok(guest);
         }
-        let index = self.handles.len();
+        let slot_index = self.handles.len();
         let guest = FIRST_GUEST_HANDLE
-            .checked_add(i64::try_from(index).map_err(|_| ERROR_GEN_FAILURE)?)
+            .checked_add(i64::try_from(slot_index).map_err(|_| ERROR_GEN_FAILURE)?)
             .ok_or(ERROR_GEN_FAILURE)?;
         self.handles.push(HandleState::Open(entry));
+        self.first_free_slot = self.handles.len();
         Ok(guest)
     }
 
@@ -391,18 +396,19 @@ impl WindowsFilesystem {
         }
     }
 
-    fn resolve_guest_path(&self, guest_path: &[u8]) -> Result<ResolvedEntry, u32> {
+    fn resolve_guest_path(&self, guest_path: Vec<u8>) -> Result<ResolvedEntry, u32> {
         let (mapping, suffix) = self
             .roots
-            .resolve_entry(guest_path)
+            .resolve_entry(&guest_path)
             .map_err(io_error_to_win32)?;
         let (mut parent, _) = mapping.bound_parent(b"").map_err(parent_io_to_win32)?;
+        let mapping = mapping.clone();
         if suffix.is_empty() {
             return Ok(ResolvedEntry {
-                guest_path: guest_path.to_vec(),
+                guest_path,
                 parent,
                 leaf: Vec::new(),
-                mapping: mapping.clone(),
+                mapping,
                 root: true,
             });
         }
@@ -437,18 +443,19 @@ impl WindowsFilesystem {
             verify_opened_object(&child, false)?;
             parent = File::from(child);
         }
+        let leaf: Vec<u16> = leaf.encode_utf16().collect();
         Ok(ResolvedEntry {
-            guest_path: guest_path.to_vec(),
+            guest_path,
             parent,
-            leaf: leaf.encode_utf16().collect(),
-            mapping: mapping.clone(),
+            leaf,
+            mapping,
             root: false,
         })
     }
 
     fn resolve_utf16_path(&self, wide: &[u16]) -> Result<ResolvedEntry, u32> {
         let guest_path = normalize_guest_path(wide)?;
-        self.resolve_guest_path(&guest_path)
+        self.resolve_guest_path(guest_path)
     }
 
     pub fn create_file(
@@ -672,6 +679,7 @@ impl WindowsFilesystem {
                     self.handles[index] = HandleState::Uncertain;
                     0
                 } else {
+                    self.first_free_slot = self.first_free_slot.min(index);
                     1
                 }
             }
@@ -1061,8 +1069,11 @@ impl WindowsFilesystem {
             return nt_open_error(STATUS_ACCESS_DENIED);
         }
         let base = root_path.strip_suffix(b"/").unwrap_or(&root_path);
-        let child_guest = [base, b"/", child_name.as_bytes()].concat();
-        let entry = match self.resolve_guest_path(&child_guest) {
+        let mut child_guest = Vec::with_capacity(base.len() + 1 + child_name.len());
+        child_guest.extend_from_slice(base);
+        child_guest.push(b'/');
+        child_guest.extend_from_slice(child_name.as_bytes());
+        let entry = match self.resolve_guest_path(child_guest) {
             Ok(entry) => entry,
             Err(code) => return nt_open_error(win32_to_nt_status(code)),
         };
@@ -1430,7 +1441,7 @@ pub(crate) fn normalize_guest_path(wide: &[u16]) -> Result<Vec<u8>, u32> {
     if trimmed.is_empty() {
         return Ok(b"/".to_vec());
     }
-    let mut components = Vec::new();
+    let mut canonical = Vec::with_capacity(trimmed.len() + 1);
     for part in trimmed.split(['/', '\\']) {
         if part.is_empty() {
             return Err(ERROR_INVALID_NAME);
@@ -1441,17 +1452,13 @@ pub(crate) fn normalize_guest_path(wide: &[u16]) -> Result<Vec<u8>, u32> {
         if part == "." {
             continue;
         }
-        components.push(part);
+        canonical.push(b'/');
+        canonical.extend_from_slice(part.as_bytes());
     }
-    if components.is_empty() {
-        return Ok(b"/".to_vec());
+    if canonical.is_empty() {
+        canonical.push(b'/');
     }
-    let mut canonical = String::with_capacity(trimmed.len() + 1);
-    for component in components {
-        canonical.push('/');
-        canonical.push_str(component);
-    }
-    Ok(canonical.into_bytes())
+    Ok(canonical)
 }
 
 fn translate_access(desired_access: u32) -> u32 {
