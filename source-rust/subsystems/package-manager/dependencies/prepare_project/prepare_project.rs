@@ -672,13 +672,18 @@ impl LocalProjectPreparation {
             for segment in text.split('"').skip(1).step_by(2) {
                 if segment.ends_with(".omg")
                     && source_snapshot_path_is_canonical(segment.as_bytes(), false)
+                    && let Err(insert_pos) = selected.binary_search_by(|(existing, _)| {
+                        existing.as_slice().cmp(segment.as_bytes())
+                    })
                     && self.canonical_root.join(segment).is_file()
-                    && insert_selected(
-                        &mut selected,
-                        segment.as_bytes(),
-                        SourceCaptureObligation::Optional,
-                    )
                 {
+                    selected.insert(
+                        insert_pos,
+                        (
+                            segment.as_bytes().to_vec(),
+                            SourceCaptureObligation::Optional,
+                        ),
+                    );
                     queue.push_back(segment.to_owned());
                 }
             }

@@ -1,0 +1,704 @@
+/*
+Custody-verified bundled build store envelope/key derivation and local project preparation policy.
+
+1:1 port of:
+  - `project/bundled_store.rs` (`backing_is_empty`, `is_eligible_bundled_child`,
+    `compute_bundled_store_key` via `DomainSha256`, `payload_digest`, `OMGBUND2`
+    envelope encode/decode verification, `entry_file_name`, `retain_in_memory`)
+  - `dependencies/prepare_project/prepare_project.rs` (`begin_local_project_preparation`
+    single-vs-multi-target error policy, `PreparedLocalProject::policy_targets`,
+    `source_acquisitions` root/target checks, `complete` concurrent file edit checks)
+
+Zero `terminates?`: every traversal uses a proved `terminates by` bound.
+*/
+
+use {wire}/sha256.omg as sha;
+
+public const PURPOSE_PRODUCT: u8 = 1;
+public const PURPOSE_BUILD: u8 = 2;
+
+public const STORE_OK: u8 = 0;
+public const ERR_INVALID_HEADER: u8 = 1;
+public const ERR_KEY_MISMATCH: u8 = 2;
+public const ERR_PAYLOAD_DIGEST_MISMATCH: u8 = 3;
+public const ERR_CAPACITY: u8 = 4;
+
+// Preparation error codes (`prepare_project.rs`)
+public const PREP_OK: u8 = 0;
+public const ERR_EMPTY_TARGETS: u8 = 10;
+public const ERR_LOCKED_TARGET_REJECTED: u8 = 11;
+public const ERR_ROOT_REQUEST_MISMATCH: u8 = 12;
+public const ERR_ALL_TARGETS_REJECTED: u8 = 13;
+public const ERR_CONCURRENT_BUILD_EDIT: u8 = 14;
+public const ERR_CONCURRENT_LOCK_EDIT: u8 = 15;
+public const ERR_MISSING_ROOT_CUSTODY: u8 = 16;
+
+public const HEADER_LEN: u64 = 72; // 8 ("OMGBUND2") + 32 (key) + 32 (payload digest)
+public const MAX_STORE_TARGETS: u64 = 8;
+public const MAX_RETAINED: u64 = 16;
+
+// =========================================================================
+// 1. DomainSha256 (`source-acquisition/bundled_store.rs`)
+// =========================================================================
+
+machine put_u64_le(
+    dst: @mutable [u8; 8],
+    v: u64
+) {
+    dst[0] = (v & 255u64) as u8;
+    dst[1] = ((v >> 8u8) & 255u64) as u8;
+    dst[2] = ((v >> 16u8) & 255u64) as u8;
+    dst[3] = ((v >> 24u8) & 255u64) as u8;
+    dst[4] = ((v >> 32u8) & 255u64) as u8;
+    dst[5] = ((v >> 40u8) & 255u64) as u8;
+    dst[6] = ((v >> 48u8) & 255u64) as u8;
+    dst[7] = ((v >> 56u8) & 255u64) as u8;
+}
+
+public machine domain_sha256_init(
+    h: @mutable |sha|::Sha256,
+    domain: @[u8]
+) {
+    |sha|::sha256_init(h);
+    mutable len_buf: [u8; 8];
+    put_u64_le(@mutable len_buf, domain.length);
+    |sha|::sha256_update(h, @len_buf[..]);
+    |sha|::sha256_update(h, domain);
+}
+
+public machine domain_sha256_update_bytes(
+    h: @mutable |sha|::Sha256,
+    bytes: @[u8]
+) {
+    mutable len_buf: [u8; 8];
+    put_u64_le(@mutable len_buf, bytes.length);
+    |sha|::sha256_update(h, @len_buf[..]);
+    |sha|::sha256_update(h, bytes);
+}
+
+public machine domain_sha256_update_u64(
+    h: @mutable |sha|::Sha256,
+    v: u64
+) {
+    mutable buf: [u8; 8];
+    put_u64_le(@mutable buf, v);
+    |sha|::sha256_update(h, @buf[..]);
+}
+
+public machine domain_sha256_update_bool(
+    h: @mutable |sha|::Sha256,
+    v: bool
+) {
+    mutable buf: [u8; 1];
+    buf[0] = match v {
+        true -> 1u8,
+        false -> 0u8
+    };
+    |sha|::sha256_update(h, @buf[..]);
+}
+
+public machine domain_sha256_finish(
+    h: @mutable |sha|::Sha256
+) -> [u8; 32] {
+    |sha|::sha256_finalize(h)
+}
+
+public machine payload_digest(
+    h: @mutable |sha|::Sha256,
+    payload: @[u8]
+) -> [u8; 32] {
+    domain_sha256_init(h, "omega-bundled-store-payload-v1");
+    domain_sha256_update_bytes(h, payload);
+    domain_sha256_finish(h)
+}
+
+machine hex_nibble(
+    n: u8
+) -> u8
+    requires n < 16u8
+{
+    transition n < 10u8 {
+        true -> {
+            48u8 + n
+        },
+        false -> {
+            87u8 + n
+        }
+    }
+}
+
+machine encode_entry_name_loop(
+    key: @[u8; 32],
+    dst: @mutable [u8; 68],
+    idx: u64
+)
+    requires idx <= 32u64
+    terminates by 32u64 - idx
+{
+    transition idx < 32u64 {
+        true -> {
+            let b: u8 = key[idx];
+            let p0: u64 = idx * 2u64;
+            dst[p0] = hex_nibble((b >> 4u8) & 15u8);
+            dst[p0 + 1u64] = hex_nibble(b & 15u8);
+            encode_entry_name_loop(key, dst, idx + 1u64)
+        },
+        false -> {
+        }
+    }
+}
+
+// Single-pass 68-byte `<hex>.bin` entry filename matching `bundled_store.rs::entry_file_name`.
+public machine format_entry_file_name(
+    key: @[u8; 32],
+    dst: @mutable [u8; 68]
+) {
+    encode_entry_name_loop(key, dst, 0u64);
+    dst[64] = 46u8; // '.'
+    dst[65] = 98u8; // 'b'
+    dst[66] = 105u8; // 'i'
+    dst[67] = 110u8; // 'n'
+}
+
+// =========================================================================
+// 2. Eligibility, canonical targets, and OMGBUND2 envelope (`bundled_store.rs`)
+// =========================================================================
+
+public data BackingSummary [copy] {
+    has_frozen: bool;
+    programs_empty: bool;
+    directories_empty: bool;
+    has_delegated_fs: bool;
+    has_network: bool;
+}
+
+public data BundledChildInfo [copy] {
+    is_bundled_request: bool;
+    is_bundled_lineage: bool;
+    is_bundled_resolution: bool;
+    has_successor_capture: bool;
+    backing: BackingSummary;
+}
+
+public machine backing_is_empty(
+    b: BackingSummary
+) -> bool {
+    !b.has_frozen && b.programs_empty && b.directories_empty && !b.has_delegated_fs && !b.has_network
+}
+
+public machine is_eligible_bundled_child(
+    info: BundledChildInfo
+) -> bool {
+    info.is_bundled_request && info.is_bundled_lineage && info.is_bundled_resolution && !info.has_successor_capture && backing_is_empty(info.backing)
+}
+
+// Check if a target slice is already strictly sorted (zero-copy fast path in Rust backport).
+machine targets_strictly_sorted_loop(
+    targets: @[u32],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= targets.length, len >= 2u64, idx <= len - 1u64
+    terminates by len - idx
+{
+    transition idx < len - 1u64 {
+        true -> {
+            match targets[idx] < targets[idx + 1u64] {
+                true -> targets_strictly_sorted_loop(targets, len, idx + 1u64),
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
+public machine targets_already_canonical(
+    targets: @[u32],
+    len: u64
+) -> bool
+    requires len <= targets.length
+{
+    transition len <= 1u64 {
+        true -> true,
+        false -> targets_strictly_sorted_loop(targets, len, 0u64)
+    }
+}
+
+machine insert_sorted_target_loop(
+    out: @mutable [u32; 8],
+    cur_len: u64,
+    val: u32,
+    idx: u64
+) -> u64
+    requires cur_len <= MAX_STORE_TARGETS, idx <= cur_len
+    terminates by cur_len - idx
+{
+    transition idx < cur_len {
+        true -> {
+            let cur: u32 = out[idx];
+            match cur == val {
+                true -> cur_len,
+                false -> {
+                    match cur > val {
+                        true -> {
+                            transition cur_len < MAX_STORE_TARGETS {
+                                true -> {
+                                    shift_targets_right(out, idx, cur_len);
+                                    out[idx] = val;
+                                    cur_len + 1u64
+                                },
+                                false -> cur_len
+                            }
+                        },
+                        false -> insert_sorted_target_loop(out, cur_len, val, idx + 1u64)
+                    }
+                }
+            }
+        },
+        false -> {
+            transition cur_len < MAX_STORE_TARGETS {
+                true -> {
+                    out[cur_len] = val;
+                    cur_len + 1u64
+                },
+                false -> cur_len
+            }
+        }
+    }
+}
+
+machine shift_targets_right(
+    out: @mutable [u32; 8],
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur, cur < MAX_STORE_TARGETS
+    terminates by cur - pos
+{
+    transition cur > pos {
+        true -> {
+            out[cur] = out[cur - 1u64];
+            shift_targets_right(out, pos, cur - 1u64)
+        },
+        false -> {
+        }
+    }
+}
+
+machine canonicalize_targets_loop(
+    targets: @[u32],
+    len: u64,
+    idx: u64,
+    out: @mutable [u32; 8],
+    out_len: u64
+) -> u64
+    requires len <= targets.length, idx <= len, out_len <= MAX_STORE_TARGETS
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            let next_len: u64 = insert_sorted_target_loop(out, out_len, targets[idx], 0u64);
+            transition next_len <= MAX_STORE_TARGETS {
+                true -> canonicalize_targets_loop(targets, len, idx + 1u64, out, next_len),
+                false -> out_len
+            }
+        },
+        false -> out_len
+    }
+}
+
+public machine canonicalize_targets(
+    targets: @[u32],
+    len: u64,
+    out: @mutable [u32; 8]
+) -> u64
+    requires len <= targets.length
+{
+    canonicalize_targets_loop(targets, len, 0u64, out, 0u64)
+}
+
+machine copy_slice_loop(
+    src: @[u8],
+    dst: @mutable [u8; 256],
+    dst_base: u64,
+    idx: u64
+)
+    requires dst_base <= 256u64, src.length <= 256u64 - dst_base, idx <= src.length
+    terminates by src.length - idx
+{
+    transition idx < src.length {
+        true -> {
+            dst[dst_base + idx] = src[idx];
+            copy_slice_loop(src, dst, dst_base, idx + 1u64)
+        },
+        false -> {
+        }
+    }
+}
+
+machine eq_bytes_offset_loop(
+    buf: @[u8],
+    offset: u64,
+    expected: @[u8],
+    idx: u64
+) -> bool
+    requires offset <= buf.length, expected.length <= buf.length - offset, idx <= expected.length
+    terminates by expected.length - idx
+{
+    transition idx < expected.length {
+        true -> {
+            match buf[offset + idx] == expected[idx] {
+                true -> eq_bytes_offset_loop(buf, offset, expected, idx + 1u64),
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
+public data EnvelopeEncodeResult [copy] {
+    err: u8;
+    total_len: u64;
+}
+
+// Encodes `OMGBUND2 || key[32] || DomainSha256(PAYLOAD_DOMAIN, payload)[32] || payload`.
+public machine encode_verified_envelope(
+    h: @mutable |sha|::Sha256,
+    key: @[u8; 32],
+    payload: @[u8],
+    out: @mutable [u8; 256]
+) -> EnvelopeEncodeResult {
+    transition payload.length <= 256u64 - HEADER_LEN {
+        false -> EnvelopeEncodeResult { err: ERR_CAPACITY, total_len: 0 },
+        true -> {
+            let dig: [u8; 32] = payload_digest(h, payload);
+            copy_slice_loop("OMGBUND2", out, 0u64, 0u64);
+            copy_slice_loop(@key[..], out, 8u64, 0u64);
+            copy_slice_loop(@dig[..], out, 40u64, 0u64);
+            copy_slice_loop(payload, out, 72u64, 0u64);
+            EnvelopeEncodeResult { err: STORE_OK, total_len: HEADER_LEN + payload.length }
+        }
+    }
+}
+
+public machine verify_envelope(
+    h: @mutable |sha|::Sha256,
+    expected_key: @[u8; 32],
+    envelope: @[u8],
+    envelope_len: u64
+) -> u8
+    requires envelope_len <= envelope.length
+{
+    transition envelope_len < HEADER_LEN {
+        true -> ERR_INVALID_HEADER,
+        false -> {
+            match !eq_bytes_offset_loop(envelope, 0u64, "OMGBUND2", 0u64) {
+                true -> ERR_INVALID_HEADER,
+                false -> {
+                    match !eq_bytes_offset_loop(envelope, 8u64, @expected_key[..], 0u64) {
+                        true -> ERR_KEY_MISMATCH,
+                        false -> {
+                            let payload: @[u8] = @envelope[HEADER_LEN..envelope_len];
+                            let actual_dig: [u8; 32] = payload_digest(h, payload);
+                            match eq_bytes_offset_loop(envelope, 40u64, @actual_dig[..], 0u64) {
+                                true -> STORE_OK,
+                                false -> ERR_PAYLOAD_DIGEST_MISMATCH
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// In-memory retention upsert (`retain_in_memory`).
+public data RetainedEntry [copy] {
+    key_tag: u64;
+    revision: u64;
+}
+
+machine find_retained_loop(
+    entries: @[RetainedEntry],
+    len: u64,
+    key_tag: u64,
+    idx: u64
+) -> u64
+    requires len <= entries.length, idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            match entries[idx].key_tag == key_tag {
+                true -> idx,
+                false -> find_retained_loop(entries, len, key_tag, idx + 1u64)
+            }
+        },
+        false -> len
+    }
+}
+
+public machine retain_in_memory(
+    entries: @mutable [RetainedEntry; 16],
+    len: u64,
+    key_tag: u64,
+    revision: u64
+) -> u64
+    requires len <= MAX_RETAINED
+{
+    let pos: u64 = find_retained_loop(@entries[..], len, key_tag, 0u64);
+    transition pos < len && pos < MAX_RETAINED {
+        true -> {
+            entries[pos] = RetainedEntry { key_tag: key_tag, revision: revision };
+            len
+        },
+        false -> {
+            transition len < MAX_RETAINED {
+                true -> {
+                    entries[len] = RetainedEntry { key_tag: key_tag, revision: revision };
+                    len + 1u64
+                },
+                false -> len
+            }
+        }
+    }
+}
+
+// =========================================================================
+// 3. Local project preparation policy (`prepare_project.rs`)
+// =========================================================================
+
+public data TargetPrepRow [copy] {
+    target_id: u32;
+    accepted_ok: bool;
+}
+
+machine target_in_lock_with_compiler_loop(
+    lock_targets: @[u32],
+    lock_compilers: @[u64],
+    lock_len: u64,
+    target_id: u32,
+    current_compiler: u64,
+    idx: u64
+) -> bool
+    requires lock_len <= lock_targets.length, lock_len <= lock_compilers.length, idx <= lock_len
+    terminates by lock_len - idx
+{
+    transition idx < lock_len {
+        true -> {
+            match lock_targets[idx] == target_id {
+                true -> {
+                    lock_compilers[idx] == current_compiler
+                },
+                false -> target_in_lock_with_compiler_loop(lock_targets, lock_compilers, lock_len, target_id, current_compiler, idx + 1u64)
+            }
+        },
+        false -> false
+    }
+}
+
+machine prepare_target_rows_loop(
+    req_targets: @[u32],
+    req_len: u64,
+    has_lock: bool,
+    lock_targets: @[u32],
+    lock_compilers: @[u64],
+    lock_len: u64,
+    current_compiler: u64,
+    idx: u64,
+    rows_out: @mutable [TargetPrepRow; 8]
+)
+    requires req_len <= req_targets.length, req_len <= MAX_STORE_TARGETS, lock_len <= lock_targets.length, lock_len <= lock_compilers.length, idx <= req_len
+    terminates by req_len - idx
+{
+    transition idx < req_len {
+        true -> {
+            let tid: u32 = req_targets[idx];
+            let ok: bool = match has_lock {
+                false -> true,
+                true -> target_in_lock_with_compiler_loop(lock_targets, lock_compilers, lock_len, tid, current_compiler, 0u64)
+            };
+            rows_out[idx] = TargetPrepRow { target_id: tid, accepted_ok: ok };
+            prepare_target_rows_loop(req_targets, req_len, has_lock, lock_targets, lock_compilers, lock_len, current_compiler, idx + 1u64, rows_out)
+        },
+        false -> {
+        }
+    }
+}
+
+// Single-target request rejects immediately when its accepted section is missing or stale;
+// multi-target request retains per-target status so sibling targets still compile.
+public machine begin_preparation_targets(
+    req_targets: @[u32],
+    req_len: u64,
+    has_lock: bool,
+    lock_targets: @[u32],
+    lock_compilers: @[u64],
+    lock_len: u64,
+    current_compiler: u64,
+    rows_out: @mutable [TargetPrepRow; 8]
+) -> u8
+    requires req_len <= req_targets.length, lock_len <= lock_targets.length, lock_len <= lock_compilers.length
+{
+    transition req_len == 0u64 {
+        true -> ERR_EMPTY_TARGETS,
+        false -> {
+            transition req_len <= MAX_STORE_TARGETS {
+                false -> ERR_CAPACITY,
+                true -> {
+                    prepare_target_rows_loop(req_targets, req_len, has_lock, lock_targets, lock_compilers, lock_len, current_compiler, 0u64, rows_out);
+                    transition req_len == 1u64 && !rows_out[0].accepted_ok {
+                        true -> ERR_LOCKED_TARGET_REJECTED,
+                        false -> PREP_OK
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine any_row_ok_loop(
+    rows: @[TargetPrepRow],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= rows.length, idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            match rows[idx].accepted_ok {
+                true -> true,
+                false -> any_row_ok_loop(rows, len, idx + 1u64)
+            }
+        },
+        false -> false
+    }
+}
+
+public machine check_source_acquisitions_policy(
+    has_lock_source: bool,
+    lock_root_matches: bool,
+    rows: @[TargetPrepRow],
+    row_len: u64
+) -> u8
+    requires row_len <= rows.length
+{
+    transition has_lock_source && !lock_root_matches {
+        true -> ERR_ROOT_REQUEST_MISMATCH,
+        false -> {
+            match !any_row_ok_loop(rows, row_len, 0u64) {
+                true -> ERR_ALL_TARGETS_REJECTED,
+                false -> PREP_OK
+            }
+        }
+    }
+}
+
+public machine check_complete_preparation(
+    closure_root_matches: bool,
+    build_unchanged: bool,
+    lock_unchanged: bool,
+    has_root_custody: bool
+) -> u8 {
+    transition !closure_root_matches {
+        true -> ERR_ROOT_REQUEST_MISMATCH,
+        false -> {
+            match !build_unchanged {
+                true -> ERR_CONCURRENT_BUILD_EDIT,
+                false -> {
+                    match !lock_unchanged {
+                        true -> ERR_CONCURRENT_LOCK_EDIT,
+                        false -> {
+                            match !has_root_custody {
+                                true -> ERR_MISSING_ROOT_CUSTODY,
+                                false -> PREP_OK
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// `PreparedLocalProject::policy_targets`: requested targets followed by non-duplicate accepted lock targets.
+machine target_in_slice_loop(
+    buf: @[u32],
+    len: u64,
+    target_id: u32,
+    idx: u64
+) -> bool
+    requires len <= buf.length, idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            match buf[idx] == target_id {
+                true -> true,
+                false -> target_in_slice_loop(buf, len, target_id, idx + 1u64)
+            }
+        },
+        false -> false
+    }
+}
+
+machine copy_req_targets_loop(
+    req_targets: @[u32],
+    req_len: u64,
+    idx: u64,
+    out: @mutable [u32; 8]
+)
+    requires req_len <= req_targets.length, req_len <= MAX_STORE_TARGETS, idx <= req_len
+    terminates by req_len - idx
+{
+    transition idx < req_len {
+        true -> {
+            out[idx] = req_targets[idx];
+            copy_req_targets_loop(req_targets, req_len, idx + 1u64, out)
+        },
+        false -> {
+        }
+    }
+}
+
+machine append_extra_lock_targets_loop(
+    req_targets: @[u32],
+    req_len: u64,
+    lock_targets: @[u32],
+    lock_len: u64,
+    idx: u64,
+    out_len: u64,
+    out: @mutable [u32; 8]
+) -> u64
+    requires req_len <= req_targets.length, lock_len <= lock_targets.length, idx <= lock_len, out_len <= MAX_STORE_TARGETS
+    terminates by lock_len - idx
+{
+    transition idx < lock_len {
+        false -> out_len,
+        true -> {
+            let tid: u32 = lock_targets[idx];
+            let dup: bool = target_in_slice_loop(req_targets, req_len, tid, 0u64);
+            match !dup && out_len < MAX_STORE_TARGETS {
+                true -> {
+                    out[out_len] = tid;
+                    append_extra_lock_targets_loop(req_targets, req_len, lock_targets, lock_len, idx + 1u64, out_len + 1u64, out)
+                },
+                false -> append_extra_lock_targets_loop(req_targets, req_len, lock_targets, lock_len, idx + 1u64, out_len, out)
+            }
+        }
+    }
+}
+
+public machine collect_policy_targets(
+    req_targets: @[u32],
+    req_len: u64,
+    lock_targets: @[u32],
+    lock_len: u64,
+    out: @mutable [u32; 8]
+) -> u64
+    requires req_len <= req_targets.length, req_len <= MAX_STORE_TARGETS, lock_len <= lock_targets.length
+{
+    copy_req_targets_loop(req_targets, req_len, 0u64, out);
+    append_extra_lock_targets_loop(req_targets, req_len, lock_targets, lock_len, 0u64, req_len, out)
+}

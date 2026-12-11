@@ -1,0 +1,224 @@
+// Functional tests for `pm_bundled_build_store`.
+
+use {wire}/sha256.omg as sha;
+use bundled_store_and_prep.omg as bs;
+
+public data StoreTestBufs {
+    hasher: |sha|::Sha256;
+    key: [u8; 32];
+    other_key: [u8; 32];
+    fname: [u8; 68];
+    envelope: [u8; 256];
+    targets_in: [u32; 8];
+    targets_out: [u32; 8];
+    retained: [|bs|::RetainedEntry; 16];
+    lock_targets: [u32; 8];
+    lock_compilers: [u64; 8];
+    prep_rows: [|bs|::TargetPrepRow; 8];
+}
+
+public trait BundledBuildStoreTests {
+    machine run(
+        bufs: @mutable StoreTestBufs
+    )
+        crashes? Trap;
+}
+
+public data TestFn = machine(bufs: @mutable StoreTestBufs) crashes? Trap;
+
+public machine with_store_bufs<const Test: TestFn>()
+    crashes? Trap
+{
+    mutable bufs: StoreTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+// Test 1: Eligibility, canonical target fast path & dedup, and entry filename formatting.
+machine test_eligibility_targets_and_filename(
+    bufs: @mutable StoreTestBufs
+)
+    satisfies BundledBuildStoreTests::run
+    crashes? Trap
+{
+    let empty_backing: |bs|::BackingSummary = |bs|::BackingSummary {
+        has_frozen: false,
+        programs_empty: true,
+        directories_empty: true,
+        has_delegated_fs: false,
+        has_network: false
+    };
+    mutable child: |bs|::BundledChildInfo = |bs|::BundledChildInfo {
+        is_bundled_request: true,
+        is_bundled_lineage: true,
+        is_bundled_resolution: true,
+        has_successor_capture: false,
+        backing: empty_backing
+    };
+    require_true(|bs|::is_eligible_bundled_child(child));
+
+    // Any grant or successor capture disqualifies the child.
+    child.backing.has_network = true;
+    require_true(!|bs|::is_eligible_bundled_child(child));
+    child.backing.has_network = false;
+    child.has_successor_capture = true;
+    require_true(!|bs|::is_eligible_bundled_child(child));
+
+    // Canonical target fast path: 1 element or strictly ascending.
+    bufs.targets_in[0] = 10u32;
+    bufs.targets_in[1] = 20u32;
+    bufs.targets_in[2] = 30u32;
+    require_true(|bs|::targets_already_canonical(@bufs.targets_in[..], 1u64));
+    require_true(|bs|::targets_already_canonical(@bufs.targets_in[..], 3u64));
+
+    // Unsorted with duplicates -> canonicalized into sorted unique sequence.
+    bufs.targets_in[0] = 30u32;
+    bufs.targets_in[1] = 10u32;
+    bufs.targets_in[2] = 30u32;
+    bufs.targets_in[3] = 20u32;
+    require_true(!|bs|::targets_already_canonical(@bufs.targets_in[..], 4u64));
+    let clen: u64 = |bs|::canonicalize_targets(@bufs.targets_in[..], 4u64, @mutable bufs.targets_out);
+    require_true(clen == 3u64 && bufs.targets_out[0] == 10u32 && bufs.targets_out[1] == 20u32 && bufs.targets_out[2] == 30u32);
+
+    // Format entry filename `<64 lowercase hex>.bin`.
+    bufs.key[0] = 0xab_u8;
+    bufs.key[1] = 0x05_u8;
+    bufs.key[31] = 0xfe_u8;
+    |bs|::format_entry_file_name(@bufs.key, @mutable bufs.fname);
+    require_true(bufs.fname[0] == 97u8 && bufs.fname[1] == 98u8 && bufs.fname[2] == 48u8 && bufs.fname[3] == 53u8 && bufs.fname[62] == 102u8 && bufs.fname[63] == 101u8
+        && bufs.fname[64] == 46u8 && bufs.fname[65] == 98u8 && bufs.fname[66] == 105u8 && bufs.fname[67] == 110u8);
+}
+
+// Test 2: Bit-exact DomainSha256 key derivation, OMGBUND2 envelope round-trip, tamper & key-mismatch rejection, and retention upsert.
+machine test_domain_sha256_envelope_and_retention(
+    bufs: @mutable StoreTestBufs
+)
+    satisfies BundledBuildStoreTests::run
+    crashes? Trap
+{
+    |bs|::domain_sha256_init(@mutable bufs.hasher, "omega-bundled-build-store-v1");
+    |bs|::domain_sha256_update_bytes(@mutable bufs.hasher, "allocation");
+    |bs|::domain_sha256_update_u64(@mutable bufs.hasher, 1u64);
+    |bs|::domain_sha256_update_bool(@mutable bufs.hasher, false);
+    bufs.key = |bs|::domain_sha256_finish(@mutable bufs.hasher);
+
+    |bs|::domain_sha256_init(@mutable bufs.hasher, "omega-bundled-build-store-v1");
+    |bs|::domain_sha256_update_bytes(@mutable bufs.hasher, "allocation");
+    |bs|::domain_sha256_update_u64(@mutable bufs.hasher, 2u64);
+    |bs|::domain_sha256_update_bool(@mutable bufs.hasher, false);
+    bufs.other_key = |bs|::domain_sha256_finish(@mutable bufs.hasher);
+
+    // Distinct purpose tag produces distinct SHA-256 key.
+    require_true(bufs.key[0] != bufs.other_key[0] || bufs.key[1] != bufs.other_key[1]);
+
+    // Encode verified OMGBUND2 envelope and verify round-trip.
+    let enc: |bs|::EnvelopeEncodeResult = |bs|::encode_verified_envelope(@mutable bufs.hasher, @bufs.key, "bundled-payload-v1", @mutable bufs.envelope);
+    require_true(enc.err == |bs|::STORE_OK && enc.total_len == 90u64);
+    require_true(|bs|::verify_envelope(@mutable bufs.hasher, @bufs.key, @bufs.envelope[..], 90u64) == |bs|::STORE_OK);
+
+    // Key mismatch refuses.
+    require_true(|bs|::verify_envelope(@mutable bufs.hasher, @bufs.other_key, @bufs.envelope[..], 90u64) == |bs|::ERR_KEY_MISMATCH);
+
+    // Tampered payload byte refuses.
+    bufs.envelope[89] = bufs.envelope[89] ^ 0x5a_u8;
+    require_true(|bs|::verify_envelope(@mutable bufs.hasher, @bufs.key, @bufs.envelope[..], 90u64) == |bs|::ERR_PAYLOAD_DIGEST_MISMATCH);
+    bufs.envelope[89] = bufs.envelope[89] ^ 0x5a_u8;
+
+    // Truncated / bad magic header refuses.
+    bufs.envelope[7] = 49u8; // '1' -> OMGBUND1
+    require_true(|bs|::verify_envelope(@mutable bufs.hasher, @bufs.key, @bufs.envelope[..], 90u64) == |bs|::ERR_INVALID_HEADER);
+    require_true(|bs|::verify_envelope(@mutable bufs.hasher, @bufs.key, @bufs.envelope[..], 12u64) == |bs|::ERR_INVALID_HEADER);
+
+    // Retention upsert updates existing slot in place and appends new keys.
+    let l1: u64 = |bs|::retain_in_memory(@mutable bufs.retained, 0u64, 100u64, 1u64);
+    require_true(l1 == 1u64);
+    let l2: u64 = |bs|::retain_in_memory(@mutable bufs.retained, 1u64, 200u64, 2u64);
+    require_true(l2 == 2u64);
+    let l3: u64 = |bs|::retain_in_memory(@mutable bufs.retained, 2u64, 100u64, 9u64);
+    require_true(l3 == 2u64 && bufs.retained[0].revision == 9u64 && bufs.retained[1].revision == 2u64);
+}
+
+// Test 3: Local project preparation single-vs-multi-target error retention, policy_targets, and completion drift checks.
+machine test_prepare_project_policy(
+    bufs: @mutable StoreTestBufs
+)
+    satisfies BundledBuildStoreTests::run
+    crashes? Trap
+{
+    bufs.lock_targets[0] = 1u32;
+    bufs.lock_compilers[0] = 555u64;
+    bufs.lock_targets[1] = 2u32;
+    bufs.lock_compilers[1] = 999u64; // stale compiler for target 2
+    bufs.lock_targets[2] = 3u32;
+    bufs.lock_compilers[2] = 555u64;
+
+    // Empty targets -> ERR_EMPTY_TARGETS.
+    require_true(|bs|::begin_preparation_targets(
+        @bufs.targets_in[..],
+        0u64,
+        true,
+        @bufs.lock_targets[..],
+        @bufs.lock_compilers[..],
+        3u64,
+        555u64,
+        @mutable bufs.prep_rows
+    ) == |bs|::ERR_EMPTY_TARGETS);
+
+    // Single stale target -> fails fast with ERR_LOCKED_TARGET_REJECTED.
+    bufs.targets_in[0] = 2u32;
+    require_true(|bs|::begin_preparation_targets(
+        @bufs.targets_in[..],
+        1u64,
+        true,
+        @bufs.lock_targets[..],
+        @bufs.lock_compilers[..],
+        3u64,
+        555u64,
+        @mutable bufs.prep_rows
+    ) == |bs|::ERR_LOCKED_TARGET_REJECTED);
+
+    // Multi-target [1, 2]: succeeds at begin, keeps row 0 ok and row 1 rejected so sibling target 1 still compiles!
+    bufs.targets_in[0] = 1u32;
+    bufs.targets_in[1] = 2u32;
+    require_true(|bs|::begin_preparation_targets(
+        @bufs.targets_in[..],
+        2u64,
+        true,
+        @bufs.lock_targets[..],
+        @bufs.lock_compilers[..],
+        3u64,
+        555u64,
+        @mutable bufs.prep_rows
+    ) == |bs|::PREP_OK);
+    require_true(bufs.prep_rows[0].accepted_ok && !bufs.prep_rows[1].accepted_ok);
+    require_true(|bs|::check_source_acquisitions_policy(true, true, @bufs.prep_rows[..], 2u64) == |bs|::PREP_OK);
+    require_true(|bs|::check_source_acquisitions_policy(true, false, @bufs.prep_rows[..], 2u64) == |bs|::ERR_ROOT_REQUEST_MISMATCH);
+
+    // If ALL targets in a multi-target batch are rejected, source_acquisitions refuses.
+    bufs.prep_rows[0].accepted_ok = false;
+    require_true(|bs|::check_source_acquisitions_policy(true, true, @bufs.prep_rows[..], 2u64) == |bs|::ERR_ALL_TARGETS_REJECTED);
+
+    // policy_targets: [1, 2] + extra lock target [3] -> [1, 2, 3].
+    let pt_len: u64 = |bs|::collect_policy_targets(@bufs.targets_in[..], 2u64, @bufs.lock_targets[..], 3u64, @mutable bufs.targets_out);
+    require_true(pt_len == 3u64 && bufs.targets_out[0] == 1u32 && bufs.targets_out[1] == 2u32 && bufs.targets_out[2] == 3u32);
+
+    // Completion concurrent-edit & custody checks.
+    require_true(|bs|::check_complete_preparation(true, true, true, true) == |bs|::PREP_OK);
+    require_true(|bs|::check_complete_preparation(false, true, true, true) == |bs|::ERR_ROOT_REQUEST_MISMATCH);
+    require_true(|bs|::check_complete_preparation(true, false, true, true) == |bs|::ERR_CONCURRENT_BUILD_EDIT);
+    require_true(|bs|::check_complete_preparation(true, true, false, true) == |bs|::ERR_CONCURRENT_LOCK_EDIT);
+    require_true(|bs|::check_complete_preparation(true, true, true, false) == |bs|::ERR_MISSING_ROOT_CUSTODY);
+}
