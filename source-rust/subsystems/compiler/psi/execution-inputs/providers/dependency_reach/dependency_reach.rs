@@ -29,47 +29,95 @@ fn name<'a>(
         .ok_or_else(|| error("dependency reach lost the callable's canonical identity"))
 }
 
-pub(super) fn header_for<'a>(
-    headers: &[(Callable, &'a ProofCallableHeader)],
-    callable: Callable,
-) -> &'a ProofCallableHeader {
-    let slot = headers
-        .binary_search_by_key(&callable, |&(key, _)| key)
-        .expect("callable has a resolved proof header");
-    headers[slot].1
+pub(super) struct CallableHeaders<'a> {
+    machines: Vec<Option<&'a ProofCallableHeader>>,
+    boundaries: Vec<Option<&'a ProofCallableHeader>>,
+}
+
+impl<'a> CallableHeaders<'a> {
+    fn new() -> Self {
+        Self {
+            machines: Vec::new(),
+            boundaries: Vec::new(),
+        }
+    }
+
+    fn contains(&self, callable: Callable) -> bool {
+        match callable {
+            Callable::Machine(id) => self
+                .machines
+                .get(id.get() as usize)
+                .is_some_and(Option::is_some),
+            Callable::Boundary(id) => self
+                .boundaries
+                .get(id.get() as usize)
+                .is_some_and(Option::is_some),
+        }
+    }
+
+    fn insert(&mut self, callable: Callable, header: &'a ProofCallableHeader) {
+        let (table, idx) = match callable {
+            Callable::Machine(id) => (&mut self.machines, id.get() as usize),
+            Callable::Boundary(id) => (&mut self.boundaries, id.get() as usize),
+        };
+        if idx >= table.len() {
+            table.resize(idx + 1, None);
+        }
+        table[idx] = Some(header);
+    }
+
+    pub(super) fn get(&self, callable: Callable) -> &'a ProofCallableHeader {
+        let found = match callable {
+            Callable::Machine(id) => self
+                .machines
+                .get(id.get() as usize)
+                .and_then(Option::as_ref),
+            Callable::Boundary(id) => self
+                .boundaries
+                .get(id.get() as usize)
+                .and_then(Option::as_ref),
+        };
+        found.expect("callable has a resolved proof header")
+    }
 }
 
 type CallTargets<'source> = Vec<(Callable, Vec<Option<&'source DependencyCallOrigin>>)>;
 
+/// Dense O(1) direct-indexed call graph keyed by `Callable`
+/// (`MachineId` / `BoundaryMachineId`).
 pub(super) struct CallGraph<'source> {
-    callers: Vec<(Callable, CallTargets<'source>)>,
+    machines: Vec<CallTargets<'source>>,
+    boundaries: Vec<CallTargets<'source>>,
 }
 
 impl<'source> CallGraph<'source> {
     fn new() -> Self {
         Self {
-            callers: Vec::new(),
+            machines: Vec::new(),
+            boundaries: Vec::new(),
         }
     }
 
     fn ensure_caller(&mut self, caller: Callable) -> &mut CallTargets<'source> {
-        match self.callers.binary_search_by_key(&caller, |(key, _)| *key) {
-            Ok(slot) => &mut self.callers[slot].1,
-            Err(slot) => {
-                self.callers.insert(slot, (caller, Vec::new()));
-                &mut self.callers[slot].1
-            }
+        let (table, idx) = match caller {
+            Callable::Machine(id) => (&mut self.machines, id.get() as usize),
+            Callable::Boundary(id) => (&mut self.boundaries, id.get() as usize),
+        };
+        if idx >= table.len() {
+            table.resize_with(idx + 1, Vec::new);
         }
+        &mut table[idx]
     }
 
     pub(super) fn targets(
         &self,
         caller: Callable,
     ) -> Option<&[(Callable, Vec<Option<&'source DependencyCallOrigin>>)]> {
-        self.callers
-            .binary_search_by_key(&caller, |(key, _)| *key)
-            .ok()
-            .map(|slot| self.callers[slot].1.as_slice())
+        let slice = match caller {
+            Callable::Machine(id) => self.machines.get(id.get() as usize)?,
+            Callable::Boundary(id) => self.boundaries.get(id.get() as usize)?,
+        };
+        (!slice.is_empty()).then_some(slice.as_slice())
     }
 
     fn iter(
@@ -80,9 +128,29 @@ impl<'source> CallGraph<'source> {
             &[(Callable, Vec<Option<&'source DependencyCallOrigin>>)],
         ),
     > {
-        self.callers
+        let machines = self
+            .machines
             .iter()
-            .map(|(caller, targets)| (*caller, targets.as_slice()))
+            .enumerate()
+            .filter_map(|(idx, targets)| {
+                if targets.is_empty() {
+                    return None;
+                }
+                let id = semantic_vocabulary::MachineId::new(idx as u64)?;
+                Some((Callable::Machine(id), targets.as_slice()))
+            });
+        let boundaries = self
+            .boundaries
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, targets)| {
+                if targets.is_empty() {
+                    return None;
+                }
+                let id = semantic_vocabulary::BoundaryMachineId::new(idx as u64)?;
+                Some((Callable::Boundary(id), targets.as_slice()))
+            });
+        machines.chain(boundaries)
     }
 }
 
@@ -364,10 +432,10 @@ pub fn check_provider_reach(
     if !declarations.is_sorted_by_key(|&(decl, _)| decl) {
         declarations.sort_unstable_by_key(|&(decl, _)| decl);
     }
-    let mut headers: Vec<(Callable, &ProofCallableHeader)> = Vec::new();
+    let mut headers = CallableHeaders::new();
     for (caller, targets) in calls.iter() {
         for callable in std::iter::once(caller).chain(targets.iter().map(|&(callee, _)| callee)) {
-            if let Err(slot) = headers.binary_search_by_key(&callable, |&(key, _)| key) {
+            if !headers.contains(callable) {
                 let header = scope
                     .callable_declaration(callable)
                     .and_then(|symbol| {
@@ -377,10 +445,23 @@ pub fn check_provider_reach(
                             .map(|index| declarations[index].1)
                     })
                     .ok_or_else(|| error("dependency reach lost a callable's checked package"))?;
-                headers.insert(slot, (callable, header));
+                headers.insert(callable, header);
             }
         }
     }
+    let mut raw_registered: Vec<(
+        (
+            Option<semantic_vocabulary::PackageKeyIdentity>,
+            semantic_vocabulary::PackageKeyIdentity,
+        ),
+        &str,
+    )> = policy
+        .edges
+        .iter()
+        .map(|edge| ((edge.requester, edge.package), edge.alias.as_str()))
+        .collect();
+    raw_registered.sort_unstable();
+    raw_registered.dedup();
     let mut registered: Vec<(
         (
             Option<semantic_vocabulary::PackageKeyIdentity>,
@@ -388,43 +469,42 @@ pub fn check_provider_reach(
         ),
         Vec<&str>,
     )> = Vec::new();
-    for edge in &policy.edges {
-        let key = (edge.requester, edge.package);
-        let aliases = match registered.binary_search_by_key(&key, |&(k, _)| k) {
-            Ok(slot) => &mut registered[slot].1,
-            Err(slot) => {
-                registered.insert(slot, (key, Vec::new()));
-                &mut registered[slot].1
-            }
-        };
-        insert_sorted(aliases, edge.alias.as_str());
+    for (key, alias) in raw_registered {
+        if let Some((_, aliases)) = registered.last_mut().filter(|(k, _)| *k == key) {
+            aliases.push(alias);
+        } else {
+            registered.push((key, vec![alias]));
+        }
     }
     // The Product itself must opt in even when no package edge is crossed.
     // Each actual dependency use must satisfy its edge and that package's own Build.
+    let mut pending = VecDeque::new();
     let mut root_paths = Predecessors::new();
     if check_unsafe {
         root_paths.upsert(entry, Via::Import(None));
-        complete_paths(&calls, &mut root_paths, VecDeque::from([entry]));
+        pending.push_back(entry);
+        complete_paths(&calls, &mut root_paths, &mut pending);
     }
+    let mut paths = Predecessors::new();
     let gates = std::iter::once(None)
         .filter(|_| check_unsafe)
         .chain(policy.edges.iter().map(Some));
     for gate in gates {
-        let mut pending = VecDeque::new();
-        let mut paths = Predecessors::new();
+        pending.clear();
+        paths.clear();
         if let Some(edge) = gate {
-            if header_for(&headers, entry).package == Some(edge.package) {
+            if headers.get(entry).package == Some(edge.package) {
                 paths.upsert(entry, Via::Import(None));
                 pending.push_back(entry);
             }
             for (requester, callees) in calls.iter() {
-                let owner = header_for(&headers, requester).package;
+                let owner = headers.get(requester).package;
                 if owner == Some(edge.package) {
                     continue;
                 }
                 for (callee, uses) in callees {
                     let callee = *callee;
-                    if header_for(&headers, callee).package != Some(edge.package) {
+                    if headers.get(callee).package != Some(edge.package) {
                         continue;
                     }
                     // A toolchain-owned boundary (such as ProcessExit) has no package owner of
@@ -471,7 +551,7 @@ pub fn check_provider_reach(
             paths.upsert(entry, Via::Import(None));
             pending.push_back(entry);
         }
-        let reached = complete_paths(&calls, &mut paths, pending);
+        let reached = complete_paths(&calls, &mut paths, &mut pending);
         let mut refusal: Option<UnmetService<'_>> = None;
         let mut intrinsic = Vec::new();
         'find_origin: for current in reached.into_iter().rev() {
@@ -602,7 +682,7 @@ pub fn check_provider_reach(
                     diagnostics.push(Diagnostic::note(format!("operation: |unsafe|::{name}")));
                 } else if let Callable::Boundary(_) = failure.callable {
                     let boundary = application_identity::type_identity::callable_display_path(
-                        name(module, header_for(&headers, failure.callable))?,
+                        name(module, headers.get(failure.callable))?,
                     );
                     diagnostics.push(Diagnostic::note(format!("operation: {boundary}")));
                 }
@@ -624,7 +704,7 @@ pub fn check_provider_reach(
 
 fn toolchain_boundary_invoked_by_requester(
     calls: &CallGraph<'_>,
-    headers: &[(Callable, &ProofCallableHeader)],
+    headers: &CallableHeaders<'_>,
     boundary: Callable,
     edge_requester: Option<semantic_vocabulary::PackageKeyIdentity>,
 ) -> bool {
@@ -635,7 +715,7 @@ fn toolchain_boundary_invoked_by_requester(
             .is_ok()
         {
             has_caller = true;
-            let caller_owner = header_for(headers, caller).package;
+            let caller_owner = headers.get(caller).package;
             if caller_owner == edge_requester || caller_owner.is_none() {
                 return true;
             }
@@ -674,12 +754,10 @@ mod tests {
         let root_header = header(1, Some(root_pkg));
         let child_header = header(2, Some(child_pkg));
         let boundary_header = header(3, None);
-        let mut headers = vec![
-            (root_machine, &root_header),
-            (child_machine, &child_header),
-            (process_exit, &boundary_header),
-        ];
-        headers.sort_unstable_by_key(|&(callable, _)| callable);
+        let mut headers = CallableHeaders::new();
+        headers.insert(root_machine, &root_header);
+        headers.insert(child_machine, &child_header);
+        headers.insert(process_exit, &boundary_header);
 
         let mut calls = CallGraph::new();
         record_call(&mut calls, root_machine, process_exit, std::iter::empty());

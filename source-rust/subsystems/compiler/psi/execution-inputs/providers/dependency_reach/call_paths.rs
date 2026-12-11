@@ -1,12 +1,12 @@
 //! The call path witnessed by Product admission, including the specific incoming
 //! registration when a dependency ceiling was checked.
-use super::{CallGraph, header_for, name};
+use super::{CallGraph, CallableHeaders, name};
 use diagnostics::Diagnostic;
 use semantic_vocabulary::{
     PackageKeyIdentity, TargetMachineCallable as Callable, dependency_reach::ExecutionReachPolicy,
 };
 use std::collections::VecDeque;
-use terminal_psi::{ProofCallableHeader, TerminalModule};
+use terminal_psi::TerminalModule;
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct AdmittedUnsafeCall {
@@ -21,63 +21,85 @@ pub struct AdmittingDependency {
     pub alias: String,
 }
 
+#[derive(Clone, Copy)]
 pub(super) enum Via {
     Import(Option<Callable>),
     Call(Callable),
 }
 
+/// Dense O(1) direct-indexed predecessor table keyed by `Callable`
+/// (`MachineId` / `BoundaryMachineId`), eliminating O(N^2) sorted `Vec::insert`
+/// shifts during dependency-reach BFS across policy gates.
 #[derive(Default)]
 pub(super) struct Predecessors {
-    entries: Vec<(Callable, Via)>,
+    machines: Vec<Option<Via>>,
+    boundaries: Vec<Option<Via>>,
+    populated: usize,
 }
 
 impl Predecessors {
     pub(super) fn new() -> Self {
-        Self {
-            entries: Vec::new(),
-        }
+        Self::default()
     }
 
     pub(super) fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.populated == 0
     }
 
-    pub(super) fn insert_if_vacant(&mut self, callable: Callable, via: Via) -> bool {
-        match self
-            .entries
-            .binary_search_by_key(&callable, |(key, _)| *key)
-        {
-            Ok(_) => false,
-            Err(slot) => {
-                self.entries.insert(slot, (callable, via));
-                true
-            }
+    pub(super) fn clear(&mut self) {
+        if self.populated != 0 {
+            self.machines.fill(None);
+            self.boundaries.fill(None);
+            self.populated = 0;
         }
     }
 
+    fn slot_mut(&mut self, callable: Callable) -> &mut Option<Via> {
+        let (table, idx) = match callable {
+            Callable::Machine(id) => (&mut self.machines, id.get() as usize),
+            Callable::Boundary(id) => (&mut self.boundaries, id.get() as usize),
+        };
+        if idx >= table.len() {
+            table.resize(idx + 1, None);
+        }
+        &mut table[idx]
+    }
+
+    pub(super) fn insert_if_vacant(&mut self, callable: Callable, via: Via) -> bool {
+        let slot = self.slot_mut(callable);
+        if slot.is_some() {
+            return false;
+        }
+        *slot = Some(via);
+        self.populated += 1;
+        true
+    }
+
     pub(super) fn upsert(&mut self, callable: Callable, via: Via) {
-        match self
-            .entries
-            .binary_search_by_key(&callable, |(key, _)| *key)
-        {
-            Ok(slot) => self.entries[slot].1 = via,
-            Err(slot) => self.entries.insert(slot, (callable, via)),
+        if self.slot_mut(callable).replace(via).is_none() {
+            self.populated += 1;
         }
     }
 
     fn get(&self, callable: Callable) -> &Via {
-        let slot = self
-            .entries
-            .binary_search_by_key(&callable, |(key, _)| *key)
-            .expect("reached callable has a recorded predecessor");
-        &self.entries[slot].1
+        let found = match callable {
+            Callable::Machine(id) => self
+                .machines
+                .get(id.get() as usize)
+                .and_then(Option::as_ref),
+            Callable::Boundary(id) => self
+                .boundaries
+                .get(id.get() as usize)
+                .and_then(Option::as_ref),
+        };
+        found.expect("reached callable has a recorded predecessor")
     }
 }
 
 pub(super) fn complete_paths(
     calls: &CallGraph<'_>,
     paths: &mut Predecessors,
-    mut pending: VecDeque<Callable>,
+    pending: &mut VecDeque<Callable>,
 ) -> Vec<Callable> {
     let mut reached = Vec::new();
     while let Some(current) = pending.pop_front() {
@@ -123,7 +145,7 @@ pub(super) fn call_path(
 pub(super) fn path_notes(
     module: &TerminalModule,
     policy: &ExecutionReachPolicy,
-    headers: &[(Callable, &ProofCallableHeader)],
+    headers: &CallableHeaders<'_>,
     paths: &Predecessors,
     roots: &Predecessors,
     current: Callable,
@@ -131,7 +153,7 @@ pub(super) fn path_notes(
     let path = call_path(paths, roots, current);
     let mut packages = path
         .iter()
-        .filter_map(|&callable| header_for(headers, callable).package)
+        .filter_map(|&callable| headers.get(callable).package)
         .collect::<Vec<_>>();
     packages.dedup();
     let packages = packages
@@ -141,7 +163,7 @@ pub(super) fn path_notes(
     let calls = path
         .into_iter()
         .map(|callable| {
-            name(module, header_for(headers, callable))
+            name(module, headers.get(callable))
                 .map(application_identity::type_identity::callable_display_path)
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -157,4 +179,35 @@ pub(super) fn path_notes(
         calls.join(" -> ")
     )));
     Ok(notes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{BoundaryMachineId, MachineId};
+
+    #[test]
+    fn dense_predecessors_reconstruct_cross_table_paths_and_reuse_after_clear() {
+        let m1 = Callable::Machine(MachineId::new(1).unwrap());
+        let m2 = Callable::Machine(MachineId::new(2).unwrap());
+        let b1 = Callable::Boundary(BoundaryMachineId::new(1).unwrap());
+        let m3 = Callable::Machine(MachineId::new(3).unwrap());
+
+        let mut roots = Predecessors::new();
+        assert!(roots.is_empty());
+        roots.upsert(m1, Via::Import(None));
+        assert!(roots.insert_if_vacant(m2, Via::Call(m1)));
+        assert!(!roots.insert_if_vacant(m2, Via::Import(None)));
+        assert!(!roots.is_empty());
+
+        let mut paths = Predecessors::new();
+        assert!(paths.insert_if_vacant(b1, Via::Import(Some(m2))));
+        assert!(paths.insert_if_vacant(m3, Via::Call(b1)));
+        assert_eq!(call_path(&paths, &roots, m3), vec![m1, m2, b1, m3]);
+
+        paths.clear();
+        assert!(paths.is_empty());
+        assert!(paths.insert_if_vacant(b1, Via::Import(None)));
+        assert_eq!(call_path(&paths, &roots, b1), vec![b1]);
+    }
 }
