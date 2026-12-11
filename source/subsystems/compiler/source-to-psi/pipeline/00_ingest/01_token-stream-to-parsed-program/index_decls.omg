@@ -5896,36 +5896,33 @@ machine resolve_domain_carrier_ty(
     src: @[u8],
     prog: @mutable |pops|::ProgramArena,
     cs: u64,
-    cl: u64,
-    dom_did: u64
+    cl: u64
 ) -> u16
     terminates?
 {
     let sc: u16 = |icor|::resolve_scalar_tid(src, cs, cl);
     transition sc != 0 {
         true -> sc,
-        _ -> check_bracket_or_data(src, prog, cs, cl, dom_did)
+        _ -> check_bracket_or_data(src, prog, cs, cl)
     }
     machine check_bracket_or_data(
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,
         cs: u64,
-        cl: u64,
-        dom_did: u64
+        cl: u64
     ) -> u16
         terminates?
     {
         transition cl >= 3 && cs < 1000000000 && cl < 1000000000 && cs <= src.length && cl <= src.length - cs {
-            true -> check_br_bytes(src, prog, cs, cl, dom_did),
-            _ -> check_data(src, prog, cs, cl, dom_did)
+            true -> check_br_bytes(src, prog, cs, cl),
+            _ -> check_data(src, prog, cs, cl)
         }
     }
     machine check_br_bytes(
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,
         cs: u64,
-        cl: u64,
-        dom_did: u64
+        cl: u64
     ) -> u16
         requires cl >= 3, cs < 1000000000, cl < 1000000000, cs <= src.length, cl <= src.length - cs
         terminates?
@@ -5933,7 +5930,7 @@ machine resolve_domain_carrier_ty(
         let last: u64 = cs + (cl - 1);
         transition src[cs] == 91 && src[last] == 93 {
             true -> resolve_bracket_carrier(src, prog, cs, cl),
-            _ -> check_data(src, prog, cs, cl, dom_did)
+            _ -> check_data(src, prog, cs, cl)
         }
     }
     machine resolve_bracket_carrier(
@@ -5985,18 +5982,14 @@ machine resolve_domain_carrier_ty(
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,
         cs: u64,
-        cl: u64,
-        dom_did: u64
+        cl: u64
     ) -> u16
         terminates?
     {
         let qn: |ptab|::QualNameSpan = |arena|::split_file_qual_span(src, cs, cl);
-        let afid: u64 = match dom_did > 0 && dom_did < |arena|::MAX_DECLS {
-            true -> prog.decls[dom_did].file_id,
-            _ -> prog.mods.active_fid
-        };
+        let owner_file: u64 = prog.mods.active_fid;
         transition qn.is_qual {
-            true -> check_qual_carrier(src, prog, afid, qn),
+            true -> check_qual_carrier(src, prog, owner_file, qn),
             _ -> check_unqual_carrier(src, prog, cs, cl)
         }
     }
@@ -6048,7 +6041,7 @@ machine resolve_domain_carrier_ty(
             true -> na.name_l,
             _ -> cl
         };
-        let did: u64 = |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_DATA, false, ns, nl);
+        let did: u64 = |arena|::lookup_decl_scoped(src, prog, 0, prog.mods.active_fid, |arena|::DECL_DATA, false, ns, nl);
         transition did > 0 && did < |arena|::MAX_DECLS {
             true -> (|psi|::TY_DATA_BASE + (did as u16)),
             _ -> |ityp|::resolve_base_tid(src, prog, cs, cl, 0)
@@ -6065,7 +6058,15 @@ machine resolve_one_dom_carrier(
     terminates?
 {
     let de: |ptab|::DomainEntry = prog.domains[bit];
-    let cty: u16 = resolve_domain_carrier_ty(src, prog, de.carrier_start, de.carrier_len, de.decl_id);
+    // Post-scan resolution may start in a different file. Keep nested type
+    // lookups, including array and alias carriers, in the declaring file.
+    let previous_file: u64 = prog.mods.active_fid;
+    prog.mods.active_fid = match de.decl_id > 0 && de.decl_id < |arena|::MAX_DECLS {
+        true -> prog.decls[de.decl_id].file_id,
+        _ -> previous_file
+    };
+    let cty: u16 = resolve_domain_carrier_ty(src, prog, de.carrier_start, de.carrier_len);
+    prog.mods.active_fid = previous_file;
     let is_gp_c: bool = cty == 0 && de.decl_id > 0 && de.decl_id < |arena|::MAX_DECLS && (prog.decls[de.decl_id].flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0;
     let cl_did: u64 = match de.cleanup_len > 0 {
         true -> |ityp|::validate_cleanup_machine(src, prog, de.cleanup_start, de.cleanup_len),

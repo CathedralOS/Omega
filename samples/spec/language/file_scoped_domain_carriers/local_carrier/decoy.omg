@@ -1,0 +1,7 @@
+data BuildSeal [copy] {
+    different: bool;
+}
+public machine unrelated(
+) -> bool {
+    true
+}

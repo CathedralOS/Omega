@@ -1,0 +1,3 @@
+public data BuildSeal [copy] {
+    value: u64;
+}
