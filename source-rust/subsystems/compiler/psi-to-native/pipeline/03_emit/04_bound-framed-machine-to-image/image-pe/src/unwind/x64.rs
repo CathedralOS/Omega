@@ -1,5 +1,6 @@
 use super::*;
 
+const UWOP_PUSH_NONVOL: u8 = 0;
 const UWOP_ALLOC_LARGE: u8 = 1;
 const UWOP_ALLOC_SMALL: u8 = 2;
 const UWOP_SAVE_NONVOL: u8 = 4;
@@ -118,6 +119,10 @@ fn append_unwind_info(
                         slots.push((frame_offset_bytes >> 16) as u16);
                     }
                 }
+            }
+            FrameProtocolEffect::PushPopRegister { register } => {
+                let number = general_register(register)?;
+                slots.push(code(offset, UWOP_PUSH_NONVOL, number));
             }
             FrameProtocolEffect::RegisterPair { .. } => {
                 return Err(unrepresentable("a paired register save on x64"));

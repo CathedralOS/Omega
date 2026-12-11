@@ -267,3 +267,84 @@ fn windows_unwinder_follows_chained_rows_through_a_long_probed_prologue() {
     );
     assert_eq!((partial.rip, partial.rsp), (0xfeed, caller));
 }
+
+#[test]
+fn windows_unwinder_restores_caller_from_push_pop_prologue_body_and_epilogue() {
+    // push r12 (2B); push rbx (1B); sub rsp, 24 (4B); body; epilogue at 0x20:
+    // add rsp, 24; pop rbx; pop r12; ret.
+    let mut text = vec![
+        0x41, 0x54, // push r12
+        0x53, // push rbx
+        0x48, 0x83, 0xec, 24, // sub rsp, 24
+    ];
+    text.resize(0x20, 0x90);
+    let epilogue_add = text.len() as u64;
+    text.extend_from_slice(&[0x48, 0x83, 0xc4, 24]); // add rsp, 24
+    let epilogue_pop_rbx = text.len() as u64;
+    text.extend_from_slice(&[0x5b, 0x41, 0x5c, 0xc3]); // pop rbx; pop r12; ret
+    let frame = FunctionFrameUnwind {
+        prologue: vec![
+            step(
+                2,
+                FrameProtocolEffect::PushPopRegister {
+                    register: MachineRegister::X86R12,
+                },
+            ),
+            step(
+                3,
+                FrameProtocolEffect::PushPopRegister {
+                    register: MachineRegister::X86Rbx,
+                },
+            ),
+            step(7, FrameProtocolEffect::AdjustStack { bytes: 24 }),
+        ],
+        epilogue: Vec::new(),
+        epilogue_offsets: vec![0x20],
+    };
+    let (memory, directory, size) = mapped(text, frame);
+    // stack[0..3] = 24B local/sub area; stack[3] = rbx; stack[4] = r12; stack[5] = return addr.
+    let stack = [0_u64, 0, 0, 0x5b5b, 0x1c1c, 0xcafe, 0];
+    let caller = stack.as_ptr() as u64 + 48;
+
+    let body = unwind(&memory, (directory, size), 0x18, &stack, 0);
+    assert_eq!(
+        (body.rip, body.rsp, body.rbx, body.r12),
+        (0xcafe, caller, 0x5b5b, 0x1c1c)
+    );
+
+    // After `push r12` only: rsp is at stack[4] (offset 32), r12 is saved, rbx is not yet saved.
+    let after_push_r12 = unwind(&memory, (directory, size), 2, &stack, 32);
+    assert_eq!(
+        (
+            after_push_r12.rip,
+            after_push_r12.rsp,
+            after_push_r12.rbx,
+            after_push_r12.r12
+        ),
+        (0xcafe, caller, 0xb0b0, 0x1c1c)
+    );
+
+    // At `add rsp, 24` in epilogue: unwinder simulates add + pop rbx + pop r12 + ret.
+    let at_epilogue_add = unwind(&memory, (directory, size), epilogue_add, &stack, 0);
+    assert_eq!(
+        (
+            at_epilogue_add.rip,
+            at_epilogue_add.rsp,
+            at_epilogue_add.rbx,
+            at_epilogue_add.r12
+        ),
+        (0xcafe, caller, 0x5b5b, 0x1c1c)
+    );
+
+    // At `pop rbx` in epilogue: rsp is already at stack[3] (offset 24).
+    let at_epilogue_pop = unwind(&memory, (directory, size), epilogue_pop_rbx, &stack, 24);
+    assert_eq!(
+        (
+            at_epilogue_pop.rip,
+            at_epilogue_pop.rsp,
+            at_epilogue_pop.rbx,
+            at_epilogue_pop.r12
+        ),
+        (0xcafe, caller, 0x5b5b, 0x1c1c)
+    );
+}

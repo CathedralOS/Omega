@@ -24,13 +24,42 @@ pub fn encode_planned_system_v_amd64_frame_protocol(
     let frame_size_bytes = plan.frame_size_bytes();
     let probe = plan.probe();
     let slots = plan.slots();
+    let push_suffix_start = if probe.touches == 0 {
+        let mut expected_end = frame_size_bytes;
+        let mut start = slots.len();
+        for (index, slot) in slots.iter().enumerate().rev() {
+            if slot.size_bytes != 8
+                || slot.offset_bytes.checked_add(8) != Some(expected_end)
+                || xmm_register_code(model, slot.view)?.is_some()
+            {
+                break;
+            }
+            let _ = register_code(model, slot.view)?;
+            expected_end = slot.offset_bytes;
+            start = index;
+        }
+        start
+    } else {
+        slots.len()
+    };
+    let (mov_slots, push_slots) = slots.split_at(push_suffix_start);
+    let remaining_frame_bytes = frame_size_bytes - (push_slots.len() as u64) * 8;
     let mut prologue =
         Vec::with_capacity(slots.len() * 10 + 16 + usize::from(probe.touches > 0) * 16);
     let mut epilogue = Vec::with_capacity(slots.len() * 10 + 16);
     let mut prologue_steps = FrameProtocolSteps::default();
     let mut epilogue_steps = FrameProtocolSteps::default();
     if probe.touches == 0 {
-        append_stack_adjust(&mut prologue, &mut prologue_steps, frame_size_bytes, true)?;
+        for slot in push_slots.iter().rev() {
+            let code = register_code(model, slot.view)?;
+            append_push_pop_register(&mut prologue, &mut prologue_steps, code, false)?;
+        }
+        append_stack_adjust(
+            &mut prologue,
+            &mut prologue_steps,
+            remaining_frame_bytes,
+            true,
+        )?;
     } else {
         let mut remaining = frame_size_bytes;
         loop {
@@ -48,7 +77,7 @@ pub fn encode_planned_system_v_amd64_frame_protocol(
             }
         }
     }
-    for slot in slots {
+    for slot in mov_slots {
         if let Some(xmm) = xmm_register_code(model, slot.view)? {
             if slot.size_bytes != 16 {
                 return Err(X86_64FrameProtocolError::NonCanonicalSlots);
@@ -73,7 +102,7 @@ pub fn encode_planned_system_v_amd64_frame_protocol(
             record(&mut prologue_steps, &prologue, saved_register(code, slot)?)?;
         }
     }
-    for slot in slots.iter().rev() {
+    for slot in mov_slots.iter().rev() {
         if let Some(xmm) = xmm_register_code(model, slot.view)? {
             if slot.size_bytes != 16 {
                 return Err(X86_64FrameProtocolError::NonCanonicalSlots);
@@ -98,7 +127,16 @@ pub fn encode_planned_system_v_amd64_frame_protocol(
             record(&mut epilogue_steps, &epilogue, saved_register(code, slot)?)?;
         }
     }
-    append_stack_adjust(&mut epilogue, &mut epilogue_steps, frame_size_bytes, false)?;
+    append_stack_adjust(
+        &mut epilogue,
+        &mut epilogue_steps,
+        remaining_frame_bytes,
+        false,
+    )?;
+    for slot in push_slots {
+        let code = register_code(model, slot.view)?;
+        append_push_pop_register(&mut epilogue, &mut epilogue_steps, code, true)?;
+    }
     Ok(EncodedFrameProtocol {
         prologue,
         epilogue,
@@ -129,10 +167,7 @@ fn record(
         .ok_or(X86_64FrameProtocolError::InvalidFrameSize)
 }
 
-fn saved_register(
-    code: u8,
-    slot: &X86_64FrameSlot,
-) -> Result<FrameProtocolEffect, X86_64FrameProtocolError> {
+fn machine_register(code: u8) -> MachineRegister {
     const REGISTERS: [MachineRegister; 16] = [
         MachineRegister::X86Rax,
         MachineRegister::X86Rcx,
@@ -151,11 +186,38 @@ fn saved_register(
         MachineRegister::X86R14,
         MachineRegister::X86R15,
     ];
+    REGISTERS[usize::from(code & 15)]
+}
+
+fn saved_register(
+    code: u8,
+    slot: &X86_64FrameSlot,
+) -> Result<FrameProtocolEffect, X86_64FrameProtocolError> {
     Ok(FrameProtocolEffect::Register {
-        register: REGISTERS[usize::from(code & 15)],
+        register: machine_register(code),
         frame_offset_bytes: u32::try_from(slot.offset_bytes)
             .map_err(|_| X86_64FrameProtocolError::OffsetOutOfRange)?,
     })
+}
+
+fn append_push_pop_register(
+    bytes: &mut Vec<u8>,
+    steps: &mut FrameProtocolSteps,
+    code: u8,
+    pop: bool,
+) -> Result<(), X86_64FrameProtocolError> {
+    if code >= 8 {
+        bytes.push(0x41);
+    }
+    let base = if pop { 0x58 } else { 0x50 };
+    bytes.push(base | (code & 7));
+    record(
+        steps,
+        bytes,
+        FrameProtocolEffect::PushPopRegister {
+            register: machine_register(code),
+        },
+    )
 }
 
 fn xmm_register_code(

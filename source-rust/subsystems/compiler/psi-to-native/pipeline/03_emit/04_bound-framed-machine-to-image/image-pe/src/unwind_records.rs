@@ -229,6 +229,11 @@ fn decode_x64_info(pe: &PeView<'_>, info: u32) -> Result<X64Info, String> {
             })
         };
         index += match operation {
+            0 => {
+                saved.push((x64_register(operand)?, frame_bytes));
+                frame_bytes += 8;
+                1
+            }
             2 => {
                 frame_bytes += u64::from(operand) * 8 + 8;
                 1
