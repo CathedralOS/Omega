@@ -127,7 +127,7 @@ pub fn normalize_access_plan(mut plan: AccessPlan) -> Result<AccessPlan, AccessP
                 ));
             }
         }
-        if values.len() > 1 {
+        if values.windows(2).any(|pair| pair[0] >= pair[1]) {
             values.sort_unstable();
             values.dedup();
         }
@@ -155,7 +155,7 @@ pub fn normalize_access_plan(mut plan: AccessPlan) -> Result<AccessPlan, AccessP
             }
             callers(allowed)?;
         }
-        if rows.len() > 1 {
+        if rows.windows(2).any(|pair| pair[0] >= pair[1]) {
             rows.sort_unstable();
             rows.dedup();
         }
@@ -173,7 +173,7 @@ pub fn normalize_access_plan(mut plan: AccessPlan) -> Result<AccessPlan, AccessP
             ));
         }
     }
-    if plan.observations.len() > 1 {
+    if plan.observations.windows(2).any(|pair| pair[0] >= pair[1]) {
         plan.observations.sort_unstable();
         plan.observations.dedup();
     }
