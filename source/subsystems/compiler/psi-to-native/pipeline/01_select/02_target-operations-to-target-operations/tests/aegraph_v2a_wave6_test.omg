@@ -17,15 +17,13 @@ public trait AegraphV2aWave6Tests {
         ae: @mutable |aedp|::AeGraph,
         ranges: @mutable |vr|::MachineValueRanges
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data AegraphTestFn = machine(ir: @mutable |psi|::TerminalMachine, ae: @mutable |aedp|::AeGraph, ranges: @mutable |vr|::MachineValueRanges) crashes? Trap terminates?;
+public data AegraphTestFn = machine(ir: @mutable |psi|::TerminalMachine, ae: @mutable |aedp|::AeGraph, ranges: @mutable |vr|::MachineValueRanges) crashes? Trap;
 
 public machine with_ae_arenas<const Test: AegraphTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable ir: |psi|::TerminalMachine;
     mutable ae: |aedp|::AeGraph;
@@ -76,9 +74,7 @@ machine caps_x64(
 machine add_param(
     ir: @mutable |psi|::TerminalMachine,
     ty: u16
-) -> u64
-    terminates?
-{
+) -> u64 {
     |psi|::push_place(
         ir,
         |psi|::Place {
@@ -105,9 +101,7 @@ machine emit_val(
     arg0: u64,
     arg1: u64,
     imm: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let next_i: u64 = match ir.inst_count < |psi|::MAX_INSTS {
         true -> ir.inst_count + 1,
         _ -> 0
@@ -126,9 +120,7 @@ machine emit_val(
 
 machine close_block(
     ir: @mutable |psi|::TerminalMachine
-)
-    terminates?
-{
+) {
     ir.block_count = 1;
     ir.blocks[1] = |psi|::Block {
         first_inst: 1,
@@ -145,7 +137,6 @@ machine t1_calibrated_m4_zen4_cost_tables_and_dual_su_dp(
 )
     satisfies AegraphV2aWave6Tests::run
     crashes? Trap
-    terminates?
 {
     |vr|::machine_ranges_init(ranges);
     let m4: |aec|::IsaCostTable = |aec|::isa_table_for_arch(|tp|::ARCH_AARCH64);
@@ -215,7 +206,6 @@ machine t2_select_shifted_alu_msub_and_x64_lea_rewrites(
 )
     satisfies AegraphV2aWave6Tests::run
     crashes? Trap
-    terminates?
 {
     |psi|::reset_terminal_machine(ir);
     ir.ok = true;
@@ -301,7 +291,6 @@ machine t3_simd_vector_enodes_mla_mls_sqshrun_xor_zero(
 )
     satisfies AegraphV2aWave6Tests::run
     crashes? Trap
-    terminates?
 {
     |vr|::machine_ranges_init(ranges);
     |psi|::reset_terminal_machine(ir);
@@ -360,7 +349,6 @@ machine t4_range_proven_simd_narrowing_positive_and_negative_twins(
 )
     satisfies AegraphV2aWave6Tests::run
     crashes? Trap
-    terminates?
 {
     // --- Positive twin 1: [0, 127] * [0, 127] = [0, 16129] <= 32767 -> single `vpmullw` ---
     |psi|::reset_terminal_machine(ir);

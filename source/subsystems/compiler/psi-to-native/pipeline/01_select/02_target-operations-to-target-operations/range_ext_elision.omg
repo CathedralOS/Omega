@@ -28,9 +28,7 @@ const UNKNOWN_BITS: u8 = 255u8;
 
 machine u64_bit_width(
     v: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     count(v, 0u8)
 
     machine count(
@@ -38,7 +36,7 @@ machine u64_bit_width(
         bits: u8
     ) -> u8
         requires bits <= 64u8
-        terminates?
+        terminates by 64u8 - bits
     {
         transition rem != 0u64 && bits < 64u8 {
             true -> count(rem >> 1u64, bits + 1u8),
@@ -51,9 +49,7 @@ machine u64_bit_width(
 // if `m == u64::MAX`, returns `64`; otherwise returns `255`.
 machine low_bit_mask_width(
     m: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     let max_u64: u64 = 18446744073709551615u64;
     transition {
         m == 0u64 -> 0u8,
@@ -66,9 +62,7 @@ machine low_bit_mask_width(
 machine min_u8(
     a: u8,
     b: u8
-) -> u8
-    terminates?
-{
+) -> u8 {
     match a < b {
         true -> a,
         _ -> b
@@ -78,9 +72,7 @@ machine min_u8(
 machine max_u8(
     a: u8,
     b: u8
-) -> u8
-    terminates?
-{
+) -> u8 {
     match a > b {
         true -> a,
         _ -> b
@@ -89,9 +81,7 @@ machine max_u8(
 
 machine cb_to_sb(
     cb: u8
-) -> u8
-    terminates?
-{
+) -> u8 {
     match cb == UNKNOWN_BITS {
         true -> UNKNOWN_BITS,
         _ ->
@@ -105,9 +95,7 @@ machine cb_to_sb(
 machine resolve_alias(
     alias: @[u16; 1024],
     vid: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     step_al(alias, vid, 0u8)
 
     machine step_al(
@@ -116,25 +104,16 @@ machine resolve_alias(
         depth: u8
     ) -> u64
         requires depth <= 16u8
-        terminates?
+        terminates by 16u8 - depth
     {
         transition cur > 0 && cur < 1024 && depth < 16u8 {
-            true -> next_al(alias, cur, depth),
-            _ -> cur
-        }
-    }
-
-    machine next_al(
-        alias: @[u16; 1024],
-        cur: u64,
-        depth: u8
-    ) -> u64
-        requires cur < 1024, depth < 16u8
-        terminates?
-    {
-        let a: u64 = alias[cur] as u64;
-        transition a > 0 && a != cur {
-            true -> step_al(alias, a, depth + 1u8),
+            true -> {
+                let a: u64 = alias[cur] as u64;
+                transition a > 0 && a != cur {
+                    true -> step_al(alias, a, depth + 1u8),
+                    _ -> cur
+                }
+            },
             _ -> cur
         }
     }
@@ -146,9 +125,7 @@ public machine eliminate_redundant_extensions(
     ir: @mutable |psi|::TerminalMachine,
     ranges: @|vr|::MachineValueRanges,
     disable_opt: bool
-) -> u32
-    terminates?
-{
+) -> u32 {
     transition disable_opt || !ir.ok || ir.inst_count == 0 || ir.inst_count >= |psi|::MAX_INSTS || ir.val_count >= |psi|::MAX_VALS {
         true -> 0u32,
         _ -> run_elide(ir, ranges)
@@ -157,9 +134,7 @@ public machine eliminate_redundant_extensions(
     machine run_elide(
         ir: @mutable |psi|::TerminalMachine,
         ranges: @|vr|::MachineValueRanges
-    ) -> u32
-        terminates?
-    {
+    ) -> u32 {
         mutable cb: [u8; 1024];
         mutable sb: [u8; 1024];
         mutable raw_narrow: [u8; 1024];
@@ -181,31 +156,19 @@ public machine eliminate_redundant_extensions(
         alias: @mutable [u16; 1024],
         i: u64
     )
-        terminates?
+        requires i <= 1024
+        terminates by 1024 - i
     {
         transition i < 1024 {
-            true -> do_init(cb, sb, raw_narrow, alias, i),
+            true -> {
+                cb[i] = UNKNOWN_BITS;
+                sb[i] = UNKNOWN_BITS;
+                raw_narrow[i] = 0u8;
+                alias[i] = 0u16;
+                init_tables(cb, sb, raw_narrow, alias, i + 1)
+            },
             _ -> {
             }
-        }
-    }
-
-    machine do_init(
-        cb: @mutable [u8; 1024],
-        sb: @mutable [u8; 1024],
-        raw_narrow: @mutable [u8; 1024],
-        alias: @mutable [u16; 1024],
-        i: u64
-    )
-        requires i < 1024
-        terminates?
-    {
-        cb[i] = UNKNOWN_BITS;
-        sb[i] = UNKNOWN_BITS;
-        raw_narrow[i] = 0u8;
-        alias[i] = 0u16;
-        transition {
-            _ -> init_tables(cb, sb, raw_narrow, alias, i + 1)
         }
     }
 
@@ -219,35 +182,20 @@ public machine eliminate_redundant_extensions(
         i: u64,
         elided: u32
     ) -> u32
-        terminates?
+        requires i <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - i
     {
         transition i <= ir.inst_count && i < |psi|::MAX_INSTS {
-            true -> step_inst(ir, ranges, cb, sb, raw_narrow, alias, i, elided),
+            true -> {
+                let erased: bool = (ir.inst_flags[i] & |psi|::INST_ERASED) != 0;
+                let ins: |psi|::Inst = ir.insts[i];
+                let next_e: u32 = match erased || ins.dst == 0 || ins.dst >= 1024 {
+                    true -> elided,
+                    _ -> handle_inst(ir, ranges, cb, sb, raw_narrow, alias, i, ins, elided)
+                };
+                pass_insts(ir, ranges, cb, sb, raw_narrow, alias, i + 1, next_e)
+            },
             _ -> elided
-        }
-    }
-
-    machine step_inst(
-        ir: @mutable |psi|::TerminalMachine,
-        ranges: @|vr|::MachineValueRanges,
-        cb: @mutable [u8; 1024],
-        sb: @mutable [u8; 1024],
-        raw_narrow: @mutable [u8; 1024],
-        alias: @mutable [u16; 1024],
-        i: u64,
-        elided: u32
-    ) -> u32
-        requires i < |psi|::MAX_INSTS
-        terminates?
-    {
-        let erased: bool = (ir.inst_flags[i] & |psi|::INST_ERASED) != 0;
-        let ins: |psi|::Inst = ir.insts[i];
-        let next_e: u32 = match erased || ins.dst == 0 || ins.dst >= 1024 {
-            true -> elided,
-            _ -> handle_inst(ir, ranges, cb, sb, raw_narrow, alias, i, ins, elided)
-        };
-        transition {
-            _ -> pass_insts(ir, ranges, cb, sb, raw_narrow, alias, i + 1, next_e)
         }
     }
 
@@ -263,7 +211,6 @@ public machine eliminate_redundant_extensions(
         elided: u32
     ) -> u32
         requires i < |psi|::MAX_INSTS, ins.dst > 0, ins.dst < 1024
-        terminates?
     {
         let d: u64 = ins.dst;
         transition ins.op {
@@ -404,9 +351,7 @@ public machine eliminate_redundant_extensions(
     machine const_bits_if_const(
         ir: @|psi|::TerminalMachine,
         vid: u64
-    ) -> u64
-        terminates?
-    {
+    ) -> u64 {
         transition vid > 0 && vid <= ir.val_count && vid < |psi|::MAX_VALS {
             true -> chk_v(ir, vid),
             _ -> 0
@@ -416,7 +361,6 @@ public machine eliminate_redundant_extensions(
             vid: u64
         ) -> u64
             requires vid < |psi|::MAX_VALS
-            terminates?
         {
             let di: u64 = ir.vals[vid].def_inst;
             transition di > 0 && di <= ir.inst_count && di < |psi|::MAX_INSTS {
@@ -429,7 +373,6 @@ public machine eliminate_redundant_extensions(
             di: u64
         ) -> u64
             requires di < |psi|::MAX_INSTS
-            terminates?
         {
             ir.insts[di].imm
         }
@@ -438,9 +381,7 @@ public machine eliminate_redundant_extensions(
     machine val_is_const(
         ir: @|psi|::TerminalMachine,
         vid: u64
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition vid > 0 && vid <= ir.val_count && vid < |psi|::MAX_VALS {
             true -> chk_vc(ir, vid),
             _ -> false
@@ -450,7 +391,6 @@ public machine eliminate_redundant_extensions(
             vid: u64
         ) -> bool
             requires vid < |psi|::MAX_VALS
-            terminates?
         {
             let di: u64 = ir.vals[vid].def_inst;
             transition di > 0 && di <= ir.inst_count && di < |psi|::MAX_INSTS {
@@ -463,7 +403,6 @@ public machine eliminate_redundant_extensions(
             di: u64
         ) -> bool
             requires di < |psi|::MAX_INSTS
-            terminates?
         {
             ir.insts[di].op == |psi|::OP_CONST_INT
         }
@@ -480,7 +419,6 @@ public machine eliminate_redundant_extensions(
         elided: u32
     ) -> u32
         requires i < |psi|::MAX_INSTS, ins.dst > 0, ins.dst < 1024
-        terminates?
     {
         let d: u64 = ins.dst;
         let a: u64 = resolve_alias(alias, ins.arg0);
@@ -554,7 +492,6 @@ public machine eliminate_redundant_extensions(
         elided: u32
     ) -> u32
         requires ins.dst > 0, ins.dst < 1024
-        terminates?
     {
         let d: u64 = ins.dst;
         let a: u64 = resolve_alias(alias, ins.arg0);
@@ -588,7 +525,6 @@ public machine eliminate_redundant_extensions(
         elided: u32
     ) -> u32
         requires ins.dst > 0, ins.dst < 1024
-        terminates?
     {
         let d: u64 = ins.dst;
         let a: u64 = resolve_alias(alias, ins.arg0);
@@ -634,7 +570,6 @@ public machine eliminate_redundant_extensions(
         elided: u32
     ) -> u32
         requires ins.dst > 0, ins.dst < 1024
-        terminates?
     {
         let d: u64 = ins.dst;
         let a: u64 = resolve_alias(alias, ins.arg0);
@@ -671,7 +606,6 @@ public machine eliminate_redundant_extensions(
         elided: u32
     ) -> u32
         requires ins.dst > 0, ins.dst < 1024
-        terminates?
     {
         let d: u64 = ins.dst;
         let a: u64 = resolve_alias(alias, ins.arg0);
@@ -718,7 +652,6 @@ public machine eliminate_redundant_extensions(
         elided: u32
     ) -> u32
         requires i < |psi|::MAX_INSTS, ins.dst > 0, ins.dst < 1024
-        terminates?
     {
         let d: u64 = ins.dst;
         let a: u64 = resolve_alias(alias, ins.arg0);
@@ -826,32 +759,22 @@ public machine eliminate_redundant_extensions(
         alias: @[u16; 1024],
         i: u64
     )
-        terminates?
+        requires i <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - i
     {
         transition i <= ir.inst_count && i < |psi|::MAX_INSTS {
-            true -> step_rw(ir, alias, i),
+            true -> {
+                let erased: bool = (ir.inst_flags[i] & |psi|::INST_ERASED) != 0;
+                let ins: |psi|::Inst = ir.insts[i];
+                match !erased && ins.op != |psi|::OP_NOP {
+                    true -> rewrite_one_inst(ir, alias, i, ins),
+                    _ -> {
+                    }
+                };
+                rewrite_all_uses(ir, alias, i + 1)
+            },
             _ -> {
             }
-        }
-    }
-
-    machine step_rw(
-        ir: @mutable |psi|::TerminalMachine,
-        alias: @[u16; 1024],
-        i: u64
-    )
-        requires i < |psi|::MAX_INSTS
-        terminates?
-    {
-        let erased: bool = (ir.inst_flags[i] & |psi|::INST_ERASED) != 0;
-        let ins: |psi|::Inst = ir.insts[i];
-        match !erased && ins.op != |psi|::OP_NOP {
-            true -> rewrite_one_inst(ir, alias, i, ins),
-            _ -> {
-            }
-        };
-        transition {
-            _ -> rewrite_all_uses(ir, alias, i + 1)
         }
     }
 
@@ -862,7 +785,6 @@ public machine eliminate_redundant_extensions(
         ins: |psi|::Inst
     )
         requires i < |psi|::MAX_INSTS
-        terminates?
     {
         let a0_is_val: bool = ins.op == |psi|::OP_STORE || ins.op == |psi|::OP_RETURN || ins.op == |psi|::OP_ADD_TRAP || ins.op == |psi|::OP_SUB_TRAP
             || ins.op == |psi|::OP_ADD_WRAP || ins.op == |psi|::OP_SUB_WRAP || ins.op == |psi|::OP_MUL_TRAP || ins.op == |psi|::OP_DIV_TRAP || ins.op == |psi|::OP_MOD_TRAP
@@ -916,36 +838,24 @@ public machine eliminate_redundant_extensions(
         cnt: u64,
         k: u64
     )
-        terminates?
+        requires k <= |psi|::MAX_CALL_ARGS
+        terminates by |psi|::MAX_CALL_ARGS - k
     {
         transition k < cnt && first < |psi|::MAX_CALL_ARGS && k < |psi|::MAX_CALL_ARGS && first + k < |psi|::MAX_CALL_ARGS {
-            true -> step_rca(ir, alias, first, cnt, k),
-            _ -> {
-            }
-        }
-    }
-
-    machine step_rca(
-        ir: @mutable |psi|::TerminalMachine,
-        alias: @[u16; 1024],
-        first: u64,
-        cnt: u64,
-        k: u64
-    )
-        requires first < |psi|::MAX_CALL_ARGS, k < |psi|::MAX_CALL_ARGS, first + k < |psi|::MAX_CALL_ARGS
-        terminates?
-    {
-        let old_v: u64 = ir.call_args[first + k];
-        let new_v: u64 = resolve_alias(alias, old_v);
-        match new_v != old_v {
             true -> {
-                ir.call_args[first + k] = new_v;
+                let old_v: u64 = ir.call_args[first + k];
+                let new_v: u64 = resolve_alias(alias, old_v);
+                match new_v != old_v {
+                    true -> {
+                        ir.call_args[first + k] = new_v;
+                    },
+                    _ -> {
+                    }
+                };
+                rewrite_call_args(ir, alias, first, cnt, k + 1)
             },
             _ -> {
             }
-        };
-        transition {
-            _ -> rewrite_call_args(ir, alias, first, cnt, k + 1)
         }
     }
 }
