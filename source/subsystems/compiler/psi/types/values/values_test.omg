@@ -4,8 +4,7 @@ use opaque_storage.omg as opq;
 
 public trait PsiTypesValuesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -25,31 +24,31 @@ machine require_true(
 
 machine check_ordering_inner(
     items: @[|pl|::ResolvedSegment],
-    i: u64,
-    j: u64,
-    len: u64
+    left_index: u64,
+    right_index: u64,
+    item_count: u64
 ) -> bool
-    requires i < len
-    requires j <= len
-    requires len <= items.length
-    terminates?
+    requires left_index < item_count
+    requires right_index <= item_count
+    requires item_count <= items.length
+    terminates by item_count - right_index
 {
-    transition j == len {
+    transition right_index == item_count {
         true -> true,
         false -> {
-            let expected: i8 = match i < j {
+            let expected: i8 = match left_index < right_index {
                 true -> -1i8,
                 false ->
-                    match i > j {
+                    match left_index > right_index {
                         true -> 1i8,
                         false -> 0i8
                     }
             };
-            let actual: i8 = |pl|::resolved_segment_cmp(items[i], items[j]);
-            let eq_ok: bool = |pl|::resolved_segment_eq(items[i], items[j]) == (expected == 0i8);
+            let actual: i8 = |pl|::resolved_segment_cmp(items[left_index], items[right_index]);
+            let eq_ok: bool = |pl|::resolved_segment_eq(items[left_index], items[right_index]) == (expected == 0i8);
             transition actual == expected && eq_ok {
                 false -> false,
-                true -> check_ordering_inner(items, i, j + 1u64, len)
+                true -> check_ordering_inner(items, left_index, right_index + 1u64, item_count)
             }
         }
     }
@@ -57,19 +56,19 @@ machine check_ordering_inner(
 
 machine check_ordering_outer(
     items: @[|pl|::ResolvedSegment],
-    i: u64,
-    len: u64
+    left_index: u64,
+    item_count: u64
 ) -> bool
-    requires i <= len
-    requires len <= items.length
-    terminates?
+    requires left_index <= item_count
+    requires item_count <= items.length
+    terminates by item_count - left_index
 {
-    transition i == len {
+    transition left_index == item_count {
         true -> true,
         false -> {
-            transition check_ordering_inner(items, i, 0u64, len) {
+            transition check_ordering_inner(items, left_index, 0u64, item_count) {
                 false -> false,
-                true -> check_ordering_outer(items, i + 1u64, len)
+                true -> check_ordering_outer(items, left_index + 1u64, item_count)
             }
         }
     }
@@ -79,7 +78,6 @@ machine check_ordering_outer(
 machine resolved_segment_ordering_test()
     satisfies PsiTypesValuesTests::run
     crashes? Trap
-    terminates?
 {
     mutable ordered: [|pl|::ResolvedSegment; 18];
     ordered[0u64] = |pl|::ResolvedSegment { kind: |pl|::RSEG_FIELD, a: 1u64, b: 0u64, has_b: false };
@@ -124,7 +122,6 @@ machine resolved_segment_ordering_test()
 machine path_predicates_and_runtime_indexes_test()
     satisfies PsiTypesValuesTests::run
     crashes? Trap
-    terminates?
 {
     mutable p_static: [|pl|::StructuralPathSeg; 3];
     p_static[0u64] = |pl|::StructuralPathSeg { kind: |pl|::PSEG_FIELD, a: 1u64, b: 0u64 };
@@ -155,7 +152,6 @@ machine path_predicates_and_runtime_indexes_test()
 machine signatures_and_opaque_storage_roundtrip_test()
     satisfies PsiTypesValuesTests::run
     crashes? Trap
-    terminates?
 {
     mutable params: [|sig|::StructuralParamDecl; 2];
     params[0u64] = |sig|::StructuralParamDecl {

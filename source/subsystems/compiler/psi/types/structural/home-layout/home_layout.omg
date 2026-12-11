@@ -265,7 +265,7 @@ public machine proposition_proves_nonzero(
     case_guard: u32,
     fuel: u64
 ) -> bool
-    terminates?
+    terminates by fuel
 {
     transition fuel == 0u64 || prop_idx >= props.length {
         true -> false,
@@ -343,7 +343,7 @@ public machine proposition_is_exact_nonzero(
     case_guard: u32,
     fuel: u64
 ) -> bool
-    terminates?
+    terminates by fuel
 {
     transition fuel == 0u64 || prop_idx >= props.length {
         true -> false,
@@ -399,23 +399,23 @@ public machine proposition_is_exact_nonzero(
 machine any_requires_proves_step(
     props: @[PropNode],
     req_start: u64,
-    idx: u64,
+    clause_index: u64,
     req_len: u64,
     target_path_hash: u64,
     has_case_guard: bool,
     case_guard: u32
 ) -> bool
-    requires idx <= req_len
+    requires clause_index <= req_len
     requires req_start <= props.length
     requires req_len <= props.length - req_start
-    terminates?
+    terminates by req_len - clause_index
 {
-    transition idx == req_len {
+    transition clause_index == req_len {
         true -> false,
         false -> {
-            transition proposition_proves_nonzero(props, req_start + idx, false, target_path_hash, has_case_guard, case_guard, 8u64) {
+            transition proposition_proves_nonzero(props, req_start + clause_index, false, target_path_hash, has_case_guard, case_guard, 8u64) {
                 true -> true,
-                false -> any_requires_proves_step(props, req_start, idx + 1u64, req_len, target_path_hash, has_case_guard, case_guard)
+                false -> any_requires_proves_step(props, req_start, clause_index + 1u64, req_len, target_path_hash, has_case_guard, case_guard)
             }
         }
     }
@@ -428,9 +428,7 @@ machine any_requires_proves(
     target_path_hash: u64,
     has_case_guard: bool,
     case_guard: u32
-) -> bool
-    terminates?
-{
+) -> bool {
     transition req_start <= props.length && req_len <= props.length - req_start {
         true -> any_requires_proves_step(props, req_start, 0u64, req_len, target_path_hash, has_case_guard, case_guard),
         false -> false
@@ -445,9 +443,7 @@ machine exact_single_require(
     is_signed: bool,
     has_case_guard: bool,
     case_guard: u32
-) -> bool
-    terminates?
-{
+) -> bool {
     transition req_len == 1u64 && req_start < props.length {
         true -> proposition_is_exact_nonzero(props, req_start, false, target_path_hash, is_signed, has_case_guard, case_guard, 8u64),
         false -> false
@@ -459,27 +455,27 @@ public machine hash_path_step(
     tag: u64,
     id: u32
 ) -> u64 {
-    let t: u64 = tag & 255u64;
-    acc ^ ((t * 4294967296u64) | (id as u64))
+    let masked_tag: u64 = tag & 255u64;
+    acc ^ ((masked_tag << 32u64) | (id as u64))
 }
 
 machine has_live_field_step(
     fields: @[FieldDecl],
     start: u64,
-    idx: u64,
-    len: u64
+    field_index: u64,
+    field_count: u64
 ) -> bool
-    requires idx <= len
+    requires field_index <= field_count
     requires start <= fields.length
-    requires len <= fields.length - start
-    terminates?
+    requires field_count <= fields.length - start
+    terminates by field_count - field_index
 {
-    transition idx == len {
+    transition field_index == field_count {
         true -> false,
         false -> {
-            transition !fields[start + idx].erased {
+            transition !fields[start + field_index].erased {
                 true -> true,
-                false -> has_live_field_step(fields, start, idx + 1u64, len)
+                false -> has_live_field_step(fields, start, field_index + 1u64, field_count)
             }
         }
     }
@@ -489,33 +485,33 @@ machine has_live_field_step(
 machine unique_live_field_step(
     fields: @[FieldDecl],
     start: u64,
-    idx: u64,
-    len: u64,
+    field_index: u64,
+    field_count: u64,
     found: bool,
-    found_idx: u64
+    found_index: u64
 ) -> u64
-    requires idx <= len
+    requires field_index <= field_count
     requires start <= fields.length
-    requires len <= fields.length - start
-    terminates?
+    requires field_count <= fields.length - start
+    terminates by field_count - field_index
 {
-    transition idx == len {
+    transition field_index == field_count {
         true -> {
             transition found {
-                true -> found_idx,
+                true -> found_index,
                 false -> fields.length
             }
         },
         false -> {
-            let fidx: u64 = start + idx;
-            transition !fields[fidx].erased {
+            let absolute_index: u64 = start + field_index;
+            transition !fields[absolute_index].erased {
                 true -> {
                     transition found {
                         true -> fields.length,
-                        false -> unique_live_field_step(fields, start, idx + 1u64, len, true, fidx)
+                        false -> unique_live_field_step(fields, start, field_index + 1u64, field_count, true, absolute_index)
                     }
                 },
-                false -> unique_live_field_step(fields, start, idx + 1u64, len, found, found_idx)
+                false -> unique_live_field_step(fields, start, field_index + 1u64, field_count, found, found_index)
             }
         }
     }
@@ -523,20 +519,20 @@ machine unique_live_field_step(
 
 machine find_type_step(
     types: @[StructuralTypeDecl],
-    idx: u64,
-    len: u64,
+    type_index: u64,
+    type_count: u64,
     id: u32
 ) -> u64
-    requires idx <= len
-    requires len <= types.length
-    terminates?
+    requires type_index <= type_count
+    requires type_count <= types.length
+    terminates by type_count - type_index
 {
-    transition idx == len {
-        true -> len,
+    transition type_index == type_count {
+        true -> type_count,
         false -> {
-            transition types[idx].id == id {
-                true -> idx,
-                false -> find_type_step(types, idx + 1u64, len, id)
+            transition types[type_index].id == id {
+                true -> type_index,
+                false -> find_type_step(types, type_index + 1u64, type_count, id)
             }
         }
     }
@@ -544,20 +540,20 @@ machine find_type_step(
 
 machine visited_contains_step(
     visited: [u32; 10],
-    idx: u64,
-    len: u64,
+    visited_index: u64,
+    visited_count: u64,
     id: u32
 ) -> bool
-    requires idx <= len
-    requires len <= 10u64
-    terminates?
+    requires visited_index <= visited_count
+    requires visited_count <= 10u64
+    terminates by visited_count - visited_index
 {
-    transition idx == len {
+    transition visited_index == visited_count {
         true -> false,
         false -> {
-            transition visited[idx] == id {
+            transition visited[visited_index] == id {
                 true -> true,
-                false -> visited_contains_step(visited, idx + 1u64, len, id)
+                false -> visited_contains_step(visited, visited_index + 1u64, visited_count, id)
             }
         }
     }
@@ -589,7 +585,7 @@ machine field_nonzero_info(
 ) -> ZeroSentinelSumInfo
     requires types_len <= types.length
     requires visited_len <= 10u64
-    terminates?
+    terminates by 10u64 - visited_len
 {
     transition field.has_explicit_storage {
         true -> not_eligible(),
@@ -680,11 +676,11 @@ machine field_nonzero_info(
                                             transition visited_len > MAX_WRAPPER_DEPTH || visited_contains_step(visited, 0u64, visited_len, field.child_type_id) {
                                                 true -> not_eligible(),
                                                 false -> {
-                                                    let cidx: u64 = find_type_step(types, 0u64, types_len, field.child_type_id);
-                                                    transition cidx < types_len {
+                                                    let child_index: u64 = find_type_step(types, 0u64, types_len, field.child_type_id);
+                                                    transition child_index < types_len {
                                                         false -> not_eligible(),
                                                         true -> {
-                                                            let child: StructuralTypeDecl = types[cidx];
+                                                            let child: StructuralTypeDecl = types[child_index];
                                                             transition child.shape_kind != SHAPE_RECORD || child.record_storage != STORAGE_PACKED {
                                                                 true -> not_eligible(),
                                                                 false -> {
@@ -696,7 +692,7 @@ machine field_nonzero_info(
                                                                             transition cf_l <= fields.length - cf_s {
                                                                                 false -> not_eligible(),
                                                                                 true -> {
-                                                                                    let inner_idx: u64 = unique_live_field_step(
+                                                                                    let inner_index: u64 = unique_live_field_step(
                                                                                         fields,
                                                                                         cf_s,
                                                                                         0u64,
@@ -704,10 +700,10 @@ machine field_nonzero_info(
                                                                                         false,
                                                                                         0u64
                                                                                     );
-                                                                                    transition inner_idx < fields.length {
+                                                                                    transition inner_index < fields.length {
                                                                                         false -> not_eligible(),
                                                                                         true -> {
-                                                                                            let inner: FieldDecl = fields[inner_idx];
+                                                                                            let inner: FieldDecl = fields[inner_index];
                                                                                             transition inner.has_explicit_storage {
                                                                                                 true -> not_eligible(),
                                                                                                 false -> {
@@ -832,7 +828,6 @@ public machine sum_zero_sentinel_info(
     decl: StructuralTypeDecl
 ) -> ZeroSentinelSumInfo
     requires types_len <= types.length
-    terminates?
 {
     transition decl.shape_kind != SHAPE_SUM || decl.cases_len != 2u64 {
         true -> not_eligible(),

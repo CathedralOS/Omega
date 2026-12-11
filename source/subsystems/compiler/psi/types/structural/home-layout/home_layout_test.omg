@@ -13,15 +13,13 @@ public trait HomeLayoutTests {
     machine run(
         bufs: @mutable TestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap terminates?;
+public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap;
 
 public machine with_bufs<const Test: TestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: TestBufs;
     Test(@mutable bufs);
@@ -70,7 +68,6 @@ public machine nonzero_wrapper_and_restricted_test(
 )
     satisfies HomeLayoutTests::run
     crashes? Trap
-    terminates?
 {
     let f1_hash: u64 = |hl|::hash_path_step(0u64, 2u64, 1u32);
 
@@ -153,7 +150,6 @@ public machine zero_valid_and_bounded_test(
 )
     satisfies HomeLayoutTests::run
     crashes? Trap
-    terminates?
 {
     bufs.cases[0u64] = |hl|::CaseDecl { id: 1u32, fields_start: 0u64, fields_len: 0u64 };
     bufs.cases[1u64] = |hl|::CaseDecl { id: 2u32, fields_start: 0u64, fields_len: 1u64 };
@@ -200,7 +196,6 @@ public machine implication_case_guard_and_cycle_test(
 )
     satisfies HomeLayoutTests::run
     crashes? Trap
-    terminates?
 {
     let sum_path_h: u64 = |hl|::hash_path_step(|hl|::hash_path_step(0u64, 1u64, 2u32), 2u64, 1u32);
 

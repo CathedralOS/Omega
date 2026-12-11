@@ -4,8 +4,7 @@ use atomic_outcomes.omg as ao;
 
 public trait PsiTypesStructuralQueriesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -82,7 +81,7 @@ machine populate_chain_step(
     requires step <= 24u64
     requires 64u64 <= types.length
     requires 128u64 <= fields.length
-    terminates?
+    terminates by 24u64 - step
 {
     transition step == 24u64 {
         true -> true,
@@ -106,7 +105,6 @@ machine populate_chain_step(
 machine contains_walks_cycles_and_deep_chain_test()
     satisfies PsiTypesStructuralQueriesTests::run
     crashes? Trap
-    terminates?
 {
     mutable types: [|f|::StructuralTypeDecl; 64];
     mutable cases: [|f|::StructuralCaseDecl; 8];
@@ -223,7 +221,6 @@ machine contains_walks_cycles_and_deep_chain_test()
 machine field_case_lookup_and_initializer_test()
     satisfies PsiTypesStructuralQueriesTests::run
     crashes? Trap
-    terminates?
 {
     mutable types: [|f|::StructuralTypeDecl; 4];
     types[0u64] = empty_decl(1u64, |f|::SHAPE_PRIMITIVE_SCALAR);
@@ -319,7 +316,6 @@ machine field_case_lookup_and_initializer_test()
 machine atomic_outcomes_and_field_carriers_test()
     satisfies PsiTypesStructuralQueriesTests::run
     crashes? Trap
-    terminates?
 {
     mutable fields: [|f|::StructuralFieldDecl; 2];
     fields[0u64] = |f|::StructuralFieldDecl {
