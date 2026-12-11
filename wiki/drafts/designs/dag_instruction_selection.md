@@ -1,0 +1,98 @@
+# Choosing when to share an intermediate value
+
+A multiply used twice can be computed once or folded into two instructions. The best choice for a second value in the same block can be different. Stage 02 should compare what would actually run, even when all the paths rejoin at a single output.
+
+## Two cases that expose the problem
+
+```text
+product = a * b
+left    = product + c
+right   = product + d
+result  = left ^ right
+```
+
+At revision `a6f0cbca04e54`, [Rust extraction](../../../source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/aegraph/dp_extract.rs) and the [Omega package](../../../source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph-dp-extract/dp_extract.omg) skip the reuse proposal for one output. For AArch64 with independent inputs, two multiply-adds and an XOR score 7. One multiply, two adds and the XOR score 6. The original code can already be shared. The final profitability check can keep it, so a missed proposal need not change the binary.
+
+Now keep both adds as outputs and add two more.
+
+```text
+shifted = x << 3
+third   = shifted + e
+fourth  = shifted + f
+```
+
+| AArch64 choice | Sum of latencies | Instructions | Longest dependency chain |
+| --- | ---: | ---: | ---: |
+| Fold both | 8 | 4 | 3 |
+| Materialize both | 8 | 6 | 4 |
+| Materialize only the shift | 9 | 5 | 3 |
+| Materialize only the product | 7 | 5 | 4 |
+
+These are model values with no spills or copies. The lowest sum adds an instruction and lengthens the dependency chain. Measure speed separately.
+
+## What the selector can know
+
+The tree pass charges a child once per parent. The second pass speculates that potentially shared children are free. Both can reuse values, and both emit each reachable class once. Neither assumption forces an instruction choice. Walking every alternative can count mutually exclusive uses. Walking only the winning instructions can hide the product inside two fused instructions. Treat possible sharing as a reason to **try** a plan. Charge the actual selected instructions when comparing plans.
+
+## Measured decision on 2026-12-11
+
+Keep the tree pass and a single speculative pass. Skip the second pass when every class has just one instruction choice. Otherwise inspect possible reuse even with one output. In the second pass discount the latency of a potentially ready child while retaining its reciprocal throughput cost as a tie-breaker. For the current Arm table this lets the multiply be shared and both shifts be folded. The final schedule charges every selected producer once. The heuristic can still miss choices on other cost tables and graphs.
+
+The [small-graph tests](../../../source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/aegraph/dag_tests.rs) use the target rewrite rules. They vary the number of multiply and shift uses independently from zero to three and either export the results separately or join them with XOR. They exclude empty graphs and redundant joins. The exhaustive reference walks the graph backwards, choosing one instruction per required class. It minimizes summed latency only. Its guards of 32 classes and 4,096 combinations protect the tests and impose no production search threshold.
+
+| Input at `a6f0cbca04e54` | Regions | Regions with alternatives | Baseline misses | Revised misses |
+| --- | ---: | ---: | ---: | ---: |
+| Synthetic AArch64 | 28 | — | 12 | 0 |
+| Synthetic x86-64 | 28 | — | 0 | 0 |
+| Windows x86-64 runtime kernels | 3,046 | 152 | 0 | 0 |
+| macOS Arm64 runtime kernels | 2,907 | 191 | 0 | 0 |
+| Windows x86-64 codegen_heavy | 197 | 10 | 0 | 0 |
+| macOS Arm64 codegen_heavy | 186 | 8 | 0 | 0 |
+
+The synthetic AArch64 misses cost 20 summed latency units in total. The compiler traces count visits, including repeated graphs and common library code. A temporary instrumented build compared both selectors with the exhaustive reference after saturation and before emission. All 6,336 workload regions fit the bounds, 361 had alternatives and **none changed selection**. These kernels give little reason to pay for wider search. They do not establish optimality on larger applications.
+
+A separate Omega program with runtime arguments produced a changed Arm64 binary. The body was
+
+```omega
+let product: u64 = seed *% iters;
+let left: u64 = product +% (seed ^ 123u64);
+let right: u64 = product +% (iters ^ 456u64);
+left ^ right
+```
+
+Disassembly changed from two `madd` instructions to one `mul` and two `add` instructions. Including the bias calculations, the score fell from 11 to 10 and the body grew by four bytes. LLVM 19.1 `llvm-mca` estimated block reciprocal throughput of 3.0 → 5.0 cycles on Apple M4 and 2.0 → 1.2 on Neoverse V2. These are opposing model predictions. Arm hardware timing remains open.
+
+## Windows runtime check
+
+On this i9-12900K, all five Omega kernel executables had identical SHA-256 hashes across the two release builds. All five passed the native/Psi comparison on each run. The elapsed times reflect run-to-run variation. The optional Rust lexer comparator also passed and does not use the selector.
+
+| Kernel | Baseline median (ms) | Revised median (ms) |
+| --- | ---: | ---: |
+| omega_lexer | 198.47 | 184.49 |
+| numerical | 43.85 | 44.42 |
+| aggregate_memory | 32.38 | 32.75 |
+| call_heavy | 60.24 | 58.06 |
+| simd | 4.47 | 5.41 |
+
+These are three-run `runtime/v1` measurements with the compiler sources held at `a6f0cbca04e54` apart from the selector changes. Both measurements preceded the final rebase. Keep the [hardware scorecard](../../benchmarks/windows_x86_64.md) as the broader baseline.
+
+## Next decision
+
+The current extractor compares summed latency plus a register penalty, then latency and reciprocal throughput. Emission separately checks legality and output copies, then compares latency, instruction count and peak live values. A lowering of the first score need not pass the second check. If larger workloads expose losses, rank all legal schedules together including copies and measure the effect on spills. Compare independent materialization choices to that same objective before investing in broader search. A [NOLTIS-style](https://llvm.org/pubs/2008-CGO-DagISel.pdf) decision would need to track which operations fused instructions cover. The current throughput tie-breaker does not force a cut in the graph.
+
+Keep loads, stores, calls, flags and trapping operations behind the existing safety boundaries. The [self-hosted target-operations pass](../../../source/subsystems/compiler/psi-to-native/pipeline/01_select/02_target-operations-to-target-operations/aegraph_dp.omg) is a separate implementation. Its multiply-add branch counts a match. Changing its counter would not demonstrate a changed instruction. Verify emission before claiming parity there.
+
+## Repeat the checks
+
+From a checkout with `mbx` and the Omega toolchain, run
+
+```text
+mbx test -p selected-instructions-to-selected-instructions --lib aegraph -- --nocapture
+omega build --compare-tests source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph-dp-extract/build.omg
+mbx build --release -p omega
+mbx xtask bench runtime --runs 3
+```
+
+The first command repeats the synthetic comparison. For a baseline run, use the same test file with the baseline extractor. The runtime command measures emitted programs. It excludes the temporary graph tracer. To inspect the Arm case, substitute the example body in a scratch copy of `run_numerical` from the numerical kernel, compile for `macos_arm64`, and inspect the function with `llvm-objdump -d`. For the static comparison, pass just its instructions before `ret` to `llvm-mca -mtriple=arm64-apple-darwin -mcpu=apple-m4 -iterations=100` and repeat with `-mcpu=neoverse-v2`.
+
+Retire this draft once the measured decisions and remaining limits live beside the selector.

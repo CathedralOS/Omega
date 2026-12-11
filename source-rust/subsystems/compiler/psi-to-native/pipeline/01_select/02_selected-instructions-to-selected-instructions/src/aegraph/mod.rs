@@ -12,16 +12,18 @@
   - Builds a flat-arena acyclic e-graph (`egraph.rs`), seeds Stage-03
     `ProvedValueRanges` intervals for 64-bit single-def entry parameters and
     single-def constant definitions, runs target-aware algebraic and
-    strength-reduction saturation (`rewrites.rs`), and compares multi-root
+    strength-reduction saturation (`rewrites.rs`), and compares single- and multi-root
     schedules using sharing-aware, register-pressure-aware extraction
     (`dp_extract.rs`).
-  - Re-emits a pure region only when the extracted plan strictly lowers total
-    cost (cycles + spill penalty), instruction count, or peak register pressure,
+  - Re-emits a pure region only when the extracted plan strictly lowers summed
+    latency, instruction count, or peak register pressure (in that order),
     preserving provenance and all `SelectedInstructionPlan` invariants.
 */
 
 #[cfg(test)]
 pub(crate) mod cost_calibrator;
+#[cfg(test)]
+mod dag_tests;
 pub(crate) mod dp_extract;
 pub(crate) mod egraph;
 mod known_bits;
@@ -3196,7 +3198,7 @@ mod tests {
 
     /// Helper: build a single-block leaf function with `n_params` 64-bit entry
     /// parameters (`v0..v{n-1}`), a body of instructions, and `ReturnScalar(ret_vreg)`.
-    fn build_single_block_fn(
+    pub(super) fn build_single_block_fn(
         target: NativeTarget,
         n_params: u32,
         extra_vregs: u32,

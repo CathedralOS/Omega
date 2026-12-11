@@ -176,7 +176,8 @@ machine child_cost(
             ClassCost {
                 ready: cost.ready,
                 cycle_cost: 0u32,
-                throughput_q4: 0u32,
+                // Keep execution cost on ties even when the value may be ready.
+                throughput_q4: cost.throughput_q4,
                 regs_needed: cost.regs_needed,
                 gpr_regs_needed: cost.gpr_regs_needed,
                 vec_regs_needed: cost.vec_regs_needed,
@@ -803,7 +804,7 @@ public machine solve_dp_roots(
     // The return value selects the proposal. The ordinary tree solution stays in tree.
     let ok: bool = solve_dp_extraction(topo, classes, nodes, model, tree);
     transition {
-        !ok || roots.length < 2u64 -> false,
+        !ok || roots.length == 0u64 -> false,
         _ -> {
             let seeded: bool = init_forest(roots, marks, shared, 0u64);
             transition {
