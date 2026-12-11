@@ -72,9 +72,12 @@ pub(crate) mod operator_spellings {
                         }
                     }
                 }
-                domain_rows.sort_unstable_by_key(|&(domain_offset, op_offset, _, _)| {
-                    (domain_offset, op_offset)
-                });
+                if domain_rows.len() > 1 {
+                    domain_rows.sort_unstable_by_key(|&(domain_offset, op_offset, _, _)| {
+                        (domain_offset, op_offset)
+                    });
+                }
+                rows.reserve(domain_rows.len());
                 rows.extend(domain_rows.into_iter().map(|(_, _, operator, domain)| {
                     OperatorSpellingRow::Domain { operator, domain }
                 }));
@@ -145,99 +148,19 @@ pub(crate) mod relationships {
                 }
         }
 
-        fn has_data_field_position_for_symbol(&self, symbol: SymbolHandle) -> bool {
-            use crate::source_state::spelled_declarations::roster_offset;
-            if !self.data_members_well_formed() {
-                return false;
-            }
-            let direct_members = self.tables.data_members.field_handles_for_symbol(symbol);
-            let payload_fields = self.tables.data_payload_fields.handles_for_symbol(symbol);
-            if direct_members.is_empty() && payload_fields.is_empty() {
-                return false;
-            }
-            let data_roster = self.roots.data_definitions;
-            let live_data = self
-                .tables
-                .data_definitions
-                .span_or_empty(data_roster)
-                .len() as u32;
-            if live_data == 0 {
-                return false;
-            }
-            for &member_handle in direct_members {
-                for &data_handle in self
-                    .tables
-                    .data_definitions
-                    .data_definitions_owning_member(member_handle)
-                {
-                    if roster_offset(data_roster, live_data, data_handle).is_none() {
-                        continue;
-                    }
-                    let definition = self.tables.data_definitions.get(data_handle);
-                    let live_members = self
-                        .tables
-                        .data_members
-                        .span_or_empty(definition.members)
-                        .len() as u32;
-                    if roster_offset(definition.members, live_members, member_handle).is_some() {
-                        return true;
-                    }
-                }
-            }
-            for &payload_handle in payload_fields {
-                for &member_handle in self
-                    .tables
-                    .data_members
-                    .variants_owning_payload(payload_handle)
-                {
-                    let DataMember::Variant(variant) = self.tables.data_members.get(member_handle)
-                    else {
-                        continue;
-                    };
-                    let live_payloads = self
-                        .tables
-                        .data_payload_fields
-                        .span_or_empty(variant.payload)
-                        .len() as u32;
-                    if roster_offset(variant.payload, live_payloads, payload_handle).is_none() {
-                        continue;
-                    }
-                    for &data_handle in self
-                        .tables
-                        .data_definitions
-                        .data_definitions_owning_member(member_handle)
-                    {
-                        if roster_offset(data_roster, live_data, data_handle).is_none() {
-                            continue;
-                        }
-                        let definition = self.tables.data_definitions.get(data_handle);
-                        let live_members = self
-                            .tables
-                            .data_members
-                            .span_or_empty(definition.members)
-                            .len() as u32;
-                        if roster_offset(definition.members, live_members, member_handle).is_some()
-                        {
-                            return true;
-                        }
-                    }
-                }
-            }
-            false
-        }
-
-        pub fn data_field_positions_for_symbol(
+        fn visit_data_field_positions_for_symbol(
             &self,
             symbol: SymbolHandle,
-        ) -> Vec<(u32, u32, u32)> {
+            mut visit: impl FnMut(u32, u32, u32) -> std::ops::ControlFlow<()>,
+        ) {
             use crate::source_state::spelled_declarations::roster_offset;
-            if !self.data_members_well_formed() {
-                return Vec::new();
-            }
             let direct_members = self.tables.data_members.field_handles_for_symbol(symbol);
             let payload_fields = self.tables.data_payload_fields.handles_for_symbol(symbol);
             if direct_members.is_empty() && payload_fields.is_empty() {
-                return Vec::new();
+                return;
+            }
+            if !self.data_members_well_formed() {
+                return;
             }
             let data_roster = self.roots.data_definitions;
             let live_data = self
@@ -246,9 +169,8 @@ pub(crate) mod relationships {
                 .span_or_empty(data_roster)
                 .len() as u32;
             if live_data == 0 {
-                return Vec::new();
+                return;
             }
-            let mut positions = Vec::with_capacity(direct_members.len() + payload_fields.len());
             for &member_handle in direct_members {
                 for &data_handle in self
                     .tables
@@ -267,8 +189,9 @@ pub(crate) mod relationships {
                         .len() as u32;
                     if let Some(member_offset) =
                         roster_offset(definition.members, live_members, member_handle)
+                        && visit(data_offset, member_offset, u32::MAX).is_break()
                     {
-                        positions.push((data_offset, member_offset, u32::MAX));
+                        return;
                     }
                 }
             }
@@ -309,12 +232,36 @@ pub(crate) mod relationships {
                             .len() as u32;
                         if let Some(member_offset) =
                             roster_offset(definition.members, live_members, member_handle)
+                            && visit(data_offset, member_offset, payload_offset).is_break()
                         {
-                            positions.push((data_offset, member_offset, payload_offset));
+                            return;
                         }
                     }
                 }
             }
+        }
+
+        fn has_data_field_position_for_symbol(&self, symbol: SymbolHandle) -> bool {
+            let mut found = false;
+            self.visit_data_field_positions_for_symbol(symbol, |_, _, _| {
+                found = true;
+                std::ops::ControlFlow::Break(())
+            });
+            found
+        }
+
+        pub fn data_field_positions_for_symbol(
+            &self,
+            symbol: SymbolHandle,
+        ) -> Vec<(u32, u32, u32)> {
+            let mut positions = Vec::new();
+            self.visit_data_field_positions_for_symbol(
+                symbol,
+                |data_offset, member_offset, payload_offset| {
+                    positions.push((data_offset, member_offset, payload_offset));
+                    std::ops::ControlFlow::Continue(())
+                },
+            );
             if positions.len() > 1 {
                 positions.sort_unstable();
                 positions.dedup();
@@ -348,13 +295,12 @@ pub(crate) mod relationships {
                 }
                 _ => return None,
             };
-            let positions = self.data_field_positions_for_symbol(symbol);
+            let data_definitions = self
+                .tables
+                .data_definitions
+                .span(self.roots.data_definitions)?;
             let field_at = |(data, member, payload): (u32, u32, u32)| {
-                let definition = self
-                    .tables
-                    .data_definitions
-                    .span(self.roots.data_definitions)?
-                    .get(data as usize)?;
+                let definition = data_definitions.get(data as usize)?;
                 let member = self
                     .tables
                     .data_members
@@ -369,32 +315,60 @@ pub(crate) mod relationships {
                         .get(payload as usize)
                 }
             };
-            match positions.as_slice() {
-                [only] => field_at(*only),
-                [first, rest @ ..] if is_state_requirement => {
-                    let canonical = field_at(*first)?;
-                    for position in rest {
-                        let other = field_at(*position)?;
-                        if other.symbol != canonical.symbol
-                            || other.identity != canonical.identity
-                            || other.relevance != canonical.relevance
-                        {
-                            return None;
+            let mut best: Option<((u32, u32, u32), &crate::source_state::data::DataField)> = None;
+            let mut invalid = false;
+            self.visit_data_field_positions_for_symbol(
+                symbol,
+                |data_offset, member_offset, payload_offset| {
+                    let pos = (data_offset, member_offset, payload_offset);
+                    match best {
+                        None => {
+                            let Some(field) = field_at(pos) else {
+                                invalid = true;
+                                return std::ops::ControlFlow::Break(());
+                            };
+                            best = Some((pos, field));
+                        }
+                        Some((best_pos, canonical)) => {
+                            if pos == best_pos {
+                                return std::ops::ControlFlow::Continue(());
+                            }
+                            if !is_state_requirement {
+                                invalid = true;
+                                return std::ops::ControlFlow::Break(());
+                            }
+                            let Some(other) = field_at(pos) else {
+                                invalid = true;
+                                return std::ops::ControlFlow::Break(());
+                            };
+                            if other.symbol != canonical.symbol
+                                || other.identity != canonical.identity
+                                || other.relevance != canonical.relevance
+                            {
+                                invalid = true;
+                                return std::ops::ControlFlow::Break(());
+                            }
+                            if pos < best_pos {
+                                best = Some((pos, other));
+                            }
                         }
                     }
-                    Some(canonical)
-                }
-                _ => None,
+                    std::ops::ControlFlow::Continue(())
+                },
+            );
+            if invalid {
+                return None;
             }
+            best.map(|(_, field)| field)
         }
 
         pub fn data_variant_position_for_symbol(&self, symbol: SymbolHandle) -> Option<(u32, u32)> {
             use crate::source_state::spelled_declarations::roster_offset;
-            if !self.data_members_well_formed() {
-                return None;
-            }
             let variants = self.tables.data_members.variant_handles_for_symbol(symbol);
             if variants.is_empty() {
+                return None;
+            }
+            if !self.data_members_well_formed() {
                 return None;
             }
             let data_roster = self.roots.data_definitions;
@@ -491,14 +465,24 @@ impl crate::source_state::TypedTrees {
         caller: symbols::SymbolHandle,
     ) -> impl Iterator<Item = &machine::Machine> {
         let mut owner = caller;
-        let mut visited = vec![owner];
+        let mut visited_inline = [owner; 4];
+        let mut visited_inline_len = 1usize;
+        let mut visited_overflow: Vec<SymbolHandle> = Vec::new();
         std::iter::from_fn(move || {
             owner = self.declaration_scope_parent(owner);
-            if !owner.is_valid() || visited.contains(&owner) {
+            if !owner.is_valid()
+                || visited_inline[..visited_inline_len].contains(&owner)
+                || visited_overflow.contains(&owner)
+            {
                 return None;
             }
             let declaration = self.machine_declaration_for_lexical_scope(owner)?;
-            visited.push(owner);
+            if visited_inline_len < visited_inline.len() {
+                visited_inline[visited_inline_len] = owner;
+                visited_inline_len += 1;
+            } else {
+                visited_overflow.push(owner);
+            }
             Some(declaration)
         })
         .fuse()
@@ -512,11 +496,12 @@ impl crate::source_state::TypedTrees {
         if !machine.is_valid() || !state.is_valid() {
             return None;
         }
+        let machines = self.machines();
         let mut found: Option<(u32, u32)> = None;
         self.visit_state_positions_for_symbol(state, |machine_position, state_position| {
             let candidate = (machine_position, state_position);
-            if self.machines().at(machine_position as usize).symbol == machine
-                && found.is_none_or(|best| candidate < best)
+            if found.is_none_or(|best| candidate < best)
+                && machines.at(machine_position as usize).symbol == machine
             {
                 found = Some(candidate);
             }
@@ -524,10 +509,10 @@ impl crate::source_state::TypedTrees {
         found.map(|(_, state_position)| state_position as usize)
     }
 
-    pub(crate) fn visit_state_positions_for_symbol(
+    fn visit_state_positions_for_symbol_until(
         &self,
         symbol: SymbolHandle,
-        mut visit: impl FnMut(u32, u32),
+        mut visit: impl FnMut(u32, u32) -> std::ops::ControlFlow<()>,
     ) {
         use crate::source_state::spelled_declarations::roster_offset;
         let candidates = self.tables.machine_states.handles_for_symbol(symbol);
@@ -553,11 +538,23 @@ impl crate::source_state::TypedTrees {
                     .span_or_empty(machine.states)
                     .len() as u32;
                 if let Some(state_offset) = roster_offset(machine.states, live_states, state_handle)
+                    && visit(machine_offset, state_offset).is_break()
                 {
-                    visit(machine_offset, state_offset);
+                    return;
                 }
             }
         }
+    }
+
+    pub(crate) fn visit_state_positions_for_symbol(
+        &self,
+        symbol: SymbolHandle,
+        mut visit: impl FnMut(u32, u32),
+    ) {
+        self.visit_state_positions_for_symbol_until(symbol, |machine_offset, state_offset| {
+            visit(machine_offset, state_offset);
+            std::ops::ControlFlow::Continue(())
+        });
     }
 
     pub(crate) fn state_positions_for_symbol(&self, symbol: SymbolHandle) -> Vec<(u32, u32)> {
@@ -580,6 +577,9 @@ impl crate::source_state::TypedTrees {
             .tables
             .machines
             .first_position_for_symbol(self.roots.machines, symbol);
+        if direct == Some(0) {
+            return Some(self.machines().at(0));
+        }
         let mut containing: Option<u32> = None;
         self.visit_state_positions_for_symbol(symbol, |machine_position, _| {
             if containing.is_none_or(|best| machine_position < best) {
@@ -613,14 +613,18 @@ impl crate::source_state::TypedTrees {
     ) -> Option<(&machine::Machine, &crate::source_state::state::State)> {
         let mut unique: Option<u32> = None;
         let mut duplicate = false;
-        self.visit_state_positions_for_symbol(symbol, |machine_offset, state_offset| {
+        self.visit_state_positions_for_symbol_until(symbol, |machine_offset, state_offset| {
             if state_offset == 0 {
                 match unique {
                     None => unique = Some(machine_offset),
                     Some(existing) if existing == machine_offset => {}
-                    Some(_) => duplicate = true,
+                    Some(_) => {
+                        duplicate = true;
+                        return std::ops::ControlFlow::Break(());
+                    }
                 }
             }
+            std::ops::ControlFlow::Continue(())
         });
         let machine_position = (!duplicate).then_some(unique).flatten()?;
         let machine = self.machines().at(machine_position as usize);
@@ -675,11 +679,10 @@ impl crate::source_state::TypedTrees {
         symbol: SymbolHandle,
         expected_name: &str,
     ) -> bool {
-        self.data_definition_by_symbol(symbol)
-            .is_some_and(|definition| {
-                definition.name.as_str() == expected_name
-                    && self.symbols.is_build_prelude_symbol(symbol)
-            })
+        self.symbols.is_build_prelude_symbol(symbol)
+            && self
+                .data_definition_by_symbol(symbol)
+                .is_some_and(|definition| definition.name.as_str() == expected_name)
     }
 
     pub fn unique_data_definition_by_symbol(

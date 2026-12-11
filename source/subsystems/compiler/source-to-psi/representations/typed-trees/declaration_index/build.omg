@@ -1,0 +1,8 @@
+use declaration_index_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_declaration_index" };
+    _ = builder.tests.group::<|tests|::DeclarationIndexTests::run>();
+}

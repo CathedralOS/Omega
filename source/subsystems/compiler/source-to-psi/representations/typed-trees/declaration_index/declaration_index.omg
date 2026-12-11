@@ -1,0 +1,427 @@
+// Pure-Omega port of typed-trees declaration index lookups:
+// roster offset checks, zero-allocation unique field resolution,
+// entry-machine and own-or-state machine selection, cycle-safe
+// enclosing-machine traversal, and minimum-position queries.
+
+public const NO_OFFSET: u64 = 18446744073709551615u64;
+public const DIRECT_FIELD_PAYLOAD: u64 = 4294967295u64;
+public const NO_SYMBOL: u64 = 0u64;
+
+public data HandleSpan [copy] {
+    start: u64;
+    count: u64;
+    generation: u64;
+}
+
+public data Handle [copy] {
+    index: u64;
+    generation: u64;
+}
+
+public data FieldPosition [copy] {
+    data_offset: u64;
+    member_offset: u64;
+    payload_offset: u64;
+}
+
+public data FieldRecord [copy] {
+    symbol: u64;
+    identity: u64;
+    relevance: u64;
+}
+
+public data UniqueFieldResolution [copy] {
+    found: bool;
+    canonical_index: u64;
+}
+
+public data EntryMachineResolution [copy] {
+    found: bool;
+    machine_offset: u64;
+}
+
+public data PairPosition [copy] {
+    found: bool;
+    first: u64;
+    second: u64;
+}
+
+public data EnclosingWalkResult [copy] {
+    count: u64;
+    truncated: bool;
+}
+
+public machine roster_offset(
+    roster: HandleSpan,
+    live_len: u64,
+    handle: Handle
+) -> u64
+    requires roster.start <= 1000000u64
+    requires roster.count <= 1000000u64
+    requires live_len <= 1000000u64
+    reaches none
+{
+    let effective_len: u64 = match live_len < roster.count {
+        true -> live_len,
+        false -> roster.count
+    };
+    match handle.generation == roster.generation && handle.index >= roster.start {
+        true -> {
+            let offset: u64 = handle.index - roster.start;
+            match offset < effective_len {
+                true -> offset,
+                false -> NO_OFFSET
+            }
+        },
+        false -> NO_OFFSET
+    }
+}
+
+public machine field_position_equal(
+    a: FieldPosition,
+    b: FieldPosition
+) -> bool
+    reaches none
+{
+    a.data_offset == b.data_offset && a.member_offset == b.member_offset && a.payload_offset == b.payload_offset
+}
+
+public machine field_position_less(
+    a: FieldPosition,
+    b: FieldPosition
+) -> bool
+    reaches none
+{
+    match a.data_offset < b.data_offset {
+        true -> true,
+        false ->
+            match a.data_offset > b.data_offset {
+                true -> false,
+                false ->
+                    match a.member_offset < b.member_offset {
+                        true -> true,
+                        false ->
+                            match a.member_offset > b.member_offset {
+                                true -> false,
+                                false -> a.payload_offset < b.payload_offset
+                            }
+                    }
+            }
+    }
+}
+
+public machine field_records_compatible(
+    a: FieldRecord,
+    b: FieldRecord
+) -> bool
+    reaches none
+{
+    a.symbol == b.symbol && a.identity == b.identity && a.relevance == b.relevance
+}
+
+machine unique_field_step(
+    positions: @[FieldPosition],
+    records: @[FieldRecord],
+    is_state_requirement: bool,
+    index: u64,
+    has_best: bool,
+    best_index: u64
+) -> UniqueFieldResolution
+    requires positions.length <= 1000000u64
+    requires records.length == positions.length
+    requires index <= positions.length
+    requires !has_best || best_index < positions.length
+    terminates?
+{
+    match index == positions.length {
+        true ->
+            UniqueFieldResolution {
+                found: has_best,
+                canonical_index: match has_best {
+                    true -> best_index,
+                    false -> NO_OFFSET
+                }
+            },
+        false ->
+            match has_best {
+                false -> unique_field_step(positions, records, is_state_requirement, index + 1u64, true, index),
+                true -> {
+                    let best_pos: FieldPosition = positions[best_index];
+                    let current_pos: FieldPosition = positions[index];
+                    match field_position_equal(current_pos, best_pos) {
+                        true -> unique_field_step(positions, records, is_state_requirement, index + 1u64, true, best_index),
+                        false ->
+                            match is_state_requirement {
+                                false -> UniqueFieldResolution { found: false, canonical_index: NO_OFFSET },
+                                true ->
+                                    match field_records_compatible(records[index], records[best_index]) {
+                                        false -> UniqueFieldResolution { found: false, canonical_index: NO_OFFSET },
+                                        true -> {
+                                            let next_best: u64 = match field_position_less(current_pos, best_pos) {
+                                                true -> index,
+                                                false -> best_index
+                                            };
+                                            unique_field_step(positions, records, is_state_requirement, index + 1u64, true, next_best)
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine unique_declared_field_from_positions(
+    positions: @[FieldPosition],
+    records: @[FieldRecord],
+    is_state_requirement: bool
+) -> UniqueFieldResolution
+    requires positions.length <= 1000000u64
+    requires records.length == positions.length
+    terminates?
+{
+    unique_field_step(positions, records, is_state_requirement, 0u64, false, 0u64)
+}
+
+machine min_offset_step(
+    offsets: @[u64],
+    index: u64,
+    best: u64
+) -> u64
+    requires offsets.length <= 1000000u64
+    requires index <= offsets.length
+    terminates?
+{
+    match index == offsets.length {
+        true -> best,
+        false -> {
+            let current: u64 = offsets[index];
+            let next_best: u64 = match current < best {
+                true -> current,
+                false -> best
+            };
+            min_offset_step(offsets, index + 1u64, next_best)
+        }
+    }
+}
+
+public machine machine_by_own_or_state_offset(
+    direct_offset: u64,
+    state_machine_offsets: @[u64]
+) -> u64
+    requires state_machine_offsets.length <= 1000000u64
+    terminates?
+{
+    match direct_offset == 0u64 {
+        true -> 0u64,
+        false -> min_offset_step(state_machine_offsets, 0u64, direct_offset)
+    }
+}
+
+machine unique_entry_machine_step(
+    machine_offsets: @[u64],
+    state_offsets: @[u64],
+    index: u64,
+    has_unique: bool,
+    unique_offset: u64
+) -> EntryMachineResolution
+    requires machine_offsets.length <= 1000000u64
+    requires state_offsets.length == machine_offsets.length
+    requires index <= machine_offsets.length
+    terminates?
+{
+    match index == machine_offsets.length {
+        true ->
+            EntryMachineResolution {
+                found: has_unique,
+                machine_offset: match has_unique {
+                    true -> unique_offset,
+                    false -> NO_OFFSET
+                }
+            },
+        false ->
+            match state_offsets[index] == 0u64 {
+                false -> unique_entry_machine_step(machine_offsets, state_offsets, index + 1u64, has_unique, unique_offset),
+                true -> {
+                    let candidate: u64 = machine_offsets[index];
+                    match has_unique {
+                        false -> unique_entry_machine_step(machine_offsets, state_offsets, index + 1u64, true, candidate),
+                        true ->
+                            match candidate == unique_offset {
+                                true -> unique_entry_machine_step(machine_offsets, state_offsets, index + 1u64, true, unique_offset),
+                                false -> EntryMachineResolution { found: false, machine_offset: NO_OFFSET }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine unique_machine_by_entry_state_offset(
+    machine_offsets: @[u64],
+    state_offsets: @[u64]
+) -> EntryMachineResolution
+    requires machine_offsets.length <= 1000000u64
+    requires state_offsets.length == machine_offsets.length
+    terminates?
+{
+    unique_entry_machine_step(machine_offsets, state_offsets, 0u64, false, 0u64)
+}
+
+machine slice_contains_step(
+    values: @[u64],
+    count: u64,
+    index: u64,
+    target: u64
+) -> bool
+    requires count <= values.length
+    requires values.length <= 1000000u64
+    requires index <= count
+    terminates?
+{
+    match index == count {
+        true -> false,
+        false ->
+            match values[index] == target {
+                true -> true,
+                false -> slice_contains_step(values, count, index + 1u64, target)
+            }
+    }
+}
+
+machine enclosing_machines_step(
+    caller: u64,
+    current: u64,
+    parent_of: @[u64],
+    is_machine: @[bool],
+    out_machines: @mutable [u64],
+    written: u64
+) -> EnclosingWalkResult
+    requires parent_of.length <= 1000000u64
+    requires is_machine.length == parent_of.length
+    requires out_machines.length <= 1000000u64
+    requires written <= out_machines.length
+    terminates?
+{
+    match current == NO_SYMBOL || current >= parent_of.length {
+        true -> EnclosingWalkResult { count: written, truncated: false },
+        false -> {
+            let next_owner: u64 = parent_of[current];
+            match next_owner == NO_SYMBOL || next_owner >= parent_of.length || next_owner == caller {
+                true -> EnclosingWalkResult { count: written, truncated: false },
+                false ->
+                    match slice_contains_step(@out_machines[..], written, 0u64, next_owner) {
+                        true -> EnclosingWalkResult { count: written, truncated: false },
+                        false ->
+                            match is_machine[next_owner] {
+                                false -> EnclosingWalkResult { count: written, truncated: false },
+                                true ->
+                                    match written == out_machines.length {
+                                        true -> EnclosingWalkResult { count: written, truncated: true },
+                                        false -> {
+                                            out_machines[written] = next_owner;
+                                            enclosing_machines_step(caller, next_owner, parent_of, is_machine, out_machines, written + 1u64)
+                                        }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine collect_enclosing_machines(
+    caller: u64,
+    parent_of: @[u64],
+    is_machine: @[bool],
+    out_machines: @mutable [u64]
+) -> EnclosingWalkResult
+    requires parent_of.length <= 1000000u64
+    requires is_machine.length == parent_of.length
+    requires out_machines.length <= 1000000u64
+    terminates?
+{
+    enclosing_machines_step(caller, caller, parent_of, is_machine, out_machines, 0u64)
+}
+
+machine best_const_offset_step(
+    roster: HandleSpan,
+    live_len: u64,
+    candidates: @[Handle],
+    index: u64,
+    best: u64
+) -> u64
+    requires roster.start <= 1000000u64
+    requires roster.count <= 1000000u64
+    requires live_len <= 1000000u64
+    requires candidates.length <= 1000000u64
+    requires index <= candidates.length
+    terminates?
+{
+    match index == candidates.length {
+        true -> best,
+        false -> {
+            let candidate_offset: u64 = roster_offset(roster, live_len, candidates[index]);
+            let next_best: u64 = match candidate_offset < best {
+                true -> candidate_offset,
+                false -> best
+            };
+            best_const_offset_step(roster, live_len, candidates, index + 1u64, next_best)
+        }
+    }
+}
+
+public machine best_const_evaluation_offset(
+    roster: HandleSpan,
+    live_len: u64,
+    candidates: @[Handle]
+) -> u64
+    requires roster.start <= 1000000u64
+    requires roster.count <= 1000000u64
+    requires live_len <= 1000000u64
+    requires candidates.length <= 1000000u64
+    terminates?
+{
+    best_const_offset_step(roster, live_len, candidates, 0u64, NO_OFFSET)
+}
+
+machine best_pair_step(
+    firsts: @[u64],
+    seconds: @[u64],
+    index: u64,
+    has_best: bool,
+    best_first: u64,
+    best_second: u64
+) -> PairPosition
+    requires firsts.length <= 1000000u64
+    requires seconds.length == firsts.length
+    requires index <= firsts.length
+    terminates?
+{
+    match index == firsts.length {
+        true -> PairPosition { found: has_best, first: best_first, second: best_second },
+        false -> {
+            let f: u64 = firsts[index];
+            let s: u64 = seconds[index];
+            let better: bool = match has_best {
+                false -> true,
+                true -> f < best_first || (f == best_first && s < best_second)
+            };
+            match better {
+                true -> best_pair_step(firsts, seconds, index + 1u64, true, f, s),
+                false -> best_pair_step(firsts, seconds, index + 1u64, has_best, best_first, best_second)
+            }
+        }
+    }
+}
+
+public machine best_trait_signature_position(
+    trait_offsets: @[u64],
+    sig_offsets: @[u64]
+) -> PairPosition
+    requires trait_offsets.length <= 1000000u64
+    requires sig_offsets.length == trait_offsets.length
+    terminates?
+{
+    best_pair_step(trait_offsets, sig_offsets, 0u64, false, 0u64, 0u64)
+}
