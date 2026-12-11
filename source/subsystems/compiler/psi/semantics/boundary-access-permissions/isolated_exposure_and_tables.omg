@@ -1,0 +1,456 @@
+/*
+Semantics/boundary-access-permissions/isolated_exposure_and_tables.omg:
+1:1 Omega port of:
+- `isolated_requirement.rs` DFS exposure propagation and candidate filtering
+  over a flat sorted position set,
+- `operation_permissions.rs` sorted `visited` cycle/completion table for
+  `subject()` and `origin_is_ungoverned()`, and
+- `operation_permissions.rs` sorted `separately_callable` helper filtering.
+*/
+
+public const IE_MAX_NODES: u64 = 32u64;
+public const IE_MAX_WORK: u64 = 64u64;
+
+public const VISIT_NEW: u8 = 0u8;
+public const VISIT_CYCLE: u8 = 1u8;
+public const VISIT_DONE: u8 = 2u8;
+public const VISIT_FULL: u8 = 3u8;
+
+public data FlowEdge [copy] {
+    from: u64;
+    target: u64;
+}
+
+public data CandidateRow [copy] {
+    position: u64;
+    payload: u64;
+}
+
+public data ExposedSet [copy] {
+    positions: [u64; 32];
+    len: u64;
+}
+
+public data SubjectVisitRow [copy] {
+    subject_id: u64;
+    completed: bool;
+}
+
+public data SubjectVisitTable [copy] {
+    rows: [SubjectVisitRow; 32];
+    len: u64;
+}
+
+machine u64_lower_bound(
+    xs: @[u64],
+    lo: u64,
+    span: u64,
+    target: u64
+) -> u64
+    requires lo <= xs.length && span <= xs.length - lo
+    reaches none
+    terminates by span
+{
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < xs.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    match xs[mid] < target {
+                        true -> u64_lower_bound(xs, mid + 1u64, span_m1 - half, target),
+                        false -> u64_lower_bound(xs, lo, half, target)
+                    }
+                },
+                false -> lo
+            }
+        }
+    }
+}
+
+public machine sorted_u64_contains(
+    xs: @[u64],
+    target: u64
+) -> bool
+    reaches none
+{
+    let pos: u64 = u64_lower_bound(xs, 0u64, xs.length, target);
+    match pos < xs.length {
+        true -> xs[pos] == target,
+        false -> false
+    }
+}
+
+machine exposed_shift_right(
+    set: @mutable ExposedSet,
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < IE_MAX_NODES
+    reaches none
+    terminates by cur - pos
+{
+    transition cur > pos {
+        true -> {
+            set.positions[cur] = set.positions[cur - 1u64];
+            exposed_shift_right(set, pos, cur - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine exposed_reset(
+    set: @mutable ExposedSet
+)
+    reaches none
+{
+    set.len = 0u64;
+}
+
+public machine exposed_contains(
+    set: @ExposedSet,
+    pos_id: u64
+) -> bool
+    reaches none
+{
+    let len: u64 = set.len;
+    transition len > 0u64 && len <= IE_MAX_NODES {
+        true -> sorted_u64_contains(@set.positions[0u64..len], pos_id),
+        _ -> false
+    }
+}
+
+public machine exposed_insert(
+    set: @mutable ExposedSet,
+    pos_id: u64
+) -> bool
+    reaches none
+{
+    let len: u64 = set.len;
+    transition len <= IE_MAX_NODES {
+        true -> {
+            let pos: u64 = u64_lower_bound(@set.positions[0u64..len], 0u64, len, pos_id);
+            let hit: bool = match pos < len {
+                true -> set.positions[pos] == pos_id,
+                _ -> false
+            };
+            transition hit {
+                true -> false,
+                _ -> {
+                    transition len < IE_MAX_NODES && pos <= len {
+                        true -> {
+                            exposed_shift_right(set, pos, len);
+                            set.positions[pos] = pos_id;
+                            set.len = len + 1u64;
+                            true
+                        },
+                        _ -> false
+                    }
+                }
+            }
+        },
+        _ -> false
+    }
+}
+
+machine push_successors_loop(
+    edges: @[FlowEdge],
+    from_pos: u64,
+    edge_idx: u64,
+    stack: @mutable [u64],
+    sp: u64
+) -> u64
+    requires edge_idx <= edges.length && sp <= stack.length
+    ensures result <= stack.length
+    reaches none
+    terminates by edges.length - edge_idx
+{
+    transition edge_idx < edges.length {
+        true -> {
+            let e: FlowEdge = edges[edge_idx];
+            transition e.from == from_pos && sp < stack.length {
+                true -> {
+                    stack[sp] = e.target;
+                    push_successors_loop(edges, from_pos, edge_idx + 1u64, stack, sp + 1u64)
+                },
+                _ -> push_successors_loop(edges, from_pos, edge_idx + 1u64, stack, sp)
+            }
+        },
+        _ -> sp
+    }
+}
+
+machine propagate_dfs_loop(
+    edges: @[FlowEdge],
+    exposed: @mutable ExposedSet,
+    stack: @mutable [u64],
+    sp: u64,
+    fuel: u64
+)
+    requires sp <= stack.length
+    reaches none
+    terminates by fuel
+{
+    transition fuel == 0u64 || sp == 0u64 {
+        true -> {
+        },
+        _ -> {
+            let next_sp: u64 = sp - 1u64;
+            let cur: u64 = stack[next_sp];
+            transition exposed_insert(exposed, cur) {
+                true -> {
+                    let pushed_sp: u64 = push_successors_loop(edges, cur, 0u64, stack, next_sp);
+                    propagate_dfs_loop(edges, exposed, stack, pushed_sp, fuel - 1u64)
+                },
+                _ -> propagate_dfs_loop(edges, exposed, stack, next_sp, fuel - 1u64)
+            }
+        }
+    }
+}
+
+machine seed_stack_loop(
+    seeds: @[u64],
+    idx: u64,
+    stack: @mutable [u64],
+    sp: u64
+) -> u64
+    requires idx <= seeds.length && sp <= stack.length
+    ensures result <= stack.length
+    reaches none
+    terminates by seeds.length - idx
+{
+    transition idx < seeds.length && sp < stack.length {
+        true -> {
+            stack[sp] = seeds[idx];
+            seed_stack_loop(seeds, idx + 1u64, stack, sp + 1u64)
+        },
+        _ -> sp
+    }
+}
+
+machine filter_candidates_loop(
+    candidates: @mutable [CandidateRow],
+    exposed: @ExposedSet,
+    read_idx: u64,
+    write_idx: u64,
+    len: u64
+) -> u64
+    requires len <= candidates.length && read_idx <= len && write_idx <= len
+    ensures result <= len
+    reaches none
+    terminates by len - read_idx
+{
+    match read_idx >= len || write_idx >= len {
+        true -> write_idx,
+        false -> {
+            let row: CandidateRow = candidates[read_idx];
+            match exposed_contains(exposed, row.position) {
+                true -> filter_candidates_loop(candidates, exposed, read_idx + 1u64, write_idx, len),
+                false -> {
+                    candidates[write_idx] = row;
+                    filter_candidates_loop(candidates, exposed, read_idx + 1u64, write_idx + 1u64, len)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors Rust `isolated_requirement.rs`: propagates DFS exposure from `seeds`
+// across `edges` and compacts `candidates` in place, returning the remaining count.
+public machine propagate_exposure_and_filter_candidates(
+    seeds: @[u64],
+    edges: @[FlowEdge],
+    candidates: @mutable [CandidateRow],
+    cand_len: u64
+) -> u64
+    requires cand_len <= candidates.length
+    ensures result <= cand_len
+    reaches none
+{
+    mutable exposed: ExposedSet;
+    exposed_reset(@mutable exposed);
+    mutable stack: [u64; 64];
+    let sp: u64 = seed_stack_loop(seeds, 0u64, @mutable stack[..], 0u64);
+    propagate_dfs_loop(edges, @mutable exposed, @mutable stack[..], sp, IE_MAX_WORK);
+    filter_candidates_loop(candidates, @exposed, 0u64, 0u64, cand_len)
+}
+
+public machine visit_table_reset(
+    tbl: @mutable SubjectVisitTable
+)
+    reaches none
+{
+    tbl.len = 0u64;
+}
+
+machine visit_lower_bound(
+    rows: @[SubjectVisitRow],
+    lo: u64,
+    span: u64,
+    target_id: u64
+) -> u64
+    requires lo <= rows.length && span <= rows.length - lo
+    reaches none
+    terminates by span
+{
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < rows.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    match rows[mid].subject_id < target_id {
+                        true -> visit_lower_bound(rows, mid + 1u64, span_m1 - half, target_id),
+                        false -> visit_lower_bound(rows, lo, half, target_id)
+                    }
+                },
+                false -> lo
+            }
+        }
+    }
+}
+
+machine visit_shift_right(
+    tbl: @mutable SubjectVisitTable,
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < IE_MAX_NODES
+    reaches none
+    terminates by cur - pos
+{
+    transition cur > pos {
+        true -> {
+            tbl.rows[cur] = tbl.rows[cur - 1u64];
+            visit_shift_right(tbl, pos, cur - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+// Mirrors `operation_permissions.rs` `visited` cycle/completion state table:
+// returns VISIT_DONE if already completed, VISIT_CYCLE if active (in-progress),
+// or inserts `(subject_id, mark_completed_immediately)` and returns VISIT_NEW.
+public machine visit_enter(
+    tbl: @mutable SubjectVisitTable,
+    subject_id: u64,
+    completed_immediately: bool
+) -> u8
+    reaches none
+{
+    let len: u64 = tbl.len;
+    transition len <= IE_MAX_NODES {
+        true -> {
+            let pos: u64 = visit_lower_bound(@tbl.rows[0u64..len], 0u64, len, subject_id);
+            transition pos < len {
+                true -> {
+                    let row: SubjectVisitRow = tbl.rows[pos];
+                    transition row.subject_id == subject_id {
+                        true -> {
+                            match row.completed {
+                                true -> VISIT_DONE,
+                                false -> VISIT_CYCLE
+                            }
+                        },
+                        _ -> {
+                            transition len < IE_MAX_NODES {
+                                true -> {
+                                    visit_shift_right(tbl, pos, len);
+                                    tbl.rows[pos] = SubjectVisitRow { subject_id: subject_id, completed: completed_immediately };
+                                    tbl.len = len + 1u64;
+                                    VISIT_NEW
+                                },
+                                _ -> VISIT_FULL
+                            }
+                        }
+                    }
+                },
+                _ -> {
+                    transition len < IE_MAX_NODES && pos <= len {
+                        true -> {
+                            visit_shift_right(tbl, pos, len);
+                            tbl.rows[pos] = SubjectVisitRow { subject_id: subject_id, completed: completed_immediately };
+                            tbl.len = len + 1u64;
+                            VISIT_NEW
+                        },
+                        _ -> VISIT_FULL
+                    }
+                }
+            }
+        },
+        _ -> VISIT_FULL
+    }
+}
+
+public machine visit_complete(
+    tbl: @mutable SubjectVisitTable,
+    subject_id: u64
+) -> bool
+    reaches none
+{
+    let len: u64 = tbl.len;
+    transition len <= IE_MAX_NODES {
+        true -> {
+            let pos: u64 = visit_lower_bound(@tbl.rows[0u64..len], 0u64, len, subject_id);
+            transition pos < len {
+                true -> {
+                    transition tbl.rows[pos].subject_id == subject_id {
+                        true -> {
+                            tbl.rows[pos].completed = true;
+                            true
+                        },
+                        _ -> false
+                    }
+                },
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+machine filter_helpers_loop(
+    helpers: @mutable [u64],
+    separately_callable: @[u64],
+    read_idx: u64,
+    write_idx: u64,
+    len: u64
+) -> u64
+    requires len <= helpers.length && read_idx <= len && write_idx <= len
+    ensures result <= len
+    reaches none
+    terminates by len - read_idx
+{
+    match read_idx >= len || write_idx >= len {
+        true -> write_idx,
+        false -> {
+            let id: u64 = helpers[read_idx];
+            match sorted_u64_contains(separately_callable, id) {
+                true -> filter_helpers_loop(helpers, separately_callable, read_idx + 1u64, write_idx, len),
+                false -> {
+                    helpers[write_idx] = id;
+                    filter_helpers_loop(helpers, separately_callable, read_idx + 1u64, write_idx + 1u64, len)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors Rust `operation_permissions.rs` `private_helpers.retain(|id| separately_callable.binary_search(id).is_err())`.
+public machine filter_private_helpers(
+    helpers: @mutable [u64],
+    helper_len: u64,
+    separately_callable: @[u64]
+) -> u64
+    requires helper_len <= helpers.length
+    ensures result <= helper_len
+    reaches none
+{
+    filter_helpers_loop(helpers, separately_callable, 0u64, 0u64, helper_len)
+}
