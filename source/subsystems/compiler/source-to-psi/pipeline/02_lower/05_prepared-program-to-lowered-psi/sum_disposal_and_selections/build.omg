@@ -1,0 +1,8 @@
+use sum_disposal_and_selections_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage05_sum_disposal_and_selections" };
+    _ = builder.tests.group::<|sum_disposal_and_selections_test|::Stage05SumDisposalAndSelectionsTests::run>();
+}

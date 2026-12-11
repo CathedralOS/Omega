@@ -1,0 +1,354 @@
+// Stage 05 unmatched-sum disposal reachability and eligible machine filtering.
+// Mirrors source-rust/.../05_prepared-typed-trees-to-lowered-program/src/elaboration/sum_disposal.rs.
+
+public const DISPOSAL_ABSENT: u32 = 4294967295u32;
+
+public const SHAPE_RECORD: u32 = 0u32;
+public const SHAPE_SUM: u32 = 1u32;
+public const SHAPE_MIXED: u32 = 2u32;
+public const SHAPE_FIXED_ARRAY: u32 = 3u32;
+
+public data StructuralTypeSummary [copy] {
+    type_identifier: u32;
+    shape_kind: u32;
+    has_nominal_cleanup: bool;
+    no_code_affine_cleanup: bool;
+    descriptor_cleanup: bool;
+    field_start: u32;
+    field_count: u32;
+    array_element_type: u32;
+}
+
+public data StructuralFieldEdge [copy] {
+    is_erased: bool;
+    is_structural_child: bool;
+    child_type_identifier: u32;
+}
+
+public data MachinePlaceSpan [copy] {
+    place_start: u32;
+    place_count: u32;
+}
+
+public data CleanupReachabilityResult [copy] {
+    is_densely_indexed: bool;
+    any_type_needs_case_cleanup: bool;
+}
+
+// Check that structural types are densely indexed (`id == slot + 1`), seed
+// Sum/Mixed types requiring component cleanup, and propagate transitively
+// across non-erased structural fields and fixed-array elements into `type_flags`.
+public machine propagate_case_cleanup_types(
+    types: @[StructuralTypeSummary],
+    fields: @[StructuralFieldEdge],
+    type_flags: @mutable [bool]
+) -> CleanupReachabilityResult
+    terminates?
+{
+    match verify_dense_and_seed(types, type_flags, 0u64, false) {
+        0u32 -> CleanupReachabilityResult {
+                is_densely_indexed: false,
+                any_type_needs_case_cleanup: false
+            },
+        1u32 -> CleanupReachabilityResult { is_densely_indexed: true, any_type_needs_case_cleanup: false },
+        _ -> {
+            run_fixed_point(types, fields, type_flags, types.length);
+            CleanupReachabilityResult { is_densely_indexed: true, any_type_needs_case_cleanup: true }
+        }
+    }
+
+    // Returns 0 if non-dense, 1 if dense with no seeds, 2 if dense with at least one seed.
+    machine verify_dense_and_seed(
+        types: @[StructuralTypeSummary],
+        type_flags: @mutable [bool],
+        type_index: u64,
+        saw_seed: bool
+    ) -> u32
+        terminates?
+    {
+        transition type_index >= types.length || type_index >= type_flags.length {
+            true ->
+                match type_index < types.length {
+                    true -> 0u32,
+                    false ->
+                        match saw_seed {
+                            true -> 2u32,
+                            false -> 1u32
+                        }
+                },
+            false -> {
+                let declaration: StructuralTypeSummary = types[type_index];
+                let expected_identifier: u64 = type_index +% 1u64;
+                match (declaration.type_identifier as u64) != expected_identifier {
+                    true -> 0u32,
+                    false -> {
+                        let is_sum_or_mixed: bool = declaration.shape_kind == SHAPE_SUM || declaration.shape_kind == SHAPE_MIXED;
+                        let needs_component_cleanup: bool = (declaration.no_code_affine_cleanup == false) || (declaration.descriptor_cleanup == false);
+                        let is_direct_seed: bool = is_sum_or_mixed && (declaration.has_nominal_cleanup == false) && needs_component_cleanup;
+                        type_flags[type_index] = is_direct_seed;
+                        verify_dense_and_seed(types, type_flags, type_index +% 1u64, saw_seed || is_direct_seed)
+                    }
+                }
+            }
+        }
+    }
+
+    machine child_type_has_cleanup(
+        type_flags: @[bool],
+        child_type_identifier: u32
+    ) -> bool {
+        transition child_type_identifier == 0u32 {
+            true -> true,
+            false -> {
+                let child_slot: u64 = (child_type_identifier - 1u32) as u64;
+                transition child_slot >= type_flags.length {
+                    true -> true,
+                    false -> type_flags[child_slot]
+                }
+            }
+        }
+    }
+
+    machine fields_have_cleanup(
+        fields: @[StructuralFieldEdge],
+        type_flags: @[bool],
+        field_offset: u64,
+        remaining_count: u64
+    ) -> bool
+        terminates?
+    {
+        transition remaining_count == 0u64 || field_offset >= fields.length {
+            true -> false,
+            false -> {
+                let field: StructuralFieldEdge = fields[field_offset];
+                let hit: bool = (field.is_erased == false) && field.is_structural_child && child_type_has_cleanup(type_flags, field.child_type_identifier);
+                match hit {
+                    true -> true,
+                    false -> fields_have_cleanup(fields, type_flags, field_offset +% 1u64, remaining_count - 1u64)
+                }
+            }
+        }
+    }
+
+    machine sweep_once(
+        types: @[StructuralTypeSummary],
+        fields: @[StructuralFieldEdge],
+        type_flags: @mutable [bool],
+        type_index: u64,
+        changed: bool
+    ) -> bool
+        terminates?
+    {
+        transition type_index >= types.length || type_index >= type_flags.length {
+            true -> changed,
+            false ->
+                match type_flags[type_index] {
+                    true -> sweep_once(types, fields, type_flags, type_index +% 1u64, changed),
+                    false -> {
+                        let declaration: StructuralTypeSummary = types[type_index];
+                        let field_hit: bool = fields_have_cleanup(fields, @type_flags[..], declaration.field_start as u64, declaration.field_count as u64);
+                        let array_hit: bool = declaration.shape_kind == SHAPE_FIXED_ARRAY && child_type_has_cleanup(
+                            @type_flags[..],
+                            declaration.array_element_type
+                        );
+                        match field_hit || array_hit {
+                            true -> {
+                                type_flags[type_index] = true;
+                                sweep_once(types, fields, type_flags, type_index +% 1u64, true)
+                            },
+                            false -> sweep_once(types, fields, type_flags, type_index +% 1u64, changed)
+                        }
+                    }
+                }
+        }
+    }
+
+    machine run_fixed_point(
+        types: @[StructuralTypeSummary],
+        fields: @[StructuralFieldEdge],
+        type_flags: @mutable [bool],
+        remaining_rounds: u64
+    )
+        terminates?
+    {
+        transition remaining_rounds == 0u64 {
+            true -> {
+            },
+            false -> {
+                let changed: bool = sweep_once(types, fields, type_flags, 0u64, false);
+                match changed {
+                    false -> {
+                    },
+                    true -> run_fixed_point(types, fields, type_flags, remaining_rounds - 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mark machines eligible for unmatched-sum expansion in O(K) when `has_subset_filter`
+// is true (scanning only `allowed_machine_slots`), or O(M) otherwise. Returns true if
+// at least one machine is eligible.
+public machine mark_eligible_machines(
+    machines: @[MachinePlaceSpan],
+    place_types: @[u32],
+    type_flags: @[bool],
+    has_dense_type_flags: bool,
+    has_subset_filter: bool,
+    allowed_machine_slots: @[u32],
+    eligible_flags: @mutable [bool]
+) -> bool
+    terminates?
+{
+    clear_flags(eligible_flags, 0u64);
+    match has_subset_filter {
+        true -> mark_subset(machines, place_types, type_flags, has_dense_type_flags, allowed_machine_slots, 0u64, eligible_flags, false),
+        false -> mark_all(machines, place_types, type_flags, has_dense_type_flags, 0u64, eligible_flags, false)
+    }
+
+    machine clear_flags(
+        eligible_flags: @mutable [bool],
+        flag_index: u64
+    )
+        terminates?
+    {
+        transition flag_index >= eligible_flags.length {
+            true -> {
+            },
+            false -> {
+                eligible_flags[flag_index] = false;
+                clear_flags(eligible_flags, flag_index +% 1u64)
+            }
+        }
+    }
+
+    machine places_need_cleanup(
+        place_types: @[u32],
+        type_flags: @[bool],
+        place_offset: u64,
+        remaining_count: u64
+    ) -> bool
+        terminates?
+    {
+        transition remaining_count == 0u64 || place_offset >= place_types.length {
+            true -> false,
+            false -> {
+                let type_identifier: u32 = place_types[place_offset];
+                transition type_identifier == 0u32 {
+                    true -> true,
+                    false -> {
+                        let type_slot: u64 = (type_identifier - 1u32) as u64;
+                        transition type_slot >= type_flags.length {
+                            true -> true,
+                            false ->
+                                match type_flags[type_slot] {
+                                    true -> true,
+                                    false -> places_need_cleanup(place_types, type_flags, place_offset +% 1u64, remaining_count - 1u64)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine machine_is_eligible(
+        span: MachinePlaceSpan,
+        place_types: @[u32],
+        type_flags: @[bool],
+        has_dense_type_flags: bool
+    ) -> bool
+        terminates?
+    {
+        match span.place_count == 0u32 {
+            true -> false,
+            false ->
+                match has_dense_type_flags {
+                    false -> true,
+                    true -> places_need_cleanup(place_types, type_flags, span.place_start as u64, span.place_count as u64)
+                }
+        }
+    }
+
+    machine mark_subset(
+        machines: @[MachinePlaceSpan],
+        place_types: @[u32],
+        type_flags: @[bool],
+        has_dense_type_flags: bool,
+        allowed_machine_slots: @[u32],
+        allowed_index: u64,
+        eligible_flags: @mutable [bool],
+        any_eligible: bool
+    ) -> bool
+        terminates?
+    {
+        transition allowed_index >= allowed_machine_slots.length {
+            true -> any_eligible,
+            false -> {
+                let machine_slot: u64 = allowed_machine_slots[allowed_index] as u64;
+                transition machine_slot >= machines.length || machine_slot >= eligible_flags.length {
+                    true ->
+                        mark_subset(
+                            machines,
+                            place_types,
+                            type_flags,
+                            has_dense_type_flags,
+                            allowed_machine_slots,
+                            allowed_index +% 1u64,
+                            eligible_flags,
+                            any_eligible
+                        ),
+                    false ->
+                        match eligible_flags[machine_slot] {
+                            true ->
+                                mark_subset(
+                                    machines,
+                                    place_types,
+                                    type_flags,
+                                    has_dense_type_flags,
+                                    allowed_machine_slots,
+                                    allowed_index +% 1u64,
+                                    eligible_flags,
+                                    true
+                                ),
+                            false -> {
+                                let is_eligible: bool = machine_is_eligible(machines[machine_slot], place_types, type_flags, has_dense_type_flags);
+                                eligible_flags[machine_slot] = is_eligible;
+                                mark_subset(
+                                    machines,
+                                    place_types,
+                                    type_flags,
+                                    has_dense_type_flags,
+                                    allowed_machine_slots,
+                                    allowed_index +% 1u64,
+                                    eligible_flags,
+                                    any_eligible || is_eligible
+                                )
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine mark_all(
+        machines: @[MachinePlaceSpan],
+        place_types: @[u32],
+        type_flags: @[bool],
+        has_dense_type_flags: bool,
+        machine_index: u64,
+        eligible_flags: @mutable [bool],
+        any_eligible: bool
+    ) -> bool
+        terminates?
+    {
+        transition machine_index >= machines.length || machine_index >= eligible_flags.length {
+            true -> any_eligible,
+            false -> {
+                let is_eligible: bool = machine_is_eligible(machines[machine_index], place_types, type_flags, has_dense_type_flags);
+                eligible_flags[machine_index] = is_eligible;
+                mark_all(machines, place_types, type_flags, has_dense_type_flags, machine_index +% 1u64, eligible_flags, any_eligible || is_eligible)
+            }
+        }
+    }
+}

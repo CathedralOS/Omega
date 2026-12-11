@@ -1,0 +1,136 @@
+// Stage 05 provider selection / export validation and sorted realization-symbol lookup.
+// Mirrors source-rust/.../05_prepared-typed-trees-to-lowered-program/src/declare/{provider_selections.rs,selected.rs}.
+
+public const SELECTION_ABSENT: u32 = 4294967295u32;
+
+public const PROVIDER_ROW_KIND_SELECTION: u32 = 0u32;
+public const PROVIDER_ROW_KIND_EXPORT: u32 = 1u32;
+
+public const PROVIDER_VALIDATION_OK: u32 = 0u32;
+public const PROVIDER_VALIDATION_INVALID_IDENTITY: u32 = 1u32;
+public const PROVIDER_VALIDATION_DUPLICATE_EXPORT: u32 = 2u32;
+public const PROVIDER_VALIDATION_DUPLICATE_SELECTION: u32 = 3u32;
+
+public data SourceProviderRow [copy] {
+    row_kind: u32;
+    target_slot_identifier: u32;
+    schema_declaration_identifier: u32;
+    schema_application_identifier: u32;
+    has_valid_provider_identity: bool;
+    has_valid_provider_declaration: bool;
+    has_valid_schema_declaration: bool;
+    surface_matches_schema_application: bool;
+    has_empty_provider_application: bool;
+}
+
+public data RealizationMachineEntry [copy] {
+    realization_symbol: u32;
+    machine_identifier: u32;
+}
+
+// Validate provider selection and export rows for exact normalized identities,
+// rejecting duplicate export `(schema_declaration, schema_application)` rows
+// and duplicate selection `(target_slot, schema_declaration, schema_application)` rows.
+public machine validate_provider_selection_rows(
+    rows: @[SourceProviderRow]
+) -> u32
+    terminates?
+{
+    scan_rows(rows, 0u64)
+
+    machine has_earlier_duplicate(
+        rows: @[SourceProviderRow],
+        current_index: u64,
+        candidate: SourceProviderRow,
+        previous_index: u64
+    ) -> bool
+        terminates?
+    {
+        transition previous_index >= current_index || previous_index >= rows.length {
+            true -> false,
+            false -> {
+                let earlier: SourceProviderRow = rows[previous_index];
+                let same_schema: bool = earlier.schema_declaration_identifier == candidate.schema_declaration_identifier && earlier.schema_application_identifier == candidate.schema_application_identifier;
+                let duplicate: bool = match candidate.row_kind == PROVIDER_ROW_KIND_EXPORT {
+                    true -> earlier.row_kind == PROVIDER_ROW_KIND_EXPORT && same_schema,
+                    false ->
+                        earlier.row_kind == PROVIDER_ROW_KIND_SELECTION && earlier.target_slot_identifier == candidate.target_slot_identifier
+                            && same_schema
+                };
+                match duplicate {
+                    true -> true,
+                    false -> has_earlier_duplicate(rows, current_index, candidate, previous_index +% 1u64)
+                }
+            }
+        }
+    }
+
+    machine scan_rows(
+        rows: @[SourceProviderRow],
+        row_index: u64
+    ) -> u32
+        terminates?
+    {
+        transition row_index >= rows.length {
+            true -> PROVIDER_VALIDATION_OK,
+            false -> {
+                let row: SourceProviderRow = rows[row_index];
+                let identity_valid: bool = row.has_valid_provider_identity && row.has_valid_provider_declaration && row.has_valid_schema_declaration
+                    && row.surface_matches_schema_application && (row.has_empty_provider_application == false);
+                match identity_valid {
+                    false -> PROVIDER_VALIDATION_INVALID_IDENTITY,
+                    true ->
+                        match has_earlier_duplicate(rows, row_index, row, 0u64) {
+                            true ->
+                                match row.row_kind == PROVIDER_ROW_KIND_EXPORT {
+                                    true -> PROVIDER_VALIDATION_DUPLICATE_EXPORT,
+                                    false -> PROVIDER_VALIDATION_DUPLICATE_SELECTION
+                                },
+                            false -> scan_rows(rows, row_index +% 1u64)
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Binary search sorted `(realization_symbol, machine_identifier)` entries in O(log M)
+// to resolve an applied operation's physical machine without linear symbol scans.
+public machine lookup_machine_by_realization_symbol(
+    sorted_entries: @[RealizationMachineEntry],
+    target_symbol: u32
+) -> u32
+    terminates?
+{
+    search_entries(sorted_entries, target_symbol, 0u64, sorted_entries.length)
+
+    machine search_entries(
+        sorted_entries: @[RealizationMachineEntry],
+        target_symbol: u32,
+        low: u64,
+        high: u64
+    ) -> u32
+        terminates?
+    {
+        transition low >= high {
+            true -> SELECTION_ABSENT,
+            false -> {
+                let middle: u64 = low +% ((high - low) >> 1u64);
+                transition middle >= sorted_entries.length {
+                    true -> SELECTION_ABSENT,
+                    false -> {
+                        let entry: RealizationMachineEntry = sorted_entries[middle];
+                        match entry.realization_symbol == target_symbol {
+                            true -> entry.machine_identifier,
+                            false ->
+                                match entry.realization_symbol < target_symbol {
+                                    true -> search_entries(sorted_entries, target_symbol, middle +% 1u64, high),
+                                    false -> search_entries(sorted_entries, target_symbol, low, middle)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

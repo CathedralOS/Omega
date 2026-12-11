@@ -110,15 +110,38 @@ pub(super) fn publish(
             });
         }
     }
+    let symbol_to_machine: Option<Vec<((u32, u32), MachineId)>> =
+        if !program.applied_operations.is_empty() && program.symbols.len() > 16 {
+            let mut entries: Vec<_> = program
+                .symbols
+                .iter()
+                .map(|(id, symbol)| ((symbol.arena_index(), symbol.generation()), id))
+                .collect();
+            entries.sort_unstable_by_key(|(key, _)| *key);
+            Some(entries)
+        } else {
+            None
+        };
     for operation in &program.applied_operations {
         if operation.realization == operation.requirement {
             continue;
         }
-        let Some(body) = program
-            .symbols
-            .iter()
-            .find_map(|(id, symbol)| (*symbol == operation.realization).then_some(id))
-        else {
+        let Some(body) = (match &symbol_to_machine {
+            Some(entries) => entries
+                .binary_search_by_key(
+                    &(
+                        operation.realization.arena_index(),
+                        operation.realization.generation(),
+                    ),
+                    |(key, _)| *key,
+                )
+                .ok()
+                .map(|slot| entries[slot].1),
+            None => program
+                .symbols
+                .iter()
+                .find_map(|(id, symbol)| (*symbol == operation.realization).then_some(id)),
+        }) else {
             continue;
         };
         let conformance = typed
@@ -150,6 +173,9 @@ pub(super) fn publish(
             requirement: row.requirement,
             applied_requirement: row.requirement,
         });
+    }
+    if demands.is_empty() {
+        return Ok(Vec::new());
     }
     demands.sort_unstable_by_key(|demand| {
         (

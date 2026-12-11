@@ -41,6 +41,9 @@ pub(crate) fn publish(
             "competing source provider-selection publication",
         ));
     }
+    if source.rows.is_empty() {
+        return Ok(());
+    }
     let source_identities = source
         .source
         .symbols
@@ -71,66 +74,81 @@ pub(crate) fn publish(
             }
             let declaration = identities.intern(&source.schema_declaration);
             let application = identities.intern(&source.schema_application);
-            schemas.push(terminal_psi::TerminalServiceSchema {
-                declaration,
-                application,
-                surface: std::sync::Arc::clone(&source.surface),
-            });
-            let provider_declaration = crate::declare::nominal(
-                source_owner,
-                source_identities,
-                source.provider_declaration,
-                &mut identities,
-            )
-            .map_err(|reason| identity(context, reason))?;
-            let ProviderUse::Selection {
-                target,
-                composition_mode,
-            } = &source.use_as
-            else {
-                if exports.iter().any(|row| {
-                    row.schema_declaration == declaration && row.schema_application == application
-                }) {
-                    return Err(identity(
-                        context,
-                        "the supplier exports this requirement more than once",
-                    ));
+            match &source.use_as {
+                ProviderUse::Export => {
+                    if exports.iter().any(|row| {
+                        row.schema_declaration == declaration
+                            && row.schema_application == application
+                    }) {
+                        return Err(identity(
+                            context,
+                            "the supplier exports this requirement more than once",
+                        ));
+                    }
+                    let provider_declaration = crate::declare::nominal(
+                        source_owner,
+                        source_identities,
+                        source.provider_declaration,
+                        &mut identities,
+                    )
+                    .map_err(|reason| identity(context, reason))?;
+                    schemas.push(terminal_psi::TerminalServiceSchema {
+                        declaration,
+                        application,
+                        surface: std::sync::Arc::clone(&source.surface),
+                    });
+                    let mut members = source.members.clone();
+                    members.sort_unstable();
+                    exports.push(terminal_psi::TerminalProviderExport {
+                        schema_declaration: declaration,
+                        schema_application: application,
+                        provider_declaration,
+                        provider_identity: identities.intern(&source.provider_identity),
+                        members,
+                    });
                 }
-                let mut members = source.members.clone();
-                members.sort_unstable();
-                exports.push(terminal_psi::TerminalProviderExport {
-                    schema_declaration: declaration,
-                    schema_application: application,
-                    provider_declaration,
-                    provider_identity: identities.intern(&source.provider_identity),
-                    members,
-                });
-                continue;
-            };
-            if rows.iter().any(|row| {
-                row.target == *target
-                    && row.schema_declaration == declaration
-                    && row.schema_application == application
-            }) {
-                return Err(identity(
-                    context,
-                    "source provider selection repeats an exact target slot",
-                ));
+                ProviderUse::Selection {
+                    target,
+                    composition_mode,
+                } => {
+                    if rows.iter().any(|row| {
+                        row.target == *target
+                            && row.schema_declaration == declaration
+                            && row.schema_application == application
+                    }) {
+                        return Err(identity(
+                            context,
+                            "source provider selection repeats an exact target slot",
+                        ));
+                    }
+                    let provider_declaration = crate::declare::nominal(
+                        source_owner,
+                        source_identities,
+                        source.provider_declaration,
+                        &mut identities,
+                    )
+                    .map_err(|reason| identity(context, reason))?;
+                    schemas.push(terminal_psi::TerminalServiceSchema {
+                        declaration,
+                        application,
+                        surface: std::sync::Arc::clone(&source.surface),
+                    });
+                    rows.push(terminal_psi::TerminalProviderSelection {
+                        target: target.clone(),
+                        schema_declaration: declaration,
+                        schema_application: application,
+                        provider_declaration,
+                        provider_identity: identities.intern(&source.provider_identity),
+                        provider_application: source
+                            .provider_application
+                            .as_ref()
+                            .map(|value| identities.intern(value)),
+                        provider_package: source.provider_package,
+                        provider_custody: source.provider_custody,
+                        composition_mode: *composition_mode,
+                    });
+                }
             }
-            rows.push(terminal_psi::TerminalProviderSelection {
-                target: target.clone(),
-                schema_declaration: declaration,
-                schema_application: application,
-                provider_declaration,
-                provider_identity: identities.intern(&source.provider_identity),
-                provider_application: source
-                    .provider_application
-                    .as_ref()
-                    .map(|value| identities.intern(value)),
-                provider_package: source.provider_package,
-                provider_custody: source.provider_custody,
-                composition_mode: *composition_mode,
-            });
         }
         Ok(())
     })();
