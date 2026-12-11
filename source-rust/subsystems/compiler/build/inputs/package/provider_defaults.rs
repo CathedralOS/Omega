@@ -45,6 +45,7 @@ impl<'a> CompletedProviderDefaults<'a> {
         needed_sources: &mut Vec<source_text::SourceId>,
         paths: &mut Vec<PathBuf>,
     ) -> Result<(), Vec<Diagnostic>> {
+        let filter_by_subject = package_sliced && selected_paths.is_some();
         let mut subject_paths = Vec::new();
         let mut selection_paths = Vec::new();
         for selection in self.selections() {
@@ -53,7 +54,9 @@ impl<'a> CompletedProviderDefaults<'a> {
             for declaration in selection.subject.declarations() {
                 let source = self.admit_source(inputs, declaration.source(), verified_sources)?;
                 if source.resolution_stratum == SourceResolutionStratum::Base {
-                    subject_paths.push(source.path.clone());
+                    if filter_by_subject {
+                        subject_paths.push(source.path.clone());
+                    }
                     selection_paths.push(source.path);
                 }
             }
@@ -72,8 +75,10 @@ impl<'a> CompletedProviderDefaults<'a> {
                 };
                 needed_sources.clear();
                 needed_sources.extend(application.declaration_spans().map(|span| span.source_id));
-                needed_sources.sort_unstable_by_key(|id| id.0);
-                needed_sources.dedup();
+                if needed_sources.len() > 1 {
+                    needed_sources.sort_unstable_by_key(|id| id.0);
+                    needed_sources.dedup();
+                }
                 for &source_id in needed_sources.iter() {
                     let file = application.sources.get(source_id).ok_or_else(|| {
                         vec![
@@ -87,14 +92,14 @@ impl<'a> CompletedProviderDefaults<'a> {
                     })?;
                     let source = self.admit_source(inputs, file, verified_sources)?;
                     if source.resolution_stratum == SourceResolutionStratum::Base {
-                        if is_subject {
+                        if filter_by_subject && is_subject {
                             subject_paths.push(source.path.clone());
                         }
                         selection_paths.push(source.path);
                     }
                 }
             }
-            let reached = !package_sliced
+            let reached = !filter_by_subject
                 || selected_paths.is_none_or(|selected| {
                     subject_paths
                         .iter()

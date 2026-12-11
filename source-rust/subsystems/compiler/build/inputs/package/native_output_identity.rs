@@ -105,7 +105,7 @@ pub(super) fn digest(bundle: &PackageBuildHandoff) -> [u8; 32] {
     digest.raw(&super::provider_identity::product_applications_digest(
         &applications,
     ));
-    let mut bytes = Vec::new();
+    let mut bytes = Vec::with_capacity(16);
     choices(bundle, &mut bytes);
     digest.bytes(&bytes);
     match bundle.native_evaluation() {

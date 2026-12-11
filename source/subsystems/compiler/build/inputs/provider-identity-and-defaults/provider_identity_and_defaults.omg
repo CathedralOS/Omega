@@ -1,0 +1,373 @@
+// Canonical package provider identity encoding, zero-clone source pool interning,
+// and dependency provider default reach/custody admission rules.
+// Mirrors `source-rust/subsystems/compiler/build/inputs/package/{provider_identity,provider_defaults,native_output_identity}.rs`.
+
+public const CHOICE_ENCODING_DECLARATIONS: u8 = 0u8;
+public const CHOICE_ENCODING_OPERATOR_FAMILIES: u8 = 1u8;
+public const CHOICE_ENCODING_RECORD_CONSTANTS: u8 = 2u8;
+
+public const DEPENDENCY_SCOPE_PRODUCT: u8 = 0u8;
+public const DEPENDENCY_SCOPE_BUILD: u8 = 1u8;
+
+public const SOURCE_ORIGIN_USER: u8 = 0u8;
+public const SOURCE_ORIGIN_TOOLCHAIN: u8 = 1u8;
+public const SOURCE_ORIGIN_TOOLCHAIN_CONTRACT: u8 = 2u8;
+public const SOURCE_ORIGIN_TOOLCHAIN_LIBRARY: u8 = 3u8;
+
+public const STRATUM_BASE: u8 = 0u8;
+public const STRATUM_CURRENT_ACTIVATION_EXTENSION: u8 = 1u8;
+public const STRATUM_DEPENDENCY_ACTIVATION_EXTENSION: u8 = 2u8;
+
+public const DECLARATION_KIND_MACHINE: u8 = 0u8;
+public const DECLARATION_KIND_TRAIT: u8 = 1u8;
+public const DECLARATION_KIND_CONFORMANCE: u8 = 2u8;
+public const DECLARATION_KIND_DATA: u8 = 3u8;
+public const DECLARATION_KIND_OPERATOR: u8 = 4u8;
+public const DECLARATION_KIND_STATE: u8 = 5u8;
+public const DECLARATION_KIND_CONST: u8 = 6u8;
+public const DECLARATION_KIND_INVALID: u8 = 255u8;
+
+public const LOCATOR_PE_BY_NAME: u8 = 0u8;
+public const LOCATOR_PE_BY_ORDINAL: u8 = 1u8;
+public const LOCATOR_ELF_VERSIONED: u8 = 2u8;
+public const LOCATOR_MACHO_DYLIB_SYMBOL: u8 = 3u8;
+public const LOCATOR_SYSCALL: u8 = 4u8;
+public const LOCATOR_FUNCTION_FIELD: u8 = 5u8;
+public const LOCATOR_WASM_IMPORT: u8 = 6u8;
+public const LOCATOR_INVALID: u8 = 255u8;
+
+public const DEFAULTS_ABSENT: u8 = 0u8;
+public const DEFAULTS_READY: u8 = 1u8;
+public const DEFAULTS_MISSING_OBSERVATION: u8 = 2u8;
+
+public const INTERN_STATUS_HIT: u8 = 0u8;
+public const INTERN_STATUS_INSERTED: u8 = 1u8;
+public const INTERN_STATUS_CAPACITY_EXCEEDED: u8 = 2u8;
+
+public data SelectionRowShape [copy] {
+    is_operator_family: bool;
+    record_constant_count: u64;
+}
+
+public data SourceIdentityEntry [copy] {
+    source_identifier: u64;
+    path_digest: u64;
+    package_root_digest: u64;
+    has_package_identity: bool;
+    package_identity_digest: u64;
+    dependency_scope: u8;
+    source_origin: u8;
+    resolution_stratum: u8;
+    content_digest: u64;
+}
+
+public data SourceOwnerFrame [copy] {
+    valid: bool;
+    byte_count: u64;
+    presence_tag: u8;
+    scope_tag: u8;
+    origin_tag: u8;
+    stratum_tag: u8;
+}
+
+public data SourceInternOutcome [copy] {
+    status: u8;
+    slot_identifier: u64;
+    next_pool_count: u64;
+}
+
+public data DefaultSeedDecision [copy] {
+    defaults_status: u8;
+    reached: bool;
+    requires_subject_filter: bool;
+}
+
+// Single-pass choice encoding selection matching `ChoiceEncoding::for_rows`.
+// Record constants force v5; operator families force v4; otherwise v3 declarations.
+public machine select_choice_encoding(
+    rows: @[SelectionRowShape],
+    row_count: u64
+) -> u8
+    requires row_count <= rows.length
+{
+    scan_rows(rows, row_count, 0u64, false)
+
+    machine scan_rows(
+        rows: @[SelectionRowShape],
+        row_count: u64,
+        row_index: u64,
+        has_operator_family: bool
+    ) -> u8
+        requires row_count <= rows.length
+        requires row_index <= row_count
+        terminates by row_count - row_index
+    {
+        transition row_index < row_count {
+            false -> {
+                match has_operator_family {
+                    true -> CHOICE_ENCODING_OPERATOR_FAMILIES,
+                    false -> CHOICE_ENCODING_DECLARATIONS
+                }
+            },
+            true -> {
+                let row: SelectionRowShape = rows[row_index];
+                transition row.record_constant_count > 0u64 {
+                    true -> {
+                        CHOICE_ENCODING_RECORD_CONSTANTS
+                    },
+                    false -> {
+                        let next_family: bool = has_operator_family || row.is_operator_family;
+                        scan_rows(rows, row_count, row_index + 1u64, next_family)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Validates and frames `source_owner` metadata matching `provider_identity::source_owner`.
+public machine encode_source_owner(
+    has_package_identity: bool,
+    dependency_scope: u8,
+    source_origin: u8,
+    resolution_stratum: u8
+) -> SourceOwnerFrame {
+    let valid_scope: bool = dependency_scope <= DEPENDENCY_SCOPE_BUILD;
+    let valid_origin: bool = source_origin <= SOURCE_ORIGIN_TOOLCHAIN_LIBRARY;
+    let valid_stratum: bool = resolution_stratum <= STRATUM_DEPENDENCY_ACTIVATION_EXTENSION;
+    let valid: bool = valid_scope && valid_origin && valid_stratum;
+    let presence_tag: u8 = match has_package_identity {
+        true -> 1u8,
+        false -> 0u8
+    };
+    let byte_count: u64 = match valid {
+        false -> 0u64,
+        true ->
+            match has_package_identity {
+                true -> 36u64,
+                false -> 4u64
+            }
+    };
+    SourceOwnerFrame {
+        valid: valid,
+        byte_count: byte_count,
+        presence_tag: presence_tag,
+        scope_tag: dependency_scope,
+        origin_tag: source_origin,
+        stratum_tag: resolution_stratum
+    }
+}
+
+// Canonical declaration role wire tag matching `provider_identity::kind_tag`.
+public machine encode_declaration_kind_tag(
+    kind_code: u8
+) -> u8 {
+    match kind_code <= DECLARATION_KIND_CONST {
+        true -> kind_code,
+        false -> DECLARATION_KIND_INVALID
+    }
+}
+
+// Canonical native binding locator wire tag matching `native_output_identity::choices`.
+public machine encode_native_locator_tag(
+    locator_code: u8
+) -> u8 {
+    match locator_code <= LOCATOR_WASM_IMPORT {
+        true -> locator_code,
+        false -> LOCATOR_INVALID
+    }
+}
+
+// Field-by-field source identity comparison ignoring `source_identifier`,
+// matching `provider_identity::same_source_ignoring_id`.
+public machine source_equals_ignoring_identifier(
+    existing: SourceIdentityEntry,
+    candidate: SourceIdentityEntry
+) -> bool {
+    existing.source_origin == candidate.source_origin && existing.resolution_stratum == candidate.resolution_stratum && existing.dependency_scope == candidate.dependency_scope
+        && existing.has_package_identity == candidate.has_package_identity && existing.package_identity_digest == candidate.package_identity_digest
+        && existing.path_digest == candidate.path_digest && existing.package_root_digest == candidate.package_root_digest && existing.content_digest == candidate.content_digest
+}
+
+// Interns a source into the bounded selection source pool with `source_identifier`
+// normalized to 0, returning the existing slot on hit or appending on miss.
+public machine intern_selection_source(
+    pool: @mutable [SourceIdentityEntry],
+    pool_count: u64,
+    candidate: SourceIdentityEntry
+) -> SourceInternOutcome
+    requires pool_count <= pool.length
+    ensures result.next_pool_count <= pool.length
+{
+    let found_slot: u64 = find_source_slot(@pool[..], pool_count, candidate, 0u64);
+    transition found_slot < pool_count {
+        true -> {
+            SourceInternOutcome {
+                status: INTERN_STATUS_HIT,
+                slot_identifier: found_slot,
+                next_pool_count: pool_count
+            }
+        },
+        false -> {
+            transition pool_count < pool.length {
+                false -> {
+                    SourceInternOutcome {
+                        status: INTERN_STATUS_CAPACITY_EXCEEDED,
+                        slot_identifier: pool_count,
+                        next_pool_count: pool_count
+                    }
+                },
+                true -> {
+                    pool[pool_count] = SourceIdentityEntry {
+                        source_identifier: 0u64,
+                        path_digest: candidate.path_digest,
+                        package_root_digest: candidate.package_root_digest,
+                        has_package_identity: candidate.has_package_identity,
+                        package_identity_digest: candidate.package_identity_digest,
+                        dependency_scope: candidate.dependency_scope,
+                        source_origin: candidate.source_origin,
+                        resolution_stratum: candidate.resolution_stratum,
+                        content_digest: candidate.content_digest
+                    };
+                    SourceInternOutcome {
+                        status: INTERN_STATUS_INSERTED,
+                        slot_identifier: pool_count,
+                        next_pool_count: pool_count + 1u64
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_source_slot(
+        pool: @[SourceIdentityEntry],
+        pool_count: u64,
+        candidate: SourceIdentityEntry,
+        slot_index: u64
+    ) -> u64
+        requires pool_count <= pool.length
+        requires slot_index <= pool_count
+        terminates by pool_count - slot_index
+    {
+        transition slot_index < pool_count {
+            false -> {
+                pool_count
+            },
+            true -> {
+                transition source_equals_ignoring_identifier(pool[slot_index], candidate) {
+                    true -> {
+                        slot_index
+                    },
+                    false -> {
+                        find_source_slot(pool, pool_count, candidate, slot_index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Evaluates dependency provider defaults admission and slice-reachability,
+// matching `CompletedProviderDefaults::from_package` and `reached_source_seeds_into`.
+public machine evaluate_default_selection_reach(
+    selection_count: u64,
+    has_observation: bool,
+    package_sliced: bool,
+    has_selected_path_filter: bool,
+    subject_paths: @[u64],
+    subject_count: u64,
+    selected_paths: @[u64],
+    selected_count: u64
+) -> DefaultSeedDecision
+    requires subject_count <= subject_paths.length
+    requires selected_count <= selected_paths.length
+{
+    transition selection_count == 0u64 {
+        true -> {
+            DefaultSeedDecision {
+                defaults_status: DEFAULTS_ABSENT,
+                reached: false,
+                requires_subject_filter: false
+            }
+        },
+        false -> {
+            transition has_observation {
+                false -> {
+                    DefaultSeedDecision {
+                        defaults_status: DEFAULTS_MISSING_OBSERVATION,
+                        reached: false,
+                        requires_subject_filter: false
+                    }
+                },
+                true -> {
+                    let requires_subject_filter: bool = package_sliced && has_selected_path_filter;
+                    let reached: bool = match requires_subject_filter {
+                        false -> true,
+                        true -> any_subject_selected(subject_paths, subject_count, selected_paths, selected_count, 0u64)
+                    };
+                    DefaultSeedDecision {
+                        defaults_status: DEFAULTS_READY,
+                        reached: reached,
+                        requires_subject_filter: requires_subject_filter
+                    }
+                }
+            }
+        }
+    }
+
+    machine any_subject_selected(
+        subject_paths: @[u64],
+        subject_count: u64,
+        selected_paths: @[u64],
+        selected_count: u64,
+        subject_index: u64
+    ) -> bool
+        requires subject_count <= subject_paths.length
+        requires selected_count <= selected_paths.length
+        requires subject_index <= subject_count
+        terminates by subject_count - subject_index
+    {
+        transition subject_index < subject_count {
+            false -> {
+                false
+            },
+            true -> {
+                transition path_in_selected(selected_paths, selected_count, subject_paths[subject_index], 0u64) {
+                    true -> {
+                        true
+                    },
+                    false -> {
+                        any_subject_selected(subject_paths, subject_count, selected_paths, selected_count, subject_index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine path_in_selected(
+        selected_paths: @[u64],
+        selected_count: u64,
+        target_path: u64,
+        selected_index: u64
+    ) -> bool
+        requires selected_count <= selected_paths.length
+        requires selected_index <= selected_count
+        terminates by selected_count - selected_index
+    {
+        transition selected_index < selected_count {
+            false -> {
+                false
+            },
+            true -> {
+                transition selected_paths[selected_index] == target_path {
+                    true -> {
+                        true
+                    },
+                    false -> {
+                        path_in_selected(selected_paths, selected_count, target_path, selected_index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
