@@ -198,18 +198,7 @@ impl SourceFileSystem {
     }
 
     pub fn add_capture(&mut self, root: PathBuf, tree: Arc<CapturedSourceTree>) -> io::Result<()> {
-        if !root.is_absolute()
-            || root.as_os_str().as_encoded_bytes().contains(&0)
-            || root
-                .components()
-                .any(|component| matches!(component, Component::CurDir | Component::ParentDir))
-            || root
-                .components()
-                .map(|component| component.as_os_str())
-                .collect::<PathBuf>()
-                .as_os_str()
-                != root.as_os_str()
-        {
+        if !is_canonical_absolute_capture_root(&root) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 format!(
@@ -217,6 +206,14 @@ impl SourceFileSystem {
                     root.display()
                 ),
             ));
+        }
+        if self
+            .captures
+            .last()
+            .is_none_or(|(existing, _)| *existing < root)
+        {
+            self.captures.push((root, tree));
+            return Ok(());
         }
         match self
             .captures
@@ -508,6 +505,48 @@ impl SourceFileSystem {
             tree,
             relative: Cow::Owned(relative),
         }))
+    }
+}
+
+fn is_canonical_absolute_capture_root(root: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        let bytes = root.as_os_str().as_encoded_bytes();
+        if bytes.first() != Some(&b'/') {
+            return false;
+        }
+        if bytes.len() == 1 {
+            return true;
+        }
+        let mut segment_start = 1usize;
+        for (byte_index, &byte) in bytes.iter().enumerate().skip(1) {
+            if byte == 0 {
+                return false;
+            }
+            if byte == b'/' {
+                let segment = &bytes[segment_start..byte_index];
+                if segment.is_empty() || segment == b"." || segment == b".." {
+                    return false;
+                }
+                segment_start = byte_index + 1;
+            }
+        }
+        let trailing_segment = &bytes[segment_start..];
+        !trailing_segment.is_empty() && trailing_segment != b"." && trailing_segment != b".."
+    }
+    #[cfg(not(unix))]
+    {
+        root.is_absolute()
+            && !root.as_os_str().as_encoded_bytes().contains(&0)
+            && !root
+                .components()
+                .any(|component| matches!(component, Component::CurDir | Component::ParentDir))
+            && root
+                .components()
+                .map(|component| component.as_os_str())
+                .collect::<PathBuf>()
+                .as_os_str()
+                == root.as_os_str()
     }
 }
 

@@ -257,3 +257,34 @@ public machine test_sorted_capture_join_merge_and_atomic_conflict_refusal()
     assert_eq_u64(bad_join.status, |scfa|::ERR_CAPTURE_DISAGREES);
     assert_eq_u64(merged[0u64].root_id, 10u64);
 }
+
+machine assert_bool_eq(
+    actual: bool,
+    expected: bool
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_canonical_unix_absolute_capture_root_scan()
+    satisfies SourceCaptureFilesystemAndAccountingTests::run
+    crashes? Trap
+{
+    assert_bool_eq(|scfa|::is_canonical_unix_absolute_path("/"), true);
+    assert_bool_eq(|scfa|::is_canonical_unix_absolute_path("/Users/workspace/pkg"), true);
+    assert_bool_eq(|scfa|::is_canonical_unix_absolute_path("/a/.hidden/..dots"), true);
+    assert_bool_eq(|scfa|::is_canonical_unix_absolute_path(""), false);
+    assert_bool_eq(|scfa|::is_canonical_unix_absolute_path("relative/path"), false);
+    assert_bool_eq(|scfa|::is_canonical_unix_absolute_path("/trailing/"), false);
+    assert_bool_eq(|scfa|::is_canonical_unix_absolute_path("/double//slash"), false);
+    assert_bool_eq(|scfa|::is_canonical_unix_absolute_path("/a/./b"), false);
+    assert_bool_eq(|scfa|::is_canonical_unix_absolute_path("/a/../b"), false);
+    assert_bool_eq(|scfa|::is_canonical_unix_absolute_path("/a/.."), false);
+}

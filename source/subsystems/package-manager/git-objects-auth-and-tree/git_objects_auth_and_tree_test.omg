@@ -288,3 +288,86 @@ public machine test_mode_classification_and_symlink_depth_confinement()
     ];
     assert_eq_u64(|goat|::validate_git_symlink_depth(1u64, @git_steps, 2u64), |goat|::SYMLINK_ERR_GIT_METADATA);
 }
+
+public machine test_entries_already_in_git_tree_order()
+    satisfies GitObjectsAuthAndTreeTests::run
+    crashes? Trap
+{
+    let foo: [u8; 16] = [
+        102u8,
+        111u8,
+        111u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let foo_dash: [u8; 16] = [
+        102u8,
+        111u8,
+        111u8,
+        45u8,
+        98u8,
+        97u8,
+        114u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let foo_zero: [u8; 16] = [
+        102u8,
+        111u8,
+        111u8,
+        48u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+
+    // Canonical Git tree order: "foo-bar" (file) < "foo" (dir -> "foo/") < "foo0" (file).
+    let canonical_order: [|goat|::GitDirectoryEntrySummary; 3] = [
+        |goat|::GitDirectoryEntrySummary { name: foo_dash, name_length: 7u64, is_tree: false },
+        |goat|::GitDirectoryEntrySummary { name: foo, name_length: 3u64, is_tree: true },
+        |goat|::GitDirectoryEntrySummary { name: foo_zero, name_length: 4u64, is_tree: false }
+    ];
+    let canonical_ok: u64 = match |goat|::entries_already_in_git_tree_order(@canonical_order[..], 3u64) {
+        true -> 1u64,
+        false -> 0u64
+    };
+    assert_eq_u64(canonical_ok, 1u64);
+
+    // Plain-byte order ("foo" dir before "foo-bar" file) is NOT Git tree order.
+    let plain_byte_order: [|goat|::GitDirectoryEntrySummary; 2] = [
+        |goat|::GitDirectoryEntrySummary { name: foo, name_length: 3u64, is_tree: true },
+        |goat|::GitDirectoryEntrySummary { name: foo_dash, name_length: 7u64, is_tree: false }
+    ];
+    let plain_ok: u64 = match |goat|::entries_already_in_git_tree_order(@plain_byte_order[..], 2u64) {
+        true -> 1u64,
+        false -> 0u64
+    };
+    assert_eq_u64(plain_ok, 0u64);
+}
