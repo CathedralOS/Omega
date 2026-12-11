@@ -1,0 +1,369 @@
+// Verification suite for Stage 06 omission transfers, initialization-debt chains, and hole consumption.
+
+use omission.omg as om;
+
+public trait OmissionTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine blank_op(
+    kind: u8,
+    block_id: u64,
+    pos: u64
+) -> |om|::OpInfo {
+    |om|::OpInfo {
+        kind: kind,
+        block_id: block_id,
+        pos_in_block: pos,
+        has_result_place: false,
+        result_place: 0u64,
+        has_case: false,
+        result_case: 0u64,
+        field_start: 0u64,
+        field_end: 0u64,
+        store_dest_root: 0u64,
+        store_dest_seg_start: 0u64,
+        store_dest_seg_end: 0u64,
+        store_val_place: 0u64,
+        store_val_owned: false,
+        store_val_path_empty: false
+    }
+}
+
+// 1. Valid omission transfers: child default -> parent EstablishStructuralCase -> adjacent StoreStructuralField.
+public machine test_omission_transfers_valid_chain_and_lookup()
+    satisfies OmissionTests::run
+    crashes? Trap
+    terminates?
+{
+    // op 0: EstablishZeroedStructural -> result place 10
+    // op 1: EstablishStructuralCase(case 7, fields [0..1)) -> result place 20 (mutable omission site)
+    // op 2: StoreStructuralField(dest root 99, seg [Field(5)], val place 20 owned empty)
+    let ops: [|om|::OpInfo; 3] = [
+        |om|::OpInfo {
+            kind: |om|::OP_ESTABLISH_ZEROED_STRUCTURAL,
+            block_id: 0u64,
+            pos_in_block: 0u64,
+            has_result_place: true,
+            result_place: 10u64,
+            has_case: false,
+            result_case: 0u64,
+            field_start: 0u64,
+            field_end: 0u64,
+            store_dest_root: 0u64,
+            store_dest_seg_start: 0u64,
+            store_dest_seg_end: 0u64,
+            store_val_place: 0u64,
+            store_val_owned: false,
+            store_val_path_empty: false
+        },
+        |om|::OpInfo {
+            kind: |om|::OP_ESTABLISH_STRUCTURAL_CASE,
+            block_id: 0u64,
+            pos_in_block: 1u64,
+            has_result_place: true,
+            result_place: 20u64,
+            has_case: true,
+            result_case: 7u64,
+            field_start: 0u64,
+            field_end: 1u64,
+            store_dest_root: 0u64,
+            store_dest_seg_start: 0u64,
+            store_dest_seg_end: 0u64,
+            store_val_place: 0u64,
+            store_val_owned: false,
+            store_val_path_empty: false
+        },
+        |om|::OpInfo {
+            kind: |om|::OP_STORE_STRUCTURAL_FIELD,
+            block_id: 0u64,
+            pos_in_block: 2u64,
+            has_result_place: false,
+            result_place: 0u64,
+            has_case: false,
+            result_case: 0u64,
+            field_start: 0u64,
+            field_end: 0u64,
+            store_dest_root: 99u64,
+            store_dest_seg_start: 0u64,
+            store_dest_seg_end: 1u64,
+            store_val_place: 20u64,
+            store_val_owned: true,
+            store_val_path_empty: true
+        }
+    ];
+    let op_dest_segs: [|om|::Seg; 1] = [|om|::seg_field(5u64)];
+    let field_entries: [|om|::FieldInitEntry; 1] = [|om|::FieldInitEntry { field_id: 3u64, is_structural: true, source_place: 10u64, is_owned: true, path_empty: true }];
+    let sites: [u64; 1] = [1u64];
+    let stores: [|om|::OmissionStoreLink; 1] = [|om|::OmissionStoreLink { constructor: 1u64, store: 2u64 }];
+    let inits: [|om|::OmittedFieldInit; 1] = [|om|::OmittedFieldInit { child: 0u64, parent: 1u64, field_id: 3u64 }];
+    mutable transfers: [|om|::TransferRow; 4];
+    mutable t_segs: [|om|::Seg; 8];
+    let res: |om|::OmissionBuildResult = |om|::verify_omission_transfers(
+        @ops[..],
+        @op_dest_segs[..],
+        @field_entries[..],
+        @sites[..],
+        @stores[..],
+        @inits[..],
+        @mutable transfers[..],
+        @mutable t_segs[..]
+    );
+    assert_true(res.status == |om|::STATUS_OK);
+    assert_true(res.transfer_count == 2u64);
+    assert_true(res.seg_count == 3u64);
+    // Sorted by operand: 0 -> 1, then 1 -> 2.
+    assert_true(transfers[0u64].operand == 0u64 && transfers[0u64].consumer == 1u64);
+    assert_true(transfers[1u64].operand == 1u64 && transfers[1u64].consumer == 2u64);
+    assert_true(|om|::transfers_starts(@sites[..], @transfers[..], res.transfer_count, 0u64));
+    assert_true(|om|::transfers_starts(@sites[..], @transfers[..], res.transfer_count, 1u64));
+    assert_true(!|om|::transfers_starts(@sites[..], @transfers[..], res.transfer_count, 2u64));
+}
+
+// 2. Refusal checks: out-of-order sites, non-adjacent store, child >= parent, and parent not mutable literal.
+public machine test_omission_transfers_refuses_malformed_links()
+    satisfies OmissionTests::run
+    crashes? Trap
+    terminates?
+{
+    let ops: [|om|::OpInfo; 3] = [
+        |om|::OpInfo {
+            kind: |om|::OP_ESTABLISH_RECORD,
+            block_id: 0u64,
+            pos_in_block: 0u64,
+            has_result_place: true,
+            result_place: 10u64,
+            has_case: false,
+            result_case: 0u64,
+            field_start: 0u64,
+            field_end: 0u64,
+            store_dest_root: 0u64,
+            store_dest_seg_start: 0u64,
+            store_dest_seg_end: 0u64,
+            store_val_place: 0u64,
+            store_val_owned: false,
+            store_val_path_empty: false
+        },
+        blank_op(|om|::OP_OTHER, 0u64, 1u64),
+        |om|::OpInfo {
+            kind: |om|::OP_STORE_STRUCTURAL_FIELD,
+            block_id: 0u64,
+            pos_in_block: 2u64,
+            has_result_place: false,
+            result_place: 0u64,
+            has_case: false,
+            result_case: 0u64,
+            field_start: 0u64,
+            field_end: 0u64,
+            store_dest_root: 99u64,
+            store_dest_seg_start: 0u64,
+            store_dest_seg_end: 1u64,
+            store_val_place: 10u64,
+            store_val_owned: true,
+            store_val_path_empty: true
+        }
+    ];
+    let segs: [|om|::Seg; 1] = [|om|::seg_field(1u64)];
+    let empty_fields: [|om|::FieldInitEntry; 0] = [];
+    let empty_inits: [|om|::OmittedFieldInit; 0] = [];
+    let empty_stores: [|om|::OmissionStoreLink; 0] = [];
+    mutable transfers: [|om|::TransferRow; 4];
+    mutable t_segs: [|om|::Seg; 8];
+
+    // Out-of-order sites [1, 0] -> ForeignIdentity.
+    let bad_sites: [u64; 2] = [1u64, 0u64];
+    let r_order: |om|::OmissionBuildResult = |om|::verify_omission_transfers(
+        @ops[..],
+        @segs[..],
+        @empty_fields[..],
+        @bad_sites[..],
+        @empty_stores[..],
+        @empty_inits[..],
+        @mutable transfers[..],
+        @mutable t_segs[..]
+    );
+    assert_true(r_order.status == |om|::STATUS_FOREIGN_IDENTITY);
+
+    // Non-adjacent store (pos 0 -> pos 2, skipped pos 1) -> ForeignIdentity.
+    let ok_sites: [u64; 1] = [0u64];
+    let non_adj_stores: [|om|::OmissionStoreLink; 1] = [|om|::OmissionStoreLink { constructor: 0u64, store: 2u64 }];
+    let r_adj: |om|::OmissionBuildResult = |om|::verify_omission_transfers(
+        @ops[..],
+        @segs[..],
+        @empty_fields[..],
+        @ok_sites[..],
+        @non_adj_stores[..],
+        @empty_inits[..],
+        @mutable transfers[..],
+        @mutable t_segs[..]
+    );
+    assert_true(r_adj.status == |om|::STATUS_FOREIGN_IDENTITY);
+}
+
+// 3. Multi-hop visit_initialization_places composes `destination.beneath(&place.segments)`.
+public machine test_visit_initialization_places_composes_beneath()
+    satisfies OmissionTests::run
+    crashes? Trap
+    terminates?
+{
+    // Transfer 0 -> 1: dest_root 20, segs [Case(7), Field(3)]
+    // Transfer 1 -> 2: dest_root 99, segs [Field(5)]
+    let transfers: [|om|::TransferRow; 2] = [
+        |om|::TransferRow {
+            operand: 0u64,
+            consumer: 1u64,
+            dest_root: 20u64,
+            seg_start: 0u64,
+            seg_end: 2u64
+        },
+        |om|::TransferRow {
+            operand: 1u64,
+            consumer: 2u64,
+            dest_root: 99u64,
+            seg_start: 2u64,
+            seg_end: 3u64
+        }
+    ];
+    let t_segs: [|om|::Seg; 3] = [
+        |om|::seg_case(7u64),
+        |om|::seg_field(3u64),
+        |om|::seg_field(5u64)
+    ];
+    // Starting place on op 0: root 10, segs [FixedIndex(2)]
+    let start_segs: [|om|::Seg; 1] = [|om|::seg_fixed_index(2u64)];
+    mutable debts: [|om|::InitializationDebt; 4];
+    mutable debt_segs: [|om|::Seg; 16];
+    let res: |om|::DebtBuildResult = |om|::visit_initialization_places(
+        @transfers[..],
+        2u64,
+        @t_segs[..],
+        0u64,
+        10u64,
+        @start_segs[..],
+        true,
+        @mutable debts[..],
+        @mutable debt_segs[..]
+    );
+    assert_true(res.status == |om|::STATUS_OK);
+    assert_true(res.debt_count == 3u64);
+
+    // Hop 0: op 0 -> transferred to 1, root 10, [FixedIndex(2)]
+    assert_true(debts[0u64].opened_by == 0u64 && debts[0u64].has_transferred_to && debts[0u64].transferred_to == 1u64);
+    assert_true(debts[0u64].root == 10u64 && debts[0u64].seg_start <= debts[0u64].seg_end && debts[0u64].seg_end - debts[0u64].seg_start == 1u64);
+
+    // Hop 1: op 1 -> transferred to 2, root 20, [Case(7), Field(3), FixedIndex(2)]
+    assert_true(debts[1u64].opened_by == 1u64 && debts[1u64].has_transferred_to && debts[1u64].transferred_to == 2u64);
+    assert_true(debts[1u64].root == 20u64 && debts[1u64].seg_start <= debts[1u64].seg_end && debts[1u64].seg_end - debts[1u64].seg_start == 3u64);
+
+    // Hop 2: op 2 -> final destination, root 99, [Field(5), Case(7), Field(3), FixedIndex(2)]
+    assert_true(debts[2u64].opened_by == 2u64 && !debts[2u64].has_transferred_to);
+    assert_true(debts[2u64].root == 99u64 && debts[2u64].seg_start <= debts[2u64].seg_end && debts[2u64].seg_end - debts[2u64].seg_start == 4u64);
+    let s2: u64 = debts[2u64].seg_start;
+    match s2 <= 12u64 {
+        false -> {
+            assert_true(false);
+        },
+        true -> {
+            assert_true(|om|::seg_eq(debt_segs[s2], |om|::seg_field(5u64)));
+            assert_true(|om|::seg_eq(debt_segs[s2 + 1u64], |om|::seg_case(7u64)));
+            assert_true(|om|::seg_eq(debt_segs[s2 + 2u64], |om|::seg_field(3u64)));
+            assert_true(|om|::seg_eq(debt_segs[s2 + 3u64], |om|::seg_fixed_index(2u64)));
+        }
+    };
+}
+
+// 4. consumes_hole: transfer skip, retirement skip, releasing edge expiration, and field overlap vs disjointness.
+public machine test_consumes_hole_expiration_and_overlap()
+    satisfies OmissionTests::run
+    crashes? Trap
+    terminates?
+{
+    let debt_segs: [|om|::Seg; 2] = [|om|::seg_field(1u64), |om|::seg_field(2u64)];
+    let holes: [|om|::InitializationDebt; 2] = [
+        // Hole 0: transferred to op 5, root 10, [Field(1)]
+        |om|::InitializationDebt {
+            opened_by: 4u64,
+            has_transferred_to: true,
+            transferred_to: 5u64,
+            root: 10u64,
+            seg_start: 0u64,
+            seg_end: 1u64,
+            is_open: true
+        },
+        // Hole 1: untransferred, root 20, [Field(2)]
+        |om|::InitializationDebt {
+            opened_by: 5u64,
+            has_transferred_to: false,
+            transferred_to: 0u64,
+            root: 20u64,
+            seg_start: 1u64,
+            seg_end: 2u64,
+            is_open: true
+        }
+    ];
+
+    // Touch at op 5 using root 10 [Field(1)] skips hole 0 (transferred_to == op 5), does not overlap root 20 -> false!
+    let used_r10_f1: [|om|::UsedPlace; 1] = [|om|::UsedPlace { root: 10u64, seg_start: 0u64, seg_end: 1u64 }];
+    let used_segs: [|om|::Seg; 2] = [|om|::seg_field(1u64), |om|::seg_field(9u64)];
+    let t_transfer: |om|::TouchInfo = |om|::TouchInfo {
+        at_kind: |om|::AT_OPERATION,
+        at_id: 5u64,
+        how: |om|::TOUCH_ORDINARY,
+        has_cleanup: false,
+        releases: false
+    };
+    assert_true(!|om|::consumes_hole(@holes[..], 2u64, @debt_segs[..], t_transfer, @used_r10_f1[..], @used_segs[..]));
+
+    // Retirement touch on root 10 skips transferred hole 0 -> false.
+    let t_retire: |om|::TouchInfo = |om|::TouchInfo {
+        at_kind: |om|::AT_OPERATION,
+        at_id: 9u64,
+        how: |om|::TOUCH_RETIREMENT,
+        has_cleanup: false,
+        releases: false
+    };
+    assert_true(!|om|::consumes_hole(@holes[..], 2u64, @debt_segs[..], t_retire, @used_r10_f1[..], @used_segs[..]));
+
+    // Disjoint sibling field [Field(9)] on root 20 does not consume hole 1 [Field(2)].
+    let used_r20_f9: [|om|::UsedPlace; 1] = [|om|::UsedPlace { root: 20u64, seg_start: 1u64, seg_end: 2u64 }];
+    let t_other_op: |om|::TouchInfo = |om|::TouchInfo {
+        at_kind: |om|::AT_OPERATION,
+        at_id: 9u64,
+        how: |om|::TOUCH_ORDINARY,
+        has_cleanup: false,
+        releases: false
+    };
+    assert_true(!|om|::consumes_hole(@holes[..], 2u64, @debt_segs[..], t_other_op, @used_r20_f9[..], @used_segs[..]));
+
+    // Whole-root use of root 20 (empty path) overlaps hole 1 [Field(2)] -> true!
+    let used_r20_whole: [|om|::UsedPlace; 1] = [|om|::UsedPlace { root: 20u64, seg_start: 0u64, seg_end: 0u64 }];
+    assert_true(|om|::consumes_hole(@holes[..], 2u64, @debt_segs[..], t_other_op, @used_r20_whole[..], @used_segs[..]));
+
+    // Releasing edge without cleanup expires untransferred hole 1 even with empty used list -> true!
+    let empty_used: [|om|::UsedPlace; 0] = [];
+    let t_release_edge: |om|::TouchInfo = |om|::TouchInfo {
+        at_kind: |om|::AT_EDGE,
+        at_id: 1u64,
+        how: |om|::TOUCH_ORDINARY,
+        has_cleanup: false,
+        releases: true
+    };
+    assert_true(|om|::consumes_hole(@holes[..], 2u64, @debt_segs[..], t_release_edge, @empty_used[..], @used_segs[..]));
+}

@@ -1,0 +1,10 @@
+// Build plan for Stage 06 omitted-value initialization transfers and hole consumption.
+
+use omission_test.omg as test_mod;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage06_storage_omission" };
+    _ = builder.tests.group::<|test_mod|::OmissionTests::run>();
+}
