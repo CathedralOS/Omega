@@ -1,0 +1,377 @@
+// Package review service inventory validation, last-wins key compaction, and opaque shape occurrence traversal.
+// Mirrors `source-rust/subsystems/compiler/build/planning/package_review/provider_review/{providers.rs, calling.rs}` 1:1.
+
+public const SHAPE_CLASS_LEAF: u8 = 0u8;
+public const SHAPE_CLASS_FIXED_ARRAY: u8 = 1u8;
+public const SHAPE_CLASS_RECORD: u8 = 2u8;
+
+public data ServiceApplicationEntry [copy] {
+    identity_hash: u64;
+    service_identity: u64;
+}
+
+public data DeclaredServiceInventoryEntry [copy] {
+    service_identity: u64;
+    has_application: bool;
+    owner_is_declared_slot: bool;
+}
+
+public data KeyValuePair [copy] {
+    key: u64;
+    value: u64;
+}
+
+public data BoundaryShapeNode [copy] {
+    shape_class: u8;
+    first_child_or_element: u64;
+    field_count: u64;
+}
+
+machine collect_unique_applications_step(
+    sorted_entries: @[ServiceApplicationEntry],
+    entry_count: u64,
+    entry_index: u64,
+    cited_out: @mutable [u64],
+    cited_count: u64
+) -> u64
+    requires entry_count <= sorted_entries.length
+    requires entry_index <= entry_count
+    requires entry_count <= cited_out.length
+    requires cited_count <= entry_index
+    ensures result <= entry_count
+    terminates by entry_count - entry_index
+{
+    match entry_index < entry_count {
+        true -> {
+            let current: ServiceApplicationEntry = sorted_entries[entry_index];
+            let matches_previous: bool = match entry_index > 0u64 {
+                true -> {
+                    sorted_entries[entry_index - 1u64].identity_hash == current.identity_hash
+                },
+                false -> false
+            };
+            let matches_next: bool = match entry_index + 1u64 < entry_count {
+                true -> {
+                    sorted_entries[entry_index + 1u64].identity_hash == current.identity_hash
+                },
+                false -> false
+            };
+            match !matches_previous && !matches_next {
+                true -> {
+                    cited_out[cited_count] = current.service_identity;
+                    collect_unique_applications_step(sorted_entries, entry_count, entry_index + 1u64, cited_out, cited_count + 1u64)
+                },
+                false -> collect_unique_applications_step(sorted_entries, entry_count, entry_index + 1u64, cited_out, cited_count)
+            }
+        },
+        false -> cited_count
+    }
+}
+
+// Assumes `sorted_entries[0..entry_count]` is sorted by `identity_hash`.
+// Emits only service identities whose `identity_hash` occurs uniquely.
+public machine collect_unique_cited_service_applications(
+    sorted_entries: @[ServiceApplicationEntry],
+    entry_count: u64,
+    cited_out: @mutable [u64]
+) -> u64
+    requires entry_count <= sorted_entries.length
+    requires entry_count <= cited_out.length
+    ensures result <= entry_count
+{
+    collect_unique_applications_step(sorted_entries, entry_count, 0u64, cited_out, 0u64)
+}
+
+machine binary_search_u64(
+    sorted_values: @[u64],
+    low_index: u64,
+    high_index: u64,
+    target_value: u64,
+    remaining_steps: u64
+) -> bool
+    requires high_index <= sorted_values.length
+    requires low_index <= high_index
+    terminates by remaining_steps
+{
+    match remaining_steps == 0u64 || low_index >= high_index {
+        true -> false,
+        false -> {
+            let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
+            let value: u64 = sorted_values[middle_index];
+            match value == target_value {
+                true -> true,
+                false ->
+                    match value < target_value {
+                        true -> binary_search_u64(sorted_values, middle_index + 1u64, high_index, target_value, remaining_steps - 1u64),
+                        false -> binary_search_u64(sorted_values, low_index, middle_index, target_value, remaining_steps - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine validate_service_inventory_step(
+    declared_services: @[DeclaredServiceInventoryEntry],
+    declared_count: u64,
+    declared_index: u64,
+    sorted_provider_services: @[u64],
+    provider_service_count: u64,
+    sorted_cited_services: @[u64],
+    cited_service_count: u64
+) -> bool
+    requires declared_count <= declared_services.length
+    requires declared_index <= declared_count
+    requires provider_service_count <= sorted_provider_services.length
+    requires cited_service_count <= sorted_cited_services.length
+    terminates by declared_count - declared_index
+{
+    match declared_index < declared_count {
+        true -> {
+            let entry: DeclaredServiceInventoryEntry = declared_services[declared_index];
+            let declared_slot: bool = !entry.has_application && entry.owner_is_declared_slot;
+            let accounted: bool = declared_slot || binary_search_u64(sorted_provider_services, 0u64, provider_service_count, entry.service_identity, 64u64)
+                || binary_search_u64(sorted_cited_services, 0u64, cited_service_count, entry.service_identity, 64u64);
+            match accounted {
+                true ->
+                    validate_service_inventory_step(
+                        declared_services,
+                        declared_count,
+                        declared_index + 1u64,
+                        sorted_provider_services,
+                        provider_service_count,
+                        sorted_cited_services,
+                        cited_service_count
+                    ),
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
+public machine validate_service_inventory(
+    declared_services: @[DeclaredServiceInventoryEntry],
+    declared_count: u64,
+    sorted_provider_services: @[u64],
+    provider_service_count: u64,
+    sorted_cited_services: @[u64],
+    cited_service_count: u64
+) -> bool
+    requires declared_count <= declared_services.length
+    requires provider_service_count <= sorted_provider_services.length
+    requires cited_service_count <= sorted_cited_services.length
+{
+    validate_service_inventory_step(
+        declared_services,
+        declared_count,
+        0u64,
+        sorted_provider_services,
+        provider_service_count,
+        sorted_cited_services,
+        cited_service_count
+    )
+}
+
+machine keep_last_sorted_pairs_step(
+    pairs: @mutable [KeyValuePair],
+    pair_count: u64,
+    read_index: u64,
+    write_index: u64
+) -> u64
+    requires pair_count <= pairs.length
+    requires read_index <= pair_count
+    requires write_index <= read_index
+    ensures result <= pair_count
+    terminates by pair_count - read_index
+{
+    match read_index < pair_count {
+        true -> {
+            let current: KeyValuePair = pairs[read_index];
+            let is_last_of_key: bool = match read_index + 1u64 < pair_count {
+                true -> {
+                    current.key != pairs[read_index + 1u64].key
+                },
+                false -> true
+            };
+            match is_last_of_key {
+                true -> {
+                    pairs[write_index] = current;
+                    keep_last_sorted_pairs_step(pairs, pair_count, read_index + 1u64, write_index + 1u64)
+                },
+                false -> keep_last_sorted_pairs_step(pairs, pair_count, read_index + 1u64, write_index)
+            }
+        },
+        false -> write_index
+    }
+}
+
+// Assumes `pairs[0..pair_count]` is stably sorted by `key`.
+public machine compact_sorted_pairs_keep_last(
+    pairs: @mutable [KeyValuePair],
+    pair_count: u64
+) -> u64
+    requires pair_count <= pairs.length
+    ensures result <= pair_count
+{
+    keep_last_sorted_pairs_step(pairs, pair_count, 0u64, 0u64)
+}
+
+machine push_record_fields_to_stack(
+    record_field_shapes: @[u64],
+    record_field_count: u64,
+    first_field: u64,
+    field_offset: u64,
+    field_limit: u64,
+    work_stack: @mutable [u64],
+    stack_depth: u64
+) -> u64
+    requires record_field_count <= record_field_shapes.length
+    requires first_field <= record_field_count
+    requires field_limit <= record_field_count - first_field
+    requires field_offset <= field_limit
+    requires stack_depth <= work_stack.length
+    ensures result <= work_stack.length
+    terminates by field_limit - field_offset
+{
+    match field_offset < field_limit && stack_depth < work_stack.length {
+        true -> {
+            work_stack[stack_depth] = record_field_shapes[first_field + field_offset];
+            push_record_fields_to_stack(record_field_shapes, record_field_count, first_field, field_offset + 1u64, field_limit, work_stack, stack_depth + 1u64)
+        },
+        false -> stack_depth
+    }
+}
+
+machine count_opaque_occurrences_step(
+    shapes: @[BoundaryShapeNode],
+    shape_count: u64,
+    record_field_shapes: @[u64],
+    record_field_count: u64,
+    target_shape: u64,
+    work_stack: @mutable [u64],
+    stack_depth: u64,
+    remaining_steps: u64,
+    occurrence_count: u64
+) -> u64
+    requires shape_count <= shapes.length
+    requires record_field_count <= record_field_shapes.length
+    requires stack_depth <= work_stack.length
+    requires occurrence_count <= 1048576u64
+    terminates by remaining_steps
+{
+    match remaining_steps == 0u64 || stack_depth == 0u64 {
+        true -> occurrence_count,
+        false -> {
+            let next_depth: u64 = stack_depth - 1u64;
+            let current_shape: u64 = work_stack[next_depth];
+            match current_shape == target_shape {
+                true -> {
+                    let next_count: u64 = match occurrence_count < 1048576u64 {
+                        true -> occurrence_count + 1u64,
+                        false -> occurrence_count
+                    };
+                    count_opaque_occurrences_step(
+                        shapes,
+                        shape_count,
+                        record_field_shapes,
+                        record_field_count,
+                        target_shape,
+                        work_stack,
+                        next_depth,
+                        remaining_steps - 1u64,
+                        next_count
+                    )
+                },
+                false ->
+                    match current_shape >= shape_count {
+                        true ->
+                            count_opaque_occurrences_step(
+                                shapes,
+                                shape_count,
+                                record_field_shapes,
+                                record_field_count,
+                                target_shape,
+                                work_stack,
+                                next_depth,
+                                remaining_steps - 1u64,
+                                occurrence_count
+                            ),
+                        false -> {
+                            let node: BoundaryShapeNode = shapes[current_shape];
+                            match node.shape_class == SHAPE_CLASS_FIXED_ARRAY {
+                                true -> {
+                                    work_stack[next_depth] = node.first_child_or_element;
+                                    count_opaque_occurrences_step(
+                                        shapes,
+                                        shape_count,
+                                        record_field_shapes,
+                                        record_field_count,
+                                        target_shape,
+                                        work_stack,
+                                        next_depth + 1u64,
+                                        remaining_steps - 1u64,
+                                        occurrence_count
+                                    )
+                                },
+                                false ->
+                                    match node.shape_class == SHAPE_CLASS_RECORD && node.first_child_or_element <= record_field_count && node.field_count <= record_field_count - node.first_child_or_element {
+                                        true -> {
+                                            let pushed_depth: u64 = push_record_fields_to_stack(
+                                                record_field_shapes,
+                                                record_field_count,
+                                                node.first_child_or_element,
+                                                0u64,
+                                                node.field_count,
+                                                work_stack,
+                                                next_depth
+                                            );
+                                            count_opaque_occurrences_step(
+                                                shapes,
+                                                shape_count,
+                                                record_field_shapes,
+                                                record_field_count,
+                                                target_shape,
+                                                work_stack,
+                                                pushed_depth,
+                                                remaining_steps - 1u64,
+                                                occurrence_count
+                                            )
+                                        },
+                                        false ->
+                                            count_opaque_occurrences_step(
+                                                shapes,
+                                                shape_count,
+                                                record_field_shapes,
+                                                record_field_count,
+                                                target_shape,
+                                                work_stack,
+                                                next_depth,
+                                                remaining_steps - 1u64,
+                                                occurrence_count
+                                            )
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine count_opaque_shape_occurrences(
+    shapes: @[BoundaryShapeNode],
+    shape_count: u64,
+    record_field_shapes: @[u64],
+    record_field_count: u64,
+    root_shape: u64,
+    target_shape: u64,
+    work_stack: @mutable [u64],
+    maximum_steps: u64
+) -> u64
+    requires shape_count <= shapes.length
+    requires record_field_count <= record_field_shapes.length
+    requires work_stack.length > 0u64
+{
+    work_stack[0u64] = root_shape;
+    count_opaque_occurrences_step(shapes, shape_count, record_field_shapes, record_field_count, target_shape, work_stack, 1u64, maximum_steps, 0u64)
+}

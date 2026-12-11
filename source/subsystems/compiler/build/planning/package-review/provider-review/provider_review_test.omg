@@ -1,4 +1,5 @@
 use crash_routes_and_bindings.omg as provider_review;
+use inventory_and_calling.omg;
 use physical_calling.omg;
 use preparation_and_structural.omg;
 
@@ -153,4 +154,96 @@ public machine test_provider_preparation_and_structural_data_retention()
     require_true(|preparation_and_structural|::published_domains_match_declared(@declared_domains[..], 2u64, @published_ok[..], 2u64));
     require_true(!|preparation_and_structural|::published_domains_match_declared(@declared_domains[..], 2u64, @published_dup[..], 2u64));
     require_true(!|preparation_and_structural|::published_domains_match_declared(@declared_domains[..], 0u64, @published_ok[..], 2u64));
+}
+
+public machine test_service_inventory_compaction_and_opaque_occurrences()
+    satisfies BuildPlanningProviderReviewTests::run
+    crashes? Trap
+    terminates?
+{
+    let app_entries: [|inventory_and_calling|::ServiceApplicationEntry; 4] = [
+        |inventory_and_calling|::ServiceApplicationEntry { identity_hash: 100u64, service_identity: 1u64 },
+        |inventory_and_calling|::ServiceApplicationEntry { identity_hash: 200u64, service_identity: 2u64 },
+        |inventory_and_calling|::ServiceApplicationEntry { identity_hash: 200u64, service_identity: 3u64 },
+        |inventory_and_calling|::ServiceApplicationEntry { identity_hash: 300u64, service_identity: 4u64 }
+    ];
+    mutable cited_out: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let cited_count: u64 = |inventory_and_calling|::collect_unique_cited_service_applications(@app_entries[..], 4u64, @mutable cited_out[..]);
+    require_true(cited_count == 2u64 && cited_out[0u64] == 1u64 && cited_out[1u64] == 4u64);
+
+    let declared: [|inventory_and_calling|::DeclaredServiceInventoryEntry; 3] = [
+        |inventory_and_calling|::DeclaredServiceInventoryEntry {
+            service_identity: 1u64,
+            has_application: true,
+            owner_is_declared_slot: false
+        },
+        |inventory_and_calling|::DeclaredServiceInventoryEntry {
+            service_identity: 5u64,
+            has_application: false,
+            owner_is_declared_slot: true
+        },
+        |inventory_and_calling|::DeclaredServiceInventoryEntry {
+            service_identity: 9u64,
+            has_application: true,
+            owner_is_declared_slot: false
+        }
+    ];
+    let provider_services: [u64; 1] = [9u64];
+    require_true(|inventory_and_calling|::validate_service_inventory(@declared[..], 3u64, @provider_services[..], 1u64, @cited_out[..], 2u64));
+    require_true(!|inventory_and_calling|::validate_service_inventory(@declared[..], 3u64, @provider_services[..], 0u64, @cited_out[..], 2u64));
+
+    mutable pairs: [|inventory_and_calling|::KeyValuePair; 5] = [
+        |inventory_and_calling|::KeyValuePair { key: 1u64, value: 10u64 },
+        |inventory_and_calling|::KeyValuePair { key: 1u64, value: 20u64 },
+        |inventory_and_calling|::KeyValuePair { key: 2u64, value: 30u64 },
+        |inventory_and_calling|::KeyValuePair { key: 3u64, value: 40u64 },
+        |inventory_and_calling|::KeyValuePair { key: 3u64, value: 50u64 }
+    ];
+    let compacted: u64 = |inventory_and_calling|::compact_sorted_pairs_keep_last(@mutable pairs[..], 5u64);
+    require_true(compacted == 3u64 && pairs[0u64].value == 20u64 && pairs[1u64].value == 30u64 && pairs[2u64].value == 50u64);
+
+    let shapes: [|inventory_and_calling|::BoundaryShapeNode; 4] = [
+        |inventory_and_calling|::BoundaryShapeNode {
+            shape_class: |inventory_and_calling|::SHAPE_CLASS_RECORD,
+            first_child_or_element: 0u64,
+            field_count: 2u64
+        },
+        |inventory_and_calling|::BoundaryShapeNode {
+            shape_class: |inventory_and_calling|::SHAPE_CLASS_FIXED_ARRAY,
+            first_child_or_element: 2u64,
+            field_count: 0u64
+        },
+        |inventory_and_calling|::BoundaryShapeNode {
+            shape_class: |inventory_and_calling|::SHAPE_CLASS_LEAF,
+            first_child_or_element: 0u64,
+            field_count: 0u64
+        },
+        |inventory_and_calling|::BoundaryShapeNode {
+            shape_class: |inventory_and_calling|::SHAPE_CLASS_LEAF,
+            first_child_or_element: 0u64,
+            field_count: 0u64
+        }
+    ];
+    let record_fields: [u64; 2] = [1u64, 2u64];
+    mutable work_stack: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    require_true(|inventory_and_calling|::count_opaque_shape_occurrences(
+        @shapes[..],
+        4u64,
+        @record_fields[..],
+        2u64,
+        0u64,
+        2u64,
+        @mutable work_stack[..],
+        16u64
+    ) == 2u64);
+    require_true(|inventory_and_calling|::count_opaque_shape_occurrences(
+        @shapes[..],
+        4u64,
+        @record_fields[..],
+        2u64,
+        0u64,
+        3u64,
+        @mutable work_stack[..],
+        16u64
+    ) == 0u64);
 }

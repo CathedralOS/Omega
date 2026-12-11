@@ -69,35 +69,47 @@ impl ReviewedProviders {
         referenced.dedup();
         let mut applications: Vec<(
             &review_evidence::record::PackageReviewServiceIdentity,
-            Option<ServiceId>,
+            ServiceId,
         )> = Vec::new();
         for ReviewedService { id, identity, .. } in declarations.services {
             if referenced.binary_search(&identity).is_ok() {
-                match applications.binary_search_by(|entry| entry.0.cmp(identity)) {
-                    Ok(slot) => applications[slot].1 = None,
-                    Err(slot) => applications.insert(slot, (identity, Some(*id))),
-                }
+                applications.push((identity, *id));
             }
         }
+        applications.sort_unstable_by(|left, right| left.0.cmp(right.0));
         let module = declarations.accepted.module();
-        let entry_contract_services = module
-            .interfaces
-            .services
-            .iter()
-            .filter(|service| {
+        let mut cited: Vec<ServiceId> =
+            Vec::with_capacity(applications.len() + unsafe_services.len());
+        let mut application_index = 0usize;
+        while application_index < applications.len() {
+            let mut group_end = application_index + 1;
+            while group_end < applications.len()
+                && applications[group_end].0 == applications[application_index].0
+            {
+                group_end += 1;
+            }
+            if group_end == application_index + 1 {
+                cited.push(applications[application_index].1);
+            }
+            application_index = group_end;
+        }
+        cited.extend(unsafe_services.iter().copied());
+        if !module.interfaces.program_entry_contracts.is_empty() {
+            cited.extend(
                 module
                     .interfaces
-                    .program_entry_contracts
+                    .services
                     .iter()
-                    .any(|contract| contract.schema_application == service.identity)
-            })
-            .map(|service| service.id);
-        let mut cited: Vec<ServiceId> = applications
-            .into_iter()
-            .filter_map(|(_, id)| id)
-            .chain(unsafe_services.iter().copied())
-            .chain(entry_contract_services)
-            .collect();
+                    .filter(|service| {
+                        module
+                            .interfaces
+                            .program_entry_contracts
+                            .iter()
+                            .any(|contract| contract.schema_application == service.identity)
+                    })
+                    .map(|service| service.id),
+            );
+        }
         cited.sort_unstable();
         cited.dedup();
         for ReviewedService {
@@ -209,9 +221,9 @@ impl<'module> AcceptedDeclarations<'module> {
                     .iter()
                     .map(|row| row.owner),
             );
+            authored_reach_owners.sort_unstable_by_key(|symbol| symbol_key(*symbol));
+            authored_reach_owners.dedup();
         }
-        authored_reach_owners.sort_unstable_by_key(|symbol| symbol_key(*symbol));
-        authored_reach_owners.dedup();
         Self {
             accepted,
             boundaries,
