@@ -66,6 +66,8 @@ impl TerminalSourceSelections {
         if calls.is_empty() {
             return Ok(());
         }
+        let single_target = (calls.len() == 1).then_some(calls[0]);
+        let mut found_single = false;
         let mut admitted = Vec::new();
         for join in &packet.joins {
             let (question, caller, site, target) = match join {
@@ -104,10 +106,27 @@ impl TerminalSourceSelections {
             if matches!(row.selected, SelectionReference::Declaration(_))
                 && self.invocation_consent.binary_search(&question).is_ok()
             {
-                admitted.push((caller, site, target));
+                let entry = (caller, site, target);
+                if let Some(wanted) = single_target {
+                    if entry == wanted {
+                        found_single = true;
+                    }
+                } else {
+                    admitted.push(entry);
+                }
             }
         }
-        admitted.sort_unstable();
+        if let Some(wanted) = single_target {
+            if !found_single {
+                return Err(format!(
+                    "captured Build call has no source consent for its exact occurrence and selected declaration: {wanted:?}"
+                ));
+            }
+            return Ok(());
+        }
+        if admitted.len() > 1 {
+            admitted.sort_unstable();
+        }
         if let Some(missing) = calls
             .iter()
             .find(|call| admitted.binary_search(call).is_err())
@@ -476,5 +495,103 @@ mod tests {
 
         let other = invocation_code();
         assert!(!selections.allows_question(other.view(), selections.invocation_consent[0]));
+    }
+
+    #[test]
+    fn admit_captured_execution_single_call_fast_path_agrees_with_multi_call() {
+        use semantic_vocabulary::source_selections::{
+            SelectionCallTarget, SelectionForm, SelectionJoin, SelectionNode, SelectionOccurrence,
+            SelectionPurpose, SelectionQuestion, SelectionReference, SelectionRole,
+        };
+        use semantic_vocabulary::{InvocationSite, OperationId, SelectionDeclarationId};
+
+        let code = invocation_code();
+        let caller = MachineId::new(1).unwrap();
+        let target_a = TargetMachineCallable::Machine(MachineId::new(2).unwrap());
+        let target_b = TargetMachineCallable::Machine(MachineId::new(3).unwrap());
+        let site_a = CallableInvocationSite::Invocation(InvocationSite::Operation(
+            OperationId::new(1).unwrap(),
+        ));
+        let site_b = CallableInvocationSite::Invocation(InvocationSite::Operation(
+            OperationId::new(2).unwrap(),
+        ));
+        let decl = SelectionDeclarationId::new(1).unwrap();
+
+        let mut packet = SelectionQuestions::default();
+        let q1 = packet.questions.push(SelectionQuestion {
+            form: SelectionForm::Published,
+            occurrence: SelectionOccurrence {
+                lexical_owner: decl,
+                node: SelectionNode::Declaration {
+                    index: 1,
+                    generation: 1,
+                },
+            },
+            selected: SelectionReference::Declaration(decl),
+            purpose: SelectionPurpose::Product,
+            role: SelectionRole::Executable,
+        });
+        let q2 = packet.questions.push(SelectionQuestion {
+            form: SelectionForm::Published,
+            occurrence: SelectionOccurrence {
+                lexical_owner: decl,
+                node: SelectionNode::Declaration {
+                    index: 2,
+                    generation: 1,
+                },
+            },
+            selected: SelectionReference::Declaration(decl),
+            purpose: SelectionPurpose::Product,
+            role: SelectionRole::Executable,
+        });
+        packet.joins.push(SelectionJoin::Invocation {
+            question: q1,
+            original_caller: decl,
+            machine: caller,
+            site: site_a,
+            target: SelectionCallTarget::Declared(target_a),
+        });
+        packet.joins.push(SelectionJoin::Invocation {
+            question: q2,
+            original_caller: decl,
+            machine: caller,
+            site: site_b,
+            target: SelectionCallTarget::Declared(target_b),
+        });
+
+        let selections = TerminalSourceSelections::new(code.view(), packet, vec![q1, q2], None);
+        let call_a = (caller, Some(site_a), target_a);
+        let call_b = (caller, Some(site_b), target_b);
+        let call_missing = (
+            caller,
+            Some(site_a),
+            TargetMachineCallable::Machine(MachineId::new(9).unwrap()),
+        );
+
+        assert!(
+            selections
+                .admit_captured_execution(code.view(), None, &[call_a])
+                .is_ok()
+        );
+        assert!(
+            selections
+                .admit_captured_execution(code.view(), None, &[call_b])
+                .is_ok()
+        );
+        assert!(
+            selections
+                .admit_captured_execution(code.view(), None, &[call_missing])
+                .is_err()
+        );
+        assert!(
+            selections
+                .admit_captured_execution(code.view(), None, &[call_b, call_a])
+                .is_ok()
+        );
+        assert!(
+            selections
+                .admit_captured_execution(code.view(), None, &[call_a, call_missing])
+                .is_err()
+        );
     }
 }

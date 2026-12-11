@@ -1,10 +1,10 @@
 //! Authenticate the generated caller and its emitted site before issuing a receipt input.
 use crate::{AcceptedTerminalSource, ProducedTerminalProgram};
+use published_source_invocation::issuer::PUBLICATION;
 use published_source_invocation::{
     PublishedInvocationProgram, PublishedSourceInvocation, SourceInvocationSite,
 };
 use semantic_vocabulary::{InvocationSite, MachineId};
-use published_source_invocation::issuer::PUBLICATION;
 use symbols::SymbolHandle;
 use typed_trees::source_state;
 
@@ -101,9 +101,13 @@ fn check_call(
     call_site: Option<(MachineId, InvocationSite)>,
 ) -> Result<(), String> {
     let source = site.source;
-    if source.machine_by_symbol(site.machine).is_none()
-        || !source.symbols.symbols().nodes().is_valid(site.requester)
-        || source.machine_by_symbol(caller_symbol).is_none()
+    let Some(declared) = source.machine_by_symbol(site.machine) else {
+        return Err("source invocation lost its accepted source/code custody".into());
+    };
+    let Some(caller) = source.machine_by_symbol(caller_symbol) else {
+        return Err("source invocation lost its accepted source/code custody".into());
+    };
+    if !source.symbols.symbols().nodes().is_valid(site.requester)
         || source.symbols.get(caller_symbol).generated_from != site.requester
         || program
             .view()
@@ -115,9 +119,6 @@ fn check_call(
     {
         return Err("source invocation lost its accepted source/code custody".into());
     }
-    let caller = source
-        .machine_by_symbol(caller_symbol)
-        .ok_or("source invocation lost its caller declaration")?;
     let Some([state]) = source.machine_states(caller).as_array() else {
         return Err("source invocation lost its unique caller entry".into());
     };
@@ -158,9 +159,6 @@ fn check_call(
         let body = module
             .machine(invocation.inputs.callee)
             .ok_or("source invocation lost its actual executable body")?;
-        let declared = source
-            .machine_by_symbol(site.machine)
-            .ok_or("source invocation lost its executable source declaration")?;
         let expected = source
             .machine_callable_identity_text(declared)
             .filter(|identity| !identity.is_empty())
