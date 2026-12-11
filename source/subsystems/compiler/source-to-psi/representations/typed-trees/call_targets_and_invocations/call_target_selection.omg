@@ -1,0 +1,230 @@
+public const SYM_KIND_OTHER: u8 = 0u8;
+public const SYM_KIND_MACHINE: u8 = 1u8;
+public const SYM_KIND_STATE: u8 = 2u8;
+public const SYM_KIND_MACHINE_PARAM: u8 = 3u8;
+
+public const TARGET_NONE: u8 = 0u8;
+public const TARGET_SELECTED: u8 = 1u8;
+public const TARGET_ERR_INVALID_DECL: u8 = 2u8;
+public const TARGET_ERR_NO_ENTRY: u8 = 3u8;
+
+public const RETAIN_OK: u8 = 0u8;
+public const RETAIN_ERR_NO_OWNER: u8 = 1u8;
+public const RETAIN_ERR_TWO_ARG_LISTS: u8 = 2u8;
+public const RETAIN_ERR_ARITY_MISMATCH: u8 = 3u8;
+public const RETAIN_ERR_LIFETIME_MISMATCH: u8 = 4u8;
+public const RETAIN_ERR_MISSING_BINDING: u8 = 5u8;
+
+public data BindingPair [copy] {
+    parameter: u64;
+    value_id: u64;
+}
+
+public data CallTargetResolution [copy] {
+    status: u8;
+    target_symbol: u64;
+    attached_data_symbol: u64;
+    used_provider: bool;
+}
+
+public data RetainedArgsResult [copy] {
+    status: u8;
+    resolved_count: u64;
+    direct_hit_count: u64;
+}
+
+public machine is_callable_symbol_kind(
+    kind: u8
+) -> bool {
+    kind == SYM_KIND_MACHINE || kind == SYM_KIND_STATE || kind == SYM_KIND_MACHINE_PARAM
+}
+
+public machine resolve_selected_call_target(
+    parameter_symbol: u64,
+    parameter_kind: u8,
+    has_provider: bool,
+    provider_target: u64,
+    has_supplied: bool,
+    supplied_symbol: u64,
+    supplied_has_app: bool,
+    has_type_ref: bool,
+    type_ref_symbol: u64,
+    selected_kind: u8,
+    has_machine_entry: bool,
+    machine_entry_symbol: u64,
+    attached_data_symbol: u64
+) -> CallTargetResolution {
+    let none_res: CallTargetResolution = CallTargetResolution {
+        status: TARGET_NONE,
+        target_symbol: 0u64,
+        attached_data_symbol: 0u64,
+        used_provider: false
+    };
+    let err_decl: CallTargetResolution = CallTargetResolution {
+        status: TARGET_ERR_INVALID_DECL,
+        target_symbol: 0u64,
+        attached_data_symbol: 0u64,
+        used_provider: false
+    };
+    match parameter_symbol == 0u64 || parameter_kind != SYM_KIND_MACHINE_PARAM {
+        true -> none_res,
+        false -> {
+            let has_selected: bool = has_provider || has_supplied || has_type_ref;
+            match has_selected {
+                false -> none_res,
+                true -> {
+                    let selected: u64 = match has_provider {
+                        true -> provider_target,
+                        false ->
+                            match has_supplied {
+                                true -> supplied_symbol,
+                                false -> type_ref_symbol
+                            }
+                    };
+                    match selected == 0u64 || !is_callable_symbol_kind(selected_kind) {
+                        true -> err_decl,
+                        false ->
+                            match selected == parameter_symbol && (!has_supplied || !supplied_has_app) {
+                                true -> none_res,
+                                false ->
+                                    match selected_kind == SYM_KIND_MACHINE {
+                                        true ->
+                                            match has_machine_entry {
+                                                false ->
+                                                    CallTargetResolution {
+                                                        status: TARGET_ERR_NO_ENTRY,
+                                                        target_symbol: 0u64,
+                                                        attached_data_symbol: 0u64,
+                                                        used_provider: has_provider
+                                                    },
+                                                true ->
+                                                    CallTargetResolution {
+                                                        status: TARGET_SELECTED,
+                                                        target_symbol: machine_entry_symbol,
+                                                        attached_data_symbol: attached_data_symbol,
+                                                        used_provider: has_provider
+                                                    }
+                                            },
+                                        false ->
+                                            CallTargetResolution {
+                                                status: TARGET_SELECTED,
+                                                target_symbol: selected,
+                                                attached_data_symbol: attached_data_symbol,
+                                                used_provider: has_provider
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine check_call_application_shape(
+    owner_symbol: u64,
+    explicit_arg_count: u64,
+    local_arg_count: u64,
+    declared_param_count: u64,
+    declared_evidence_count: u64,
+    explicit_lifetime_count: u64,
+    declared_lifetime_count: u64
+) -> u8
+    requires declared_param_count <= 1048576u64
+    requires declared_evidence_count <= 1048576u64
+{
+    match owner_symbol == 0u64 {
+        true -> RETAIN_ERR_NO_OWNER,
+        false ->
+            match explicit_arg_count > 0u64 && local_arg_count > 0u64 {
+                true -> RETAIN_ERR_TWO_ARG_LISTS,
+                false -> {
+                    let arg_count: u64 = match explicit_arg_count > 0u64 {
+                        true -> explicit_arg_count,
+                        false -> local_arg_count
+                    };
+                    match arg_count == declared_param_count + declared_evidence_count {
+                        false -> RETAIN_ERR_ARITY_MISMATCH,
+                        true ->
+                            match explicit_lifetime_count > 0u64 && explicit_lifetime_count != declared_lifetime_count {
+                                true -> RETAIN_ERR_LIFETIME_MISMATCH,
+                                false -> RETAIN_OK
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine find_binding_linear_loop(
+    bindings: @[BindingPair],
+    binding_count: u64,
+    parameter: u64,
+    idx: u64
+) -> u64
+    requires binding_count <= bindings.length
+    requires idx <= binding_count
+    terminates by binding_count - idx
+{
+    match idx == binding_count {
+        true -> binding_count,
+        false ->
+            match bindings[idx].parameter == parameter {
+                true -> idx,
+                false -> find_binding_linear_loop(bindings, binding_count, parameter, idx + 1u64)
+            }
+    }
+}
+
+public machine resolve_retained_args_loop(
+    declared_params: @[u64],
+    param_count: u64,
+    bindings: @[BindingPair],
+    binding_count: u64,
+    out_values: @mutable [u64],
+    idx: u64,
+    direct_hits: u64
+) -> RetainedArgsResult
+    requires param_count <= declared_params.length
+    requires binding_count <= bindings.length
+    requires param_count <= out_values.length
+    requires idx <= param_count
+    requires direct_hits <= param_count
+    terminates by param_count - idx
+{
+    match idx == param_count {
+        true -> RetainedArgsResult {
+                status: RETAIN_OK,
+                resolved_count: param_count,
+                direct_hit_count: direct_hits
+            },
+        false -> {
+            let param: u64 = declared_params[idx];
+            let is_direct: bool = idx < binding_count && bindings[idx].parameter == param;
+            match is_direct {
+                true -> {
+                    out_values[idx] = bindings[idx].value_id;
+                    let next_hits: u64 = match direct_hits < param_count {
+                        true -> direct_hits + 1u64,
+                        false -> direct_hits
+                    };
+                    resolve_retained_args_loop(declared_params, param_count, bindings, binding_count, out_values, idx + 1u64, next_hits)
+                },
+                false -> {
+                    let pos: u64 = find_binding_linear_loop(bindings, binding_count, param, 0u64);
+                    match pos < binding_count {
+                        false -> RetainedArgsResult {
+                                status: RETAIN_ERR_MISSING_BINDING,
+                                resolved_count: idx,
+                                direct_hit_count: direct_hits
+                            },
+                        true -> {
+                            out_values[idx] = bindings[pos].value_id;
+                            resolve_retained_args_loop(declared_params, param_count, bindings, binding_count, out_values, idx + 1u64, direct_hits)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

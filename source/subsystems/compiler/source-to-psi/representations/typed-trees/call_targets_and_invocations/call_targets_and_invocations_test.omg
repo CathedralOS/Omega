@@ -1,0 +1,149 @@
+use call_target_selection.omg as cts;
+use bodyless_invocations.omg as binv;
+
+public trait CallTargetsAndInvocationsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_call_target_selection_and_retained_args()
+    satisfies CallTargetsAndInvocationsTests::run
+    crashes? Trap
+{
+    let prov: |cts|::CallTargetResolution = |cts|::resolve_selected_call_target(
+        10u64,
+        |cts|::SYM_KIND_MACHINE_PARAM,
+        true,
+        20u64,
+        false,
+        0u64,
+        false,
+        false,
+        0u64,
+        |cts|::SYM_KIND_MACHINE,
+        true,
+        21u64,
+        99u64
+    );
+    require_true(prov.status == |cts|::TARGET_SELECTED);
+    require_true(prov.target_symbol == 21u64);
+    require_true(prov.attached_data_symbol == 99u64);
+    require_true(prov.used_provider);
+
+    let self_noop: |cts|::CallTargetResolution = |cts|::resolve_selected_call_target(
+        10u64,
+        |cts|::SYM_KIND_MACHINE_PARAM,
+        false,
+        0u64,
+        true,
+        10u64,
+        false,
+        false,
+        0u64,
+        |cts|::SYM_KIND_MACHINE_PARAM,
+        false,
+        0u64,
+        0u64
+    );
+    require_true(self_noop.status == |cts|::TARGET_NONE);
+
+    require_true(|cts|::check_call_application_shape(1u64, 2u64, 1u64, 2u64, 0u64, 0u64, 0u64) == |cts|::RETAIN_ERR_TWO_ARG_LISTS);
+    require_true(|cts|::check_call_application_shape(1u64, 2u64, 0u64, 1u64, 1u64, 1u64, 2u64) == |cts|::RETAIN_ERR_LIFETIME_MISMATCH);
+    require_true(|cts|::check_call_application_shape(1u64, 2u64, 0u64, 1u64, 1u64, 0u64, 2u64) == |cts|::RETAIN_OK);
+
+    let params: [u64; 3] = [100u64, 200u64, 300u64];
+    let ordered_bindings: [|cts|::BindingPair; 3] = [
+        |cts|::BindingPair { parameter: 100u64, value_id: 1u64 },
+        |cts|::BindingPair { parameter: 200u64, value_id: 2u64 },
+        |cts|::BindingPair { parameter: 300u64, value_id: 3u64 }
+    ];
+    let permuted_bindings: [|cts|::BindingPair; 3] = [
+        |cts|::BindingPair { parameter: 300u64, value_id: 30u64 },
+        |cts|::BindingPair { parameter: 200u64, value_id: 20u64 },
+        |cts|::BindingPair { parameter: 100u64, value_id: 10u64 }
+    ];
+    mutable out_vals: [u64; 3] = [0u64, 0u64, 0u64];
+
+    let r_ord: |cts|::RetainedArgsResult = |cts|::resolve_retained_args_loop(@params[..], 3u64, @ordered_bindings[..], 3u64, @mutable out_vals[..], 0u64, 0u64);
+    require_true(r_ord.status == |cts|::RETAIN_OK);
+    require_true(r_ord.direct_hit_count == 3u64);
+    require_true(out_vals[0u64] == 1u64 && out_vals[2u64] == 3u64);
+
+    let r_perm: |cts|::RetainedArgsResult = |cts|::resolve_retained_args_loop(
+        @params[..],
+        3u64,
+        @permuted_bindings[..],
+        3u64,
+        @mutable out_vals[..],
+        0u64,
+        0u64
+    );
+    require_true(r_perm.status == |cts|::RETAIN_OK);
+    require_true(r_perm.direct_hit_count == 1u64);
+    require_true(out_vals[0u64] == 10u64 && out_vals[1u64] == 20u64 && out_vals[2u64] == 30u64);
+}
+
+public machine test_bodyless_classification_and_application_match()
+    satisfies CallTargetsAndInvocationsTests::run
+    crashes? Trap
+{
+    require_true(|binv|::classify_preparable_bodyless(false, true, true, |binv|::SUPPLY_BOUNDARY, true) == |binv|::BODYLESS_ERR_INVALID_TARGET);
+    require_true(|binv|::classify_preparable_bodyless(true, true, true, |binv|::SUPPLY_BOUNDARY, false) == |binv|::BODYLESS_BOUNDARY);
+    require_true(|binv|::classify_preparable_bodyless(true, true, true, |binv|::SUPPLY_SEALED_PRIMITIVE, true) == |binv|::BODYLESS_SEALED);
+    require_true(|binv|::classify_preparable_bodyless(true, true, true, |binv|::SUPPLY_SEALED_PRIMITIVE, false) == |binv|::BODYLESS_ERR_INVALID_TARGET);
+    require_true(|binv|::classify_preparable_bodyless(true, true, true, |binv|::SUPPLY_ORDINARY, false) == |binv|::BODYLESS_NOT_PREPARABLE);
+
+    let prep: |binv|::PreparedBodylessRecord = |binv|::PreparedBodylessRecord {
+        declaration: 10u64,
+        application: 20u64,
+        lexical_owner: 30u64,
+        binding_count: 2u64,
+        lifetime_count: 1u64,
+        argument_count: 2u64,
+        signature_matches: true
+    };
+    let live_ok: |binv|::LiveInvocationRecord = |binv|::LiveInvocationRecord {
+        declaration: 10u64,
+        application: 20u64,
+        lexical_owner: 30u64,
+        owner_valid: true,
+        binding_count: 2u64,
+        lifetime_count: 1u64,
+        argument_count: 2u64,
+        bindings_equal: true,
+        lifetimes_equal: true
+    };
+    let live_wrong_owner: |binv|::LiveInvocationRecord = |binv|::LiveInvocationRecord {
+        declaration: 10u64,
+        application: 20u64,
+        lexical_owner: 31u64,
+        owner_valid: true,
+        binding_count: 2u64,
+        lifetime_count: 1u64,
+        argument_count: 2u64,
+        bindings_equal: true,
+        lifetimes_equal: true
+    };
+    let known_ids: [u64; 2] = [700u64, 800u64];
+    let actual_same: [u64; 2] = [700u64, 800u64];
+    let actual_diff: [u64; 2] = [700u64, 801u64];
+
+    require_true(|binv|::verify_bodyless_application_match(prep, live_ok, @known_ids[..], @actual_same[..]) == |binv|::MATCH_OK);
+    require_true(|binv|::verify_bodyless_application_match(prep, live_wrong_owner, @known_ids[..], @actual_same[..]) == |binv|::MATCH_ERR_OWNER);
+    require_true(|binv|::verify_bodyless_application_match(prep, live_ok, @known_ids[..], @actual_diff[..]) == |binv|::MATCH_ERR_IDENTITIES);
+}

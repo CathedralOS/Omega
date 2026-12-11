@@ -25,55 +25,81 @@ pub(crate) mod applications {
                 );
             }
             let explicit = configured.map_or(&[][..], |application| application.arguments.as_ref());
-            let local_arguments = if call.authored_machine_application.is_valid()
+            let has_local_bindings = call.authored_machine_application.is_valid()
                 && !program
                     .static_machine_application_bindings(call.authored_machine_application)
-                    .is_empty()
-            {
-                Self::retained_application_arguments(program, call.authored_machine_application)?
-            } else if call.authored_machine_application.is_valid()
+                    .is_empty();
+            let has_local_app_args = !has_local_bindings
+                && call.authored_machine_application.is_valid()
                 && !program
                     .static_machine_application_arguments(call.authored_machine_application)
-                    .is_empty()
-            {
+                    .is_empty();
+            let has_local_arguments =
+                has_local_bindings || has_local_app_args || !call.machine_arguments.is_empty();
+            if !explicit.is_empty() && has_local_arguments {
+                return Err("selected contract helper has two argument lists for one declaration");
+            }
+            let arguments = if !explicit.is_empty() {
+                explicit.to_vec()
+            } else if has_local_bindings {
+                Self::retained_application_arguments(program, call.authored_machine_application)?
+            } else if has_local_app_args {
                 program
                     .static_machine_application_arguments(call.authored_machine_application)
                     .to_vec()
             } else {
                 call.machine_arguments.to_vec()
             };
-            if !explicit.is_empty() && !local_arguments.is_empty() {
-                return Err("selected contract helper has two argument lists for one declaration");
-            }
-            let arguments = if explicit.is_empty() {
-                local_arguments
-            } else {
-                explicit.to_vec()
-            };
+            let explicit_lifetimes = configured.map_or(&[][..], |application| {
+                application.lifetime_arguments.as_ref()
+            });
             let (declaration, parameters, evidence, lifetime_parameters) = if let Some(machine) =
                 program
                     .machine_holding_state(target)
                     .or_else(|| program.machine_by_symbol(target))
             {
+                let params = program.machine_type_parameters(machine);
+                if arguments.len() != params.len() + machine.conformance_bounds.len() {
+                    return Err("selected contract helper needs its complete configured arguments");
+                }
+                if !explicit_lifetimes.is_empty()
+                    && explicit_lifetimes.len() != machine.lifetime_parameters.len()
+                {
+                    return Err("selected contract helper has an incomplete lifetime application");
+                }
                 (
                     machine.symbol,
-                    program.machine_type_parameters(machine).to_vec(),
+                    params.to_vec(),
                     machine.conformance_bounds.clone(),
-                    machine.lifetime_parameters.clone(),
+                    if explicit_lifetimes.is_empty() {
+                        Vec::new()
+                    } else {
+                        machine.lifetime_parameters.clone()
+                    },
                 )
             } else if let Some((_, signature)) = program.machine_parameter_signature(target) {
+                let params = program.state_signature_type_parameters(signature);
+                if arguments.len() != params.len() + signature.conformance_bounds.len() {
+                    return Err("selected contract helper needs its complete configured arguments");
+                }
+                if !explicit_lifetimes.is_empty()
+                    && explicit_lifetimes.len() != signature.lifetime_parameters.len()
+                {
+                    return Err("selected contract helper has an incomplete lifetime application");
+                }
                 (
                     signature.symbol,
-                    program.state_signature_type_parameters(signature).to_vec(),
+                    params.to_vec(),
                     signature.conformance_bounds.clone(),
-                    signature.lifetime_parameters.clone(),
+                    if explicit_lifetimes.is_empty() {
+                        Vec::new()
+                    } else {
+                        signature.lifetime_parameters.clone()
+                    },
                 )
             } else {
                 return Err("selected contract helper lost its parameter declaration");
             };
-            if arguments.len() != parameters.len() + evidence.len() {
-                return Err("selected contract helper needs its complete configured arguments");
-            }
             let mut bindings = Vec::with_capacity(arguments.len());
             for (parameter, argument) in parameters.iter().zip(&arguments) {
                 let value = match parameter.kind {
@@ -112,30 +138,26 @@ pub(crate) mod applications {
                     value: StaticMachineBindingValue::Conformance(argument.clone()),
                 });
             }
-            let explicit_lifetimes = configured.map_or(&[][..], |application| {
-                application.lifetime_arguments.as_ref()
-            });
-            if !explicit_lifetimes.is_empty()
-                && explicit_lifetimes.len() != lifetime_parameters.len()
-            {
-                return Err("selected contract helper has an incomplete lifetime application");
-            }
-            let lifetimes = lifetime_parameters
-                .iter()
-                .zip(explicit_lifetimes)
-                .map(|(parameter, argument)| {
-                    crate::source_state::type_identity::lifetime_parameter_identity(
-                        program,
-                        self.static_argument_owner,
-                        argument.as_str(),
-                    )
-                    .ok_or("selected contract helper lifetime has no supplying declaration")?;
-                    Ok(StaticMachineLifetimeBinding {
-                        parameter: parameter.clone(),
-                        argument: argument.clone(),
+            let lifetimes = if explicit_lifetimes.is_empty() {
+                Vec::new()
+            } else {
+                lifetime_parameters
+                    .iter()
+                    .zip(explicit_lifetimes)
+                    .map(|(parameter, argument)| {
+                        crate::source_state::type_identity::lifetime_parameter_identity(
+                            program,
+                            self.static_argument_owner,
+                            argument.as_str(),
+                        )
+                        .ok_or("selected contract helper lifetime has no supplying declaration")?;
+                        Ok(StaticMachineLifetimeBinding {
+                            parameter: parameter.clone(),
+                            argument: argument.clone(),
+                        })
                     })
-                })
-                .collect::<Result<Vec<_>, &'static str>>()?;
+                    .collect::<Result<Vec<_>, &'static str>>()?
+            };
             let application = program.expression_table.retain_static_machine_application(
                 target,
                 name.clone(),
@@ -165,42 +187,50 @@ pub(crate) mod applications {
             call: &mut expression::TableCallExpression,
             provider: crate::source_state::static_applications::StaticMachineApplicationHandle,
         ) -> Result<(), &'static str> {
-            let source = program.static_machine_application(provider).clone();
-            let bindings = program
-                .static_machine_application_bindings(provider)
-                .to_vec();
+            let binding_declaration = program
+                .static_machine_application(provider)
+                .binding_declaration;
             if program
-                .machine_parameter_signature(source.binding_declaration)
+                .machine_parameter_signature(binding_declaration)
                 .is_some()
             {
-                if !bindings.is_empty() {
+                if !program
+                    .static_machine_application_bindings(provider)
+                    .is_empty()
+                {
                     return Err(
                         "forwarded contract helper unexpectedly contains configured parameters",
                     );
                 }
+                let source = program.static_machine_application(provider);
+                let registration_operation = source.registration_operation;
+                let target = source.target.clone();
                 let supplied = expression::StaticMachineArgument {
-                    symbol: source.registration_operation,
-                    path: Box::from([source.target.clone()]),
+                    symbol: registration_operation,
+                    path: Box::from([target.clone()]),
                     ..Default::default()
                 };
                 return self.retain_selected_call_application(
                     program,
                     call,
-                    source.registration_operation,
-                    &source.target,
+                    registration_operation,
+                    &target,
                     &supplied,
                 );
             }
-
-            let lifetimes = program
-                .static_machine_application_lifetimes(provider)
-                .to_vec();
-            let arguments = Self::retained_application_arguments(program, provider)?;
             if !call.machine_arguments.is_empty() {
                 return Err(
                     "determined contract helper cannot replace a universal call application",
                 );
             }
+            let arguments = Self::retained_application_arguments(program, provider)?;
+            let source = program.static_machine_application(provider).clone();
+            let bindings = program
+                .static_machine_application_bindings(provider)
+                .to_vec();
+            let lifetimes = program
+                .static_machine_application_lifetimes(provider)
+                .to_vec();
             let application = program.expression_table.retain_static_machine_application(
                 source.registration_operation,
                 source.target,
@@ -240,32 +270,40 @@ pub(crate) mod applications {
             let bindings = program.static_machine_application_bindings(application);
             let declared_parameters = if let Some(machine) = program.machine_by_symbol(declaration)
             {
-                program
-                    .machine_type_parameters(machine)
-                    .iter()
-                    .map(|parameter| parameter.symbol)
-                    .chain(machine.conformance_bounds.iter().map(|bound| bound.binder))
-                    .collect::<Vec<_>>()
+                let type_params = program.machine_type_parameters(machine);
+                let mut params =
+                    Vec::with_capacity(type_params.len() + machine.conformance_bounds.len());
+                params.extend(type_params.iter().map(|parameter| parameter.symbol));
+                params.extend(machine.conformance_bounds.iter().map(|bound| bound.binder));
+                params
             } else if let Some((_, signature)) = program.machine_parameter_signature(declaration) {
-                program
-                    .state_signature_type_parameters(signature)
-                    .iter()
-                    .map(|parameter| parameter.symbol)
-                    .chain(
-                        signature
-                            .conformance_bounds
-                            .iter()
-                            .map(|bound| bound.binder),
-                    )
-                    .collect::<Vec<_>>()
+                let type_params = program.state_signature_type_parameters(signature);
+                let mut params =
+                    Vec::with_capacity(type_params.len() + signature.conformance_bounds.len());
+                params.extend(type_params.iter().map(|parameter| parameter.symbol));
+                params.extend(
+                    signature
+                        .conformance_bounds
+                        .iter()
+                        .map(|bound| bound.binder),
+                );
+                params
             } else {
                 return Err("prepared contract helper lost its receiving declaration");
             };
+            if bindings.len() < declared_parameters.len() {
+                return Err("prepared contract helper lost one configured parameter");
+            }
             let mut arguments = Vec::with_capacity(declared_parameters.len());
-            for parameter in declared_parameters {
+            for (index, parameter) in declared_parameters.into_iter().enumerate() {
                 let binding = bindings
-                    .iter()
-                    .find(|binding| binding.parameter == parameter)
+                    .get(index)
+                    .filter(|binding| binding.parameter == parameter)
+                    .or_else(|| {
+                        bindings
+                            .iter()
+                            .find(|binding| binding.parameter == parameter)
+                    })
                     .ok_or("prepared contract helper lost one configured parameter")?;
                 arguments.push(match &binding.value {
                     StaticMachineBindingValue::Type(reference)
@@ -314,7 +352,7 @@ impl CallableApplication {
             .iter()
             .rev()
             .find(|(symbol, _)| *symbol == parameter)
-            .map(|(_, argument)| argument.clone());
+            .map(|(_, argument)| argument);
         let provider = self
             .selected_providers
             .iter()
@@ -323,7 +361,7 @@ impl CallableApplication {
         let (selected, name) = if let Some(provider) = provider {
             let record = program.static_machine_application(provider);
             (record.registration_operation, record.target.clone())
-        } else if let Some(argument) = &supplied {
+        } else if let Some(argument) = supplied {
             let name = argument
                 .path
                 .last()
@@ -354,11 +392,7 @@ impl CallableApplication {
         {
             return Err("applied contract call lost its selected callable declaration");
         }
-        if selected == parameter
-            && supplied
-                .as_ref()
-                .is_none_or(|argument| argument.application.is_none())
-        {
+        if selected == parameter && supplied.is_none_or(|argument| argument.application.is_none()) {
             return Ok(None);
         }
         let machine = program
@@ -389,7 +423,7 @@ impl CallableApplication {
             target,
             name,
             attached_data,
-            supplied,
+            supplied: supplied.cloned(),
             provider,
         }))
     }
