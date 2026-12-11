@@ -1,0 +1,119 @@
+use git_resolution_acquisition.omg as gra;
+
+public trait GitResolutionAcquisitionTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+    terminates?
+{
+    transition (actual == expected) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_selection_fetch_rules_and_missing_entry_policy()
+    satisfies GitResolutionAcquisitionTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|gra|::permits_new_acquisition(|gra|::SEL_ORDINARY_FLOATING));
+    assert_true(!|gra|::permits_new_acquisition(|gra|::SEL_ORDINARY_PINNED));
+    assert_true(!|gra|::permits_new_acquisition(|gra|::SEL_EXACT_OFFLINE));
+    assert_true(|gra|::permits_new_acquisition(|gra|::SEL_EXACT_ALLOW_FETCH));
+
+    // Floating fetches if cache absent OR requested rev is not a full OID
+    assert_true(|gra|::should_fetch_on_inspect(|gra|::SEL_ORDINARY_FLOATING, false, true));
+    assert_true(|gra|::should_fetch_on_inspect(|gra|::SEL_ORDINARY_FLOATING, true, false));
+    assert_true(!|gra|::should_fetch_on_inspect(|gra|::SEL_ORDINARY_FLOATING, true, true));
+    assert_true(!|gra|::should_fetch_on_inspect(|gra|::SEL_EXACT_ALLOW_FETCH, false, false));
+
+    // Missing cache entry policy
+    assert_eq_u64(|gra|::plan_missing_cache_entry(|gra|::SEL_ORDINARY_FLOATING), |gra|::MISSING_CREATE_NEW);
+    assert_eq_u64(|gra|::plan_missing_cache_entry(|gra|::SEL_EXACT_ALLOW_FETCH), |gra|::MISSING_CREATE_NEW);
+    assert_eq_u64(|gra|::plan_missing_cache_entry(|gra|::SEL_ORDINARY_PINNED), |gra|::MISSING_ERR_PINNED_ABSENT);
+    assert_eq_u64(|gra|::plan_missing_cache_entry(|gra|::SEL_EXACT_OFFLINE), |gra|::MISSING_ERR_OFFLINE_UNAVAILABLE);
+
+    // Bounded fetch blob limit sentinel (+1 without overflow)
+    assert_eq_u64(|gra|::bounded_fetch_blob_limit_sentinel(1048576u64), 1048577u64);
+    assert_eq_u64(|gra|::bounded_fetch_blob_limit_sentinel(|gra|::U64_MAX_VALUE), 0u64);
+}
+
+public machine test_error_preservation_short_circuit_and_invalidation()
+    satisfies GitResolutionAcquisitionTests::run
+    crashes? Trap
+    terminates?
+{
+    // Exact unavailable preserves cache WITHOUT reopening repository
+    let exact_miss: |gra|::PreservationPlan = |gra|::plan_error_preservation(|gra|::SEL_EXACT_OFFLINE, true, true, true, false);
+    assert_eq_u64(exact_miss.action, |gra|::PRESERVE_EXACT_UNAVAILABLE);
+    assert_true(!exact_miss.reopened_repository);
+
+    // Transient error with healthy repo preserves after reopening
+    let transient_ok: |gra|::PreservationPlan = |gra|::plan_error_preservation(|gra|::SEL_ORDINARY_FLOATING, true, false, true, true);
+    assert_eq_u64(transient_ok.action, |gra|::PRESERVE_TRANSIENT_HEALTHY);
+    assert_true(transient_ok.reopened_repository);
+
+    // Transient error with unhealthy repo invalidates
+    let transient_bad: |gra|::PreservationPlan = |gra|::plan_error_preservation(|gra|::SEL_ORDINARY_FLOATING, true, false, true, false);
+    assert_eq_u64(transient_bad.action, |gra|::INVALIDATE_CACHE_ENTRY);
+    assert_true(transient_bad.reopened_repository);
+
+    // Namespace drift invalidates immediately without reopening
+    let ns_drift: |gra|::PreservationPlan = |gra|::plan_error_preservation(|gra|::SEL_EXACT_OFFLINE, false, true, true, true);
+    assert_eq_u64(ns_drift.action, |gra|::INVALIDATE_CACHE_ENTRY);
+    assert_true(!ns_drift.reopened_repository);
+}
+
+public machine test_single_pre_inspect_lock_verification_flow()
+    satisfies GitResolutionAcquisitionTests::run
+    crashes? Trap
+    terminates?
+{
+    // Existing healthy entry runs exactly 1 pre-inspect lock check and succeeds
+    let hit: |gra|::AcquisitionOutcome = |gra|::plan_git_cache_acquisition(|gra|::SEL_ORDINARY_FLOATING, true, false, true, true, true, true, false);
+    assert_eq_u64(hit.status, |gra|::ACQ_OK);
+    assert_eq_u64(hit.pre_inspect_lock_checks, 1u64);
+    assert_true(!hit.invalidated_entry);
+
+    // Incomplete entry discarded on floating acquisition -> creates new and runs 1 lock check
+    let recreated: |gra|::AcquisitionOutcome = |gra|::plan_git_cache_acquisition(|gra|::SEL_ORDINARY_FLOATING, true, true, true, true, true, true, false);
+    assert_eq_u64(recreated.status, |gra|::ACQ_OK);
+    assert_eq_u64(recreated.pre_inspect_lock_checks, 1u64);
+
+    // Existing entry verification failure invalidates the entry
+    let bad_open: |gra|::AcquisitionOutcome = |gra|::plan_git_cache_acquisition(|gra|::SEL_ORDINARY_FLOATING, true, false, false, true, true, true, false);
+    assert_eq_u64(bad_open.status, |gra|::ACQ_ERR_INVALIDATED);
+    assert_true(bad_open.invalidated_entry);
+
+    // Pinned absent entry fails fast without creating or invalidating
+    let pinned_miss: |gra|::AcquisitionOutcome = |gra|::plan_git_cache_acquisition(|gra|::SEL_ORDINARY_PINNED, false, false, true, true, true, true, false);
+    assert_eq_u64(pinned_miss.status, |gra|::ACQ_ERR_PINNED_ABSENT);
+    assert_eq_u64(pinned_miss.pre_inspect_lock_checks, 0u64);
+    assert_true(!pinned_miss.invalidated_entry);
+}
