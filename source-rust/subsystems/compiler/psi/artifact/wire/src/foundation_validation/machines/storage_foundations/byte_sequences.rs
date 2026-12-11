@@ -173,14 +173,15 @@ pub(crate) fn validate_structural_byte_sequence_field_store(
             let Some(producer) = producers.next() else {
                 return malformed("byte field store source has no producer");
             };
-            let owned_call = byte_owned_call_result(module, machine, *source).is_some();
+            let is_subslice_or_concat = matches!(
+                producer.kind,
+                OperationKind::ByteSequenceSubslice { .. }
+                    | OperationKind::EstablishByteSequenceConcatenation { .. }
+            );
+            let owned_call = !is_subslice_or_concat
+                && byte_owned_call_result(module, machine, *source).is_some();
             if producers.next().is_some()
-                || !(owned_call
-                    || matches!(
-                        producer.kind,
-                        OperationKind::ByteSequenceSubslice { .. }
-                            | OperationKind::EstablishByteSequenceConcatenation { .. }
-                    ))
+                || !(owned_call || is_subslice_or_concat)
                 || !producer.result.structural().is_some_and(|result| {
                     result.place == *source
                         && result.structural_type == structural_type
@@ -244,9 +245,7 @@ pub(crate) fn validate_byte_sequence_subslice(
     {
         return malformed("byte-sequence subslice requires its exact borrowed result place");
     }
-    validate_byte_descriptor_source(module, machine, source, true)?;
-    let root = structural_place_type(machine, source.place).expect("source checked above");
-    let selected = validate_structural_path(module, root, &source.path)?;
+    let (root, selected) = validate_byte_descriptor_source(module, machine, source, true)?;
     let source_occurrence_access = if source.path.is_empty() {
         arrival_parameter(machine, source.place)
             .and_then(|parameter| {
@@ -261,19 +260,25 @@ pub(crate) fn validate_byte_sequence_subslice(
                 }
             })
             .or_else(|| {
-                machine.operations().find_map(|operation| {
-                    operation
-                        .result
-                        .structural()
-                        .filter(|result| result.place == source.place)
-                        .and_then(|result| {
-                            terminal_semantics::descriptor_results::descriptor_value_access(
-                                module.types.structural_types.iter(),
-                                selected,
-                                result.multiplicity,
-                            )
+                machine
+                    .producing_operation(source.place)
+                    .and_then(|(operation, _)| operation.result.structural())
+                    .filter(|result| result.place == source.place)
+                    .or_else(|| {
+                        machine.operations().find_map(|operation| {
+                            operation
+                                .result
+                                .structural()
+                                .filter(|result| result.place == source.place)
                         })
-                })
+                    })
+                    .and_then(|result| {
+                        terminal_semantics::descriptor_results::descriptor_value_access(
+                            module.types.structural_types.iter(),
+                            selected,
+                            result.multiplicity,
+                        )
+                    })
             })
             .or_else(|| {
                 machine.structural_place(source.place).and_then(|place| {
@@ -323,7 +328,8 @@ pub(crate) fn validate_byte_sequence_length(
         64,
         "byte-sequence length requires an unsigned 64-bit scalar result",
     )?;
-    validate_byte_descriptor_source(module, machine, source, false)
+    validate_byte_descriptor_source(module, machine, source, false)?;
+    Ok(())
 }
 
 pub(crate) fn validate_byte_sequence_read(
@@ -351,7 +357,8 @@ pub(crate) fn validate_byte_sequence_read(
             "byte-sequence read requires an unsigned 8-, 32-, or 64-bit scalar result",
         );
     }
-    validate_byte_descriptor_source(module, machine, source, false)
+    validate_byte_descriptor_source(module, machine, source, false)?;
+    Ok(())
 }
 
 pub(crate) fn validate_byte_sequence_write(
@@ -389,7 +396,7 @@ fn validate_byte_descriptor_source(
     machine: &TerminalMachine,
     source: &StructuralArgument,
     borrowed_only: bool,
-) -> Result<(), CodecError> {
+) -> Result<(StructuralTypeId, StructuralTypeId), CodecError> {
     if source.access == StructuralAccess::WriteOnlyBorrow {
         return malformed("byte descriptor requires readable access");
     }
@@ -407,5 +414,5 @@ fn validate_byte_descriptor_source(
     }) {
         return malformed("byte operation requires its exact selected byte descriptor");
     }
-    Ok(())
+    Ok((root, selected))
 }
