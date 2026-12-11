@@ -94,22 +94,29 @@ impl Program<'_> {
                 .static_machine_application_bindings(instance.binding_application())
                 .is_empty()
         });
-        let unranked = self.symbols.map(|_id, symbol| {
-            self.typed
-                .machine_by_symbol(*symbol)
-                .is_some_and(|machine| machine.termination_plan.implementation_witness.is_none())
-        });
-        let reaches_unranked_cycle = compute_reaches_unranked_cycle(&unranked, |id| {
-            calls
-                .get(id)
-                .into_iter()
-                .flat_map(|uses| uses.sites.iter())
-                .filter_map(|site| match *site.target {
-                    CallTarget::Machine(target) => Some(target),
-                    _ => None,
-                })
-                .collect()
-        });
+        let any_binder = has_binder_instance.values().any(|&flag| flag);
+        let reaches_unranked_cycle = if any_binder {
+            let unranked = self.symbols.map(|_id, symbol| {
+                self.typed
+                    .machine_by_symbol(*symbol)
+                    .is_some_and(|machine| {
+                        machine.termination_plan.implementation_witness.is_none()
+                    })
+            });
+            Some(compute_reaches_unranked_cycle(&unranked, |id| {
+                calls
+                    .get(id)
+                    .into_iter()
+                    .flat_map(|uses| uses.sites.iter())
+                    .filter_map(|site| match *site.target {
+                        CallTarget::Machine(target) => Some(target),
+                        _ => None,
+                    })
+                    .collect()
+            }))
+        } else {
+            None
+        };
         let authored_terminates = self.symbols.map(|id, symbol| {
             let direct = if let Some(machine) = self.typed.machine_by_symbol(*symbol) {
                 matches!(
@@ -128,56 +135,60 @@ impl Program<'_> {
                         )
                     })
             };
-            let calls_static_callback = calls.get(id).is_some_and(|uses| {
-                uses.sites
-                    .iter()
-                    .any(|site| site.static_binding.is_some() || !site.forwarded_binders.is_empty())
-            });
-            let callback_only_opt_out = has_binder_instance.get(id) == Some(&true)
-                && calls_static_callback
-                && reaches_unranked_cycle.get(id) != Some(&true);
+            let is_binder = has_binder_instance.get(id) == Some(&true);
+            let callback_only_opt_out = is_binder
+                && reaches_unranked_cycle
+                    .as_ref()
+                    .and_then(|table| table.get(id))
+                    != Some(&true)
+                && calls.get(id).is_some_and(|uses| {
+                    uses.sites.iter().any(|site| {
+                        site.static_binding.is_some() || !site.forwarded_binders.is_empty()
+                    })
+                });
             direct
                 || callback_only_opt_out
-                || ((has_binder_instance.get(id) == Some(&true)
-                    || nested_in_generic_machine(self.typed, *symbol))
+                || ((is_binder || nested_in_generic_machine(self.typed, *symbol))
                     && enclosing_authored_terminates(self.typed, *symbol))
         });
         let mut downgraded = self.symbols.map(|_, _| false);
-        loop {
-            let mut changed = false;
-            for (id, uses) in calls.iter() {
-                if downgraded.get(id) == Some(&true) {
-                    continue;
-                }
-                if has_binder_instance.get(id) != Some(&true) {
-                    continue;
-                }
-                let mut silent_binder = false;
-                for invocation in &uses.sites {
-                    let CallTarget::Machine(callee) = invocation.target else {
+        if any_binder {
+            loop {
+                let mut changed = false;
+                for (id, uses) in calls.iter() {
+                    if downgraded.get(id) == Some(&true) {
                         continue;
-                    };
-                    if invocation.static_binding.is_some() {
-                        if authored_terminates.get(*callee) != Some(&true)
-                            || downgraded.get(*callee) == Some(&true)
+                    }
+                    if has_binder_instance.get(id) != Some(&true) {
+                        continue;
+                    }
+                    let mut silent_binder = false;
+                    for invocation in &uses.sites {
+                        let CallTarget::Machine(callee) = invocation.target else {
+                            continue;
+                        };
+                        if invocation.static_binding.is_some() {
+                            if authored_terminates.get(*callee) != Some(&true)
+                                || downgraded.get(*callee) == Some(&true)
+                            {
+                                silent_binder = true;
+                                break;
+                            }
+                        } else if !invocation.forwarded_binders.is_empty()
+                            && downgraded.get(*callee) == Some(&true)
                         {
                             silent_binder = true;
                             break;
                         }
-                    } else if !invocation.forwarded_binders.is_empty()
-                        && downgraded.get(*callee) == Some(&true)
-                    {
-                        silent_binder = true;
-                        break;
+                    }
+                    if silent_binder {
+                        *downgraded.get_mut(id).expect("downgraded termination row") = true;
+                        changed = true;
                     }
                 }
-                if silent_binder {
-                    *downgraded.get_mut(id).expect("downgraded termination row") = true;
-                    changed = true;
+                if !changed {
+                    break;
                 }
-            }
-            if !changed {
-                break;
             }
         }
         (has_binder_instance, authored_terminates, downgraded)
@@ -373,6 +384,7 @@ impl Program<'_> {
         };
         let mut binder_depends: IdTable<MachineId, [Vec<u32>; 4]> =
             self.symbols.map(|_, _| std::array::from_fn(|_| Vec::new()));
+        let mut any_binder_depends = false;
         for (id, uses) in calls.iter() {
             for call in &uses.sites {
                 if let Some(position) = call.static_binding {
@@ -381,41 +393,52 @@ impl Program<'_> {
                             let row = &mut binder_depends.get_mut(id).expect("machine row")[axis];
                             if !row.contains(&position) {
                                 row.push(position);
+                                any_binder_depends = true;
                             }
                         }
                     }
                 }
             }
         }
-        loop {
-            let mut grew = false;
-            for (id, uses) in calls.iter() {
-                for call in &uses.sites {
-                    if call.forwarded_binders.is_empty() {
-                        continue;
-                    }
-                    let CallTarget::Machine(callee) = call.target else {
-                        continue;
-                    };
-                    let Some(callee_depends) = binder_depends.get(*callee).cloned() else {
-                        continue;
-                    };
-                    for &(callee_pos, caller_pos) in call.forwarded_binders {
-                        for (axis, callee_axis) in callee_depends.iter().enumerate() {
-                            if callee_axis.contains(&callee_pos) && allows(id, caller_pos, axis) {
-                                let row =
-                                    &mut binder_depends.get_mut(id).expect("machine row")[axis];
-                                if !row.contains(&caller_pos) {
-                                    row.push(caller_pos);
-                                    grew = true;
+        if any_binder_depends {
+            loop {
+                let mut grew = false;
+                for (id, uses) in calls.iter() {
+                    for call in &uses.sites {
+                        if call.forwarded_binders.is_empty() {
+                            continue;
+                        }
+                        let CallTarget::Machine(callee) = call.target else {
+                            continue;
+                        };
+                        if binder_depends
+                            .get(*callee)
+                            .is_none_or(|depends| depends.iter().all(Vec::is_empty))
+                        {
+                            continue;
+                        }
+                        let callee_depends = binder_depends
+                            .get(*callee)
+                            .expect("callee depends checked above")
+                            .clone();
+                        for &(callee_pos, caller_pos) in call.forwarded_binders {
+                            for (axis, callee_axis) in callee_depends.iter().enumerate() {
+                                if callee_axis.contains(&callee_pos) && allows(id, caller_pos, axis)
+                                {
+                                    let row =
+                                        &mut binder_depends.get_mut(id).expect("machine row")[axis];
+                                    if !row.contains(&caller_pos) {
+                                        row.push(caller_pos);
+                                        grew = true;
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            }
-            if !grew {
-                break;
+                if !grew {
+                    break;
+                }
             }
         }
         self.binder_operational_relaxations =
@@ -898,26 +921,40 @@ fn compute_reaches_unranked_cycle(
     direct_callees: impl Fn(MachineId) -> Vec<MachineId>,
 ) -> IdTable<MachineId, bool> {
     let n = unranked.len();
-    let mut adj: Vec<Vec<usize>> = Vec::with_capacity(n);
+    if n == 0 || !unranked.values().any(|&flag| flag) {
+        return unranked.map(|_, _| false);
+    }
+    let mut adj_offsets: Vec<usize> = Vec::with_capacity(n + 1);
+    let mut adj_targets: Vec<usize> = Vec::new();
     let mut is_unranked: Vec<bool> = Vec::with_capacity(n);
     let mut has_self_loop: Vec<bool> = vec![false; n];
+    adj_offsets.push(0);
     for (id, &flag) in unranked.iter() {
         let u = (id.get() - 1) as usize;
         is_unranked.push(flag);
-        let mut edges = Vec::new();
+        let start = adj_targets.len();
         for callee in direct_callees(id) {
             if unranked.get(callee).is_some() {
                 let v = (callee.get() - 1) as usize;
                 if v == u {
                     has_self_loop[u] = true;
                 } else {
-                    edges.push(v);
+                    adj_targets.push(v);
                 }
             }
         }
-        edges.sort_unstable();
-        edges.dedup();
-        adj.push(edges);
+        if adj_targets.len() - start > 1 {
+            adj_targets[start..].sort_unstable();
+            let mut write = start + 1;
+            for read in (start + 1)..adj_targets.len() {
+                if adj_targets[read] != adj_targets[write - 1] {
+                    adj_targets[write] = adj_targets[read];
+                    write += 1;
+                }
+            }
+            adj_targets.truncate(write);
+        }
+        adj_offsets.push(adj_targets.len());
     }
 
     // Iterative Tarjan SCC in O(V + E). Tarjan pops SCCs in reverse topological
@@ -927,7 +964,7 @@ fn compute_reaches_unranked_cycle(
     let mut on_stack = vec![false; n];
     let mut tarjan_stack: Vec<usize> = Vec::with_capacity(n);
     let mut scc_id = vec![u32::MAX; n];
-    let mut scc_reaches: Vec<bool> = Vec::new();
+    let mut scc_reaches: Vec<bool> = Vec::with_capacity(n);
     let mut next_index: u32 = 0;
     let mut dfs_stack: Vec<(usize, usize)> = Vec::new();
 
@@ -940,12 +977,12 @@ fn compute_reaches_unranked_cycle(
         next_index += 1;
         tarjan_stack.push(start);
         on_stack[start] = true;
-        dfs_stack.push((start, 0));
+        dfs_stack.push((start, adj_offsets[start]));
 
         while let Some((u, edge_pos)) = dfs_stack.last_mut() {
             let u = *u;
-            if *edge_pos < adj[u].len() {
-                let v = adj[u][*edge_pos];
+            if *edge_pos < adj_offsets[u + 1] {
+                let v = adj_targets[*edge_pos];
                 *edge_pos += 1;
                 if index[v] == u32::MAX {
                     index[v] = next_index;
@@ -953,7 +990,7 @@ fn compute_reaches_unranked_cycle(
                     next_index += 1;
                     tarjan_stack.push(v);
                     on_stack[v] = true;
-                    dfs_stack.push((v, 0));
+                    dfs_stack.push((v, adj_offsets[v]));
                 } else if on_stack[v] {
                     lowlink[u] = lowlink[u].min(index[v]);
                 }
@@ -982,7 +1019,7 @@ fn compute_reaches_unranked_cycle(
                             reaches = true;
                             break;
                         }
-                        for &v in &adj[member] {
+                        for &v in &adj_targets[adj_offsets[member]..adj_offsets[member + 1]] {
                             let target_scc = scc_id[v];
                             if target_scc != c && scc_reaches[target_scc as usize] {
                                 reaches = true;

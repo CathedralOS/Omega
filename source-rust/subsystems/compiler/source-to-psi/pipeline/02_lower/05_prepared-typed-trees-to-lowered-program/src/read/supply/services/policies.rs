@@ -372,12 +372,85 @@ pub(super) fn empty() -> SourceEnvelope {
     }
 }
 pub(super) fn union_services(to: &mut Vec<ServiceReachId>, from: &[ServiceReachId]) {
+    if from.is_empty() {
+        return;
+    }
+    if from.len() == 1 {
+        let item = from[0];
+        if let Err(position) = to.binary_search_by_key(&item.0, |service| service.0) {
+            to.insert(position, item);
+        }
+        return;
+    }
+    if !to.is_empty()
+        && from.iter().all(|item| {
+            to.binary_search_by_key(&item.0, |service| service.0)
+                .is_ok()
+        })
+    {
+        return;
+    }
     to.extend_from_slice(from);
-    to.sort_by_key(|service| service.0);
-    to.dedup();
+    if to.len() > 1 {
+        to.sort_unstable_by_key(|service| service.0);
+        to.dedup();
+    }
 }
 pub(super) fn union<T: Clone + Ord>(to: &mut Vec<T>, from: &[T]) {
+    if from.is_empty() {
+        return;
+    }
+    if from.len() == 1 {
+        let item = &from[0];
+        if let Err(position) = to.binary_search(item) {
+            to.insert(position, item.clone());
+        }
+        return;
+    }
+    if !to.is_empty() && from.iter().all(|item| to.binary_search(item).is_ok()) {
+        return;
+    }
     to.extend_from_slice(from);
-    to.sort();
-    to.dedup();
+    if to.len() > 1 {
+        to.sort_unstable();
+        to.dedup();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sorted_unions_keep_empty_single_and_multi_sets_canonical() {
+        let mut services = Vec::new();
+        union_services(&mut services, &[]);
+        assert!(services.is_empty());
+        union_services(&mut services, &[ServiceReachId(5)]);
+        union_services(&mut services, &[ServiceReachId(2)]);
+        union_services(&mut services, &[ServiceReachId(5)]);
+        union_services(
+            &mut services,
+            &[ServiceReachId(9), ServiceReachId(2), ServiceReachId(7)],
+        );
+        union_services(&mut services, &[ServiceReachId(2), ServiceReachId(7)]);
+        assert_eq!(
+            services,
+            vec![
+                ServiceReachId(2),
+                ServiceReachId(5),
+                ServiceReachId(7),
+                ServiceReachId(9),
+            ]
+        );
+
+        let mut values = Vec::new();
+        union(&mut values, &[]);
+        union(&mut values, &[4u32]);
+        union(&mut values, &[1u32]);
+        union(&mut values, &[4u32]);
+        union(&mut values, &[3u32, 1u32, 2u32]);
+        union(&mut values, &[2u32, 3u32]);
+        assert_eq!(values, vec![1u32, 2u32, 3u32, 4u32]);
+    }
 }
