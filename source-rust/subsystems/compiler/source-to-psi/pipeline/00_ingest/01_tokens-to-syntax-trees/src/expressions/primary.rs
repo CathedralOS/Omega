@@ -96,28 +96,29 @@ fn probe_applied_requirement_head<'tokens, 'source>(
             return None;
         }
         let after_head = rest;
-        let mut separator = rest;
+        let mut member_separator = rest;
         loop {
-            let next = separator
+            let member_start = member_separator
                 .take_punctuation(PunctuationKind::ColonColon, "::")
                 .ok()?;
-            let (_, after_member) = next.take_identifier().ok()?;
+            let (_, after_member) = member_start.take_identifier().ok()?;
             let is_call = if after_member.at_expression_arguments() {
                 let argument_checkpoint = syntax.append_checkpoint();
-                let parsed = crate::expressions::postfix::try_parse_static_machine_arguments(
-                    syntax,
-                    after_member,
-                );
+                let parsed_static_arguments =
+                    crate::expressions::postfix::try_parse_static_machine_arguments(
+                        syntax,
+                        after_member,
+                    );
                 syntax.rewind_appended(argument_checkpoint);
-                parsed.ok()?.is_some()
+                parsed_static_arguments.ok()?.is_some()
             } else {
                 after_member.at_punctuation(PunctuationKind::LeftParen)
             };
             if is_call {
-                if separator.len() == after_head.len() {
-                    return Some((reference, separator));
+                if member_separator.len() == after_head.len() {
+                    return Some((reference, member_separator));
                 }
-                let receiver = input.slice_before(separator);
+                let receiver = input.slice_before(member_separator);
                 syntax.rewind_appended(receiver_checkpoint);
                 let (selection, end) =
                     parse_name_selection(syntax, receiver, SelectionPosition::Expression)
@@ -128,9 +129,9 @@ fn probe_applied_requirement_head<'tokens, 'source>(
                 let reference = syntax.type_references.insert(
                     syntax_trees::types::TypeReferenceNode::StaticSelection(Box::new(selection)),
                 );
-                return Some((reference, separator));
+                return Some((reference, member_separator));
             }
-            separator = if after_member.at_expression_arguments() {
+            member_separator = if after_member.at_expression_arguments() {
                 let args = after_member
                     .take_punctuation(PunctuationKind::ColonColon, "::")
                     .ok()?;

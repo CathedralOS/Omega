@@ -514,14 +514,14 @@ pub(crate) fn parse_name_selection<'tokens, 'source>(
     {
         input = rest;
         if input.at_path_member() {
-            let next = input.take_punctuation(PunctuationKind::ColonColon, "::")?;
+            let member_start = input.take_punctuation(PunctuationKind::ColonColon, "::")?;
             let Some((member, rest)) =
-                parse_name_selection(syntax_trees, next.deepen()?, position)?
+                parse_name_selection(syntax_trees, member_start.deepen()?, position)?
             else {
                 return Ok(None);
             };
             application.member = syntax_trees.expressions.insert_static_member(member);
-            input = rest.with_depth(next.depth());
+            input = rest.with_depth(member_start.depth());
         }
         Some(application)
     } else {
