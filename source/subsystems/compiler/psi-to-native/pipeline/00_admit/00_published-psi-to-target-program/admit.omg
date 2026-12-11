@@ -22,9 +22,7 @@ const RA_ARCH_A64: u8 = 3;
 machine fail_hdr(
     code: u8,
     target: u8
-) -> |tp|::TargetProgramHeader
-    terminates?
-{
+) -> |tp|::TargetProgramHeader {
     |tp|::TargetProgramHeader {
         ok: false,
         err_code: code,
@@ -46,9 +44,7 @@ public machine admit_target_program(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
     cs: @|chk|::CheckState
-) -> |tp|::TargetProgramHeader
-    terminates?
-{
+) -> |tp|::TargetProgramHeader {
     transition !ir.ok || !cs.ok {
         true -> fail_hdr(|tp|::NATIVE_ERR_UNCHECKED, target),
         _ -> check_body(target, prog, ir)
@@ -58,9 +54,7 @@ public machine admit_target_program(
         target: u8,
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine
-    ) -> |tp|::TargetProgramHeader
-        terminates?
-    {
+    ) -> |tp|::TargetProgramHeader {
         let empty: bool = ir.block_count == 0 || ir.inst_count == 0 || ir.place_count > |psi|::MAX_PLACES || ir.val_count > |psi|::MAX_VALS || ir.block_count >= |psi|::MAX_BLOCKS;
         let bad_decl: bool = prog.decl_count > 0 && ir.decl_id > prog.decl_count;
         transition {
@@ -74,9 +68,7 @@ public machine admit_target_program(
         target: u8,
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine
-    ) -> |tp|::TargetProgramHeader
-        terminates?
-    {
+    ) -> |tp|::TargetProgramHeader {
         let disallowed: bool = ir.has_device_op != 0 || scan_wasm_insts(target, prog, ir, 1);
         transition disallowed {
             true -> fail_hdr(|tp|::NATIVE_ERR_WASM_UNSUPPORTED, target),
@@ -90,10 +82,16 @@ public machine admit_target_program(
         ir: @|psi|::TerminalMachine,
         idx: u64
     ) -> bool
-        terminates?
+        requires idx <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - idx
     {
         transition idx <= ir.inst_count && idx < |psi|::MAX_INSTS {
-            true -> step_inst(target, prog, ir, idx),
+            true -> {
+                transition step_inst(target, prog, ir, idx) {
+                    true -> true,
+                    _ -> scan_wasm_insts(target, prog, ir, idx + 1)
+                }
+            },
             _ -> false
         }
         machine step_inst(
@@ -103,15 +101,10 @@ public machine admit_target_program(
             idx: u64
         ) -> bool
             requires idx < |psi|::MAX_INSTS
-            terminates?
         {
             let erased: bool = (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0;
             let inst: |psi|::Inst = ir.insts[idx];
-            let bad: bool = !erased && inst_disallowed_for_wasm(target, prog, inst);
-            transition bad {
-                true -> true,
-                _ -> scan_wasm_insts(target, prog, ir, idx + 1)
-            }
+            !erased && inst_disallowed_for_wasm(target, prog, inst)
         }
     }
 
@@ -119,9 +112,7 @@ public machine admit_target_program(
         target: u8,
         prog: @|pops|::ProgramArena,
         inst: |psi|::Inst
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let op: u8 = inst.op;
         let is_hw_or_asm: bool = (op >= |psi|::OP_ASM_BEGIN && op <= |psi|::OP_UEFI_IMAGE) || op == |psi|::OP_EXT_ROOT_INSTALL || op == |psi|::OP_AP_TRANSITION
             || op == |psi|::OP_ASM_HALT || op == |psi|::OP_DMA_LOAN || op == |psi|::OP_DMA_BARRIER || op == |psi|::OP_IRQ_LOCK_USE;
@@ -133,9 +124,7 @@ public machine admit_target_program(
     machine resolve_target(
         target: u8,
         ir: @|psi|::TerminalMachine
-    ) -> |tp|::TargetProgramHeader
-        terminates?
-    {
+    ) -> |tp|::TargetProgramHeader {
         let did32: u32 = match ir.decl_id <= 4294967295u64 {
             true -> ir.decl_id as u32,
             _ -> 4294967295u32
@@ -334,9 +323,7 @@ public machine admit_value_ranges(
     ir: @|psi|::TerminalMachine,
     cs: @|chk|::CheckState,
     out: @mutable |vr|::MachineValueRanges
-) -> bool
-    terminates?
-{
+) -> bool {
     |vre|::admit_value_ranges(hdr, ir, cs, out)
 }
 
@@ -346,9 +333,7 @@ public machine admit_fuse_counted_loops(
     hdr: |tp|::TargetProgramHeader,
     ir: @mutable |psi|::TerminalMachine,
     cs: @|chk|::CheckState
-) -> |lf|::LoopFusionStats
-    terminates?
-{
+) -> |lf|::LoopFusionStats {
     transition !hdr.ok || !ir.ok || !cs.ok {
         true -> |lf|::empty_stats(),
         _ -> |lf|::fuse_adjacent_counted_loops(ir)
@@ -360,9 +345,7 @@ public machine admit_fuse_counted_loops_with_scratch(
     ir: @mutable |psi|::TerminalMachine,
     cs: @|chk|::CheckState,
     sc: @mutable |lf|::LoopFusionScratch
-) -> |lf|::LoopFusionStats
-    terminates?
-{
+) -> |lf|::LoopFusionStats {
     transition !hdr.ok || !ir.ok || !cs.ok {
         true -> |lf|::empty_stats(),
         _ -> |lf|::fuse_adjacent_counted_loops_with_scratch(ir, sc)
