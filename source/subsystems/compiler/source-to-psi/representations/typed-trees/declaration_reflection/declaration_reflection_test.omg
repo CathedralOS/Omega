@@ -1,0 +1,143 @@
+use declaration_reflection.omg as refl;
+
+public trait DeclarationReflectionTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    reaches none
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine test_nominal_interning_and_description_range()
+    satisfies DeclarationReflectionTests::run
+    crashes? Trap
+    terminates?
+{
+    let zero_key: |refl|::NominalKey = |refl|::NominalKey { owner_id: 0u64, application_id: 0u64 };
+    mutable nodes: [|refl|::NominalKey; 6] = [zero_key, zero_key, zero_key, zero_key, zero_key, zero_key];
+    mutable index: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    // Self-edge returns root handle without inserting.
+    let self_out: |refl|::InternOutcome = |refl|::intern_nominal_reference(
+        1u64,
+        true,
+        |refl|::NominalKey { owner_id: 10u64, application_id: 100u64 },
+        @mutable nodes[..],
+        2u64,
+        @mutable index[..],
+        0u64
+    );
+    require_true(self_out.handle == 1u64 && self_out.reused && self_out.new_node_count == 2u64);
+
+    // Insert (20, 200), then (10, 100), then duplicate (20, 200).
+    let out1: |refl|::InternOutcome = |refl|::intern_nominal_reference(
+        1u64,
+        false,
+        |refl|::NominalKey { owner_id: 20u64, application_id: 200u64 },
+        @mutable nodes[..],
+        2u64,
+        @mutable index[..],
+        0u64
+    );
+    require_true(out1.handle == 2u64 && !out1.reused && out1.new_node_count == 3u64 && out1.new_index_len == 1u64);
+
+    let out2: |refl|::InternOutcome = |refl|::intern_nominal_reference(
+        1u64,
+        false,
+        |refl|::NominalKey { owner_id: 10u64, application_id: 100u64 },
+        @mutable nodes[..],
+        3u64,
+        @mutable index[..],
+        1u64
+    );
+    require_true(out2.handle == 3u64 && !out2.reused && out2.new_node_count == 4u64 && out2.new_index_len == 2u64);
+
+    let dup: |refl|::InternOutcome = |refl|::intern_nominal_reference(
+        1u64,
+        false,
+        |refl|::NominalKey { owner_id: 20u64, application_id: 200u64 },
+        @mutable nodes[..],
+        4u64,
+        @mutable index[..],
+        2u64
+    );
+    require_true(dup.handle == 2u64 && dup.reused && dup.new_node_count == 4u64 && dup.new_index_len == 2u64);
+    require_true(index[0u64] == 3u64 && index[1u64] == 2u64);
+
+    // Sorted callable description owner ID partitioning.
+    let sorted_owners: [u64; 6] = [10u64, 20u64, 20u64, 20u64, 30u64, 40u64];
+    let hit: |refl|::DescriptionRange = |refl|::find_callable_description_range(@sorted_owners[..], 20u64);
+    require_true(hit.first == 1u64 && hit.last == 4u64);
+    let miss: |refl|::DescriptionRange = |refl|::find_callable_description_range(@sorted_owners[..], 25u64);
+    require_true(miss.first == 4u64 && miss.last == 4u64);
+}
+
+machine test_member_chain_and_schema_shape()
+    satisfies DeclarationReflectionTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(|refl|::classify_schema_shape(0u64, 0u64) == |refl|::SHAPE_EMPTY);
+    require_true(|refl|::classify_schema_shape(2u64, 0u64) == |refl|::SHAPE_RECORD);
+    require_true(|refl|::classify_schema_shape(0u64, 3u64) == |refl|::SHAPE_SUM);
+    require_true(|refl|::classify_schema_shape(1u64, 2u64) == |refl|::SHAPE_MIXED);
+    require_true(|refl|::foreign_schema_authorized(true, false));
+    require_true(|refl|::foreign_schema_authorized(false, true));
+    require_true(!|refl|::foreign_schema_authorized(false, false));
+
+    // Data -> Variant (no args) -> Leaf field.
+    let valid_steps: [|refl|::MemberChainStep; 3] = [
+        |refl|::MemberChainStep {
+            member_id: 10u64,
+            kind: |refl|::STEP_DATA_OR_ALIAS,
+            has_args: true,
+            next_index: 1u64
+        },
+        |refl|::MemberChainStep {
+            member_id: 20u64,
+            kind: |refl|::STEP_VARIANT,
+            has_args: false,
+            next_index: 2u64
+        },
+        |refl|::MemberChainStep {
+            member_id: 0u64,
+            kind: |refl|::STEP_OTHER,
+            has_args: false,
+            next_index: 0u64
+        }
+    ];
+    mutable visited: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let ok: |refl|::MemberChainOutcome = |refl|::walk_member_chain(@valid_steps[..], 0u64, @mutable visited[..]);
+    require_true(ok.status == |refl|::CHAIN_OK && ok.owner_step == 0u64 && ok.leaf_index == 2u64);
+
+    // Cycle: 0 -> 1 -> 0.
+    let cycle_steps: [|refl|::MemberChainStep; 2] = [
+        |refl|::MemberChainStep {
+            member_id: 10u64,
+            kind: |refl|::STEP_VARIANT,
+            has_args: false,
+            next_index: 1u64
+        },
+        |refl|::MemberChainStep {
+            member_id: 10u64,
+            kind: |refl|::STEP_VARIANT,
+            has_args: false,
+            next_index: 0u64
+        }
+    ];
+    let cyc: |refl|::MemberChainOutcome = |refl|::walk_member_chain(@cycle_steps[..], 0u64, @mutable visited[..]);
+    require_true(cyc.status == |refl|::CHAIN_CYCLE);
+}
