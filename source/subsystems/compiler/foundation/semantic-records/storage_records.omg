@@ -59,10 +59,22 @@ public machine atomic_cell_scalar_type(
     }
 }
 
+public machine atomic_cell_is_compare_exchange_only(
+    cell: AtomicCellType
+) -> bool {
+    cell.kind == ATOMIC_CELL_INTEGER && |sc|::atomic_cell_scalar_is_compare_exchange_only(atomic_cell_scalar_type(cell))
+}
+
 public machine atomic_cell_is_supported(
     cell: AtomicCellType
 ) -> bool {
-    |sc|::atomic_cell_scalar_supported(atomic_cell_scalar_type(cell))
+    match cell.kind {
+        0u8 -> true,
+        1u8 -> |sc|::atomic_cell_scalar_supported(atomic_cell_scalar_type(cell)),
+        2u8 ->
+            cell.int_carrier == |sc|::INT_CARRIER_FIXED && (cell.int_bits == 8u16 || cell.int_bits == 16u16 || cell.int_bits == 32u16 || cell.int_bits == 64u16),
+        _ -> false
+    }
 }
 
 public machine atomic_cell_has_bounds(

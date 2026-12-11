@@ -130,7 +130,6 @@ machine pool_eq(
     name: @[u8]
 ) -> bool
     requires start <= pool.length && len <= pool.length - start
-    terminates?
 {
     match name.length == len {
         true -> loop_cmp(pool, start, name, 0u64),
@@ -141,15 +140,15 @@ machine pool_eq(
         pool: @[u8],
         start: u64,
         name: @[u8],
-        i: u64
+        byte_index: u64
     ) -> bool
-        requires start <= pool.length && name.length <= pool.length - start && i <= name.length
-        terminates?
+        requires start <= pool.length && name.length <= pool.length - start && byte_index <= name.length
+        terminates by name.length - byte_index
     {
-        transition i < name.length {
+        transition byte_index < name.length {
             true ->
-                match pool[start + i] == name[i] {
-                    true -> loop_cmp(pool, start, name, i + 1u64),
+                match pool[start + byte_index] == name[byte_index] {
+                    true -> loop_cmp(pool, start, name, byte_index + 1u64),
                     _ -> false
                 },
             _ -> true
@@ -168,40 +167,30 @@ public machine product_target_from_code(
 
 public machine product_target_from_canonical_name(
     name: @[u8]
-) -> u8
-    terminates?
-{
+) -> u8 {
     scan(name, 0u64)
 
     machine scan(
         name: @[u8],
-        idx: u64
+        target_index: u64
     ) -> u8
-        requires idx <= 16u64
-        terminates?
+        requires target_index <= 16u64
+        terminates by 16u64 - target_index
     {
-        transition idx < 16u64 {
-            true -> check_row(name, idx),
+        transition target_index < 16u64 {
+            true -> {
+                let start: u64 = TARGET_NAME_START[target_index];
+                let len: u64 = TARGET_NAME_LEN[target_index];
+                match start <= TARGET_NAME_POOL_LEN && len <= TARGET_NAME_POOL_LEN - start {
+                    true ->
+                        match pool_eq(@TARGET_NAME_POOL[..], start, len, name) {
+                            true -> target_index as u8,
+                            _ -> scan(name, target_index + 1u64)
+                        },
+                    _ -> scan(name, target_index + 1u64)
+                }
+            },
             _ -> TARGET_NONE
-        }
-    }
-
-    machine check_row(
-        name: @[u8],
-        idx: u64
-    ) -> u8
-        requires idx < 16u64
-        terminates?
-    {
-        let start: u64 = TARGET_NAME_START[idx];
-        let len: u64 = TARGET_NAME_LEN[idx];
-        match start <= TARGET_NAME_POOL_LEN && len <= TARGET_NAME_POOL_LEN - start {
-            true ->
-                match pool_eq(@TARGET_NAME_POOL[..], start, len, name) {
-                    true -> idx as u8,
-                    _ -> scan(name, idx + 1u64)
-                },
-            _ -> scan(name, idx + 1u64)
         }
     }
 }
@@ -212,24 +201,22 @@ public machine product_target_write_canonical_name(
     pos: u64
 ) -> |cb|::WriteResult
     requires pos <= out.length
-    terminates?
 {
-    let idx: u64 = target as u64;
-    match idx < 16u64 {
+    let target_index: u64 = target as u64;
+    match target_index < 16u64 {
         false -> |cb|::WriteResult { ok: false, next_pos: pos },
-        true -> write_slice(idx, out, pos)
+        true -> write_slice(target_index, out, pos)
     }
 
     machine write_slice(
-        idx: u64,
+        target_index: u64,
         out: @mutable [u8],
         pos: u64
     ) -> |cb|::WriteResult
-        requires idx < 16u64 && pos <= out.length
-        terminates?
+        requires target_index < 16u64 && pos <= out.length
     {
-        let start: u64 = TARGET_NAME_START[idx];
-        let len: u64 = TARGET_NAME_LEN[idx];
+        let start: u64 = TARGET_NAME_START[target_index];
+        let len: u64 = TARGET_NAME_LEN[target_index];
         match start <= TARGET_NAME_POOL_LEN && len <= TARGET_NAME_POOL_LEN - start {
             true -> |cb|::write_bytes(out, pos, @TARGET_NAME_POOL[start..(start + len)]),
             _ -> |cb|::WriteResult { ok: false, next_pos: pos }
@@ -243,24 +230,22 @@ public machine product_target_write_source_case(
     pos: u64
 ) -> |cb|::WriteResult
     requires pos <= out.length
-    terminates?
 {
-    let idx: u64 = target as u64;
-    match idx < 16u64 {
+    let target_index: u64 = target as u64;
+    match target_index < 16u64 {
         false -> |cb|::WriteResult { ok: false, next_pos: pos },
-        true -> write_slice(idx, out, pos)
+        true -> write_slice(target_index, out, pos)
     }
 
     machine write_slice(
-        idx: u64,
+        target_index: u64,
         out: @mutable [u8],
         pos: u64
     ) -> |cb|::WriteResult
-        requires idx < 16u64 && pos <= out.length
-        terminates?
+        requires target_index < 16u64 && pos <= out.length
     {
-        let start: u64 = TARGET_CASE_START[idx];
-        let len: u64 = TARGET_CASE_LEN[idx];
+        let start: u64 = TARGET_CASE_START[target_index];
+        let len: u64 = TARGET_CASE_LEN[target_index];
         match start <= TARGET_CASE_POOL_LEN && len <= TARGET_CASE_POOL_LEN - start {
             true -> |cb|::write_bytes(out, pos, @TARGET_CASE_POOL[start..(start + len)]),
             _ -> |cb|::WriteResult { ok: false, next_pos: pos }
@@ -270,9 +255,7 @@ public machine product_target_write_source_case(
 
 public machine wire_compat_fact_from_name(
     name: @[u8]
-) -> u8
-    terminates?
-{
+) -> u8 {
     match pool_eq(@WF_READABLE[..], 0u64, 8u64, name) {
         true -> WIRE_FACT_READABLE,
         _ ->

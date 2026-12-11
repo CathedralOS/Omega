@@ -44,15 +44,13 @@ public trait SemanticRecordsTests {
     machine run(
         bufs: @mutable SemanticRecordsTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data SemanticRecordsTestFn = machine(bufs: @mutable SemanticRecordsTestBufs) crashes? Trap terminates?;
+public data SemanticRecordsTestFn = machine(bufs: @mutable SemanticRecordsTestBufs) crashes? Trap;
 
 public machine with_semantic_records_bufs<const Test: SemanticRecordsTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: SemanticRecordsTestBufs;
     Test(@mutable bufs);
@@ -79,9 +77,7 @@ machine require_true(
 machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     match a.length == b.length {
         true -> cmp_loop(a, b, 0u64),
         _ -> false
@@ -90,15 +86,15 @@ machine bytes_eq(
     machine cmp_loop(
         a: @[u8],
         b: @[u8],
-        i: u64
+        byte_index: u64
     ) -> bool
-        requires i <= a.length && a.length == b.length
-        terminates?
+        requires byte_index <= a.length && a.length == b.length
+        terminates by a.length - byte_index
     {
-        transition i < a.length {
+        transition byte_index < a.length {
             true ->
-                match a[i] == b[i] {
-                    true -> cmp_loop(a, b, i + 1u64),
+                match a[byte_index] == b[byte_index] {
+                    true -> cmp_loop(a, b, byte_index + 1u64),
                     _ -> false
                 },
             _ -> true
@@ -111,7 +107,6 @@ public machine test_authority_dispositions_and_facets(
 )
     satisfies SemanticRecordsTests::run
     crashes? Trap
-    terminates?
 {
     let ordered: [u8; 2] = [|auth|::AUTH_MACHINE_CONTROL, |auth|::AUTH_PORT_IO];
     let reversed: [u8; 2] = [|auth|::AUTH_PORT_IO, |auth|::AUTH_MACHINE_CONTROL];
@@ -156,7 +151,6 @@ public machine test_boundary_fingerprints_and_contracts(
 )
     satisfies SemanticRecordsTests::run
     crashes? Trap
-    terminates?
 {
     let req_a: [u8; 10] = "Trait::run";
     let req_b: [u8; 11] = "Trait::step";
@@ -240,9 +234,8 @@ public machine test_product_targets_and_selections(
 )
     satisfies SemanticRecordsTests::run
     crashes? Trap
-    terminates?
 {
-    verify_all_targets(0u8, bufs);
+    verify_all_targets(0u64, bufs);
     require_true(|ss|::product_target_from_code(16u64) == |ss|::TARGET_NONE);
 
     let wf_cm: [u8; 17] = "CompleteMigration";
@@ -253,36 +246,28 @@ public machine test_product_targets_and_selections(
     require_true(|ss|::selection_purpose_for_declaring_package(|ss|::SEL_PURPOSE_BUILD, true, 7u64, 8u64) == |ss|::SEL_PURPOSE_PRODUCT);
 
     machine verify_all_targets(
-        code: u8,
+        target_index: u64,
         bufs: @mutable SemanticRecordsTestBufs
     )
-        requires code <= 16u8
+        requires target_index <= 16u64
         crashes? Trap
-        terminates?
+        terminates by 16u64 - target_index
     {
-        transition code < 16u8 {
-            true -> check_target(code, bufs),
+        transition target_index < 16u64 {
+            true -> {
+                let code: u8 = target_index as u8;
+                require_true(|ss|::product_target_from_code(target_index) == code);
+                let wr: |cb|::WriteResult = |ss|::product_target_write_canonical_name(code, @mutable bufs.buf[..], 0u64);
+                match wr.ok && wr.next_pos > 0u64 && wr.next_pos <= 128u64 {
+                    true -> require_true(|ss|::product_target_from_canonical_name(@bufs.buf[..wr.next_pos]) == code),
+                    _ -> require_true(false)
+                };
+                let wc: |cb|::WriteResult = |ss|::product_target_write_source_case(code, @mutable bufs.buf[..], 0u64);
+                require_true(wc.ok && wc.next_pos > 0u64);
+                verify_all_targets(target_index + 1u64, bufs)
+            },
             _ -> done()
         }
-    }
-
-    machine check_target(
-        code: u8,
-        bufs: @mutable SemanticRecordsTestBufs
-    )
-        requires code < 16u8
-        crashes? Trap
-        terminates?
-    {
-        require_true(|ss|::product_target_from_code(code as u64) == code);
-        let wr: |cb|::WriteResult = |ss|::product_target_write_canonical_name(code, @mutable bufs.buf[..], 0u64);
-        match wr.ok && wr.next_pos > 0u64 && wr.next_pos <= 128u64 {
-            true -> require_true(|ss|::product_target_from_canonical_name(@bufs.buf[..wr.next_pos]) == code),
-            _ -> require_true(false)
-        };
-        let wc: |cb|::WriteResult = |ss|::product_target_write_source_case(code, @mutable bufs.buf[..], 0u64);
-        require_true(wc.ok && wc.next_pos > 0u64);
-        verify_all_targets(code + 1u8, bufs);
     }
 
     machine done() {
@@ -294,7 +279,6 @@ public machine test_storage_predicates_paths_and_bit_ranges(
 )
     satisfies SemanticRecordsTests::run
     crashes? Trap
-    terminates?
 {
     // 1. AuthoredBitFragment LE/BE destination intervals, BE physical split, and tiling validation.
     let low: |astor|::AuthoredBitFragment = |astor|::AuthoredBitFragment {
@@ -387,7 +371,6 @@ public machine test_identity_scalars_and_content(
 )
     satisfies SemanticRecordsTests::run
     crashes? Trap
-    terminates?
 {
     // 1. WorkScheduleIdentity, InvocationSite, and CallingSignatureId.
     require_true(!|id|::work_schedule_identity_is_valid(0u32));
@@ -523,7 +506,6 @@ public machine test_float_meaning_clauses_validation_and_substitution(
 )
     satisfies SemanticRecordsTests::run
     crashes? Trap
-    terminates?
 {
     let zero_ops: [|fm|::FloatMeaningOperand; 4] = [
         |fm|::FloatMeaningOperand { kind: 0u8, value: 0u32 },
@@ -623,7 +605,6 @@ public machine test_proof_terms_and_clause_identity(
 )
     satisfies SemanticRecordsTests::run
     crashes? Trap
-    terminates?
 {
     // 1. ProofTerm leaf fast path, canonical ranks, and node validation across all 8 variants.
     require_true(|pt|::proof_term_rank(|pt|::PROOF_TERM_MATHEMATICAL) == 0u8);
@@ -871,7 +852,6 @@ public machine test_proof_terms_and_clause_identity(
 
 machine check_storage_records()
     crashes? Trap
-    terminates?
 {
     let bool_scalar: |sc|::ScalarTypeDesc = |sc|::ScalarTypeDesc {
         kind: |sc|::SCALAR_TYPE_BOOLEAN,
@@ -912,6 +892,39 @@ machine check_storage_records()
     let u32_cell: |str|::OptAtomicCellType = |str|::atomic_cell_from_scalar(u32_scalar);
     require_true(u32_cell.some);
     require_true(|str|::atomic_cell_scalar_type(u32_cell.cell).int_bits == 32u16);
+    require_true(!|str|::atomic_cell_is_compare_exchange_only(u32_cell.cell));
+    require_true(!|str|::atomic_cell_is_compare_exchange_only(bool_cell.cell));
+    let u128_scalar: |sc|::ScalarTypeDesc = |sc|::ScalarTypeDesc {
+        kind: |sc|::SCALAR_TYPE_INTEGER,
+        int_carrier: |sc|::INT_CARRIER_FIXED,
+        int_sign: |ic|::SIGN_UNSIGNED,
+        int_bits: 128u16,
+        float_format: 0u8,
+        callable_contract_id: 0u64
+    };
+    let i128_scalar: |sc|::ScalarTypeDesc = |sc|::ScalarTypeDesc {
+        kind: |sc|::SCALAR_TYPE_INTEGER,
+        int_carrier: |sc|::INT_CARRIER_FIXED,
+        int_sign: |ic|::SIGN_SIGNED,
+        int_bits: 128u16,
+        float_format: 0u8,
+        callable_contract_id: 0u64
+    };
+    let u128_cell: |str|::OptAtomicCellType = |str|::atomic_cell_from_scalar(u128_scalar);
+    require_true(u128_cell.some);
+    require_true(|str|::atomic_cell_is_compare_exchange_only(u128_cell.cell));
+    require_true(|str|::atomic_cell_is_supported(u128_cell.cell));
+    require_true(!|str|::atomic_cell_from_scalar(i128_scalar).some);
+    let bounded_u128: |str|::AtomicCellType = |str|::AtomicCellType {
+        kind: |str|::ATOMIC_CELL_BOUNDED_INTEGER,
+        int_carrier: |sc|::INT_CARRIER_FIXED,
+        int_sign: |ic|::SIGN_UNSIGNED,
+        int_bits: 128u16,
+        bounded_min: 0i64,
+        bounded_max: 100i64
+    };
+    require_true(!|str|::atomic_cell_is_compare_exchange_only(bounded_u128));
+    require_true(!|str|::atomic_cell_is_supported(bounded_u128));
     require_true(!|str|::atomic_cell_from_scalar(u24_scalar).some);
     require_true(!|str|::atomic_cell_from_scalar(addr_scalar).some);
     let bounded_i16: |str|::AtomicCellType = |str|::AtomicCellType {
@@ -1001,7 +1014,6 @@ machine check_storage_records()
 
 machine check_source_custody()
     crashes? Trap
-    terminates?
 {
     mutable key_a: [u8; 32];
     key_a[0u64] = 1u8;
@@ -1033,7 +1045,6 @@ machine check_binding_digest_and_review(
     bufs: @mutable SemanticRecordsTestBufs
 )
     crashes? Trap
-    terminates?
 {
     let pool: [u8; 16] = "reqappparamtype!";
     let s_req: |src|::ByteSpan = |src|::ByteSpan { start: 0u64, len: 3u64 };
@@ -1118,7 +1129,6 @@ public machine test_storage_and_source_records(
 )
     satisfies SemanticRecordsTests::run
     crashes? Trap
-    terminates?
 {
     check_storage_records();
     check_source_custody();
@@ -1129,7 +1139,6 @@ machine check_fic_validation(
     bufs: @mutable SemanticRecordsTestBufs
 )
     crashes? Trap
-    terminates?
 {
     let f64_scalar: |sc|::ScalarTypeDesc = |sc|::ScalarTypeDesc {
         kind: |sc|::SCALAR_TYPE_IEEE_FLOAT,
@@ -1213,7 +1222,6 @@ machine check_fic_validation(
 
 machine check_fic_bounds_and_refinement()
     crashes? Trap
-    terminates?
 {
     let inv_eq: |fic|::ConversionFailureRow = |fic|::invert_conversion_normal_bound(|fic|::IEEE_KIND_EQUAL);
     let inv_lt: |fic|::ConversionFailureRow = |fic|::invert_conversion_normal_bound(|fic|::IEEE_KIND_LESS_THAN);
@@ -1243,7 +1251,6 @@ public machine test_float_integer_conversions_and_refinements(
 )
     satisfies SemanticRecordsTests::run
     crashes? Trap
-    terminates?
 {
     check_fic_validation(bufs);
     check_fic_bounds_and_refinement();
@@ -1253,7 +1260,6 @@ machine check_int_types_carriers_and_casts(
     bufs: @mutable SemanticRecordsTestBufs
 )
     crashes? Trap
-    terminates?
 {
     let u8_t: |it|::OptIntegerType = |it|::int_type_new(|ic|::SIGN_UNSIGNED, 8u16);
     let i16_t: |it|::OptIntegerType = |it|::int_type_new(|ic|::SIGN_SIGNED, 16u16);
@@ -1300,7 +1306,6 @@ machine check_int_types_carriers_and_casts(
 
 machine check_int_types_arith_and_cmp()
     crashes? Trap
-    terminates?
 {
     let u8_t: |it|::OptIntegerType = |it|::int_type_new(|ic|::SIGN_UNSIGNED, 8u16);
     let i8_t: |it|::OptIntegerType = |it|::int_type_new(|ic|::SIGN_SIGNED, 8u16);
@@ -1334,7 +1339,6 @@ public machine test_integer_types_carriers_casts_and_arithmetic(
 )
     satisfies SemanticRecordsTests::run
     crashes? Trap
-    terminates?
 {
     check_int_types_carriers_and_casts(bufs);
     check_int_types_arith_and_cmp();
@@ -1436,7 +1440,6 @@ machine check_scalar_arena_eval_and_validation(
     bufs: @mutable SemanticRecordsTestBufs
 )
     crashes? Trap
-    terminates?
 {
     let u8_opt: |it|::OptIntegerType = |it|::int_type_new(|ic|::SIGN_UNSIGNED, 8u16);
     let u16_opt: |it|::OptIntegerType = |it|::int_type_new(|ic|::SIGN_UNSIGNED, 16u16);
@@ -1498,7 +1501,6 @@ machine check_prop_arena_and_context(
     bufs: @mutable SemanticRecordsTestBufs
 )
     crashes? Trap
-    terminates?
 {
     let u8_opt: |it|::OptIntegerType = |it|::int_type_new(|ic|::SIGN_UNSIGNED, 8u16);
     require_true(u8_opt.some);
@@ -1544,7 +1546,6 @@ public machine test_propositions_and_scalar_terms_arena(
 )
     satisfies SemanticRecordsTests::run
     crashes? Trap
-    terminates?
 {
     check_scalar_arena_eval_and_validation(bufs);
     check_prop_arena_and_context(bufs);
@@ -1555,7 +1556,6 @@ public machine test_dependency_reach_sorting_subsets_and_deferred_resolution(
 )
     satisfies SemanticRecordsTests::run
     crashes? Trap
-    terminates?
 {
     // 0..8: "ordinary", 8..58: "deferred-product-service(|producer|::AddressParts)" (inner 33..57),
     // 58..63: "parts", 63..69: "parent", 69..74: "alpha", 74..78: "beta", 78..83: "gamma", 83..86: "del"

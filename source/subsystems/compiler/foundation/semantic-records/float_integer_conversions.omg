@@ -57,23 +57,21 @@ public data ConversionFailureRow [copy] {
 machine digest_eq_32(
     a: @[u8; 32],
     b: @[u8; 32]
-) -> bool
-    terminates?
-{
+) -> bool {
     loop_eq(a, b, 0u64)
 
     machine loop_eq(
         a: @[u8; 32],
         b: @[u8; 32],
-        i: u64
+        byte_index: u64
     ) -> bool
-        requires i <= 32u64
-        terminates?
+        requires byte_index <= 32u64
+        terminates by 32u64 - byte_index
     {
-        transition i < 32u64 {
+        transition byte_index < 32u64 {
             true ->
-                match a[i] == b[i] {
-                    true -> loop_eq(a, b, i + 1u64),
+                match a[byte_index] == b[byte_index] {
+                    true -> loop_eq(a, b, byte_index + 1u64),
                     _ -> false
                 },
             _ -> true
@@ -121,9 +119,7 @@ public machine projection_op_for_scalar(
 machine projection_contract_eq(
     a: @|fp|::FloatProjectionContractIdentity,
     b: @|fp|::FloatProjectionContractIdentity
-) -> bool
-    terminates?
-{
+) -> bool {
     match a.format == b.format && a.operation == b.operation && a.declaration == b.declaration && a.catalog_version == b.catalog_version {
         true -> digest_eq_32(@a.commitment, @b.commitment),
         _ -> false
@@ -133,9 +129,7 @@ machine projection_contract_eq(
 machine semantic_contract_eq(
     a: @|fs|::FloatSemanticContractIdentity,
     b: @|fs|::FloatSemanticContractIdentity
-) -> bool
-    terminates?
-{
+) -> bool {
     match a.catalog_version == b.catalog_version && a.operation.tag == b.operation.tag && a.operation.fixed_row == b.operation.fixed_row && a.operation.carrier.sign == b.operation.carrier.sign
             && a.operation.carrier.width == b.operation.carrier.width {
         true -> digest_eq_32(@a.commitment, @b.commitment),
@@ -149,9 +143,7 @@ machine semantic_contract_eq(
 public machine validate_float_integer_conversion(
     enc: @mutable |dde|::DomainDigestEncoder,
     conv: @FloatIntegerConversionRecord
-) -> u8
-    terminates?
-{
+) -> u8 {
     match !conv.source_valid {
         true -> FIC_ERR_INVALID_SOURCE,
         _ ->
@@ -251,9 +243,7 @@ public machine validate_scalar_refinement(
     complete: bool,
     predicate_valid: bool,
     referenced_values: @[u64]
-) -> u8
-    terminates?
-{
+) -> u8 {
     match !complete || visited_nodes > SCALAR_REFINEMENT_NODE_BUDGET {
         true -> REFINEMENT_ERR_NOT_CLOSED,
         _ ->
@@ -269,15 +259,15 @@ public machine validate_scalar_refinement(
 
     machine all_subject(
         vals: @[u64],
-        i: u64
+        value_index: u64
     ) -> bool
-        requires i <= vals.length
-        terminates?
+        requires value_index <= vals.length
+        terminates by vals.length - value_index
     {
-        transition i < vals.length {
+        transition value_index < vals.length {
             true ->
-                match vals[i] == SCALAR_REFINEMENT_SUBJECT {
-                    true -> all_subject(vals, i + 1u64),
+                match vals[value_index] == SCALAR_REFINEMENT_SUBJECT {
+                    true -> all_subject(vals, value_index + 1u64),
                     _ -> false
                 },
             _ -> true
@@ -289,23 +279,21 @@ public machine validate_scalar_refinement(
 public machine instantiate_scalar_refinement_values(
     values: @mutable [u64],
     target_value: u64
-)
-    terminates?
-{
+) {
     remap_loop(values, target_value, 0u64)
 
     machine remap_loop(
         vals: @mutable [u64],
         target: u64,
-        i: u64
+        value_index: u64
     )
-        requires i <= vals.length
-        terminates?
+        requires value_index <= vals.length
+        terminates by vals.length - value_index
     {
-        transition i < vals.length {
+        transition value_index < vals.length {
             true -> {
-                vals[i] = target;
-                remap_loop(vals, target, i + 1u64)
+                vals[value_index] = target;
+                remap_loop(vals, target, value_index + 1u64)
             },
             _ -> done()
         }

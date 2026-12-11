@@ -112,9 +112,7 @@ public machine bounded_signed_new(
     closed: ClosedIntegerType,
     minimum: i64,
     maximum: i64
-) -> OptBoundedSignedInteger
-    terminates?
-{
+) -> OptBoundedSignedInteger {
     let ok: bool = closed.carrier == INT_CARRIER_FIXED && closed.fixed.sign == |ic|::SIGN_SIGNED && minimum <= maximum && |ic|::fixed_int_admits_i64(
         closed.fixed,
         minimum
@@ -138,20 +136,27 @@ public machine bounded_signed_new(
 public machine bounded_signed_contains(
     b: BoundedSignedInteger,
     value: i64
-) -> bool
-    terminates?
-{
+) -> bool {
     |ic|::fixed_int_admits_i64(b.closed.fixed, value) && b.minimum <= value && value <= b.maximum
 }
 
-// AtomicCellType::is_supported: Boolean, or non-address fixed integer of width 8, 16, 32, or 64.
+// Unsigned fixed 128-bit atomic cell carrier (`AtomicU128`, compare-exchange only).
+public machine atomic_cell_scalar_is_compare_exchange_only(
+    scalar: ScalarTypeDesc
+) -> bool {
+    scalar.kind == SCALAR_TYPE_INTEGER && scalar.int_carrier == INT_CARRIER_FIXED && scalar.int_sign == |ic|::SIGN_UNSIGNED && scalar.int_bits == 128u16
+}
+
+// AtomicCellType::is_supported for unrefined scalars: Boolean, fixed u128 (CAS-only),
+// or non-address fixed integer of width 8, 16, 32, or 64.
 public machine atomic_cell_scalar_supported(
     scalar: ScalarTypeDesc
 ) -> bool {
     match scalar.kind {
         1u8 -> true, // Boolean
         2u8 ->
-            scalar.int_carrier == INT_CARRIER_FIXED && (scalar.int_bits == 8u16 || scalar.int_bits == 16u16 || scalar.int_bits == 32u16 || scalar.int_bits == 64u16),
+            atomic_cell_scalar_is_compare_exchange_only(scalar) || (scalar.int_carrier == INT_CARRIER_FIXED && (scalar.int_bits == 8u16 || scalar.int_bits == 16u16
+                || scalar.int_bits == 32u16 || scalar.int_bits == 64u16)),
         _ -> false
     }
 }
@@ -163,7 +168,6 @@ public machine encode_scalar_type_identity(
     pos: u64
 ) -> |cb|::WriteResult
     requires pos <= out.length
-    terminates?
 {
     match scalar.kind {
         1u8 -> |cb|::write_byte(out, pos, 1u8),
@@ -179,7 +183,6 @@ public machine encode_scalar_type_identity(
         pos: u64
     ) -> |cb|::WriteResult
         requires pos <= out.length
-        terminates?
     {
         match fmt == IEEE_FMT_BINARY32 || fmt == IEEE_FMT_BINARY64 {
             false -> |cb|::WriteResult { ok: false, next_pos: pos },
@@ -199,7 +202,6 @@ public machine encode_scalar_type_identity(
         pos: u64
     ) -> |cb|::WriteResult
         requires pos <= out.length
-        terminates?
     {
         let w1: |cb|::WriteResult = |cb|::write_byte(out, pos, 4u8);
         match w1.ok && w1.next_pos <= out.length {
@@ -214,7 +216,6 @@ public machine encode_scalar_type_identity(
         pos: u64
     ) -> |cb|::WriteResult
         requires pos <= out.length
-        terminates?
     {
         let sign_tag: u8 = match scalar.int_sign == |ic|::SIGN_SIGNED {
             true -> 1u8,

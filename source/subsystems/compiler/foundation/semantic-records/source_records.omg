@@ -202,9 +202,7 @@ machine feed_checked_span(
     enc: @mutable |dde|::DomainDigestEncoder,
     pool: @[u8],
     s: ByteSpan
-)
-    terminates?
-{
+) {
     match s.start <= pool.length {
         true ->
             match s.len <= pool.length - s.start {
@@ -223,9 +221,7 @@ public machine function_field_binding_identity_digest(
     enc: @mutable |dde|::DomainDigestEncoder,
     binding: @FunctionFieldBinding,
     pool: @[u8]
-) -> BindingDigestResult
-    terminates?
-{
+) -> BindingDigestResult {
     let z: [u8; 32] = zero_digest();
     match table_spans_valid(@binding.table, pool.length) {
         false -> BindingDigestResult { ok: false, digest: z },

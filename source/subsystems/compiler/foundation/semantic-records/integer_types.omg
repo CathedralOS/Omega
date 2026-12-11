@@ -270,7 +270,6 @@ public machine encode_integer_width_identity(
     pos: u64
 ) -> |cb|::WriteResult
     requires pos <= out.length
-    terminates?
 {
     match w.is_param {
         false -> |cb|::write_u16(out, pos, w.bits),

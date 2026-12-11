@@ -116,17 +116,17 @@ public machine validate_proof_term_node(
 machine validate_nodes_loop(
     nodes: @[ProofTermNode],
     count: u64,
-    idx: u64
+    node_index: u64
 ) -> u8
-    requires count <= nodes.length
-    terminates?
+    requires node_index <= count && count <= nodes.length
+    terminates by count - node_index
 {
-    match idx < count {
+    match node_index < count {
         false -> PROOF_OK,
         true -> {
-            let status: u8 = validate_proof_term_node(nodes[idx]);
+            let status: u8 = validate_proof_term_node(nodes[node_index]);
             match status == PROOF_OK {
-                true -> validate_nodes_loop(nodes, count, idx + 1u64),
+                true -> validate_nodes_loop(nodes, count, node_index + 1u64),
                 false -> status
             }
         }
@@ -137,9 +137,7 @@ machine validate_nodes_loop(
 public machine validate_proof_term_nodes(
     nodes: @[ProofTermNode],
     count: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     match count == 0u64 {
         true -> PROOF_OK,
         false ->
