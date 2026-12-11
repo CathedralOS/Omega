@@ -842,6 +842,8 @@ pub enum SelectedInstructionKind {
     PackedMulHighI16x16Reg,
     PackedMulHighRoundScaleI16x16Reg,
     PackedMulAddBytesU8I8SatToI16x16Reg,
+    PackedAlignRightBytesU8x32Reg { count: u8 },
+    PackedPermute2x128I16x16Reg { imm: u8 },
     PackedWidenU8x8ToI32x8Reg,
     PackedUnpackLowBytesU8x32Reg,
     PackedUnpackHighBytesU8x32Reg,
@@ -1718,6 +1720,8 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedMulHighI16x16Reg
             | $crate::SelectedInstructionKind::PackedMulHighRoundScaleI16x16Reg
             | $crate::SelectedInstructionKind::PackedMulAddBytesU8I8SatToI16x16Reg
+            | $crate::SelectedInstructionKind::PackedAlignRightBytesU8x32Reg { .. }
+            | $crate::SelectedInstructionKind::PackedPermute2x128I16x16Reg { .. }
             | $crate::SelectedInstructionKind::PackedWidenU8x8ToI32x8Reg
             | $crate::SelectedInstructionKind::PackedUnpackLowBytesU8x32Reg
             | $crate::SelectedInstructionKind::PackedUnpackHighBytesU8x32Reg

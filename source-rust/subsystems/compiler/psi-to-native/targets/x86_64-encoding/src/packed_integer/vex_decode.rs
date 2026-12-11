@@ -583,6 +583,30 @@ impl Instruction {
                             tail,
                         )
                     }
+                    (3, 1, false, 0x0f) => {
+                        let (&count, tail) = after_modrm.split_first()?;
+                        (
+                            Self::VpalignrYmm {
+                                destination_ymm: reg,
+                                left_ymm: vvvv,
+                                right_ymm: rm,
+                                count,
+                            },
+                            tail,
+                        )
+                    }
+                    (3, 1, false, 0x46) => {
+                        let (&imm, tail) = after_modrm.split_first()?;
+                        (
+                            Self::Vperm2i128Ymm {
+                                destination_ymm: reg,
+                                left_ymm: vvvv,
+                                right_ymm: rm,
+                                imm,
+                            },
+                            tail,
+                        )
+                    }
                     (1, 1, false, 0x71) if reg == 4 => {
                         let (&count, tail) = after_modrm.split_first()?;
                         if count >= 16 {

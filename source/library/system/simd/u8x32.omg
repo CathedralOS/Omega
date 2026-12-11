@@ -597,3 +597,17 @@ public machine unpack_high_words_in_lanes(
     asm { vpunpckhwd_u8x32 values, left.values, right.values }
     |simd|::Lanes { values: values }
 }
+
+// Per-128-bit-lane byte concatenate-and-shift-right:
+// for each 16-byte lane base in {0, 16}, concatenate [high[base..base+16], low[base..base+16]]
+// and take bytes [Count .. Count + 16].
+public machine align_right_const<const Count: u64>(
+    high: @|simd|::Lanes<u8, 32>,
+    low: @|simd|::Lanes<u8, 32>
+) -> |simd|::Lanes<u8, 32>
+    requires Count < 16u64
+{
+    mutable values: [u8; 32];
+    asm { vpalignr_u8x32 values, high.values, low.values, Count }
+    |simd|::Lanes { values: values }
+}

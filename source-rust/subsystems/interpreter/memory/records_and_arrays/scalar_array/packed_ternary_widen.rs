@@ -478,7 +478,9 @@ impl TerminalExecution<'_> {
                     | Bin::AbsDiffI16x16
                     | Bin::MulHighI16x16
                     | Bin::MulAddBytesU8x16I8x16SaturatingToI16x8
-                    | Bin::MulAddBytesU8x32I8x32SaturatingToI16x16),
+                    | Bin::MulAddBytesU8x32I8x32SaturatingToI16x16
+                    | Bin::AlignRightBytesU8x32 { .. }
+                    | Bin::Permute2x128I16x16 { .. }),
                 left,
                 right,
             } => Some(self.execute_packed_int256_binary(result, *op, left, right)),
@@ -636,6 +638,60 @@ impl TerminalExecution<'_> {
                         let sum = i32::from(l[2 * k] as u8) * i32::from(r[2 * k] as i8)
                             + i32::from(l[2 * k + 1] as u8) * i32::from(r[2 * k + 1] as i8);
                         let v = sum.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
+                        TerminalScalarValue::Integer {
+                            scalar_type: result_int,
+                            value: IntegerValue::Signed(i128::from(v)),
+                        }
+                    })
+                    .collect()
+            }
+            PackedIntegerBinaryOperation::AlignRightBytesU8x32 { count: c @ 0..=15 } => {
+                let high: [u64; 32] = self.packed_input_u64_lanes(left, input_check)?;
+                let low: [u64; 32] = self.packed_input_u64_lanes(right, input_check)?;
+                let count = usize::from(c);
+                (0..32)
+                    .map(|lane| {
+                        let base = lane & !15;
+                        let idx = (lane & 15) + count;
+                        let byte = if idx < 16 {
+                            low[base + idx] as u8
+                        } else {
+                            high[base + idx - 16] as u8
+                        };
+                        TerminalScalarValue::Integer {
+                            scalar_type: result_int,
+                            value: IntegerValue::Unsigned(u128::from(byte)),
+                        }
+                    })
+                    .collect()
+            }
+            PackedIntegerBinaryOperation::AlignRightBytesU8x32 { .. } => {
+                return Err(malformed());
+            }
+            PackedIntegerBinaryOperation::Permute2x128I16x16 { imm } => {
+                let l: [i64; 16] = self.packed_input_i64_lanes(left, input_check)?;
+                let r: [i64; 16] = self.packed_input_i64_lanes(right, input_check)?;
+                let s0 = imm & 0x0f;
+                let s1 = (imm >> 4) & 0x0f;
+                let pick = |sel: u8, i: usize| -> i16 {
+                    if (sel & 8) != 0 {
+                        0
+                    } else {
+                        match sel & 3 {
+                            0 => l[i] as i16,
+                            1 => l[8 + i] as i16,
+                            2 => r[i] as i16,
+                            _ => r[8 + i] as i16,
+                        }
+                    }
+                };
+                (0..16)
+                    .map(|lane| {
+                        let v = if lane < 8 {
+                            pick(s0, lane)
+                        } else {
+                            pick(s1, lane - 8)
+                        };
                         TerminalScalarValue::Integer {
                             scalar_type: result_int,
                             value: IntegerValue::Signed(i128::from(v)),

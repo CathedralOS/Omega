@@ -387,6 +387,8 @@ pub const fn packed_primitive_features(
         | P::MulHighI16x16
         | P::MulHighRoundScaleI16x16
         | P::MulAddBytesU8x32I8x32SaturatingToI16x16
+        | P::AlignRightBytesU8x32
+        | P::Permute2x128I16x16
         | P::UnpackLowDwordsInLanesI32x8
         | P::UnpackHighDwordsInLanesI32x8
         | P::WidenU8x8ToI32x8

@@ -1352,6 +1352,12 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedMulAddBytesU8I8SatToI16x16Reg => {
             MachineSemanticKind::PackedMulAddBytesU8I8SatToI16x16Reg
         }
+        SelectedInstructionKind::PackedAlignRightBytesU8x32Reg { .. } => {
+            MachineSemanticKind::PackedAlignRightBytesU8x32Reg
+        }
+        SelectedInstructionKind::PackedPermute2x128I16x16Reg { .. } => {
+            MachineSemanticKind::PackedPermute2x128I16x16Reg
+        }
         SelectedInstructionKind::PackedWidenU8x8ToI32x8Reg => {
             MachineSemanticKind::PackedWidenU8x8ToI32x8Reg
         }

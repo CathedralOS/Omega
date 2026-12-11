@@ -308,6 +308,8 @@ fn packed_integer_immediates_round_trip_and_invalid_indices_are_refused() {
         binary(MulHighRoundScaleI16x16),
         binary(MulAddBytesU8x16I8x16SaturatingToI16x8),
         binary(MulAddBytesU8x32I8x32SaturatingToI16x16),
+        binary(AlignRightBytesU8x32 { count: 15 }),
+        binary(Permute2x128I16x16 { imm: 0x31 }),
         binary(UnpackLowDwordsInLanesI32x8),
         binary(UnpackHighDwordsInLanesI32x8),
         binary(UnpackLowBytesInLanesU8x32),
@@ -549,6 +551,7 @@ fn packed_integer_immediates_round_trip_and_invalid_indices_are_refused() {
         unary(ShiftRightBytesU8x16 { count: 16 }),
         binary(ShuffleI16x8 { lanes: [16; 8] }),
         binary(AlignRightBytesU8x16 { count: 16 }),
+        binary(AlignRightBytesU8x32 { count: 16 }),
     ] {
         assert!(super::decode_operation_kind(&mut Reader::new(&bytes(kind))).is_err());
     }

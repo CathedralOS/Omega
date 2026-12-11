@@ -83,7 +83,9 @@ impl<'t> Program<'t> {
                 .filter(|&index| {
                     let max_imm: u16 = if matches!(
                         primitive,
-                        PackedIntegerPrimitive::ShuffleU32x4 | PackedIntegerPrimitive::ShuffleF32x4
+                        PackedIntegerPrimitive::ShuffleU32x4
+                            | PackedIntegerPrimitive::ShuffleF32x4
+                            | PackedIntegerPrimitive::Permute2x128I16x16
                     ) {
                         256
                     } else if matches!(
@@ -1013,6 +1015,20 @@ impl<'t> Program<'t> {
                 crate::body::PackedIntegerOperation::Binary(
                     PackedIntegerBinaryOperation::AlignRightBytesU8x16 {
                         count: shift_count("vpalignr")?,
+                    },
+                )
+            }
+            PackedIntegerPrimitive::AlignRightBytesU8x32 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::AlignRightBytesU8x32 {
+                        count: shift_count("vpalignr_u8x32")?,
+                    },
+                )
+            }
+            PackedIntegerPrimitive::Permute2x128I16x16 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::Permute2x128I16x16 {
+                        imm: shift_count("vperm2i128_i16x16")?,
                     },
                 )
             }

@@ -540,6 +540,14 @@ field!(
         semantic_vocabulary::PackedIntegerBinaryOperation::MulAddBytesU8x32I8x32SaturatingToI16x16 => {
             bytes.u8(147)
         }
+        semantic_vocabulary::PackedIntegerBinaryOperation::AlignRightBytesU8x32 { count } => {
+            bytes.u8(148);
+            bytes.u8(*count);
+        }
+        semantic_vocabulary::PackedIntegerBinaryOperation::Permute2x128I16x16 { imm } => {
+            bytes.u8(149);
+            bytes.u8(*imm);
+        }
     }
     }
 );

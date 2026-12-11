@@ -2250,6 +2250,18 @@ fn vpmulhw_i16x16_and_vpmaddubsw_encode_zero_clobber() {
             &["ymm1", "ymm2", "ymm0"],
             &[0xc4, 0xe2, 0x75, 0x04, 0xc2],
         ),
+        (
+            Kind::PackedAlignRightBytesU8x32Reg { count: 5 },
+            Family::PackedAlignRightBytesU8x32Reg,
+            &["ymm1", "ymm2", "ymm0"],
+            &[0xc4, 0xe3, 0x75, 0x0f, 0xc2, 0x05],
+        ),
+        (
+            Kind::PackedPermute2x128I16x16Reg { imm: 0x31 },
+            Family::PackedPermute2x128I16x16Reg,
+            &["ymm1", "ymm2", "ymm0"],
+            &[0xc4, 0xe3, 0x75, 0x46, 0xc2, 0x31],
+        ),
     ];
     for &(kind, family, reg_names, expected_bytes) in cases {
         let ops: Vec<_> = reg_names.iter().map(|n| v(n)).collect();

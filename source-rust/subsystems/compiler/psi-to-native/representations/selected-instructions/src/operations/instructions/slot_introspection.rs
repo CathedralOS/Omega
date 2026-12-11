@@ -450,6 +450,8 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::PackedMulHighI16x16Reg
         | SelectedInstructionKind::PackedMulHighRoundScaleI16x16Reg
         | SelectedInstructionKind::PackedMulAddBytesU8I8SatToI16x16Reg
+        | SelectedInstructionKind::PackedAlignRightBytesU8x32Reg { .. }
+        | SelectedInstructionKind::PackedPermute2x128I16x16Reg { .. }
         | SelectedInstructionKind::PackedWidenU8x8ToI32x8Reg
         | SelectedInstructionKind::PackedUnpackLowBytesU8x32Reg
         | SelectedInstructionKind::PackedUnpackHighBytesU8x32Reg

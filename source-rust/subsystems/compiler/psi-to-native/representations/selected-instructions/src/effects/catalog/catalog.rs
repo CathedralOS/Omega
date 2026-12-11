@@ -474,6 +474,8 @@ machine_semantic_kinds! {
     { fixed PackedMulHighI16x16Reg },
     { fixed PackedMulHighRoundScaleI16x16Reg },
     { fixed PackedMulAddBytesU8I8SatToI16x16Reg },
+    { fixed PackedAlignRightBytesU8x32Reg },
+    { fixed PackedPermute2x128I16x16Reg },
     { fixed PackedWidenU8x8ToI32x8Reg },
     { fixed PackedUnpackLowBytesU8x32Reg },
     { fixed PackedUnpackHighBytesU8x32Reg },
@@ -1170,6 +1172,8 @@ pub enum MachineAlternativeFamily {
     PackedMulHighI16x16Reg,
     PackedMulHighRoundScaleI16x16Reg,
     PackedMulAddBytesU8I8SatToI16x16Reg,
+    PackedAlignRightBytesU8x32Reg,
+    PackedPermute2x128I16x16Reg,
     PackedWidenU8x8ToI32x8Reg,
     PackedUnpackLowBytesU8x32Reg,
     PackedUnpackHighBytesU8x32Reg,
@@ -1866,6 +1870,12 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             }
             MachineSemanticKind::PackedMulAddBytesU8I8SatToI16x16Reg => {
                 Self::PackedMulAddBytesU8I8SatToI16x16Reg
+            }
+            MachineSemanticKind::PackedAlignRightBytesU8x32Reg => {
+                Self::PackedAlignRightBytesU8x32Reg
+            }
+            MachineSemanticKind::PackedPermute2x128I16x16Reg => {
+                Self::PackedPermute2x128I16x16Reg
             }
             MachineSemanticKind::PackedWidenU8x8ToI32x8Reg => Self::PackedWidenU8x8ToI32x8Reg,
             MachineSemanticKind::PackedUnpackLowBytesU8x32Reg => Self::PackedUnpackLowBytesU8x32Reg,

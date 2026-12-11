@@ -638,6 +638,8 @@ macro_rules! effect_tag_arms {
             $enum::PackedMulAddBytesU8I8SatToI16x8 => 733,
             $enum::PackedMulAddBytesU8I8SatToI16x8Reg => 734,
             $enum::PackedMulAddBytesU8I8SatToI16x16Reg => 735,
+            $enum::PackedAlignRightBytesU8x32Reg => 736,
+            $enum::PackedPermute2x128I16x16Reg => 737,
             $enum::PackedToGpr64 => 418,
             $enum::PackedHighToGpr64 => 460,
             $enum::PackedMovemaskU8x16Reg => 606,

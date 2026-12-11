@@ -1698,6 +1698,48 @@ pub fn emit_packed_integer_binary(
                 v128_store(0),
             ]);
         }
+        PackedIntegerBinaryOperation::AlignRightBytesU8x32 { count } => {
+            let shift = count.min(15);
+            let mask: [u8; 16] = std::array::from_fn(|i| (i as u8) + shift);
+            for off in [0u64, 16] {
+                out.extend([
+                    Instruction::LocalGet(dst_ptr),
+                    Instruction::LocalGet(right_ptr),
+                    v128_load(off),
+                    Instruction::LocalGet(left_ptr),
+                    v128_load(off),
+                    i8x16_shuffle(mask),
+                    v128_store(off),
+                ]);
+            }
+        }
+        PackedIntegerBinaryOperation::Permute2x128I16x16 { imm } => {
+            let lo = alloc.alloc_local(ValType::V128);
+            let hi = alloc.alloc_local(ValType::V128);
+            for (sel, target) in [(imm & 0x0f, lo), ((imm >> 4) & 0x0f, hi)] {
+                if (sel & 8) != 0 {
+                    out.push(v128_const([0; 16]));
+                } else {
+                    let src_ptr = if ((sel >> 1) & 1) == 0 {
+                        left_ptr
+                    } else {
+                        right_ptr
+                    };
+                    let src_off = if (sel & 1) == 0 { 0u64 } else { 16u64 };
+                    out.push(Instruction::LocalGet(src_ptr));
+                    out.push(v128_load(src_off));
+                }
+                out.push(Instruction::LocalSet(target));
+            }
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(lo),
+                v128_store(0),
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(hi),
+                v128_store(16),
+            ]);
+        }
         PackedIntegerBinaryOperation::CmpGeU16x8 => {
             emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I16X8_GE_U, out);
         }

@@ -2052,6 +2052,8 @@ fn encoded_effects(
         | S::PackedMulHighI16x16Reg
         | S::PackedMulHighRoundScaleI16x16Reg
         | S::PackedMulAddBytesU8I8SatToI16x16Reg
+        | S::PackedAlignRightBytesU8x32Reg
+        | S::PackedPermute2x128I16x16Reg
         | S::PackedWidenU8x8ToI32x8Reg
         | S::PackedUnpackLowBytesU8x32Reg
         | S::PackedUnpackHighBytesU8x32Reg

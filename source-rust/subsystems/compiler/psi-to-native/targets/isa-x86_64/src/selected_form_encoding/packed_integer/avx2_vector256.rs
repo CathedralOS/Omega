@@ -91,6 +91,8 @@ pub(super) fn handles(kind: Kind) -> bool {
             | Kind::PackedMulHighI16x16Reg
             | Kind::PackedMulHighRoundScaleI16x16Reg
             | Kind::PackedMulAddBytesU8I8SatToI16x16Reg
+            | Kind::PackedAlignRightBytesU8x32Reg { .. }
+            | Kind::PackedPermute2x128I16x16Reg { .. }
             | Kind::PackedMaddI16x16ToI32x8Reg
             | Kind::PackedAddI32x8Reg
             | Kind::PackedSubI32x8Reg
@@ -438,6 +440,8 @@ fn spec(
         | Kind::PackedMulI16x16Reg
         | Kind::PackedMulHighI16x16Reg
         | Kind::PackedMulAddBytesU8I8SatToI16x16Reg
+        | Kind::PackedAlignRightBytesU8x32Reg { .. }
+        | Kind::PackedPermute2x128I16x16Reg { .. }
         | Kind::PackedMaddI16x16ToI32x8Reg
         | Kind::PackedAddI32x8Reg
         | Kind::PackedSubI32x8Reg
@@ -479,6 +483,8 @@ fn spec(
                 Kind::PackedMulAddBytesU8I8SatToI16x16Reg => {
                     Family::PackedMulAddBytesU8I8SatToI16x16Reg
                 }
+                Kind::PackedAlignRightBytesU8x32Reg { .. } => Family::PackedAlignRightBytesU8x32Reg,
+                Kind::PackedPermute2x128I16x16Reg { .. } => Family::PackedPermute2x128I16x16Reg,
                 Kind::PackedMaddI16x16ToI32x8Reg => Family::PackedMaddI16x16ToI32x8Reg,
                 Kind::PackedAddI32x8Reg => Family::PackedAddI32x8Reg,
                 Kind::PackedSubI32x8Reg => Family::PackedSubI32x8Reg,
@@ -570,6 +576,23 @@ fn spec(
                     destination_ymm,
                     left_ymm,
                     right_ymm,
+                },
+                Kind::PackedAlignRightBytesU8x32Reg { count } => {
+                    if count >= 16 {
+                        return Err(Error::EncodedFormMismatch);
+                    }
+                    Insn::VpalignrYmm {
+                        destination_ymm,
+                        left_ymm,
+                        right_ymm,
+                        count,
+                    }
+                }
+                Kind::PackedPermute2x128I16x16Reg { imm } => Insn::Vperm2i128Ymm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                    imm,
                 },
                 Kind::PackedMaddI16x16ToI32x8Reg => Insn::VpmaddwdYmm {
                     destination_ymm,

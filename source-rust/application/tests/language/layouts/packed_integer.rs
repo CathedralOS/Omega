@@ -8699,4 +8699,107 @@ fn tagged_atomic_u128_matches_psi_and_emits_cmpxchg16b() {
     assert!(emitted.status.success(), "{report}");
     let disassembly = disassemble_linux_x86_64(&scratch.path().join("build/omega-program"));
     assert!(disassembly.contains("lock cmpxchg16b"), "{disassembly}");
+#[test]
+fn portable_u8x32_align_right_and_i16x16_permute2x128_match_psi_and_native() {
+    let source = r#"
+use {system}/simd/simd.omg as simd;
+use {system}/simd/u8x32.omg as u8x32;
+use {system}/simd/i16x16.omg as i16x16;
+
+public machine main() crashes? Trap {
+    // 1. u8x32::align_right_const (vpalignr_u8x32)
+    let low_u8: |simd|::Lanes<u8, 32> = |u8x32|::load(@[
+        0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8,
+        8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8,
+        100u8, 101u8, 102u8, 103u8, 104u8, 105u8, 106u8, 107u8,
+        108u8, 109u8, 110u8, 111u8, 112u8, 113u8, 114u8, 115u8
+    ]);
+    let high_u8: |simd|::Lanes<u8, 32> = |u8x32|::load(@[
+        20u8, 21u8, 22u8, 23u8, 24u8, 25u8, 26u8, 27u8,
+        28u8, 29u8, 30u8, 31u8, 32u8, 33u8, 34u8, 35u8,
+        200u8, 201u8, 202u8, 203u8, 204u8, 205u8, 206u8, 207u8,
+        208u8, 209u8, 210u8, 211u8, 212u8, 213u8, 214u8, 215u8
+    ]);
+    let al0: |simd|::Lanes<u8, 32> = |u8x32|::align_right_const::<0u64>(@high_u8, @low_u8);
+    let al5: |simd|::Lanes<u8, 32> = |u8x32|::align_right_const::<5u64>(@high_u8, @low_u8);
+    let al15: |simd|::Lanes<u8, 32> = |u8x32|::align_right_const::<15u64>(@high_u8, @low_u8);
+
+    let ok_al0: bool =
+        al0.values[0] == 0u8 && al0.values[15] == 15u8
+        && al0.values[16] == 100u8 && al0.values[31] == 115u8;
+    let ok_al5: bool =
+        al5.values[0] == 5u8 && al5.values[10] == 15u8
+        && al5.values[11] == 20u8 && al5.values[15] == 24u8
+        && al5.values[16] == 105u8 && al5.values[26] == 115u8
+        && al5.values[27] == 200u8 && al5.values[31] == 204u8;
+    let ok_al15: bool =
+        al15.values[0] == 15u8 && al15.values[1] == 20u8 && al15.values[15] == 34u8
+        && al15.values[16] == 115u8 && al15.values[17] == 200u8 && al15.values[31] == 214u8;
+
+    // 2. i16x16::permute2x128 (vperm2i128_i16x16)
+    let left_i16: |simd|::Lanes<i16, 16> = |i16x16|::load(@[
+        -100i16, -101i16, -102i16, -103i16, -104i16, -105i16, -106i16, -107i16,
+        1000i16, 1001i16, 1002i16, 1003i16, 1004i16, 1005i16, 1006i16, 1007i16
+    ]);
+    let right_i16: |simd|::Lanes<i16, 16> = |i16x16|::load(@[
+        2000i16, 2001i16, 2002i16, 2003i16, 2004i16, 2005i16, 2006i16, 2007i16,
+        -3000i16, -3001i16, -3002i16, -3003i16, -3004i16, -3005i16, -3006i16, -3007i16
+    ]);
+    let p20: |simd|::Lanes<i16, 16> = |i16x16|::permute2x128::<0x20u64>(@left_i16, @right_i16);
+    let p31: |simd|::Lanes<i16, 16> = |i16x16|::permute2x128::<0x31u64>(@left_i16, @right_i16);
+    let p03: |simd|::Lanes<i16, 16> = |i16x16|::permute2x128::<0x03u64>(@left_i16, @right_i16);
+    let p81: |simd|::Lanes<i16, 16> = |i16x16|::permute2x128::<0x81u64>(@left_i16, @right_i16);
+    let p28: |simd|::Lanes<i16, 16> = |i16x16|::permute2x128::<0x28u64>(@left_i16, @right_i16);
+    let p88: |simd|::Lanes<i16, 16> = |i16x16|::permute2x128::<0x88u64>(@left_i16, @right_i16);
+
+    let ok_perm: bool =
+        p20.values[0] == -100i16 && p20.values[7] == -107i16
+        && p20.values[8] == 2000i16 && p20.values[15] == 2007i16
+        && p31.values[0] == 1000i16 && p31.values[7] == 1007i16
+        && p31.values[8] == -3000i16 && p31.values[15] == -3007i16
+        && p03.values[0] == -3000i16 && p03.values[7] == -3007i16
+        && p03.values[8] == -100i16 && p03.values[15] == -107i16
+        && p81.values[0] == 1000i16 && p81.values[7] == 1007i16
+        && p81.values[8] == 0i16 && p81.values[15] == 0i16
+        && p28.values[0] == 0i16 && p28.values[7] == 0i16
+        && p28.values[8] == 2000i16 && p28.values[15] == 2007i16
+        && p88.values[0] == 0i16 && p88.values[7] == 0i16
+        && p88.values[8] == 0i16 && p88.values[15] == 0i16;
+
+    transition ok_al0 && ok_al5 && ok_al15 && ok_perm {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}
+"#;
+    assert_silent_return_under_each_selection(source);
+
+    if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        let scratch = project_source(source);
+        let (output, report) = observations::run(
+            &scratch,
+            &["build", "--target", "linux_x86_64"],
+            &["build.omg"],
+        );
+        assert!(output.status.success(), "{report}");
+        let disassembly = disassemble_linux_x86_64(&scratch.path().join("build/omega-program"));
+        assert!(disassembly.contains("vpalignr"), "{disassembly}");
+        assert!(disassembly.contains("vperm2i128"), "{disassembly}");
+    }
+
+    let scratch = project_source(source);
+    let build_path = scratch.path().join("build.omg");
+    let build_source = fs::read_to_string(&build_path).unwrap();
+    let arm_build = build_source
+        .lines()
+        .filter(|line| !line.contains("Build::bind(") || line.contains("linux_arm64"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(build_path, arm_build).unwrap();
+    let (output, report) = observations::run(
+        &scratch,
+        &["build", "--every-validator", "--target", "linux_arm64"],
+        &["build.omg"],
+    );
+    assert!(output.status.success(), "{report}");
 }
