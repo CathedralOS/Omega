@@ -1,0 +1,198 @@
+use finite_family_roster.omg as ffr;
+use private_callback_slot_checks.omg as pcs;
+
+public trait FiniteFamilyAndCallbackSlotsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_finite_family_tuple_extraction_and_free_lifetimes()
+    satisfies FiniteFamilyAndCallbackSlotsTests::run
+    crashes? Trap
+{
+    // Expression tree: (P0 == 16 && 1 == P1) || (P0 == 32 && P1 == 2)
+    // 0: PARAM(0)
+    // 1: LITERAL(16)
+    // 2: EQ(0, 1)
+    // 3: LITERAL(1)
+    // 4: PARAM(1)
+    // 5: EQ(3, 4) -> reversed operand order
+    // 6: AND(2, 5)
+    // 7: LITERAL(32)
+    // 8: EQ(0, 7)
+    // 9: LITERAL(2)
+    // 10: EQ(4, 9)
+    // 11: AND(8, 10)
+    // 12: OR(6, 11)
+    // 13: AND(2, 8) -> contradictory P0 == 16 && P0 == 32
+    let exprs: [|ffr|::FamilyExprRow; 14] = [
+        |ffr|::FamilyExprRow {
+            kind: |ffr|::EXPR_PARAM,
+            left: |ffr|::INVALID_ID,
+            right: |ffr|::INVALID_ID,
+            param_or_value: 0u64
+        },
+        |ffr|::FamilyExprRow {
+            kind: |ffr|::EXPR_LITERAL,
+            left: |ffr|::INVALID_ID,
+            right: |ffr|::INVALID_ID,
+            param_or_value: 16u64
+        },
+        |ffr|::FamilyExprRow {
+            kind: |ffr|::EXPR_EQ,
+            left: 0u32,
+            right: 1u32,
+            param_or_value: 0u64
+        },
+        |ffr|::FamilyExprRow {
+            kind: |ffr|::EXPR_LITERAL,
+            left: |ffr|::INVALID_ID,
+            right: |ffr|::INVALID_ID,
+            param_or_value: 1u64
+        },
+        |ffr|::FamilyExprRow {
+            kind: |ffr|::EXPR_PARAM,
+            left: |ffr|::INVALID_ID,
+            right: |ffr|::INVALID_ID,
+            param_or_value: 1u64
+        },
+        |ffr|::FamilyExprRow {
+            kind: |ffr|::EXPR_EQ,
+            left: 3u32,
+            right: 4u32,
+            param_or_value: 0u64
+        },
+        |ffr|::FamilyExprRow {
+            kind: |ffr|::EXPR_AND,
+            left: 2u32,
+            right: 5u32,
+            param_or_value: 0u64
+        },
+        |ffr|::FamilyExprRow {
+            kind: |ffr|::EXPR_LITERAL,
+            left: |ffr|::INVALID_ID,
+            right: |ffr|::INVALID_ID,
+            param_or_value: 32u64
+        },
+        |ffr|::FamilyExprRow {
+            kind: |ffr|::EXPR_EQ,
+            left: 0u32,
+            right: 7u32,
+            param_or_value: 0u64
+        },
+        |ffr|::FamilyExprRow {
+            kind: |ffr|::EXPR_LITERAL,
+            left: |ffr|::INVALID_ID,
+            right: |ffr|::INVALID_ID,
+            param_or_value: 2u64
+        },
+        |ffr|::FamilyExprRow {
+            kind: |ffr|::EXPR_EQ,
+            left: 4u32,
+            right: 9u32,
+            param_or_value: 0u64
+        },
+        |ffr|::FamilyExprRow {
+            kind: |ffr|::EXPR_AND,
+            left: 8u32,
+            right: 10u32,
+            param_or_value: 0u64
+        },
+        |ffr|::FamilyExprRow {
+            kind: |ffr|::EXPR_OR,
+            left: 6u32,
+            right: 11u32,
+            param_or_value: 0u64
+        },
+        |ffr|::FamilyExprRow {
+            kind: |ffr|::EXPR_AND,
+            left: 2u32,
+            right: 8u32,
+            param_or_value: 0u64
+        }
+    ];
+    mutable work: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable disjuncts: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable parts: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+
+    let disj_len: u64 = |ffr|::flatten_binary_parts(@exprs[..], 12u32, |ffr|::EXPR_OR, @mutable work[..], @mutable disjuncts[..]);
+    require_true(disj_len == 2u64);
+    require_true(disjuncts[0u64] == 6u32 && disjuncts[1u64] == 11u32);
+
+    let row0: |ffr|::DisjunctExtractResult = |ffr|::extract_disjunct_tuple2(@exprs[..], disjuncts[0u64], @mutable work[..], @mutable parts[..]);
+    require_true(row0.valid && row0.tuple.v0 == 16u64 && row0.tuple.v1 == 1u64);
+
+    let row1: |ffr|::DisjunctExtractResult = |ffr|::extract_disjunct_tuple2(@exprs[..], disjuncts[1u64], @mutable work[..], @mutable parts[..]);
+    require_true(row1.valid && row1.tuple.v0 == 32u64 && row1.tuple.v1 == 2u64);
+
+    // Contradictory conjunction is refused.
+    let bad: |ffr|::DisjunctExtractResult = |ffr|::extract_disjunct_tuple2(@exprs[..], 13u32, @mutable work[..], @mutable parts[..]);
+    require_true(!bad.valid);
+
+    // Free lifetime recording upgrades missing region on duplicate occurrence.
+    let empty_lt: |ffr|::FreeLifetimeRow = |ffr|::FreeLifetimeRow { name_id: 0u32, has_region: false, region_decl: 0u32 };
+    mutable free: [|ffr|::FreeLifetimeRow; 4] = [empty_lt, empty_lt, empty_lt, empty_lt];
+    let n1: u64 = |ffr|::record_free_lifetime(@mutable free[..], 0u64, 10u32, false, 0u32);
+    let n2: u64 = |ffr|::record_free_lifetime(@mutable free[..], n1, 10u32, true, 55u32);
+    let n3: u64 = |ffr|::record_free_lifetime(@mutable free[..], n2, 20u32, true, 66u32);
+    require_true(n3 == 2u64);
+    require_true(free[0u64].name_id == 10u32 && free[0u64].has_region && free[0u64].region_decl == 55u32);
+    require_true(free[1u64].name_id == 20u32 && free[1u64].region_decl == 66u32);
+}
+
+public machine test_private_callback_slot_validation()
+    satisfies FiniteFamilyAndCallbackSlotsTests::run
+    crashes? Trap
+{
+    let valid_cand: |pcs|::PrivateCallbackSlotCandidate = |pcs|::PrivateCallbackSlotCandidate {
+        has_const_literal: false,
+        has_evidence_projection: false,
+        has_application: false,
+        has_authored_machine_app: false,
+        is_core_private_callback_slot: true,
+        type_param_count: 0u32,
+        lifetime_param_count: 0u32,
+        trait_lifetime_arg_count: 0u32,
+        row_count: 0u32,
+        trait_arg_count: 3u32,
+        layout_matches_semantic: true,
+        requirement_is_state: true,
+        owner_is_boundary_trait: true,
+        layout_symbol: 42u32
+    };
+    require_true(|pcs|::validate_private_callback_slot(valid_cand, true, 42u32) == |pcs|::SLOT_OK);
+    require_true(|pcs|::validate_private_callback_slot(valid_cand, true, 99u32) == |pcs|::SLOT_ERR_WRONG_OWNER_POLICY);
+
+    let bad_owner: |pcs|::PrivateCallbackSlotCandidate = |pcs|::PrivateCallbackSlotCandidate {
+        has_const_literal: false,
+        has_evidence_projection: false,
+        has_application: false,
+        has_authored_machine_app: false,
+        is_core_private_callback_slot: true,
+        type_param_count: 0u32,
+        lifetime_param_count: 0u32,
+        trait_lifetime_arg_count: 0u32,
+        row_count: 0u32,
+        trait_arg_count: 3u32,
+        layout_matches_semantic: true,
+        requirement_is_state: true,
+        owner_is_boundary_trait: false,
+        layout_symbol: 42u32
+    };
+    require_true(|pcs|::validate_private_callback_slot(bad_owner, false, 0u32) == |pcs|::SLOT_ERR_NOT_BOUNDARY_REQ);
+}

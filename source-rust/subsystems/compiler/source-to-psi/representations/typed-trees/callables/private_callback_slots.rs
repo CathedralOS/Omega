@@ -137,6 +137,10 @@ impl TypedTrees {
         let row = self
             .trait_machine_signature_by_symbol(boundary, symbol)
             .ok_or("private callback slot requirement is absent from its boundary trait")?;
+        let layout_selection = self.static_operand_from_type_reference(*layout)?;
+        if expected_layout.is_some_and(|owner| owner != layout_selection.symbol) {
+            return Err("private callback placement belongs to another fixed layout policy".into());
+        }
         let requirement_identity = self.trait_requirement_callable_identity_text(boundary, row);
         let nominal = |symbol| {
             self.exact_owner_nominal_identity(symbol, sources)
@@ -177,10 +181,6 @@ impl TypedTrees {
                 .and_then(|id| self.type_identity_text(id))
                 .ok_or("private callback slot lost its portable applied identity")
         };
-        let layout_selection = self.static_operand_from_type_reference(*layout)?;
-        if expected_layout.is_some_and(|owner| owner != layout_selection.symbol) {
-            return Err("private callback placement belongs to another fixed layout policy".into());
-        }
         let application = ClosedConformanceApplication {
             declaration: implementation.symbol,
             trait_definition: implementation.trait_symbol,

@@ -1,0 +1,8 @@
+use finite_family_and_callback_slots_test.omg as ffctest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_finite_family_and_callback_slots" };
+    _ = builder.tests.group::<|ffctest|::FiniteFamilyAndCallbackSlotsTests::run>();
+}
