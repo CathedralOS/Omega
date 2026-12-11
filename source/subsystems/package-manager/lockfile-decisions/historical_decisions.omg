@@ -1,0 +1,590 @@
+// 1:1 Omega port of `lockfile/decisions/{mod.rs, policy.rs, text.rs}`:
+// - Bounded policy limits & monotone recovery usage accounting
+// - Zero-allocation `canonical_text_length` with exact byte length & strict subject ordering
+// - `capture_policy_decisions` using `canonical_text_length` without throwing away formatted text
+// - `recover_decisions_framing` and strict `parse_canonical_decimal`
+
+public const MAX_POLICY_BYTES_CAP: u64 = 8388608u64;
+public const MAX_POLICY_DECISIONS_CAP: u64 = 65536u64;
+public const MIN_DECISION_LINE_BYTES: u64 = 26u64; // "decision root-role accept\n".len()
+public const DECISION_ENTRY_BYTES: u64 = 40u64; // sizeof(HistoricalPackagePolicyDecision)
+public const POLICY_HEADER_BYTES: u64 = 25u64; // "omega-policy-decisions 2\n".len()
+public const POLICY_VERSION_V2: u64 = 2u64;
+
+public const SUBJ_ROOT_ROLE: u64 = 0u64;
+public const SUBJ_SOURCE_REPLACEMENT: u64 = 1u64;
+public const SUBJ_ROW: u64 = 2u64;
+
+public const DISP_ACCEPT: u64 = 0u64;
+public const DISP_REJECT: u64 = 1u64;
+
+public const DEC_OK: u64 = 0u64;
+public const ERR_BYTE_LIMIT_EXCEEDED: u64 = 1u64;
+public const ERR_DECISION_LIMIT_EXCEEDED: u64 = 2u64;
+public const ERR_ALLOCATION_LIMIT_EXCEEDED: u64 = 3u64;
+public const ERR_INVALID_FRAMING: u64 = 4u64;
+public const ERR_UNSUPPORTED_VERSION: u64 = 5u64;
+public const ERR_SOURCE_SUBJECT_MISMATCH: u64 = 6u64;
+public const ERR_NON_CANONICAL_DECISIONS: u64 = 7u64;
+public const ERR_RESOLUTION_MISMATCH: u64 = 8u64;
+
+public data PolicyLimits [copy] {
+    maximum_bytes: u64;
+    maximum_decisions: u64;
+}
+
+public data PolicyDecisionRow [copy] {
+    subject_kind: u64;
+    digest_hi: u64;
+    digest_lo: u64;
+    disposition: u64;
+}
+
+public data LengthCheckOutcome [copy] {
+    status: u64;
+    canonical_bytes: u64;
+}
+
+public data CapturePolicyOutcome [copy] {
+    status: u64;
+    captured_count: u64;
+    canonical_bytes: u64;
+    text_allocations: u64;
+}
+
+public data RecoveryOutcome [copy] {
+    status: u64;
+    decisions: u64;
+    owned_bytes: u64;
+}
+
+public data DecimalParseOutcome [copy] {
+    status: u64;
+    value: u64;
+}
+
+machine min_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (a <= b) {
+        true -> {
+            a
+        },
+        false -> {
+            b
+        }
+    }
+}
+
+public machine bounded_policy_limits(
+    limits: PolicyLimits
+) -> PolicyLimits {
+    PolicyLimits {
+        maximum_bytes: min_u64(limits.maximum_bytes, MAX_POLICY_BYTES_CAP),
+        maximum_decisions: min_u64(limits.maximum_decisions, MAX_POLICY_DECISIONS_CAP)
+    }
+}
+
+machine digit_count_loop(
+    value: u64,
+    digits: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem > 0u64 && value >= 10u64 && digits < 20u64) {
+        true -> {
+            digit_count_loop(value / 10u64, digits + 1u64, rem - 1u64)
+        },
+        false -> {
+            digits
+        }
+    }
+}
+
+public machine decimal_digit_count(
+    value: u64
+) -> u64 {
+    digit_count_loop(value, 1u64, 20u64)
+}
+
+public machine decision_subject_lt(
+    left: PolicyDecisionRow,
+    right: PolicyDecisionRow
+) -> bool {
+    transition (left.subject_kind < right.subject_kind) {
+        true -> {
+            true
+        },
+        false -> {
+            transition (left.subject_kind > right.subject_kind) {
+                true -> {
+                    false
+                },
+                false -> {
+                    transition (left.subject_kind == SUBJ_ROOT_ROLE) {
+                        true -> {
+                            false
+                        },
+                        false -> {
+                            transition (left.digest_hi < right.digest_hi) {
+                                true -> {
+                                    true
+                                },
+                                false -> {
+                                    transition (left.digest_hi > right.digest_hi) {
+                                        true -> {
+                                            false
+                                        },
+                                        false -> {
+                                            left.digest_lo < right.digest_lo
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine decision_line_bytes(
+    row: PolicyDecisionRow
+) -> u64 {
+    // "decision " (9) + subject + " " (1) + "accept"/"reject" (6) + "\n" (1) = 17 + subject_len
+    transition (row.subject_kind == SUBJ_ROOT_ROLE) {
+        true -> {
+            17u64 + 9u64
+        },
+        false -> {
+            transition (row.subject_kind == SUBJ_SOURCE_REPLACEMENT) {
+                true -> {
+                    17u64 + 19u64 + 64u64
+                },
+                false -> {
+                    17u64 + 4u64 + 64u64
+                }
+            }
+        }
+    }
+}
+
+machine measure_decisions_loop(
+    decisions: @[PolicyDecisionRow; 16],
+    idx: u64,
+    count: u64,
+    rem: u64,
+    acc_bytes: u64,
+    max_bytes: u64
+) -> LengthCheckOutcome
+    terminates by rem
+{
+    transition (rem > 0u64 && idx < count && idx < 16u64) {
+        true -> {
+            let cur: PolicyDecisionRow = decisions[idx];
+            let order_ok: bool = check_prev_order(decisions, idx, cur);
+            transition (order_ok) {
+                true -> {
+                    let line_len: u64 = decision_line_bytes(cur);
+                    transition (acc_bytes <= max_bytes && line_len <= max_bytes - acc_bytes) {
+                        true -> {
+                            measure_decisions_loop(decisions, idx + 1u64, count, rem - 1u64, acc_bytes + line_len, max_bytes)
+                        },
+                        false -> {
+                            LengthCheckOutcome { status: ERR_BYTE_LIMIT_EXCEEDED, canonical_bytes: acc_bytes }
+                        }
+                    }
+                },
+                false -> {
+                    LengthCheckOutcome {
+                        status: ERR_NON_CANONICAL_DECISIONS,
+                        canonical_bytes: acc_bytes
+                    }
+                }
+            }
+        },
+        false -> {
+            transition (acc_bytes > max_bytes) {
+                true -> {
+                    LengthCheckOutcome { status: ERR_BYTE_LIMIT_EXCEEDED, canonical_bytes: acc_bytes }
+                },
+                false -> {
+                    LengthCheckOutcome { status: DEC_OK, canonical_bytes: acc_bytes }
+                }
+            }
+        }
+    }
+}
+
+machine check_prev_order(
+    decisions: @[PolicyDecisionRow; 16],
+    idx: u64,
+    cur: PolicyDecisionRow
+) -> bool {
+    transition (idx > 0u64 && idx < 16u64) {
+        true -> {
+            let prev_idx: u64 = idx - 1u64;
+            let prev: PolicyDecisionRow = decisions[prev_idx];
+            decision_subject_lt(prev, cur)
+        },
+        false -> {
+            true
+        }
+    }
+}
+
+public machine canonical_text_length(
+    record_source_fp: u64,
+    expected_source_fp: u64,
+    has_baseline: bool,
+    decisions: @[PolicyDecisionRow; 16],
+    decision_count: u64,
+    limits: PolicyLimits
+) -> LengthCheckOutcome {
+    let bounded: PolicyLimits = bounded_policy_limits(limits);
+    transition (record_source_fp != expected_source_fp) {
+        true -> {
+            LengthCheckOutcome { status: ERR_SOURCE_SUBJECT_MISMATCH, canonical_bytes: 0u64 }
+        },
+        false -> {
+            transition (decision_count > bounded.maximum_decisions || decision_count > 16u64) {
+                true -> {
+                    LengthCheckOutcome { status: ERR_DECISION_LIMIT_EXCEEDED, canonical_bytes: 0u64 }
+                },
+                false -> {
+                    // Header: 25 + ("source " 7 + 64 + 1) + ("baseline " 9 + (64|4) + 1)
+                    // + ("comparison " 11 + 64 + 1) + ("decisions " 10 + digits + 1) + "end\n" (4)
+                    let digits: u64 = decimal_digit_count(decision_count);
+                    transition (digits <= 20u64) {
+                        true -> {
+                            transition (has_baseline) {
+                                true -> {
+                                    let fixed_len: u64 = POLICY_HEADER_BYTES + 72u64 + 74u64 + 76u64 + 11u64 + digits + 4u64;
+                                    measure_decisions_loop(decisions, 0u64, decision_count, 16u64, fixed_len, bounded.maximum_bytes)
+                                },
+                                false -> {
+                                    let fixed_len: u64 = POLICY_HEADER_BYTES + 72u64 + 14u64 + 76u64 + 11u64 + digits + 4u64;
+                                    measure_decisions_loop(decisions, 0u64, decision_count, 16u64, fixed_len, bounded.maximum_bytes)
+                                }
+                            }
+                        },
+                        false -> {
+                            LengthCheckOutcome { status: ERR_BYTE_LIMIT_EXCEEDED, canonical_bytes: 0u64 }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine capture_policy_decisions(
+    source_fp: u64,
+    changes_candidate_fp: u64,
+    changes_fp: u64,
+    resolution_comparison_fp: u64,
+    has_baseline: bool,
+    supplied: @[PolicyDecisionRow; 16],
+    supplied_count: u64,
+    limits: PolicyLimits
+) -> CapturePolicyOutcome {
+    let bounded: PolicyLimits = bounded_policy_limits(limits);
+    transition (changes_candidate_fp != source_fp) {
+        true -> {
+            CapturePolicyOutcome {
+                status: ERR_SOURCE_SUBJECT_MISMATCH,
+                captured_count: 0u64,
+                canonical_bytes: 0u64,
+                text_allocations: 0u64
+            }
+        },
+        false -> {
+            transition (resolution_comparison_fp != changes_fp) {
+                true -> {
+                    CapturePolicyOutcome {
+                        status: ERR_RESOLUTION_MISMATCH,
+                        captured_count: 0u64,
+                        canonical_bytes: 0u64,
+                        text_allocations: 0u64
+                    }
+                },
+                false -> {
+                    transition (supplied_count > bounded.maximum_decisions || supplied_count > 16u64) {
+                        true -> {
+                            CapturePolicyOutcome {
+                                status: ERR_DECISION_LIMIT_EXCEEDED,
+                                captured_count: 0u64,
+                                canonical_bytes: 0u64,
+                                text_allocations: 0u64
+                            }
+                        },
+                        false -> {
+                            let max_by_bytes: u64 = bounded.maximum_bytes / MIN_DECISION_LINE_BYTES;
+                            transition (supplied_count > max_by_bytes) {
+                                true -> {
+                                    CapturePolicyOutcome {
+                                        status: ERR_BYTE_LIMIT_EXCEEDED,
+                                        captured_count: 0u64,
+                                        canonical_bytes: 0u64,
+                                        text_allocations: 0u64
+                                    }
+                                },
+                                false -> {
+                                    // Mirrors backported Rust optimization: validate via zero-alloc canonical_text_length
+                                    // instead of allocating & formatting a discarded String.
+                                    let len_res: LengthCheckOutcome = canonical_text_length(
+                                        source_fp,
+                                        source_fp,
+                                        has_baseline,
+                                        supplied,
+                                        supplied_count,
+                                        bounded
+                                    );
+                                    transition (len_res.status != DEC_OK) {
+                                        true -> {
+                                            CapturePolicyOutcome {
+                                                status: len_res.status,
+                                                captured_count: 0u64,
+                                                canonical_bytes: len_res.canonical_bytes,
+                                                text_allocations: 0u64
+                                            }
+                                        },
+                                        false -> {
+                                            CapturePolicyOutcome {
+                                                status: DEC_OK,
+                                                captured_count: supplied_count,
+                                                canonical_bytes: len_res.canonical_bytes,
+                                                text_allocations: 0u64
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine recovery_usage_for_decisions(
+    decision_count: u64,
+    maximum_owned_bytes: u64
+) -> RecoveryOutcome {
+    transition (decision_count <= MAX_POLICY_DECISIONS_CAP) {
+        true -> {
+            let owned: u64 = decision_count * DECISION_ENTRY_BYTES;
+            transition (owned <= maximum_owned_bytes) {
+                true -> {
+                    RecoveryOutcome {
+                        status: DEC_OK,
+                        decisions: decision_count,
+                        owned_bytes: owned
+                    }
+                },
+                false -> {
+                    RecoveryOutcome {
+                        status: ERR_ALLOCATION_LIMIT_EXCEEDED,
+                        decisions: 0u64,
+                        owned_bytes: 0u64
+                    }
+                }
+            }
+        },
+        false -> {
+            RecoveryOutcome {
+                status: ERR_ALLOCATION_LIMIT_EXCEEDED,
+                decisions: 0u64,
+                owned_bytes: 0u64
+            }
+        }
+    }
+}
+
+machine verify_recovered_order_loop(
+    decisions: @[PolicyDecisionRow; 16],
+    idx: u64,
+    count: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem > 0u64 && idx < count && idx < 16u64) {
+        true -> {
+            let cur: PolicyDecisionRow = decisions[idx];
+            let ok: bool = check_prev_order(decisions, idx, cur);
+            transition (ok) {
+                true -> {
+                    verify_recovered_order_loop(decisions, idx + 1u64, count, rem - 1u64)
+                },
+                false -> {
+                    ERR_NON_CANONICAL_DECISIONS
+                }
+            }
+        },
+        false -> {
+            DEC_OK
+        }
+    }
+}
+
+public machine recover_decisions_framing(
+    text_len: u64,
+    header_version: u64,
+    parsed_source_fp: u64,
+    expected_source_fp: u64,
+    remaining_body_bytes: u64,
+    declared_count: u64,
+    decisions: @[PolicyDecisionRow; 16],
+    has_exact_end_marker: bool,
+    limits: PolicyLimits,
+    maximum_owned_bytes: u64
+) -> RecoveryOutcome {
+    let bounded: PolicyLimits = bounded_policy_limits(limits);
+    transition (text_len > bounded.maximum_bytes) {
+        true -> {
+            RecoveryOutcome {
+                status: ERR_BYTE_LIMIT_EXCEEDED,
+                decisions: 0u64,
+                owned_bytes: 0u64
+            }
+        },
+        false -> {
+            transition (header_version != POLICY_VERSION_V2) {
+                true -> {
+                    RecoveryOutcome {
+                        status: ERR_UNSUPPORTED_VERSION,
+                        decisions: 0u64,
+                        owned_bytes: 0u64
+                    }
+                },
+                false -> {
+                    transition (parsed_source_fp != expected_source_fp) {
+                        true -> {
+                            RecoveryOutcome {
+                                status: ERR_SOURCE_SUBJECT_MISMATCH,
+                                decisions: 0u64,
+                                owned_bytes: 0u64
+                            }
+                        },
+                        false -> {
+                            transition (declared_count > bounded.maximum_decisions || declared_count > 16u64) {
+                                true -> {
+                                    RecoveryOutcome {
+                                        status: ERR_DECISION_LIMIT_EXCEEDED,
+                                        decisions: 0u64,
+                                        owned_bytes: 0u64
+                                    }
+                                },
+                                false -> {
+                                    let max_in_body: u64 = remaining_body_bytes / MIN_DECISION_LINE_BYTES;
+                                    transition (declared_count > max_in_body) {
+                                        true -> {
+                                            RecoveryOutcome {
+                                                status: ERR_INVALID_FRAMING,
+                                                decisions: 0u64,
+                                                owned_bytes: 0u64
+                                            }
+                                        },
+                                        false -> {
+                                            let usage: RecoveryOutcome = recovery_usage_for_decisions(declared_count, maximum_owned_bytes);
+                                            transition (usage.status != DEC_OK) {
+                                                true -> {
+                                                    usage
+                                                },
+                                                false -> {
+                                                    let ord: u64 = verify_recovered_order_loop(decisions, 0u64, declared_count, 16u64);
+                                                    transition (ord != DEC_OK) {
+                                                        true -> {
+                                                            RecoveryOutcome { status: ord, decisions: 0u64, owned_bytes: 0u64 }
+                                                        },
+                                                        false -> {
+                                                            transition (has_exact_end_marker) {
+                                                                true -> {
+                                                                    usage
+                                                                },
+                                                                false -> {
+                                                                    RecoveryOutcome {
+                                                                        status: ERR_INVALID_FRAMING,
+                                                                        decisions: 0u64,
+                                                                        owned_bytes: 0u64
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine parse_decimal_loop(
+    bytes: @[u8; 16],
+    idx: u64,
+    len: u64,
+    rem: u64,
+    acc: u64
+) -> DecimalParseOutcome
+    terminates by rem
+{
+    transition (rem > 0u64 && idx < len && idx < 16u64) {
+        true -> {
+            let b: u8 = bytes[idx];
+            transition (b >= 48u8 && b <= 57u8) {
+                true -> {
+                    let digit: u64 = (b - 48u8) as u64;
+                    transition (acc <= 1000000000u64) {
+                        true -> {
+                            let next_acc: u64 = (acc * 10u64) + digit;
+                            parse_decimal_loop(bytes, idx + 1u64, len, rem - 1u64, next_acc)
+                        },
+                        false -> {
+                            DecimalParseOutcome { status: ERR_INVALID_FRAMING, value: 0u64 }
+                        }
+                    }
+                },
+                false -> {
+                    DecimalParseOutcome { status: ERR_INVALID_FRAMING, value: 0u64 }
+                }
+            }
+        },
+        false -> {
+            DecimalParseOutcome { status: DEC_OK, value: acc }
+        }
+    }
+}
+
+public machine parse_canonical_decimal(
+    bytes: @[u8; 16],
+    len: u64
+) -> DecimalParseOutcome {
+    transition (len == 0u64 || len > 16u64) {
+        true -> {
+            DecimalParseOutcome { status: ERR_INVALID_FRAMING, value: 0u64 }
+        },
+        false -> {
+            let first: u8 = bytes[0];
+            transition (len > 1u64 && first == 48u8) {
+                true -> {
+                    DecimalParseOutcome { status: ERR_INVALID_FRAMING, value: 0u64 }
+                },
+                false -> {
+                    parse_decimal_loop(bytes, 0u64, len, 16u64, 0u64)
+                }
+            }
+        }
+    }
+}

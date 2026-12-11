@@ -56,7 +56,7 @@ impl HistoricalPackagePolicyDecisions {
             comparison: resolution.comparison().digest(),
             decisions,
         };
-        history.canonical_text(source, limits)?;
+        history.canonical_text_length(source, limits)?;
         Ok(history)
     }
 }
