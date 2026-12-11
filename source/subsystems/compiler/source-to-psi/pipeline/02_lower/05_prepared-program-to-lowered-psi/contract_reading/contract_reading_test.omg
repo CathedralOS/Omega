@@ -1,0 +1,334 @@
+use contracts.omg;
+use reading.omg;
+
+public trait Stage05ContractReadingTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_negated_and_compare_conditions()
+    satisfies Stage05ContractReadingTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable nodes: [|contracts|::PropNode; 32] = [
+        |contracts|::PropNode { kind: 0u64, left: 0u64, right: 0u64 },
+        |contracts|::PropNode { kind: 0u64, left: 0u64, right: 0u64 },
+        |contracts|::PropNode { kind: 0u64, left: 0u64, right: 0u64 },
+        |contracts|::PropNode { kind: 0u64, left: 0u64, right: 0u64 },
+        |contracts|::PropNode { kind: 0u64, left: 0u64, right: 0u64 },
+        |contracts|::PropNode { kind: 0u64, left: 0u64, right: 0u64 },
+        |contracts|::PropNode { kind: 0u64, left: 0u64, right: 0u64 },
+        |contracts|::PropNode { kind: 0u64, left: 0u64, right: 0u64 },
+        |contracts|::PropNode { kind: 0u64, left: 0u64, right: 0u64 },
+        |contracts|::PropNode { kind: 0u64, left: 0u64, right: 0u64 },
+        |contracts|::PropNode { kind: 0u64, left: 0u64, right: 0u64 },
+        |contracts|::PropNode { kind: 0u64, left: 0u64, right: 0u64 },
+        |contracts|::PropNode { kind: 0u64, left: 0u64, right: 0u64 },
+        |contracts|::PropNode { kind: 0u64, left: 0u64, right: 0u64 },
+        |contracts|::PropNode { kind: 0u64, left: 0u64, right: 0u64 },
+        |contracts|::PropNode { kind: 0u64, left: 0u64, right: 0u64 },
+        |contracts|::PropNode { kind: 0u64, left: 0u64, right: 0u64 },
+        |contracts|::PropNode { kind: 0u64, left: 0u64, right: 0u64 },
+        |contracts|::PropNode { kind: 0u64, left: 0u64, right: 0u64 },
+        |contracts|::PropNode { kind: 0u64, left: 0u64, right: 0u64 },
+        |contracts|::PropNode { kind: 0u64, left: 0u64, right: 0u64 },
+        |contracts|::PropNode { kind: 0u64, left: 0u64, right: 0u64 },
+        |contracts|::PropNode { kind: 0u64, left: 0u64, right: 0u64 },
+        |contracts|::PropNode { kind: 0u64, left: 0u64, right: 0u64 },
+        |contracts|::PropNode { kind: 0u64, left: 0u64, right: 0u64 },
+        |contracts|::PropNode { kind: 0u64, left: 0u64, right: 0u64 },
+        |contracts|::PropNode { kind: 0u64, left: 0u64, right: 0u64 },
+        |contracts|::PropNode { kind: 0u64, left: 0u64, right: 0u64 },
+        |contracts|::PropNode { kind: 0u64, left: 0u64, right: 0u64 },
+        |contracts|::PropNode { kind: 0u64, left: 0u64, right: 0u64 },
+        |contracts|::PropNode { kind: 0u64, left: 0u64, right: 0u64 },
+        |contracts|::PropNode { kind: 0u64, left: 0u64, right: 0u64 }
+    ];
+
+    // Push integer equality (10 == 5) and double-negate -> canonical Equal(5, 10).
+    let eq0: |contracts|::PropInsertResult = |contracts|::push_prop(
+        @mutable nodes[..],
+        0u64,
+        |contracts|::PropNode { kind: |contracts|::PROP_EQUAL_INT, left: 10u64, right: 5u64 }
+    );
+    assert_true(eq0.ok);
+    let neq: |contracts|::PropInsertResult = |contracts|::negated_prop(@mutable nodes[..], eq0.len, eq0.id);
+    assert_true(neq.ok);
+    assert_true(nodes[neq.id].kind == |contracts|::PROP_DISJUNCTION_2);
+    let back: |contracts|::PropInsertResult = |contracts|::negated_prop(@mutable nodes[..], neq.len, neq.id);
+    assert_true(back.ok);
+    assert_true(nodes[back.id].kind == |contracts|::PROP_EQUAL_INT);
+    assert_true(nodes[back.id].left == 5u64 && nodes[back.id].right == 10u64);
+
+    // Reflexive compare_conditions: Equal -> Implication(a, a); NotEqual -> Implication(Implication(a, a), False).
+    let refl_eq: |contracts|::PropInsertResult = |contracts|::compare_conditions(@mutable nodes[..], back.len, back.id, back.id, |contracts|::BIN_EQUAL);
+    assert_true(refl_eq.ok);
+    assert_true(nodes[refl_eq.id].kind == |contracts|::PROP_IMPLICATION);
+
+    let refl_ne: |contracts|::PropInsertResult = |contracts|::compare_conditions(@mutable nodes[..], refl_eq.len, back.id, back.id, |contracts|::BIN_NOT_EQUAL);
+    assert_true(refl_ne.ok);
+    assert_true(nodes[refl_ne.id].kind == |contracts|::PROP_IMPLICATION);
+
+    // Distinct compare_conditions builds a 2-branch disjunction of conjunctions.
+    let cmp_diff: |contracts|::PropInsertResult = |contracts|::compare_conditions(@mutable nodes[..], refl_ne.len, eq0.id, back.id, |contracts|::BIN_NOT_EQUAL);
+    assert_true(cmp_diff.ok);
+    assert_true(nodes[cmp_diff.id].kind == |contracts|::PROP_DISJUNCTION_2);
+}
+
+public machine test_formal_place_result_owner_and_formation()
+    satisfies Stage05ContractReadingTests::run
+    crashes? Trap
+    terminates?
+{
+    let slots: [|contracts|::ClauseSlot; 5] = [
+        |contracts|::ClauseSlot {
+            symbol: 1u64,
+            is_record: false,
+            is_borrowed: false,
+            erased: false
+        },
+        |contracts|::ClauseSlot {
+            symbol: 2u64,
+            is_record: true,
+            is_borrowed: false,
+            erased: false
+        },
+        |contracts|::ClauseSlot {
+            symbol: 3u64,
+            is_record: false,
+            is_borrowed: true,
+            erased: false
+        },
+        |contracts|::ClauseSlot {
+            symbol: 4u64,
+            is_record: true,
+            is_borrowed: false,
+            erased: true
+        },
+        |contracts|::ClauseSlot {
+            symbol: 5u64,
+            is_record: false,
+            is_borrowed: true,
+            erased: true
+        }
+    ];
+
+    let p1: |contracts|::PlaceLookupResult = |contracts|::formal_place(@slots[..], 1u64);
+    assert_true(p1.status == |contracts|::STATUS_OK && p1.place_id == 1u64);
+    let p2: |contracts|::PlaceLookupResult = |contracts|::formal_place(@slots[..], 2u64);
+    assert_true(p2.status == |contracts|::STATUS_OK && p2.place_id == 2u64);
+    let res_place: |contracts|::PlaceLookupResult = |contracts|::formal_place(@slots[..], 5u64);
+    assert_true(res_place.status == |contracts|::STATUS_OK && res_place.place_id == 3u64);
+
+    let erased_val: |contracts|::PlaceLookupResult = |contracts|::formal_place(@slots[..], 3u64);
+    assert_true(erased_val.status == |contracts|::STATUS_UNSUPPORTED);
+    let erased_ref: |contracts|::PlaceLookupResult = |contracts|::formal_place(@slots[..], 4u64);
+    assert_true(erased_ref.status == |contracts|::STATUS_UNSUPPORTED);
+    let oob: |contracts|::PlaceLookupResult = |contracts|::formal_place(@slots[..], 6u64);
+    assert_true(oob.status == |contracts|::STATUS_FOREIGN);
+
+    assert_true(|contracts|::require_result_owner(10u64, 10u64, false, 0u64, true) == |contracts|::STATUS_OK);
+    assert_true(|contracts|::require_result_owner(10u64, 20u64, true, 20u64, true) == |contracts|::STATUS_OK);
+    assert_true(|contracts|::require_result_owner(10u64, 20u64, false, 0u64, true) == |contracts|::STATUS_FOREIGN);
+    assert_true(|contracts|::require_result_owner(10u64, 20u64, true, 20u64, false) == |contracts|::STATUS_FOREIGN);
+
+    assert_true(!|contracts|::needs_call_argument_formation(|contracts|::TERM_VALUE));
+    assert_true(!|contracts|::needs_call_argument_formation(|contracts|::TERM_INT_LITERAL));
+    assert_true(|contracts|::needs_call_argument_formation(|contracts|::TERM_PROJECTION));
+    assert_true(|contracts|::needs_call_argument_formation(|contracts|::TERM_ARITHMETIC));
+}
+
+public machine test_connective_flattening_and_guarded_false_fastpath()
+    satisfies Stage05ContractReadingTests::run
+    crashes? Trap
+    terminates?
+{
+    // Tree: (e0 || e1) || e2 where e2 is guarded_false; plus an EQ with named-case RHS.
+    let exprs: [|reading|::ClauseExpr; 7] = [
+        |reading|::ClauseExpr {
+            kind: |reading|::EXPR_LEAF,
+            op: 0u64,
+            left: 0u64,
+            right: 0u64,
+            guarded_false: false,
+            static_true: false
+        },
+        |reading|::ClauseExpr {
+            kind: |reading|::EXPR_LEAF,
+            op: 0u64,
+            left: 0u64,
+            right: 0u64,
+            guarded_false: false,
+            static_true: false
+        },
+        |reading|::ClauseExpr {
+            kind: |reading|::EXPR_LEAF,
+            op: 0u64,
+            left: 0u64,
+            right: 0u64,
+            guarded_false: true,
+            static_true: false
+        },
+        |reading|::ClauseExpr {
+            kind: |reading|::EXPR_BINARY,
+            op: |reading|::OP_OR,
+            left: 0u64,
+            right: 1u64,
+            guarded_false: false,
+            static_true: false
+        },
+        |reading|::ClauseExpr {
+            kind: |reading|::EXPR_BINARY,
+            op: |reading|::OP_OR,
+            left: 3u64,
+            right: 2u64,
+            guarded_false: false,
+            static_true: false
+        },
+        |reading|::ClauseExpr {
+            kind: |reading|::EXPR_NAMED_CASE,
+            op: 0u64,
+            left: 0u64,
+            right: 0u64,
+            guarded_false: false,
+            static_true: false
+        },
+        |reading|::ClauseExpr {
+            kind: |reading|::EXPR_BINARY,
+            op: |reading|::OP_EQUAL,
+            left: 0u64,
+            right: 5u64,
+            guarded_false: false,
+            static_true: false
+        }
+    ];
+    mutable stack: [u64; 16] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    mutable out: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    // Subtree 3 (e0 || e1) has no guarded_false disjunct -> fast path skips allocation.
+    assert_true(!|reading|::has_guarded_false_disjunct(@exprs[..], 3u64, @mutable stack[..]));
+    // Root 4 ((e0 || e1) || e2) has guarded_false on e2.
+    assert_true(|reading|::has_guarded_false_disjunct(@exprs[..], 4u64, @mutable stack[..]));
+
+    // Flattening root 4 preserves source order [0, 1, 2].
+    let flat: |reading|::FlattenResult = |reading|::connective_parts(@exprs[..], 4u64, |reading|::OP_OR, @mutable stack[..], @mutable out[..]);
+    assert_true(flat.ok && flat.out_len == 3u64);
+    assert_true(out[0u64] == 0u64 && out[1u64] == 1u64 && out[2u64] == 2u64);
+
+    // Predicate classification: Or tree and Equal-to-NamedCase are predicates; bare leaf is not.
+    assert_true(|reading|::is_clause_predicate(@exprs[..], 4u64, @mutable stack[..]));
+    assert_true(|reading|::is_clause_predicate(@exprs[..], 6u64, @mutable stack[..]));
+    assert_true(!|reading|::is_clause_predicate(@exprs[..], 0u64, @mutable stack[..]));
+}
+
+public machine test_disjunctive_conjunctive_and_foundation_sorts()
+    satisfies Stage05ContractReadingTests::run
+    crashes? Trap
+    terminates?
+{
+    // Disjunctive plan skips pushing negated(last) on a 2-operand Or (1 push, not 2).
+    let dplan: |reading|::DisjunctivePlanResult = |reading|::plan_disjunctive_clause(2u64, 3u64);
+    assert_true(dplan.status == |reading|::READ_OK && dplan.enclosing_pushes == 1u64 && dplan.disjunct_count == 3u64);
+
+    // Conjunctive plan: static_true on left folds to right; otherwise reuses left conjunction.
+    let exprs: [|reading|::ClauseExpr; 4] = [
+        |reading|::ClauseExpr {
+            kind: |reading|::EXPR_LEAF,
+            op: 0u64,
+            left: 0u64,
+            right: 0u64,
+            guarded_false: false,
+            static_true: true
+        },
+        |reading|::ClauseExpr {
+            kind: |reading|::EXPR_LEAF,
+            op: 0u64,
+            left: 0u64,
+            right: 0u64,
+            guarded_false: false,
+            static_true: false
+        },
+        |reading|::ClauseExpr {
+            kind: |reading|::EXPR_BINARY,
+            op: |reading|::OP_AND,
+            left: 0u64,
+            right: 1u64,
+            guarded_false: false,
+            static_true: false
+        },
+        |reading|::ClauseExpr {
+            kind: |reading|::EXPR_BINARY,
+            op: |reading|::OP_AND,
+            left: 1u64,
+            right: 1u64,
+            guarded_false: false,
+            static_true: false
+        }
+    ];
+    let folded: |reading|::ConjunctivePlanResult = |reading|::plan_conjunctive_clause(@exprs[..], 2u64, false, false);
+    assert_true(folded.folded && folded.folded_truth && folded.folded_expr == 1u64);
+    let reused: |reading|::ConjunctivePlanResult = |reading|::plan_conjunctive_clause(@exprs[..], 3u64, false, true);
+    assert_true(!reused.folded && reused.left_reused);
+
+    // Owner lookup for data subject with bare_fields vs callable scope.
+    let data_owner: |reading|::OwnerResult = |reading|::contract_operator_owner(9u64, true, true, true, true, 42u64);
+    assert_true(data_owner.status == |reading|::READ_OK && data_owner.owner == 42u64);
+    let bad_owner: |reading|::OwnerResult = |reading|::contract_operator_owner(9u64, true, true, false, false, 0u64);
+    assert_true(bad_owner.status == |reading|::READ_FOREIGN);
+
+    // Proposition argument frame lookup.
+    let bindings: [|reading|::AppliedArgBinding; 2] = [
+        |reading|::AppliedArgBinding { frame: 0u64, param: 11u64, arg_expr: 101u64 },
+        |reading|::AppliedArgBinding { frame: 1u64, param: 22u64, arg_expr: 202u64 }
+    ];
+    let hit: |reading|::ArgLookupResult = |reading|::proposition_argument(@bindings[..], 22u64);
+    assert_true(hit.found && hit.frame == 1u64 && hit.arg_expr == 202u64);
+    let miss: |reading|::ArgLookupResult = |reading|::proposition_argument(@bindings[..], 99u64);
+    assert_true(!miss.found);
+
+    // Foundation Box / Squash sort & arity verification.
+    let box_ok: |reading|::FoundationCheckResult = |reading|::check_foundation_type_clause(|reading|::FOUNDATION_BOX, |reading|::SORT_TYPE, 1u64, false);
+    assert_true(box_ok.status == |reading|::READ_OK && box_ok.inner_expected_sort == |reading|::SORT_STRICT && box_ok.emits_boxed);
+    let squash_bad_sort: |reading|::FoundationCheckResult = |reading|::check_foundation_type_clause(
+        |reading|::FOUNDATION_SQUASH,
+        |reading|::SORT_TYPE,
+        1u64,
+        false
+    );
+    assert_true(squash_bad_sort.status == |reading|::READ_VIOLATION);
+    let box_bad_arity: |reading|::FoundationCheckResult = |reading|::check_foundation_type_clause(|reading|::FOUNDATION_BOX, |reading|::SORT_NONE, 2u64, false);
+    assert_true(box_bad_arity.status == |reading|::READ_VIOLATION);
+}

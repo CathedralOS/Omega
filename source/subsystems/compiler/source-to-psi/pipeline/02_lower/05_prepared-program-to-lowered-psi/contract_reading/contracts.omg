@@ -1,0 +1,377 @@
+// Stage 05 contract proposition negation, condition comparison, result owner,
+// and formal place indexing (mirroring read/clauses/contracts/contracts.rs).
+
+public const STATUS_OK: u64 = 0u64;
+public const STATUS_UNSUPPORTED: u64 = 1u64;
+public const STATUS_FOREIGN: u64 = 2u64;
+public const STATUS_VIOLATION: u64 = 3u64;
+
+public const PROP_TRUTH: u64 = 0u64;
+public const PROP_FALSEHOOD: u64 = 1u64;
+public const PROP_EQUAL_INT: u64 = 2u64;
+public const PROP_EQUAL_OTHER: u64 = 3u64;
+public const PROP_LESS_THAN: u64 = 4u64;
+public const PROP_LESS_OR_EQUAL: u64 = 5u64;
+public const PROP_INT_MATH_EQUAL: u64 = 6u64;
+public const PROP_INT_MATH_LT: u64 = 7u64;
+public const PROP_INT_MATH_LE: u64 = 8u64;
+public const PROP_DISJUNCTION_2: u64 = 9u64;
+public const PROP_CONJUNCTION_2: u64 = 10u64;
+public const PROP_IMPLICATION: u64 = 11u64;
+
+public const TERM_VALUE: u64 = 0u64;
+public const TERM_BOOLEAN: u64 = 1u64;
+public const TERM_INT_LITERAL: u64 = 2u64;
+public const TERM_FLOAT_LITERAL: u64 = 3u64;
+public const TERM_PROJECTION: u64 = 4u64;
+public const TERM_ARITHMETIC: u64 = 5u64;
+
+public const BIN_EQUAL: u64 = 1u64;
+public const BIN_NOT_EQUAL: u64 = 2u64;
+
+public data PropNode [copy] {
+    kind: u64;
+    left: u64;
+    right: u64;
+}
+
+public data PropArena [copy] {
+    len: u64;
+}
+
+public data PropInsertResult [copy] {
+    ok: bool;
+    id: u64;
+    len: u64;
+}
+
+public data ClauseSlot [copy] {
+    symbol: u64;
+    is_record: bool;
+    is_borrowed: bool;
+    erased: bool;
+}
+
+public data PlaceLookupResult [copy] {
+    status: u64;
+    place_id: u64;
+}
+
+public machine push_prop(
+    nodes: @mutable [PropNode],
+    cur_len: u64,
+    node: PropNode
+) -> PropInsertResult
+    requires nodes.length > 0u64
+    requires cur_len <= nodes.length
+    ensures result.len <= nodes.length
+    ensures result.id < nodes.length
+{
+    match cur_len < nodes.length {
+        false -> PropInsertResult { ok: false, id: 0u64, len: cur_len },
+        true -> {
+            nodes[cur_len] = node;
+            PropInsertResult { ok: true, id: cur_len, len: cur_len + 1u64 }
+        }
+    }
+}
+
+public machine props_equal(
+    nodes: @[PropNode],
+    len: u64,
+    a: u64,
+    b: u64
+) -> bool
+    requires len <= nodes.length
+{
+    match a == b {
+        true -> true,
+        false ->
+            match a < len && b < len {
+                false -> false,
+                true -> {
+                    let na: PropNode = nodes[a];
+                    let nb: PropNode = nodes[b];
+                    na.kind == nb.kind && na.left == nb.left && na.right == nb.right
+                }
+            }
+    }
+}
+
+// Mirrors contracts.rs::negated without intermediate dummy replacements.
+public machine negated_prop(
+    nodes: @mutable [PropNode],
+    cur_len: u64,
+    prop_id: u64
+) -> PropInsertResult
+    requires nodes.length > 0u64
+    requires cur_len <= nodes.length
+    ensures result.len <= nodes.length
+    ensures result.id < nodes.length
+{
+    match prop_id < cur_len {
+        false -> PropInsertResult { ok: false, id: 0u64, len: cur_len },
+        true -> {
+            let n: PropNode = nodes[prop_id];
+            match n.kind {
+                0u64 -> push_prop(nodes, cur_len, PropNode { kind: PROP_FALSEHOOD, left: 0u64, right: 0u64 }),
+                1u64 -> push_prop(nodes, cur_len, PropNode { kind: PROP_TRUTH, left: 0u64, right: 0u64 }),
+                2u64 -> {
+                    let lt1: PropInsertResult = push_prop(nodes, cur_len, PropNode { kind: PROP_LESS_THAN, left: n.left, right: n.right });
+                    match lt1.ok {
+                        false -> lt1,
+                        true -> {
+                            let lt2: PropInsertResult = push_prop(nodes, lt1.len, PropNode { kind: PROP_LESS_THAN, left: n.right, right: n.left });
+                            match lt2.ok {
+                                false -> lt2,
+                                true -> push_prop(nodes, lt2.len, PropNode { kind: PROP_DISJUNCTION_2, left: lt1.id, right: lt2.id })
+                            }
+                        }
+                    }
+                },
+                4u64 -> push_prop(nodes, cur_len, PropNode { kind: PROP_LESS_OR_EQUAL, left: n.right, right: n.left }),
+                5u64 -> push_prop(nodes, cur_len, PropNode { kind: PROP_LESS_THAN, left: n.right, right: n.left }),
+                6u64 -> {
+                    let lt1: PropInsertResult = push_prop(nodes, cur_len, PropNode { kind: PROP_INT_MATH_LT, left: n.left, right: n.right });
+                    match lt1.ok {
+                        false -> lt1,
+                        true -> {
+                            let lt2: PropInsertResult = push_prop(nodes, lt1.len, PropNode { kind: PROP_INT_MATH_LT, left: n.right, right: n.left });
+                            match lt2.ok {
+                                false -> lt2,
+                                true -> push_prop(nodes, lt2.len, PropNode { kind: PROP_DISJUNCTION_2, left: lt1.id, right: lt2.id })
+                            }
+                        }
+                    }
+                },
+                7u64 -> push_prop(nodes, cur_len, PropNode { kind: PROP_INT_MATH_LE, left: n.right, right: n.left }),
+                8u64 -> push_prop(nodes, cur_len, PropNode { kind: PROP_INT_MATH_LT, left: n.right, right: n.left }),
+                9u64 ->
+                    match n.left < cur_len && n.right < cur_len {
+                        true -> {
+                            let p0: PropNode = nodes[n.left];
+                            let p1: PropNode = nodes[n.right];
+                            match p0.kind == PROP_LESS_THAN && p1.kind == PROP_LESS_THAN && p0.left == p1.right && p0.right == p1.left {
+                                true ->
+                                    match p0.left <= p0.right {
+                                        true -> push_prop(nodes, cur_len, PropNode { kind: PROP_EQUAL_INT, left: p0.left, right: p0.right }),
+                                        false -> push_prop(nodes, cur_len, PropNode { kind: PROP_EQUAL_INT, left: p0.right, right: p0.left })
+                                    },
+                                false ->
+                                    match p0.kind == PROP_INT_MATH_LT && p1.kind == PROP_INT_MATH_LT && p0.left == p1.right && p0.right == p1.left {
+                                        true ->
+                                            match p0.left <= p0.right {
+                                                true -> push_prop(nodes, cur_len, PropNode { kind: PROP_INT_MATH_EQUAL, left: p0.left, right: p0.right }),
+                                                false -> push_prop(nodes, cur_len, PropNode { kind: PROP_INT_MATH_EQUAL, left: p0.right, right: p0.left })
+                                            },
+                                        false -> {
+                                            let fls: PropInsertResult = push_prop(nodes, cur_len, PropNode { kind: PROP_FALSEHOOD, left: 0u64, right: 0u64 });
+                                            match fls.ok {
+                                                false -> fls,
+                                                true -> push_prop(nodes, fls.len, PropNode { kind: PROP_IMPLICATION, left: prop_id, right: fls.id })
+                                            }
+                                        }
+                                    }
+                            }
+                        },
+                        false -> {
+                            let fls: PropInsertResult = push_prop(nodes, cur_len, PropNode { kind: PROP_FALSEHOOD, left: 0u64, right: 0u64 });
+                            match fls.ok {
+                                false -> fls,
+                                true -> push_prop(nodes, fls.len, PropNode { kind: PROP_IMPLICATION, left: prop_id, right: fls.id })
+                            }
+                        }
+                    },
+                _ -> {
+                    let fls: PropInsertResult = push_prop(nodes, cur_len, PropNode { kind: PROP_FALSEHOOD, left: 0u64, right: 0u64 });
+                    match fls.ok {
+                        false -> fls,
+                        true -> push_prop(nodes, fls.len, PropNode { kind: PROP_IMPLICATION, left: prop_id, right: fls.id })
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors contracts.rs::compare_conditions.
+public machine compare_conditions(
+    nodes: @mutable [PropNode],
+    cur_len: u64,
+    left: u64,
+    right: u64,
+    comparison: u64
+) -> PropInsertResult
+    requires nodes.length > 0u64
+    requires cur_len <= nodes.length
+    ensures result.len <= nodes.length
+    ensures result.id < nodes.length
+{
+    match props_equal(@nodes[..], cur_len, left, right) {
+        true -> {
+            let refl: PropInsertResult = push_prop(nodes, cur_len, PropNode { kind: PROP_IMPLICATION, left: left, right: right });
+            match refl.ok {
+                false -> refl,
+                true ->
+                    match comparison == BIN_EQUAL {
+                        true -> refl,
+                        false -> {
+                            let fls: PropInsertResult = push_prop(nodes, refl.len, PropNode { kind: PROP_FALSEHOOD, left: 0u64, right: 0u64 });
+                            match fls.ok {
+                                false -> fls,
+                                true -> push_prop(nodes, fls.len, PropNode { kind: PROP_IMPLICATION, left: refl.id, right: fls.id })
+                            }
+                        }
+                    }
+            }
+        },
+        false -> {
+            let fls: PropInsertResult = push_prop(nodes, cur_len, PropNode { kind: PROP_FALSEHOOD, left: 0u64, right: 0u64 });
+            match fls.ok {
+                false -> fls,
+                true -> {
+                    let nl: PropInsertResult = push_prop(nodes, fls.len, PropNode { kind: PROP_IMPLICATION, left: left, right: fls.id });
+                    match nl.ok {
+                        false -> nl,
+                        true -> {
+                            let nr: PropInsertResult = push_prop(nodes, nl.len, PropNode { kind: PROP_IMPLICATION, left: right, right: fls.id });
+                            match nr.ok {
+                                false -> nr,
+                                true ->
+                                    match comparison == BIN_EQUAL {
+                                        true -> {
+                                            let b0: PropInsertResult = push_prop(nodes, nr.len, PropNode { kind: PROP_CONJUNCTION_2, left: left, right: right });
+                                            match b0.ok {
+                                                false -> b0,
+                                                true -> {
+                                                    let b1: PropInsertResult = push_prop(
+                                                        nodes,
+                                                        b0.len,
+                                                        PropNode { kind: PROP_CONJUNCTION_2, left: nl.id, right: nr.id }
+                                                    );
+                                                    match b1.ok {
+                                                        false -> b1,
+                                                        true -> push_prop(nodes, b1.len, PropNode { kind: PROP_DISJUNCTION_2, left: b0.id, right: b1.id })
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        false -> {
+                                            let b0: PropInsertResult = push_prop(nodes, nr.len, PropNode { kind: PROP_CONJUNCTION_2, left: left, right: nr.id });
+                                            match b0.ok {
+                                                false -> b0,
+                                                true -> {
+                                                    let b1: PropInsertResult = push_prop(
+                                                        nodes,
+                                                        b0.len,
+                                                        PropNode { kind: PROP_CONJUNCTION_2, left: nl.id, right: right }
+                                                    );
+                                                    match b1.ok {
+                                                        false -> b1,
+                                                        true -> push_prop(nodes, b1.len, PropNode { kind: PROP_DISJUNCTION_2, left: b0.id, right: b1.id })
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors contracts.rs::needs_call_argument_formation.
+public machine needs_call_argument_formation(
+    term_kind: u64
+) -> bool {
+    match term_kind {
+        0u64 -> false,
+        1u64 -> false,
+        2u64 -> false,
+        3u64 -> false,
+        _ -> true
+    }
+}
+
+// Mirrors contracts.rs::require_result_owner.
+public machine require_result_owner(
+    scope_owner: u64,
+    owner: u64,
+    has_template: bool,
+    template_owner: u64,
+    scope_owner_valid: bool
+) -> u64 {
+    match owner == scope_owner {
+        true -> STATUS_OK,
+        false ->
+            match scope_owner_valid {
+                false -> STATUS_FOREIGN,
+                true ->
+                    match has_template && template_owner == owner {
+                        true -> STATUS_OK,
+                        false -> STATUS_FOREIGN
+                    }
+            }
+    }
+}
+
+machine formal_is_place(
+    slot: ClauseSlot
+) -> bool {
+    !slot.erased && (slot.is_record || slot.is_borrowed)
+}
+
+machine count_places_loop(
+    slots: @[ClauseSlot],
+    limit: u64,
+    idx: u64,
+    acc: u64
+) -> u64
+    requires limit <= slots.length
+    requires idx <= limit
+    requires acc <= idx
+    ensures result <= limit
+    terminates?
+{
+    match idx < limit {
+        false -> acc,
+        true -> {
+            let next_acc: u64 = match formal_is_place(slots[idx]) {
+                true -> acc + 1u64,
+                false -> acc
+            };
+            count_places_loop(slots, limit, idx + 1u64, next_acc)
+        }
+    }
+}
+
+// Mirrors contracts.rs::formal_place.
+public machine formal_place(
+    slots: @[ClauseSlot],
+    slot_index: u64
+) -> PlaceLookupResult
+    requires slots.length <= 1024u64
+    terminates?
+{
+    match slot_index > slots.length {
+        true -> PlaceLookupResult { status: STATUS_FOREIGN, place_id: 0u64 },
+        false ->
+            match slot_index < slots.length {
+                true ->
+                    match slots[slot_index].erased {
+                        true -> PlaceLookupResult { status: STATUS_UNSUPPORTED, place_id: 0u64 },
+                        false -> {
+                            let earlier: u64 = count_places_loop(slots, slot_index, 0u64, 0u64);
+                            PlaceLookupResult { status: STATUS_OK, place_id: earlier + 1u64 }
+                        }
+                    },
+                false -> {
+                    let earlier: u64 = count_places_loop(slots, slot_index, 0u64, 0u64);
+                    PlaceLookupResult { status: STATUS_OK, place_id: earlier + 1u64 }
+                }
+            }
+    }
+}
