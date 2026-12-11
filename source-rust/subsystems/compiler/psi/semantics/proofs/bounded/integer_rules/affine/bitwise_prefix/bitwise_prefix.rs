@@ -46,6 +46,19 @@ pub(super) fn check_direct_witness(
         } => (*scalar_type, left.as_ref(), right.as_ref(), false),
         _ => return Ok(None),
     };
+    let ScalarTerm::Value {
+        scalar_type: root_scalar_type,
+        ..
+    } = witness.root
+    else {
+        return Ok(None);
+    };
+    if root_scalar_type != ScalarType::Integer(integer_type)
+        || integer_type.carrier() != IntegerCarrier::Fixed
+        || !integer_type.is_computational()
+    {
+        return Ok(None);
+    }
     let sibling = if left == &witness.root {
         right
     } else if right == &witness.root {
@@ -53,13 +66,6 @@ pub(super) fn check_direct_witness(
     } else {
         return Ok(None);
     };
-    if !matches!(witness.root, ScalarTerm::Value { .. })
-        || witness.root.scalar_type() != ScalarType::Integer(integer_type)
-        || integer_type.carrier() != IntegerCarrier::Fixed
-        || !integer_type.is_computational()
-    {
-        return Ok(None);
-    }
     let Some(literal) = fixed_integer_as_i128(sibling, integer_type) else {
         return Ok(None);
     };

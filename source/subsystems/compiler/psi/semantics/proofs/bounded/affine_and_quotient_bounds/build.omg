@@ -1,0 +1,8 @@
+use affine_and_quotient_bounds_test.omg as aqbtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "proof_admission_affine_and_quotient_bounds" };
+    _ = builder.tests.group::<|aqbtest|::AffineAndQuotientBoundsTests::run>();
+}

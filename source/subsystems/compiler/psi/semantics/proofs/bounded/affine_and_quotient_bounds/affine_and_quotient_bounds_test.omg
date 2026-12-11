@@ -1,0 +1,137 @@
+use bitwise_prefix_image.omg as bpi;
+use quotient_remainder_bounds.omg as qrb;
+
+public trait AffineAndQuotientBoundsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_bitwise_prefix_image_and_or()
+    satisfies AffineAndQuotientBoundsTests::run
+    crashes? Trap
+{
+    // Range [0b1010_0000 = 160, 0b1010_1100 = 172] -> common prefix 0b1010_0000 = 160, low = 0b0000_1111 = 15
+    // AND with 0b1100_0101 (197):
+    //   lo = 160 & 197 = 128 (0b1000_0000)
+    //   hi = 128 | (197 & 15) = 128 | 5 = 133
+    let and_img: |bpi|::BitwisePrefixImage = |bpi|::bitwise_prefix_image(160u64, 172u64, 197u64, true);
+    require_true(and_img.valid);
+    require_true(and_img.lower == 128u64);
+    require_true(and_img.upper == 133u64);
+
+    // OR with 0b0001_0010 (18):
+    //   base_or = 160 | 18 = 178 >= 160 -> lo = 178
+    //   hi = 178 | 15 = 191
+    let or_img: |bpi|::BitwisePrefixImage = |bpi|::bitwise_prefix_image(160u64, 172u64, 18u64, false);
+    require_true(or_img.valid);
+    require_true(or_img.lower == 178u64);
+    require_true(or_img.upper == 191u64);
+
+    // Inverted range rejects
+    let bad: |bpi|::BitwisePrefixImage = |bpi|::bitwise_prefix_image(200u64, 100u64, 15u64, true);
+    require_true(!bad.valid);
+}
+
+public machine test_quotient_and_remainder_implications()
+    satisfies AffineAndQuotientBoundsTests::run
+    crashes? Trap
+{
+    // Unconditional remainder: |d| = 7 -> -6 <= x % -7 <= 6
+    require_true(|qrb|::unconditional_remainder_bound_holds(-7i64, 6i64, true, false));
+    require_true(|qrb|::unconditional_remainder_bound_holds(-7i64, 7i64, true, true));
+    require_true(!|qrb|::unconditional_remainder_bound_holds(-7i64, 6i64, true, true));
+    require_true(|qrb|::unconditional_remainder_bound_holds(-7i64, -6i64, false, false));
+
+    // Monotone quotient: 10 <= x <= 29, d = 5 => 2 <= x / 5 <= 5
+    let iv: |qrb|::DividendInterval = |qrb|::DividendInterval { has_lower: true, lower: 10i64, has_upper: true, upper: 29i64 };
+    require_true(|qrb|::quotient_or_remainder_implication_holds(
+        iv,
+        |qrb|::QuotientRemConclusion {
+            is_quotient: true,
+            term_on_left: true,
+            strict: false,
+            divisor: 5i64,
+            bound: 5i64
+        }
+    ));
+    require_true(|qrb|::quotient_or_remainder_implication_holds(
+        iv,
+        |qrb|::QuotientRemConclusion {
+            is_quotient: true,
+            term_on_left: false,
+            strict: false,
+            divisor: 5i64,
+            bound: 2i64
+        }
+    ));
+
+    // Antitone quotient: 10 <= x <= 29, d = -5 => -5 <= x / -5 <= -2
+    require_true(|qrb|::quotient_or_remainder_implication_holds(
+        iv,
+        |qrb|::QuotientRemConclusion {
+            is_quotient: true,
+            term_on_left: true,
+            strict: false,
+            divisor: -5i64,
+            bound: -2i64
+        }
+    ));
+    require_true(|qrb|::quotient_or_remainder_implication_holds(
+        iv,
+        |qrb|::QuotientRemConclusion {
+            is_quotient: true,
+            term_on_left: false,
+            strict: false,
+            divisor: -5i64,
+            bound: -5i64
+        }
+    ));
+
+    // Same-quotient-bucket remainder window: 11 <= x <= 13, d = 5 => 1 <= x % 5 <= 3!
+    let bucket: |qrb|::DividendInterval = |qrb|::DividendInterval { has_lower: true, lower: 11i64, has_upper: true, upper: 13i64 };
+    require_true(|qrb|::quotient_or_remainder_implication_holds(
+        bucket,
+        |qrb|::QuotientRemConclusion {
+            is_quotient: false,
+            term_on_left: true,
+            strict: false,
+            divisor: 5i64,
+            bound: 3i64
+        }
+    ));
+    require_true(|qrb|::quotient_or_remainder_implication_holds(
+        bucket,
+        |qrb|::QuotientRemConclusion {
+            is_quotient: false,
+            term_on_left: false,
+            strict: false,
+            divisor: 5i64,
+            bound: 1i64
+        }
+    ));
+    require_true(!|qrb|::quotient_or_remainder_implication_holds(
+        bucket,
+        |qrb|::QuotientRemConclusion {
+            is_quotient: false,
+            term_on_left: true,
+            strict: false,
+            divisor: 5i64,
+            bound: 2i64
+        }
+    ));
+}

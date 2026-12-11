@@ -7,17 +7,6 @@ use semantic_vocabulary::{IntegerMathTerm, Proposition};
 
 use super::KernelError;
 
-fn collect_conjuncts<'a>(prop: &'a Proposition, out: &mut Vec<&'a Proposition>) {
-    match prop {
-        Proposition::Conjunction(parts) => {
-            for part in parts {
-                collect_conjuncts(part, out);
-            }
-        }
-        other => out.push(other),
-    }
-}
-
 fn eval_closed(term: &IntegerMathTerm) -> Result<Option<BigInt>, KernelError> {
     ClosedIntegerEvaluator::default()
         .evaluate_closed(term)
@@ -59,77 +48,73 @@ pub(crate) fn unconditional_remainder_bound(prop: &Proposition) -> Result<bool, 
     Ok(false)
 }
 
-/// Extract closed lower/upper bounds on `subject` from `conjuncts`.
-fn extract_dividend_bounds(
+/// Extract closed lower/upper bounds on `subject` from `premise` without
+/// flattening nested conjunctions into a temporary vector.
+fn visit_dividend_bounds(
     subject: &IntegerMathTerm,
-    conjuncts: &[&Proposition],
-) -> Result<(Option<BigInt>, Option<BigInt>), KernelError> {
-    let mut lower: Option<BigInt> = None;
-    let mut upper: Option<BigInt> = None;
-    let one = BigInt::from_u64(1);
-    for &c in conjuncts {
-        match c {
-            Proposition::IntegerMathLessOrEqual(l, r) => {
-                if l == subject
-                    && let Some(v) = eval_closed(r)?
-                {
-                    upper = Some(match upper {
-                        Some(cur) if cur < v => cur,
-                        _ => v,
-                    });
-                }
-                if r == subject
-                    && let Some(v) = eval_closed(l)?
-                {
-                    lower = Some(match lower {
-                        Some(cur) if cur > v => cur,
-                        _ => v,
-                    });
-                }
+    prop: &Proposition,
+    one: &BigInt,
+    lower: &mut Option<BigInt>,
+    upper: &mut Option<BigInt>,
+) -> Result<(), KernelError> {
+    match prop {
+        Proposition::Conjunction(parts) => {
+            for part in parts {
+                visit_dividend_bounds(subject, part, one, lower, upper)?;
             }
-            Proposition::IntegerMathLessThan(l, r) => {
-                if l == subject
-                    && let Some(v) = eval_closed(r)?
-                {
-                    let hi = v.sub(&one);
-                    upper = Some(match upper {
-                        Some(cur) if cur < hi => cur,
-                        _ => hi,
-                    });
-                }
-                if r == subject
-                    && let Some(v) = eval_closed(l)?
-                {
-                    let lo = v.add(&one);
-                    lower = Some(match lower {
-                        Some(cur) if cur > lo => cur,
-                        _ => lo,
-                    });
-                }
-            }
-            Proposition::IntegerMathEqual(l, r) => {
-                let bound = if l == subject {
-                    eval_closed(r)?
-                } else if r == subject {
-                    eval_closed(l)?
-                } else {
-                    None
-                };
-                if let Some(v) = bound {
-                    lower = Some(match lower {
-                        Some(cur) if cur > v => cur,
-                        _ => v.clone(),
-                    });
-                    upper = Some(match upper {
-                        Some(cur) if cur < v => cur,
-                        _ => v,
-                    });
-                }
-            }
-            _ => {}
         }
+        Proposition::IntegerMathLessOrEqual(l, r) => {
+            if l == subject
+                && let Some(v) = eval_closed(r)?
+                && upper.as_ref().is_none_or(|cur| v < *cur)
+            {
+                *upper = Some(v);
+            }
+            if r == subject
+                && let Some(v) = eval_closed(l)?
+                && lower.as_ref().is_none_or(|cur| v > *cur)
+            {
+                *lower = Some(v);
+            }
+        }
+        Proposition::IntegerMathLessThan(l, r) => {
+            if l == subject
+                && let Some(v) = eval_closed(r)?
+            {
+                let hi = v.sub(one);
+                if upper.as_ref().is_none_or(|cur| hi < *cur) {
+                    *upper = Some(hi);
+                }
+            }
+            if r == subject
+                && let Some(v) = eval_closed(l)?
+            {
+                let lo = v.add(one);
+                if lower.as_ref().is_none_or(|cur| lo > *cur) {
+                    *lower = Some(lo);
+                }
+            }
+        }
+        Proposition::IntegerMathEqual(l, r) => {
+            let bound = if l == subject {
+                eval_closed(r)?
+            } else if r == subject {
+                eval_closed(l)?
+            } else {
+                None
+            };
+            if let Some(v) = bound {
+                if lower.as_ref().is_none_or(|cur| v > *cur) {
+                    *lower = Some(v.clone());
+                }
+                if upper.as_ref().is_none_or(|cur| v < *cur) {
+                    *upper = Some(v);
+                }
+            }
+        }
+        _ => {}
     }
-    Ok((lower, upper))
+    Ok(())
 }
 
 /// Sound kernel rules for bounded quotient/remainder implications over any
@@ -184,13 +169,10 @@ pub(crate) fn quotient_or_remainder_implication(
     if d.is_zero() {
         return Ok(false);
     }
-    let (lower, upper) = if matches!(premise, Proposition::Conjunction(_)) {
-        let mut conjuncts = Vec::new();
-        collect_conjuncts(premise, &mut conjuncts);
-        extract_dividend_bounds(dividend, &conjuncts)?
-    } else {
-        extract_dividend_bounds(dividend, &[premise])?
-    };
+    let one = BigInt::from_u64(1);
+    let mut lower = None;
+    let mut upper = None;
+    visit_dividend_bounds(dividend, premise, &one, &mut lower, &mut upper)?;
     if let (Some(lo), Some(hi)) = (&lower, &upper)
         && lo > hi
     {
@@ -224,34 +206,43 @@ pub(crate) fn quotient_or_remainder_implication(
     }
 
     // Remainder bounds from dividend interval `[lower, upper]`.
-    let max_mag = d.abs().sub(&BigInt::from_u64(1));
-    let zero = BigInt::zero();
-    let (rem_min, rem_max) = match (&lower, &upper) {
-        (Some(lo), Some(hi)) => {
+    let nonneg = |v: &BigInt| !v.is_negative();
+    let nonpos = |v: &BigInt| v.is_negative() || v.is_zero();
+    if let (Some(lo), Some(hi)) = (&lower, &upper) {
+        let same_sign = (nonneg(lo) && nonneg(hi)) || (nonpos(lo) && nonpos(hi));
+        if same_sign {
             let (q_lo, r_lo) = lo.div_rem(&d).expect("nonzero divisor");
             let (q_hi, r_hi) = hi.div_rem(&d).expect("nonzero divisor");
-            let same_sign = (lo >= &zero && hi >= &zero) || (lo <= &zero && hi <= &zero);
-            if same_sign && q_lo == q_hi {
-                (r_lo, r_hi)
-            } else if lo >= &zero {
-                (zero, max_mag)
-            } else if hi <= &zero {
-                (max_mag.negate(), zero)
-            } else {
-                (max_mag.negate(), max_mag)
+            if q_lo == q_hi {
+                return Ok(if term_on_left {
+                    if strict { r_hi < bound } else { r_hi <= bound }
+                } else if strict {
+                    bound < r_lo
+                } else {
+                    bound <= r_lo
+                });
             }
         }
-        (Some(lo), None) if lo >= &zero => (zero, max_mag),
-        (None, Some(hi)) if hi <= &zero => (max_mag.negate(), zero),
-        _ => (max_mag.negate(), max_mag),
-    };
+    }
+    let lo_nonneg = lower.as_ref().is_some_and(nonneg);
+    let hi_nonpos = upper.as_ref().is_some_and(nonpos);
     if term_on_left {
+        let rem_max = if hi_nonpos {
+            BigInt::zero()
+        } else {
+            d.abs().sub(&one)
+        };
         Ok(if strict {
             rem_max < bound
         } else {
             rem_max <= bound
         })
     } else {
+        let rem_min = if lo_nonneg {
+            BigInt::zero()
+        } else {
+            d.abs().sub(&one).negate()
+        };
         Ok(if strict {
             bound < rem_min
         } else {

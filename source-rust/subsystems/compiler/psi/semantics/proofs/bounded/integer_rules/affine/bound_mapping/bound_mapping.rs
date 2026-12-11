@@ -24,13 +24,17 @@ pub fn check_integer_affine_bound_conversion(
     {
         return Ok(());
     }
-    if map_integer_affine_bound_with_remainder_policy(
-        form,
-        root_bound,
-        RemainderUpperBound::TotalImage,
-    )
-    .as_ref()
-    .is_ok_and(|legacy| conclusion == legacy)
+    if form
+        .endpoint_steps
+        .iter()
+        .any(|step| matches!(step, CheckedIntegerEndpointStep::Remainder(_)))
+        && map_integer_affine_bound_with_remainder_policy(
+            form,
+            root_bound,
+            RemainderUpperBound::TotalImage,
+        )
+        .as_ref()
+        .is_ok_and(|legacy| conclusion == legacy)
     {
         return Ok(());
     }
