@@ -34,7 +34,6 @@ pub(crate) use reconcile::{
     DependencyRequestPath, ExactTargetPackageSourceClosure, ResolvedPackageSourceClosure,
 };
 pub(crate) use root_request::PackageRootSourceRequest;
-use std::collections::{BTreeSet, HashSet};
 pub(crate) use subject::{
     CanonicalDependencySourceRequest, CanonicalDependencySourceSelection,
     CanonicalRootSourceRequest, CanonicalSourceClosureSubject, CanonicalSourceClosureSubjectError,
@@ -212,7 +211,7 @@ impl ResolvedPackageClosure {
             (indices, Some(first_by_authored))
         };
 
-        let mut seen_aliases: HashSet<(DependencyPurpose, &AliasName)> = HashSet::new();
+        let mut seen_aliases: Vec<(DependencyPurpose, &AliasName)> = Vec::new();
         for (index, package) in packages.iter().enumerate() {
             let key = package.source.key();
             if let Some(first_map) = &first_by_authored {
@@ -245,12 +244,12 @@ impl ResolvedPackageClosure {
                     });
                 }
             } else if dependencies.len() > 2 {
-                let mut using_hash_set = false;
+                let mut using_sorted_vec = false;
                 let mut previous_entry: Option<(DependencyPurpose, &AliasName)> = None;
                 for (dependency_index, dependency) in dependencies.iter().enumerate() {
                     let entry = (dependency.purpose(), dependency.alias());
-                    if using_hash_set {
-                        if !seen_aliases.insert(entry) {
+                    if using_sorted_vec {
+                        if !insert_sorted_unique(&mut seen_aliases, entry) {
                             errors.push(PackageClosureValidationError::DuplicateAlias {
                                 requester: key.clone(),
                                 purpose: dependency.purpose(),
@@ -270,17 +269,22 @@ impl ResolvedPackageClosure {
                             std::cmp::Ordering::Greater => {
                                 seen_aliases.clear();
                                 seen_aliases.reserve(dependencies.len());
-                                for prior in &dependencies[..dependency_index] {
-                                    seen_aliases.insert((prior.purpose(), prior.alias()));
-                                }
-                                if !seen_aliases.insert(entry) {
+                                // Prior entries were validated non-decreasing, so a single
+                                // linear extend + dedup seeds a strictly sorted table.
+                                seen_aliases.extend(
+                                    dependencies[..dependency_index]
+                                        .iter()
+                                        .map(|prior| (prior.purpose(), prior.alias())),
+                                );
+                                seen_aliases.dedup();
+                                if !insert_sorted_unique(&mut seen_aliases, entry) {
                                     errors.push(PackageClosureValidationError::DuplicateAlias {
                                         requester: key.clone(),
                                         purpose: dependency.purpose(),
                                         alias: dependency.alias().clone(),
                                     });
                                 }
-                                using_hash_set = true;
+                                using_sorted_vec = true;
                             }
                         }
                     } else {
@@ -437,6 +441,29 @@ pub(crate) enum PackageClosureValidationError {
     },
 }
 
+fn lookup_sorted<T: Ord>(sorted: &[T], value: &T) -> Result<usize, usize> {
+    if let Some(last) = sorted.last() {
+        match last.cmp(value) {
+            std::cmp::Ordering::Less => return Err(sorted.len()),
+            std::cmp::Ordering::Equal => return Ok(sorted.len() - 1),
+            std::cmp::Ordering::Greater => {
+                return sorted[..sorted.len() - 1].binary_search(value);
+            }
+        }
+    }
+    Err(0)
+}
+
+fn insert_sorted_unique<T: Ord>(sorted: &mut Vec<T>, value: T) -> bool {
+    match lookup_sorted(sorted, &value) {
+        Ok(_) => false,
+        Err(insert_at) => {
+            sorted.insert(insert_at, value);
+            true
+        }
+    }
+}
+
 /// Packages reachable from `root` by depth-first search over the edges `follow`
 /// admits. Edges are visited in authored order; a key with no node is still
 /// reachable but has no outgoing edges.
@@ -445,23 +472,27 @@ pub(crate) fn reachable_packages<'node>(
     node: impl Fn(&PackageKey) -> Option<&'node ResolvedPackageNode>,
     follow: impl Fn(&PackageKey, &ResolvedDependency) -> bool,
 ) -> Vec<PackageKey> {
-    let mut visited: BTreeSet<PackageKey> = BTreeSet::new();
+    let mut visited: Vec<PackageKey> = Vec::new();
     let mut pending = vec![root.clone()];
     while let Some(key) = pending.pop() {
-        if visited.contains(&key) {
-            continue;
-        }
+        let insert_at = match lookup_sorted(&visited, &key) {
+            Ok(_) => continue,
+            Err(insert_at) => insert_at,
+        };
         if let Some(package_node) = node(&key) {
             for dependency in package_node.dependencies().iter().rev() {
                 let target = dependency.target();
-                if follow(&key, dependency) && target != &key && !visited.contains(target) {
+                if follow(&key, dependency)
+                    && target != &key
+                    && lookup_sorted(&visited, target).is_err()
+                {
                     pending.push(target.clone());
                 }
             }
         }
-        visited.insert(key);
+        visited.insert(insert_at, key);
     }
-    visited.into_iter().collect()
+    visited
 }
 
 fn find_dependency_cycle(

@@ -486,3 +486,52 @@ machine test_accepted_source_activation_and_mutable_local_match(
         true
     ));
 }
+
+// Test 4: Unsorted node array reachability sorts keys cleanly without truncating count.
+machine test_unsorted_node_reachability_returns_sorted_keys(
+    bufs: @mutable ClosureTestBufs
+)
+    satisfies DependencyGraphClosureTests::run
+    crashes? Trap
+{
+    // Unsorted node keys: [30, 10, 40, 20], edges: 30 -> 10, 10 -> 20 (40 unreachable)
+    bufs.edges[0u64] = |cg|::ClosureEdge {
+        purpose: |cg|::PURPOSE_PRODUCT,
+        dependency_index: 0u64,
+        alias_id: 1u32,
+        target_key: 10u32
+    };
+    bufs.edges[1u64] = |cg|::ClosureEdge {
+        purpose: |cg|::PURPOSE_PRODUCT,
+        dependency_index: 0u64,
+        alias_id: 2u32,
+        target_key: 20u32
+    };
+    bufs.nodes[0u64] = |cg|::ClosureNode {
+        key_id: 30u32,
+        resolution_hash: 300u64,
+        edges_start: 0u64,
+        edges_len: 1u64
+    };
+    bufs.nodes[1u64] = |cg|::ClosureNode {
+        key_id: 10u32,
+        resolution_hash: 100u64,
+        edges_start: 1u64,
+        edges_len: 1u64
+    };
+    bufs.nodes[2u64] = |cg|::ClosureNode {
+        key_id: 40u32,
+        resolution_hash: 400u64,
+        edges_start: 0u64,
+        edges_len: 0u64
+    };
+    bufs.nodes[3u64] = |cg|::ClosureNode {
+        key_id: 20u32,
+        resolution_hash: 200u64,
+        edges_start: 0u64,
+        edges_len: 0u64
+    };
+
+    let count: u64 = |cg|::reachable_packages(30u32, @bufs.nodes[..], 4u64, @bufs.edges[0u64..2u64], |cg|::PURPOSE_PRODUCT, @mutable bufs.reach_out);
+    require_true(count == 3u64 && bufs.reach_out[0u64] == 10u32 && bufs.reach_out[1u64] == 20u32 && bufs.reach_out[2u64] == 30u32);
+}
