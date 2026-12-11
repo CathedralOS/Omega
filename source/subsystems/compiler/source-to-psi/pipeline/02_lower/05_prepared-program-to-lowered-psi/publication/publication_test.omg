@@ -1,0 +1,295 @@
+// Tests for Stage 05 (`05_prepared-program-to-lowered-psi`) publication reach and claims passes.
+use reach.omg as rch;
+use claims.omg as clm;
+
+public data Trap {}
+
+public trait Stage05PublicationTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine fail_if(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+            crash Trap;
+        },
+        false -> {
+        }
+    }
+}
+
+public machine test_service_map_lookup_and_sorted_union()
+    satisfies Stage05PublicationTests::run
+    crashes? Trap
+{
+    let applied: [|rch|::AppliedServiceBinding; 1] = [|rch|::AppliedServiceBinding { machine: 2u64, source_reach: 10u64, service_id: 99u64 }];
+    let bindings: [|rch|::ServiceBinding; 2] = [
+        |rch|::ServiceBinding { source_reach: 10u64, service_id: 1u64 },
+        |rch|::ServiceBinding { source_reach: 20u64, service_id: 2u64 }
+    ];
+
+    // Machine 2 sees its applied override for source_reach 10; machine 1 sees general binding.
+    let hit_override: |rch|::ServiceLookupOut = |rch|::lookup_service(@applied[..], 1u64, @bindings[..], 2u64, 2u64, 10u64);
+    fail_if(!hit_override.found || hit_override.service_id != 99u64);
+    let hit_general: |rch|::ServiceLookupOut = |rch|::lookup_service(@applied[..], 1u64, @bindings[..], 2u64, 1u64, 10u64);
+    fail_if(!hit_general.found || hit_general.service_id != 1u64);
+    let miss: |rch|::ServiceLookupOut = |rch|::lookup_service(@applied[..], 1u64, @bindings[..], 2u64, 1u64, 30u64);
+    fail_if(miss.found);
+
+    // Sorted union fast paths: empty, single insert, dedup, out-of-order merge.
+    mutable row: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let empty_src: [u64; 1] = [0u64];
+    let c0: u64 = |rch|::sorted_union_u64(@mutable row[..], 0u64, @empty_src[..], 0u64, 0u64);
+    fail_if(c0 != 0u64);
+
+    let c1: u64 = |rch|::sorted_insert_one_u64(@mutable row[..], c0, 5u64);
+    let c2: u64 = |rch|::sorted_insert_one_u64(@mutable row[..], c1, 2u64);
+    let c3: u64 = |rch|::sorted_insert_one_u64(@mutable row[..], c2, 5u64);
+    fail_if(c3 != 2u64 || row[0u64] != 2u64 || row[1u64] != 5u64);
+
+    let extra: [u64; 3] = [7u64, 2u64, 4u64];
+    let c4: u64 = |rch|::sorted_union_u64(@mutable row[..], c3, @extra[..], 0u64, 3u64);
+    fail_if(c4 != 4u64);
+    fail_if(row[0u64] != 2u64 || row[1u64] != 4u64 || row[2u64] != 5u64 || row[3u64] != 7u64);
+}
+
+public machine test_source_closure_dag_and_cycle_detection()
+    satisfies Stage05PublicationTests::run
+    crashes? Trap
+{
+    // Diamond DAG: 1 -> {2, 3}, 2 -> {4}, 3 -> {4}, 4 -> {}.
+    let dag_defs: [|rch|::ServiceNodeDef; 4] = [
+        |rch|::ServiceNodeDef { id: 1u64, parent_start: 0u64, parent_count: 2u64 },
+        |rch|::ServiceNodeDef { id: 2u64, parent_start: 2u64, parent_count: 1u64 },
+        |rch|::ServiceNodeDef { id: 3u64, parent_start: 3u64, parent_count: 1u64 },
+        |rch|::ServiceNodeDef { id: 4u64, parent_start: 4u64, parent_count: 0u64 }
+    ];
+    let dag_parents: [u64; 4] = [2u64, 3u64, 4u64, 4u64];
+    let roots: [u64; 1] = [1u64];
+    mutable out: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    let dag_res: |rch|::ClosureOut = |rch|::compute_source_closure(@dag_defs[..], 4u64, @dag_parents[..], @roots[..], 1u64, @mutable out[..]);
+    fail_if(dag_res.status != |rch|::CLOSURE_OK || dag_res.count != 4u64);
+    fail_if(out[0u64] != 1u64 || out[1u64] != 2u64 || out[2u64] != 3u64 || out[3u64] != 4u64);
+
+    // Cycle: 1 -> 2 -> 1.
+    let cyc_defs: [|rch|::ServiceNodeDef; 2] = [
+        |rch|::ServiceNodeDef { id: 1u64, parent_start: 0u64, parent_count: 1u64 },
+        |rch|::ServiceNodeDef { id: 2u64, parent_start: 1u64, parent_count: 1u64 }
+    ];
+    let cyc_parents: [u64; 2] = [2u64, 1u64];
+    let cyc_res: |rch|::ClosureOut = |rch|::compute_source_closure(@cyc_defs[..], 2u64, @cyc_parents[..], @roots[..], 1u64, @mutable out[..]);
+    fail_if(cyc_res.status != |rch|::CLOSURE_ERR_CYCLE);
+
+    // Unknown parent: 1 -> 99.
+    let bad_parents: [u64; 1] = [99u64];
+    let bad_defs: [|rch|::ServiceNodeDef; 1] = [|rch|::ServiceNodeDef { id: 1u64, parent_start: 0u64, parent_count: 1u64 }];
+    let unk_res: |rch|::ClosureOut = |rch|::compute_source_closure(@bad_defs[..], 1u64, @bad_parents[..], @roots[..], 1u64, @mutable out[..]);
+    fail_if(unk_res.status != |rch|::CLOSURE_ERR_UNKNOWN);
+}
+
+public machine test_service_reach_fixed_point_propagation()
+    satisfies Stage05PublicationTests::run
+    crashes? Trap
+{
+    // 4 machines (ordinals 0..3), stride 4:
+    // m0 (no ceiling): calls m1 directly and boundary 10 (whose ceiling is {8} and install_work is m3)
+    // m1 (no ceiling): calls m2 directly
+    // m2 (authored ceiling {3}): calls m3, but authored ceiling freezes its row at {3}
+    // m3 (no ceiling): initial operation reach {5}
+    let machines: [|rch|::MachineReachInput; 4] = [
+        |rch|::MachineReachInput {
+            has_authored_ceiling: false,
+            direct_start: 0u64,
+            direct_count: 1u64,
+            boundary_start: 0u64,
+            boundary_count: 1u64
+        },
+        |rch|::MachineReachInput {
+            has_authored_ceiling: false,
+            direct_start: 1u64,
+            direct_count: 1u64,
+            boundary_start: 0u64,
+            boundary_count: 0u64
+        },
+        |rch|::MachineReachInput {
+            has_authored_ceiling: true,
+            direct_start: 2u64,
+            direct_count: 1u64,
+            boundary_start: 0u64,
+            boundary_count: 0u64
+        },
+        |rch|::MachineReachInput {
+            has_authored_ceiling: false,
+            direct_start: 0u64,
+            direct_count: 0u64,
+            boundary_start: 0u64,
+            boundary_count: 0u64
+        }
+    ];
+    let direct_callees: [u64; 3] = [1u64, 2u64, 3u64];
+    let boundary_calls: [u64; 1] = [10u64];
+    let boundaries: [|rch|::BoundaryReachInput; 1] = [|rch|::BoundaryReachInput { boundary_id: 10u64, ceiling_start: 0u64, ceiling_count: 1u64, has_install_work: true, install_work_machine: 3u64 }];
+    let boundary_pool: [u64; 1] = [8u64];
+    mutable rows: [u64; 16] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        3u64,
+        0u64,
+        0u64,
+        0u64,
+        5u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    mutable row_counts: [u64; 4] = [0u64, 0u64, 1u64, 1u64];
+
+    let rounds: u64 = |rch|::propagate_service_reach(
+        @machines[..],
+        4u64,
+        @direct_callees[..],
+        @boundary_calls[..],
+        @boundaries[..],
+        1u64,
+        @boundary_pool[..],
+        @mutable rows[..],
+        @mutable row_counts[..],
+        4u64
+    );
+    fail_if(rounds == 0u64);
+    // m2 stays frozen at {3}.
+    fail_if(row_counts[2u64] != 1u64 || rows[8u64] != 3u64);
+    // m1 propagates {3} from m2.
+    fail_if(row_counts[1u64] != 1u64 || rows[4u64] != 3u64);
+    // m0 collects {3} (via m1), {5} (via install_work m3), and {8} (boundary ceiling).
+    fail_if(row_counts[0u64] != 3u64);
+    fail_if(rows[0u64] != 3u64 || rows[1u64] != 5u64 || rows[2u64] != 8u64);
+}
+
+public machine test_static_claim_read_sets_with_generation_stamps()
+    satisfies Stage05PublicationTests::run
+    crashes? Trap
+{
+    // 4 machines with dense IDs 1, 2, 3, 4:
+    // m1 (id 1): calls m2 directly, holds structural place of type 10 (whose child type 11 has nominal cleanup m3).
+    // m2 (id 2): leaf machine (no calls, no types).
+    // m3 (id 3): leaf cleanup machine.
+    // m4 (id 4): has dynamic call (incomplete).
+    let machine_ids: [u64; 4] = [1u64, 2u64, 3u64, 4u64];
+    let machines: [|clm|::MachineClaimDirectInput; 4] = [
+        |clm|::MachineClaimDirectInput {
+            machine_id: 1u64,
+            has_dynamic_call: false,
+            callee_start: 0u64,
+            callee_count: 1u64,
+            place_type_start: 0u64,
+            place_type_count: 1u64
+        },
+        |clm|::MachineClaimDirectInput {
+            machine_id: 2u64,
+            has_dynamic_call: false,
+            callee_start: 0u64,
+            callee_count: 0u64,
+            place_type_start: 0u64,
+            place_type_count: 0u64
+        },
+        |clm|::MachineClaimDirectInput {
+            machine_id: 3u64,
+            has_dynamic_call: false,
+            callee_start: 0u64,
+            callee_count: 0u64,
+            place_type_start: 0u64,
+            place_type_count: 0u64
+        },
+        |clm|::MachineClaimDirectInput {
+            machine_id: 4u64,
+            has_dynamic_call: true,
+            callee_start: 0u64,
+            callee_count: 0u64,
+            place_type_start: 0u64,
+            place_type_count: 0u64
+        }
+    ];
+    let callee_pool: [u64; 1] = [2u64];
+    let place_type_pool: [u64; 1] = [10u64];
+    let types: [|clm|::StructuralTypeNode; 2] = [
+        |clm|::StructuralTypeNode {
+            type_id: 10u64,
+            has_nominal_cleanup: false,
+            cleanup_machine_id: 0u64,
+            child_start: 0u64,
+            child_count: 1u64
+        },
+        |clm|::StructuralTypeNode {
+            type_id: 11u64,
+            has_nominal_cleanup: true,
+            cleanup_machine_id: 3u64,
+            child_start: 0u64,
+            child_count: 0u64
+        }
+    ];
+    let child_pool: [u64; 1] = [11u64];
+    let z_hdr: |clm|::ClosureRowHeader = |clm|::ClosureRowHeader { complete: false, start: 0u64, count: 0u64 };
+    mutable out_headers: [|clm|::ClosureRowHeader; 4] = [z_hdr, z_hdr, z_hdr, z_hdr];
+    mutable out_closures: [u64; 16] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+
+    let total: u64 = |clm|::compute_static_claim_read_sets(
+        @machine_ids[..],
+        @machines[..],
+        4u64,
+        @callee_pool[..],
+        @place_type_pool[..],
+        @types[..],
+        2u64,
+        @child_pool[..],
+        @mutable out_headers[..],
+        @mutable out_closures[..]
+    );
+    fail_if(total != 2u64);
+    // m1 reaches {2, 3} (direct call + transitive nominal cleanup).
+    fail_if(!out_headers[0u64].complete || out_headers[0u64].count != 2u64);
+    let s0: u64 = out_headers[0u64].start;
+    match s0 <= 14u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            fail_if(out_closures[s0] != 2u64 || out_closures[s0 + 1u64] != 3u64);
+        }
+    };
+    // m2 and m3 take the leaf fast path: complete with 0 entries.
+    fail_if(!out_headers[1u64].complete || out_headers[1u64].count != 0u64);
+    fail_if(!out_headers[2u64].complete || out_headers[2u64].count != 0u64);
+    // m4 is incomplete due to dynamic call.
+    fail_if(out_headers[3u64].complete);
+}
