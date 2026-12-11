@@ -382,9 +382,30 @@ the authored coordinates. A repeated active registration of the same
 requirement produces a refusal at the second call. A missing member or wrong
 adapter kind produces a refusal at that operand. An unserved application or a
 bare lookup with an incomplete package inventory preserves a coverage refusal.
-Ordinary Product trait conformance remains outside the scalar compiler. A
-selected dependency trait keeps its original source coordinate across Build
-replay, including when the Product entry has no direct import of that trait.
+For an ordinary trait with one concrete nullary Unit requirement, Product
+typing resolves a direct `satisfies` clause in the machine's source file.
+The member must match the requirement's parameter and result types. Its
+unguarded Trap and divergence permissions must fit the requirement's
+ceilings. The ordinary body checker still enforces the machine's own crash
+declarations and checks the types of its statements. Generic requirements,
+callbacks, value parameters, explicit results and additional contracts retain
+a coverage refusal in this profile. A selected dependency trait keeps its
+original source coordinate across Build replay, including when the Product
+entry has no direct import of that trait.
+
+The frozen ordinary roster contains 42 satisfiers of `AppUnitTests::run` in
+nine files. The seed evaluator parsed a 7,810-byte projection containing the
+original 42 machine declarations, their explicit file imports and the
+requirement. The production conformance checker resolved all 42 edges, each
+at the original declaration's location in the projection. The fixed source
+arena hashes to `f7a87b58dab092dac62ea269c83207587af147f35afb06e97926266d1f44f5a0`.
+The 677-byte observation hashes to
+`4e529da94896909cb04e881cc6dd39b4f101bd1ae63cdf83ee4b72cabcf62ec0`.
+The full body type and execution verdicts belong to separate Product and
+Test runs. The approved `ordinary-test-declared` and `ordinary-test-stronger`
+deployments exercise ordinary Product checking on the seed construction
+route. The `ordinary-test-` refusal controls cover the file alias, member
+identity, argument and return types, crash ceiling, and an ill-typed body.
 
 When replaying a hosted Git revision, the adapter reads its explicit package
 and dependency declarations from that same revision. This preserves the
