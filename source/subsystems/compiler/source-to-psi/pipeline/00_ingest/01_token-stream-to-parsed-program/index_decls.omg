@@ -707,8 +707,17 @@ public machine scan_data(
             _ -> semi_i
         };
         let a_e: u64 = |icor|::tok_end(ts, end_tok - 1);
+        let quotient_start: u64 = match end_tok != semi_i {
+            true -> |icor|::tok_start(ts, end_tok),
+            _ -> 0
+        };
+        let definition_end: u64 = |icor|::tok_start(ts, semi_i);
+        let quotient_length: u64 = match end_tok != semi_i && quotient_start < definition_end {
+            true -> definition_end - quotient_start,
+            _ -> 0
+        };
         transition n_e >= n_s && a_e >= a_s {
-            true -> push_al(semi_i + 1, flags, n_s, n_e - n_s, a_s, a_e - a_s, flt, ltc, fgp, gpc, prog),
+            true -> push_al(semi_i + 1, flags, n_s, n_e - n_s, a_s, a_e - a_s, quotient_start, quotient_length, flt, ltc, fgp, gpc, prog),
             _ -> |icor|::fail_zero(prog, n_s)
         }
     }
@@ -720,6 +729,8 @@ public machine scan_data(
         n_l: u64,
         a_s: u64,
         a_l: u64,
+        quotient_start: u64,
+        quotient_length: u64,
         flt: u64,
         ltc: u64,
         fgp: u64,
@@ -737,8 +748,10 @@ public machine scan_data(
             parent_decl: 0,
             name_start: n_s,
             name_len: n_l,
-            body_start: 0,
-            body_len: 0,
+            // A quotient keeps its relation and conformance clause alongside
+            // the carrier span, which remains available to type resolution.
+            body_start: quotient_start,
+            body_len: quotient_length,
             first_param: 0,
             param_count: 0,
             first_member: 0,
