@@ -18,15 +18,13 @@ public trait AuthorityTests {
     machine run(
         bufs: @mutable AuthorityBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data AuthorityTestFn = machine(bufs: @mutable AuthorityBufs) crashes? Trap terminates?;
+public data AuthorityTestFn = machine(bufs: @mutable AuthorityBufs) crashes? Trap;
 
 public machine with_authority_bufs<const Test: AuthorityTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: AuthorityBufs;
     Test(@mutable bufs);
@@ -93,9 +91,7 @@ machine fill_digest32(
 
 machine empty_selected_provider_closure_digest(
     enc: @mutable |dde|::DomainDigestEncoder
-) -> [u8; 32]
-    terminates?
-{
+) -> [u8; 32] {
     let domain: [u8; 42] = "omega.selected-provider-closure.blake3.v6\0";
     |dde|::dde_init(enc, @domain[..]);
     |dde|::dde_len(enc, 0u64);
@@ -110,7 +106,6 @@ machine test_physical_classification_and_receiver_permission_are_independent(
 )
     satisfies AuthorityTests::run
     crashes? Trap
-    terminates?
 {
     let text_pool: [u8; 18] = "PortSequence::emit";
     let spans: [|rcpt|::IdentitySpan; 1] = [|rcpt|::IdentitySpan { start: 0u64, end: 18u64 }];
@@ -236,7 +231,6 @@ machine test_physical_sites_order_and_golden_digests(
 )
     satisfies AuthorityTests::run
     crashes? Trap
-    terminates?
 {
     let text_pool: [u8; 18] = "PortSequence::emit";
     let spans: [|rcpt|::IdentitySpan; 1] = [|rcpt|::IdentitySpan { start: 0u64, end: 18u64 }];
@@ -434,7 +428,6 @@ machine test_checked_terminator_program_roots_and_mechanisms(
 )
     satisfies AuthorityTests::run
     crashes? Trap
-    terminates?
 {
     let text_pool: [u8; 14] = "MachineControl";
     let spans: [|rcpt|::IdentitySpan; 1] = [|rcpt|::IdentitySpan { start: 0u64, end: 14u64 }];
@@ -586,7 +579,6 @@ machine test_permission_policy_custody_and_retained_reentry(
 )
     satisfies AuthorityTests::run
     crashes? Trap
-    terminates?
 {
     let r1: |pphr|::PermissionRow = |pphr|::PermissionRow { schema_id: 1u64, req_id: 10u64, disp_mask: 3u32 };
     let r2: |pphr|::PermissionRow = |pphr|::PermissionRow { schema_id: 1u64, req_id: 20u64, disp_mask: 5u32 };
@@ -619,7 +611,6 @@ machine test_bounded_file_handle_release_lattice_and_refinement(
 )
     satisfies AuthorityTests::run
     crashes? Trap
-    terminates?
 {
     let p0: |pphr|::HandleState = |pphr|::handle_pending(6u64, false, false);
     // Windows requires both `!= 0` and `!= -1` before promoting to Live.

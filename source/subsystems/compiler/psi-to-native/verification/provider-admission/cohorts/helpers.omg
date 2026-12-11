@@ -80,9 +80,7 @@ machine scope_site(
 // Sorts helper rows by `(machine_id, operation_id)` (skipping when already sorted).
 public machine sort_helpers_by_site(
     helpers: @mutable [|co|::AdmittedInstalledInterruptHelper]
-)
-    terminates?
-{
+) {
     match helpers.length <= 1u64 {
         true -> {
         },
@@ -100,7 +98,7 @@ public machine sort_helpers_by_site(
     ) -> bool
         requires xs.length >= 2u64
         requires i <= xs.length
-        terminates?
+        terminates by xs.length - i
     {
         transition i < xs.length - 1u64 {
             true ->
@@ -117,7 +115,7 @@ public machine sort_helpers_by_site(
         i: u64
     )
         requires i <= xs.length
-        terminates?
+        terminates by xs.length - i
     {
         transition i < xs.length {
             true -> {
@@ -133,7 +131,7 @@ public machine sort_helpers_by_site(
         j: u64
     )
         requires j < xs.length
-        terminates?
+        terminates by j
     {
         transition j > 0u64 {
             true ->
@@ -156,9 +154,7 @@ public machine sort_helpers_by_site(
 
 public machine sort_scopes_by_site(
     scopes: @mutable [|co|::AdmittedInstalledInterruptScopeView]
-)
-    terminates?
-{
+) {
     match scopes.length <= 1u64 {
         true -> {
         },
@@ -170,7 +166,7 @@ public machine sort_scopes_by_site(
         i: u64
     )
         requires i <= xs.length
-        terminates?
+        terminates by xs.length - i
     {
         transition i < xs.length {
             true -> {
@@ -186,7 +182,7 @@ public machine sort_scopes_by_site(
         j: u64
     )
         requires j < xs.length
-        terminates?
+        terminates by j
     {
         transition j > 0u64 {
             true ->
@@ -209,9 +205,7 @@ public machine sort_scopes_by_site(
 
 public machine sort_entries_by_key(
     entries: @mutable [|co|::AdmittedInstalledInterruptEntryView]
-)
-    terminates?
-{
+) {
     match entries.length <= 1u64 {
         true -> {
         },
@@ -223,7 +217,7 @@ public machine sort_entries_by_key(
         i: u64
     )
         requires i <= xs.length
-        terminates?
+        terminates by xs.length - i
     {
         transition i < xs.length {
             true -> {
@@ -239,7 +233,7 @@ public machine sort_entries_by_key(
         j: u64
     )
         requires j < xs.length
-        terminates?
+        terminates by j
     {
         transition j > 0u64 {
             true ->
@@ -263,14 +257,12 @@ public machine sort_entries_by_key(
 machine check_helper_scope(
     helper: |co|::AdmittedInstalledInterruptHelper,
     sorted_scopes: @[|co|::AdmittedInstalledInterruptScopeView]
-) -> u8
-    terminates?
-{
+) -> u8 {
     let target: |co|::OperationSite = |co|::OperationSite {
         machine_id: helper.installation_machine,
         operation_id: helper.installation_operation
     };
-    let idx: u64 = lower_bound(sorted_scopes, target, 0u64, sorted_scopes.length);
+    let idx: u64 = lower_bound(sorted_scopes, target, 0u64, sorted_scopes.length, sorted_scopes.length);
     match idx < sorted_scopes.length && |co|::site_eq(scope_site(sorted_scopes[idx]), target) {
         false -> HELPER_ERR_BAD_SCOPE_COUNT,
         true -> {
@@ -290,18 +282,19 @@ machine check_helper_scope(
         xs: @[|co|::AdmittedInstalledInterruptScopeView],
         target: |co|::OperationSite,
         lo: u64,
-        hi: u64
+        hi: u64,
+        remaining: u64
     ) -> u64
         requires lo <= hi
         requires hi <= xs.length
-        terminates?
+        terminates by remaining
     {
-        transition lo < hi {
+        transition lo < hi && remaining > 0u64 {
             true -> {
                 let mid: u64 = lo + ((hi - lo) / 2u64);
                 match |co|::site_lt(scope_site(xs[mid]), target) {
-                    true -> lower_bound(xs, target, mid + 1u64, hi),
-                    _ -> lower_bound(xs, target, lo, mid)
+                    true -> lower_bound(xs, target, mid + 1u64, hi, remaining - 1u64),
+                    _ -> lower_bound(xs, target, lo, mid, remaining - 1u64)
                 }
             },
             _ -> lo
@@ -312,11 +305,9 @@ machine check_helper_scope(
 machine check_helper_entry(
     helper: |co|::AdmittedInstalledInterruptHelper,
     sorted_entries: @[|co|::AdmittedInstalledInterruptEntryView]
-) -> u8
-    terminates?
-{
+) -> u8 {
     let key: EntryKey = helper_root_key(helper);
-    let idx: u64 = lower_bound(sorted_entries, key, 0u64, sorted_entries.length);
+    let idx: u64 = lower_bound(sorted_entries, key, 0u64, sorted_entries.length, sorted_entries.length);
     match idx < sorted_entries.length && entry_key_eq(entry_view_key(sorted_entries[idx]), key) {
         false -> HELPER_ERR_BAD_ENTRY_COUNT,
         true -> {
@@ -332,18 +323,19 @@ machine check_helper_entry(
         xs: @[|co|::AdmittedInstalledInterruptEntryView],
         key: EntryKey,
         lo: u64,
-        hi: u64
+        hi: u64,
+        remaining: u64
     ) -> u64
         requires lo <= hi
         requires hi <= xs.length
-        terminates?
+        terminates by remaining
     {
-        transition lo < hi {
+        transition lo < hi && remaining > 0u64 {
             true -> {
                 let mid: u64 = lo + ((hi - lo) / 2u64);
                 match entry_key_lt(entry_view_key(xs[mid]), key) {
-                    true -> lower_bound(xs, key, mid + 1u64, hi),
-                    _ -> lower_bound(xs, key, lo, mid)
+                    true -> lower_bound(xs, key, mid + 1u64, hi, remaining - 1u64),
+                    _ -> lower_bound(xs, key, lo, mid, remaining - 1u64)
                 }
             },
             _ -> lo
@@ -357,9 +349,7 @@ public machine validate_helper_group(
     kind: u8,
     sorted_scopes: @[|co|::AdmittedInstalledInterruptScopeView],
     sorted_entries: @[|co|::AdmittedInstalledInterruptEntryView]
-) -> u8
-    terminates?
-{
+) -> u8 {
     match kind == |co|::INTERRUPT_OP_INSTALL {
         true -> HELPER_ERR_INSTALL_NOT_HELPER,
         _ ->
@@ -379,7 +369,7 @@ public machine validate_helper_group(
         i: u64
     ) -> bool
         requires i <= g.length
-        terminates?
+        terminates by g.length - i
     {
         transition i < g.length {
             true ->
@@ -401,7 +391,7 @@ public machine validate_helper_group(
         j: u64
     ) -> bool
         requires j <= g.length
-        terminates?
+        terminates by g.length - j
     {
         transition j < g.length {
             true ->
@@ -420,7 +410,7 @@ public machine validate_helper_group(
         i: u64
     ) -> u8
         requires i <= g.length
-        terminates?
+        terminates by g.length - i
     {
         transition i < g.length {
             true -> {
@@ -446,12 +436,10 @@ public machine require_answer(
     answers: @[HelperAnswer],
     operation: |co|::OperationSite,
     kind: u8
-) -> u8
-    terminates?
-{
+) -> u8 {
     match kind == |co|::INTERRUPT_OP_INSTALL {
         true -> HELPER_ERR_INSTALL_NOT_HELPER,
-        _ -> search(answers, operation, kind, 0u64, answers.length)
+        _ -> search(answers, operation, kind, 0u64, answers.length, answers.length)
     }
 
     machine search(
@@ -459,13 +447,14 @@ public machine require_answer(
         op: |co|::OperationSite,
         k: u8,
         lo: u64,
-        hi: u64
+        hi: u64,
+        remaining: u64
     ) -> u8
         requires lo <= hi
         requires hi <= xs.length
-        terminates?
+        terminates by remaining
     {
-        transition lo < hi {
+        transition lo < hi && remaining > 0u64 {
             true -> {
                 let mid: u64 = lo + ((hi - lo) / 2u64);
                 match |co|::site_eq(xs[mid].site, op) {
@@ -476,8 +465,8 @@ public machine require_answer(
                         },
                     _ ->
                         match |co|::site_lt(xs[mid].site, op) {
-                            true -> search(xs, op, k, mid + 1u64, hi),
-                            _ -> search(xs, op, k, lo, mid)
+                            true -> search(xs, op, k, mid + 1u64, hi, remaining - 1u64),
+                            _ -> search(xs, op, k, lo, mid, remaining - 1u64)
                         }
                 }
             },
@@ -493,9 +482,7 @@ public machine checked_helpers(
     sorted_scopes: @[|co|::AdmittedInstalledInterruptScopeView],
     sorted_entries: @[|co|::AdmittedInstalledInterruptEntryView],
     out: @mutable [HelperAnswer]
-) -> u64
-    terminates?
-{
+) -> u64 {
     scan(sorted_helpers, sorted_scopes, sorted_entries, out, 0u64, 0u64)
 
     machine find_group_end(
@@ -504,7 +491,7 @@ public machine checked_helpers(
         j: u64
     ) -> u64
         requires j <= hs.length
-        terminates?
+        terminates by hs.length - j
     {
         transition j < hs.length {
             true ->
@@ -526,17 +513,17 @@ public machine checked_helpers(
     ) -> u64
         requires i <= hs.length
         requires written <= out.length
-        terminates?
+        terminates by hs.length - i
     {
         transition i < hs.length {
             true -> {
                 let site: |co|::OperationSite = helper_site(hs[i]);
                 let kind: u8 = hs[i].kind;
                 let end: u64 = find_group_end(hs, site, i + 1u64);
-                match end > i && end <= hs.length {
+                transition end > i && end <= hs.length {
                     true -> {
                         let status: u8 = validate_helper_group(@hs[i..end], kind, scopes, entries);
-                        match written < out.length {
+                        transition written < out.length && (hs.length - end) < (hs.length - i) {
                             true -> {
                                 out[written] = HelperAnswer { site: site, kind: kind, status: status };
                                 scan(hs, scopes, entries, out, end, written + 1u64)
