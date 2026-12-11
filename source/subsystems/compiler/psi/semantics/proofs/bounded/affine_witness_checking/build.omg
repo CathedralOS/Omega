@@ -1,0 +1,8 @@
+use affine_witness_checking_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "bounded_affine_witness_checking" };
+    _ = builder.tests.group::<|tests|::BoundedAffineWitnessCheckingTests::run>();
+}
