@@ -826,16 +826,18 @@ pub fn callable_description_sources<'values>(
     use crate::source_state::references::StaticArgumentCall;
     use language_core::core_vocabulary::{CoreVocabulary, ReflectionDeclaration};
 
-    let mut requested: Vec<_> = values.iter().collect();
-    requested.sort_unstable_by(|left, right| {
-        left.1[0]
-            .cmp(&right.1[0])
-            .then_with(|| left.0.cmp(&right.0))
-            .then_with(|| left.1.cmp(&right.1))
-    });
-    requested.dedup();
-    if requested.is_empty() {
+    if values.is_empty() {
         return Ok(Vec::new());
+    }
+    let mut requested: Vec<_> = values.iter().collect();
+    if requested.len() > 1 {
+        requested.sort_unstable_by(|left, right| {
+            left.1[0]
+                .cmp(&right.1[0])
+                .then_with(|| left.0.cmp(&right.0))
+                .then_with(|| left.1.cmp(&right.1))
+        });
+        requested.dedup();
     }
     let mut matched = vec![None; requested.len()];
     let mut failures = vec![None; requested.len()];
@@ -862,9 +864,14 @@ pub fn callable_description_sources<'values>(
         let Ok(identity) = typed.normalized_hermetic_symbol_identity(declaration) else {
             return false;
         };
-        let first = requested.partition_point(|value| value.1[0].as_slice() < identity.as_bytes());
-        let last = requested.partition_point(|value| value.1[0].as_slice() <= identity.as_bytes());
-        if first == last || (first..last).all(|index| matched[index].is_some()) {
+        let identity_bytes = identity.as_bytes();
+        let first = requested.partition_point(|value| value.1[0].as_slice() < identity_bytes);
+        if first >= requested.len() || requested[first].1[0].as_slice() != identity_bytes {
+            return false;
+        }
+        let last = first
+            + requested[first..].partition_point(|value| value.1[0].as_slice() <= identity_bytes);
+        if (first..last).all(|index| matched[index].is_some()) {
             return false;
         }
         match callable_description_identity(typed, selected, author) {
@@ -1622,19 +1629,21 @@ fn construct_data_schema_graph(
         None
     };
 
-    let mut nodes = vec![SchemaNode::Invalid, SchemaNode::Invalid];
+    let members = typed.data_members(data);
+    let mut nodes = Vec::with_capacity(2 + parameters.len() + members.len());
+    nodes.push(SchemaNode::Invalid);
+    nodes.push(SchemaNode::Invalid);
     let root = SchemaNodeHandle::from_index(1);
-    let mut interned: Vec<(String, String, SchemaNodeHandle)> = Vec::new();
+    let mut interned: Vec<SchemaNodeHandle> = Vec::with_capacity(parameters.len());
     let parameter_references = parameters
         .into_iter()
         .map(|parameter| {
             let handle = SchemaNodeHandle::from_index(nodes.len() as u32);
-            interned.push((
-                parameter.parameter_identity.clone(),
-                parameter.application_identity.clone(),
-                handle,
-            ));
             nodes.push(SchemaNode::ParameterReference(parameter));
+            let key = interned_node_key(&nodes[handle.index()]);
+            let slot = interned
+                .partition_point(|existing| interned_node_key(&nodes[existing.index()]) < key);
+            interned.insert(slot, handle);
             handle
         })
         .collect();
@@ -1662,8 +1671,8 @@ fn construct_data_schema_graph(
         application: application_identity.as_deref(),
         lifetimes: &lifetimes,
     };
-    let mut member_handles = Vec::new();
-    for (position, member) in typed.data_members(data).iter().enumerate() {
+    let mut member_handles = Vec::with_capacity(members.len());
+    for (position, member) in members.iter().enumerate() {
         match member {
             DataMember::Field(field) => {
                 let handle = push_field_node(
@@ -1682,10 +1691,9 @@ fn construct_data_schema_graph(
                 let case_handle = nodes.len() as u32;
                 nodes.push(SchemaNode::Invalid);
                 let case_handle = SchemaNodeHandle::from_index(case_handle);
-                let mut payload_handles = Vec::new();
-                for (payload_position, payload_field) in
-                    typed.data_payload_fields(variant).iter().enumerate()
-                {
+                let payload_fields = typed.data_payload_fields(variant);
+                let mut payload_handles = Vec::with_capacity(payload_fields.len());
+                for (payload_position, payload_field) in payload_fields.iter().enumerate() {
                     payload_handles.push(push_field_node(
                         typed,
                         payload_field,
@@ -1721,7 +1729,7 @@ fn construct_data_schema_graph(
         owner_identity,
         identity_is_hermetic,
         name: data.name.as_str().to_owned(),
-        shape: match DataDefinition::shape_kind_from_members(typed.data_members(data)) {
+        shape: match DataDefinition::shape_kind_from_members(members) {
             DataShapeKind::Empty => SchemaShape::Empty,
             DataShapeKind::Record => SchemaShape::Record,
             DataShapeKind::Enum => SchemaShape::Sum,
@@ -1746,13 +1754,31 @@ fn construct_data_schema_graph(
     });
     // A generated declaration can lack an authored source. Preserve
     // that distinction when retaining the schema.
-    let revision = typed
-        .symbols
-        .symbol_provenance_source_span(subject)
-        .map(|_| declaration_source_revision(typed, subject))
-        .transpose()?
-        .unwrap_or_default();
+    let revision = match typed.symbols.symbol_provenance_source_span(subject) {
+        Some(span) => {
+            let source = typed
+                .symbols
+                .source_file(span)
+                .ok_or("a declaration description requires its immutable source revision")?;
+            source_admission::source_identity::canonical_source_entry(source)?
+        }
+        None => Vec::new(),
+    };
     SemanticSchemaGraph::from_nodes(nodes, root, authority, revision)
+}
+
+fn interned_node_key(node: &SchemaNode) -> (&str, &str) {
+    match node {
+        SchemaNode::ParameterReference(parameter) => (
+            parameter.parameter_identity.as_str(),
+            parameter.application_identity.as_str(),
+        ),
+        SchemaNode::NominalReference(reference) => (
+            reference.owner_identity.as_str(),
+            reference.application_identity.as_str(),
+        ),
+        _ => ("", ""),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1763,13 +1789,13 @@ fn push_field_node(
     owner_case: SchemaNodeHandle,
     scope: FieldSchemaScope<'_>,
     root: SchemaNodeHandle,
-    interned: &mut Vec<(String, String, SchemaNodeHandle)>,
+    interned: &mut Vec<SchemaNodeHandle>,
     nodes: &mut Vec<SchemaNode>,
 ) -> Result<SchemaNodeHandle, String> {
     let (mut description, expectations) =
         describe_field_in_scope(typed, field, declaration_position, owner_case, scope)?;
     description.nominal_references = expectations
-        .iter()
+        .into_iter()
         .map(|expectation| intern_reference(expectation, root, interned, nodes))
         .collect();
     let handle = SchemaNodeHandle::from_index(nodes.len() as u32);
@@ -1778,35 +1804,39 @@ fn push_field_node(
 }
 
 fn intern_reference(
-    expectation: &NominalExpectation,
+    expectation: NominalExpectation,
     root: SchemaNodeHandle,
-    interned: &mut Vec<(String, String, SchemaNodeHandle)>,
+    interned: &mut Vec<SchemaNodeHandle>,
     nodes: &mut Vec<SchemaNode>,
 ) -> SchemaNodeHandle {
     if expectation.is_self_edge {
         return root;
     }
-    if let Some((_, _, handle)) = interned.iter().find(|(owner, application, _)| {
-        owner == &expectation.owner_identity && application == &expectation.application_identity
-    }) {
-        return *handle;
+    let key = (
+        expectation.owner_identity.as_str(),
+        expectation.application_identity.as_str(),
+    );
+    match interned
+        .binary_search_by(|existing| interned_node_key(&nodes[existing.index()]).cmp(&key))
+    {
+        Ok(slot) => interned[slot],
+        Err(slot) => {
+            let handle = SchemaNodeHandle::from_index(nodes.len() as u32);
+            nodes.push(SchemaNode::NominalReference(NominalReferenceDescription {
+                owner_identity: expectation.owner_identity,
+                owner_kind: expectation.owner_kind,
+                name: expectation.name,
+                application_identity: expectation.application_identity,
+            }));
+            interned.insert(slot, handle);
+            handle
+        }
     }
-    let handle = SchemaNodeHandle::from_index(nodes.len() as u32);
-    nodes.push(SchemaNode::NominalReference(NominalReferenceDescription {
-        owner_identity: expectation.owner_identity.clone(),
-        owner_kind: expectation.owner_kind.clone(),
-        name: expectation.name.clone(),
-        application_identity: expectation.application_identity.clone(),
-    }));
-    interned.push((
-        expectation.owner_identity.clone(),
-        expectation.application_identity.clone(),
-        handle,
-    ));
-    handle
 }
 
 pub fn sorted(mut identities: Vec<u64>) -> Vec<u64> {
-    identities.sort_unstable();
+    if identities.len() > 1 {
+        identities.sort_unstable();
+    }
     identities
 }

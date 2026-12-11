@@ -1,0 +1,444 @@
+// Pure-Omega port of typed-trees declaration reflection schema construction:
+// O(log N) handle-indexed nominal reference interning, sliced callable
+// description partitioning, cycle-safe member selection chains, and schema
+// shape/authority classification.
+//
+// Mirrors:
+// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/definitions/declaration_reflection/reflection/construction.rs`
+
+public const INVALID_NODE: u64 = 0u64;
+
+public const SHAPE_EMPTY: u8 = 0u8;
+public const SHAPE_RECORD: u8 = 1u8;
+public const SHAPE_SUM: u8 = 2u8;
+public const SHAPE_MIXED: u8 = 3u8;
+
+public const STEP_DATA_OR_ALIAS: u8 = 0u8;
+public const STEP_VARIANT: u8 = 1u8;
+public const STEP_OTHER: u8 = 2u8;
+
+public const CHAIN_OK: u8 = 0u8;
+public const CHAIN_CYCLE: u8 = 1u8;
+public const CHAIN_DOUBLE_OWNER: u8 = 2u8;
+public const CHAIN_NON_TYPE_SUPPLIER: u8 = 3u8;
+
+public data NominalKey [copy] {
+    owner_id: u64;
+    application_id: u64;
+}
+
+public data InternOutcome [copy] {
+    handle: u64;
+    new_node_count: u64;
+    new_index_len: u64;
+    reused: bool;
+}
+
+public data DescriptionRange [copy] {
+    first: u64;
+    last: u64;
+}
+
+public data MemberChainStep [copy] {
+    member_id: u64;
+    kind: u8;
+    has_args: bool;
+    next_index: u64;
+}
+
+public data MemberChainOutcome [copy] {
+    status: u8;
+    owner_step: u64;
+    leaf_index: u64;
+}
+
+public machine classify_schema_shape(
+    field_count: u64,
+    variant_count: u64
+) -> u8
+    reaches none
+{
+    match field_count == 0u64 && variant_count == 0u64 {
+        true -> SHAPE_EMPTY,
+        false ->
+            match variant_count == 0u64 {
+                true -> SHAPE_RECORD,
+                false ->
+                    match field_count == 0u64 {
+                        true -> SHAPE_SUM,
+                        false -> SHAPE_MIXED
+                    }
+            }
+    }
+}
+
+public machine foreign_schema_authorized(
+    same_package: bool,
+    is_public: bool
+) -> bool
+    reaches none
+{
+    same_package || is_public
+}
+
+machine key_less(
+    left: NominalKey,
+    right: NominalKey
+) -> bool
+    reaches none
+{
+    left.owner_id < right.owner_id || (left.owner_id == right.owner_id && left.application_id < right.application_id)
+}
+
+machine key_equal(
+    left: NominalKey,
+    right: NominalKey
+) -> bool
+    reaches none
+{
+    left.owner_id == right.owner_id && left.application_id == right.application_id
+}
+
+machine lower_bound_interned(
+    nodes: @[NominalKey],
+    index: @[u64],
+    target: NominalKey,
+    lo: u64,
+    len: u64
+) -> u64
+    requires lo <= index.length
+    requires len <= index.length - lo
+    ensures result <= index.length
+    reaches none
+    terminates by len
+{
+    match len == 0u64 {
+        true -> lo,
+        false -> {
+            let half: u64 = len / 2u64;
+            let rem: u64 = len - half;
+            match half < len && half <= index.length - lo {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + half;
+                    let handle: u64 = index[mid];
+                    let is_lt: bool = match handle < nodes.length {
+                        true -> key_less(nodes[handle], target),
+                        false -> false
+                    };
+                    match is_lt {
+                        true ->
+                            match rem >= 1u64 {
+                                false -> lo,
+                                true -> {
+                                    let right_lo: u64 = mid + 1u64;
+                                    let right_len: u64 = rem - 1u64;
+                                    match right_lo <= index.length && right_len <= index.length - right_lo {
+                                        true -> lower_bound_interned(nodes, index, target, right_lo, right_len),
+                                        false -> lo
+                                    }
+                                }
+                            },
+                        false -> lower_bound_interned(nodes, index, target, lo, half)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine shift_u64_right(
+    values: @mutable [u64],
+    pos: u64,
+    stop: u64
+) -> u64
+    requires stop <= pos
+    requires pos < values.length
+    reaches none
+    terminates by pos
+{
+    match pos == stop {
+        true -> stop,
+        false -> {
+            let prev: u64 = pos - 1u64;
+            values[pos] = values[prev];
+            shift_u64_right(values, prev, stop)
+        }
+    }
+}
+
+// O(log N) handle-indexed nominal reference interning (zero duplicate key storage).
+public machine intern_nominal_reference(
+    root: u64,
+    is_self_edge: bool,
+    key: NominalKey,
+    nodes: @mutable [NominalKey],
+    node_count: u64,
+    index: @mutable [u64],
+    index_len: u64
+) -> InternOutcome
+    requires node_count <= nodes.length
+    requires nodes.length <= 1000000u64
+    requires index_len <= index.length
+    requires index.length <= 1000000u64
+    reaches none
+{
+    match is_self_edge {
+        true -> InternOutcome {
+                handle: root,
+                new_node_count: node_count,
+                new_index_len: index_len,
+                reused: true
+            },
+        false -> {
+            let slot: u64 = lower_bound_interned(nodes, index, key, 0u64, index_len);
+            let existing_handle: u64 = match slot < index_len {
+                true -> index[slot],
+                false -> INVALID_NODE
+            };
+            let hit: bool = slot < index_len && existing_handle < nodes.length && key_equal(nodes[existing_handle], key);
+            match hit {
+                true -> InternOutcome {
+                        handle: existing_handle,
+                        new_node_count: node_count,
+                        new_index_len: index_len,
+                        reused: true
+                    },
+                false ->
+                    match node_count < nodes.length && index_len < index.length && slot <= index_len {
+                        false -> InternOutcome {
+                                handle: INVALID_NODE,
+                                new_node_count: node_count,
+                                new_index_len: index_len,
+                                reused: false
+                            },
+                        true -> {
+                            nodes[node_count] = key;
+                            let _: u64 = shift_u64_right(index, index_len, slot);
+                            index[slot] = node_count;
+                            InternOutcome {
+                                handle: node_count,
+                                new_node_count: node_count + 1u64,
+                                new_index_len: index_len + 1u64,
+                                reused: false
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// O(log N) lower-bound + sliced upper-bound range partition over sorted
+// callable description owner IDs (1:1 with `callable_description_sources`).
+machine lower_bound_u64(
+    values: @[u64],
+    target: u64,
+    lo: u64,
+    len: u64
+) -> u64
+    requires lo <= values.length
+    requires len <= values.length - lo
+    ensures result <= values.length
+    reaches none
+    terminates by len
+{
+    match len == 0u64 {
+        true -> lo,
+        false -> {
+            let half: u64 = len / 2u64;
+            let rem: u64 = len - half;
+            match half < len && half <= values.length - lo {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + half;
+                    match values[mid] < target {
+                        true ->
+                            match rem >= 1u64 {
+                                false -> lo,
+                                true -> {
+                                    let right_lo: u64 = mid + 1u64;
+                                    let right_len: u64 = rem - 1u64;
+                                    match right_lo <= values.length && right_len <= values.length - right_lo {
+                                        true -> lower_bound_u64(values, target, right_lo, right_len),
+                                        false -> lo
+                                    }
+                                }
+                            },
+                        false -> lower_bound_u64(values, target, lo, half)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine upper_bound_u64(
+    values: @[u64],
+    target: u64,
+    lo: u64,
+    len: u64
+) -> u64
+    requires lo <= values.length
+    requires len <= values.length - lo
+    ensures result <= values.length
+    reaches none
+    terminates by len
+{
+    match len == 0u64 {
+        true -> lo,
+        false -> {
+            let half: u64 = len / 2u64;
+            let rem: u64 = len - half;
+            match half < len && half <= values.length - lo {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + half;
+                    match values[mid] <= target {
+                        true ->
+                            match rem >= 1u64 {
+                                false -> lo,
+                                true -> {
+                                    let right_lo: u64 = mid + 1u64;
+                                    let right_len: u64 = rem - 1u64;
+                                    match right_lo <= values.length && right_len <= values.length - right_lo {
+                                        true -> upper_bound_u64(values, target, right_lo, right_len),
+                                        false -> lo
+                                    }
+                                }
+                            },
+                        false -> upper_bound_u64(values, target, lo, half)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine find_callable_description_range(
+    sorted_owner_ids: @[u64],
+    target_owner_id: u64
+) -> DescriptionRange
+    reaches none
+{
+    let first: u64 = lower_bound_u64(sorted_owner_ids, target_owner_id, 0u64, sorted_owner_ids.length);
+    match first < sorted_owner_ids.length && sorted_owner_ids[first] == target_owner_id {
+        false -> DescriptionRange { first: first, last: first },
+        true -> {
+            let last: u64 = upper_bound_u64(sorted_owner_ids, target_owner_id, first, sorted_owner_ids.length - first);
+            DescriptionRange { first: first, last: last }
+        }
+    }
+}
+
+// Cycle-safe member selection walk (1:1 with `selected_member_application`).
+machine contains_u64(
+    items: @[u64],
+    len: u64,
+    needle: u64,
+    idx: u64
+) -> bool
+    requires len <= items.length
+    requires idx <= len
+    reaches none
+    terminates by len - idx
+{
+    match idx == len {
+        true -> false,
+        false ->
+            match items[idx] == needle {
+                true -> true,
+                false -> contains_u64(items, len, needle, idx + 1u64)
+            }
+    }
+}
+
+machine walk_member_chain_step(
+    steps: @[MemberChainStep],
+    current: u64,
+    has_owner: bool,
+    owner_step: u64,
+    visited: @mutable [u64],
+    visited_len: u64,
+    fuel: u64
+) -> MemberChainOutcome
+    requires visited_len <= visited.length
+    reaches none
+    terminates by fuel
+{
+    match fuel == 0u64 || current >= steps.length {
+        true -> MemberChainOutcome {
+                status: CHAIN_OK,
+                owner_step: owner_step,
+                leaf_index: current
+            },
+        false -> {
+            let step: MemberChainStep = steps[current];
+            match step.member_id == INVALID_NODE {
+                true -> MemberChainOutcome {
+                        status: CHAIN_OK,
+                        owner_step: owner_step,
+                        leaf_index: current
+                    },
+                false ->
+                    match contains_u64(visited, visited_len, step.member_id, 0u64) {
+                        true -> MemberChainOutcome {
+                                status: CHAIN_CYCLE,
+                                owner_step: owner_step,
+                                leaf_index: current
+                            },
+                        false ->
+                            match visited_len == visited.length {
+                                true -> MemberChainOutcome {
+                                        status: CHAIN_CYCLE,
+                                        owner_step: owner_step,
+                                        leaf_index: current
+                                    },
+                                false -> {
+                                    visited[visited_len] = step.member_id;
+                                    match step.kind == STEP_DATA_OR_ALIAS {
+                                        true ->
+                                            match has_owner {
+                                                true -> MemberChainOutcome {
+                                                        status: CHAIN_DOUBLE_OWNER,
+                                                        owner_step: owner_step,
+                                                        leaf_index: current
+                                                    },
+                                                false -> walk_member_chain_step(steps, step.next_index, true, current, visited, visited_len + 1u64, fuel - 1u64)
+                                            },
+                                        false ->
+                                            match step.kind == STEP_VARIANT && !step.has_args {
+                                                true ->
+                                                    walk_member_chain_step(
+                                                        steps,
+                                                        step.next_index,
+                                                        has_owner,
+                                                        owner_step,
+                                                        visited,
+                                                        visited_len + 1u64,
+                                                        fuel - 1u64
+                                                    ),
+                                                false -> MemberChainOutcome {
+                                                        status: CHAIN_NON_TYPE_SUPPLIER,
+                                                        owner_step: owner_step,
+                                                        leaf_index: current
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine walk_member_chain(
+    steps: @[MemberChainStep],
+    start: u64,
+    visited: @mutable [u64]
+) -> MemberChainOutcome
+    reaches none
+{
+    walk_member_chain_step(steps, start, false, INVALID_NODE, visited, 0u64, 64u64)
+}
