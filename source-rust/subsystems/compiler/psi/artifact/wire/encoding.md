@@ -1325,6 +1325,7 @@ addition requires both operands and the result to share an integer carrier.
 | 156 | PackedIntegerTernary | selector byte (0 TableLookup2U8x16, 1 MulAddI16x8, 2 MulSubI16x8, 3 WidenMulAddU8x8ToU16x8, 4 UdotAddU8x16ToU32x4, 5 SdotAddI8x16ToI32x4, 6 UsdotAddU8I8x16ToI32x4, 7 SdotAddI8x32ToI32x8, 8 UsdotAddU8I8x32ToI32x8, 9 UsdotAddU8I8x64ToI32x16), a, b, and c structural arguments |
 | 157 | StoreStructuralField (streaming discardable replacement) | destination place id + structural path + field id + structural argument |
 | 158 | BorrowAt (bounded slice) | base address value id (u64) + element count value id (u64); affine shared or mutable slice result specifies element type and access |
+| 159 | CpuSupports | architecture byte (0 x86-64, 1 AArch64), then ISA catalog feature tag byte |
 
 PackedIntegerUnary selector 75 reads 32 unsigned bytes as eight consecutive little-endian signed 32-bit integers. It has no immediate operand.
 

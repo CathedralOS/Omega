@@ -568,6 +568,10 @@ impl TerminalProcessorStateEnvironment {
         Ok(self)
     }
 
+    pub(crate) fn runtime_cpu_supports(&self, feature: CpuFeature) -> Option<bool> {
+        self.cpu_features?.supports(feature)
+    }
+
     pub fn cpu_supports(
         &self,
         policies: TargetCpuFeaturePolicies,

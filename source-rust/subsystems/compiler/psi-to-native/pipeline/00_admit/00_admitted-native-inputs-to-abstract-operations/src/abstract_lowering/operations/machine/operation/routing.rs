@@ -27,6 +27,9 @@ pub(super) fn lower(
     lowered_unit_affine_locals: &mut Vec<LoweredAffineLocal>,
 ) -> Result<AbstractOperation, LoweringError> {
     match &operation.kind {
+        OperationKind::CpuSupports { .. } => {
+            Err(LoweringError::UnsupportedCpuFeatureProbe(operation.id))
+        }
         OperationKind::FixedArrayLength { source } => {
             let invalid = |reason| LoweringError::InvalidFixedArrayLength {
                 operation: operation.id,

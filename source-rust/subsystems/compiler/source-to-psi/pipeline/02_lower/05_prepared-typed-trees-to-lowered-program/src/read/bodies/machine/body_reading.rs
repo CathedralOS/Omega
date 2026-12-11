@@ -762,6 +762,7 @@ fn spans(
         | ExpressionKind::NativeCodeLayout { .. }
         | ExpressionKind::MachineAddress { .. }
         | ExpressionKind::Zero
+        | ExpressionKind::CpuSupports(_)
         | ExpressionKind::Boolean(_)
         | ExpressionKind::Slot(_) => {}
         ExpressionKind::CpuHint {

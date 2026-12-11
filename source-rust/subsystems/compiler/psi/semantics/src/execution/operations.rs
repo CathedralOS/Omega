@@ -146,6 +146,7 @@ use ScalarLeafOperandShape as Operands;
 use ScalarLeafResultShape as ResultShape;
 
 operation_semantic_rows! {
+    CpuSupports => ("schema:operation:cpu-supports", LeafDenotation, None),
     ReadScalarApplication => ("schema:operation:read-scalar-application", LeafDenotation, None),
     EstablishActivationClaim => ("schema:operation:establish-activation-claim", LeafDenotation, None),
     ReleaseActivationClaim => ("schema:operation:release-activation-claim", LeafDenotation, None),

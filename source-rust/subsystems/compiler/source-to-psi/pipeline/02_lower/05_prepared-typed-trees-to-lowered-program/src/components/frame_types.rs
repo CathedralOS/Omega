@@ -384,6 +384,7 @@ impl FrameTypeMap {
             | ExpressionKind::Integer(_)
             | ExpressionKind::WideInteger(_)
             | ExpressionKind::Float(_)
+            | ExpressionKind::CpuSupports(_)
             | ExpressionKind::Boolean(_)
             | ExpressionKind::Zero
             | ExpressionKind::MachineValue { .. }

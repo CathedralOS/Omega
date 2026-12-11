@@ -86,6 +86,10 @@ impl StorageLocationQuery {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OperationKind {
+    /// Observe a runtime CPU feature in the selected target environment.
+    CpuSupports {
+        feature: language_core::cpu_features::CpuFeature,
+    },
     ActivateTaskRegister {
         service: ServiceId,
         entries: u16,

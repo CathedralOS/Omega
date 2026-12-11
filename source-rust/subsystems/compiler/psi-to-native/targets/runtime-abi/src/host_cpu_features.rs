@@ -1,15 +1,15 @@
 //! CPU feature observations for Psi executions hosted on the native test target.
 
-use target::{TargetBaselineFeatures, TargetProfile};
+use target::{CpuFeatureSet, TargetProfile};
 
-pub fn capture_host_cpu_features(profile: TargetProfile) -> Option<TargetBaselineFeatures> {
+pub fn capture_host_cpu_features(profile: TargetProfile) -> Option<CpuFeatureSet> {
     (TargetProfile::host_if_supported() == Some(profile))
         .then(capture_features)
         .flatten()
 }
 
 #[cfg(target_arch = "x86_64")]
-fn capture_features() -> Option<TargetBaselineFeatures> {
+fn capture_features() -> Option<CpuFeatureSet> {
     use std::arch::is_x86_feature_detected;
     use target::{X86FeatureSet, X86TargetFeature};
 
@@ -47,11 +47,11 @@ fn capture_features() -> Option<TargetBaselineFeatures> {
                     features
                 }
             });
-    Some(TargetBaselineFeatures::X86_64(features))
+    Some(CpuFeatureSet::X86_64(features))
 }
 
 #[cfg(target_arch = "aarch64")]
-fn capture_features() -> Option<TargetBaselineFeatures> {
+fn capture_features() -> Option<CpuFeatureSet> {
     use std::arch::is_aarch64_feature_detected;
     use target::{Aarch64FeatureSet, Aarch64TargetFeature};
 
@@ -72,11 +72,11 @@ fn capture_features() -> Option<TargetBaselineFeatures> {
             }
         },
     );
-    Some(TargetBaselineFeatures::Aarch64(features))
+    Some(CpuFeatureSet::Aarch64(features))
 }
 
 #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
-fn capture_features() -> Option<TargetBaselineFeatures> {
+fn capture_features() -> Option<CpuFeatureSet> {
     None
 }
 
@@ -92,13 +92,10 @@ mod tests {
         let actual = capture_host_cpu_features(host).unwrap();
         let baseline = target::target_profile_baseline_features(host).unwrap();
         match (actual, baseline) {
-            (TargetBaselineFeatures::X86_64(actual), TargetBaselineFeatures::X86_64(baseline)) => {
+            (CpuFeatureSet::X86_64(actual), CpuFeatureSet::X86_64(baseline)) => {
                 assert!(actual.satisfies(baseline));
             }
-            (
-                TargetBaselineFeatures::Aarch64(actual),
-                TargetBaselineFeatures::Aarch64(baseline),
-            ) => {
+            (CpuFeatureSet::Aarch64(actual), CpuFeatureSet::Aarch64(baseline)) => {
                 assert!(actual.satisfies(baseline));
             }
             _ => panic!("host observations must match the host ISA"),

@@ -14,6 +14,7 @@ pub(super) fn prepare<'host, 'artifact>(
     provisions: &'artifact published_runtime_input::RuntimeExecutionProvisions,
     context: &host_imports::HostContext<'host>,
     x86_flags: Option<terminal_interpreter::TerminalX86FlagsEnvironment>,
+    cpu_features: Option<target::CpuFeatureSet>,
     memory_ordering: Option<terminal_interpreter::TerminalMemoryOrderingEnvironment>,
 ) -> Result<TerminalComponentBinding<'host, 'artifact>, TerminalRuntimeError> {
     let artifact = component.artifact().view();
@@ -44,7 +45,7 @@ pub(super) fn prepare<'host, 'artifact>(
         .map_err(TerminalRuntimeError::InvalidProvision)?;
     let host_boundaries =
         host_imports::HostBoundarySelections::from_provisions(&program, runtime.host_provisions());
-    let mut supplies = program
+    let supplies = program
         .admit_runtime_supplies(TerminalRuntimeSupplyRequest {
             native_code_layouts: None,
             x86_flags,
@@ -62,6 +63,7 @@ pub(super) fn prepare<'host, 'artifact>(
             target_layouts: Some(&target_layouts),
         })
         .map_err(TerminalRuntimeError::Requirements)?;
+    let mut supplies = super::admit_cpu_feature_observations(supplies, cpu_features)?;
     for child in &children {
         supplies = supplies
             .with_component_provider(child.selection())
@@ -77,7 +79,14 @@ pub(super) fn prepare<'host, 'artifact>(
     )
     .map_err(TerminalRuntimeError::ComponentBinding)?;
     for child in children {
-        let dependency = prepare(child, provisions, context, x86_flags, memory_ordering)?;
+        let dependency = prepare(
+            child,
+            provisions,
+            context,
+            x86_flags,
+            cpu_features,
+            memory_ordering,
+        )?;
         binding
             .bind_component(dependency)
             .map_err(TerminalRuntimeError::ComponentBinding)?;

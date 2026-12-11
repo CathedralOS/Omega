@@ -747,6 +747,7 @@ fn validate_machine_transfers(
                 | OperationKind::RegisterAccess { .. }
                 | OperationKind::IntegerConstant { .. }
                 | OperationKind::BooleanConstant { .. }
+                | OperationKind::CpuSupports { .. }
                 | OperationKind::IeeeFloatConstant { .. }
                 | OperationKind::FloatResultPolicy { .. }
                 | OperationKind::IeeeFloatCompare { .. }

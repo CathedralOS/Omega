@@ -634,6 +634,7 @@ fn collect_expression<'a>(expression: &'a Expression, calls: &mut CallCollector<
         | E::ByteLiteral(_)
         | E::Integer(_)
         | E::WideInteger(_)
+        | E::CpuSupports(_)
         | E::Boolean(_)
         | E::Slot(_)
         | E::MachineValue { .. }

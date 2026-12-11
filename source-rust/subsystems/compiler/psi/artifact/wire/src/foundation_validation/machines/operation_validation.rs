@@ -330,6 +330,13 @@ pub(in crate::foundation_validation) fn validate_operation_foundation(
         )?;
     }
     match &operation.kind {
+        OperationKind::CpuSupports { .. } => {
+            if operation.result.scalar().map(|result| result.scalar_type)
+                != Some(semantic_vocabulary::ScalarType::Boolean)
+            {
+                return malformed("CPU feature query must produce a Boolean scalar");
+            }
+        }
         OperationKind::BorrowAt { .. } | OperationKind::UpgradeMutability { .. } => {
             storage_foundations::validate_native_borrow(module, machine, operation)?
         }

@@ -283,6 +283,7 @@ pub enum BorrowWindow {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ExpressionKind {
+    CpuSupports(language_core::cpu_features::CpuFeature),
     /// Operand indices follow source evaluation order.
     Atomic(AtomicOperation),
     /// Value-producing inline assembly read (`in`, `read_cr*`, `rdmsr`, `pushfq`, system registers).

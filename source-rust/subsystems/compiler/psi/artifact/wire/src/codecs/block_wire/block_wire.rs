@@ -58,6 +58,48 @@ delegated_fields! {
         => terminator_wire::encode_terminator, terminator_wire::decode_terminator;
 }
 
+struct CpuFeatureField;
+impl Field<language_core::cpu_features::CpuFeature> for CpuFeatureField {
+    fn write(
+        writer: &mut Writer,
+        feature: &language_core::cpu_features::CpuFeature,
+    ) -> Result<(), CodecError> {
+        use language_core::cpu_features::CpuFeature;
+        let (architecture, tag) = match feature {
+            CpuFeature::X86_64(feature) => (0, feature.tag()),
+            CpuFeature::Aarch64(feature) => (1, feature.tag()),
+        };
+        writer.u8(architecture);
+        writer.u8(tag);
+        Ok(())
+    }
+
+    fn read(
+        reader: &mut Reader<'_>,
+    ) -> Result<language_core::cpu_features::CpuFeature, CodecError> {
+        use language_core::cpu_features::{Aarch64TargetFeature, CpuFeature, X86TargetFeature};
+        let architecture = reader.u8()?;
+        let tag = reader.u8()?;
+        match architecture {
+            0 => X86TargetFeature::ALL
+                .into_iter()
+                .find(|feature| feature.tag() == tag)
+                .map(CpuFeature::X86_64),
+            1 => Aarch64TargetFeature::ALL
+                .into_iter()
+                .find(|feature| feature.tag() == tag)
+                .map(CpuFeature::Aarch64),
+            _ => {
+                return Err(CodecError::InvalidTag(
+                    "CpuFeatureArchitecture",
+                    architecture,
+                ));
+            }
+        }
+        .ok_or(CodecError::InvalidTag("CpuFeature", tag))
+    }
+}
+
 struct OperationKindField;
 impl Field<OperationKind> for OperationKindField {
     fn write(writer: &mut Writer, kind: &OperationKind) -> Result<(), CodecError> {
@@ -363,6 +405,7 @@ operation_wire! {
         154 => FxState { operation: FxState, source: Argument },
         155 => IntegerBitOp { operation: wire_fields::ScalarBitOp, operand: Id },
         156 => PackedIntegerTernary { operation: wire_fields::PackedIntegerTernary, a: Argument, b: Argument, c: Argument },
+        159 => CpuSupports { feature: CpuFeatureField },
     }
     paired {
         100 | 106 => StructuralByteViewFieldStore {

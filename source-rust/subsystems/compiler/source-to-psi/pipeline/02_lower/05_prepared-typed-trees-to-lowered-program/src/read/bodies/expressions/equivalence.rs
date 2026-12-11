@@ -280,6 +280,7 @@ fn same_under_captures(
             | ExpressionKind::CollectionFixedArray { .. }
             | ExpressionKind::CollectionSubslice { .. }
                 | ExpressionKind::Zero
+        | ExpressionKind::CpuSupports(_)
         | ExpressionKind::Boolean(_)
                 | ExpressionKind::MachineValue { .. }
                 | ExpressionKind::Slot(_)

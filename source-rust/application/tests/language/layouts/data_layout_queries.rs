@@ -251,7 +251,6 @@ fn assert_returned_error(
             target_layouts: Some(&layouts),
             native_code_layouts: None,
             x86_flags: None,
-            cpu_features: None,
             memory_ordering: None,
             installation: None,
             host_imports: &[],
@@ -834,6 +833,7 @@ fn code_layout_selected_machine_agrees_native_and_retained_psi() {
                 .map(|runtime| runtime.execution()),
             provider_proposal: None,
             x86_flags: terminal_runtime::capture_host_x86_flags(profile.target_name()).unwrap(),
+            cpu_features: None,
             memory_ordering:
                 terminal_runtime::TerminalMemoryOrderingEnvironment::private_sequential(
                     profile.target_name(),

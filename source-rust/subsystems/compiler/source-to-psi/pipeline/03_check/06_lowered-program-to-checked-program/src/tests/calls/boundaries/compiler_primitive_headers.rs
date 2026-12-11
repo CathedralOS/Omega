@@ -4205,3 +4205,77 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
         "mixed_entry",
     );
 }
+
+#[test]
+fn runtime_cpu_query_reads_the_admitted_target_observations() {
+    use language_core::cpu_features::{CpuFeatureSet, X86FeatureSet, X86TargetFeature};
+    use terminal_interpreter::{
+        TerminalExecutionResult, TerminalExecutionStatus, TerminalProcessorStateEnvironment,
+    };
+
+    let typed = crate::tests::build_purpose::frontier_with_core(
+        include_str!("../../../../tests/fixtures/cpu_features/positive/runtime_query/main.omg"),
+        "machine build_entry() {}",
+        source_provenance::DependencyScope::Product,
+        &[(
+            "hardware/x86_64.omg",
+            "x86",
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../../../../../../source/library/core/hardware/x86_64.omg"
+            )),
+        )],
+    );
+    let verdicts = judge_observed(&typed);
+    assert!(!verdicts.is_empty());
+    for verdict in verdicts {
+        let Ok(crate::RouteVerdict::Accepted(accepted)) = verdict else {
+            panic!("CPU feature query must pass the checker: {verdict:?}");
+        };
+        let publication = accepted.publish_invocation().unwrap();
+        let code = publication.artifact.view();
+        let program = terminal_interpreter::TerminalProgram::borrow(code).unwrap();
+        let context = terminal_interpreter::terminal_target_context(code, "linux_x86_64");
+        for (features, supported) in [
+            (X86FeatureSet::from_feature(X86TargetFeature::Avx2), true),
+            (X86FeatureSet::BASELINE_X86_64, false),
+        ] {
+            let state = TerminalProcessorStateEnvironment::x86_64()
+                .with_cpu_features(CpuFeatureSet::X86_64(features))
+                .unwrap();
+            let supplies = program
+                .admit_runtime_supplies(terminal_interpreter::TerminalRuntimeSupplyRequest {
+                    target_machines: Some(&context),
+                    entry: None,
+                    installation: None,
+                    host_imports: &[],
+                    external_completions: &[],
+                    target_layouts: None,
+                    native_code_layouts: None,
+                    x86_flags: None,
+                    memory_ordering: None,
+                })
+                .unwrap()
+                .with_processor_state(state)
+                .unwrap();
+            let mut instance = program
+                .instantiate(terminal_interpreter::TerminalInstantiation {
+                    installation: Some(&supplies),
+                    ..Default::default()
+                })
+                .unwrap();
+            let result = instance
+                .invoke(&mut terminal_work::WorkMeter::with_budget(100_000))
+                .unwrap();
+            if supported {
+                assert_eq!(
+                    result,
+                    TerminalExecutionStatus::Complete(TerminalExecutionResult::Unit)
+                );
+            } else {
+                assert!(matches!(result, TerminalExecutionStatus::Crashed(crash)
+                    if crash.cause == semantic_vocabulary::CrashCause::Trap));
+            }
+        }
+    }
+}

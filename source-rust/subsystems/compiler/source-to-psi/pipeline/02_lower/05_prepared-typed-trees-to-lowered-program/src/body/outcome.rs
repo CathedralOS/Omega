@@ -701,6 +701,7 @@ impl<'b> Walk<'b> {
             | ExpressionKind::MachineValue { .. }
             | ExpressionKind::NativeCodeLayout { .. }
             | ExpressionKind::MachineAddress { .. }
+            | ExpressionKind::CpuSupports(_)
             | ExpressionKind::Boolean(_)
             | ExpressionKind::Slot(_) => Ok(true),
             ExpressionKind::Zero => Ok(!crate::body::inhabitation::excludes_result(

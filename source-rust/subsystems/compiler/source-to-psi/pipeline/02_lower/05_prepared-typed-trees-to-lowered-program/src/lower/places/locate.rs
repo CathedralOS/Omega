@@ -1021,6 +1021,7 @@ impl<'a> Lowering<'a> {
             | ExpressionKind::WideInteger(_)
             | ExpressionKind::Float(_)
             | ExpressionKind::Boolean(_)
+            | ExpressionKind::CpuSupports(_)
             | ExpressionKind::MachineValue { .. }
             | ExpressionKind::IsCase { .. }
             | ExpressionKind::ByteElement { .. }

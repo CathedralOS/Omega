@@ -1436,6 +1436,42 @@ impl<'t> Program<'t> {
             .entered_machine(invocation.target)
             .unwrap_or(invocation.target);
         use language_core::sealed_intrinsics::{CompilerPrimitive, SealedIntrinsic};
+        if let Some(SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CpuSupports(
+            architecture,
+        ))) = self.typed.sealed_callable(target)
+        {
+            if invocation.unsupported
+                || invocation.runtime_receiver
+                || invocation.has_evidence_arguments
+            {
+                return Err(crate::reject(
+                    id,
+                    source,
+                    "CPU feature query requires a direct call",
+                ));
+            }
+            self.direct_selection(
+                id,
+                invocation.target,
+                invocation.selection,
+                invocation.binding,
+            )?;
+            self.visible_to(id, target)?;
+            self.applies_nothing(
+                id,
+                invocation.target,
+                invocation.application,
+                invocation.authored_arguments,
+            )?;
+            let feature =
+                self.read_cpu_feature(id, target, architecture, invocation.arguments, source)?;
+            return Ok(CallBinding::Generic(Expression {
+                kind: ExpressionKind::CpuSupports(feature),
+                result: Some(ValueType::plain(semantic_vocabulary::ScalarType::Boolean)),
+                source,
+                call_context: None,
+            }));
+        }
         if let Some(SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CpuHint(primitive))) =
             self.typed.sealed_callable(target)
         {

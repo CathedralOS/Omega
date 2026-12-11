@@ -1008,6 +1008,7 @@ impl Touches<'_> {
             | ExpressionKind::NativeCodeLayout { .. }
             | ExpressionKind::MachineAddress { .. }
             | ExpressionKind::Zero
+            | ExpressionKind::CpuSupports(_)
             | ExpressionKind::Boolean(_) => Ok(false),
             ExpressionKind::NativeBorrow {
                 operand,

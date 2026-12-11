@@ -228,6 +228,7 @@ pub(crate) mod places {
                 | Self::RegisterAccess { .. }
                 | Self::IntegerConstant { .. }
                 | Self::BooleanConstant { .. }
+                | Self::CpuSupports { .. }
                 | Self::IeeeFloatConstant { .. }
                 | Self::IeeeFloatCompare { .. }
                 | Self::ScalarRepresentationView { .. }
