@@ -112,33 +112,34 @@ impl Sha1 {
 
     /// Feeds bytes into the running SHA-1DC state.
     pub fn update(&mut self, data: impl AsRef<[u8]>) {
-        let mut input = data.as_ref();
-        if input.is_empty() {
+        let mut remaining_input = data.as_ref();
+        if remaining_input.is_empty() {
             return;
         }
 
         if self.buffer_len > 0 {
-            let take = (BLOCK_SIZE - self.buffer_len).min(input.len());
-            self.buffer[self.buffer_len..self.buffer_len + take].copy_from_slice(&input[..take]);
-            self.buffer_len += take;
-            input = &input[take..];
+            let buffer_fill_byte_count = (BLOCK_SIZE - self.buffer_len).min(remaining_input.len());
+            self.buffer[self.buffer_len..self.buffer_len + buffer_fill_byte_count]
+                .copy_from_slice(&remaining_input[..buffer_fill_byte_count]);
+            self.buffer_len += buffer_fill_byte_count;
+            remaining_input = &remaining_input[buffer_fill_byte_count..];
             if self.buffer_len == BLOCK_SIZE {
-                let block = self.buffer;
+                let completed_block = self.buffer;
                 self.block_count += 1;
-                compress::compress(&mut self.h, &mut self.detection, &[block]);
+                compress::compress(&mut self.h, &mut self.detection, &[completed_block]);
                 self.buffer_len = 0;
             }
         }
 
-        let (blocks, remainder) = input.as_chunks::<BLOCK_SIZE>();
-        if !blocks.is_empty() {
-            self.block_count += blocks.len() as u64;
-            compress::compress(&mut self.h, &mut self.detection, blocks);
+        let (complete_blocks, trailing_bytes) = remaining_input.as_chunks::<BLOCK_SIZE>();
+        if !complete_blocks.is_empty() {
+            self.block_count += complete_blocks.len() as u64;
+            compress::compress(&mut self.h, &mut self.detection, complete_blocks);
         }
 
-        if !remainder.is_empty() {
-            self.buffer[..remainder.len()].copy_from_slice(remainder);
-            self.buffer_len = remainder.len();
+        if !trailing_bytes.is_empty() {
+            self.buffer[..trailing_bytes.len()].copy_from_slice(trailing_bytes);
+            self.buffer_len = trailing_bytes.len();
         }
     }
 
@@ -152,15 +153,16 @@ impl Sha1 {
             &mut self.detection,
         );
 
-        let mut out = [0u8; 20];
-        for (chunk, word) in out.as_chunks_mut::<4>().0.iter_mut().zip(self.h) {
-            *chunk = word.to_be_bytes();
+        let mut digest_bytes = [0u8; 20];
+        for (digest_word_bytes, word) in digest_bytes.as_chunks_mut::<4>().0.iter_mut().zip(self.h)
+        {
+            *digest_word_bytes = word.to_be_bytes();
         }
 
         if self.detection.found_collision {
-            CollisionResult::Mitigated(out)
+            CollisionResult::Mitigated(digest_bytes)
         } else {
-            CollisionResult::Ok(out)
+            CollisionResult::Ok(digest_bytes)
         }
     }
 }
