@@ -891,8 +891,10 @@ pub mod fs {
 
         #[test]
         fn capability_dir_rejects_parent_and_absolute_escapes() {
-            let tmp = TemporaryDirectory::create("capability-escape", false).unwrap();
-            let dir = Dir::open_ambient_dir(tmp.path(), super::super::ambient_authority()).unwrap();
+            let test_directory = TemporaryDirectory::create("capability-escape", false).unwrap();
+            let dir =
+                Dir::open_ambient_dir(test_directory.path(), super::super::ambient_authority())
+                    .unwrap();
             for bad in ["../outside", "a/../../outside", "/etc/passwd"] {
                 assert!(dir.open_dir_nofollow(bad).is_err(), "must reject {bad}");
                 assert!(dir.symlink_metadata(bad).is_err(), "must reject {bad}");
@@ -905,8 +907,10 @@ pub mod fs {
 
         #[test]
         fn capability_dir_round_trips_files_links_renames_and_recursive_removal() {
-            let tmp = TemporaryDirectory::create("capability-ops", false).unwrap();
-            let dir = Dir::open_ambient_dir(tmp.path(), super::super::ambient_authority()).unwrap();
+            let test_directory = TemporaryDirectory::create("capability-ops", false).unwrap();
+            let dir =
+                Dir::open_ambient_dir(test_directory.path(), super::super::ambient_authority())
+                    .unwrap();
             dir.create_dir_all("nested/child").unwrap();
             let sub = dir.open_dir_nofollow("nested/child").unwrap();
             let mut create = OpenOptions::new();
