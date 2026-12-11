@@ -290,7 +290,7 @@ public machine register_pkg_dep(
 ) -> bool
     terminates?
 {
-    transition prog.mods.dep_count < 31 && name_l > 0 {
+    transition prog.mods.dep_count < |ptab|::MAX_PACKAGE_EDGES - 1 && name_l > 0 {
         true -> wr_dep(prog, from_pkg, to_pkg, name_s, name_l),
         _ -> |pops|::fail_program(prog, err_pos)
     }
@@ -301,7 +301,7 @@ public machine register_pkg_dep(
         ns: u64,
         nl: u64
     ) -> bool
-        requires prog.mods.dep_count < 31
+        requires prog.mods.dep_count < |ptab|::MAX_PACKAGE_EDGES - 1
         terminates?
     {
         let next: u64 = prog.mods.dep_count + 1;

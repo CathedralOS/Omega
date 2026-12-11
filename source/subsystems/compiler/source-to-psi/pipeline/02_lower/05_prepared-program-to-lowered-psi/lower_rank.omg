@@ -135,8 +135,7 @@ machine lower_one_rank_comp(
     transition {
         view == |arena|::RANK_VIEW_SCALAR -> do_scalar(src, prog, comp, subst_did, subst_ca, err_pos, ir),
         view == |arena|::RANK_VIEW_RECORD_FIELDS -> do_field(src, prog, comp, subst_did, subst_ca, err_pos, ir),
-        view == |arena|::RANK_VIEW_INC_TO -> do_diff(src, prog, comp, |psi|::ARITH_EXACT, subst_did, subst_ca, err_pos, ir),
-        view == |arena|::RANK_VIEW_BOUNDED_DIST -> do_diff(src, prog, comp, |psi|::ARITH_SAT, subst_did, subst_ca, err_pos, ir),
+        view == |arena|::RANK_VIEW_INC_TO || view == |arena|::RANK_VIEW_BOUNDED_DIST -> do_diff(src, prog, comp, subst_did, subst_ca, err_pos, ir),
         view == |arena|::RANK_VIEW_SLICE_LEN -> do_slice_len(src, prog, comp, subst_did, subst_ca, err_pos, ir),
         view == |arena|::RANK_VIEW_DESC -> |lcon|::lower_rank_span_expr(src, prog, comp.start, comp.len, subst_did, subst_ca, err_pos, ir).val_id,
         _ -> |lcor|::fail_zero(ir, err_pos)
@@ -251,7 +250,6 @@ machine lower_one_rank_comp(
         src: @[u8],
         prog: @|pops|::ProgramArena,
         comp: |ptab|::RankCompSpan,
-        mode: u64,
         subst_did: u64,
         subst_ca: u64,
         err_pos: u64,
@@ -266,7 +264,7 @@ machine lower_one_rank_comp(
         };
         let bty: u16 = |psi|::strip_domains(prog, lim.type_id);
         transition cur.val_id > 0 && bty == |psi|::strip_domains(prog, cur.type_id) {
-            true -> |lcor|::emit_val_inst_local(|psi|::OP_SUB_TRAP, bty, lim.val_id, cur.val_id, mode, err_pos, ir),
+            true -> |lcor|::emit_val_inst_local(|psi|::OP_SUB_TRAP, bty, lim.val_id, cur.val_id, |psi|::ARITH_SAT, err_pos, ir),
             _ -> 0
         }
     }

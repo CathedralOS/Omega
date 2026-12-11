@@ -22,7 +22,7 @@ public const POOL_CAP: u64 = 262144;
 public const STREAM_WIN_CAP: u64 = POOL_CAP - META_CAP;
 public const STREAM_READ_CHUNK: u64 = 65536;
 public const STREAM_WIN_CHUNK_LIMIT: u64 = STREAM_WIN_CAP - STREAM_READ_CHUNK;
-public const MAX_PKG_ROOTS: u64 = 16;
+public const MAX_PKG_ROOTS: u64 = 32;
 public const MAX_LOADED_FILES: u64 = 256;
 public const MAX_BUILD_CHAIN_DEPTH: u64 = 128;
 public const PATH_BUF_CAP: u64 = 512;
@@ -97,11 +97,11 @@ public data ProjectPool {
 
     // Package roots (0 = PKG_ROOT, 1..pkg_count-1 = path/bundled deps)
     pkg_count: u64;
-    pkg_name_start: [u64; 16];
-    pkg_name_len: [u64; 16];
-    pkg_dir_start: [u64; 16];
-    pkg_dir_len: [u64; 16];
-    pkg_is_bundled: [u8; 16];
+    pkg_name_start: [u64; 32];
+    pkg_name_len: [u64; 32];
+    pkg_dir_start: [u64; 32];
+    pkg_dir_len: [u64; 32];
+    pkg_is_bundled: [u8; 32];
 
     // Loaded files (0..file_count-1), deduplicated by (pkg_id, logical_path)
     file_count: u64;

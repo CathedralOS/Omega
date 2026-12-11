@@ -2574,7 +2574,7 @@ public machine reset_modules(
     )
         terminates?
     {
-        transition i <= lim && i < 32 {
+        transition i <= lim && i < |ptab|::MAX_PACKAGE_EDGES {
             true -> step_d(m, i, lim),
             _ -> {
             }
@@ -2585,7 +2585,7 @@ public machine reset_modules(
         i: u64,
         lim: u64
     )
-        requires i < 32
+        requires i < |ptab|::MAX_PACKAGE_EDGES
         terminates?
     {
         m.dep_from_pkg[i] = 0;
@@ -2689,7 +2689,7 @@ public machine resolve_pkg_dep(
     ) -> u16
         terminates?
     {
-        transition i <= prog.mods.dep_count && i < 32 {
+        transition i <= prog.mods.dep_count && i < |ptab|::MAX_PACKAGE_EDGES {
             true -> step(src, prog, from_pkg, rs, rl, i),
             _ -> |ptab|::PKG_INVALID
         }
@@ -2702,7 +2702,7 @@ public machine resolve_pkg_dep(
         rl: u64,
         i: u64
     ) -> u16
-        requires i < 32
+        requires i < |ptab|::MAX_PACKAGE_EDGES
         terminates?
     {
         transition prog.mods.dep_from_pkg[i] == from_pkg && |ptab|::spans_equal_arena(src, prog.mods.dep_name_start[i], prog.mods.dep_name_len[i], rs, rl) {
