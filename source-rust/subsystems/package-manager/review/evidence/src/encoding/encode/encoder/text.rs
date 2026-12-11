@@ -217,9 +217,56 @@ impl<'text> Writer<'text> {
         self.position = end;
     }
 
+    fn append_parts(&mut self, parts: &[&str]) {
+        if self.error.is_some() {
+            return;
+        }
+        if self.expected.is_some() {
+            for part in parts {
+                self.append(part);
+            }
+            return;
+        }
+        let mut total = 0usize;
+        for part in parts {
+            let Some(next) = total.checked_add(part.len()) else {
+                self.fail("package policy text exceeds its byte ceiling");
+                return;
+            };
+            total = next;
+        }
+        let Some(end) = self
+            .position
+            .checked_add(total)
+            .filter(|end| *end <= self.maximum)
+        else {
+            self.fail("package policy text exceeds its byte ceiling");
+            return;
+        };
+        if !self.measure_only {
+            if self.output.capacity() - self.output.len() < total
+                && self.output.try_reserve(total).is_err()
+            {
+                self.fail("package policy text allocation failed");
+                return;
+            }
+            for part in parts {
+                self.output.push_str(part);
+            }
+        }
+        self.position = end;
+    }
+
     fn indent(&mut self) {
         const SPACES: &str = "                                                                ";
         let mut remaining = self.depth * 2;
+        if remaining == 0 {
+            return;
+        }
+        if remaining <= SPACES.len() {
+            self.append(&SPACES[..remaining]);
+            return;
+        }
         while remaining > 0 {
             let chunk = remaining.min(SPACES.len());
             self.append(&SPACES[..chunk]);
@@ -227,8 +274,7 @@ impl<'text> Writer<'text> {
         }
     }
 
-    fn append_u64_decimal(&mut self, mut value: u64, suffix: Option<u8>) {
-        let mut buf = [0u8; 21];
+    fn format_u64_decimal(mut value: u64, suffix: Option<u8>, buf: &mut [u8; 21]) -> &str {
         let mut start = 20usize;
         if let Some(byte) = suffix {
             buf[20] = byte;
@@ -244,11 +290,10 @@ impl<'text> Writer<'text> {
                 value /= 10;
             }
         }
-        self.append(from_utf8(&buf[start..end]).expect("ASCII digits"));
+        from_utf8(&buf[start..end]).expect("ASCII digits")
     }
 
-    fn open(&mut self, permits_scalar: bool) {
-        self.append(" {\n");
+    fn push_scope(&mut self, permits_scalar: bool) {
         if self.depth == MAXIMUM_MARKUP_DEPTH {
             self.fail("package policy text exceeds its markup nesting ceiling");
             return;
@@ -279,10 +324,8 @@ impl<'text> Writer<'text> {
             self.fail("package policy text has an invalid authored field label");
         }
         self.indent();
-        self.append(kind);
-        self.append(" ");
-        self.append(name);
-        self.open(kind == "field");
+        self.append_parts(&[kind, " ", name, " {\n"]);
+        self.push_scope(kind == "field");
     }
 
     fn scalar(&mut self) {
@@ -302,16 +345,16 @@ impl<'text> Writer<'text> {
 
     pub(in crate::encoding) fn unsigned_number(&mut self, kind: &'static str, value: u64) {
         self.scalar();
-        self.append(kind);
-        self.append(" ");
-        self.append_u64_decimal(value, Some(b'\n'));
+        let mut buf = [0u8; 21];
+        let digits = Self::format_u64_decimal(value, Some(b'\n'), &mut buf);
+        self.append_parts(&[kind, " ", digits]);
     }
 
     pub(in crate::encoding) fn signed_number(&mut self, kind: &'static str, value: i64) {
         self.scalar();
-        self.append(kind);
-        self.append(if value < 0 { " -" } else { " " });
-        self.append_u64_decimal(value.unsigned_abs(), Some(b'\n'));
+        let mut buf = [0u8; 21];
+        let digits = Self::format_u64_decimal(value.unsigned_abs(), Some(b'\n'), &mut buf);
+        self.append_parts(&[kind, if value < 0 { " -" } else { " " }, digits]);
     }
 
     pub(in crate::encoding) fn boolean(&mut self, value: bool) {
@@ -324,30 +367,30 @@ impl<'text> Writer<'text> {
             self.fail("package policy text has an invalid authored variant label");
         }
         self.scalar();
-        self.append("tag ");
-        self.append(name);
-        self.append(" ");
-        self.append_u64_decimal(u64::from(value), Some(b'\n'));
+        let mut buf = [0u8; 21];
+        let digits = Self::format_u64_decimal(u64::from(value), Some(b'\n'), &mut buf);
+        self.append_parts(&["tag ", name, " ", digits]);
     }
 
     pub(in crate::encoding) fn sequence(&mut self, count: u64) {
         self.scalar();
-        self.append("sequence ");
-        self.append_u64_decimal(count, None);
-        self.open(false);
+        let mut buf = [0u8; 21];
+        let digits = Self::format_u64_decimal(count, None, &mut buf);
+        self.append_parts(&["sequence ", digits, " {\n"]);
+        self.push_scope(false);
     }
 
     pub(in crate::encoding) fn item(&mut self) {
         self.indent();
-        self.append("item");
-        self.open(true);
+        self.append("item {\n");
+        self.push_scope(true);
     }
 
     pub(in crate::encoding) fn option(&mut self, present: bool) {
         self.scalar();
         if present {
-            self.append("option some");
-            self.open(true);
+            self.append("option some {\n");
+            self.push_scope(true);
         } else {
             self.append("option none\n");
         }
@@ -357,18 +400,17 @@ impl<'text> Writer<'text> {
         const HEX: &[u8; 16] = b"0123456789abcdef";
         self.scalar();
         if kind == "fixed" && value.len() == 32 {
-            self.append("digest ");
-            let mut hex = [0u8; 65];
+            let mut buf = [0u8; 72];
+            buf[..7].copy_from_slice(b"digest ");
             for (index, &byte) in value.iter().enumerate() {
-                hex[index * 2] = HEX[usize::from(byte >> 4)];
-                hex[index * 2 + 1] = HEX[usize::from(byte & 0x0f)];
+                buf[7 + index * 2] = HEX[usize::from(byte >> 4)];
+                buf[7 + index * 2 + 1] = HEX[usize::from(byte & 0x0f)];
             }
-            hex[64] = b'\n';
-            self.append(from_utf8(&hex).expect("hex ASCII"));
+            buf[71] = b'\n';
+            self.append(from_utf8(&buf).expect("hex ASCII"));
             return;
         }
-        self.append(kind);
-        self.append(" \"");
+        self.append_parts(&[kind, " \""]);
         let mut run_start = 0usize;
         for (index, &byte) in value.iter().enumerate() {
             let needs_escape = matches!(byte, b'"' | b'\\') || !(0x20..=0x7e).contains(&byte);

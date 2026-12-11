@@ -1,0 +1,159 @@
+// Functional tests for `pm_review_evidence_rows_and_text`.
+
+use review_evidence_rows_and_text.omg as re;
+
+public data Bufs {
+    rows: [|re|::RowCoord; 4];
+    writer: |re|::TextWriterState;
+    budget: |re|::EncoderBudget;
+}
+
+public trait ReviewEvidenceRowsAndTextTests {
+    machine run(
+        bufs: @mutable Bufs
+    )
+        crashes? Trap;
+}
+
+public data TestFn = machine(bufs: @mutable Bufs) crashes? Trap;
+
+public machine with_bufs<const Test: TestFn>()
+    crashes? Trap
+{
+    mutable bufs: Bufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_policy_row_classification_and_ordering(
+    bufs: @mutable Bufs
+)
+    satisfies ReviewEvidenceRowsAndTextTests::run
+    crashes? Trap
+{
+    require_true(|re|::is_valid_row_kind_tag(|re|::ROW_HEADER));
+    require_true(|re|::is_valid_row_kind_tag(|re|::ROW_PUBLIC_MATHEMATICAL_DEFINITION));
+    require_true(!|re|::is_valid_row_kind_tag(23));
+    require_true(!|re|::is_valid_row_kind_tag(30));
+
+    require_true(|re|::row_kind_requires_runtime_consent(|re|::ROW_TERMINAL_PERMISSION));
+    require_true(|re|::row_kind_requires_runtime_consent(|re|::ROW_COMPONENT_ASSUMPTION));
+    require_true(!|re|::row_kind_requires_runtime_consent(|re|::ROW_DOMAIN_ISSUANCE));
+
+    require_true(|re|::row_kind_retained_in_acceptance(|re|::ROW_DOMAIN_ISSUANCE, false));
+    require_true(!|re|::row_kind_retained_in_acceptance(|re|::ROW_HEADER, false));
+    require_true(|re|::row_kind_retained_in_acceptance(|re|::ROW_HEADER, true));
+
+    require_true(|re|::row_kind_audit_recommended_on_change(|re|::ROW_NATIVE_BINDING));
+    require_true(!|re|::row_kind_audit_recommended_on_change(|re|::ROW_CALLABLE));
+    require_true(|re|::row_kind_change_audit(|re|::ROW_CALLABLE, true, false));
+    require_true(!|re|::row_kind_change_audit(|re|::ROW_CALLABLE, false, false));
+
+    require_true(|re|::is_valid_intrinsic_tag_code(0));
+    require_true(|re|::is_valid_intrinsic_tag_code(17));
+    require_true(!|re|::is_valid_intrinsic_tag_code(18));
+
+    // Baseline schema promotion
+    require_true(|re|::select_row_baseline_schema(61, false, false) == 61);
+    require_true(|re|::select_row_baseline_schema(61, false, true) == 66);
+    require_true(|re|::select_row_baseline_schema(61, true, true) == 72);
+    require_true(|re|::select_row_baseline_schema(79, true, true) == 79);
+
+    // Strictly ordered row coordinates fast-path check
+    bufs.rows[0] = |re|::RowCoord { kind_tag: 1, key_hash: 10 };
+    bufs.rows[1] = |re|::RowCoord { kind_tag: 1, key_hash: 20 };
+    bufs.rows[2] = |re|::RowCoord { kind_tag: 8, key_hash: 5 };
+    bufs.rows[3] = |re|::RowCoord { kind_tag: 25, key_hash: 1 };
+    require_true(|re|::rows_already_strictly_ordered(@bufs.rows[..]));
+
+    // Duplicate coordinate fails strict order check
+    bufs.rows[1] = |re|::RowCoord { kind_tag: 1, key_hash: 10 };
+    require_true(!|re|::rows_already_strictly_ordered(@bufs.rows[..]));
+
+    // Limit clamping respects format defaults
+    let huge: |re|::RowLimits = |re|::RowLimits {
+        maximum_rows: 999999,
+        maximum_owned_bytes: 999999999,
+        maximum_sequence_elements: 999999999,
+        maximum_depth: 9999,
+        maximum_key_bytes: 999999999,
+        maximum_canonical_bytes: 999999999,
+        maximum_text_bytes: 999999999
+    };
+    let clamped: |re|::RowLimits = |re|::clamp_row_limits(huge);
+    require_true(clamped.maximum_rows == |re|::DEFAULT_MAX_ROWS);
+    require_true(clamped.maximum_depth == |re|::DEFAULT_MAX_DEPTH);
+}
+
+machine test_text_writer_and_encoder_budgets(
+    bufs: @mutable Bufs
+)
+    satisfies ReviewEvidenceRowsAndTextTests::run
+    crashes? Trap
+{
+    require_true(|re|::is_valid_markup_label("binary_format"));
+    require_true(|re|::is_valid_markup_label("u8"));
+    require_true(!|re|::is_valid_markup_label(""));
+    require_true(!|re|::is_valid_markup_label("9bad"));
+    require_true(!|re|::is_valid_markup_label("BadCase"));
+    require_true(!|re|::is_valid_markup_label("bad-dash"));
+
+    // Quoted ASCII escaping lengths: "a\"b\\c\n" -> 1 + 2 + 1 + 2 + 1 + 4 = 11
+    let sample: @[u8] = "a\"b\\c\n";
+    require_true(|re|::quoted_ascii_escaped_len(sample) == 11);
+
+    // Valid field scope -> single scalar -> close scope -> finish OK
+    bufs.writer.position = 0;
+    bufs.writer.maximum = 1024;
+    bufs.writer.depth = 0;
+    bufs.writer.error = |re|::TEXT_OK;
+    |re|::text_writer_open_scope(@mutable bufs.writer, true);
+    |re|::text_writer_begin_scalar(@mutable bufs.writer);
+    |re|::text_writer_close_scope(@mutable bufs.writer);
+    require_true(|re|::text_writer_finish_status(bufs.writer) == |re|::TEXT_OK);
+
+    // Second scalar inside same field fails with compound error
+    |re|::text_writer_open_scope(@mutable bufs.writer, true);
+    |re|::text_writer_begin_scalar(@mutable bufs.writer);
+    |re|::text_writer_begin_scalar(@mutable bufs.writer);
+    require_true(|re|::text_writer_finish_status(bufs.writer) == |re|::TEXT_ERR_COMPOUND_NEEDS_FIELDS);
+
+    // Unclosed scope fails with trailing structure
+    bufs.writer.position = 0;
+    bufs.writer.depth = 0;
+    bufs.writer.error = |re|::TEXT_OK;
+    |re|::text_writer_open_scope(@mutable bufs.writer, false);
+    require_true(|re|::text_writer_finish_status(bufs.writer) == |re|::TEXT_ERR_TRAILING_STRUCTURE);
+
+    // Encoder budget & nesting checks
+    bufs.budget.encoded_bytes = 0;
+    bufs.budget.maximum_bytes = 16;
+    bufs.budget.exceeded = false;
+    bufs.budget.remaining_elements = 3;
+    bufs.budget.depth = 0;
+    bufs.budget.maximum_depth = 2;
+
+    |re|::encoder_append_bytes(@mutable bufs.budget, 10);
+    require_true(!bufs.budget.exceeded && bufs.budget.encoded_bytes == 10);
+    |re|::encoder_append_bytes(@mutable bufs.budget, 7);
+    require_true(bufs.budget.exceeded);
+
+    require_true(|re|::encoder_enter_nested(@mutable bufs.budget));
+    require_true(|re|::encoder_enter_nested(@mutable bufs.budget));
+    require_true(!|re|::encoder_enter_nested(@mutable bufs.budget));
+    require_true(|re|::encoder_consume_elements(@mutable bufs.budget, 1));
+    require_true(!|re|::encoder_consume_elements(@mutable bufs.budget, 1));
+}

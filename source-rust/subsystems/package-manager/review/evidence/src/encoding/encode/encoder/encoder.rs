@@ -234,19 +234,23 @@ impl<'text> Encoder<'text> {
         self.append(&count.to_le_bytes());
         if let Some(text) = &mut self.text {
             text.sequence(count);
-        }
-        for index in 0..length {
-            if let Some(text) = &mut self.text {
-                text.item();
+            for index in 0..length {
+                if let Some(text) = &mut self.text {
+                    text.item();
+                }
+                let result = encode_value(self, index);
+                if let Some(text) = &mut self.text {
+                    text.end();
+                }
+                result?;
             }
-            let result = encode_value(self, index);
             if let Some(text) = &mut self.text {
                 text.end();
             }
-            result?;
-        }
-        if let Some(text) = &mut self.text {
-            text.end();
+        } else {
+            for index in 0..length {
+                encode_value(self, index)?;
+            }
         }
         self.check()
     }

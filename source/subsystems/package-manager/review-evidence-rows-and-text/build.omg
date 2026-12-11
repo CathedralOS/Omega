@@ -1,0 +1,8 @@
+use review_evidence_rows_and_text_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "pm_review_evidence_rows_and_text" };
+    _ = builder.tests.group::<|test|::ReviewEvidenceRowsAndTextTests::run, |test|::with_bufs>();
+}
