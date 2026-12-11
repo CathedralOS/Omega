@@ -122,6 +122,19 @@ fn finalize_const_expression_operators(
         AuthoredDeclarationSelectionKind as Kind, AuthoredDeclarationSelectionLateBinding as Late,
         AuthoredDeclarationSelectionTarget as Target,
     };
+    if !program.expression_table.expression_is_valid(root)
+        || !matches!(
+            program.expression_table.expression(root),
+            ExpressionNode::Binary(_)
+                | ExpressionNode::Unary(_)
+                | ExpressionNode::Cast(_)
+                | ExpressionNode::StructLiteral(_)
+                | ExpressionNode::ArrayLiteral(_)
+                | ExpressionNode::Call(_)
+        )
+    {
+        return;
+    }
     let mut pending = vec![root];
     let mut occurrences = Vec::new();
     while let Some(handle) = pending.pop() {
@@ -371,69 +384,81 @@ fn settle_domain_indices(
 /// application view is independent of the argument being settled.
 fn mentions(
     program: &TypedTrees,
-    reference: TypeReferenceHandle,
+    mut reference: TypeReferenceHandle,
     argument: TypeReferenceHandle,
-    depth: usize,
+    mut depth: usize,
 ) -> Result<bool, String> {
-    if reference == argument {
-        return Ok(true);
-    }
-    if reference == TypeReferenceHandle::invalid() {
-        return Ok(false);
-    }
-    if !program
-        .type_reference_table
-        .contains_type_reference(reference)
-    {
-        return Err("data application has a stale type dependency".into());
-    }
-    if depth > 64 {
-        return Err("data application has an excessively deep type dependency".into());
-    }
-    let mentions = |child: &TypeReferenceHandle| mentions(program, *child, argument, depth + 1);
-    match program.type_reference_table.type_reference(reference) {
-        TypeReferenceNode::Reference { referee, .. } => mentions(referee),
-        TypeReferenceNode::Slice { element_type } => mentions(element_type),
-        TypeReferenceNode::Constrained { base_type, .. } => mentions(base_type),
-        TypeReferenceNode::FixedArray {
-            element_type,
-            length,
-        } => {
-            if let FixedArrayLength::Expression(extent) = length
-                && mentions(extent)?
-            {
-                return Ok(true);
-            }
-            mentions(element_type)
+    loop {
+        if reference == argument {
+            return Ok(true);
         }
-        TypeReferenceNode::Generic { arguments, .. } => program
+        if reference == TypeReferenceHandle::invalid() {
+            return Ok(false);
+        }
+        if !program
             .type_reference_table
-            .type_reference_handles(*arguments)
-            .iter()
-            .try_fold(
-                false,
-                |found, child| {
-                    if found { Ok(true) } else { mentions(child) }
-                },
-            ),
-        TypeReferenceNode::Callable { contract } => {
-            let signature = &program
-                .declared_callable_contract(*contract)
-                .map_err(str::to_owned)?
-                .signature;
-            crate::source_state::references::signature_type_inputs(program, signature)
-                .types
-                .iter()
-                .try_fold(
-                    false,
-                    |found, child| {
-                        if found { Ok(true) } else { mentions(child) }
-                    },
-                )
+            .contains_type_reference(reference)
+        {
+            return Err("data application has a stale type dependency".into());
         }
-        TypeReferenceNode::Named { .. }
-        | TypeReferenceNode::ConstExpression(_)
-        | TypeReferenceNode::Unit => Ok(false),
+        if depth > 64 {
+            return Err("data application has an excessively deep type dependency".into());
+        }
+        match program.type_reference_table.type_reference(reference) {
+            TypeReferenceNode::Reference { referee, .. } => {
+                reference = *referee;
+                depth += 1;
+            }
+            TypeReferenceNode::Slice { element_type } => {
+                reference = *element_type;
+                depth += 1;
+            }
+            TypeReferenceNode::Constrained { base_type, .. } => {
+                reference = *base_type;
+                depth += 1;
+            }
+            TypeReferenceNode::FixedArray {
+                element_type,
+                length,
+            } => {
+                if let FixedArrayLength::Expression(extent) = length
+                    && mentions(program, *extent, argument, depth + 1)?
+                {
+                    return Ok(true);
+                }
+                reference = *element_type;
+                depth += 1;
+            }
+            TypeReferenceNode::Generic { arguments, .. } => {
+                for child in program
+                    .type_reference_table
+                    .type_reference_handles(*arguments)
+                {
+                    if mentions(program, *child, argument, depth + 1)? {
+                        return Ok(true);
+                    }
+                }
+                return Ok(false);
+            }
+            TypeReferenceNode::Callable { contract } => {
+                let signature = &program
+                    .declared_callable_contract(*contract)
+                    .map_err(str::to_owned)?
+                    .signature;
+                for child in
+                    &crate::source_state::references::signature_type_inputs(program, signature)
+                        .types
+                {
+                    if mentions(program, *child, argument, depth + 1)? {
+                        return Ok(true);
+                    }
+                }
+                return Ok(false);
+            }
+            TypeReferenceNode::Named { .. }
+            | TypeReferenceNode::ConstExpression(_)
+            | TypeReferenceNode::Unit => return Ok(false),
+        }
     }
 }
 

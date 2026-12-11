@@ -1,0 +1,173 @@
+public data TypeArgKind [copy] {
+    case Reference;
+    case Constrained;
+    case FixedArray;
+    case Slice;
+    case Named;
+    case Generic;
+    case Other;
+}
+
+public data TypeArgNode [copy] {
+    kind: TypeArgKind;
+    valid: bool;
+    inner: u32;
+    symbol: u32;
+    has_lifetime_owner: bool;
+    lifetime_owner: u32;
+    supplied_lifetimes: u64;
+    supplied_params: u64;
+}
+
+public data DeclArity [copy] {
+    known: bool;
+    expected_lifetimes: u64;
+    expected_params: u64;
+}
+
+public data ArityCheckOutcome [copy] {
+    case Ok;
+    case MissingOrCyclic;
+    case WrongArity;
+}
+
+public data TypeArgResult [copy] {
+    outcome: ArityCheckOutcome;
+    resolved_owner: u32;
+}
+
+public data ActiveRevisitOutcome [copy] {
+    case Enter;
+    case ReuseRetainedClosed;
+    case ReuseRetainedOpen;
+    case CyclicError;
+}
+
+machine check_head_arity(
+    decls: @[DeclArity],
+    symbol: u32,
+    supplied_lifetimes: u64,
+    supplied_params: u64,
+    owner: u32
+) -> TypeArgResult {
+    let slot: u64 = symbol as u64;
+    match slot < decls.length {
+        false -> TypeArgResult { outcome: ArityCheckOutcome::Ok, resolved_owner: owner },
+        true -> {
+            let decl: DeclArity = decls[slot];
+            match decl.known {
+                false -> TypeArgResult { outcome: ArityCheckOutcome::Ok, resolved_owner: owner },
+                true ->
+                    match decl.expected_lifetimes == supplied_lifetimes && decl.expected_params == supplied_params {
+                        true -> TypeArgResult { outcome: ArityCheckOutcome::Ok, resolved_owner: owner },
+                        false -> TypeArgResult {
+                                outcome: ArityCheckOutcome::WrongArity,
+                                resolved_owner: owner
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine check_type_arg_loop(
+    nodes: @[TypeArgNode],
+    decls: @[DeclArity],
+    reference: u32,
+    owner: u32,
+    remaining: u64
+) -> TypeArgResult
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> TypeArgResult {
+                outcome: ArityCheckOutcome::MissingOrCyclic,
+                resolved_owner: owner
+            },
+        false -> {
+            let slot: u64 = reference as u64;
+            match slot < nodes.length {
+                false -> TypeArgResult {
+                        outcome: ArityCheckOutcome::MissingOrCyclic,
+                        resolved_owner: owner
+                    },
+                true -> {
+                    let node: TypeArgNode = nodes[slot];
+                    match node.valid {
+                        false -> TypeArgResult {
+                                outcome: ArityCheckOutcome::MissingOrCyclic,
+                                resolved_owner: owner
+                            },
+                        true -> {
+                            let next_owner: u32 = match node.has_lifetime_owner {
+                                true -> node.lifetime_owner,
+                                false -> owner
+                            };
+                            let k: TypeArgKind = node.kind;
+                            match k {
+                                TypeArgKind::Reference -> check_type_arg_loop(nodes, decls, node.inner, next_owner, remaining - 1u64),
+                                TypeArgKind::Constrained -> check_type_arg_loop(nodes, decls, node.inner, next_owner, remaining - 1u64),
+                                TypeArgKind::FixedArray -> check_type_arg_loop(nodes, decls, node.inner, next_owner, remaining - 1u64),
+                                TypeArgKind::Slice -> check_type_arg_loop(nodes, decls, node.inner, next_owner, remaining - 1u64),
+                                TypeArgKind::Named -> check_head_arity(decls, node.symbol, 0u64, 0u64, next_owner),
+                                TypeArgKind::Generic -> check_head_arity(decls, node.symbol, node.supplied_lifetimes, node.supplied_params, next_owner),
+                                TypeArgKind::Other -> TypeArgResult { outcome: ArityCheckOutcome::Ok, resolved_owner: next_owner }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine check_type_argument_arity(
+    nodes: @[TypeArgNode],
+    decls: @[DeclArity],
+    reference: u32,
+    initial_owner: u32
+) -> TypeArgResult {
+    check_type_arg_loop(nodes, decls, reference, initial_owner, nodes.length)
+}
+
+machine active_contains(
+    active: @[u32],
+    len: u64,
+    target: u32,
+    idx: u64
+) -> bool
+    requires idx <= len && len <= active.length
+    terminates by len - idx
+{
+    match idx == len {
+        true -> false,
+        false ->
+            match active[idx] == target {
+                true -> true,
+                false -> active_contains(active, len, target, idx + 1u64)
+            }
+    }
+}
+
+public machine classify_active_reference_revisit(
+    active_refs: @[u32],
+    active_len: u64,
+    reference: u32,
+    has_retained_view: bool,
+    retained_is_closed: bool
+) -> ActiveRevisitOutcome
+    requires active_len <= active_refs.length
+{
+    match active_contains(active_refs, active_len, reference, 0u64) {
+        false -> ActiveRevisitOutcome::Enter,
+        true ->
+            match has_retained_view {
+                false -> ActiveRevisitOutcome::CyclicError,
+                true ->
+                    match retained_is_closed {
+                        true -> ActiveRevisitOutcome::ReuseRetainedClosed,
+                        false -> ActiveRevisitOutcome::ReuseRetainedOpen
+                    }
+            }
+    }
+}
