@@ -11,24 +11,27 @@ pub(super) fn produce(container: &ObjectEmissionInput) -> Result<Vec<ObjectPortE
         .port_writes
         .as_ref()
         .map_err(|reason| Error::Mismatch(reason))?;
-    let mut effects = Vec::new();
+    let mut effects = Vec::with_capacity(origins.len());
+    let mut spans = Vec::new();
     for placed in &container.text_section().functions {
         let fragment = source::fragments(container)
             .function(placed.machine)
             .ok_or(Error::Mismatch(
                 "port event lost its current function fragment",
             ))?;
-        append_function_effects(
+        append_function_effects_with_spans(
             origins.iter().filter(|row| row.machine == placed.machine),
             fragment,
             source::publication_function(container, placed.machine)?,
             placed.section_offset,
+            &mut spans,
             &mut effects,
         )?;
     }
     Ok(effects)
 }
 
+#[cfg(test)]
 fn append_function_effects<'input>(
     instructions: impl IntoIterator<Item = &'input machine_code::function_metadata::PhysicalPortWrite>,
     fragment: &machine_code::FunctionFragment,
@@ -36,14 +39,37 @@ fn append_function_effects<'input>(
     section_offset: u64,
     effects: &mut Vec<ObjectPortEffect>,
 ) -> Result<(), Error> {
+    let mut spans = Vec::new();
+    append_function_effects_with_spans(
+        instructions,
+        fragment,
+        publication,
+        section_offset,
+        &mut spans,
+        effects,
+    )
+}
+
+fn append_function_effects_with_spans<'input, 'frag>(
+    instructions: impl IntoIterator<Item = &'input machine_code::function_metadata::PhysicalPortWrite>,
+    fragment: &'frag machine_code::FunctionFragment,
+    publication: &target_vocabulary::NativeFunctionPublication,
+    section_offset: u64,
+    spans: &mut Vec<&'frag machine_code::FunctionFragmentInstructionSpan>,
+    effects: &mut Vec<ObjectPortEffect>,
+) -> Result<(), Error> {
     if fragment.machine != publication.machine {
         return Err(Error::Mismatch("port event has another function owner"));
     }
-    let mut spans: Vec<_> = fragment
-        .instructions()
-        .filter(|span| span.alternative.family == MachineAlternativeFamily::PortWrite)
-        .collect();
-    spans.sort_unstable_by_key(|span| span.instruction);
+    spans.clear();
+    spans.extend(
+        fragment
+            .instructions()
+            .filter(|span| span.alternative.family == MachineAlternativeFamily::PortWrite),
+    );
+    if !spans.is_sorted_by_key(|span| span.instruction) {
+        spans.sort_unstable_by_key(|span| span.instruction);
+    }
     if spans
         .windows(2)
         .any(|rows| rows[0].instruction == rows[1].instruction)
@@ -93,7 +119,9 @@ fn append_function_effects<'input>(
         return Err(Error::Mismatch("port event has an unowned selected span"));
     }
     // Preserve authored order even when native block placement changes.
-    effects[start..].sort_unstable_by_key(|row| row.effect.operation_ordinal);
+    if !effects[start..].is_sorted_by_key(|row| row.effect.operation_ordinal) {
+        effects[start..].sort_unstable_by_key(|row| row.effect.operation_ordinal);
+    }
     if effects[start..]
         .windows(2)
         .any(|rows| rows[0].effect.operation_ordinal == rows[1].effect.operation_ordinal)

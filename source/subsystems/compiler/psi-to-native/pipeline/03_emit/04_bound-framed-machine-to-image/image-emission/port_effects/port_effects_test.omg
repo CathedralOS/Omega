@@ -1,0 +1,139 @@
+use port_effects.omg as pe;
+
+public trait PortEffectsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine empty_effect(
+) -> |pe|::PlacedPortEffect {
+    |pe|::PlacedPortEffect {
+        machine_id: 0u64,
+        text_offset: 0u64,
+        operation_id: 0u64,
+        operation_ordinal: 0u64,
+        service_id: 0u64,
+        port: 0u64,
+        value: 0u64,
+        code_offset: 0u64,
+        byte_count: 0u64
+    }
+}
+
+public machine test_port_effect_placement_and_ordering()
+    satisfies PortEffectsTests::run
+    crashes? Trap
+{
+    // Native block layout places ordinal 5 before ordinal 2; output must restore authored order [2, 5].
+    let origins: [|pe|::PhysicalPortWrite; 2] = [
+        |pe|::PhysicalPortWrite {
+            machine_id: 7u64,
+            instruction_id: 10u64,
+            operation_id: 100u64,
+            operation_ordinal: 5u64,
+            service_id: 1u64,
+            port: 0x3f8u64,
+            value: 65u64
+        },
+        |pe|::PhysicalPortWrite {
+            machine_id: 7u64,
+            instruction_id: 20u64,
+            operation_id: 101u64,
+            operation_ordinal: 2u64,
+            service_id: 1u64,
+            port: 0x3f8u64,
+            value: 66u64
+        }
+    ];
+    let spans: [|pe|::PortWriteSpan; 2] = [
+        |pe|::PortWriteSpan {
+            instruction_id: 10u64,
+            is_port_write_variant_0: true,
+            single_provenance_op: true,
+            provenance_operation_id: 100u64,
+            code_offset: 4u64,
+            byte_count: 2u64
+        },
+        |pe|::PortWriteSpan {
+            instruction_id: 20u64,
+            is_port_write_variant_0: true,
+            single_provenance_op: true,
+            provenance_operation_id: 101u64,
+            code_offset: 12u64,
+            byte_count: 2u64
+        }
+    ];
+    mutable out: [|pe|::PlacedPortEffect; 2] = [empty_effect(), empty_effect()];
+    let res: |pe|::PortEffectsResult = |pe|::validate_and_place_port_effects(7u64, 32u64, @origins[..], @spans[..], @mutable out[..]);
+    assert_true(res.status == |pe|::STATUS_OK && res.count == 2u64);
+    assert_true(out[0].operation_ordinal == 2u64 && out[0].text_offset == 44u64);
+    assert_true(out[1].operation_ordinal == 5u64 && out[1].text_offset == 36u64);
+
+    // Unowned extra span rejects.
+    let extra_spans: [|pe|::PortWriteSpan; 3] = [
+        spans[0],
+        spans[1],
+        |pe|::PortWriteSpan {
+            instruction_id: 30u64,
+            is_port_write_variant_0: true,
+            single_provenance_op: true,
+            provenance_operation_id: 102u64,
+            code_offset: 20u64,
+            byte_count: 2u64
+        }
+    ];
+    let unowned: |pe|::PortEffectsResult = |pe|::validate_and_place_port_effects(7u64, 32u64, @origins[..], @extra_spans[..], @mutable out[..]);
+    assert_true(unowned.status == |pe|::ERR_UNOWNED_SPAN);
+
+    // Duplicate operation ordinal rejects.
+    let dup_origins: [|pe|::PhysicalPortWrite; 2] = [
+        origins[0],
+        |pe|::PhysicalPortWrite {
+            machine_id: 7u64,
+            instruction_id: 20u64,
+            operation_id: 101u64,
+            operation_ordinal: 5u64,
+            service_id: 1u64,
+            port: 0x3f8u64,
+            value: 66u64
+        }
+    ];
+    let dup_ord: |pe|::PortEffectsResult = |pe|::validate_and_place_port_effects(7u64, 32u64, @dup_origins[..], @spans[..], @mutable out[..]);
+    assert_true(dup_ord.status == |pe|::ERR_DUPLICATE_ORDINAL);
+}
+
+public machine test_native_code_layout_selections()
+    satisfies PortEffectsTests::run
+    crashes? Trap
+{
+    let rows: [|pe|::ImageAddressRow; 3] = [
+        |pe|::ImageAddressRow { is_native_code_layout: false, address_id: 1u64 },
+        |pe|::ImageAddressRow { is_native_code_layout: true, address_id: 10u64 },
+        |pe|::ImageAddressRow { is_native_code_layout: true, address_id: 20u64 }
+    ];
+    let pool_ok: [u64; 2] = [10u64, 20u64];
+    let pool_bad: [u64; 2] = [10u64, 21u64];
+    let empty_pool: [u64; 0] = [];
+
+    assert_true(|pe|::validate_native_code_layout_selections(@rows[..], true, @pool_ok[..], 64u64, 64u64, 128u64, true) == |pe|::STATUS_OK);
+    assert_true(|pe|::validate_native_code_layout_selections(@rows[..], true, @pool_ok[..], 64u64, 64u64, 128u64, false) == |pe|::ERR_MISSING_SELECTION_INDEX);
+    assert_true(|pe|::validate_native_code_layout_selections(@rows[..], true, @pool_bad[..], 64u64, 64u64, 128u64, true) == |pe|::ERR_METADATA_MISMATCH);
+    assert_true(|pe|::validate_native_code_layout_selections(@rows[..], false, @empty_pool[..], 0u64, 64u64, 64u64, false) == |pe|::ERR_METADATA_ABSENT);
+
+    let no_layout_rows: [|pe|::ImageAddressRow; 1] = [|pe|::ImageAddressRow { is_native_code_layout: false, address_id: 1u64 }];
+    assert_true(|pe|::validate_native_code_layout_selections(@no_layout_rows[..], false, @empty_pool[..], 0u64, 64u64, 64u64, false) == |pe|::STATUS_OK);
+}
