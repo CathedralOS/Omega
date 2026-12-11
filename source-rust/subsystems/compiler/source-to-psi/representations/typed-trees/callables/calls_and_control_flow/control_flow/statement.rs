@@ -33,12 +33,12 @@ impl LocalSymbolIndex {
             return None;
         }
         let mask = self.slots.len() - 1;
-        let mut idx = Self::hash_symbol(symbol) & mask;
-        while let Some((existing, rows)) = &self.slots[idx] {
+        let mut slot_index = Self::hash_symbol(symbol) & mask;
+        while let Some((existing, rows)) = &self.slots[slot_index] {
             if *existing == symbol {
                 return Some(rows.as_slice());
             }
-            idx = (idx + 1) & mask;
+            slot_index = (slot_index + 1) & mask;
         }
         None
     }
@@ -48,12 +48,12 @@ impl LocalSymbolIndex {
             return None;
         }
         let mask = self.slots.len() - 1;
-        let mut idx = Self::hash_symbol(symbol) & mask;
-        while let Some((existing, _)) = &self.slots[idx] {
+        let mut slot_index = Self::hash_symbol(symbol) & mask;
+        while let Some((existing, _)) = &self.slots[slot_index] {
             if *existing == symbol {
-                return Some(&mut self.slots[idx].as_mut().expect("occupied slot").1);
+                return Some(&mut self.slots[slot_index].as_mut().expect("occupied slot").1);
             }
-            idx = (idx + 1) & mask;
+            slot_index = (slot_index + 1) & mask;
         }
         None
     }
@@ -63,16 +63,16 @@ impl LocalSymbolIndex {
             self.grow();
         }
         let mask = self.slots.len() - 1;
-        let mut idx = Self::hash_symbol(symbol) & mask;
-        while let Some((existing, _)) = &self.slots[idx] {
+        let mut slot_index = Self::hash_symbol(symbol) & mask;
+        while let Some((existing, _)) = &self.slots[slot_index] {
             if *existing == symbol {
-                return &mut self.slots[idx].as_mut().expect("occupied slot").1;
+                return &mut self.slots[slot_index].as_mut().expect("occupied slot").1;
             }
-            idx = (idx + 1) & mask;
+            slot_index = (slot_index + 1) & mask;
         }
-        self.slots[idx] = Some((symbol, Vec::new()));
+        self.slots[slot_index] = Some((symbol, Vec::new()));
         self.len += 1;
-        &mut self.slots[idx].as_mut().expect("inserted slot").1
+        &mut self.slots[slot_index].as_mut().expect("inserted slot").1
     }
 
     fn grow(&mut self) {
@@ -86,11 +86,11 @@ impl LocalSymbolIndex {
                 self.len -= 1;
                 continue;
             }
-            let mut idx = Self::hash_symbol(entry.0) & mask;
-            while next[idx].is_some() {
-                idx = (idx + 1) & mask;
+            let mut slot_index = Self::hash_symbol(entry.0) & mask;
+            while next[slot_index].is_some() {
+                slot_index = (slot_index + 1) & mask;
             }
-            next[idx] = Some(entry);
+            next[slot_index] = Some(entry);
         }
         self.slots = next;
     }

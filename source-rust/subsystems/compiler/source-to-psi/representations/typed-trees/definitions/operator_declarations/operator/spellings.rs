@@ -205,11 +205,11 @@ impl VisibleOperatorIndex {
         next.resize_with(new_cap, || None);
         let mask = new_cap - 1;
         for entry in self.slots.drain(..).flatten() {
-            let mut idx = Self::hash_key(entry.0) & mask;
-            while next[idx].is_some() {
-                idx = (idx + 1) & mask;
+            let mut slot_index = Self::hash_key(entry.0) & mask;
+            while next[slot_index].is_some() {
+                slot_index = (slot_index + 1) & mask;
             }
-            next[idx] = Some(entry);
+            next[slot_index] = Some(entry);
         }
         self.slots = next;
     }
@@ -256,12 +256,12 @@ impl VisibleOperatorIndex {
             self.grow();
         }
         let mask = self.slots.len() - 1;
-        let mut idx = Self::hash_key(key) & mask;
-        while let Some((existing, _)) = &self.slots[idx] {
+        let mut slot_index = Self::hash_key(key) & mask;
+        while let Some((existing, _)) = &self.slots[slot_index] {
             if *existing == key {
-                return &self.slots[idx].as_ref().expect("occupied row").1;
+                return &self.slots[slot_index].as_ref().expect("occupied row").1;
             }
-            idx = (idx + 1) & mask;
+            slot_index = (slot_index + 1) & mask;
         }
         let rows = program
             .operator_spelling_rows(spelling)
@@ -295,9 +295,9 @@ impl VisibleOperatorIndex {
                 })
             })
             .collect();
-        self.slots[idx] = Some((key, rows));
+        self.slots[slot_index] = Some((key, rows));
         self.len += 1;
-        &self.slots[idx].as_ref().expect("inserted row").1
+        &self.slots[slot_index].as_ref().expect("inserted row").1
     }
 
     pub fn resolve_spelling_for_operands<'program>(
