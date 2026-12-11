@@ -371,12 +371,13 @@ fn decode_identity_vec(
     if count == 0 {
         return Ok(Vec::new());
     }
+    let raw_bytes = reader.take(count * 4)?;
     let mut values = Vec::new();
     values
         .try_reserve_exact(count)
         .map_err(|_| CodecError::CollectionTooLong(label))?;
-    for _ in 0..count {
-        values.push(TerminalIdentityIndex(reader.u32()?));
+    for chunk in raw_bytes.as_chunks::<4>().0 {
+        values.push(TerminalIdentityIndex(u32::from_le_bytes(*chunk)));
     }
     Ok(values)
 }
@@ -386,12 +387,13 @@ fn decode_u32_vec(reader: &mut Reader<'_>, label: &'static str) -> Result<Vec<u3
     if count == 0 {
         return Ok(Vec::new());
     }
+    let raw_bytes = reader.take(count * 4)?;
     let mut values = Vec::new();
     values
         .try_reserve_exact(count)
         .map_err(|_| CodecError::CollectionTooLong(label))?;
-    for _ in 0..count {
-        values.push(reader.u32()?);
+    for chunk in raw_bytes.as_chunks::<4>().0 {
+        values.push(u32::from_le_bytes(*chunk));
     }
     Ok(values)
 }
@@ -404,12 +406,15 @@ fn decode_u32_pair_vec(
     if count == 0 {
         return Ok(Vec::new());
     }
+    let raw_bytes = reader.take(count * 8)?;
     let mut values = Vec::new();
     values
         .try_reserve_exact(count)
         .map_err(|_| CodecError::CollectionTooLong(label))?;
-    for _ in 0..count {
-        values.push((reader.u32()?, reader.u32()?));
+    for chunk in raw_bytes.as_chunks::<8>().0 {
+        let first = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+        let second = u32::from_le_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]);
+        values.push((first, second));
     }
     Ok(values)
 }

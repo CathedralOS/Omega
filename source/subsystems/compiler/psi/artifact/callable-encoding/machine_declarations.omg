@@ -16,6 +16,15 @@ public const CALLABLE_ERR_ZERO_IDENTITY: u8 = 7u8;
 
 public const IDENTITY_INDEX_ABSENT: u32 = 0u32;
 
+public const CRYPTO_ROUND_NONE: u8 = 0u8;
+public const CRYPTO_ROUND_AES_ENCRYPT: u8 = 1u8;
+public const CRYPTO_ROUND_AES_ENCRYPT_LAST: u8 = 2u8;
+public const CRYPTO_ROUND_AES_DECRYPT: u8 = 3u8;
+public const CRYPTO_ROUND_AES_DECRYPT_LAST: u8 = 4u8;
+public const CRYPTO_ROUND_SHA256_ROUNDS2: u8 = 5u8;
+public const CRYPTO_ROUND_SHA256_MESSAGE1: u8 = 6u8;
+public const CRYPTO_ROUND_SHA256_MESSAGE2: u8 = 7u8;
+
 public data CheckedMachineCapture {
     template_identity: u32;
     template_commitment: [u8; 32];
@@ -44,6 +53,7 @@ public data CheckedMachineDeclaration {
     published_may_block: bool;
     has_specialization: bool;
     specialization: CheckedMachineSpecialization;
+    crypto_round: u8;
 }
 
 public data EncodeResult [copy] {
@@ -59,9 +69,7 @@ public data DecodeMachineDeclResult {
 
 public machine is_zero_digest(
     d: @[u8; 32]
-) -> bool
-    terminates?
-{
+) -> bool {
     scan(d, 0u64)
 
     machine scan(
@@ -69,7 +77,7 @@ public machine is_zero_digest(
         i: u64
     ) -> bool
         requires i <= 32u64
-        terminates?
+        terminates by 32u64 - i
     {
         transition i < 32u64 {
             true ->
@@ -84,26 +92,28 @@ public machine is_zero_digest(
 
 public machine validate_machine_declaration(
     body: @CheckedMachineDeclaration
-) -> u8
-    terminates?
-{
-    match is_zero_digest(@body.contract) {
-        true -> CALLABLE_ERR_EMPTY_COMMITMENT,
+) -> u8 {
+    match body.crypto_round > CRYPTO_ROUND_SHA256_MESSAGE2 {
+        true -> CALLABLE_ERR_INVALID_TAG,
         _ ->
-            match !body.has_specialization {
-                true -> CALLABLE_OK,
+            match is_zero_digest(@body.contract) {
+                true -> CALLABLE_ERR_EMPTY_COMMITMENT,
                 _ ->
-                    match is_zero_digest(@body.specialization.commitment) || body.specialization.template_entry == IDENTITY_INDEX_ABSENT || body.specialization.template_callable == IDENTITY_INDEX_ABSENT
-                            || body.specialization.template_semantic_declaration == IDENTITY_INDEX_ABSENT {
-                        true -> CALLABLE_ERR_EMPTY_COMMITMENT,
+                    match !body.has_specialization {
+                        true -> CALLABLE_OK,
                         _ ->
-                            match !body.specialization.has_capture {
-                                true -> CALLABLE_OK,
+                            match is_zero_digest(@body.specialization.commitment) || body.specialization.template_entry == IDENTITY_INDEX_ABSENT
+                                    || body.specialization.template_callable == IDENTITY_INDEX_ABSENT || body.specialization.template_semantic_declaration == IDENTITY_INDEX_ABSENT {
+                                true -> CALLABLE_ERR_EMPTY_COMMITMENT,
                                 _ ->
-                                    match body.specialization.capture.template_identity == IDENTITY_INDEX_ABSENT || is_zero_digest(@body.specialization.capture.template_commitment)
-                                            || is_zero_digest(@body.specialization.capture.specialization_commitment) {
-                                        true -> CALLABLE_ERR_EMPTY_COMMITMENT,
-                                        _ -> CALLABLE_OK
+                                    match !body.specialization.has_capture {
+                                        true -> CALLABLE_OK,
+                                        _ ->
+                                            match body.specialization.capture.template_identity == IDENTITY_INDEX_ABSENT || is_zero_digest(@body.specialization.capture.template_commitment)
+                                                    || is_zero_digest(@body.specialization.capture.specialization_commitment) {
+                                                true -> CALLABLE_ERR_EMPTY_COMMITMENT,
+                                                _ -> CALLABLE_OK
+                                            }
                                     }
                             }
                     }
@@ -115,9 +125,7 @@ machine put_u8(
     buf: @mutable [u8],
     off: u64,
     v: u8
-) -> EncodeResult
-    terminates?
-{
+) -> EncodeResult {
     let r: |cb|::WriteResult = |cb|::write_byte(buf, off, v);
     match r.ok {
         true -> EncodeResult { status: CALLABLE_OK, next_offset: r.next_pos },
@@ -129,9 +137,7 @@ machine put_bool(
     buf: @mutable [u8],
     off: u64,
     v: bool
-) -> EncodeResult
-    terminates?
-{
+) -> EncodeResult {
     let b: u8 = match v {
         true -> 1u8,
         _ -> 0u8
@@ -143,9 +149,7 @@ machine put_u32(
     buf: @mutable [u8],
     off: u64,
     v: u32
-) -> EncodeResult
-    terminates?
-{
+) -> EncodeResult {
     let r: |cb|::WriteResult = |cb|::write_u32(buf, off, v);
     match r.ok {
         true -> EncodeResult { status: CALLABLE_OK, next_offset: r.next_pos },
@@ -157,9 +161,7 @@ machine put_digest(
     buf: @mutable [u8],
     off: u64,
     d: @[u8; 32]
-) -> EncodeResult
-    terminates?
-{
+) -> EncodeResult {
     let r: |cb|::WriteResult = |cb|::write_bytes(buf, off, @d[..]);
     match r.ok {
         true -> EncodeResult { status: CALLABLE_OK, next_offset: r.next_pos },
@@ -174,7 +176,7 @@ machine put_u32_slice(
     i: u64
 ) -> EncodeResult
     requires i <= items.length
-    terminates?
+    terminates by items.length - i
 {
     transition i < items.length {
         true -> {
@@ -193,9 +195,7 @@ public machine encode_machine_declaration(
     start_offset: u64,
     body: @CheckedMachineDeclaration,
     parameter_types: @[u32]
-) -> EncodeResult
-    terminates?
-{
+) -> EncodeResult {
     let v_st: u8 = validate_machine_declaration(body);
     match v_st != CALLABLE_OK {
         true -> EncodeResult { status: v_st, next_offset: start_offset },
@@ -243,11 +243,20 @@ public machine encode_machine_declaration(
                         true -> put_bool(buf, r8.next_offset, body.published_may_block),
                         _ -> r8
                     };
+                    let spec_bit: u8 = match body.has_specialization {
+                        true -> 1u8,
+                        _ -> 0u8
+                    };
+                    let crypto_bit: u8 = match body.crypto_round != CRYPTO_ROUND_NONE {
+                        true -> 2u8,
+                        _ -> 0u8
+                    };
+                    let extensions: u8 = spec_bit + crypto_bit;
                     let r10: EncodeResult = match r9.status == CALLABLE_OK {
-                        true -> put_bool(buf, r9.next_offset, body.has_specialization),
+                        true -> put_u8(buf, r9.next_offset, extensions),
                         _ -> r9
                     };
-                    match r10.status != CALLABLE_OK || !body.has_specialization {
+                    let after_spec: EncodeResult = match r10.status != CALLABLE_OK || !body.has_specialization {
                         true -> r10,
                         _ -> {
                             let s0: EncodeResult = put_u32(buf, r10.next_offset, body.specialization.template);
@@ -286,10 +295,20 @@ public machine encode_machine_declaration(
                                 }
                             }
                         }
+                    };
+                    match after_spec.status == CALLABLE_OK && body.crypto_round != CRYPTO_ROUND_NONE {
+                        true -> put_u8(buf, after_spec.next_offset, body.crypto_round),
+                        _ -> after_spec
                     }
                 }
             }
     }
+}
+
+data GetU8Result [copy] {
+    status: u8;
+    next_offset: u64;
+    value: u8;
 }
 
 data GetU32Result [copy] {
@@ -304,12 +323,28 @@ data GetBoolResult [copy] {
     value: bool;
 }
 
+machine get_u8(
+    bytes: @[u8],
+    off: u64
+) -> GetU8Result {
+    match off < bytes.length {
+        false -> GetU8Result {
+                status: CALLABLE_ERR_UNEXPECTED_END,
+                next_offset: off,
+                value: 0u8
+            },
+        true -> GetU8Result {
+                status: CALLABLE_OK,
+                next_offset: off + 1u64,
+                value: bytes[off]
+            }
+    }
+}
+
 machine get_u32(
     bytes: @[u8],
     off: u64
-) -> GetU32Result
-    terminates?
-{
+) -> GetU32Result {
     match off <= bytes.length && 4u64 <= bytes.length - off {
         false -> GetU32Result {
                 status: CALLABLE_ERR_UNEXPECTED_END,
@@ -337,9 +372,7 @@ machine get_u32(
 machine get_bool(
     bytes: @[u8],
     off: u64
-) -> GetBoolResult
-    terminates?
-{
+) -> GetBoolResult {
     match off < bytes.length {
         false -> GetBoolResult {
                 status: CALLABLE_ERR_UNEXPECTED_END,
@@ -368,9 +401,7 @@ machine get_digest(
     bytes: @[u8],
     off: u64,
     out: @mutable [u8; 32]
-) -> EncodeResult
-    terminates?
-{
+) -> EncodeResult {
     match off <= bytes.length && 32u64 <= bytes.length - off {
         false -> EncodeResult { status: CALLABLE_ERR_UNEXPECTED_END, next_offset: off },
         true -> {
@@ -387,7 +418,7 @@ machine get_digest(
     )
         requires src.length == 32u64
         requires i <= 32u64
-        terminates?
+        terminates by 32u64 - i
     {
         transition i < 32u64 {
             true -> {
@@ -410,7 +441,7 @@ machine read_u32_list(
 ) -> EncodeResult
     requires count <= out_items.length
     requires i <= count
-    terminates?
+    terminates by count - i
 {
     transition i < count {
         true -> {
@@ -428,9 +459,7 @@ machine read_u32_list(
 }
 
 machine empty_decl(
-) -> CheckedMachineDeclaration
-    terminates?
-{
+) -> CheckedMachineDeclaration {
     let z: [u8; 32] = "00000000000000000000000000000000";
     CheckedMachineDeclaration {
         machine: 0u32,
@@ -455,6 +484,36 @@ machine empty_decl(
                 template_commitment: z,
                 specialization_commitment: z
             }
+        },
+        crypto_round: CRYPTO_ROUND_NONE
+    }
+}
+
+machine decode_crypto_round_extension(
+    bytes: @[u8],
+    off: u64,
+    has_crypto: bool
+) -> GetU8Result {
+    match !has_crypto {
+        true -> GetU8Result {
+                status: CALLABLE_OK,
+                next_offset: off,
+                value: CRYPTO_ROUND_NONE
+            },
+        _ -> {
+            let r: GetU8Result = get_u8(bytes, off);
+            match r.status != CALLABLE_OK {
+                true -> r,
+                _ ->
+                    match r.value >= CRYPTO_ROUND_AES_ENCRYPT && r.value <= CRYPTO_ROUND_SHA256_MESSAGE2 {
+                        true -> r,
+                        _ -> GetU8Result {
+                                status: CALLABLE_ERR_INVALID_TAG,
+                                next_offset: off,
+                                value: CRYPTO_ROUND_NONE
+                            }
+                    }
+            }
         }
     }
 }
@@ -463,9 +522,7 @@ public machine decode_machine_declaration(
     bytes: @[u8],
     start_offset: u64,
     out_param_types: @mutable [u32]
-) -> DecodeMachineDeclResult
-    terminates?
-{
+) -> DecodeMachineDeclResult {
     let r_m: GetU32Result = get_u32(bytes, start_offset);
     let r_s: GetU32Result = match r_m.status == CALLABLE_OK {
         true -> get_u32(bytes, r_m.next_offset),
@@ -538,32 +595,46 @@ public machine decode_machine_declaration(
                                 true -> get_bool(bytes, r_susp.next_offset),
                                 _ -> r_susp
                             };
-                            let r_hsp: GetBoolResult = match r_blk.status == CALLABLE_OK {
-                                true -> get_bool(bytes, r_blk.next_offset),
-                                _ -> r_blk
+                            let r_ext: GetU8Result = match r_blk.status == CALLABLE_OK {
+                                true -> get_u8(bytes, r_blk.next_offset),
+                                _ -> GetU8Result {
+                                        status: r_blk.status,
+                                        next_offset: r_blk.next_offset,
+                                        value: 0u8
+                                    }
                             };
-                            match r_hsp.status != CALLABLE_OK {
+                            match r_ext.status != CALLABLE_OK {
                                 true -> DecodeMachineDeclResult {
-                                        status: r_hsp.status,
+                                        status: r_ext.status,
                                         next_offset: start_offset,
                                         declaration: empty_decl()
                                     },
                                 _ ->
-                                    finish_spec(
-                                        bytes,
-                                        start_offset,
-                                        r_hsp.next_offset,
-                                        r_m.value,
-                                        r_s.value,
-                                        r_sd.value,
-                                        count,
-                                        r_call.value,
-                                        r_res.value,
-                                        contract,
-                                        r_susp.value,
-                                        r_blk.value,
-                                        r_hsp.value
-                                    )
+                                    match r_ext.value > 3u8 {
+                                        true ->
+                                            DecodeMachineDeclResult {
+                                                status: CALLABLE_ERR_INVALID_TAG,
+                                                next_offset: start_offset,
+                                                declaration: empty_decl()
+                                            },
+                                        _ ->
+                                            finish_spec(
+                                                bytes,
+                                                start_offset,
+                                                r_ext.next_offset,
+                                                r_m.value,
+                                                r_s.value,
+                                                r_sd.value,
+                                                count,
+                                                r_call.value,
+                                                r_res.value,
+                                                contract,
+                                                r_susp.value,
+                                                r_blk.value,
+                                                r_ext.value == 1u8 || r_ext.value == 3u8,
+                                                r_ext.value == 2u8 || r_ext.value == 3u8
+                                            )
+                                    }
                             }
                         }
                     }
@@ -584,42 +655,52 @@ public machine decode_machine_declaration(
         contract: [u8; 32],
         susp: bool,
         blk: bool,
-        has_spec: bool
-    ) -> DecodeMachineDeclResult
-        terminates?
-    {
+        has_spec: bool,
+        has_crypto: bool
+    ) -> DecodeMachineDeclResult {
         mutable spec_comm: [u8; 32] = "00000000000000000000000000000000";
         mutable cap_tcomm: [u8; 32] = "00000000000000000000000000000000";
         mutable cap_scomm: [u8; 32] = "00000000000000000000000000000000";
         match !has_spec {
             true -> {
-                let d: CheckedMachineDeclaration = CheckedMachineDeclaration {
-                    machine: machine_id,
-                    state: state_id,
-                    semantic_declaration: sem_decl,
-                    parameter_count: param_count,
-                    callable: callable_id,
-                    result_type: result_type_id,
-                    contract: contract,
-                    published_may_suspend: susp,
-                    published_may_block: blk,
-                    has_specialization: false,
-                    specialization: CheckedMachineSpecialization {
-                        template: 0u32,
-                        template_entry: 0u32,
-                        template_callable: 0u32,
-                        template_semantic_declaration: 0u32,
-                        commitment: spec_comm,
-                        has_capture: false,
-                        capture: CheckedMachineCapture {
-                            template_identity: 0u32,
-                            template_commitment: cap_tcomm,
-                            specialization_commitment: cap_scomm
-                        }
+                let r_cr: GetU8Result = decode_crypto_round_extension(bytes, off, has_crypto);
+                match r_cr.status != CALLABLE_OK {
+                    true -> DecodeMachineDeclResult {
+                            status: r_cr.status,
+                            next_offset: start_offset,
+                            declaration: empty_decl()
+                        },
+                    _ -> {
+                        let d: CheckedMachineDeclaration = CheckedMachineDeclaration {
+                            machine: machine_id,
+                            state: state_id,
+                            semantic_declaration: sem_decl,
+                            parameter_count: param_count,
+                            callable: callable_id,
+                            result_type: result_type_id,
+                            contract: contract,
+                            published_may_suspend: susp,
+                            published_may_block: blk,
+                            has_specialization: false,
+                            specialization: CheckedMachineSpecialization {
+                                template: 0u32,
+                                template_entry: 0u32,
+                                template_callable: 0u32,
+                                template_semantic_declaration: 0u32,
+                                commitment: spec_comm,
+                                has_capture: false,
+                                capture: CheckedMachineCapture {
+                                    template_identity: 0u32,
+                                    template_commitment: cap_tcomm,
+                                    specialization_commitment: cap_scomm
+                                }
+                            },
+                            crypto_round: r_cr.value
+                        };
+                        let vst: u8 = validate_machine_declaration(@d);
+                        DecodeMachineDeclResult { status: vst, next_offset: r_cr.next_offset, declaration: d }
                     }
-                };
-                let vst: u8 = validate_machine_declaration(@d);
-                DecodeMachineDeclResult { status: vst, next_offset: off, declaration: d }
+                }
             },
             _ -> {
                 let s0: GetU32Result = get_u32(bytes, off);
@@ -652,47 +733,10 @@ public machine decode_machine_declaration(
                     _ ->
                         match !s5.value {
                             true -> {
-                                let d: CheckedMachineDeclaration = CheckedMachineDeclaration {
-                                    machine: machine_id,
-                                    state: state_id,
-                                    semantic_declaration: sem_decl,
-                                    parameter_count: param_count,
-                                    callable: callable_id,
-                                    result_type: result_type_id,
-                                    contract: contract,
-                                    published_may_suspend: susp,
-                                    published_may_block: blk,
-                                    has_specialization: true,
-                                    specialization: CheckedMachineSpecialization {
-                                        template: s0.value,
-                                        template_entry: s1.value,
-                                        template_callable: s2.value,
-                                        template_semantic_declaration: s3.value,
-                                        commitment: spec_comm,
-                                        has_capture: false,
-                                        capture: CheckedMachineCapture {
-                                            template_identity: 0u32,
-                                            template_commitment: cap_tcomm,
-                                            specialization_commitment: cap_scomm
-                                        }
-                                    }
-                                };
-                                let vst: u8 = validate_machine_declaration(@d);
-                                DecodeMachineDeclResult { status: vst, next_offset: s5.next_offset, declaration: d }
-                            },
-                            _ -> {
-                                let c0: GetU32Result = get_u32(bytes, s5.next_offset);
-                                let c1: EncodeResult = match c0.status == CALLABLE_OK {
-                                    true -> get_digest(bytes, c0.next_offset, @mutable cap_tcomm),
-                                    _ -> EncodeResult { status: c0.status, next_offset: c0.next_offset }
-                                };
-                                let c2: EncodeResult = match c1.status == CALLABLE_OK {
-                                    true -> get_digest(bytes, c1.next_offset, @mutable cap_scomm),
-                                    _ -> c1
-                                };
-                                match c2.status != CALLABLE_OK {
+                                let r_cr: GetU8Result = decode_crypto_round_extension(bytes, s5.next_offset, has_crypto);
+                                match r_cr.status != CALLABLE_OK {
                                     true -> DecodeMachineDeclResult {
-                                            status: c2.status,
+                                            status: r_cr.status,
                                             next_offset: start_offset,
                                             declaration: empty_decl()
                                         },
@@ -714,16 +758,75 @@ public machine decode_machine_declaration(
                                                 template_callable: s2.value,
                                                 template_semantic_declaration: s3.value,
                                                 commitment: spec_comm,
-                                                has_capture: true,
+                                                has_capture: false,
                                                 capture: CheckedMachineCapture {
-                                                    template_identity: c0.value,
+                                                    template_identity: 0u32,
                                                     template_commitment: cap_tcomm,
                                                     specialization_commitment: cap_scomm
                                                 }
-                                            }
+                                            },
+                                            crypto_round: r_cr.value
                                         };
                                         let vst: u8 = validate_machine_declaration(@d);
-                                        DecodeMachineDeclResult { status: vst, next_offset: c2.next_offset, declaration: d }
+                                        DecodeMachineDeclResult { status: vst, next_offset: r_cr.next_offset, declaration: d }
+                                    }
+                                }
+                            },
+                            _ -> {
+                                let c0: GetU32Result = get_u32(bytes, s5.next_offset);
+                                let c1: EncodeResult = match c0.status == CALLABLE_OK {
+                                    true -> get_digest(bytes, c0.next_offset, @mutable cap_tcomm),
+                                    _ -> EncodeResult { status: c0.status, next_offset: c0.next_offset }
+                                };
+                                let c2: EncodeResult = match c1.status == CALLABLE_OK {
+                                    true -> get_digest(bytes, c1.next_offset, @mutable cap_scomm),
+                                    _ -> c1
+                                };
+                                match c2.status != CALLABLE_OK {
+                                    true -> DecodeMachineDeclResult {
+                                            status: c2.status,
+                                            next_offset: start_offset,
+                                            declaration: empty_decl()
+                                        },
+                                    _ -> {
+                                        let r_cr: GetU8Result = decode_crypto_round_extension(bytes, c2.next_offset, has_crypto);
+                                        match r_cr.status != CALLABLE_OK {
+                                            true -> DecodeMachineDeclResult {
+                                                    status: r_cr.status,
+                                                    next_offset: start_offset,
+                                                    declaration: empty_decl()
+                                                },
+                                            _ -> {
+                                                let d: CheckedMachineDeclaration = CheckedMachineDeclaration {
+                                                    machine: machine_id,
+                                                    state: state_id,
+                                                    semantic_declaration: sem_decl,
+                                                    parameter_count: param_count,
+                                                    callable: callable_id,
+                                                    result_type: result_type_id,
+                                                    contract: contract,
+                                                    published_may_suspend: susp,
+                                                    published_may_block: blk,
+                                                    has_specialization: true,
+                                                    specialization: CheckedMachineSpecialization {
+                                                        template: s0.value,
+                                                        template_entry: s1.value,
+                                                        template_callable: s2.value,
+                                                        template_semantic_declaration: s3.value,
+                                                        commitment: spec_comm,
+                                                        has_capture: true,
+                                                        capture: CheckedMachineCapture {
+                                                            template_identity: c0.value,
+                                                            template_commitment: cap_tcomm,
+                                                            specialization_commitment: cap_scomm
+                                                        }
+                                                    },
+                                                    crypto_round: r_cr.value
+                                                };
+                                                let vst: u8 = validate_machine_declaration(@d);
+                                                DecodeMachineDeclResult { status: vst, next_offset: r_cr.next_offset, declaration: d }
+                                            }
+                                        }
                                     }
                                 }
                             }
