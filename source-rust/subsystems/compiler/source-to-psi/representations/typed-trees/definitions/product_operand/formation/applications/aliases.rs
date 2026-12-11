@@ -26,12 +26,17 @@ impl Lower<'_> {
         }
 
         let program = &mut *self.program;
-        let alias = program
-            .type_aliases()
-            .iter()
-            .find(|alias| alias.symbol == symbol)
-            .cloned()
-            .ok_or(unserved("a type alias without its checked declaration"))?;
+        let (has_unserved_alias_binders, expansion) = {
+            let alias = program
+                .type_aliases()
+                .iter()
+                .find(|alias| alias.symbol == symbol)
+                .ok_or(unserved("a type alias without its checked declaration"))?;
+            (
+                !alias.lifetime_parameters.is_empty() || !alias.conformance_bounds.is_empty(),
+                alias.expansion,
+            )
+        };
         let declaration_source = program
             .symbols
             .symbol_provenance_source_span(symbol)
@@ -51,8 +56,7 @@ impl Lower<'_> {
                 actuals.len()
             )));
         }
-        if !alias.lifetime_parameters.is_empty()
-            || !alias.conformance_bounds.is_empty()
+        if has_unserved_alias_binders
             || formals
                 .iter()
                 .any(|formal| formal.kind != TypeParameterKind::Type)
@@ -74,7 +78,7 @@ impl Lower<'_> {
             None,
         );
         let expanded = substitution
-            .type_reference(program, alias.expansion)
+            .type_reference(program, expansion)
             .map_err(unserved)?;
         let instance = program.type_reference_table.fresh_occurrence(expanded);
         let supplied_operand_owner = program.type_reference_table.operand_lifetime_owner(raw);

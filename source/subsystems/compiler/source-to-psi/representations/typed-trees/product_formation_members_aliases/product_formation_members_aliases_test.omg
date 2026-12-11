@@ -1,0 +1,154 @@
+// Requirement-based tests for `source/subsystems/compiler/source-to-psi/representations/typed-trees/product_formation_members_aliases/`.
+
+use product_formation_members_aliases.omg as pfma;
+
+public trait ProductFormationMembersAliasesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_member_selectors_and_lifetime_bindings()
+    satisfies ProductFormationMembersAliasesTests::run
+    crashes? Trap
+    terminates?
+{
+    let good_sel: |pfma|::MemberSelectorPacket = |pfma|::MemberSelectorPacket {
+        has_head: true,
+        has_application: true,
+        has_member: true,
+        head_has_integer: false,
+        head_has_projection: false,
+        head_has_structural_type: false,
+        member_has_application: false,
+        member_has_integer: false,
+        member_has_projection: false,
+        member_has_structural_type: false,
+        owner_path_len: 2u64,
+        member_path_len: 1u64
+    };
+    let nested_member_app: |pfma|::MemberSelectorPacket = |pfma|::MemberSelectorPacket {
+        has_head: true,
+        has_application: true,
+        has_member: true,
+        head_has_integer: false,
+        head_has_projection: false,
+        head_has_structural_type: false,
+        member_has_application: true,
+        member_has_integer: false,
+        member_has_projection: false,
+        member_has_structural_type: false,
+        owner_path_len: 2u64,
+        member_path_len: 1u64
+    };
+    require_true(|pfma|::validate_member_selector_shape(good_sel));
+    require_true(!|pfma|::validate_member_selector_shape(nested_member_app));
+
+    // Member lifetime binding: 0 -> keep formal, 1 -> supplied, 2 -> ambiguous.
+    let bindings: [|pfma|::LifetimeBindingEntry; 3] = [
+        |pfma|::LifetimeBindingEntry {
+            owner_origin: 10u64,
+            parameter_ordinal: 0u64,
+            supplied_region: 100u64
+        },
+        |pfma|::LifetimeBindingEntry {
+            owner_origin: 20u64,
+            parameter_ordinal: 1u64,
+            supplied_region: 200u64
+        },
+        |pfma|::LifetimeBindingEntry {
+            owner_origin: 20u64,
+            parameter_ordinal: 1u64,
+            supplied_region: 201u64
+        }
+    ];
+    let keep: |pfma|::LifetimeBindingResult = |pfma|::resolve_member_lifetime_binding(99u64, 0u64, 7u64, @bindings[..]);
+    require_true(keep.status == |pfma|::LIFETIME_KEEP_FORMAL && keep.region == 7u64);
+    let supplied: |pfma|::LifetimeBindingResult = |pfma|::resolve_member_lifetime_binding(10u64, 0u64, 7u64, @bindings[..]);
+    require_true(supplied.status == |pfma|::LIFETIME_SUPPLIED && supplied.region == 100u64);
+    let ambig: |pfma|::LifetimeBindingResult = |pfma|::resolve_member_lifetime_binding(20u64, 1u64, 7u64, @bindings[..]);
+    require_true(ambig.status == |pfma|::LIFETIME_AMBIGUOUS);
+}
+
+machine test_domain_qualifications_and_type_aliases()
+    satisfies ProductFormationMembersAliasesTests::run
+    crashes? Trap
+    terminates?
+{
+    let good_dom: |pfma|::DomainQualificationPacket = |pfma|::DomainQualificationPacket {
+        base_is_type: true,
+        constraint_count: 1u64,
+        is_domain_constraint: true,
+        name_valid: true,
+        is_alias_domain: false,
+        has_direct_index_telescope: true,
+        index_param_count: 0u64,
+        supplied_index_count: 0u64,
+        carrier_accepted: true
+    };
+    let alias_dom: |pfma|::DomainQualificationPacket = |pfma|::DomainQualificationPacket {
+        base_is_type: true,
+        constraint_count: 1u64,
+        is_domain_constraint: true,
+        name_valid: true,
+        is_alias_domain: true,
+        has_direct_index_telescope: true,
+        index_param_count: 0u64,
+        supplied_index_count: 0u64,
+        carrier_accepted: true
+    };
+    require_true(|pfma|::validate_domain_qualification(good_dom));
+    require_true(!|pfma|::validate_domain_qualification(alias_dom));
+
+    let non_alias: |pfma|::TypeAliasExpansionPacket = |pfma|::TypeAliasExpansionPacket {
+        is_type_alias: false,
+        has_declaration: false,
+        has_declaration_source: false,
+        formal_count: 0u64,
+        actual_count: 0u64,
+        lifetime_param_count: 0u64,
+        conformance_bound_count: 0u64,
+        all_formals_are_type: false,
+        all_bounds_met: false
+    };
+    let expand_alias: |pfma|::TypeAliasExpansionPacket = |pfma|::TypeAliasExpansionPacket {
+        is_type_alias: true,
+        has_declaration: true,
+        has_declaration_source: true,
+        formal_count: 2u64,
+        actual_count: 2u64,
+        lifetime_param_count: 0u64,
+        conformance_bound_count: 0u64,
+        all_formals_are_type: true,
+        all_bounds_met: true
+    };
+    let lifetime_alias: |pfma|::TypeAliasExpansionPacket = |pfma|::TypeAliasExpansionPacket {
+        is_type_alias: true,
+        has_declaration: true,
+        has_declaration_source: true,
+        formal_count: 2u64,
+        actual_count: 2u64,
+        lifetime_param_count: 1u64,
+        conformance_bound_count: 0u64,
+        all_formals_are_type: true,
+        all_bounds_met: true
+    };
+    require_true(|pfma|::classify_type_alias_application(non_alias) == |pfma|::ALIAS_PASSTHROUGH);
+    require_true(|pfma|::classify_type_alias_application(expand_alias) == |pfma|::ALIAS_EXPAND);
+    require_true(|pfma|::classify_type_alias_application(lifetime_alias) == |pfma|::ALIAS_REJECT);
+}

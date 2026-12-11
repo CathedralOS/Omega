@@ -1,0 +1,151 @@
+// Pure-Omega port of typed-trees Product formation member-selector validation,
+// member lifetime binding resolution, domain qualification eligibility, and
+// transparent type-alias application expansion checks.
+//
+// Mirrors:
+// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/definitions/product_operand/formation/applications/members.rs`
+// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/definitions/product_operand/formation/applications/qualifications.rs`
+// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/definitions/product_operand/formation/applications/aliases.rs`
+
+public const LIFETIME_KEEP_FORMAL: u8 = 0u8;
+public const LIFETIME_SUPPLIED: u8 = 1u8;
+public const LIFETIME_AMBIGUOUS: u8 = 2u8;
+
+public const ALIAS_PASSTHROUGH: u8 = 0u8;
+public const ALIAS_EXPAND: u8 = 1u8;
+public const ALIAS_REJECT: u8 = 2u8;
+
+public data MemberSelectorPacket [copy] {
+    has_head: bool;
+    has_application: bool;
+    has_member: bool;
+    head_has_integer: bool;
+    head_has_projection: bool;
+    head_has_structural_type: bool;
+    member_has_application: bool;
+    member_has_integer: bool;
+    member_has_projection: bool;
+    member_has_structural_type: bool;
+    owner_path_len: u64;
+    member_path_len: u64;
+}
+
+public data LifetimeBindingEntry [copy] {
+    owner_origin: u64;
+    parameter_ordinal: u64;
+    supplied_region: u64;
+}
+
+public data LifetimeBindingResult [copy] {
+    status: u8;
+    region: u64;
+}
+
+public data DomainQualificationPacket [copy] {
+    base_is_type: bool;
+    constraint_count: u64;
+    is_domain_constraint: bool;
+    name_valid: bool;
+    is_alias_domain: bool;
+    has_direct_index_telescope: bool;
+    index_param_count: u64;
+    supplied_index_count: u64;
+    carrier_accepted: bool;
+}
+
+public data TypeAliasExpansionPacket [copy] {
+    is_type_alias: bool;
+    has_declaration: bool;
+    has_declaration_source: bool;
+    formal_count: u64;
+    actual_count: u64;
+    lifetime_param_count: u64;
+    conformance_bound_count: u64;
+    all_formals_are_type: bool;
+    all_bounds_met: bool;
+}
+
+// 1:1 port of `members::selected_member_path` structural eligibility checks.
+public machine validate_member_selector_shape(
+    p: MemberSelectorPacket
+) -> bool
+    reaches none
+{
+    p.has_head && p.has_application && p.has_member && !p.head_has_integer && !p.head_has_projection && !p.head_has_structural_type && !p.member_has_application
+        && !p.member_has_integer && !p.member_has_projection && !p.member_has_structural_type && p.owner_path_len > 0u64 && p.member_path_len > 0u64
+}
+
+// 1:1 port of `Lower::member_lifetime`: 0 matching bindings keeps the formal
+// lifetime, 1 returns the supplied region, and >1 fails closed as ambiguous.
+public machine resolve_member_lifetime_binding(
+    formal_origin: u64,
+    formal_ordinal: u64,
+    formal_region: u64,
+    bindings: @[LifetimeBindingEntry]
+) -> LifetimeBindingResult
+    reaches none
+{
+    scan(formal_origin, formal_ordinal, formal_region, bindings, 0u64, false, 0u64)
+
+    machine scan(
+        origin: u64,
+        ordinal: u64,
+        default_region: u64,
+        rows: @[LifetimeBindingEntry],
+        idx: u64,
+        found_one: bool,
+        supplied: u64
+    ) -> LifetimeBindingResult
+        requires idx <= rows.length
+        reaches none
+        terminates by rows.length - idx
+    {
+        match idx < rows.length {
+            false ->
+                match found_one {
+                    true -> LifetimeBindingResult { status: LIFETIME_SUPPLIED, region: supplied },
+                    false -> LifetimeBindingResult { status: LIFETIME_KEEP_FORMAL, region: default_region }
+                },
+            true -> {
+                let row: LifetimeBindingEntry = rows[idx];
+                match row.owner_origin == origin && row.parameter_ordinal == ordinal {
+                    false -> scan(origin, ordinal, default_region, rows, idx + 1u64, found_one, supplied),
+                    true ->
+                        match found_one {
+                            true -> LifetimeBindingResult { status: LIFETIME_AMBIGUOUS, region: 0u64 },
+                            false -> scan(origin, ordinal, default_region, rows, idx + 1u64, true, row.supplied_region)
+                        }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `qualifications::qualified_type` domain qualification checks.
+public machine validate_domain_qualification(
+    p: DomainQualificationPacket
+) -> bool
+    reaches none
+{
+    p.base_is_type && p.constraint_count > 0u64 && p.is_domain_constraint && p.name_valid && !p.is_alias_domain && p.has_direct_index_telescope
+        && p.index_param_count == p.supplied_index_count && p.carrier_accepted
+}
+
+// 1:1 port of `aliases::type_application`: non-alias passes through raw type;
+// alias requires exact arity, zero lifetimes/bounds, Type-only formals, and
+// satisfied bounds before expanding.
+public machine classify_type_alias_application(
+    p: TypeAliasExpansionPacket
+) -> u8
+    reaches none
+{
+    match p.is_type_alias {
+        false -> ALIAS_PASSTHROUGH,
+        true ->
+            match p.has_declaration && p.has_declaration_source && p.formal_count == p.actual_count && p.lifetime_param_count == 0u64 && p.conformance_bound_count == 0u64
+                    && p.all_formals_are_type && p.all_bounds_met {
+                true -> ALIAS_EXPAND,
+                false -> ALIAS_REJECT
+            }
+    }
+}
