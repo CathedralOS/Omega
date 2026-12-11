@@ -1,0 +1,489 @@
+// Stage 05 Compile-time declaration reflection (`Schema`, `Fields`, `CaseOf`,
+// `Field`, `Parameter`, `Callable`) query dispatch, roster verification, and
+// zero-clone field slot matching (ported 1:1 from `read/typing/reflection.rs`).
+
+public const REF_OK: u64 = 0u64;
+public const REF_NONE: u64 = 1u64;
+public const REF_ERR_FOREIGN: u64 = 2u64;
+public const REF_ERR_VIOLATION: u64 = 3u64;
+
+public const QUERY_NONE: u64 = 0u64;
+public const QUERY_SCHEMA: u64 = 1u64;
+public const QUERY_FIELDS: u64 = 2u64;
+public const QUERY_CASE_OF: u64 = 3u64;
+public const QUERY_FIELD: u64 = 4u64;
+public const QUERY_PARAMETER: u64 = 5u64;
+public const QUERY_CALLABLE: u64 = 6u64;
+
+public const RES_NONE: u64 = 0u64;
+public const RES_TYPE_SCHEMA: u64 = 1u64;
+public const RES_FIELD_COLLECTION: u64 = 2u64;
+public const RES_CASE_INFO: u64 = 3u64;
+public const RES_FIELD_INFO: u64 = 4u64;
+public const RES_PARAMETER_INFO: u64 = 5u64;
+public const RES_CALLABLE_INFO: u64 = 6u64;
+
+public const TYPE_BYTES: u64 = 1u64;
+public const TYPE_PLAIN_U64: u64 = 2u64;
+public const TYPE_PLAIN_BOOL: u64 = 3u64;
+public const TYPE_OTHER: u64 = 4u64;
+
+// Canonical field-name IDs mirroring reflection.rs field names.
+public const FNAME_STORAGE: u64 = 1u64;
+public const FNAME_REQUIREMENT_IDENTITY: u64 = 2u64;
+public const FNAME_REQUIREMENT_APPLICATION: u64 = 3u64;
+public const FNAME_PARAMETER_IDENTITY: u64 = 4u64;
+public const FNAME_QUALIFIED_TYPE: u64 = 5u64;
+public const FNAME_SOURCE_REVISION: u64 = 6u64;
+public const FNAME_DECLARATION_POSITION: u64 = 7u64;
+public const FNAME_MEMBER_IDENTITY: u64 = 8u64;
+public const FNAME_CASE_IDENTITY: u64 = 9u64;
+public const FNAME_OWNER_IDENTITY: u64 = 10u64;
+public const FNAME_OWNER_APPLICATION: u64 = 11u64;
+public const FNAME_NAME: u64 = 12u64;
+public const FNAME_STABLE_NUMBER: u64 = 13u64;
+public const FNAME_HAS_STABLE_NUMBER: u64 = 14u64;
+public const FNAME_IS_ERASED: u64 = 15u64;
+public const FNAME_DECLARATION_IDENTITY: u64 = 16u64;
+public const FNAME_CALLABLE_IDENTITY: u64 = 17u64;
+
+public const CASE_REQUIREMENT: u64 = 1u64;
+public const CASE_MACHINE: u64 = 2u64;
+
+public data ReflectionCallFlags [copy] {
+    query_kind: u64;
+    has_receiver: bool;
+    evidence_arg_count: u64;
+    has_static_requirement_dispatch: bool;
+    has_build_selection: bool;
+    has_quotient_operation: bool;
+    has_private_layout_operation: bool;
+    has_installed_interrupt_operation: bool;
+    has_layout_query: bool;
+    has_native_code_layout: bool;
+    has_static_machine_parameter: bool;
+    has_requirement_application: bool;
+    has_exact_coercion_target: bool;
+    acknowledges_suspend: bool;
+    acknowledges_block: bool;
+    direct_selection_ok: bool;
+    visible_ok: bool;
+}
+
+public data QueryDispatchResult [copy] {
+    status: u64;
+    result_kind: u64;
+}
+
+public data RecordFieldRow [copy] {
+    name_id: u64;
+    type_kind: u64;
+}
+
+public data FieldSlotMatch [copy] {
+    status: u64;
+    position: u64;
+    type_kind: u64;
+}
+
+public data SchemaQueryInput [copy] {
+    result_kind: u64;
+    runtime_arg_count: u64;
+    runtime_arg_is_type_expr: bool;
+    static_arg_count: u64;
+    static_arg_valid_type_only: bool;
+    type_ref_valid: bool;
+    is_rigid: bool;
+    index_is_closed: bool;
+    schema_graph_ok: bool;
+    schema_error_is_visibility_or_quotient: bool;
+    result_vocab_matches: bool;
+    case_count: u64;
+}
+
+public data SchemaQueryResult [copy] {
+    status: u64;
+    emitted_empty_rigid_bytes: bool;
+    storage_field_pos: u64;
+}
+
+public data CaseHeaderRow [copy] {
+    case_kind: u64;
+    field_start: u64;
+    field_count: u64;
+}
+
+public data CallableQueryInput [copy] {
+    machine_arg_count: u64;
+    runtime_arg_count: u64;
+    operand_valid: bool;
+    author_span_present: bool;
+    selected_in_author_scope: bool;
+    is_requirement: bool;
+    result_vocab_matches: bool;
+}
+
+public data CallableQueryResult [copy] {
+    status: u64;
+    case_index: u64;
+    pos_decl: u64;
+    pos_callable: u64;
+    pos_rev: u64;
+}
+
+public machine has_disallowed_reflection_call_feature(
+    call: ReflectionCallFlags
+) -> bool {
+    call.has_receiver || call.evidence_arg_count > 0u64 || call.has_static_requirement_dispatch || call.has_build_selection || call.has_quotient_operation
+        || call.has_private_layout_operation || call.has_installed_interrupt_operation || call.has_layout_query || call.has_native_code_layout
+        || call.has_static_machine_parameter || call.has_requirement_application || call.has_exact_coercion_target || call.acknowledges_suspend
+        || call.acknowledges_block
+}
+
+public machine dispatch_declaration_query(
+    call: ReflectionCallFlags
+) -> QueryDispatchResult {
+    match call.query_kind == QUERY_NONE {
+        true -> QueryDispatchResult { status: REF_NONE, result_kind: RES_NONE },
+        false ->
+            match has_disallowed_reflection_call_feature(call) {
+                true -> QueryDispatchResult { status: REF_ERR_FOREIGN, result_kind: RES_NONE },
+                false ->
+                    match !call.direct_selection_ok || !call.visible_ok {
+                        true -> QueryDispatchResult { status: REF_ERR_VIOLATION, result_kind: RES_NONE },
+                        false -> {
+                            let kind: u64 = match call.query_kind == QUERY_SCHEMA {
+                                true -> RES_TYPE_SCHEMA,
+                                false ->
+                                    match call.query_kind == QUERY_FIELDS {
+                                        true -> RES_FIELD_COLLECTION,
+                                        false ->
+                                            match call.query_kind == QUERY_CASE_OF {
+                                                true -> RES_CASE_INFO,
+                                                false ->
+                                                    match call.query_kind == QUERY_FIELD {
+                                                        true -> RES_FIELD_INFO,
+                                                        false ->
+                                                            match call.query_kind == QUERY_PARAMETER {
+                                                                true -> RES_PARAMETER_INFO,
+                                                                false -> RES_CALLABLE_INFO
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            };
+                            QueryDispatchResult { status: REF_OK, result_kind: kind }
+                        }
+                    }
+            }
+    }
+}
+
+// Single-pass unique field lookup returning only `(position, type_kind)` — zero
+// `RecordField` clones.
+machine match_unique_field_loop(
+    fields: @[RecordFieldRow],
+    start: u64,
+    count: u64,
+    target_name: u64,
+    idx: u64,
+    hits: u64,
+    found_pos: u64,
+    found_type: u64
+) -> FieldSlotMatch
+    requires idx <= count
+    requires hits <= idx
+    terminates?
+{
+    match idx < count {
+        false ->
+            match hits == 1u64 {
+                true -> FieldSlotMatch { status: REF_OK, position: found_pos, type_kind: found_type },
+                false -> FieldSlotMatch { status: REF_ERR_FOREIGN, position: 0u64, type_kind: 0u64 }
+            },
+        true ->
+            match start <= fields.length {
+                false -> FieldSlotMatch { status: REF_ERR_FOREIGN, position: 0u64, type_kind: 0u64 },
+                true ->
+                    match idx < fields.length - start {
+                        false -> FieldSlotMatch { status: REF_ERR_FOREIGN, position: 0u64, type_kind: 0u64 },
+                        true -> {
+                            let row: RecordFieldRow = fields[start + idx];
+                            match row.name_id == target_name {
+                                false -> match_unique_field_loop(fields, start, count, target_name, idx + 1u64, hits, found_pos, found_type),
+                                true ->
+                                    match hits >= 1u64 {
+                                        true -> FieldSlotMatch { status: REF_ERR_FOREIGN, position: 0u64, type_kind: 0u64 },
+                                        false -> match_unique_field_loop(fields, start, count, target_name, idx + 1u64, hits + 1u64, idx, row.type_kind)
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+public machine match_unique_field(
+    fields: @[RecordFieldRow],
+    start: u64,
+    count: u64,
+    target_name: u64
+) -> FieldSlotMatch
+    terminates?
+{
+    match_unique_field_loop(fields, start, count, target_name, 0u64, 0u64, 0u64, 0u64)
+}
+
+machine check_required_fields_loop(
+    fields: @[RecordFieldRow],
+    start: u64,
+    count: u64,
+    required_names: @[u64],
+    required_types: @[u64],
+    req_count: u64,
+    idx: u64
+) -> u64
+    requires req_count <= required_names.length
+    requires req_count <= required_types.length
+    requires idx <= req_count
+    terminates?
+{
+    match idx < req_count {
+        false -> REF_OK,
+        true -> {
+            let m: FieldSlotMatch = match_unique_field(fields, start, count, required_names[idx]);
+            match m.status != REF_OK || m.type_kind != required_types[idx] {
+                true -> REF_ERR_FOREIGN,
+                false -> check_required_fields_loop(fields, start, count, required_names, required_types, req_count, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine validate_parameter_description_roster(
+    fields: @[RecordFieldRow],
+    case_count: u64
+) -> u64
+    terminates?
+{
+    match fields.length != 6u64 || case_count != 0u64 {
+        true -> REF_ERR_FOREIGN,
+        false -> {
+            mutable names: [u64; 6];
+            mutable types: [u64; 6];
+            names[0u64] = FNAME_REQUIREMENT_IDENTITY;
+            types[0u64] = TYPE_BYTES;
+            names[1u64] = FNAME_REQUIREMENT_APPLICATION;
+            types[1u64] = TYPE_BYTES;
+            names[2u64] = FNAME_PARAMETER_IDENTITY;
+            types[2u64] = TYPE_BYTES;
+            names[3u64] = FNAME_QUALIFIED_TYPE;
+            types[3u64] = TYPE_BYTES;
+            names[4u64] = FNAME_SOURCE_REVISION;
+            types[4u64] = TYPE_BYTES;
+            names[5u64] = FNAME_DECLARATION_POSITION;
+            types[5u64] = TYPE_PLAIN_U64;
+            check_required_fields_loop(fields, 0u64, 6u64, @names[..], @types[..], 6u64, 0u64)
+        }
+    }
+}
+
+public machine validate_member_description_roster(
+    result_kind: u64,
+    fields: @[RecordFieldRow],
+    case_count: u64
+) -> u64
+    terminates?
+{
+    match case_count != 0u64 {
+        true -> REF_ERR_FOREIGN,
+        false ->
+            match result_kind == RES_CASE_INFO {
+                true ->
+                    match fields.length != 7u64 {
+                        true -> REF_ERR_FOREIGN,
+                        false -> {
+                            mutable names: [u64; 7];
+                            mutable types: [u64; 7];
+                            names[0u64] = FNAME_MEMBER_IDENTITY;
+                            types[0u64] = TYPE_BYTES;
+                            names[1u64] = FNAME_OWNER_IDENTITY;
+                            types[1u64] = TYPE_BYTES;
+                            names[2u64] = FNAME_OWNER_APPLICATION;
+                            types[2u64] = TYPE_BYTES;
+                            names[3u64] = FNAME_NAME;
+                            types[3u64] = TYPE_BYTES;
+                            names[4u64] = FNAME_DECLARATION_POSITION;
+                            types[4u64] = TYPE_PLAIN_U64;
+                            names[5u64] = FNAME_STABLE_NUMBER;
+                            types[5u64] = TYPE_PLAIN_U64;
+                            names[6u64] = FNAME_HAS_STABLE_NUMBER;
+                            types[6u64] = TYPE_PLAIN_BOOL;
+                            check_required_fields_loop(fields, 0u64, 7u64, @names[..], @types[..], 7u64, 0u64)
+                        }
+                    },
+                false ->
+                    match result_kind == RES_FIELD_INFO && fields.length == 11u64 {
+                        false -> REF_ERR_FOREIGN,
+                        true -> {
+                            mutable names: [u64; 11];
+                            mutable types: [u64; 11];
+                            names[0u64] = FNAME_MEMBER_IDENTITY;
+                            types[0u64] = TYPE_BYTES;
+                            names[1u64] = FNAME_CASE_IDENTITY;
+                            types[1u64] = TYPE_BYTES;
+                            names[2u64] = FNAME_OWNER_IDENTITY;
+                            types[2u64] = TYPE_BYTES;
+                            names[3u64] = FNAME_OWNER_APPLICATION;
+                            types[3u64] = TYPE_BYTES;
+                            names[4u64] = FNAME_NAME;
+                            types[4u64] = TYPE_BYTES;
+                            names[5u64] = FNAME_QUALIFIED_TYPE;
+                            types[5u64] = TYPE_BYTES;
+                            names[6u64] = FNAME_SOURCE_REVISION;
+                            types[6u64] = TYPE_BYTES;
+                            names[7u64] = FNAME_DECLARATION_POSITION;
+                            types[7u64] = TYPE_PLAIN_U64;
+                            names[8u64] = FNAME_STABLE_NUMBER;
+                            types[8u64] = TYPE_PLAIN_U64;
+                            names[9u64] = FNAME_HAS_STABLE_NUMBER;
+                            types[9u64] = TYPE_PLAIN_BOOL;
+                            names[10u64] = FNAME_IS_ERASED;
+                            types[10u64] = TYPE_PLAIN_BOOL;
+                            check_required_fields_loop(fields, 0u64, 11u64, @names[..], @types[..], 11u64, 0u64)
+                        }
+                    }
+            }
+    }
+}
+
+public machine validate_schema_description(
+    input: SchemaQueryInput,
+    fields: @[RecordFieldRow]
+) -> SchemaQueryResult {
+    let err_foreign: SchemaQueryResult = SchemaQueryResult {
+        status: REF_ERR_FOREIGN,
+        emitted_empty_rigid_bytes: false,
+        storage_field_pos: 0u64
+    };
+    let arg_form_ok: bool = match input.result_kind == RES_TYPE_SCHEMA {
+        true -> input.runtime_arg_count == 0u64 && input.static_arg_count == 1u64 && input.static_arg_valid_type_only,
+        false ->
+            match input.result_kind == RES_FIELD_COLLECTION {
+                true -> input.runtime_arg_count == 1u64 && input.static_arg_count == 0u64 && input.runtime_arg_is_type_expr,
+                false -> false
+            }
+    };
+    match !arg_form_ok || !input.type_ref_valid {
+        true -> err_foreign,
+        false -> {
+            let empty_rigid: bool = input.is_rigid && !input.index_is_closed;
+            match !empty_rigid && !input.schema_graph_ok {
+                true ->
+                    SchemaQueryResult {
+                        status: match input.schema_error_is_visibility_or_quotient {
+                            true -> REF_ERR_VIOLATION,
+                            false -> REF_ERR_FOREIGN
+                        },
+                        emitted_empty_rigid_bytes: false,
+                        storage_field_pos: 0u64
+                    },
+                false ->
+                    match !input.result_vocab_matches || input.case_count != 0u64 || fields.length != 1u64 {
+                        true -> err_foreign,
+                        false ->
+                            match fields[0u64].name_id == FNAME_STORAGE && fields[0u64].type_kind == TYPE_BYTES {
+                                false -> err_foreign,
+                                true -> SchemaQueryResult {
+                                        status: REF_OK,
+                                        emitted_empty_rigid_bytes: empty_rigid,
+                                        storage_field_pos: 0u64
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine find_unique_case_loop(
+    cases: @[CaseHeaderRow],
+    target_kind: u64,
+    idx: u64,
+    hits: u64,
+    found_idx: u64
+) -> FieldSlotMatch
+    requires idx <= cases.length
+    requires hits <= idx
+    terminates?
+{
+    match idx < cases.length {
+        false ->
+            match hits == 1u64 {
+                true -> FieldSlotMatch { status: REF_OK, position: found_idx, type_kind: 0u64 },
+                false -> FieldSlotMatch { status: REF_ERR_FOREIGN, position: 0u64, type_kind: 0u64 }
+            },
+        true ->
+            match cases[idx].case_kind == target_kind {
+                false -> find_unique_case_loop(cases, target_kind, idx + 1u64, hits, found_idx),
+                true ->
+                    match hits >= 1u64 {
+                        true -> FieldSlotMatch { status: REF_ERR_FOREIGN, position: 0u64, type_kind: 0u64 },
+                        false -> find_unique_case_loop(cases, target_kind, idx + 1u64, hits + 1u64, idx)
+                    }
+            }
+    }
+}
+
+public machine validate_callable_description(
+    input: CallableQueryInput,
+    cases: @[CaseHeaderRow],
+    case_fields: @[RecordFieldRow]
+) -> CallableQueryResult
+    terminates?
+{
+    let err_foreign: CallableQueryResult = CallableQueryResult {
+        status: REF_ERR_FOREIGN,
+        case_index: 0u64,
+        pos_decl: 0u64,
+        pos_callable: 0u64,
+        pos_rev: 0u64
+    };
+    match input.machine_arg_count != 0u64 || input.runtime_arg_count != 1u64 || !input.operand_valid || !input.author_span_present || !input.selected_in_author_scope
+            || !input.result_vocab_matches {
+        true -> err_foreign,
+        false -> {
+            let target_case: u64 = match input.is_requirement {
+                true -> CASE_REQUIREMENT,
+                false -> CASE_MACHINE
+            };
+            let found_case: FieldSlotMatch = find_unique_case_loop(cases, target_case, 0u64, 0u64, 0u64);
+            match found_case.status != REF_OK || found_case.position >= cases.length {
+                true -> err_foreign,
+                false -> {
+                    let row: CaseHeaderRow = cases[found_case.position];
+                    match row.field_count != 3u64 {
+                        true -> err_foreign,
+                        false -> {
+                            let m0: FieldSlotMatch = match_unique_field(case_fields, row.field_start, 3u64, FNAME_DECLARATION_IDENTITY);
+                            let m1: FieldSlotMatch = match_unique_field(case_fields, row.field_start, 3u64, FNAME_CALLABLE_IDENTITY);
+                            let m2: FieldSlotMatch = match_unique_field(case_fields, row.field_start, 3u64, FNAME_SOURCE_REVISION);
+                            match m0.status != REF_OK || m1.status != REF_OK || m2.status != REF_OK || m0.type_kind != TYPE_BYTES || m1.type_kind != TYPE_BYTES
+                                    || m2.type_kind != TYPE_BYTES {
+                                true -> err_foreign,
+                                false ->
+                                    CallableQueryResult {
+                                        status: REF_OK,
+                                        case_index: found_case.position,
+                                        pos_decl: m0.position,
+                                        pos_callable: m1.position,
+                                        pos_rev: m2.position
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

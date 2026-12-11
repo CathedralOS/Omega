@@ -1,0 +1,438 @@
+// Stage 05 Proof-only IEEE float meaning identity, primitive classification,
+// format constant resolution, interning, and wrapper guarantee verification
+// (ported 1:1 from `read/typing/float_meaning.rs`).
+
+public const FM_OK: u64 = 0u64;
+public const FM_NONE: u64 = 1u64;
+public const FM_ERR_FOREIGN: u64 = 2u64;
+public const FM_ERR_REJECT: u64 = 3u64;
+
+public const FORMAT_NONE: u64 = 0u64;
+public const FORMAT_BINARY32: u64 = 1u64;
+public const FORMAT_BINARY64: u64 = 2u64;
+
+public const FAMILY_NONE: u64 = 0u64;
+public const FAMILY_PROJECTION: u64 = 1u64;
+public const FAMILY_SEMANTICS: u64 = 2u64;
+
+public const PROJ_NONE: u64 = 0u64;
+public const PROJ_MEANING32: u64 = 1u64;
+public const PROJ_MEANING64: u64 = 2u64;
+
+public const ATOM_NONE: u64 = 0u64;
+public const ATOM_F32: u64 = 1u64;
+public const ATOM_F64: u64 = 2u64;
+public const ATOM_FIXED_INT: u64 = 3u64;
+
+public const PARAM_KIND_FORMAT: u64 = 1u64;
+public const PARAM_KIND_MEANING: u64 = 2u64;
+public const PARAM_KIND_INTEGER: u64 = 3u64;
+
+public const VAL_PROJECTION: u64 = 1u64;
+public const VAL_APPLICATION: u64 = 2u64;
+
+public data FloatPrimitiveDecl [copy] {
+    family: u64;
+    served: bool;
+    is_compiler_provided: bool;
+    body_is_present: bool;
+    target_matches_machine_or_entry: bool;
+    returns_float_meaning: bool;
+    has_namespace: bool;
+    any_param_const_or_mutable: bool;
+    projection_op: u64;
+    param_count: u64;
+    first_param_atom: u64;
+    catalog_signature_matches: bool;
+    semantic_op_id: u64;
+}
+
+public data FloatPrimitiveResult [copy] {
+    status: u64;
+    family: u64;
+    op_id: u64;
+    expected_format: u64;
+}
+
+public data FormatConstRow [copy] {
+    symbol: u64;
+    is_float_format_type: bool;
+    materialization_matches: bool;
+    format_kind: u64;
+}
+
+public data FormatArgInput [copy] {
+    is_name: bool;
+    is_struct_literal: bool;
+    has_static_application: bool;
+    has_named_const: bool;
+    named_const_symbol: u64;
+    has_authored_const: bool;
+    authored_const_symbol: u64;
+}
+
+public data FormatResolveResult [copy] {
+    status: u64;
+    format: u64;
+}
+
+public data FloatMeaningValue [copy] {
+    kind: u64;
+    contract_id: u64;
+    format: u64;
+    source_or_op0: u64;
+    op1: u64;
+    op2: u64;
+    operand_count: u64;
+    needs_formation: bool;
+}
+
+public data InternResult [copy] {
+    status: u64;
+    slot: u64;
+    count: u64;
+}
+
+public data MeaningIdentityResult [copy] {
+    status: u64;
+    low_slot: u64;
+    high_slot: u64;
+    value_count: u64;
+}
+
+public data WrapperGuaranteeInput [copy] {
+    is_call_expr: bool;
+    is_fixed_identity: bool;
+    subject_is_float_meaning: bool;
+    left_slot: u64;
+    right_slot: u64;
+}
+
+public machine classify_meaning_primitive(
+    decl: FloatPrimitiveDecl
+) -> FloatPrimitiveResult {
+    let none_res: FloatPrimitiveResult = FloatPrimitiveResult {
+        status: FM_NONE,
+        family: FAMILY_NONE,
+        op_id: 0u64,
+        expected_format: FORMAT_NONE
+    };
+    let reject_res: FloatPrimitiveResult = FloatPrimitiveResult {
+        status: FM_ERR_REJECT,
+        family: FAMILY_NONE,
+        op_id: 0u64,
+        expected_format: FORMAT_NONE
+    };
+    let foreign_res: FloatPrimitiveResult = FloatPrimitiveResult {
+        status: FM_ERR_FOREIGN,
+        family: FAMILY_NONE,
+        op_id: 0u64,
+        expected_format: FORMAT_NONE
+    };
+
+    match decl.family == FAMILY_NONE {
+        true -> none_res,
+        false ->
+            match !decl.served {
+                true -> foreign_res,
+                false ->
+                    match !decl.is_compiler_provided || decl.body_is_present || !decl.target_matches_machine_or_entry || !decl.returns_float_meaning {
+                        true -> reject_res,
+                        false ->
+                            match !decl.has_namespace {
+                                true -> foreign_res,
+                                false ->
+                                    match decl.any_param_const_or_mutable {
+                                        true -> reject_res,
+                                        false ->
+                                            match decl.family == FAMILY_PROJECTION {
+                                                true ->
+                                                    match decl.projection_op == PROJ_NONE || decl.param_count != 1u64 {
+                                                        true -> reject_res,
+                                                        false ->
+                                                            match decl.projection_op == PROJ_MEANING32 && decl.first_param_atom == ATOM_F32 {
+                                                                true ->
+                                                                    FloatPrimitiveResult {
+                                                                        status: FM_OK,
+                                                                        family: FAMILY_PROJECTION,
+                                                                        op_id: PROJ_MEANING32,
+                                                                        expected_format: FORMAT_BINARY32
+                                                                    },
+                                                                false ->
+                                                                    match decl.projection_op == PROJ_MEANING64 && decl.first_param_atom == ATOM_F64 {
+                                                                        true ->
+                                                                            FloatPrimitiveResult {
+                                                                                status: FM_OK,
+                                                                                family: FAMILY_PROJECTION,
+                                                                                op_id: PROJ_MEANING64,
+                                                                                expected_format: FORMAT_BINARY64
+                                                                            },
+                                                                        false -> reject_res
+                                                                    }
+                                                            }
+                                                    },
+                                                false ->
+                                                    match !decl.catalog_signature_matches {
+                                                        true -> reject_res,
+                                                        false ->
+                                                            FloatPrimitiveResult {
+                                                                status: FM_OK,
+                                                                family: FAMILY_SEMANTICS,
+                                                                op_id: decl.semantic_op_id,
+                                                                expected_format: FORMAT_NONE
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine find_const_by_symbol_loop(
+    consts: @[FormatConstRow],
+    symbol: u64,
+    idx: u64
+) -> u64
+    requires idx <= consts.length
+    terminates?
+{
+    match idx < consts.length {
+        false -> consts.length,
+        true ->
+            match consts[idx].symbol == symbol {
+                true -> idx,
+                false -> find_const_by_symbol_loop(consts, symbol, idx + 1u64)
+            }
+    }
+}
+
+machine scan_matching_format_loop(
+    consts: @[FormatConstRow],
+    idx: u64
+) -> FormatResolveResult
+    requires idx <= consts.length
+    terminates?
+{
+    match idx < consts.length {
+        false -> FormatResolveResult { status: FM_ERR_REJECT, format: FORMAT_NONE },
+        true -> {
+            let row: FormatConstRow = consts[idx];
+            match row.format_kind != FORMAT_NONE && row.is_float_format_type && row.materialization_matches {
+                true -> FormatResolveResult { status: FM_OK, format: row.format_kind },
+                false -> scan_matching_format_loop(consts, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine resolve_meaning_format(
+    consts: @[FormatConstRow],
+    arg: FormatArgInput
+) -> FormatResolveResult
+    terminates?
+{
+    let reject_res: FormatResolveResult = FormatResolveResult { status: FM_ERR_REJECT, format: FORMAT_NONE };
+    let selected_known: bool = match arg.is_name && !arg.has_static_application {
+        true -> arg.has_named_const,
+        false ->
+            match arg.is_struct_literal {
+                true -> arg.has_authored_const,
+                false -> false
+            }
+    };
+    let bad_arg_form: bool = match arg.is_name && !arg.has_static_application {
+        true -> !arg.has_named_const || (arg.has_authored_const && arg.authored_const_symbol != arg.named_const_symbol),
+        false -> !arg.is_struct_literal
+    };
+    match bad_arg_form {
+        true -> reject_res,
+        false ->
+            match selected_known {
+                false -> scan_matching_format_loop(consts, 0u64),
+                true -> {
+                    let sel_sym: u64 = match arg.is_name {
+                        true -> arg.named_const_symbol,
+                        false -> arg.authored_const_symbol
+                    };
+                    let pos: u64 = find_const_by_symbol_loop(consts, sel_sym, 0u64);
+                    match pos < consts.length {
+                        false -> reject_res,
+                        true -> {
+                            let row: FormatConstRow = consts[pos];
+                            match row.is_float_format_type && row.materialization_matches {
+                                false -> reject_res,
+                                true ->
+                                    match row.format_kind != FORMAT_NONE {
+                                        true -> FormatResolveResult { status: FM_OK, format: row.format_kind },
+                                        false -> scan_matching_format_loop(consts, 0u64)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine values_equal(
+    a: FloatMeaningValue,
+    b: FloatMeaningValue
+) -> bool {
+    a.kind == b.kind && a.contract_id == b.contract_id && a.format == b.format && a.source_or_op0 == b.source_or_op0 && a.op1 == b.op1 && a.op2 == b.op2
+        && a.operand_count == b.operand_count && a.needs_formation == b.needs_formation
+}
+
+machine find_value_loop(
+    values: @[FloatMeaningValue],
+    count: u64,
+    needle: FloatMeaningValue,
+    idx: u64
+) -> u64
+    requires count <= values.length
+    requires idx <= count
+    terminates?
+{
+    match idx < count {
+        false -> count,
+        true ->
+            match values_equal(values[idx], needle) {
+                true -> idx,
+                false -> find_value_loop(values, count, needle, idx + 1u64)
+            }
+    }
+}
+
+public machine intern_meaning_value(
+    values: @mutable [FloatMeaningValue],
+    count: u64,
+    value: FloatMeaningValue
+) -> InternResult
+    requires count <= values.length
+    terminates?
+{
+    let pos: u64 = find_value_loop(values, count, value, 0u64);
+    match pos < count {
+        true -> InternResult { status: FM_OK, slot: pos, count: count },
+        false ->
+            match count < values.length {
+                false -> InternResult { status: FM_ERR_FOREIGN, slot: 0u64, count: count },
+                true -> {
+                    values[count] = value;
+                    InternResult { status: FM_OK, slot: count, count: count + 1u64 }
+                }
+            }
+    }
+}
+
+public machine canonicalize_meaning_identity(
+    values: @mutable [FloatMeaningValue],
+    count: u64,
+    left_val: FloatMeaningValue,
+    right_val: FloatMeaningValue
+) -> MeaningIdentityResult
+    requires count <= values.length
+    terminates?
+{
+    let l: InternResult = intern_meaning_value(values, count, left_val);
+    match l.status != FM_OK {
+        true -> MeaningIdentityResult {
+                status: l.status,
+                low_slot: 0u64,
+                high_slot: 0u64,
+                value_count: count
+            },
+        false ->
+            match l.count <= values.length {
+                false -> MeaningIdentityResult {
+                        status: FM_ERR_FOREIGN,
+                        low_slot: 0u64,
+                        high_slot: 0u64,
+                        value_count: count
+                    },
+                true -> {
+                    let r: InternResult = intern_meaning_value(values, l.count, right_val);
+                    match r.status != FM_OK {
+                        true -> MeaningIdentityResult {
+                                status: r.status,
+                                low_slot: 0u64,
+                                high_slot: 0u64,
+                                value_count: l.count
+                            },
+                        false -> {
+                            let lo: u64 = match l.slot <= r.slot {
+                                true -> l.slot,
+                                false -> r.slot
+                            };
+                            let hi: u64 = match l.slot <= r.slot {
+                                true -> r.slot,
+                                false -> l.slot
+                            };
+                            MeaningIdentityResult {
+                                status: FM_OK,
+                                low_slot: lo,
+                                high_slot: hi,
+                                value_count: r.count
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine any_needs_formation_loop(
+    values: @[FloatMeaningValue],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= values.length
+    requires idx <= count
+    terminates?
+{
+    match idx < count {
+        false -> false,
+        true ->
+            match values[idx].needs_formation {
+                true -> true,
+                false -> any_needs_formation_loop(values, count, idx + 1u64)
+            }
+    }
+}
+
+public machine check_formed_wrapper_term(
+    values: @[FloatMeaningValue],
+    count: u64,
+    root: u64
+) -> u64
+    requires count <= values.length
+    terminates?
+{
+    match root < count {
+        false -> FM_ERR_FOREIGN,
+        true ->
+            match any_needs_formation_loop(values, count, 0u64) {
+                true -> FM_ERR_REJECT,
+                false -> FM_OK
+            }
+    }
+}
+
+public machine verify_wrapper_guarantee(
+    values: @[FloatMeaningValue],
+    count: u64,
+    guarantee: WrapperGuaranteeInput
+) -> u64
+    requires count <= values.length
+    terminates?
+{
+    match !guarantee.is_call_expr || !guarantee.is_fixed_identity || !guarantee.subject_is_float_meaning {
+        true -> FM_ERR_REJECT,
+        false ->
+            match guarantee.left_slot != guarantee.right_slot {
+                true -> FM_ERR_REJECT,
+                false -> check_formed_wrapper_term(values, count, guarantee.left_slot)
+            }
+    }
+}
