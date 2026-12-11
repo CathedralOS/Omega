@@ -74,15 +74,24 @@ impl PackagePolicyBaseline {
                 }
             }
         }
+        let mut supply_cursor = 0usize;
         for callable in &self.callables.callables {
-            if callable.supply == PackageReviewCallableSupply::ExternalRealization
-                && self
-                    .external_supplies
-                    .binary_search_by(|supply| supply.callable().cmp(&callable.identity))
-                    .is_err()
+            if callable.supply != PackageReviewCallableSupply::ExternalRealization {
+                continue;
+            }
+            while supply_cursor < self.external_supplies.len()
+                && self.external_supplies[supply_cursor].callable() < &callable.identity
+            {
+                supply_cursor += 1;
+            }
+            if self
+                .external_supplies
+                .get(supply_cursor)
+                .is_none_or(|supply| supply.callable() != &callable.identity)
             {
                 return Err("external callable omits its exact executable supply policy");
             }
+            supply_cursor += 1;
         }
         Ok(())
     }

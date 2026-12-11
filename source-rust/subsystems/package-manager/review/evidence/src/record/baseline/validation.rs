@@ -106,7 +106,6 @@ impl PackagePolicyBaseline {
             service.validate_resolved()?;
         }
         for supply in &self.external_supplies {
-            supply.callable().validate_resolved()?;
             if supply.callable().owner() != PackageReviewNominalOwner::Package(self.package) {
                 return Err("external policy callable belongs to another package");
             }
@@ -127,6 +126,24 @@ impl PackagePolicyBaseline {
                 _ => {}
             }
         }
+        let exposed_services =
+            if self.dangerous_capabilities.len() > 2 && self.callables.callables.len() > 4 {
+                let mut services: Vec<&PackageReviewServiceIdentity> = self
+                    .callables
+                    .callables
+                    .iter()
+                    .flat_map(PackagePolicyCallable::exposed_services)
+                    .collect();
+                if services.len() > 1 {
+                    if !services.is_sorted() {
+                        services.sort_unstable();
+                    }
+                    services.dedup();
+                }
+                Some(services)
+            } else {
+                None
+            };
         for authority in &self.dangerous_capabilities {
             authority.service.validate_resolved()?;
             if authority.class == crate::record::PackageReviewDangerousAuthorityClass::ConsumerAudit
@@ -137,12 +154,15 @@ impl PackagePolicyBaseline {
             {
                 return Err("consumer audit finding has no retained root policy registration");
             }
-            if !self
-                .callables
-                .callables
-                .iter()
-                .any(|callable| exposes_sorted(callable, &authority.service))
-            {
+            let is_exposed = if let Some(services) = &exposed_services {
+                services.binary_search(&&authority.service).is_ok()
+            } else {
+                self.callables
+                    .callables
+                    .iter()
+                    .any(|callable| exposes_sorted(callable, &authority.service))
+            };
+            if !is_exposed {
                 return Err("dangerous capability has no retained callable exposure");
             }
         }

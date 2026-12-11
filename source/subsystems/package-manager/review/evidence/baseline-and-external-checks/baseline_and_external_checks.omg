@@ -1,0 +1,580 @@
+// Port of cross-component baseline, external supply, dangerous capability/slack,
+// carried-type, and symbolic boundary-owner validation from
+// `source-rust/subsystems/package-manager/review/evidence/src/record/baseline/`.
+
+public const BASELINE_OK: u8 = 0u8;
+public const BASELINE_ERROR_COMPONENT_MISMATCH: u8 = 1u8;
+public const BASELINE_ERROR_SCHEMA_TOO_OLD: u8 = 2u8;
+public const BASELINE_ERROR_DUPLICATE_EXTERNAL_CALLABLE: u8 = 3u8;
+public const BASELINE_ERROR_MISSING_EXTERNAL_CALLABLE: u8 = 4u8;
+public const BASELINE_ERROR_EXTERNAL_SURFACE_MISMATCH: u8 = 5u8;
+public const BASELINE_ERROR_EXTERNAL_SIGNATURE_MISMATCH: u8 = 6u8;
+public const BASELINE_ERROR_EXTERNAL_REQUIREMENT_MISMATCH: u8 = 7u8;
+public const BASELINE_ERROR_OMITTED_EXTERNAL_SUPPLY: u8 = 8u8;
+public const BASELINE_ERROR_UNREGISTERED_CONSUMER_AUDIT: u8 = 9u8;
+public const BASELINE_ERROR_UNEXPOSED_DANGEROUS_CAPABILITY: u8 = 10u8;
+public const BASELINE_ERROR_SLACK_REACH_MISMATCH: u8 = 11u8;
+public const BASELINE_ERROR_SLACK_MISSING_CAPABILITY: u8 = 12u8;
+public const BASELINE_ERROR_CARRIED_TYPE_OWNER_OR_SCHEMA: u8 = 13u8;
+public const BASELINE_ERROR_CARRIED_TYPE_CONFLICT: u8 = 14u8;
+public const BASELINE_ERROR_MISSING_OWNER_OPERATOR: u8 = 15u8;
+public const BASELINE_ERROR_OPERATOR_TELESCOPE_MISMATCH: u8 = 16u8;
+public const BASELINE_ERROR_BINDER_NOT_TYPE_PARAMETER: u8 = 17u8;
+
+public const ROLE_PUBLIC: u8 = 0u8;
+public const ROLE_PRIVATE_EXTERNAL: u8 = 1u8;
+public const ROLE_PRIVATE_CHECKED: u8 = 2u8;
+public const ROLE_BOUNDARY: u8 = 3u8;
+
+public const SUPPLY_CHECKED_BODY: u8 = 0u8;
+public const SUPPLY_EXTERNAL_REALIZATION: u8 = 1u8;
+public const SUPPLY_BOUNDARY: u8 = 2u8;
+
+public const EXTERNAL_REQUIREMENT_TRAIT: u8 = 0u8;
+public const EXTERNAL_REQUIREMENT_OPERATOR: u8 = 1u8;
+public const EXTERNAL_REQUIREMENT_TOP_LEVEL: u8 = 2u8;
+
+public const DANGEROUS_CLASS_PHYSICAL: u8 = 0u8;
+public const DANGEROUS_CLASS_CONSUMER_AUDIT: u8 = 1u8;
+
+public const PARAMETER_KIND_TYPE: u8 = 0u8;
+public const PARAMETER_KIND_CONST: u8 = 1u8;
+public const PARAMETER_KIND_MACHINE: u8 = 2u8;
+
+public data BaselineHeaderSummary [copy] {
+    schema_version: u32;
+    package_identity: u64;
+    target_profile: u8;
+    callables_package: u64;
+    callables_target: u8;
+    providers_package: u64;
+    providers_target: u8;
+    terminal_package: u64;
+    terminal_target: u8;
+    representation_package: u64;
+    representation_target: u8;
+    minimum_reach_schema: u32;
+    has_provider_application_grants: bool;
+    has_applied_providers: bool;
+    has_network_authority: bool;
+}
+
+public data BaselineCallableRow [copy] {
+    callable_identity: u64;
+    role: u8;
+    supply: u8;
+    target_context_digest: u64;
+    signature_digest: u64;
+    conformance_count: u16;
+    conformance_digest: u64;
+    operator_count: u16;
+    operator_digest: u64;
+}
+
+public data ExternalSupplyRow [copy] {
+    callable_identity: u64;
+    target_context_digest: u64;
+    signature_digest: u64;
+    requirement_kind: u8;
+    requirement_digest: u64;
+}
+
+public data DangerousCapabilityRow [copy] {
+    authority_class: u8;
+    service_identity: u64;
+}
+
+public data AuthoritySlackRow [copy] {
+    authority_class: u8;
+    service_identity: u64;
+    declared_contains_service: bool;
+    realized_contains_service: bool;
+}
+
+public data CarriedTypeRow [copy] {
+    owner_package: u64;
+    declaration_identity: u64;
+    supplier_commitment_digest: u64;
+}
+
+public data OwnerOperatorRow [copy] {
+    coordinate_identity: u64;
+    is_boundary: bool;
+    type_parameter_start: u64;
+    type_parameter_count: u64;
+}
+
+public machine validate_baseline_headers(
+    header: BaselineHeaderSummary,
+    provider_grants_schema: u32,
+    applied_providers_schema: u32,
+    network_authority_schema: u32
+) -> u8 {
+    let aligned: bool = header.callables_package == header.package_identity && header.callables_target == header.target_profile && header.providers_package == header.package_identity
+        && header.providers_target == header.target_profile && header.terminal_package == header.package_identity && header.terminal_target == header.target_profile
+        && header.representation_package == header.package_identity && header.representation_target == header.target_profile;
+    match !aligned {
+        true -> BASELINE_ERROR_COMPONENT_MISMATCH,
+        _ -> {
+            let schema_ok: bool = header.schema_version >= header.minimum_reach_schema && (!header.has_provider_application_grants || header.schema_version >= provider_grants_schema)
+                && (!header.has_applied_providers || header.schema_version >= applied_providers_schema) && (!header.has_network_authority || header.schema_version >= network_authority_schema);
+            match !schema_ok {
+                true -> BASELINE_ERROR_SCHEMA_TOO_OLD,
+                _ -> BASELINE_OK
+            }
+        }
+    }
+}
+
+machine find_callable_by_identity(
+    callables: @[BaselineCallableRow],
+    callable_identity: u64
+) -> u64
+    ensures result <= callables.length
+{
+    binary_search(callables, callable_identity, 0u64, callables.length)
+
+    machine binary_search(
+        callables: @[BaselineCallableRow],
+        callable_identity: u64,
+        low_index: u64,
+        remaining_span: u64
+    ) -> u64
+        requires low_index <= callables.length && remaining_span <= callables.length - low_index
+        ensures result <= callables.length
+        terminates by remaining_span
+    {
+        transition remaining_span > 0u64 {
+            true -> {
+                let half_span: u64 = remaining_span / 2u64;
+                let tail_span: u64 = remaining_span - half_span;
+                match half_span < remaining_span && half_span <= callables.length - low_index && tail_span >= 1u64 {
+                    true -> {
+                        let middle_index: u64 = low_index + half_span;
+                        let current_identity: u64 = callables[middle_index].callable_identity;
+                        match current_identity == callable_identity {
+                            true -> middle_index,
+                            _ ->
+                                match current_identity < callable_identity {
+                                    true -> binary_search(callables, callable_identity, middle_index + 1u64, tail_span - 1u64),
+                                    _ -> binary_search(callables, callable_identity, low_index, half_span)
+                                }
+                        }
+                    },
+                    _ -> callables.length
+                }
+            },
+            _ -> callables.length
+        }
+    }
+}
+
+public machine validate_external_supply_associations(
+    callables: @[BaselineCallableRow],
+    supplies: @[ExternalSupplyRow]
+) -> u8 {
+    let supply_status: u8 = check_supplies(callables, supplies, 0u64);
+    match supply_status != BASELINE_OK {
+        true -> supply_status,
+        _ -> check_external_callables_covered(callables, supplies, 0u64, 0u64)
+    }
+
+    machine check_supplies(
+        callables: @[BaselineCallableRow],
+        supplies: @[ExternalSupplyRow],
+        supply_index: u64
+    ) -> u8
+        requires supply_index <= supplies.length
+        terminates by supplies.length - supply_index
+    {
+        transition supply_index < supplies.length {
+            true -> {
+                let supply: ExternalSupplyRow = supplies[supply_index];
+                let duplicate: bool = match supply_index > 0u64 {
+                    true -> supplies[supply_index - 1u64].callable_identity == supply.callable_identity,
+                    _ -> false
+                };
+                match duplicate {
+                    true -> BASELINE_ERROR_DUPLICATE_EXTERNAL_CALLABLE,
+                    _ -> {
+                        let callable_slot: u64 = find_callable_by_identity(callables, supply.callable_identity);
+                        match callable_slot >= callables.length {
+                            true -> BASELINE_ERROR_MISSING_EXTERNAL_CALLABLE,
+                            _ -> {
+                                let callable: BaselineCallableRow = callables[callable_slot];
+                                let surface_ok: bool = callable.supply == SUPPLY_EXTERNAL_REALIZATION && (callable.role == ROLE_PUBLIC || callable.role == ROLE_PRIVATE_EXTERNAL);
+                                match !surface_ok {
+                                    true -> BASELINE_ERROR_EXTERNAL_SURFACE_MISMATCH,
+                                    _ ->
+                                        match callable.target_context_digest != supply.target_context_digest || callable.signature_digest != supply.signature_digest {
+                                            true -> BASELINE_ERROR_EXTERNAL_SIGNATURE_MISMATCH,
+                                            _ -> {
+                                                let requirement_ok: bool = match supply.requirement_kind == EXTERNAL_REQUIREMENT_TRAIT {
+                                                    true ->
+                                                        callable.conformance_count == 1u16 && callable.conformance_digest == supply.requirement_digest
+                                                            && callable.operator_count == 0u16,
+                                                    _ ->
+                                                        match supply.requirement_kind == EXTERNAL_REQUIREMENT_OPERATOR {
+                                                            true ->
+                                                                callable.conformance_count == 0u16 && callable.operator_count == 1u16 && callable.operator_digest == supply.requirement_digest,
+                                                            _ -> callable.conformance_count == 0u16 && callable.operator_count == 0u16
+                                                        }
+                                                };
+                                                match !requirement_ok {
+                                                    true -> BASELINE_ERROR_EXTERNAL_REQUIREMENT_MISMATCH,
+                                                    _ -> check_supplies(callables, supplies, supply_index + 1u64)
+                                                }
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> BASELINE_OK
+        }
+    }
+
+    machine advance_supply_cursor(
+        supplies: @[ExternalSupplyRow],
+        target_identity: u64,
+        supply_cursor: u64
+    ) -> u64
+        requires supply_cursor <= supplies.length
+        ensures result <= supplies.length
+        terminates by supplies.length - supply_cursor
+    {
+        transition supply_cursor < supplies.length {
+            true ->
+                match supplies[supply_cursor].callable_identity < target_identity {
+                    true -> advance_supply_cursor(supplies, target_identity, supply_cursor + 1u64),
+                    _ -> supply_cursor
+                },
+            _ -> supply_cursor
+        }
+    }
+
+    machine check_external_callables_covered(
+        callables: @[BaselineCallableRow],
+        supplies: @[ExternalSupplyRow],
+        callable_index: u64,
+        supply_cursor: u64
+    ) -> u8
+        requires callable_index <= callables.length && supply_cursor <= supplies.length
+        terminates by callables.length - callable_index
+    {
+        transition callable_index < callables.length {
+            true -> {
+                let callable: BaselineCallableRow = callables[callable_index];
+                match callable.supply != SUPPLY_EXTERNAL_REALIZATION {
+                    true -> check_external_callables_covered(callables, supplies, callable_index + 1u64, supply_cursor),
+                    _ -> {
+                        let next_cursor: u64 = advance_supply_cursor(supplies, callable.callable_identity, supply_cursor);
+                        match next_cursor < supplies.length && supplies[next_cursor].callable_identity == callable.callable_identity {
+                            true -> check_external_callables_covered(callables, supplies, callable_index + 1u64, next_cursor + 1u64),
+                            _ -> BASELINE_ERROR_OMITTED_EXTERNAL_SUPPLY
+                        }
+                    }
+                }
+            },
+            _ -> BASELINE_OK
+        }
+    }
+}
+
+machine contains_sorted_u64(
+    values: @[u64],
+    target: u64
+) -> bool {
+    binary_search(values, target, 0u64, values.length)
+
+    machine binary_search(
+        values: @[u64],
+        target: u64,
+        low_index: u64,
+        remaining_span: u64
+    ) -> bool
+        requires low_index <= values.length && remaining_span <= values.length - low_index
+        terminates by remaining_span
+    {
+        transition remaining_span > 0u64 {
+            true -> {
+                let half_span: u64 = remaining_span / 2u64;
+                let tail_span: u64 = remaining_span - half_span;
+                match half_span < remaining_span && half_span <= values.length - low_index && tail_span >= 1u64 {
+                    true -> {
+                        let middle_index: u64 = low_index + half_span;
+                        let current_value: u64 = values[middle_index];
+                        match current_value == target {
+                            true -> true,
+                            _ ->
+                                match current_value < target {
+                                    true -> binary_search(values, target, middle_index + 1u64, tail_span - 1u64),
+                                    _ -> binary_search(values, target, low_index, half_span)
+                                }
+                        }
+                    },
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+machine contains_sorted_dangerous_capability(
+    capabilities: @[DangerousCapabilityRow],
+    authority_class: u8,
+    service_identity: u64
+) -> bool {
+    binary_search(capabilities, authority_class, service_identity, 0u64, capabilities.length)
+
+    machine binary_search(
+        capabilities: @[DangerousCapabilityRow],
+        authority_class: u8,
+        service_identity: u64,
+        low_index: u64,
+        remaining_span: u64
+    ) -> bool
+        requires low_index <= capabilities.length && remaining_span <= capabilities.length - low_index
+        terminates by remaining_span
+    {
+        transition remaining_span > 0u64 {
+            true -> {
+                let half_span: u64 = remaining_span / 2u64;
+                let tail_span: u64 = remaining_span - half_span;
+                match half_span < remaining_span && half_span <= capabilities.length - low_index && tail_span >= 1u64 {
+                    true -> {
+                        let middle_index: u64 = low_index + half_span;
+                        let row: DangerousCapabilityRow = capabilities[middle_index];
+                        let matches: bool = row.authority_class == authority_class && row.service_identity == service_identity;
+                        match matches {
+                            true -> true,
+                            _ -> {
+                                let less_than: bool = row.authority_class < authority_class || (row.authority_class == authority_class && row.service_identity < service_identity);
+                                match less_than {
+                                    true -> binary_search(capabilities, authority_class, service_identity, middle_index + 1u64, tail_span - 1u64),
+                                    _ -> binary_search(capabilities, authority_class, service_identity, low_index, half_span)
+                                }
+                            }
+                        }
+                    },
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+public machine validate_dangerous_capabilities_and_slack(
+    service_audits: @[u64],
+    exposed_services: @[u64],
+    dangerous_capabilities: @[DangerousCapabilityRow],
+    slack_uses: @[AuthoritySlackRow]
+) -> u8 {
+    let capability_status: u8 = check_capabilities(service_audits, exposed_services, dangerous_capabilities, 0u64);
+    match capability_status != BASELINE_OK {
+        true -> capability_status,
+        _ -> check_slack(dangerous_capabilities, slack_uses, 0u64)
+    }
+
+    machine check_capabilities(
+        service_audits: @[u64],
+        exposed_services: @[u64],
+        dangerous_capabilities: @[DangerousCapabilityRow],
+        capability_index: u64
+    ) -> u8
+        requires capability_index <= dangerous_capabilities.length
+        terminates by dangerous_capabilities.length - capability_index
+    {
+        transition capability_index < dangerous_capabilities.length {
+            true -> {
+                let row: DangerousCapabilityRow = dangerous_capabilities[capability_index];
+                match row.authority_class == DANGEROUS_CLASS_CONSUMER_AUDIT && !contains_sorted_u64(service_audits, row.service_identity) {
+                    true -> BASELINE_ERROR_UNREGISTERED_CONSUMER_AUDIT,
+                    _ ->
+                        match !contains_sorted_u64(exposed_services, row.service_identity) {
+                            true -> BASELINE_ERROR_UNEXPOSED_DANGEROUS_CAPABILITY,
+                            _ -> check_capabilities(service_audits, exposed_services, dangerous_capabilities, capability_index + 1u64)
+                        }
+                }
+            },
+            _ -> BASELINE_OK
+        }
+    }
+
+    machine check_slack(
+        dangerous_capabilities: @[DangerousCapabilityRow],
+        slack_uses: @[AuthoritySlackRow],
+        slack_index: u64
+    ) -> u8
+        requires slack_index <= slack_uses.length
+        terminates by slack_uses.length - slack_index
+    {
+        transition slack_index < slack_uses.length {
+            true -> {
+                let row: AuthoritySlackRow = slack_uses[slack_index];
+                match !row.declared_contains_service || row.realized_contains_service {
+                    true -> BASELINE_ERROR_SLACK_REACH_MISMATCH,
+                    _ ->
+                        match !contains_sorted_dangerous_capability(dangerous_capabilities, row.authority_class, row.service_identity) {
+                            true -> BASELINE_ERROR_SLACK_MISSING_CAPABILITY,
+                            _ -> check_slack(dangerous_capabilities, slack_uses, slack_index + 1u64)
+                        }
+                }
+            },
+            _ -> BASELINE_OK
+        }
+    }
+}
+
+public machine validate_carried_type_dependencies(
+    schema_version: u32,
+    minimum_carried_schema: u32,
+    package_identity: u64,
+    carried_types: @[CarriedTypeRow]
+) -> u8 {
+    check_rows(schema_version, minimum_carried_schema, package_identity, carried_types, 0u64)
+
+    machine check_rows(
+        schema_version: u32,
+        minimum_carried_schema: u32,
+        package_identity: u64,
+        carried_types: @[CarriedTypeRow],
+        row_index: u64
+    ) -> u8
+        requires row_index <= carried_types.length
+        terminates by carried_types.length - row_index
+    {
+        transition row_index < carried_types.length {
+            true -> {
+                let row: CarriedTypeRow = carried_types[row_index];
+                match schema_version < minimum_carried_schema || row.owner_package == package_identity {
+                    true -> BASELINE_ERROR_CARRIED_TYPE_OWNER_OR_SCHEMA,
+                    _ -> {
+                        let conflict: bool = match row_index > 0u64 {
+                            true -> {
+                                let prior: CarriedTypeRow = carried_types[row_index - 1u64];
+                                (prior.owner_package == row.owner_package && prior.declaration_identity == row.declaration_identity) || (prior.owner_package == row.owner_package
+                                    && prior.supplier_commitment_digest != row.supplier_commitment_digest)
+                            },
+                            _ -> false
+                        };
+                        match conflict {
+                            true -> BASELINE_ERROR_CARRIED_TYPE_CONFLICT,
+                            _ -> check_rows(schema_version, minimum_carried_schema, package_identity, carried_types, row_index + 1u64)
+                        }
+                    }
+                }
+            },
+            _ -> BASELINE_OK
+        }
+    }
+}
+
+public machine validate_symbolic_demand_against_owner_operator(
+    operators: @[OwnerOperatorRow],
+    parameter_kinds: @[u8],
+    operator_coordinate: u64,
+    requirement_binder_ordinals: @[u32]
+) -> u8 {
+    let operator_slot: u64 = find_operator(operators, operator_coordinate, 0u64, operators.length);
+    match operator_slot >= operators.length {
+        true -> BASELINE_ERROR_MISSING_OWNER_OPERATOR,
+        _ -> {
+            let operator_row: OwnerOperatorRow = operators[operator_slot];
+            match !operator_row.is_boundary || operator_row.type_parameter_count != requirement_binder_ordinals.length {
+                true -> BASELINE_ERROR_OPERATOR_TELESCOPE_MISMATCH,
+                _ ->
+                    match operator_row.type_parameter_start <= parameter_kinds.length && operator_row.type_parameter_count <= parameter_kinds.length - operator_row.type_parameter_start {
+                        true ->
+                            check_binders(
+                                parameter_kinds,
+                                operator_row.type_parameter_start,
+                                operator_row.type_parameter_count,
+                                requirement_binder_ordinals,
+                                0u64
+                            ),
+                        _ -> BASELINE_ERROR_OPERATOR_TELESCOPE_MISMATCH
+                    }
+            }
+        }
+    }
+
+    machine find_operator(
+        operators: @[OwnerOperatorRow],
+        operator_coordinate: u64,
+        low_index: u64,
+        remaining_span: u64
+    ) -> u64
+        requires low_index <= operators.length && remaining_span <= operators.length - low_index
+        ensures result <= operators.length
+        terminates by remaining_span
+    {
+        transition remaining_span > 0u64 {
+            true -> {
+                let half_span: u64 = remaining_span / 2u64;
+                let tail_span: u64 = remaining_span - half_span;
+                match half_span < remaining_span && half_span <= operators.length - low_index && tail_span >= 1u64 {
+                    true -> {
+                        let middle_index: u64 = low_index + half_span;
+                        let current_coordinate: u64 = operators[middle_index].coordinate_identity;
+                        match current_coordinate == operator_coordinate {
+                            true -> middle_index,
+                            _ ->
+                                match current_coordinate < operator_coordinate {
+                                    true -> find_operator(operators, operator_coordinate, middle_index + 1u64, tail_span - 1u64),
+                                    _ -> find_operator(operators, operator_coordinate, low_index, half_span)
+                                }
+                        }
+                    },
+                    _ -> operators.length
+                }
+            },
+            _ -> operators.length
+        }
+    }
+
+    machine check_binders(
+        parameter_kinds: @[u8],
+        parameter_start: u64,
+        parameter_count: u64,
+        requirement_binder_ordinals: @[u32],
+        argument_index: u64
+    ) -> u8
+        requires parameter_start <= parameter_kinds.length
+        requires parameter_count <= parameter_kinds.length - parameter_start
+        requires argument_index <= requirement_binder_ordinals.length
+        terminates by requirement_binder_ordinals.length - argument_index
+    {
+        transition argument_index < requirement_binder_ordinals.length {
+            true -> {
+                let binder_ordinal: u64 = requirement_binder_ordinals[argument_index] as u64;
+                let remaining_parameters: u64 = parameter_kinds.length - parameter_start;
+                match binder_ordinal < parameter_count && binder_ordinal < remaining_parameters {
+                    true ->
+                        match parameter_kind_at(parameter_kinds, parameter_start, binder_ordinal) == PARAMETER_KIND_TYPE {
+                            true -> check_binders(parameter_kinds, parameter_start, parameter_count, requirement_binder_ordinals, argument_index + 1u64),
+                            _ -> BASELINE_ERROR_BINDER_NOT_TYPE_PARAMETER
+                        },
+                    _ -> BASELINE_ERROR_BINDER_NOT_TYPE_PARAMETER
+                }
+            },
+            _ -> BASELINE_OK
+        }
+    }
+
+    machine parameter_kind_at(
+        parameter_kinds: @[u8],
+        parameter_start: u64,
+        binder_offset: u64
+    ) -> u8
+        requires parameter_start <= parameter_kinds.length
+        requires binder_offset < parameter_kinds.length - parameter_start
+    {
+        let parameter_index: u64 = parameter_start + binder_offset;
+        parameter_kinds[parameter_index]
+    }
+}

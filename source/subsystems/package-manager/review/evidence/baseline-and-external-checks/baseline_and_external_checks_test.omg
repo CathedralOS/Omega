@@ -1,0 +1,190 @@
+// Unit tests for `review_evidence_baseline_and_external_checks`.
+
+use baseline_and_external_checks.omg as checks;
+
+public trait BaselineAndExternalChecksTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> pass(),
+        _ -> fail()
+    }
+
+    machine pass() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_baseline_headers_and_external_supply_two_pointer_coverage()
+    satisfies BaselineAndExternalChecksTests::run
+    crashes? Trap
+{
+    let valid_header: |checks|::BaselineHeaderSummary = |checks|::BaselineHeaderSummary {
+        schema_version: 20u32,
+        package_identity: 11u64,
+        target_profile: 2u8,
+        callables_package: 11u64,
+        callables_target: 2u8,
+        providers_package: 11u64,
+        providers_target: 2u8,
+        terminal_package: 11u64,
+        terminal_target: 2u8,
+        representation_package: 11u64,
+        representation_target: 2u8,
+        minimum_reach_schema: 15u32,
+        has_provider_application_grants: true,
+        has_applied_providers: true,
+        has_network_authority: true
+    };
+    require_true(|checks|::validate_baseline_headers(valid_header, 16u32, 17u32, 18u32) == |checks|::BASELINE_OK);
+    require_true(|checks|::validate_baseline_headers(valid_header, 16u32, 17u32, 21u32) == |checks|::BASELINE_ERROR_SCHEMA_TOO_OLD);
+
+    let callables: [|checks|::BaselineCallableRow; 3] = [
+        |checks|::BaselineCallableRow {
+            callable_identity: 10u64,
+            role: |checks|::ROLE_PUBLIC,
+            supply: |checks|::SUPPLY_EXTERNAL_REALIZATION,
+            target_context_digest: 500u64,
+            signature_digest: 600u64,
+            conformance_count: 1u16,
+            conformance_digest: 700u64,
+            operator_count: 0u16,
+            operator_digest: 0u64
+        },
+        |checks|::BaselineCallableRow {
+            callable_identity: 20u64,
+            role: |checks|::ROLE_PRIVATE_CHECKED,
+            supply: |checks|::SUPPLY_CHECKED_BODY,
+            target_context_digest: 500u64,
+            signature_digest: 601u64,
+            conformance_count: 0u16,
+            conformance_digest: 0u64,
+            operator_count: 0u16,
+            operator_digest: 0u64
+        },
+        |checks|::BaselineCallableRow {
+            callable_identity: 30u64,
+            role: |checks|::ROLE_PRIVATE_EXTERNAL,
+            supply: |checks|::SUPPLY_EXTERNAL_REALIZATION,
+            target_context_digest: 500u64,
+            signature_digest: 602u64,
+            conformance_count: 0u16,
+            conformance_digest: 0u64,
+            operator_count: 1u16,
+            operator_digest: 702u64
+        }
+    ];
+    let valid_supplies: [|checks|::ExternalSupplyRow; 2] = [
+        |checks|::ExternalSupplyRow {
+            callable_identity: 10u64,
+            target_context_digest: 500u64,
+            signature_digest: 600u64,
+            requirement_kind: |checks|::EXTERNAL_REQUIREMENT_TRAIT,
+            requirement_digest: 700u64
+        },
+        |checks|::ExternalSupplyRow {
+            callable_identity: 30u64,
+            target_context_digest: 500u64,
+            signature_digest: 602u64,
+            requirement_kind: |checks|::EXTERNAL_REQUIREMENT_OPERATOR,
+            requirement_digest: 702u64
+        }
+    ];
+    require_true(|checks|::validate_external_supply_associations(@callables[..], @valid_supplies[..]) == |checks|::BASELINE_OK);
+    // Negative twin: omitting the second external supply is rejected by two-pointer sweep.
+    require_true(|checks|::validate_external_supply_associations(@callables[..], @valid_supplies[0u64..1u64]) == |checks|::BASELINE_ERROR_OMITTED_EXTERNAL_SUPPLY);
+}
+
+public machine test_dangerous_capabilities_slack_and_carried_types()
+    satisfies BaselineAndExternalChecksTests::run
+    crashes? Trap
+{
+    let audits: [u64; 1] = [400u64];
+    let exposed: [u64; 2] = [300u64, 400u64];
+    let capabilities: [|checks|::DangerousCapabilityRow; 2] = [
+        |checks|::DangerousCapabilityRow {
+            authority_class: |checks|::DANGEROUS_CLASS_PHYSICAL,
+            service_identity: 300u64
+        },
+        |checks|::DangerousCapabilityRow {
+            authority_class: |checks|::DANGEROUS_CLASS_CONSUMER_AUDIT,
+            service_identity: 400u64
+        }
+    ];
+    let slack_ok: [|checks|::AuthoritySlackRow; 1] = [|checks|::AuthoritySlackRow { authority_class: |checks|::DANGEROUS_CLASS_PHYSICAL, service_identity: 300u64, declared_contains_service: true, realized_contains_service: false }];
+    require_true(|checks|::validate_dangerous_capabilities_and_slack(@audits[..], @exposed[..], @capabilities[..], @slack_ok[..]) == |checks|::BASELINE_OK);
+
+    let slack_bad: [|checks|::AuthoritySlackRow; 1] = [|checks|::AuthoritySlackRow { authority_class: |checks|::DANGEROUS_CLASS_PHYSICAL, service_identity: 300u64, declared_contains_service: true, realized_contains_service: true }];
+    require_true(|checks|::validate_dangerous_capabilities_and_slack(@audits[..], @exposed[..], @capabilities[..], @slack_bad[..]) == |checks|::BASELINE_ERROR_SLACK_REACH_MISMATCH);
+
+    let carried_ok: [|checks|::CarriedTypeRow; 2] = [
+        |checks|::CarriedTypeRow {
+            owner_package: 22u64,
+            declaration_identity: 1u64,
+            supplier_commitment_digest: 900u64
+        },
+        |checks|::CarriedTypeRow {
+            owner_package: 22u64,
+            declaration_identity: 2u64,
+            supplier_commitment_digest: 900u64
+        }
+    ];
+    let carried_conflict: [|checks|::CarriedTypeRow; 2] = [
+        |checks|::CarriedTypeRow {
+            owner_package: 22u64,
+            declaration_identity: 1u64,
+            supplier_commitment_digest: 900u64
+        },
+        |checks|::CarriedTypeRow {
+            owner_package: 22u64,
+            declaration_identity: 2u64,
+            supplier_commitment_digest: 901u64
+        }
+    ];
+    require_true(|checks|::validate_carried_type_dependencies(20u32, 18u32, 11u64, @carried_ok[..]) == |checks|::BASELINE_OK);
+    require_true(|checks|::validate_carried_type_dependencies(20u32, 18u32, 11u64, @carried_conflict[..]) == |checks|::BASELINE_ERROR_CARRIED_TYPE_CONFLICT);
+}
+
+public machine test_symbolic_demand_owner_operator_checks()
+    satisfies BaselineAndExternalChecksTests::run
+    crashes? Trap
+{
+    let operators: [|checks|::OwnerOperatorRow; 2] = [
+        |checks|::OwnerOperatorRow {
+            coordinate_identity: 100u64,
+            is_boundary: true,
+            type_parameter_start: 0u64,
+            type_parameter_count: 2u64
+        },
+        |checks|::OwnerOperatorRow {
+            coordinate_identity: 200u64,
+            is_boundary: false,
+            type_parameter_start: 2u64,
+            type_parameter_count: 1u64
+        }
+    ];
+    let parameter_kinds: [u8; 3] = [
+        |checks|::PARAMETER_KIND_TYPE,
+        |checks|::PARAMETER_KIND_CONST,
+        |checks|::PARAMETER_KIND_TYPE
+    ];
+    let valid_binders: [u32; 2] = [0u32, 0u32];
+    let non_type_binders: [u32; 2] = [0u32, 1u32];
+    let single_binder: [u32; 1] = [0u32];
+    require_true(|checks|::validate_symbolic_demand_against_owner_operator(@operators[..], @parameter_kinds[..], 100u64, @valid_binders[..]) == |checks|::BASELINE_OK);
+    require_true(|checks|::validate_symbolic_demand_against_owner_operator(@operators[..], @parameter_kinds[..], 100u64, @non_type_binders[..]) == |checks|::BASELINE_ERROR_BINDER_NOT_TYPE_PARAMETER);
+    require_true(|checks|::validate_symbolic_demand_against_owner_operator(@operators[..], @parameter_kinds[..], 200u64, @single_binder[..]) == |checks|::BASELINE_ERROR_OPERATOR_TELESCOPE_MISMATCH);
+    require_true(|checks|::validate_symbolic_demand_against_owner_operator(@operators[..], @parameter_kinds[..], 999u64, @single_binder[..]) == |checks|::BASELINE_ERROR_MISSING_OWNER_OPERATOR);
+}
