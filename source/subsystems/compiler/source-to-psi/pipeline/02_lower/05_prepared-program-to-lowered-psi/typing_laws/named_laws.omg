@@ -1,0 +1,381 @@
+// Stage 05 named mathematical laws and generic-sum recursor case planning.
+// Mirrors source-rust/.../05_prepared-typed-trees-to-lowered-program/src/read/typing/signature/laws/named_laws.rs.
+
+public const STATUS_OK: u64 = 0u64;
+public const STATUS_VIOLATION: u64 = 1u64;
+public const STATUS_FOREIGN_IDENTITY: u64 = 2u64;
+
+public const SCRIPT_DIRECT: u64 = 0u64;
+public const SCRIPT_CASES: u64 = 1u64;
+public const SCRIPT_OTHER: u64 = 2u64;
+
+public const PROOF_DIRECT: u64 = 0u64;
+public const PROOF_APPLIED_CASES: u64 = 1u64;
+
+public const MEMBER_FIELD: u64 = 0u64;
+public const MEMBER_VARIANT: u64 = 1u64;
+
+public const FIELD_PARAMETER: u64 = 0u64;
+public const FIELD_RECURSIVE: u64 = 1u64;
+
+public const NO_HYPOTHESIS: u64 = 18446744073709551615u64;
+
+public data NamedLawInput [copy] {
+    machine_id: u64;
+    has_entry_state: bool;
+    has_separate_requirement: bool;
+    type_param_count: u64;
+    state_param_count: u64;
+    script_kind: u64;
+    script_formal: u64;
+    script_case_count: u64;
+    script_mutual_count: u64;
+    script_citation_count: u64;
+    script_has_split: bool;
+}
+
+public data NamedLawHeaderPlan [copy] {
+    status: u64;
+    proof_kind: u64;
+    binder_count: u64;
+}
+
+public data GenericCaseDesc [copy] {
+    member_kind: u64;
+    constructor_symbol: u64;
+    field_start: u64;
+    field_len: u64;
+}
+
+public data AppliedLawCasePlan [copy] {
+    constructor_symbol: u64;
+    constructor_decl: u64;
+    payload_arity: u64;
+    recursive_count: u64;
+    minor_binder_arity: u64;
+    goal_shift_amount: u64;
+    hypothesis_start: u64;
+    hypothesis_len: u64;
+    operand_start: u64;
+    operand_len: u64;
+}
+
+public data NamedCasesResult [copy] {
+    status: u64;
+    eliminator_decl: u64;
+    subject_var: u64;
+    emitted_cases: u64;
+    emitted_hypotheses: u64;
+    emitted_operands: u64;
+}
+
+public machine plan_named_law_header(
+    input: NamedLawInput
+) -> NamedLawHeaderPlan {
+    match input.has_separate_requirement {
+        true -> NamedLawHeaderPlan {
+                status: STATUS_VIOLATION,
+                proof_kind: PROOF_DIRECT,
+                binder_count: 0u64
+            },
+        false ->
+            match input.has_entry_state {
+                false -> NamedLawHeaderPlan {
+                        status: STATUS_FOREIGN_IDENTITY,
+                        proof_kind: PROOF_DIRECT,
+                        binder_count: 0u64
+                    },
+                true -> {
+                    let binders: u64 = match input.type_param_count <= 18446744073709551615u64 - input.state_param_count {
+                        true -> input.type_param_count + input.state_param_count,
+                        false -> 18446744073709551615u64
+                    };
+                    match input.script_kind == SCRIPT_CASES && input.script_formal == 0u64 && input.state_param_count == 1u64 && input.script_mutual_count == 0u64 {
+                        true -> NamedLawHeaderPlan {
+                                status: STATUS_OK,
+                                proof_kind: PROOF_APPLIED_CASES,
+                                binder_count: binders
+                            },
+                        false ->
+                            match input.script_kind == SCRIPT_DIRECT && input.script_citation_count == 0u64 && !input.script_has_split {
+                                true -> NamedLawHeaderPlan {
+                                        status: STATUS_OK,
+                                        proof_kind: PROOF_DIRECT,
+                                        binder_count: binders
+                                    },
+                                false -> NamedLawHeaderPlan {
+                                        status: STATUS_VIOLATION,
+                                        proof_kind: PROOF_DIRECT,
+                                        binder_count: binders
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// Single-pass scan over a constructor's field kinds:
+// writes NO_HYPOTHESIS for non-recursive slots, records temporary 0-based recursive rank
+// for recursive slots, and returns the recursive count so a tiny fixup converts ranks
+// to de Bruijn indices (recursive_count - 1 - rank) without re-scanning the source table.
+machine mark_recursive_fields_loop(
+    field_kinds: @[u64],
+    field_start: u64,
+    field_len: u64,
+    pos: u64,
+    rec_count: u64,
+    out_hypotheses: @mutable [u64],
+    hyp_offset: u64
+) -> u64
+    requires pos <= field_len
+    requires field_start <= field_kinds.length
+    requires field_len <= field_kinds.length - field_start
+    requires hyp_offset <= out_hypotheses.length
+    requires field_len <= out_hypotheses.length - hyp_offset
+    requires rec_count <= pos
+    ensures result <= field_len
+    terminates by field_len - pos
+{
+    match pos >= field_len {
+        true -> rec_count,
+        false -> {
+            let kind: u64 = field_kinds[field_start + pos];
+            let is_rec: bool = kind == FIELD_RECURSIVE;
+            let slot_value: u64 = match is_rec {
+                true -> rec_count,
+                false -> NO_HYPOTHESIS
+            };
+            out_hypotheses[hyp_offset + pos] = slot_value;
+            let next_rec: u64 = match is_rec {
+                true -> rec_count + 1u64,
+                false -> rec_count
+            };
+            mark_recursive_fields_loop(field_kinds, field_start, field_len, pos + 1u64, next_rec, out_hypotheses, hyp_offset)
+        }
+    }
+}
+
+machine finalize_hypothesis_indices_loop(
+    out_hypotheses: @mutable [u64],
+    hyp_offset: u64,
+    field_len: u64,
+    pos: u64,
+    rec_count: u64
+)
+    requires pos <= field_len
+    requires hyp_offset <= out_hypotheses.length
+    requires field_len <= out_hypotheses.length - hyp_offset
+    terminates by field_len - pos
+{
+    match pos >= field_len {
+        true -> {
+        },
+        false -> {
+            let raw: u64 = out_hypotheses[hyp_offset + pos];
+            match raw != NO_HYPOTHESIS && raw < rec_count {
+                true -> {
+                    out_hypotheses[hyp_offset + pos] = rec_count - 1u64 - raw;
+                },
+                false -> {
+                }
+            };
+            finalize_hypothesis_indices_loop(out_hypotheses, hyp_offset, field_len, pos + 1u64, rec_count)
+        }
+    }
+}
+
+// Writes the `payload_arity` de Bruijn payload variables `arity - 1 - i` directly
+// into `out_operands[op_start..op_start + payload_arity]` without a temporary copy.
+machine emit_case_operands_loop(
+    out_operands: @mutable [u64],
+    op_start: u64,
+    payload_arity: u64,
+    arity: u64,
+    pos: u64
+)
+    requires pos <= payload_arity
+    requires payload_arity <= arity
+    requires op_start <= out_operands.length
+    requires payload_arity <= out_operands.length - op_start
+    terminates by payload_arity - pos
+{
+    match pos >= payload_arity {
+        true -> {
+        },
+        false -> {
+            out_operands[op_start + pos] = arity - 1u64 - pos;
+            emit_case_operands_loop(out_operands, op_start, payload_arity, arity, pos + 1u64)
+        }
+    }
+}
+
+machine build_named_cases_loop(
+    cur_ctor_decl: u64,
+    case_descs: @[GenericCaseDesc],
+    field_kinds: @[u64],
+    script_count: u64,
+    pos: u64,
+    hyp_cursor: u64,
+    op_cursor: u64,
+    out_cases: @mutable [AppliedLawCasePlan],
+    out_hypotheses: @mutable [u64],
+    out_operands: @mutable [u64]
+) -> NamedCasesResult
+    requires pos <= script_count
+    requires script_count <= case_descs.length
+    requires script_count <= out_cases.length
+    requires hyp_cursor <= out_hypotheses.length
+    requires op_cursor <= out_operands.length
+    terminates by script_count - pos
+{
+    match pos >= script_count {
+        true ->
+            NamedCasesResult {
+                status: STATUS_OK,
+                eliminator_decl: cur_ctor_decl,
+                subject_var: 0u64,
+                emitted_cases: script_count,
+                emitted_hypotheses: hyp_cursor,
+                emitted_operands: op_cursor
+            },
+        false -> {
+            let desc: GenericCaseDesc = case_descs[pos];
+            match desc.member_kind != MEMBER_VARIANT || op_cursor >= out_operands.length || cur_ctor_decl >= 18446744073709551615u64 {
+                true ->
+                    NamedCasesResult {
+                        status: STATUS_FOREIGN_IDENTITY,
+                        eliminator_decl: 0u64,
+                        subject_var: 0u64,
+                        emitted_cases: pos,
+                        emitted_hypotheses: hyp_cursor,
+                        emitted_operands: op_cursor
+                    },
+                false -> {
+                    let op_start: u64 = op_cursor + 1u64;
+                    match desc.field_start <= field_kinds.length && desc.field_len <= field_kinds.length - desc.field_start && desc.field_len <= out_hypotheses.length - hyp_cursor
+                            && desc.field_len <= out_operands.length - op_start && desc.field_len < out_operands.length - op_cursor {
+                        false ->
+                            NamedCasesResult {
+                                status: STATUS_FOREIGN_IDENTITY,
+                                eliminator_decl: 0u64,
+                                subject_var: 0u64,
+                                emitted_cases: pos,
+                                emitted_hypotheses: hyp_cursor,
+                                emitted_operands: op_cursor
+                            },
+                        true -> {
+                            let op_mid: u64 = op_cursor + desc.field_len;
+                            let next_op: u64 = op_mid + 1u64;
+                            let rec_count: u64 = mark_recursive_fields_loop(
+                                field_kinds,
+                                desc.field_start,
+                                desc.field_len,
+                                0u64,
+                                0u64,
+                                out_hypotheses,
+                                hyp_cursor
+                            );
+                            match rec_count > 0u64 {
+                                true -> {
+                                    finalize_hypothesis_indices_loop(out_hypotheses, hyp_cursor, desc.field_len, 0u64, rec_count);
+                                },
+                                false -> {
+                                }
+                            };
+                            match desc.field_len <= 18446744073709551614u64 - rec_count {
+                                false ->
+                                    NamedCasesResult {
+                                        status: STATUS_FOREIGN_IDENTITY,
+                                        eliminator_decl: 0u64,
+                                        subject_var: 0u64,
+                                        emitted_cases: pos,
+                                        emitted_hypotheses: hyp_cursor,
+                                        emitted_operands: op_cursor
+                                    },
+                                true -> {
+                                    let arity: u64 = desc.field_len + rec_count;
+                                    out_operands[op_cursor] = cur_ctor_decl;
+                                    emit_case_operands_loop(out_operands, op_start, desc.field_len, arity, 0u64);
+                                    out_cases[pos] = AppliedLawCasePlan {
+                                        constructor_symbol: desc.constructor_symbol,
+                                        constructor_decl: cur_ctor_decl,
+                                        payload_arity: desc.field_len,
+                                        recursive_count: rec_count,
+                                        minor_binder_arity: arity,
+                                        goal_shift_amount: arity + 1u64,
+                                        hypothesis_start: hyp_cursor,
+                                        hypothesis_len: desc.field_len,
+                                        operand_start: op_cursor,
+                                        operand_len: desc.field_len + 1u64
+                                    };
+                                    build_named_cases_loop(
+                                        cur_ctor_decl + 1u64,
+                                        case_descs,
+                                        field_kinds,
+                                        script_count,
+                                        pos + 1u64,
+                                        hyp_cursor + desc.field_len,
+                                        next_op,
+                                        out_cases,
+                                        out_hypotheses,
+                                        out_operands
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine build_named_cases(
+    domain_count: u64,
+    has_data_definition: bool,
+    sum_first_decl: u64,
+    case_descs: @[GenericCaseDesc],
+    field_kinds: @[u64],
+    script_count: u64,
+    out_cases: @mutable [AppliedLawCasePlan],
+    out_hypotheses: @mutable [u64],
+    out_operands: @mutable [u64]
+) -> NamedCasesResult {
+    match domain_count == 0u64 || !has_data_definition || case_descs.length != script_count || script_count > out_cases.length {
+        true ->
+            NamedCasesResult {
+                status: STATUS_FOREIGN_IDENTITY,
+                eliminator_decl: 0u64,
+                subject_var: 0u64,
+                emitted_cases: 0u64,
+                emitted_hypotheses: 0u64,
+                emitted_operands: 0u64
+            },
+        false ->
+            match sum_first_decl < 18446744073709551615u64 && sum_first_decl + 1u64 <= 18446744073709551615u64 - script_count {
+                false ->
+                    NamedCasesResult {
+                        status: STATUS_FOREIGN_IDENTITY,
+                        eliminator_decl: 0u64,
+                        subject_var: 0u64,
+                        emitted_cases: 0u64,
+                        emitted_hypotheses: 0u64,
+                        emitted_operands: 0u64
+                    },
+                true ->
+                    build_named_cases_loop(
+                        sum_first_decl + 1u64,
+                        case_descs,
+                        field_kinds,
+                        script_count,
+                        0u64,
+                        0u64,
+                        0u64,
+                        out_cases,
+                        out_hypotheses,
+                        out_operands
+                    )
+            }
+    }
+}
