@@ -1,0 +1,265 @@
+// Stage 05 Core collection indexing, ranging, and array-view primitive
+// lowering (ported 1:1 from `read/invocations/calls/primitives/collections.rs`).
+
+public const PRIM_OK: u64 = 0u64;
+public const PRIM_NONE: u64 = 1u64;
+public const PRIM_ERR_FOREIGN: u64 = 2u64;
+public const PRIM_ERR_REJECT: u64 = 3u64;
+public const PRIM_ERR_UNSERVED: u64 = 4u64;
+
+public const COLL_NONE: u64 = 0u64;
+public const COLL_ARRAY_VIEW: u64 = 1u64;
+public const COLL_ARRAY_VIEW_MUT: u64 = 2u64;
+public const COLL_READ: u64 = 3u64;
+public const COLL_BORROW: u64 = 4u64;
+public const COLL_BORROW_MUT: u64 = 5u64;
+public const COLL_WRITE: u64 = 6u64;
+public const COLL_RANGE: u64 = 7u64;
+public const COLL_RANGE_MUT: u64 = 8u64;
+public const COLL_READ_ARRAY: u64 = 9u64;
+public const COLL_BORROW_ARRAY: u64 = 10u64;
+public const COLL_BORROW_ARRAY_MUT: u64 = 11u64;
+public const COLL_WRITE_ARRAY: u64 = 12u64;
+
+public const EMIT_NONE: u64 = 0u64;
+public const EMIT_COLLECTION_VIEW: u64 = 1u64;
+public const EMIT_COLLECTION_SUBSLICE: u64 = 2u64;
+public const EMIT_BYTE_ELEMENT: u64 = 3u64;
+public const EMIT_INDEX: u64 = 4u64;
+public const EMIT_BORROW: u64 = 5u64;
+public const EMIT_STORE_BLOCK: u64 = 6u64;
+
+public data CollectionPrimitiveInput [copy] {
+    primitive: u64;
+    schema_checked_matches: bool;
+    has_evidence_arguments: bool;
+    conflicting_metadata: bool;
+    has_runtime_receiver: bool;
+    visible_ok: bool;
+    direct_selection_ok: bool;
+    owns_call_arguments: bool;
+    formal_count: u64;
+    argument_count: u64;
+    arg0_formed_borrow: bool;
+    base_is_record: bool;
+    result_is_record: bool;
+    result_is_element_view: bool;
+    backing_shape_matches_result: bool;
+    backing_is_copyable: bool;
+    backing_is_readable_slice: bool;
+    backing_is_readable_byte_view: bool;
+    range_endpoints_plain_u64: bool;
+    index_is_fixed_int: bool;
+    index_is_address: bool;
+    index_matches_formal: bool;
+    index_is_u64: bool;
+    element_is_copyable: bool;
+    has_declared_result: bool;
+    write_replacement_matches: bool;
+}
+
+public data CollectionPrimitiveResult [copy] {
+    status: u64;
+    emit_kind: u64;
+    is_mutable_access: bool;
+    reborrowed_subslice_base: bool;
+    merged_element_regions: bool;
+}
+
+public machine primitive_expected_arity(
+    primitive: u64
+) -> u64 {
+    match primitive == COLL_ARRAY_VIEW || primitive == COLL_ARRAY_VIEW_MUT {
+        true -> 1u64,
+        false ->
+            match primitive == COLL_READ || primitive == COLL_BORROW || primitive == COLL_BORROW_MUT || primitive == COLL_READ_ARRAY || primitive == COLL_BORROW_ARRAY
+                    || primitive == COLL_BORROW_ARRAY_MUT {
+                true -> 2u64,
+                false ->
+                    match primitive == COLL_WRITE || primitive == COLL_RANGE || primitive == COLL_RANGE_MUT || primitive == COLL_WRITE_ARRAY {
+                        true -> 3u64,
+                        false -> 0u64
+                    }
+            }
+    }
+}
+
+public machine primitive_is_mutable(
+    primitive: u64
+) -> bool {
+    primitive == COLL_BORROW_MUT || primitive == COLL_WRITE || primitive == COLL_RANGE_MUT || primitive == COLL_ARRAY_VIEW_MUT || primitive == COLL_BORROW_ARRAY_MUT
+        || primitive == COLL_WRITE_ARRAY
+}
+
+public machine primitive_is_array_op(
+    primitive: u64
+) -> bool {
+    primitive == COLL_ARRAY_VIEW || primitive == COLL_ARRAY_VIEW_MUT || primitive == COLL_READ_ARRAY || primitive == COLL_BORROW_ARRAY || primitive == COLL_BORROW_ARRAY_MUT
+        || primitive == COLL_WRITE_ARRAY
+}
+
+public machine lower_collection_primitive(
+    input: CollectionPrimitiveInput
+) -> CollectionPrimitiveResult {
+    let err_foreign: CollectionPrimitiveResult = CollectionPrimitiveResult {
+        status: PRIM_ERR_FOREIGN,
+        emit_kind: EMIT_NONE,
+        is_mutable_access: false,
+        reborrowed_subslice_base: false,
+        merged_element_regions: false
+    };
+    let err_reject: CollectionPrimitiveResult = CollectionPrimitiveResult {
+        status: PRIM_ERR_REJECT,
+        emit_kind: EMIT_NONE,
+        is_mutable_access: false,
+        reborrowed_subslice_base: false,
+        merged_element_regions: false
+    };
+
+    match input.primitive == COLL_NONE {
+        true ->
+            CollectionPrimitiveResult {
+                status: PRIM_NONE,
+                emit_kind: EMIT_NONE,
+                is_mutable_access: false,
+                reborrowed_subslice_base: false,
+                merged_element_regions: false
+            },
+        false ->
+            match !input.schema_checked_matches {
+                true -> err_foreign,
+                false ->
+                    match input.has_evidence_arguments {
+                        true -> err_reject,
+                        false ->
+                            match input.conflicting_metadata {
+                                true -> err_foreign,
+                                false ->
+                                    match input.has_runtime_receiver || !input.visible_ok || !input.direct_selection_ok {
+                                        true -> err_reject,
+                                        false ->
+                                            match !input.owns_call_arguments {
+                                                true -> err_foreign,
+                                                false -> {
+                                                    let arity: u64 = primitive_expected_arity(input.primitive);
+                                                    match input.formal_count != arity || input.argument_count != arity {
+                                                        true -> err_reject,
+                                                        false ->
+                                                            match !input.arg0_formed_borrow || !input.base_is_record {
+                                                                true -> err_foreign,
+                                                                false -> lower_collection_primitive_body(input, err_foreign, err_reject)
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine lower_collection_primitive_body(
+    input: CollectionPrimitiveInput,
+    err_foreign: CollectionPrimitiveResult,
+    err_reject: CollectionPrimitiveResult
+) -> CollectionPrimitiveResult {
+    let is_mut: bool = primitive_is_mutable(input.primitive);
+    let is_arr: bool = primitive_is_array_op(input.primitive);
+
+    match input.primitive == COLL_ARRAY_VIEW || input.primitive == COLL_ARRAY_VIEW_MUT {
+        true ->
+            match !input.result_is_record {
+                true -> err_foreign,
+                false ->
+                    CollectionPrimitiveResult {
+                        status: PRIM_OK,
+                        emit_kind: EMIT_COLLECTION_VIEW,
+                        is_mutable_access: is_mut,
+                        reborrowed_subslice_base: false,
+                        merged_element_regions: input.result_is_element_view
+                    }
+            },
+        false ->
+            match input.primitive == COLL_RANGE || input.primitive == COLL_RANGE_MUT {
+                true ->
+                    match !input.result_is_record {
+                        true -> err_foreign,
+                        false ->
+                            match !input.range_endpoints_plain_u64 {
+                                true -> err_reject,
+                                false -> {
+                                    let base_matches: bool = input.backing_shape_matches_result && (!is_mut || input.backing_is_copyable);
+                                    match !base_matches && !input.backing_is_readable_slice {
+                                        true -> err_foreign,
+                                        false ->
+                                            CollectionPrimitiveResult {
+                                                status: PRIM_OK,
+                                                emit_kind: EMIT_COLLECTION_SUBSLICE,
+                                                is_mutable_access: is_mut,
+                                                reborrowed_subslice_base: !base_matches,
+                                                merged_element_regions: !base_matches && input.result_is_element_view
+                                            }
+                                    }
+                                }
+                            }
+                    },
+                false ->
+                    match !input.index_is_fixed_int || input.index_is_address || !input.index_matches_formal {
+                        true -> err_reject,
+                        false ->
+                            match !is_arr && !input.index_is_u64 {
+                                true -> err_reject,
+                                false -> {
+                                    let byte_view: bool = !is_arr && input.backing_is_readable_byte_view;
+                                    match input.primitive == COLL_READ || input.primitive == COLL_READ_ARRAY {
+                                        true ->
+                                            match !input.element_is_copyable {
+                                                true -> err_reject,
+                                                false ->
+                                                    CollectionPrimitiveResult {
+                                                        status: PRIM_OK,
+                                                        emit_kind: match byte_view {
+                                                            true -> EMIT_BYTE_ELEMENT,
+                                                            false -> EMIT_INDEX
+                                                        },
+                                                        is_mutable_access: false,
+                                                        reborrowed_subslice_base: false,
+                                                        merged_element_regions: false
+                                                    }
+                                            },
+                                        false ->
+                                            match input.primitive == COLL_BORROW || input.primitive == COLL_BORROW_MUT || input.primitive == COLL_BORROW_ARRAY
+                                                    || input.primitive == COLL_BORROW_ARRAY_MUT {
+                                                true ->
+                                                    match !input.has_declared_result {
+                                                        true -> err_foreign,
+                                                        false ->
+                                                            CollectionPrimitiveResult {
+                                                                status: PRIM_OK,
+                                                                emit_kind: EMIT_BORROW,
+                                                                is_mutable_access: is_mut,
+                                                                reborrowed_subslice_base: false,
+                                                                merged_element_regions: false
+                                                            }
+                                                    },
+                                                false ->
+                                                    match !input.write_replacement_matches {
+                                                        true -> err_reject,
+                                                        false ->
+                                                            CollectionPrimitiveResult {
+                                                                status: PRIM_OK,
+                                                                emit_kind: EMIT_STORE_BLOCK,
+                                                                is_mutable_access: true,
+                                                                reborrowed_subslice_base: false,
+                                                                merged_element_regions: false
+                                                            }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}
