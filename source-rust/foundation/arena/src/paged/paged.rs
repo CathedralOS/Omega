@@ -60,6 +60,19 @@ impl<T: Default> DerefMut for ArenaPage<T> {
     }
 }
 
+impl<T> ArenaPage<T> {
+    #[inline]
+    fn shares_storage(&self, other: &Self) -> bool {
+        matches!(
+            (self, other),
+            (
+                Self::Shared { arena: left, .. },
+                Self::Shared { arena: right, .. },
+            ) if Arc::ptr_eq(left, right)
+        )
+    }
+}
+
 impl<T: Default + Clone> ArenaPage<T> {
     fn share(&mut self) {
         if matches!(self, Self::Owned(arena) if !arena.is_empty()) {
@@ -252,6 +265,27 @@ impl<T: Default> PagedArenaSet<T> {
         }
     }
 
+    pub fn eq_shared(&self, other: &Self) -> bool
+    where
+        T: Eq,
+    {
+        self.first_generation == other.first_generation
+            && self.current_generation == other.current_generation
+            && self.active_count == other.active_count
+            && self.additional_pages.len() == other.additional_pages.len()
+            && (self.first_page.shares_storage(&other.first_page)
+                || *self.first_page == *other.first_page)
+            && self
+                .additional_pages
+                .iter()
+                .zip(&other.additional_pages)
+                .all(|((left_gen, left_page), (right_gen, right_page))| {
+                    left_gen == right_gen
+                        && (left_page.shares_storage(right_page) || **left_page == **right_page)
+                })
+            && self.dummy == other.dummy
+    }
+
     pub fn equal_by(&self, other: &Self, mut equal: impl FnMut(&T, &T) -> bool) -> bool {
         self.first_generation == other.first_generation
             && self.current_generation == other.current_generation
@@ -354,6 +388,7 @@ impl<T: Default> PagedArenaSet<T> {
             })
     }
 
+    #[inline]
     pub fn current_generation(&self) -> u32 {
         self.current_generation
     }
@@ -419,6 +454,7 @@ impl<T: Default> PagedArenaSet<T> {
         self.current_generation = generation;
     }
 
+    #[inline]
     pub fn first_generation(&self) -> u32 {
         self.first_generation
     }
@@ -450,22 +486,29 @@ impl<T: Default> PagedArenaSet<T> {
         T: Clone,
     {
         if !span.is_empty() && span.start().generation() != self.current_generation {
-            let retained = self
+            let existing = self
                 .span(*span)
-                .expect("paged arena span append requires a live range")
-                .to_vec();
-            *span = self.insert_many(retained);
+                .expect("paged arena span append requires a live range");
+            let mut relocated = Vec::with_capacity(existing.len() + 1);
+            relocated.extend_from_slice(existing);
+            relocated.push(item);
+            let new_span = self.insert_many(relocated);
+            let handle = new_span.handle_at(new_span.count() - 1);
+            *span = new_span;
+            return handle;
         }
-        let before = self.current().map_or(0, Arena::len);
-        let handle = self.current_mut().append_to_span(span, item);
-        self.active_count += self.current().map_or(0, Arena::len) - before;
+        let page = self.current_mut();
+        let before = page.len();
+        let handle = page.append_to_span(span, item);
+        self.active_count += page.len() - before;
         handle
     }
 
     pub fn insert_many(&mut self, items: impl IntoIterator<Item = T>) -> HandleSpan<T> {
-        let before = self.current().map_or(0, Arena::len);
-        let span = self.current_mut().insert_many(items);
-        self.active_count += self.current().map_or(0, Arena::len) - before;
+        let page = self.current_mut();
+        let before = page.len();
+        let span = page.insert_many(items);
+        self.active_count += page.len() - before;
         span
     }
 
@@ -473,9 +516,10 @@ impl<T: Default> PagedArenaSet<T> {
         &mut self,
         insert_items: impl FnOnce(&mut ArenaSpanInserter<'_, T>) -> Result<(), E>,
     ) -> Result<HandleSpan<T>, E> {
-        let before = self.current().map_or(0, Arena::len);
-        let span = self.current_mut().try_insert_many_with(insert_items)?;
-        self.active_count += self.current().map_or(0, Arena::len) - before;
+        let page = self.current_mut();
+        let before = page.len();
+        let span = page.try_insert_many_with(insert_items)?;
+        self.active_count += page.len() - before;
         Ok(span)
     }
 
@@ -483,9 +527,10 @@ impl<T: Default> PagedArenaSet<T> {
         &mut self,
         items: impl IntoIterator<Item = Result<T, E>>,
     ) -> Result<HandleSpan<T>, E> {
-        let before = self.current().map_or(0, Arena::len);
-        let span = self.current_mut().try_insert_many(items)?;
-        self.active_count += self.current().map_or(0, Arena::len) - before;
+        let page = self.current_mut();
+        let before = page.len();
+        let span = page.try_insert_many(items)?;
+        self.active_count += page.len() - before;
         Ok(span)
     }
 
@@ -495,7 +540,11 @@ impl<T: Default> PagedArenaSet<T> {
     {
         let first_items = self.span(first).unwrap_or(&[]);
         let second_items = self.span(second).unwrap_or(&[]);
-        let mut values = Vec::with_capacity(first_items.len() + second_items.len());
+        let total = first_items.len() + second_items.len();
+        if total == 0 {
+            return HandleSpan::empty();
+        }
+        let mut values = Vec::with_capacity(total);
         values.extend_from_slice(first_items);
         values.extend_from_slice(second_items);
         self.insert_many(values)
@@ -524,10 +573,12 @@ impl<T: Default> PagedArenaSet<T> {
         }
     }
 
+    #[inline]
     pub fn is_valid(&self, handle: Handle<T>) -> bool {
         self.page(handle).is_some_and(|page| page.is_valid(handle))
     }
 
+    #[inline]
     pub fn span(&self, span: HandleSpan<T>) -> Option<&[T]> {
         if span.is_empty() {
             return Some(&[]);
@@ -558,10 +609,12 @@ impl<T: Default> PagedArenaSet<T> {
         }
     }
 
+    #[inline]
     pub fn len(&self) -> usize {
         self.active_count
     }
 
+    #[inline]
     pub fn is_empty(&self) -> bool {
         self.active_count == 0
     }
@@ -574,7 +627,9 @@ impl<T: Default> PagedArenaSet<T> {
             first_page: Some(&*self.first_page),
             additional_pages: self.additional_pages.iter(),
             front: None,
+            front_remaining: 0,
             back: None,
+            back_remaining: 0,
             remaining: self.active_count,
         }
     }
@@ -631,6 +686,7 @@ impl<T: Default> PagedArenaSet<T> {
         self.dummy = T::default();
     }
 
+    #[inline]
     pub fn revision(&self) -> u64 {
         self.revision.get()
     }
@@ -889,7 +945,9 @@ struct PagedArenaIter<'a, T: Default> {
     first_page: Option<&'a Arena<T>>,
     additional_pages: std::slice::Iter<'a, (u32, ArenaPage<T>)>,
     front: Option<ArenaIter<'a, T>>,
+    front_remaining: usize,
     back: Option<ArenaIter<'a, T>>,
+    back_remaining: usize,
     remaining: usize,
 }
 
@@ -901,28 +959,109 @@ impl<'a, T: Default> Iterator for PagedArenaIter<'a, T> {
         loop {
             if let Some(front) = &mut self.front {
                 if let Some(item) = front.next() {
+                    self.front_remaining -= 1;
                     self.remaining -= 1;
                     return Some(item);
                 }
                 self.front = None;
+                self.front_remaining = 0;
             }
             if let Some(first) = self.first_page.take() {
-                if !first.is_empty() {
+                let len = first.len();
+                if len != 0 {
                     self.front = Some(first.iter());
+                    self.front_remaining = len;
                 }
                 continue;
             }
             if let Some((_, page)) = self.additional_pages.next() {
-                if !page.is_empty() {
+                let len = page.len();
+                if len != 0 {
                     self.front = Some(page.iter());
+                    self.front_remaining = len;
                 }
                 continue;
             }
             if let Some(back) = &mut self.back {
                 if let Some(item) = back.next() {
+                    self.back_remaining -= 1;
                     self.remaining -= 1;
                     return Some(item);
                 }
+                self.back = None;
+                self.back_remaining = 0;
+            }
+            return None;
+        }
+    }
+
+    fn nth(&mut self, mut skip_count: usize) -> Option<Self::Item> {
+        if skip_count >= self.remaining {
+            self.first_page = None;
+            self.additional_pages = [].iter();
+            self.front = None;
+            self.front_remaining = 0;
+            self.back = None;
+            self.back_remaining = 0;
+            self.remaining = 0;
+            return None;
+        }
+        loop {
+            if let Some(front) = &mut self.front {
+                if skip_count < self.front_remaining {
+                    let item = front.nth(skip_count);
+                    self.front_remaining -= skip_count + 1;
+                    self.remaining -= skip_count + 1;
+                    if self.front_remaining == 0 {
+                        self.front = None;
+                    }
+                    return item;
+                }
+                skip_count -= self.front_remaining;
+                self.remaining -= self.front_remaining;
+                self.front_remaining = 0;
+                self.front = None;
+            }
+            if let Some(first) = self.first_page.take() {
+                let len = first.len();
+                if skip_count < len {
+                    let mut iter = first.iter();
+                    let item = iter.nth(skip_count);
+                    self.front_remaining = len - (skip_count + 1);
+                    self.front = (self.front_remaining != 0).then_some(iter);
+                    self.remaining -= skip_count + 1;
+                    return item;
+                }
+                skip_count -= len;
+                self.remaining -= len;
+                continue;
+            }
+            if let Some((_, page)) = self.additional_pages.next() {
+                let len = page.len();
+                if skip_count < len {
+                    let mut iter = page.iter();
+                    let item = iter.nth(skip_count);
+                    self.front_remaining = len - (skip_count + 1);
+                    self.front = (self.front_remaining != 0).then_some(iter);
+                    self.remaining -= skip_count + 1;
+                    return item;
+                }
+                skip_count -= len;
+                self.remaining -= len;
+                continue;
+            }
+            if let Some(back) = &mut self.back {
+                if skip_count < self.back_remaining {
+                    let item = back.nth(skip_count);
+                    self.back_remaining -= skip_count + 1;
+                    self.remaining -= skip_count + 1;
+                    if self.back_remaining == 0 {
+                        self.back = None;
+                    }
+                    return item;
+                }
+                self.remaining -= self.back_remaining;
+                self.back_remaining = 0;
                 self.back = None;
             }
             return None;
@@ -941,28 +1080,109 @@ impl<'a, T: Default> DoubleEndedIterator for PagedArenaIter<'a, T> {
         loop {
             if let Some(back) = &mut self.back {
                 if let Some(item) = back.next_back() {
+                    self.back_remaining -= 1;
                     self.remaining -= 1;
                     return Some(item);
                 }
                 self.back = None;
+                self.back_remaining = 0;
             }
             if let Some((_, page)) = self.additional_pages.next_back() {
-                if !page.is_empty() {
+                let len = page.len();
+                if len != 0 {
                     self.back = Some(page.iter());
+                    self.back_remaining = len;
                 }
                 continue;
             }
             if let Some(first) = self.first_page.take() {
-                if !first.is_empty() {
+                let len = first.len();
+                if len != 0 {
                     self.back = Some(first.iter());
+                    self.back_remaining = len;
                 }
                 continue;
             }
             if let Some(front) = &mut self.front {
                 if let Some(item) = front.next_back() {
+                    self.front_remaining -= 1;
                     self.remaining -= 1;
                     return Some(item);
                 }
+                self.front = None;
+                self.front_remaining = 0;
+            }
+            return None;
+        }
+    }
+
+    fn nth_back(&mut self, mut skip_count: usize) -> Option<Self::Item> {
+        if skip_count >= self.remaining {
+            self.first_page = None;
+            self.additional_pages = [].iter();
+            self.front = None;
+            self.front_remaining = 0;
+            self.back = None;
+            self.back_remaining = 0;
+            self.remaining = 0;
+            return None;
+        }
+        loop {
+            if let Some(back) = &mut self.back {
+                if skip_count < self.back_remaining {
+                    let item = back.nth_back(skip_count);
+                    self.back_remaining -= skip_count + 1;
+                    self.remaining -= skip_count + 1;
+                    if self.back_remaining == 0 {
+                        self.back = None;
+                    }
+                    return item;
+                }
+                skip_count -= self.back_remaining;
+                self.remaining -= self.back_remaining;
+                self.back_remaining = 0;
+                self.back = None;
+            }
+            if let Some((_, page)) = self.additional_pages.next_back() {
+                let len = page.len();
+                if skip_count < len {
+                    let mut iter = page.iter();
+                    let item = iter.nth_back(skip_count);
+                    self.back_remaining = len - (skip_count + 1);
+                    self.back = (self.back_remaining != 0).then_some(iter);
+                    self.remaining -= skip_count + 1;
+                    return item;
+                }
+                skip_count -= len;
+                self.remaining -= len;
+                continue;
+            }
+            if let Some(first) = self.first_page.take() {
+                let len = first.len();
+                if skip_count < len {
+                    let mut iter = first.iter();
+                    let item = iter.nth_back(skip_count);
+                    self.back_remaining = len - (skip_count + 1);
+                    self.back = (self.back_remaining != 0).then_some(iter);
+                    self.remaining -= skip_count + 1;
+                    return item;
+                }
+                skip_count -= len;
+                self.remaining -= len;
+                continue;
+            }
+            if let Some(front) = &mut self.front {
+                if skip_count < self.front_remaining {
+                    let item = front.nth_back(skip_count);
+                    self.front_remaining -= skip_count + 1;
+                    self.remaining -= skip_count + 1;
+                    if self.front_remaining == 0 {
+                        self.front = None;
+                    }
+                    return item;
+                }
+                self.remaining -= self.front_remaining;
+                self.front_remaining = 0;
                 self.front = None;
             }
             return None;

@@ -863,6 +863,26 @@ public machine test_paged_arena_and_text_interner(
     require_true(|pg|::validate_decoded_pages(1u32, 20u32, 1u64, @pages[..], page_count, 10u64));
     require_true(!|pg|::validate_decoded_pages(1u32, 20u32, 1u64, @pages[..], page_count, 11u64));
 
+    // O(pages) forward & reverse page-skipping locators (`paged_locate_nth` / `paged_locate_nth_back`).
+    // Total live: first=1, pages[0]=2, pages[1]=4, pages[2]=3 -> 10 items (indices 0..10).
+    let loc_f0: |pg|::PagedLocateResult = |pg|::paged_locate_nth(1u64, @pages[..], page_count, 0u64);
+    require_true(loc_f0.found && loc_f0.in_first && loc_f0.offset_in_page == 0u64);
+    let loc_f4: |pg|::PagedLocateResult = |pg|::paged_locate_nth(1u64, @pages[..], page_count, 4u64);
+    require_true(loc_f4.found && !loc_f4.in_first && loc_f4.additional_index == 1u64 && loc_f4.offset_in_page == 1u64);
+    let loc_f9: |pg|::PagedLocateResult = |pg|::paged_locate_nth(1u64, @pages[..], page_count, 9u64);
+    require_true(loc_f9.found && !loc_f9.in_first && loc_f9.additional_index == 2u64 && loc_f9.offset_in_page == 2u64);
+    let loc_foob: |pg|::PagedLocateResult = |pg|::paged_locate_nth(1u64, @pages[..], page_count, 10u64);
+    require_true(!loc_foob.found);
+
+    let loc_b0: |pg|::PagedLocateResult = |pg|::paged_locate_nth_back(1u64, @pages[..], page_count, 0u64);
+    require_true(loc_b0.found && !loc_b0.in_first && loc_b0.additional_index == 2u64 && loc_b0.offset_in_page == 2u64);
+    let loc_b5: |pg|::PagedLocateResult = |pg|::paged_locate_nth_back(1u64, @pages[..], page_count, 5u64);
+    require_true(loc_b5.found && !loc_b5.in_first && loc_b5.additional_index == 1u64 && loc_b5.offset_in_page == 1u64);
+    let loc_b9: |pg|::PagedLocateResult = |pg|::paged_locate_nth_back(1u64, @pages[..], page_count, 9u64);
+    require_true(loc_b9.found && loc_b9.in_first && loc_b9.offset_in_page == 0u64);
+    let loc_boob: |pg|::PagedLocateResult = |pg|::paged_locate_nth_back(1u64, @pages[..], page_count, 10u64);
+    require_true(!loc_boob.found);
+
     mutable taken_pages: [|pg|::PageEntry; 8];
     mutable taken_positions: [u32; 32];
     mutable taken_pos_len: u64 = 0u64;

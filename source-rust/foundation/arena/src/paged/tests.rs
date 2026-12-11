@@ -754,3 +754,116 @@ fn paged_iter_exact_double_ended_and_split_adopt_fast_paths() {
     assert!(std::ptr::eq(cloned.get(h1), set.get(h1)));
     assert!(std::ptr::eq(cloned.get(h4), set.get(h4)));
 }
+
+#[test]
+fn eq_shared_nth_and_cross_page_append_skip_redundant_work() {
+    use std::cell::Cell;
+
+    #[derive(Clone, Default, Debug)]
+    struct Counted {
+        value: u32,
+        comparisons: std::rc::Rc<Cell<usize>>,
+    }
+
+    impl PartialEq for Counted {
+        fn eq(&self, other: &Self) -> bool {
+            self.comparisons.set(self.comparisons.get() + 1);
+            self.value == other.value
+        }
+    }
+    impl Eq for Counted {}
+
+    let comparisons = std::rc::Rc::new(Cell::new(0));
+    let item = |value: u32| Counted {
+        value,
+        comparisons: comparisons.clone(),
+    };
+
+    let mut base = PagedArenaSet::<Counted>::new();
+    for value in 0..20 {
+        base.append(item(value));
+    }
+    base.begin_page(3);
+    for value in 20..40 {
+        base.append(item(value));
+    }
+    base.share_pages();
+
+    let mut fork = base.clone();
+    comparisons.set(0);
+    assert!(base.eq_shared(&fork));
+    // Shared pages skip every element comparison across both pages.
+    assert_eq!(comparisons.get(), 0);
+
+    // Mutating one item on page 3 detaches only page 3; page 1 stays shared and is still skipped.
+    let page3_handle = Handle::from_parts(1, 3);
+    fork.get_mut(page3_handle).value = 999;
+    comparisons.set(0);
+    assert!(!base.eq_shared(&fork));
+    assert_eq!(comparisons.get(), 1);
+
+    // Editing one page in `fork` compares only that detached page, skipping the shared page.
+    let mut cross_span = base.insert_many([item(100), item(101)]);
+    base.begin_page(5);
+    let appended = base.append_to_span(&mut cross_span, item(102));
+    assert_eq!(base.get(appended).value, 102);
+    assert_eq!(
+        base.span_or_empty(cross_span)
+            .iter()
+            .map(|entry| entry.value)
+            .collect::<Vec<_>>(),
+        [100, 101, 102]
+    );
+
+    // Empty `copy_span_pair` returns empty without inserting rows.
+    let before_len = fork.len();
+    assert!(
+        fork.copy_span_pair(crate::HandleSpan::empty(), crate::HandleSpan::empty())
+            .is_empty()
+    );
+    assert_eq!(fork.len(), before_len);
+
+    // Page-skipping `nth` and `nth_back` across non-empty, empty, and holed pages.
+    let mut set = PagedArenaSet::<u32>::new();
+    let a = set.append(1);
+    let b = set.append(2);
+    let c = set.append(3);
+    assert!(set.free(b));
+    set.begin_page(4);
+    let _empty = set.current_generation();
+    set.begin_page(7);
+    let d = set.append(4);
+    let e = set.append(5);
+    let f = set.append(6);
+    set.begin_page(10);
+    let g = set.append(7);
+    let expected = vec![(a, 1), (c, 3), (d, 4), (e, 5), (f, 6), (g, 7)];
+
+    for index in 0..expected.len() {
+        let mut iter = set.iter();
+        let got = iter.nth(index).map(|(h, &v)| (h, v));
+        assert_eq!(got, Some(expected[index]));
+        assert_eq!(iter.len(), expected.len() - index - 1);
+
+        let mut rev = set.iter();
+        let got_back = rev.nth_back(index).map(|(h, &v)| (h, v));
+        assert_eq!(got_back, Some(expected[expected.len() - 1 - index]));
+        assert_eq!(rev.len(), expected.len() - index - 1);
+    }
+
+    // Interleaved nth / nth_back meeting in the middle + out-of-bounds exhaustion.
+    let mut mixed = set.iter();
+    assert_eq!(mixed.nth(1).map(|(h, &v)| (h, v)), Some((c, 3)));
+    assert_eq!(mixed.nth_back(1).map(|(h, &v)| (h, v)), Some((f, 6)));
+    assert_eq!(mixed.len(), 2);
+    assert_eq!(mixed.nth_back(0).map(|(h, &v)| (h, v)), Some((e, 5)));
+    assert_eq!(mixed.nth(0).map(|(h, &v)| (h, v)), Some((d, 4)));
+    assert_eq!(mixed.len(), 0);
+    assert_eq!(mixed.nth(0), None);
+    assert_eq!(mixed.nth_back(0), None);
+
+    let mut exhausted = set.iter();
+    assert_eq!(exhausted.nth(expected.len()), None);
+    assert_eq!(exhausted.len(), 0);
+    assert_eq!(exhausted.next_back(), None);
+}
