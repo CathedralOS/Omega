@@ -1,0 +1,220 @@
+use sum_disposal_reachability.omg;
+use provider_selection_validation.omg;
+
+public trait Stage05SumDisposalAndSelectionsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_equal_u32(
+    actual: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_equal_bool(
+    actual: bool,
+    expected: bool
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// 1. Transitive case-cleanup propagation flows from Sum types into enclosing records and fixed arrays.
+public machine test_case_cleanup_transitive_propagation()
+    satisfies Stage05SumDisposalAndSelectionsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Type 1: Sum needing component cleanup.
+    // Type 2: Record holding a non-erased field of Type 1.
+    // Type 3: FixedArray of Type 2.
+    // Type 4: Record holding only an erased field of Type 1 (not eligible).
+    mutable types: [|sum_disposal_reachability|::StructuralTypeSummary; 4];
+    types[0u64] = |sum_disposal_reachability|::StructuralTypeSummary {
+        type_identifier: 1u32,
+        shape_kind: |sum_disposal_reachability|::SHAPE_SUM,
+        has_nominal_cleanup: false,
+        no_code_affine_cleanup: false,
+        descriptor_cleanup: true,
+        field_start: 0u32,
+        field_count: 0u32,
+        array_element_type: 0u32
+    };
+    types[1u64] = |sum_disposal_reachability|::StructuralTypeSummary {
+        type_identifier: 2u32,
+        shape_kind: |sum_disposal_reachability|::SHAPE_RECORD,
+        has_nominal_cleanup: false,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: true,
+        field_start: 0u32,
+        field_count: 1u32,
+        array_element_type: 0u32
+    };
+    types[2u64] = |sum_disposal_reachability|::StructuralTypeSummary {
+        type_identifier: 3u32,
+        shape_kind: |sum_disposal_reachability|::SHAPE_FIXED_ARRAY,
+        has_nominal_cleanup: false,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: true,
+        field_start: 0u32,
+        field_count: 0u32,
+        array_element_type: 2u32
+    };
+    types[3u64] = |sum_disposal_reachability|::StructuralTypeSummary {
+        type_identifier: 4u32,
+        shape_kind: |sum_disposal_reachability|::SHAPE_RECORD,
+        has_nominal_cleanup: false,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: true,
+        field_start: 1u32,
+        field_count: 1u32,
+        array_element_type: 0u32
+    };
+
+    mutable fields: [|sum_disposal_reachability|::StructuralFieldEdge; 2];
+    fields[0u64] = |sum_disposal_reachability|::StructuralFieldEdge {
+        is_erased: false,
+        is_structural_child: true,
+        child_type_identifier: 1u32
+    };
+    fields[1u64] = |sum_disposal_reachability|::StructuralFieldEdge {
+        is_erased: true,
+        is_structural_child: true,
+        child_type_identifier: 1u32
+    };
+
+    mutable flags: [bool; 4];
+    let result: |sum_disposal_reachability|::CleanupReachabilityResult = |sum_disposal_reachability|::propagate_case_cleanup_types(
+        @types[..],
+        @fields[..],
+        @mutable flags[..]
+    );
+    assert_equal_bool(result.is_densely_indexed, true);
+    assert_equal_bool(result.any_type_needs_case_cleanup, true);
+    assert_equal_bool(flags[0u64], true);
+    assert_equal_bool(flags[1u64], true);
+    assert_equal_bool(flags[2u64], true);
+    assert_equal_bool(flags[3u64], false);
+}
+
+// 2. Subset-filtered machine eligibility marks only allowed machines holding cleanup-bearing places.
+public machine test_subset_filtered_machine_eligibility()
+    satisfies Stage05SumDisposalAndSelectionsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable machines: [|sum_disposal_reachability|::MachinePlaceSpan; 3];
+    machines[0u64] = |sum_disposal_reachability|::MachinePlaceSpan { place_start: 0u32, place_count: 1u32 };
+    machines[1u64] = |sum_disposal_reachability|::MachinePlaceSpan { place_start: 1u32, place_count: 1u32 };
+    machines[2u64] = |sum_disposal_reachability|::MachinePlaceSpan { place_start: 2u32, place_count: 1u32 };
+    mutable place_types: [u32; 3];
+    place_types[0u64] = 1u32;
+    place_types[1u64] = 2u32;
+    place_types[2u64] = 1u32;
+
+    mutable type_flags: [bool; 2];
+    type_flags[0u64] = true;
+    type_flags[1u64] = false;
+
+    mutable allowed: [u32; 2];
+    allowed[0u64] = 1u32;
+    allowed[1u64] = 2u32;
+
+    mutable eligible: [bool; 3];
+    let any_eligible: bool = |sum_disposal_reachability|::mark_eligible_machines(
+        @machines[..],
+        @place_types[..],
+        @type_flags[..],
+        true,
+        true,
+        @allowed[..],
+        @mutable eligible[..]
+    );
+    assert_equal_bool(any_eligible, true);
+    assert_equal_bool(eligible[0u64], false);
+    assert_equal_bool(eligible[1u64], false);
+    assert_equal_bool(eligible[2u64], true);
+}
+
+// 3. Provider selection validation catches duplicate exports and duplicate target-slot selections.
+public machine test_provider_selection_validation()
+    satisfies Stage05SumDisposalAndSelectionsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable rows: [|provider_selection_validation|::SourceProviderRow; 2];
+    rows[0u64] = |provider_selection_validation|::SourceProviderRow {
+        row_kind: |provider_selection_validation|::PROVIDER_ROW_KIND_SELECTION,
+        target_slot_identifier: 5u32,
+        schema_declaration_identifier: 10u32,
+        schema_application_identifier: 11u32,
+        has_valid_provider_identity: true,
+        has_valid_provider_declaration: true,
+        has_valid_schema_declaration: true,
+        surface_matches_schema_application: true,
+        has_empty_provider_application: false
+    };
+    rows[1u64] = |provider_selection_validation|::SourceProviderRow {
+        row_kind: |provider_selection_validation|::PROVIDER_ROW_KIND_EXPORT,
+        target_slot_identifier: 0u32,
+        schema_declaration_identifier: 10u32,
+        schema_application_identifier: 11u32,
+        has_valid_provider_identity: true,
+        has_valid_provider_declaration: true,
+        has_valid_schema_declaration: true,
+        surface_matches_schema_application: true,
+        has_empty_provider_application: false
+    };
+    assert_equal_u32(|provider_selection_validation|::validate_provider_selection_rows(@rows[..]), |provider_selection_validation|::PROVIDER_VALIDATION_OK);
+
+    rows[1u64] = |provider_selection_validation|::SourceProviderRow {
+        row_kind: |provider_selection_validation|::PROVIDER_ROW_KIND_SELECTION,
+        target_slot_identifier: 5u32,
+        schema_declaration_identifier: 10u32,
+        schema_application_identifier: 11u32,
+        has_valid_provider_identity: true,
+        has_valid_provider_declaration: true,
+        has_valid_schema_declaration: true,
+        surface_matches_schema_application: true,
+        has_empty_provider_application: false
+    };
+    assert_equal_u32(
+        |provider_selection_validation|::validate_provider_selection_rows(@rows[..]),
+        |provider_selection_validation|::PROVIDER_VALIDATION_DUPLICATE_SELECTION
+    );
+}
+
+// 4. Sorted realization-symbol lookup resolves physical machine identifiers in O(log M).
+public machine test_realization_symbol_binary_lookup()
+    satisfies Stage05SumDisposalAndSelectionsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable entries: [|provider_selection_validation|::RealizationMachineEntry; 3];
+    entries[0u64] = |provider_selection_validation|::RealizationMachineEntry { realization_symbol: 100u32, machine_identifier: 7u32 };
+    entries[1u64] = |provider_selection_validation|::RealizationMachineEntry { realization_symbol: 250u32, machine_identifier: 12u32 };
+    entries[2u64] = |provider_selection_validation|::RealizationMachineEntry { realization_symbol: 900u32, machine_identifier: 44u32 };
+    assert_equal_u32(|provider_selection_validation|::lookup_machine_by_realization_symbol(@entries[..], 250u32), 12u32);
+    assert_equal_u32(
+        |provider_selection_validation|::lookup_machine_by_realization_symbol(@entries[..], 500u32),
+        |provider_selection_validation|::SELECTION_ABSENT
+    );
+}

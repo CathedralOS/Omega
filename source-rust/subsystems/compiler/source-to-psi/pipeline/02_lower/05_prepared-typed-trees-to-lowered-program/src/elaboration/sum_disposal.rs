@@ -116,13 +116,30 @@ pub(crate) fn expand_unmatched_sums(
         return Ok((carried, dirty));
     }
     let machine_count = module.machines.len();
-    let eligible: Vec<bool> = (0..machine_count)
-        .map(|index| {
-            only_machines.is_none_or(|allowed| allowed.contains(&index))
-                && machine_may_need_case_cleanup(&module.machines[index], type_has.as_deref())
-        })
-        .collect();
-    if !eligible.iter().any(|&flag| flag) {
+    let mut eligible = vec![false; machine_count];
+    let mut any_eligible = false;
+    match only_machines {
+        Some(allowed) => {
+            for &slot in allowed {
+                if slot < machine_count
+                    && !eligible[slot]
+                    && machine_may_need_case_cleanup(&module.machines[slot], type_has.as_deref())
+                {
+                    eligible[slot] = true;
+                    any_eligible = true;
+                }
+            }
+        }
+        None => {
+            for (slot, machine) in module.machines.iter().enumerate() {
+                if machine_may_need_case_cleanup(machine, type_has.as_deref()) {
+                    eligible[slot] = true;
+                    any_eligible = true;
+                }
+            }
+        }
+    }
+    if !any_eligible {
         return Ok((carried, dirty));
     }
     // Machines are walked in order, each up to `MAX_EXPANSIONS_PER_MACHINE`
@@ -133,6 +150,13 @@ pub(crate) fn expand_unmatched_sums(
     let mut machine_index = 0;
     let mut walks_of_machine = 0;
     while machine_index < machine_count {
+        while machine_index < machine_count && !eligible[machine_index] {
+            machine_index += 1;
+            walks_of_machine = 0;
+        }
+        if machine_index >= machine_count {
+            break;
+        }
         let (found, next_carried) = {
             let module = &*module;
             let walks = ModuleWalks::from_reusable(module, nominal_calls, carried.take(), &dirty);
