@@ -759,12 +759,20 @@ public machine test_paged_arena_and_text_interner(
 
     // Renumbering bijection check: accepts permutations, rejects duplicates and out-of-range.
     let good_perm: [u32; 3] = [2u32, 0u32, 1u32];
+    let id_perm: [u32; 3] = [0u32, 1u32, 2u32];
     let dup_perm: [u32; 3] = [0u32, 1u32, 1u32];
     let oob_perm: [u32; 3] = [0u32, 1u32, 4u32];
     mutable seen: [bool; 4];
     require_true(|itxt|::validate_renumbering(@good_perm[..], 3u64, @mutable seen[..]));
     require_true(!|itxt|::validate_renumbering(@dup_perm[..], 3u64, @mutable seen[..]));
     require_true(!|itxt|::validate_renumbering(@oob_perm[..], 3u64, @mutable seen[..]));
+    require_true(|itxt|::is_identity_renumbering(@id_perm[..]));
+    require_true(!|itxt|::is_identity_renumbering(@good_perm[..]));
+    require_true(|itxt|::required_index_words(0u64) == 0u64);
+    require_true(|itxt|::required_index_words(1u64) == 1024u64);
+    require_true(|itxt|::required_index_words(512u64) == 1024u64);
+    require_true(|itxt|::required_index_words(513u64) == 2048u64);
+    require_true(|itxt|::required_index_words(2049u64) == 8192u64);
 }
 
 public machine test_rooted_arena_and_rows(

@@ -490,3 +490,57 @@ public machine validate_renumbering(
             }
     }
 }
+
+// Mirrors the zero-allocation identity fast path in `OwnedTextInterner::write_renumbered`.
+public machine is_identity_renumbering(
+    numbers: @[u32]
+) -> bool {
+    check(numbers, 0u64)
+
+    machine check(
+        numbers: @[u32],
+        slot: u64
+    ) -> bool
+        requires slot <= numbers.length
+        terminates by numbers.length - slot
+    {
+        transition slot < numbers.length {
+            true ->
+                match (numbers[slot] as u64) == slot {
+                    true -> check(numbers, slot + 1u64),
+                    false -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+// Mirrors the pre-sized single-generation index sizing in `OwnedTextInterner::read`:
+// returns 0 for an empty interner, otherwise the smallest power-of-two `words >= FIRST_INDEX_WORDS`
+// such that `count <= words / 2`.
+public machine required_index_words(
+    count: u64
+) -> u64 {
+    match count == 0u64 {
+        true -> 0u64,
+        false -> grow(count, FIRST_INDEX_WORDS, 0u64)
+    }
+
+    machine grow(
+        count: u64,
+        words: u64,
+        steps: u64
+    ) -> u64
+        requires steps <= INDEX_GENERATIONS
+        terminates by INDEX_GENERATIONS - steps
+    {
+        match count <= words / 2u64 {
+            true -> words,
+            false ->
+                match steps < INDEX_GENERATIONS && words <= 0x7FFF_FFFF_FFFF_FFFFu64 {
+                    true -> grow(count, words << 1u64, steps + 1u64),
+                    false -> 0u64
+                }
+        }
+    }
+}

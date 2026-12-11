@@ -172,6 +172,7 @@ impl OwnedTextInterner {
         self.len() == 0
     }
 
+    #[cfg(test)]
     pub(super) fn texts_in_order(&self) -> Vec<&str> {
         let length = self.len();
         (0..length)
@@ -426,12 +427,30 @@ impl OwnedTextInterner {
         the texts.
     */
     pub fn sorted_numbering(&self) -> Vec<u32> {
-        let texts = self.texts_in_order();
-        let mut order: Vec<usize> = (0..texts.len()).collect();
-        order.sort_unstable_by(|left, right| texts[*left].cmp(texts[*right]));
-        let mut numbers = vec![0; texts.len()];
-        for (place, slot) in order.into_iter().enumerate() {
-            numbers[slot] = place as u32;
+        let length = self.len();
+        if length == 0 {
+            return Vec::new();
+        }
+        let mut entries: Vec<(&str, u32)> = Vec::with_capacity(length);
+        let mut already_sorted = true;
+        let mut previous: Option<&str> = None;
+        for slot in 0..length {
+            let text = self.text(slot).expect("a minted slot publishes its text");
+            if let Some(prev) = previous
+                && prev > text
+            {
+                already_sorted = false;
+            }
+            previous = Some(text);
+            entries.push((text, slot as u32));
+        }
+        if already_sorted {
+            return (0..length as u32).collect();
+        }
+        entries.sort_unstable_by_key(|(text, _)| *text);
+        let mut numbers = vec![0u32; length];
+        for (place, (_, slot)) in entries.into_iter().enumerate() {
+            numbers[slot as usize] = place as u32;
         }
         numbers
     }
@@ -450,6 +469,13 @@ impl OwnedTextInterner {
         let length = self.len();
         if numbers.len() != length {
             return Err(output.error("a renumbering of another set of texts"));
+        }
+        if numbers
+            .iter()
+            .enumerate()
+            .all(|(slot, &target)| target as usize == slot)
+        {
+            return record_storage::Record::write(self, output);
         }
         let mut placed: Vec<Option<&str>> = vec![None; length];
         for (slot, &target) in numbers.iter().enumerate() {
@@ -496,13 +522,14 @@ impl record_storage::Record for OwnedTextInterner {
                 return Err(input.error("text interner slot space exhausted"));
             }
             // Decode directly from the input bytes. Charge the retained core,
-            // geometric text pages and every retained index generation before
+            // geometric text pages and one pre-sized open-addressing index before
             // allocating them; each spelling is charged by its byte sequence.
             let mut allocation =
                 record_storage::shared_allocation_bytes(std::alloc::Layout::new::<
                     TextInternerStorage,
                 >())
                 .ok_or_else(|| input.error("text storage allocation overflow"))?;
+            let mut target_index_words = 0usize;
             if count != 0 {
                 let (last_page, _) = text_position(count - 1);
                 for page in 0..=last_page {
@@ -515,32 +542,53 @@ impl record_storage::Record for OwnedTextInterner {
                         .ok_or_else(|| input.error("text storage allocation overflow"))?;
                 }
                 let mut words = FIRST_INDEX_WORDS;
-                loop {
-                    allocation = allocation
-                        .checked_add(
-                            words
-                                .checked_mul(std::mem::size_of::<AtomicU64>())
-                                .ok_or_else(|| input.error("text index allocation overflow"))?,
-                        )
-                        .ok_or_else(|| input.error("text storage allocation overflow"))?;
-                    if count <= words / 2 {
-                        break;
-                    }
+                while count > words / 2 {
                     words = words
                         .checked_mul(2)
                         .ok_or_else(|| input.error("text index allocation overflow"))?;
                 }
+                target_index_words = words;
+                allocation = allocation
+                    .checked_add(
+                        words
+                            .checked_mul(std::mem::size_of::<AtomicU64>())
+                            .ok_or_else(|| input.error("text index allocation overflow"))?,
+                    )
+                    .ok_or_else(|| input.error("text storage allocation overflow"))?;
             }
             input.allocate(allocation)?;
-            let interner = Self::default();
+            let mut interner = Self::default();
+            if count == 0 {
+                return Ok(interner);
+            }
+            let storage = Arc::get_mut(&mut interner.local)
+                .expect("freshly decoded text interner storage is uniquely owned");
+            let index =
+                storage.indexes[0].get_or_init(|| TextIndex::with_words(target_index_words));
             for slot in 0..count {
                 let length = input.sequence::<u8>()?;
                 let text = std::str::from_utf8(input.take(length)?)
                     .map_err(|_| input.error("invalid UTF-8"))?;
-                if interner.intern(text) != slot {
-                    return Err(input.error("duplicate interned text"));
-                }
+                let tag = text_tag(text);
+                let vacant_index_slot = match index.probe(tag, text, storage) {
+                    Probe::Found(_) => return Err(input.error("duplicate interned text")),
+                    Probe::Vacant(index_slot) => index_slot,
+                };
+                let (text_page_index, text_page_offset) = text_position(slot);
+                let published = storage.texts[text_page_index].get_or_init(|| {
+                    (0..FIRST_TEXT_PAGE << text_page_index)
+                        .map(|_| OnceLock::new())
+                        .collect()
+                })[text_page_offset]
+                    .set(text.into());
+                debug_assert!(published.is_ok(), "a text slot is minted once");
+                index.words[vacant_index_slot]
+                    .store(encode_index_entry(tag, slot), Ordering::Relaxed);
             }
+            *storage
+                .minted
+                .get_mut()
+                .unwrap_or_else(|error| error.into_inner()) = count;
             Ok(interner)
         })
     }
