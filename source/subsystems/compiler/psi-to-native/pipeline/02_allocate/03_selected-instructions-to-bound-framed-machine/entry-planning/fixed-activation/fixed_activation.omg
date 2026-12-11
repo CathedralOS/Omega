@@ -1,0 +1,714 @@
+// Stage 03 caller-owned fixed and split activation layout planning.
+// 1:1 port of source-rust/.../entry-planning/src/fixed_activation/fixed_activation.rs
+// with exact overflow-checked alignment math and empty-park fast-path fixpoint.
+
+public const WORD_BYTES: u64 = 8u64;
+public const MAX_I32_U64: u64 = 2147483647u64;
+public const MAX_U32_U64: u64 = 4294967295u64;
+const MAX_U64_VAL: u64 = 18446744073709551615u64;
+
+public const ARCH_X86_64: u64 = 0u64;
+public const ARCH_AARCH64: u64 = 1u64;
+public const ARCH_WASM32: u64 = 2u64;
+public const ARCH_WASM64: u64 = 3u64;
+
+public const STORAGE_FIXED: u64 = 0u64;
+public const STORAGE_SPLIT: u64 = 1u64;
+
+public const FIX_STATUS_OK: u64 = 0u64;
+public const FIX_STATUS_INVALID_ALIGNMENT: u64 = 1u64;
+public const FIX_STATUS_OVERFLOW: u64 = 2u64;
+public const FIX_STATUS_UNSUPPORTED_ARCH: u64 = 3u64;
+public const FIX_STATUS_OWNER_REG_CLOBBERED: u64 = 4u64;
+public const FIX_STATUS_DISPLACEMENT_EXCEEDED: u64 = 5u64;
+public const FIX_STATUS_CAPACITY_EXCEEDED: u64 = 6u64;
+
+public data CheckedU64 [copy] {
+    ok: bool;
+    value: u64;
+}
+
+public data ValueHomeSpec [copy] {
+    present: bool;
+    is_borrowed_ref: bool;
+    byte_size: u64;
+    alignment: u64;
+}
+
+public data FixedActivationLayout [copy] {
+    argument_offset: u64;
+    result_offset: u64;
+    stack_bottom: u64;
+    stack_top: u64;
+    alignment: u64;
+}
+
+public data PackLayoutResult [copy] {
+    status: u64;
+    layout: FixedActivationLayout;
+}
+
+public data CallEdgeRow [copy] {
+    caller: u64;
+    callee: u64;
+}
+
+public data SplitSwitchSiteRow [copy] {
+    caller: u64;
+    callee: u64;
+    outgoing_copy_bytes: u32;
+}
+
+public data SplitCalleeDemandRow [copy] {
+    caller: u64;
+    callee: u64;
+    outgoing_copy_bytes: u64;
+    callee_ceiling_bytes: u64;
+    callee_stack_alignment: u64;
+}
+
+public data SplitPlanResult [copy] {
+    status: u64;
+    root_may_suspend: bool;
+    retained_stack: u64;
+    retained_alignment: u64;
+    execution_stack_bytes: u32;
+    execution_alignment: u32;
+    switch_count: u64;
+    layout: FixedActivationLayout;
+}
+
+public machine empty_layout(
+) -> FixedActivationLayout {
+    FixedActivationLayout {
+        argument_offset: 0u64,
+        result_offset: 0u64,
+        stack_bottom: 0u64,
+        stack_top: 0u64,
+        alignment: 16u64
+    }
+}
+
+public machine empty_switch_site(
+) -> SplitSwitchSiteRow {
+    SplitSwitchSiteRow { caller: 0u64, callee: 0u64, outgoing_copy_bytes: 0u32 }
+}
+
+public machine checked_add_u64(
+    lhs: u64,
+    rhs: u64
+) -> CheckedU64 {
+    match rhs > MAX_U64_VAL - lhs {
+        true -> CheckedU64 { ok: false, value: 0u64 },
+        false -> CheckedU64 { ok: true, value: lhs + rhs }
+    }
+}
+
+public machine is_power_of_two_u64(
+    value: u64
+) -> bool {
+    match value == 0u64 {
+        true -> false,
+        false -> (value & (value - 1u64)) == 0u64
+    }
+}
+
+public machine max_u64(
+    lhs: u64,
+    rhs: u64
+) -> u64 {
+    match lhs >= rhs {
+        true -> lhs,
+        false -> rhs
+    }
+}
+
+public machine checked_next_multiple_of_u64(
+    value: u64,
+    align: u64
+) -> CheckedU64 {
+    match align == 0u64 {
+        true -> CheckedU64 { ok: false, value: 0u64 },
+        false -> {
+            let rem: u64 = value % align;
+            match rem == 0u64 {
+                true -> CheckedU64 { ok: true, value: value },
+                false -> checked_add_u64(value, align - rem)
+            }
+        }
+    }
+}
+
+data ReserveHomeResult [copy] {
+    status: u64;
+    offset: u64;
+    next_end: u64;
+    next_align: u64;
+}
+
+machine reserve_home(
+    end: u64,
+    current_align: u64,
+    bytes: u64,
+    align: u64
+) -> ReserveHomeResult {
+    match is_power_of_two_u64(align) {
+        false -> ReserveHomeResult {
+                status: FIX_STATUS_INVALID_ALIGNMENT,
+                offset: 0u64,
+                next_end: end,
+                next_align: current_align
+            },
+        true -> {
+            let next_align: u64 = max_u64(current_align, align);
+            let aligned: CheckedU64 = checked_next_multiple_of_u64(end, align);
+            match aligned.ok {
+                false -> ReserveHomeResult {
+                        status: FIX_STATUS_OVERFLOW,
+                        offset: 0u64,
+                        next_end: end,
+                        next_align: next_align
+                    },
+                true -> {
+                    let sum: CheckedU64 = checked_add_u64(aligned.value, bytes);
+                    match sum.ok {
+                        false -> ReserveHomeResult {
+                                status: FIX_STATUS_OVERFLOW,
+                                offset: 0u64,
+                                next_end: end,
+                                next_align: next_align
+                            },
+                        true -> ReserveHomeResult {
+                                status: FIX_STATUS_OK,
+                                offset: aligned.value,
+                                next_end: sum.value,
+                                next_align: next_align
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine reserve_value_home(
+    end: u64,
+    current_align: u64,
+    spec: ValueHomeSpec
+) -> ReserveHomeResult {
+    match spec.present {
+        false -> reserve_home(end, current_align, 0u64, 1u64),
+        true -> {
+            match spec.is_borrowed_ref {
+                true -> reserve_home(end, current_align, WORD_BYTES, WORD_BYTES),
+                false -> reserve_home(end, current_align, spec.byte_size, spec.alignment)
+            }
+        }
+    }
+}
+
+// Packs control header, optional argument home, optional result home, and
+// activation stack into one aligned FixedActivationLayout.
+public machine pack_fixed_activation(
+    control_bytes: u64,
+    argument: ValueHomeSpec,
+    result: ValueHomeSpec,
+    stack_bytes: u64,
+    stack_alignment: u64
+) -> PackLayoutResult {
+    let arg_res: ReserveHomeResult = reserve_value_home(control_bytes, 16u64, argument);
+    match arg_res.status == FIX_STATUS_OK {
+        false -> PackLayoutResult { status: arg_res.status, layout: empty_layout() },
+        true -> {
+            let ret_res: ReserveHomeResult = reserve_value_home(arg_res.next_end, arg_res.next_align, result);
+            match ret_res.status == FIX_STATUS_OK {
+                false -> PackLayoutResult { status: ret_res.status, layout: empty_layout() },
+                true -> {
+                    let stack_res: ReserveHomeResult = reserve_home(ret_res.next_end, ret_res.next_align, stack_bytes, stack_alignment);
+                    match stack_res.status == FIX_STATUS_OK {
+                        false -> PackLayoutResult { status: stack_res.status, layout: empty_layout() },
+                        true -> {
+                            let top: CheckedU64 = checked_next_multiple_of_u64(stack_res.next_end, stack_alignment);
+                            match top.ok {
+                                false -> PackLayoutResult { status: FIX_STATUS_OVERFLOW, layout: empty_layout() },
+                                true ->
+                                    PackLayoutResult {
+                                        status: FIX_STATUS_OK,
+                                        layout: FixedActivationLayout {
+                                            argument_offset: arg_res.offset,
+                                            result_offset: ret_res.offset,
+                                            stack_bottom: stack_res.offset,
+                                            stack_top: top.value,
+                                            alignment: stack_res.next_align
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Checks whether a caller-owned buffer `[base, base + available)` can hold the
+// aligned FixedActivationLayout without address overflow.
+public machine layout_fits(
+    layout: FixedActivationLayout,
+    base: u64,
+    available: u64
+) -> bool {
+    match base == 0u64 {
+        true -> false,
+        false -> {
+            let aligned_base: CheckedU64 = checked_next_multiple_of_u64(base, layout.alignment);
+            match aligned_base.ok {
+                false -> false,
+                true -> {
+                    let required: CheckedU64 = checked_add_u64(aligned_base.value, layout.stack_top);
+                    let end: CheckedU64 = checked_add_u64(base, available);
+                    required.ok && end.ok && required.value <= end.value
+                }
+            }
+        }
+    }
+}
+
+// Computes the target linkage overhead for Fixed activation entry.
+public machine fixed_linkage_overhead(
+    arch: u64,
+    shadow_bytes: u64
+) -> CheckedU64 {
+    match arch {
+        0u64 -> checked_add_u64(2u64 * WORD_BYTES, shadow_bytes),
+        1u64 -> CheckedU64 { ok: true, value: 2u64 * WORD_BYTES },
+        _ -> CheckedU64 { ok: true, value: 0u64 }
+    }
+}
+
+// Computes the split-stack switch stub overhead for one caller -> non-suspending callee edge.
+public machine split_switch_stub_overhead(
+    arch: u64,
+    shadow_bytes: u64,
+    outgoing_copy_bytes: u64
+) -> CheckedU64 {
+    match arch {
+        0u64 -> {
+            let s1: CheckedU64 = checked_add_u64(shadow_bytes, outgoing_copy_bytes);
+            match s1.ok {
+                false -> CheckedU64 { ok: false, value: 0u64 },
+                true -> {
+                    let s2: CheckedU64 = checked_add_u64(s1.value, 8u64);
+                    match s2.ok {
+                        false -> CheckedU64 { ok: false, value: 0u64 },
+                        true -> {
+                            let aligned: CheckedU64 = checked_next_multiple_of_u64(s2.value, 16u64);
+                            match aligned.ok {
+                                false -> CheckedU64 { ok: false, value: 0u64 },
+                                true -> checked_add_u64(aligned.value, 8u64)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        1u64 -> {
+            let s1: CheckedU64 = checked_add_u64(outgoing_copy_bytes, 16u64);
+            match s1.ok {
+                false -> CheckedU64 { ok: false, value: 0u64 },
+                true -> checked_next_multiple_of_u64(s1.value, 16u64)
+            }
+        },
+        _ -> CheckedU64 { ok: false, value: 0u64 }
+    }
+}
+
+// Bitmask helpers for machines 0..63 in may-suspend fixpoint analysis.
+public machine machine_bit(
+    machine_id: u64
+) -> u64 {
+    match machine_id < 64u64 {
+        true -> 1u64 << machine_id,
+        false -> 0u64
+    }
+}
+
+machine propagate_may_suspend_edges_step(
+    edges: @[CallEdgeRow],
+    cursor: u64,
+    end: u64,
+    mask: u64
+) -> u64
+    requires end <= edges.length
+    requires cursor <= end
+    terminates by end - cursor
+{
+    match cursor < end {
+        false -> mask,
+        true -> {
+            let edge: CallEdgeRow = edges[cursor];
+            let callee_bit: u64 = machine_bit(edge.callee);
+            let next_mask: u64 = match (mask & callee_bit) != 0u64 {
+                true -> mask | machine_bit(edge.caller),
+                false -> mask
+            };
+            propagate_may_suspend_edges_step(edges, cursor + 1u64, end, next_mask)
+        }
+    }
+}
+
+machine may_suspend_fixpoint_step(
+    edges: @[CallEdgeRow],
+    mask: u64,
+    rounds_left: u64
+) -> u64
+    terminates by rounds_left
+{
+    match rounds_left == 0u64 {
+        true -> mask,
+        false -> {
+            let updated: u64 = propagate_may_suspend_edges_step(edges, 0u64, edges.length, mask);
+            match updated == mask {
+                true -> mask,
+                false -> may_suspend_fixpoint_step(edges, updated, rounds_left - 1u64)
+            }
+        }
+    }
+}
+
+// Computes transitive may-suspend machine bitmask with empty-park fast path.
+public machine compute_may_suspend_mask(
+    direct_park_mask: u64,
+    edges: @[CallEdgeRow]
+) -> u64 {
+    match direct_park_mask == 0u64 {
+        true -> 0u64,
+        false -> may_suspend_fixpoint_step(edges, direct_park_mask, 64u64)
+    }
+}
+
+data CollectSwitchesResult [copy] {
+    status: u64;
+    switch_count: u64;
+    max_exec_bytes: u64;
+    exec_align: u64;
+}
+
+machine site_already_recorded_step(
+    sites: @[SplitSwitchSiteRow],
+    cursor: u64,
+    end: u64,
+    caller: u64,
+    callee: u64
+) -> bool
+    requires end <= sites.length
+    requires cursor <= end
+    terminates by end - cursor
+{
+    match cursor < end {
+        false -> false,
+        true -> {
+            let row: SplitSwitchSiteRow = sites[cursor];
+            match row.caller == caller && row.callee == callee {
+                true -> true,
+                false -> site_already_recorded_step(sites, cursor + 1u64, end, caller, callee)
+            }
+        }
+    }
+}
+
+machine collect_split_switches_step(
+    arch: u64,
+    shadow_bytes: u64,
+    may_suspend_mask: u64,
+    demands: @[SplitCalleeDemandRow],
+    cursor: u64,
+    end: u64,
+    max_exec: u64,
+    exec_align: u64,
+    written: u64,
+    out_sites: @mutable [SplitSwitchSiteRow]
+) -> CollectSwitchesResult
+    requires end <= demands.length
+    requires cursor <= end
+    requires written <= out_sites.length
+    terminates by end - cursor
+{
+    match cursor < end {
+        false -> CollectSwitchesResult {
+                status: FIX_STATUS_OK,
+                switch_count: written,
+                max_exec_bytes: max_exec,
+                exec_align: exec_align
+            },
+        true -> {
+            let row: SplitCalleeDemandRow = demands[cursor];
+            let caller_suspends: bool = (may_suspend_mask & machine_bit(row.caller)) != 0u64;
+            let callee_suspends: bool = (may_suspend_mask & machine_bit(row.callee)) != 0u64;
+            match !caller_suspends || callee_suspends {
+                true -> collect_split_switches_step(arch, shadow_bytes, may_suspend_mask, demands, cursor + 1u64, end, max_exec, exec_align, written, out_sites),
+                false -> {
+                    match site_already_recorded_step(out_sites, 0u64, written, row.caller, row.callee) {
+                        true ->
+                            collect_split_switches_step(
+                                arch,
+                                shadow_bytes,
+                                may_suspend_mask,
+                                demands,
+                                cursor + 1u64,
+                                end,
+                                max_exec,
+                                exec_align,
+                                written,
+                                out_sites
+                            ),
+                        false -> {
+                            match row.outgoing_copy_bytes <= MAX_U32_U64 {
+                                false ->
+                                    CollectSwitchesResult {
+                                        status: FIX_STATUS_OVERFLOW,
+                                        switch_count: written,
+                                        max_exec_bytes: max_exec,
+                                        exec_align: exec_align
+                                    },
+                                true -> {
+                                    let stub: CheckedU64 = split_switch_stub_overhead(arch, shadow_bytes, row.outgoing_copy_bytes);
+                                    match stub.ok {
+                                        false ->
+                                            CollectSwitchesResult {
+                                                status: FIX_STATUS_UNSUPPORTED_ARCH,
+                                                switch_count: written,
+                                                max_exec_bytes: max_exec,
+                                                exec_align: exec_align
+                                            },
+                                        true -> {
+                                            let callee_total: CheckedU64 = checked_add_u64(row.callee_ceiling_bytes, stub.value);
+                                            match callee_total.ok {
+                                                false ->
+                                                    CollectSwitchesResult {
+                                                        status: FIX_STATUS_OVERFLOW,
+                                                        switch_count: written,
+                                                        max_exec_bytes: max_exec,
+                                                        exec_align: exec_align
+                                                    },
+                                                true -> {
+                                                    match written < out_sites.length {
+                                                        false ->
+                                                            CollectSwitchesResult {
+                                                                status: FIX_STATUS_CAPACITY_EXCEEDED,
+                                                                switch_count: written,
+                                                                max_exec_bytes: max_exec,
+                                                                exec_align: exec_align
+                                                            },
+                                                        true -> {
+                                                            out_sites[written] = SplitSwitchSiteRow {
+                                                                caller: row.caller,
+                                                                callee: row.callee,
+                                                                outgoing_copy_bytes: row.outgoing_copy_bytes as u32
+                                                            };
+                                                            collect_split_switches_step(
+                                                                arch,
+                                                                shadow_bytes,
+                                                                may_suspend_mask,
+                                                                demands,
+                                                                cursor + 1u64,
+                                                                end,
+                                                                max_u64(max_exec, callee_total.value),
+                                                                max_u64(exec_align, row.callee_stack_alignment),
+                                                                written + 1u64,
+                                                                out_sites
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine fail_split_plan(
+    status: u64
+) -> SplitPlanResult {
+    SplitPlanResult {
+        status: status,
+        root_may_suspend: false,
+        retained_stack: 0u64,
+        retained_alignment: 16u64,
+        execution_stack_bytes: 0u32,
+        execution_alignment: 16u32,
+        switch_count: 0u64,
+        layout: empty_layout()
+    }
+}
+
+// Measures Fixed or Split activation storage, computing retained vs. execution
+// stack budgets, split switch sites, and final packed FixedActivationLayout.
+public machine measure_activation_storage(
+    arch: u64,
+    storage: u64,
+    owner_register_clobbered: bool,
+    shadow_bytes: u64,
+    call_stack_alignment: u64,
+    control_bytes: u64,
+    argument: ValueHomeSpec,
+    result: ValueHomeSpec,
+    entry_machine: u64,
+    entry_overhead: u64,
+    full_body_ceiling: u64,
+    full_body_alignment: u64,
+    retained_body_ceiling: u64,
+    retained_body_alignment: u64,
+    may_suspend_mask: u64,
+    callee_demands: @[SplitCalleeDemandRow],
+    out_sites: @mutable [SplitSwitchSiteRow]
+) -> SplitPlanResult {
+    match arch == ARCH_X86_64 || arch == ARCH_AARCH64 {
+        false -> fail_split_plan(FIX_STATUS_UNSUPPORTED_ARCH),
+        true -> {
+            match owner_register_clobbered {
+                true -> fail_split_plan(FIX_STATUS_OWNER_REG_CLOBBERED),
+                false -> {
+                    let full_stack_sum: CheckedU64 = checked_add_u64(full_body_ceiling, entry_overhead);
+                    match full_stack_sum.ok {
+                        false -> fail_split_plan(FIX_STATUS_OVERFLOW),
+                        true -> {
+                            let full_align: u64 = max_u64(full_body_alignment, call_stack_alignment);
+                            match storage {
+                                0u64 -> {
+                                    let packed: PackLayoutResult = pack_fixed_activation(control_bytes, argument, result, full_stack_sum.value, full_align);
+                                    match packed.status == FIX_STATUS_OK {
+                                        false -> fail_split_plan(packed.status),
+                                        true -> {
+                                            match packed.layout.stack_top <= MAX_I32_U64 {
+                                                false -> fail_split_plan(FIX_STATUS_DISPLACEMENT_EXCEEDED),
+                                                true ->
+                                                    SplitPlanResult {
+                                                        status: FIX_STATUS_OK,
+                                                        root_may_suspend: true,
+                                                        retained_stack: full_stack_sum.value,
+                                                        retained_alignment: full_align,
+                                                        execution_stack_bytes: 0u32,
+                                                        execution_alignment: 16u32,
+                                                        switch_count: 0u64,
+                                                        layout: packed.layout
+                                                    }
+                                            }
+                                        }
+                                    }
+                                },
+                                _ -> {
+                                    let root_suspends: bool = (may_suspend_mask & machine_bit(entry_machine)) != 0u64;
+                                    match root_suspends {
+                                        false -> {
+                                            let aligned_exec: CheckedU64 = checked_next_multiple_of_u64(full_stack_sum.value, full_align);
+                                            match aligned_exec.ok && aligned_exec.value <= MAX_U32_U64 && full_align <= MAX_U32_U64 {
+                                                false -> fail_split_plan(FIX_STATUS_DISPLACEMENT_EXCEEDED),
+                                                true -> {
+                                                    let packed: PackLayoutResult = pack_fixed_activation(
+                                                        control_bytes,
+                                                        argument,
+                                                        result,
+                                                        0u64,
+                                                        call_stack_alignment
+                                                    );
+                                                    match packed.status == FIX_STATUS_OK {
+                                                        false -> fail_split_plan(packed.status),
+                                                        true -> {
+                                                            match packed.layout.stack_top <= MAX_I32_U64 {
+                                                                false -> fail_split_plan(FIX_STATUS_DISPLACEMENT_EXCEEDED),
+                                                                true ->
+                                                                    SplitPlanResult {
+                                                                        status: FIX_STATUS_OK,
+                                                                        root_may_suspend: false,
+                                                                        retained_stack: 0u64,
+                                                                        retained_alignment: call_stack_alignment,
+                                                                        execution_stack_bytes: aligned_exec.value as u32,
+                                                                        execution_alignment: full_align as u32,
+                                                                        switch_count: 0u64,
+                                                                        layout: packed.layout
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        true -> {
+                                            let ret_stack_sum: CheckedU64 = checked_add_u64(retained_body_ceiling, entry_overhead);
+                                            match ret_stack_sum.ok {
+                                                false -> fail_split_plan(FIX_STATUS_OVERFLOW),
+                                                true -> {
+                                                    let ret_align: u64 = max_u64(retained_body_alignment, call_stack_alignment);
+                                                    let collected: CollectSwitchesResult = collect_split_switches_step(
+                                                        arch,
+                                                        shadow_bytes,
+                                                        may_suspend_mask,
+                                                        callee_demands,
+                                                        0u64,
+                                                        callee_demands.length,
+                                                        0u64,
+                                                        call_stack_alignment,
+                                                        0u64,
+                                                        out_sites
+                                                    );
+                                                    match collected.status == FIX_STATUS_OK {
+                                                        false -> fail_split_plan(collected.status),
+                                                        true -> {
+                                                            let exec_rounded: CheckedU64 = match collected.max_exec_bytes == 0u64 {
+                                                                true -> CheckedU64 { ok: true, value: 0u64 },
+                                                                false -> checked_next_multiple_of_u64(collected.max_exec_bytes, collected.exec_align)
+                                                            };
+                                                            match exec_rounded.ok && exec_rounded.value <= MAX_U32_U64 && collected.exec_align <= MAX_U32_U64 {
+                                                                false -> fail_split_plan(FIX_STATUS_DISPLACEMENT_EXCEEDED),
+                                                                true -> {
+                                                                    let packed: PackLayoutResult = pack_fixed_activation(
+                                                                        control_bytes,
+                                                                        argument,
+                                                                        result,
+                                                                        ret_stack_sum.value,
+                                                                        ret_align
+                                                                    );
+                                                                    match packed.status == FIX_STATUS_OK {
+                                                                        false -> fail_split_plan(packed.status),
+                                                                        true -> {
+                                                                            match packed.layout.stack_top <= MAX_I32_U64 {
+                                                                                false -> fail_split_plan(FIX_STATUS_DISPLACEMENT_EXCEEDED),
+                                                                                true ->
+                                                                                    SplitPlanResult {
+                                                                                        status: FIX_STATUS_OK,
+                                                                                        root_may_suspend: true,
+                                                                                        retained_stack: ret_stack_sum.value,
+                                                                                        retained_alignment: ret_align,
+                                                                                        execution_stack_bytes: exec_rounded.value as u32,
+                                                                                        execution_alignment: collected.exec_align as u32,
+                                                                                        switch_count: collected.switch_count,
+                                                                                        layout: packed.layout
+                                                                                    }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

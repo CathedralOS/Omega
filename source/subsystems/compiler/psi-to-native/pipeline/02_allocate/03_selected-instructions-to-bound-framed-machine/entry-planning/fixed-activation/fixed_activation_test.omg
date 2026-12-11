@@ -1,0 +1,285 @@
+use fixed_activation.omg as fa;
+use import_recipes.omg as imp;
+
+public trait FixedActivationTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_pack_fixed_activation_and_fits_geometry()
+    satisfies FixedActivationTests::run
+    crashes? Trap
+    terminates?
+{
+    // Borrowed ref argument (8B/8A), 24B/8A result, 128B stack at 32B alignment.
+    let arg: |fa|::ValueHomeSpec = |fa|::ValueHomeSpec {
+        present: true,
+        is_borrowed_ref: true,
+        byte_size: 999u64,
+        alignment: 64u64
+    };
+    let ret: |fa|::ValueHomeSpec = |fa|::ValueHomeSpec {
+        present: true,
+        is_borrowed_ref: false,
+        byte_size: 24u64,
+        alignment: 8u64
+    };
+    let packed: |fa|::PackLayoutResult = |fa|::pack_fixed_activation(40u64, arg, ret, 128u64, 32u64);
+    assert_eq_u64(packed.status, |fa|::FIX_STATUS_OK);
+    // control=40 -> arg at 40 (8B -> 48), ret at 48 (24B -> 72), stack_bottom aligned to 32 -> 96, stack_top = 224.
+    assert_eq_u64(packed.layout.argument_offset, 40u64);
+    assert_eq_u64(packed.layout.result_offset, 48u64);
+    assert_eq_u64(packed.layout.stack_bottom, 96u64);
+    assert_eq_u64(packed.layout.stack_top, 224u64);
+    assert_eq_u64(packed.layout.alignment, 32u64);
+
+    // Fits checks null base, exact aligned base, and unaligned base padding.
+    assert_true(!|fa|::layout_fits(packed.layout, 0u64, 1024u64));
+    assert_true(|fa|::layout_fits(packed.layout, 64u64, 224u64));
+    assert_true(!|fa|::layout_fits(packed.layout, 64u64, 223u64));
+    assert_true(!|fa|::layout_fits(packed.layout, 65u64, 224u64));
+    assert_true(|fa|::layout_fits(packed.layout, 65u64, 255u64));
+
+    // Non-power-of-two alignment rejects.
+    let bad: |fa|::PackLayoutResult = |fa|::pack_fixed_activation(40u64, arg, ret, 64u64, 24u64);
+    assert_eq_u64(bad.status, |fa|::FIX_STATUS_INVALID_ALIGNMENT);
+}
+
+public machine test_may_suspend_fixpoint_and_stub_overheads()
+    satisfies FixedActivationTests::run
+    crashes? Trap
+    terminates?
+{
+    let edges: [|fa|::CallEdgeRow; 3] = [
+        |fa|::CallEdgeRow { caller: 1u64, callee: 2u64 },
+        |fa|::CallEdgeRow { caller: 2u64, callee: 3u64 },
+        |fa|::CallEdgeRow { caller: 4u64, callee: 5u64 }
+    ];
+    // Empty direct park mask fast-paths to 0.
+    assert_eq_u64(|fa|::compute_may_suspend_mask(0u64, @edges[..]), 0u64);
+
+    // Direct park in machine 3 propagates backward to 2 and 1, leaving 4 and 5 untouched.
+    let park3: u64 = |fa|::machine_bit(3u64);
+    let mask: u64 = |fa|::compute_may_suspend_mask(park3, @edges[..]);
+    assert_eq_u64(mask, |fa|::machine_bit(1u64) | |fa|::machine_bit(2u64) | |fa|::machine_bit(3u64));
+
+    // Stub overheads: x86_64 SysV (shadow=0, outgoing=16 -> align16(24)+8 = 40),
+    // x86_64 Win64 (shadow=32, outgoing=8 -> align16(48)+8 = 56),
+    // AArch64 (outgoing=8 -> align16(24) = 32), Wasm -> invalid.
+    let sysv: |fa|::CheckedU64 = |fa|::split_switch_stub_overhead(|fa|::ARCH_X86_64, 0u64, 16u64);
+    assert_true(sysv.ok);
+    assert_eq_u64(sysv.value, 40u64);
+
+    let win64: |fa|::CheckedU64 = |fa|::split_switch_stub_overhead(|fa|::ARCH_X86_64, 32u64, 8u64);
+    assert_true(win64.ok);
+    assert_eq_u64(win64.value, 56u64);
+
+    let arm: |fa|::CheckedU64 = |fa|::split_switch_stub_overhead(|fa|::ARCH_AARCH64, 0u64, 8u64);
+    assert_true(arm.ok);
+    assert_eq_u64(arm.value, 32u64);
+
+    let wasm: |fa|::CheckedU64 = |fa|::split_switch_stub_overhead(|fa|::ARCH_WASM32, 0u64, 0u64);
+    assert_true(!wasm.ok);
+}
+
+public machine test_measure_split_activation_switches_and_storage_modes()
+    satisfies FixedActivationTests::run
+    crashes? Trap
+    terminates?
+{
+    let empty_val: |fa|::ValueHomeSpec = |fa|::ValueHomeSpec {
+        present: false,
+        is_borrowed_ref: false,
+        byte_size: 0u64,
+        alignment: 1u64
+    };
+    let demands: [|fa|::SplitCalleeDemandRow; 3] = [
+        // Suspending caller 1 -> non-suspending callee 5 (recorded once, deduped on second row).
+        |fa|::SplitCalleeDemandRow {
+            caller: 1u64,
+            callee: 5u64,
+            outgoing_copy_bytes: 16u64,
+            callee_ceiling_bytes: 120u64,
+            callee_stack_alignment: 16u64
+        },
+        |fa|::SplitCalleeDemandRow {
+            caller: 1u64,
+            callee: 5u64,
+            outgoing_copy_bytes: 16u64,
+            callee_ceiling_bytes: 120u64,
+            callee_stack_alignment: 16u64
+        },
+        // Suspending caller 1 -> suspending callee 2 (skipped as non-switch).
+        |fa|::SplitCalleeDemandRow {
+            caller: 1u64,
+            callee: 2u64,
+            outgoing_copy_bytes: 0u64,
+            callee_ceiling_bytes: 200u64,
+            callee_stack_alignment: 16u64
+        }
+    ];
+    mutable sites: [|fa|::SplitSwitchSiteRow; 4] = [
+        |fa|::empty_switch_site(),
+        |fa|::empty_switch_site(),
+        |fa|::empty_switch_site(),
+        |fa|::empty_switch_site()
+    ];
+    let may_suspend: u64 = |fa|::machine_bit(1u64) | |fa|::machine_bit(2u64);
+
+    // Split with suspending root 1: retained_stack = 64 + 32 = 96, exec = align16(120 + 40) = 160.
+    let split_res: |fa|::SplitPlanResult = |fa|::measure_activation_storage(
+        |fa|::ARCH_X86_64,
+        |fa|::STORAGE_SPLIT,
+        false,
+        0u64,
+        16u64,
+        32u64,
+        empty_val,
+        empty_val,
+        1u64,
+        32u64,
+        240u64,
+        16u64,
+        64u64,
+        16u64,
+        may_suspend,
+        @demands[..],
+        @mutable sites[..]
+    );
+    assert_eq_u64(split_res.status, |fa|::FIX_STATUS_OK);
+    assert_true(split_res.root_may_suspend);
+    assert_eq_u64(split_res.retained_stack, 96u64);
+    assert_eq_u64(split_res.execution_stack_bytes as u64, 160u64);
+    assert_eq_u64(split_res.switch_count, 1u64);
+    assert_eq_u64(sites[0u64].caller, 1u64);
+    assert_eq_u64(sites[0u64].callee, 5u64);
+    assert_eq_u64(sites[0u64].outgoing_copy_bytes as u64, 16u64);
+
+    // Split with non-suspending root 5: retained_stack = 0, execution_stack = align16(240 + 32) = 272.
+    let nosusp_res: |fa|::SplitPlanResult = |fa|::measure_activation_storage(
+        |fa|::ARCH_X86_64,
+        |fa|::STORAGE_SPLIT,
+        false,
+        0u64,
+        16u64,
+        32u64,
+        empty_val,
+        empty_val,
+        5u64,
+        32u64,
+        240u64,
+        16u64,
+        64u64,
+        16u64,
+        may_suspend,
+        @demands[..],
+        @mutable sites[..]
+    );
+    assert_eq_u64(nosusp_res.status, |fa|::FIX_STATUS_OK);
+    assert_true(!nosusp_res.root_may_suspend);
+    assert_eq_u64(nosusp_res.retained_stack, 0u64);
+    assert_eq_u64(nosusp_res.execution_stack_bytes as u64, 272u64);
+    assert_eq_u64(nosusp_res.switch_count, 0u64);
+
+    // Clobbered execution owner register rejects.
+    let clobbered: |fa|::SplitPlanResult = |fa|::measure_activation_storage(
+        |fa|::ARCH_X86_64,
+        |fa|::STORAGE_FIXED,
+        true,
+        0u64,
+        16u64,
+        32u64,
+        empty_val,
+        empty_val,
+        1u64,
+        32u64,
+        240u64,
+        16u64,
+        64u64,
+        16u64,
+        may_suspend,
+        @demands[..],
+        @mutable sites[..]
+    );
+    assert_eq_u64(clobbered.status, |fa|::FIX_STATUS_OWNER_REG_CLOBBERED);
+}
+
+public machine test_import_recipe_dedup_and_target_resources()
+    satisfies FixedActivationTests::run
+    crashes? Trap
+    terminates?
+{
+    let inputs: [|imp|::ImportLocatorRow; 3] = [
+        |imp|::ImportLocatorRow { target_key: 1u64, locator_digest: 100u64 },
+        |imp|::ImportLocatorRow { target_key: 1u64, locator_digest: 200u64 },
+        |imp|::ImportLocatorRow { target_key: 1u64, locator_digest: 100u64 }
+    ];
+    mutable retained: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+
+    // ELF AArch64 dedups 3 -> 2 preserving order, emits Aarch64Elf with resolver (16B stack, X16/X17/X30).
+    let elf_arm: |imp|::ImportProgramPlanResult = |imp|::plan_import_program(1u64, |imp|::FMT_ELF, |imp|::IMP_ARCH_AARCH64, @inputs[..], @mutable retained[..]);
+    assert_eq_u64(elf_arm.status, |imp|::IMP_STATUS_OK);
+    assert_eq_u64(elf_arm.retained_count, 2u64);
+    assert_eq_u64(retained[0u64], 100u64);
+    assert_eq_u64(retained[1u64], 200u64);
+    assert_eq_u64(elf_arm.recipe, |imp|::RECIPE_AARCH64_ELF);
+    assert_true(elf_arm.has_resolver);
+    assert_eq_u64(elf_arm.resolver_resources.local_stack_bytes, 16u64);
+    assert_eq_u64(elf_arm.resolver_resources.state_mask, |imp|::IMP_STATE_IP | |imp|::IMP_STATE_SP);
+
+    // Mach-O x86_64 uses X86Indirect with no resolver.
+    let macho_x64: |imp|::ImportProgramPlanResult = |imp|::plan_import_program(
+        1u64,
+        |imp|::FMT_MACHO,
+        |imp|::IMP_ARCH_X86_64,
+        @inputs[..],
+        @mutable retained[..]
+    );
+    assert_eq_u64(macho_x64.status, |imp|::IMP_STATUS_OK);
+    assert_eq_u64(macho_x64.recipe, |imp|::RECIPE_X86_INDIRECT);
+    assert_true(!macho_x64.has_resolver);
+
+    // Foreign target mismatch rejects.
+    let bad_target: |imp|::ImportProgramPlanResult = |imp|::plan_import_program(
+        99u64,
+        |imp|::FMT_ELF,
+        |imp|::IMP_ARCH_X86_64,
+        @inputs[..],
+        @mutable retained[..]
+    );
+    assert_eq_u64(bad_target.status, |imp|::IMP_STATUS_TARGET_MISMATCH);
+
+    // Wasm with non-empty imports rejects.
+    let wasm_err: |imp|::ImportProgramPlanResult = |imp|::plan_import_program(1u64, |imp|::FMT_WASM, |imp|::IMP_ARCH_WASM32, @inputs[..], @mutable retained[..]);
+    assert_eq_u64(wasm_err.status, |imp|::IMP_STATUS_WASM_UNSUPPORTED);
+}

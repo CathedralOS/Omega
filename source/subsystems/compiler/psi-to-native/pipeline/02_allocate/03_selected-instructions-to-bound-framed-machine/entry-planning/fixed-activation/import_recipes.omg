@@ -1,0 +1,248 @@
+// Stage 03 import recipe selection and resource contract planning.
+// 1:1 port of source-rust/.../entry-planning/src/imports.rs.
+
+public const FMT_ELF: u64 = 0u64;
+public const FMT_MACHO: u64 = 1u64;
+public const FMT_COFF: u64 = 2u64;
+public const FMT_WASM: u64 = 3u64;
+
+public const IMP_ARCH_X86_64: u64 = 0u64;
+public const IMP_ARCH_AARCH64: u64 = 1u64;
+public const IMP_ARCH_WASM32: u64 = 2u64;
+public const IMP_ARCH_WASM64: u64 = 3u64;
+
+public const RECIPE_EMPTY: u64 = 0u64;
+public const RECIPE_X86_INDIRECT: u64 = 1u64;
+public const RECIPE_AARCH64_INDIRECT: u64 = 2u64;
+public const RECIPE_X86_ELF: u64 = 3u64;
+public const RECIPE_AARCH64_ELF: u64 = 4u64;
+
+// Register and machine-state bit masks for import body resources.
+public const IMP_REG_X86_RSP: u64 = 1u64;
+public const IMP_REG_AARCH64_X16: u64 = 2u64;
+public const IMP_REG_AARCH64_X17: u64 = 4u64;
+public const IMP_REG_AARCH64_X30: u64 = 8u64;
+
+public const IMP_STATE_IP: u64 = 1u64;
+public const IMP_STATE_SP: u64 = 2u64;
+
+public const IMP_STATUS_OK: u64 = 0u64;
+public const IMP_STATUS_TARGET_MISMATCH: u64 = 1u64;
+public const IMP_STATUS_WASM_UNSUPPORTED: u64 = 2u64;
+public const IMP_STATUS_CAPACITY_EXCEEDED: u64 = 3u64;
+
+public data ImportLocatorRow [copy] {
+    target_key: u64;
+    locator_digest: u64;
+}
+
+public data ImportBodyResources [copy] {
+    reg_reads: u64;
+    reg_writes: u64;
+    state_mask: u64;
+    local_stack_bytes: u64;
+}
+
+public data ImportProgramPlanResult [copy] {
+    status: u64;
+    retained_count: u64;
+    recipe: u64;
+    entry_resources: ImportBodyResources;
+    has_resolver: bool;
+    resolver_resources: ImportBodyResources;
+}
+
+public machine empty_import_resources(
+) -> ImportBodyResources {
+    ImportBodyResources {
+        reg_reads: 0u64,
+        reg_writes: 0u64,
+        state_mask: IMP_STATE_IP,
+        local_stack_bytes: 0u64
+    }
+}
+
+machine make_import_resources(
+    reads: u64,
+    writes: u64,
+    stack_bytes: u64
+) -> ImportBodyResources {
+    let state_mask: u64 = match stack_bytes == 0u64 {
+        true -> IMP_STATE_IP,
+        false -> IMP_STATE_IP | IMP_STATE_SP
+    };
+    ImportBodyResources {
+        reg_reads: reads,
+        reg_writes: writes,
+        state_mask: state_mask,
+        local_stack_bytes: stack_bytes
+    }
+}
+
+machine contains_digest_step(
+    retained: @[u64],
+    cursor: u64,
+    end: u64,
+    digest: u64
+) -> bool
+    requires end <= retained.length
+    requires cursor <= end
+    terminates by end - cursor
+{
+    match cursor < end {
+        false -> false,
+        true -> {
+            match retained[cursor] == digest {
+                true -> true,
+                false -> contains_digest_step(retained, cursor + 1u64, end, digest)
+            }
+        }
+    }
+}
+
+data DedupImportsResult [copy] {
+    status: u64;
+    count: u64;
+}
+
+machine dedup_imports_step(
+    expected_target_key: u64,
+    inputs: @[ImportLocatorRow],
+    cursor: u64,
+    end: u64,
+    written: u64,
+    out_retained: @mutable [u64]
+) -> DedupImportsResult
+    requires end <= inputs.length
+    requires cursor <= end
+    requires written <= out_retained.length
+    terminates by end - cursor
+{
+    match cursor < end {
+        false -> DedupImportsResult { status: IMP_STATUS_OK, count: written },
+        true -> {
+            let row: ImportLocatorRow = inputs[cursor];
+            match row.target_key == expected_target_key {
+                false -> DedupImportsResult { status: IMP_STATUS_TARGET_MISMATCH, count: written },
+                true -> {
+                    match contains_digest_step(out_retained, 0u64, written, row.locator_digest) {
+                        true -> dedup_imports_step(expected_target_key, inputs, cursor + 1u64, end, written, out_retained),
+                        false -> {
+                            match written < out_retained.length {
+                                false -> DedupImportsResult { status: IMP_STATUS_CAPACITY_EXCEEDED, count: written },
+                                true -> {
+                                    out_retained[written] = row.locator_digest;
+                                    dedup_imports_step(expected_target_key, inputs, cursor + 1u64, end, written + 1u64, out_retained)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Plans the target-specific import recipe and entry/resolver resource contracts.
+public machine plan_import_program(
+    expected_target_key: u64,
+    object_format: u64,
+    arch: u64,
+    inputs: @[ImportLocatorRow],
+    out_retained: @mutable [u64]
+) -> ImportProgramPlanResult {
+    let dedup: DedupImportsResult = dedup_imports_step(expected_target_key, inputs, 0u64, inputs.length, 0u64, out_retained);
+    match dedup.status == IMP_STATUS_OK {
+        false ->
+            ImportProgramPlanResult {
+                status: dedup.status,
+                retained_count: dedup.count,
+                recipe: RECIPE_EMPTY,
+                entry_resources: empty_import_resources(),
+                has_resolver: false,
+                resolver_resources: empty_import_resources()
+            },
+        true -> {
+            match dedup.count == 0u64 {
+                true ->
+                    ImportProgramPlanResult {
+                        status: IMP_STATUS_OK,
+                        retained_count: 0u64,
+                        recipe: RECIPE_EMPTY,
+                        entry_resources: make_import_resources(0u64, 0u64, 0u64),
+                        has_resolver: false,
+                        resolver_resources: empty_import_resources()
+                    },
+                false -> {
+                    match object_format == FMT_WASM || arch == IMP_ARCH_WASM32 || arch == IMP_ARCH_WASM64 {
+                        true ->
+                            ImportProgramPlanResult {
+                                status: IMP_STATUS_WASM_UNSUPPORTED,
+                                retained_count: dedup.count,
+                                recipe: RECIPE_EMPTY,
+                                entry_resources: empty_import_resources(),
+                                has_resolver: false,
+                                resolver_resources: empty_import_resources()
+                            },
+                        false -> {
+                            match object_format {
+                                0u64 -> {
+                                    match arch {
+                                        0u64 ->
+                                            ImportProgramPlanResult {
+                                                status: IMP_STATUS_OK,
+                                                retained_count: dedup.count,
+                                                recipe: RECIPE_X86_ELF,
+                                                entry_resources: make_import_resources(IMP_REG_X86_RSP, IMP_REG_X86_RSP, 8u64),
+                                                has_resolver: true,
+                                                resolver_resources: make_import_resources(IMP_REG_X86_RSP, IMP_REG_X86_RSP, 8u64)
+                                            },
+                                        _ ->
+                                            ImportProgramPlanResult {
+                                                status: IMP_STATUS_OK,
+                                                retained_count: dedup.count,
+                                                recipe: RECIPE_AARCH64_ELF,
+                                                entry_resources: make_import_resources(
+                                                    IMP_REG_AARCH64_X16 | IMP_REG_AARCH64_X17,
+                                                    IMP_REG_AARCH64_X16 | IMP_REG_AARCH64_X17,
+                                                    0u64
+                                                ),
+                                                has_resolver: true,
+                                                resolver_resources: make_import_resources(
+                                                    IMP_REG_AARCH64_X16 | IMP_REG_AARCH64_X17 | IMP_REG_AARCH64_X30,
+                                                    IMP_REG_AARCH64_X16 | IMP_REG_AARCH64_X17,
+                                                    16u64
+                                                )
+                                            }
+                                    }
+                                },
+                                _ -> {
+                                    match arch {
+                                        0u64 ->
+                                            ImportProgramPlanResult {
+                                                status: IMP_STATUS_OK,
+                                                retained_count: dedup.count,
+                                                recipe: RECIPE_X86_INDIRECT,
+                                                entry_resources: make_import_resources(0u64, 0u64, 0u64),
+                                                has_resolver: false,
+                                                resolver_resources: empty_import_resources()
+                                            },
+                                        _ ->
+                                            ImportProgramPlanResult {
+                                                status: IMP_STATUS_OK,
+                                                retained_count: dedup.count,
+                                                recipe: RECIPE_AARCH64_INDIRECT,
+                                                entry_resources: make_import_resources(IMP_REG_AARCH64_X16, IMP_REG_AARCH64_X16, 0u64),
+                                                has_resolver: false,
+                                                resolver_resources: empty_import_resources()
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
