@@ -1,0 +1,254 @@
+// Stage 05 Build selection designation, static requirement call dispatch,
+// selected call verification, and named conformance calls
+// (ported 1:1 from `read/invocations/calls/targets/selection.rs`).
+
+use statements.omg as st;
+
+public const BSEL_PROVIDER_READINESS: u64 = 1u64;
+public const BSEL_SERVICE: u64 = 2u64;
+public const BSEL_ENTRY: u64 = 3u64;
+public const BSEL_DECLARATION: u64 = 4u64;
+public const BSEL_EXCLUSION: u64 = 5u64;
+
+public const TERM_OPEN: u64 = 0u64;
+public const TERM_PROMISED: u64 = 1u64;
+
+public const CRASH_OPEN: u64 = 0u64;
+public const CRASH_DECLARED_NONE: u64 = 1u64;
+
+public const NAMED_BODY_CLOSED: u64 = 1u64;
+public const NAMED_BODY_SYMBOLIC_MAP: u64 = 2u64;
+
+public data DesignateInput [copy] {
+    request_present: bool;
+    request_kind: u64;
+    is_boundary_call: bool;
+    is_selection_protocol: bool;
+    provider_scope_ok: bool;
+    service_id: u64;
+}
+
+public data DesignateResult [copy] {
+    status: u64;
+    awaits_readiness: bool;
+    readiness_service_id: u64;
+}
+
+public data RequirementCallInput [copy] {
+    conflicting_metadata: bool;
+    has_evidence_arguments: bool;
+    requirement_valid: bool;
+    evidence_parameter: u64;
+    reg_op_valid: bool;
+    reg_op_parent: u64;
+    declared_req_matches: bool;
+    has_authored_binding: bool;
+    binding_selected: u64;
+    binding_original: u64;
+    reg_op_symbol: u64;
+    realization_machine: u64;
+    realization_state: u64;
+    call_target: u64;
+    value_arg_count: u64;
+    target_template_state: u64;
+    caller_valid: bool;
+}
+
+public data RequirementCallResult [copy] {
+    status: u64;
+    resolved_target: u64;
+}
+
+public data SelectedCallInput [copy] {
+    is_equality_evidence_comparison: bool;
+    same_signature_ok: bool;
+    operand_owner_valid: bool;
+    operand_identity_nonempty: bool;
+    initial_termination: u64;
+    initial_crash_ceiling: u64;
+}
+
+public data SelectedCallResult [copy] {
+    status: u64;
+    effective_termination: u64;
+    effective_crash_ceiling: u64;
+    envelope_unconditional_terminates: bool;
+}
+
+public data NamedCallInput [copy] {
+    owns_realization: bool;
+    declaring_trait_is_boundary: bool;
+    owner_symbol: u64;
+    receiver_symbol: u64;
+    body_kind: u64;
+    closed_body_symbol: u64;
+    entry_state_count: u64;
+    source_operand_symbol: u64;
+    has_static_record_override: bool;
+    override_operand_symbol: u64;
+    has_captured_closure: bool;
+}
+
+public data NamedCallResult [copy] {
+    status: u64;
+    dispatched_symbolic_map: bool;
+    effective_operand_symbol: u64;
+    binds_closure_value_args: bool;
+}
+
+public machine check_designate(
+    input: DesignateInput
+) -> DesignateResult {
+    let err_foreign: DesignateResult = DesignateResult {
+        status: |st|::CS_ERR_FOREIGN,
+        awaits_readiness: false,
+        readiness_service_id: 0u64
+    };
+    match !input.request_present || !input.is_boundary_call || !input.is_selection_protocol {
+        true -> err_foreign,
+        false -> {
+            let needs_readiness: bool = input.request_kind == BSEL_PROVIDER_READINESS || input.request_kind == BSEL_SERVICE;
+            match needs_readiness {
+                false -> DesignateResult {
+                        status: |st|::CS_OK,
+                        awaits_readiness: false,
+                        readiness_service_id: 0u64
+                    },
+                true ->
+                    match !input.provider_scope_ok {
+                        true -> err_foreign,
+                        false -> DesignateResult {
+                                status: |st|::CS_OK,
+                                awaits_readiness: true,
+                                readiness_service_id: input.service_id
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_requirement_call(
+    input: RequirementCallInput
+) -> RequirementCallResult {
+    let err_foreign: RequirementCallResult = RequirementCallResult { status: |st|::CS_ERR_FOREIGN, resolved_target: 0u64 };
+    match input.conflicting_metadata {
+        true -> err_foreign,
+        false ->
+            match input.has_evidence_arguments {
+                true -> RequirementCallResult { status: |st|::CS_ERR_UNSERVED, resolved_target: 0u64 },
+                false ->
+                    match !input.requirement_valid || input.evidence_parameter == 0u64 || !input.reg_op_valid {
+                        true -> err_foreign,
+                        false -> {
+                            let binding_bad: bool = input.has_authored_binding && (input.binding_selected != input.binding_original || input.binding_original != input.reg_op_symbol);
+                            match input.reg_op_parent != input.evidence_parameter || !input.declared_req_matches || binding_bad {
+                                true -> err_foreign,
+                                false ->
+                                    match input.realization_machine == 0u64 || !input.caller_valid {
+                                        true -> err_foreign,
+                                        false ->
+                                            match input.realization_state == input.call_target {
+                                                true -> RequirementCallResult {
+                                                        status: |st|::CS_OK,
+                                                        resolved_target: input.realization_machine
+                                                    },
+                                                false ->
+                                                    match input.value_arg_count > 0u64 && input.target_template_state == input.realization_state {
+                                                        true -> RequirementCallResult { status: |st|::CS_OK, resolved_target: input.call_target },
+                                                        false -> err_foreign
+                                                    }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+public machine validate_selected_call(
+    input: SelectedCallInput
+) -> SelectedCallResult {
+    let eff_term: u64 = match input.is_equality_evidence_comparison {
+        true -> TERM_PROMISED,
+        false -> input.initial_termination
+    };
+    let eff_crash: u64 = match input.is_equality_evidence_comparison {
+        true -> CRASH_DECLARED_NONE,
+        false -> input.initial_crash_ceiling
+    };
+    match !input.same_signature_ok {
+        true ->
+            SelectedCallResult {
+                status: |st|::CS_ERR_VIOLATION,
+                effective_termination: eff_term,
+                effective_crash_ceiling: eff_crash,
+                envelope_unconditional_terminates: false
+            },
+        false ->
+            match !input.operand_owner_valid || !input.operand_identity_nonempty {
+                true ->
+                    SelectedCallResult {
+                        status: |st|::CS_ERR_FOREIGN,
+                        effective_termination: eff_term,
+                        effective_crash_ceiling: eff_crash,
+                        envelope_unconditional_terminates: false
+                    },
+                false ->
+                    SelectedCallResult {
+                        status: |st|::CS_OK,
+                        effective_termination: eff_term,
+                        effective_crash_ceiling: eff_crash,
+                        envelope_unconditional_terminates: input.is_equality_evidence_comparison
+                    }
+            }
+    }
+}
+
+public machine validate_named_call(
+    input: NamedCallInput
+) -> NamedCallResult {
+    let err_foreign: NamedCallResult = NamedCallResult {
+        status: |st|::CS_ERR_FOREIGN,
+        dispatched_symbolic_map: false,
+        effective_operand_symbol: 0u64,
+        binds_closure_value_args: false
+    };
+    let boundary_direct_violation: bool = input.owns_realization && input.declaring_trait_is_boundary && input.receiver_symbol == input.owner_symbol;
+    match boundary_direct_violation {
+        true ->
+            NamedCallResult {
+                status: |st|::CS_ERR_VIOLATION,
+                dispatched_symbolic_map: false,
+                effective_operand_symbol: 0u64,
+                binds_closure_value_args: false
+            },
+        false ->
+            match input.body_kind == NAMED_BODY_SYMBOLIC_MAP {
+                true ->
+                    NamedCallResult {
+                        status: |st|::CS_OK,
+                        dispatched_symbolic_map: true,
+                        effective_operand_symbol: input.owner_symbol,
+                        binds_closure_value_args: false
+                    },
+                false ->
+                    match input.closed_body_symbol == 0u64 || input.entry_state_count != 1u64 || input.source_operand_symbol != input.owner_symbol {
+                        true -> err_foreign,
+                        false -> {
+                            let eff_operand: u64 = match input.has_static_record_override {
+                                true -> input.override_operand_symbol,
+                                false -> input.source_operand_symbol
+                            };
+                            NamedCallResult {
+                                status: |st|::CS_OK,
+                                dispatched_symbolic_map: false,
+                                effective_operand_symbol: eff_operand,
+                                binds_closure_value_args: input.has_captured_closure
+                            }
+                        }
+                    }
+            }
+    }
+}
