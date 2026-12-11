@@ -86,6 +86,7 @@ pub fn capture_static_environment(
                 declared_type,
             });
     }
+    let mut parameter_owner = None;
     for binding in program.static_machine_application_lifetimes(specialization.binding_application)
     {
         let ordinal = template
@@ -93,15 +94,23 @@ pub fn capture_static_environment(
             .iter()
             .position(|parameter| parameter.as_str() == binding.parameter.as_str())
             .ok_or("Build helper lifetime binding has no exact template position")?;
+        let owner_span = match parameter_owner {
+            Some(span) => span,
+            None => {
+                let span = program
+                    .symbols
+                    .symbol_provenance_source_span(binding_declaration)
+                    .ok_or("Build helper lifetime binder lost its original declaration")?;
+                parameter_owner = Some(span);
+                span
+            }
+        };
         let argument = capture.name(binding.argument.as_str(), SymbolHandle::invalid());
         capture
             .environment
             .lifetimes
             .insert(ProductStaticEnvironmentLifetime {
-                parameter_owner: program
-                    .symbols
-                    .symbol_provenance_source_span(binding_declaration)
-                    .ok_or("Build helper lifetime binder lost its original declaration")?,
+                parameter_owner: owner_span,
                 parameter_ordinal: ordinal as u32,
                 argument,
                 lexical_owner: owner,
@@ -175,6 +184,9 @@ impl Capture<'_> {
         &mut self,
         names: &[crate::source_state::name::Identifier],
     ) -> HandleSpan<ProductOperandName> {
+        if names.is_empty() {
+            return HandleSpan::empty();
+        }
         let values = names
             .iter()
             .map(|name| self.build_name(name.as_str(), SymbolHandle::invalid()))
@@ -208,38 +220,42 @@ impl Capture<'_> {
                     ..Default::default()
                 }));
         }
-        let names = argument
-            .path
-            .iter()
-            .enumerate()
-            .map(|(index, name)| {
-                self.build_name(
-                    name.as_str(),
-                    if index + 1 == argument.path.len() {
-                        argument.symbol
-                    } else {
-                        SymbolHandle::invalid()
-                    },
-                )
-            })
-            .collect::<Vec<_>>();
-        let path = self.environment.graph.names.insert_many(names);
+        let path = if argument.path.is_empty() {
+            HandleSpan::empty()
+        } else {
+            let names = argument
+                .path
+                .iter()
+                .enumerate()
+                .map(|(index, name)| {
+                    self.build_name(
+                        name.as_str(),
+                        if index + 1 == argument.path.len() {
+                            argument.symbol
+                        } else {
+                            SymbolHandle::invalid()
+                        },
+                    )
+                })
+                .collect::<Vec<_>>();
+            self.environment.graph.names.insert_many(names)
+        };
         let structural_type = if argument.type_reference.is_valid() {
             self.ty(argument.type_reference)?
         } else {
             Handle::invalid()
         };
         let application = if let Some(app) = &argument.application {
-            let arguments = app
-                .arguments
-                .iter()
-                .map(|argument| self.operand(argument))
-                .collect::<Result<Vec<_>, _>>()?;
-            let arguments = self
-                .environment
-                .graph
-                .static_arguments
-                .insert_many(arguments);
+            let arguments = if app.arguments.is_empty() {
+                HandleSpan::empty()
+            } else {
+                let values = app
+                    .arguments
+                    .iter()
+                    .map(|argument| self.operand(argument))
+                    .collect::<Result<Vec<_>, _>>()?;
+                self.environment.graph.static_arguments.insert_many(values)
+            };
             let lifetimes = self.names(&app.lifetime_arguments);
             let member = if app.member.is_valid() {
                 let member = program
@@ -294,8 +310,11 @@ impl Capture<'_> {
         arguments: HandleSpan<types::TypeReferenceHandle>,
     ) -> Result<HandleSpan<Handle<ProductOperandType>>, String> {
         let program = self.program;
-        let values = program
-            .type_reference_handles(arguments)
+        let handles = program.type_reference_handles(arguments);
+        if handles.is_empty() {
+            return Ok(HandleSpan::empty());
+        }
+        let values = handles
             .iter()
             .map(|reference| self.ty(*reference))
             .collect::<Result<Vec<_>, _>>()?;
@@ -536,6 +555,9 @@ impl Capture<'_> {
                 kind: Some(selection.kind()),
             });
         }
+        if selections.is_empty() {
+            return Ok(HandleSpan::empty());
+        }
         Ok(self.environment.graph.selections.insert_many(selections))
     }
 
@@ -725,27 +747,29 @@ impl Capture<'_> {
                 } else {
                     Handle::invalid()
                 };
-                let static_arguments = call
-                    .machine_arguments
-                    .iter()
-                    .map(|argument| self.operand(argument))
-                    .collect::<Result<Vec<_>, _>>()?;
-                let static_arguments = self
-                    .environment
-                    .graph
-                    .static_arguments
-                    .insert_many(static_arguments);
-                let arguments = program
-                    .expression_table
-                    .expression_handles(call.arguments)
-                    .iter()
-                    .map(|expression| self.expression(*expression))
-                    .collect::<Result<Vec<_>, _>>()?;
-                let arguments = self
-                    .environment
-                    .graph
-                    .expression_arguments
-                    .insert_many(arguments);
+                let static_arguments = if call.machine_arguments.is_empty() {
+                    HandleSpan::empty()
+                } else {
+                    let values = call
+                        .machine_arguments
+                        .iter()
+                        .map(|argument| self.operand(argument))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    self.environment.graph.static_arguments.insert_many(values)
+                };
+                let arg_handles = program.expression_table.expression_handles(call.arguments);
+                let arguments = if arg_handles.is_empty() {
+                    HandleSpan::empty()
+                } else {
+                    let values = arg_handles
+                        .iter()
+                        .map(|expression| self.expression(*expression))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    self.environment
+                        .graph
+                        .expression_arguments
+                        .insert_many(values)
+                };
                 let evidence = self.names(&call.evidence_arguments);
                 ProductExpressionKind::Call {
                     receiver,

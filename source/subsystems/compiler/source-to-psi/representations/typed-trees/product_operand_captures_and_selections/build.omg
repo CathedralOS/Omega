@@ -1,0 +1,8 @@
+use product_operand_captures_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_product_operand_captures_and_selections" };
+    _ = builder.tests.group::<|tests|::ProductOperandCapturesTests::run>();
+}

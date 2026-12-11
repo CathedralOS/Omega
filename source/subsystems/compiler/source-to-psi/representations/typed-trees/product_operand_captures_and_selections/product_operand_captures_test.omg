@@ -1,0 +1,239 @@
+use product_operand_captures.omg as cap;
+use product_input_selections.omg as sel;
+
+public trait ProductOperandCapturesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_provider_captures()
+    satisfies ProductOperandCapturesTests::run
+    crashes? Trap
+{
+    let header_ok: |cap|::ProviderCaptureHeader = |cap|::ProviderCaptureHeader {
+        is_valid_handle: true,
+        role: |cap|::ROLE_PROVIDER,
+        argument_symbol: 42u64,
+        declaration_symbol: 42u64,
+        has_tuple: true,
+        has_identity: true,
+        has_declaration: true,
+        lifetime_arg_count: 0u64,
+        declared_param_count: 3u64,
+        actual_arg_count: 3u64
+    };
+    let params: [|cap|::ConformanceParam; 3] = [
+        |cap|::ConformanceParam { kind: |cap|::PARAM_TYPE, carrier_id: 0u64 },
+        |cap|::ConformanceParam { kind: |cap|::PARAM_CONST, carrier_id: 7u64 },
+        |cap|::ConformanceParam { kind: |cap|::PARAM_CONST, carrier_id: 9u64 }
+    ];
+    let ops: [|cap|::CaptureOperand; 3] = [
+        |cap|::CaptureOperand {
+            is_const: false,
+            is_open: false,
+            type_identity: 100u64,
+            const_kind: 0u8,
+            has_carrier: false,
+            carrier_id: 0u64,
+            has_value: false,
+            value: 0u64
+        },
+        |cap|::CaptureOperand {
+            is_const: true,
+            is_open: false,
+            type_identity: 0u64,
+            const_kind: |cap|::CONST_QUALIFIED_INTEGER,
+            has_carrier: true,
+            carrier_id: 7u64,
+            has_value: true,
+            value: 15u64
+        },
+        |cap|::CaptureOperand {
+            is_const: true,
+            is_open: false,
+            type_identity: 0u64,
+            const_kind: |cap|::CONST_BOOLEAN,
+            has_carrier: false,
+            carrier_id: 0u64,
+            has_value: true,
+            value: 1u64
+        }
+    ];
+    let ok_res: |cap|::ConformanceCaptureSummary = |cap|::capture_conformance_arguments(header_ok, @params[..], @ops[..]);
+    require_true(ok_res.error == |cap|::ERR_NONE);
+    require_true(ok_res.type_arg_count == 1u64);
+    require_true(ok_res.const_arg_count == 2u64);
+    require_true(ok_res.identity_checksum != 0u64);
+
+    // Reject lifetime mismatch before binding arguments.
+    let header_lt: |cap|::ProviderCaptureHeader = |cap|::ProviderCaptureHeader {
+        is_valid_handle: true,
+        role: |cap|::ROLE_PROVIDER,
+        argument_symbol: 42u64,
+        declaration_symbol: 42u64,
+        has_tuple: true,
+        has_identity: true,
+        has_declaration: true,
+        lifetime_arg_count: 1u64,
+        declared_param_count: 3u64,
+        actual_arg_count: 3u64
+    };
+    let lt_res: |cap|::ConformanceCaptureSummary = |cap|::capture_conformance_arguments(header_lt, @params[..], @ops[..]);
+    require_true(lt_res.error == |cap|::ERR_PARAM_ARITY_OR_LIFETIME);
+
+    // SourceExpression const must fail closed as non-canonical.
+    let src_expr_op: |cap|::CaptureOperand = |cap|::CaptureOperand {
+        is_const: true,
+        is_open: false,
+        type_identity: 0u64,
+        const_kind: |cap|::CONST_SOURCE_EXPRESSION,
+        has_carrier: false,
+        carrier_id: 0u64,
+        has_value: false,
+        value: 0u64
+    };
+    let bad_src_expr: |cap|::ConstDecodeResult = |cap|::decode_capture_const_value(src_expr_op);
+    require_true(bad_src_expr.error == |cap|::ERR_SOURCE_EXPRESSION_NOT_CANONICAL);
+
+    // Missing integer carrier must be rejected for direct integers.
+    let missing_carrier_op: |cap|::CaptureOperand = |cap|::CaptureOperand {
+        is_const: true,
+        is_open: false,
+        type_identity: 0u64,
+        const_kind: |cap|::CONST_INTEGER,
+        has_carrier: false,
+        carrier_id: 0u64,
+        has_value: true,
+        value: 5u64
+    };
+    let bad_int: |cap|::ConstDecodeResult = |cap|::decode_capture_const_value(missing_carrier_op);
+    require_true(bad_int.error == |cap|::ERR_MISSING_INTEGER_CARRIER);
+}
+
+public machine test_input_selections_census_and_env()
+    satisfies ProductOperandCapturesTests::run
+    crashes? Trap
+{
+    let nodes: [|sel|::StaticArgNode; 3] = [
+        |sel|::StaticArgNode {
+            symbol_id: 10u64,
+            has_application: true,
+            child_start: 1u64,
+            child_len: 1u64,
+            member_node: 2u64,
+            has_member: true,
+            direct_type_ref: 500u64
+        },
+        |sel|::StaticArgNode {
+            symbol_id: 20u64,
+            has_application: true,
+            child_start: 0u64,
+            child_len: 0u64,
+            member_node: 2u64,
+            has_member: true,
+            direct_type_ref: 501u64
+        },
+        |sel|::StaticArgNode {
+            symbol_id: 30u64,
+            has_application: false,
+            child_start: 0u64,
+            child_len: 0u64,
+            member_node: 0u64,
+            has_member: false,
+            direct_type_ref: 502u64
+        }
+    ];
+    let steps: [|sel|::ArgumentStep; 3] = [
+        |sel|::ArgumentStep { kind: |sel|::STEP_ARGUMENT, index: 0u64 },
+        |sel|::ArgumentStep { kind: |sel|::STEP_ARGUMENT, index: 0u64 },
+        |sel|::ArgumentStep { kind: |sel|::STEP_MEMBER, index: 0u64 }
+    ];
+    let path_res: |sel|::SelectionResult = |sel|::resolve_argument_selection_path(@nodes[..], 1u64, 0u64, @steps[..]);
+    require_true(path_res.error == |sel|::SEL_OK && path_res.symbol_id == 30u64);
+
+    // Direct type-ref fast path succeeds even with empty fallback reachable slice.
+    let empty_reach: [u64; 0] = [];
+    let direct_slot: |sel|::SelectionResult = |sel|::resolve_type_selection_slot(
+        500u64,
+        @empty_reach[..],
+        500u64,
+        true,
+        |sel|::SLOT_DECLARATION,
+        |sel|::TYPE_NODE_GENERIC,
+        77u64
+    );
+    require_true(direct_slot.error == |sel|::SEL_OK && direct_slot.symbol_id == 77u64);
+
+    // ArrayExtent slot resolves ConstCall machine and rejects mismatching Named node.
+    let reach: [u64; 2] = [600u64, 601u64];
+    let extent_res: |sel|::SelectionResult = |sel|::resolve_type_selection_slot(
+        500u64,
+        @reach[..],
+        601u64,
+        true,
+        |sel|::SLOT_ARRAY_EXTENT,
+        |sel|::TYPE_NODE_FIXED_ARRAY_CONST_CALL,
+        88u64
+    );
+    require_true(extent_res.error == |sel|::SEL_OK && extent_res.symbol_id == 88u64);
+
+    let slot_err: |sel|::SelectionResult = |sel|::resolve_type_selection_slot(
+        500u64,
+        @reach[..],
+        601u64,
+        true,
+        |sel|::SLOT_ARRAY_EXTENT,
+        |sel|::TYPE_NODE_NAMED,
+        88u64
+    );
+    require_true(slot_err.error == |sel|::SEL_ERR_SLOT_MISMATCH);
+
+    // Occurrence census deduplication + sparse reset.
+    mutable heads: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let empty_entry: |sel|::CensusVisitEntry = |sel|::CensusVisitEntry { handle: 0u64, bucket: 0u64, prev_link: 0u64 };
+    mutable visited: [|sel|::CensusVisitEntry; 4] = [empty_entry, empty_entry, empty_entry, empty_entry];
+    mutable visited_len: u64 = 0u64;
+    require_true(|sel|::census_record_expression(@mutable heads[..], @mutable visited[..], @mutable visited_len, 101u64, 1u64));
+    require_true(|sel|::census_record_expression(@mutable heads[..], @mutable visited[..], @mutable visited_len, 205u64, 1u64));
+    require_true(!|sel|::census_record_expression(@mutable heads[..], @mutable visited[..], @mutable visited_len, 101u64, 1u64));
+    require_true(visited_len == 2u64);
+    require_true(!|sel|::census_reset_state(@mutable heads[..], @visited[..], @mutable visited_len, 0u64));
+    require_true(visited_len == 2u64);
+    require_true(|sel|::census_reset_state(@mutable heads[..], @visited[..], @mutable visited_len, 3u64));
+    require_true(visited_len == 0u64);
+    require_true(heads[1u64] == 0u64);
+    require_true(|sel|::census_record_expression(@mutable heads[..], @mutable visited[..], @mutable visited_len, 101u64, 1u64));
+
+    // Static environment type probe (memo hit, cycle detection, needs capture).
+    let memo: [|sel|::EnvTypeMemoEntry; 1] = [|sel|::EnvTypeMemoEntry { source_ref: 11u64, captured_handle: 91u64 }];
+    let active: [u64; 1] = [22u64];
+    let hit: |sel|::EnvTypeProbeResult = |sel|::probe_static_env_type(@memo[..], 1u64, @active[..], 1u64, 11u64);
+    require_true(hit.status == |sel|::PROBE_CACHED && hit.captured_handle == 91u64);
+    let cyc: |sel|::EnvTypeProbeResult = |sel|::probe_static_env_type(@memo[..], 1u64, @active[..], 1u64, 22u64);
+    require_true(cyc.status == |sel|::PROBE_CYCLE);
+
+    // Hoisted lifetime owner lookup: 0 lookups when empty, 1 lookup across 2 bindings.
+    let tmpl_lt: [u64; 3] = [10u64, 20u64, 30u64];
+    let empty_lt: [u64; 0] = [];
+    let zero_lt: |sel|::LifetimeBindSummary = |sel|::bind_static_environment_lifetimes(@tmpl_lt[..], @empty_lt[..], false);
+    require_true(zero_lt.status == |sel|::LT_OK && zero_lt.bound_count == 0u64 && zero_lt.owner_lookups == 0u64);
+
+    let two_lt: [u64; 2] = [30u64, 20u64];
+    let two_res: |sel|::LifetimeBindSummary = |sel|::bind_static_environment_lifetimes(@tmpl_lt[..], @two_lt[..], true);
+    require_true(two_res.status == |sel|::LT_OK && two_res.bound_count == 2u64 && two_res.owner_lookups == 1u64 && two_res.ordinal_sum == 3u64);
+}

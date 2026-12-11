@@ -1,0 +1,265 @@
+/*
+    Pure-Omega port of typed-trees `definitions/product_operand/captures.rs`:
+    provider conformance capture validation, unified canonical const decoding,
+    and fail-closed static parameter binding.
+*/
+
+public const ROLE_OTHER: u8 = 0u8;
+public const ROLE_BOUNDARY_SUBJECT: u8 = 1u8;
+public const ROLE_PROVIDER: u8 = 2u8;
+public const ROLE_REQUIREMENT: u8 = 3u8;
+public const ROLE_TEST_REQUIREMENT: u8 = 4u8;
+public const ROLE_ROOT_GRANT_SUBJECT: u8 = 5u8;
+
+public const PARAM_TYPE: u8 = 0u8;
+public const PARAM_CONST: u8 = 1u8;
+
+public const CONST_INTEGER: u8 = 0u8;
+public const CONST_BOOLEAN: u8 = 1u8;
+public const CONST_QUALIFIED_INTEGER: u8 = 2u8;
+public const CONST_QUALIFIED_BOOLEAN: u8 = 3u8;
+public const CONST_AGGREGATE: u8 = 4u8;
+public const CONST_QUALIFIED_OTHER: u8 = 5u8;
+public const CONST_SOURCE_EXPRESSION: u8 = 6u8;
+
+public const ERR_NONE: u8 = 0u8;
+public const ERR_STALE_APPLICATION: u8 = 1u8;
+public const ERR_NO_EXACT_PROVIDER: u8 = 2u8;
+public const ERR_MISSING_STATIC_ARGUMENTS: u8 = 3u8;
+public const ERR_MISSING_IDENTITY: u8 = 4u8;
+public const ERR_MISSING_DECLARATION: u8 = 5u8;
+public const ERR_PARAM_ARITY_OR_LIFETIME: u8 = 6u8;
+public const ERR_OPEN_ARGUMENT: u8 = 7u8;
+public const ERR_MISSING_INTEGER_CARRIER: u8 = 8u8;
+public const ERR_MISSING_INTEGER_VALUE: u8 = 9u8;
+public const ERR_INVALID_QUALIFIED_SCALAR: u8 = 10u8;
+public const ERR_SOURCE_EXPRESSION_NOT_CANONICAL: u8 = 11u8;
+public const ERR_UNSUPPORTED_ARGUMENT_KIND: u8 = 12u8;
+
+public data ProviderCaptureHeader [copy] {
+    is_valid_handle: bool;
+    role: u8;
+    argument_symbol: u64;
+    declaration_symbol: u64;
+    has_tuple: bool;
+    has_identity: bool;
+    has_declaration: bool;
+    lifetime_arg_count: u64;
+    declared_param_count: u64;
+    actual_arg_count: u64;
+}
+
+public data ConformanceParam [copy] {
+    kind: u8;
+    carrier_id: u64;
+}
+
+public data CaptureOperand [copy] {
+    is_const: bool;
+    is_open: bool;
+    type_identity: u64;
+    const_kind: u8;
+    has_carrier: bool;
+    carrier_id: u64;
+    has_value: bool;
+    value: u64;
+}
+
+public data ConstDecodeResult [copy] {
+    error: u8;
+    identity: u64;
+}
+
+public data ConformanceCaptureSummary [copy] {
+    error: u8;
+    type_arg_count: u64;
+    const_arg_count: u64;
+    identity_checksum: u64;
+}
+
+public machine validate_provider_capture_header(
+    header: ProviderCaptureHeader
+) -> u8 {
+    match header.is_valid_handle {
+        false -> ERR_STALE_APPLICATION,
+        true ->
+            match header.role == ROLE_PROVIDER && header.argument_symbol == header.declaration_symbol {
+                false -> ERR_NO_EXACT_PROVIDER,
+                true ->
+                    match header.has_tuple {
+                        false -> ERR_MISSING_STATIC_ARGUMENTS,
+                        true ->
+                            match header.has_identity {
+                                false -> ERR_MISSING_IDENTITY,
+                                true ->
+                                    match header.has_declaration {
+                                        false -> ERR_MISSING_DECLARATION,
+                                        true ->
+                                            match header.lifetime_arg_count != 0u64 || header.declared_param_count != header.actual_arg_count {
+                                                true -> ERR_PARAM_ARITY_OR_LIFETIME,
+                                                false -> ERR_NONE
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine decode_integer_const_identity(
+    has_carrier: bool,
+    carrier_id: u64,
+    has_value: bool,
+    value: u64
+) -> ConstDecodeResult {
+    match has_carrier {
+        false -> ConstDecodeResult { error: ERR_MISSING_INTEGER_CARRIER, identity: 0u64 },
+        true ->
+            match has_value {
+                false -> ConstDecodeResult { error: ERR_MISSING_INTEGER_VALUE, identity: 0u64 },
+                true -> ConstDecodeResult {
+                        error: ERR_NONE,
+                        identity: carrier_id ^ value ^ 11400714819323198485u64
+                    }
+            }
+    }
+}
+
+public machine decode_capture_const_value(
+    operand: CaptureOperand
+) -> ConstDecodeResult {
+    match operand.const_kind == CONST_INTEGER || operand.const_kind == CONST_QUALIFIED_INTEGER {
+        true -> decode_integer_const_identity(operand.has_carrier, operand.carrier_id, operand.has_value, operand.value),
+        false ->
+            match operand.const_kind == CONST_BOOLEAN || operand.const_kind == CONST_QUALIFIED_BOOLEAN {
+                true -> ConstDecodeResult { error: ERR_NONE, identity: operand.value & 1u64 },
+                false ->
+                    match operand.const_kind == CONST_AGGREGATE {
+                        true -> ConstDecodeResult { error: ERR_NONE, identity: operand.value },
+                        false ->
+                            match operand.const_kind == CONST_QUALIFIED_OTHER {
+                                true -> ConstDecodeResult { error: ERR_INVALID_QUALIFIED_SCALAR, identity: 0u64 },
+                                false ->
+                                    match operand.const_kind == CONST_SOURCE_EXPRESSION {
+                                        true -> ConstDecodeResult { error: ERR_SOURCE_EXPRESSION_NOT_CANONICAL, identity: 0u64 },
+                                        false -> ConstDecodeResult { error: ERR_UNSUPPORTED_ARGUMENT_KIND, identity: 0u64 }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine capture_args_loop(
+    params: @[ConformanceParam],
+    operands: @[CaptureOperand],
+    idx: u64,
+    type_count: u64,
+    const_count: u64,
+    checksum: u64
+) -> ConformanceCaptureSummary
+    requires idx <= params.length && type_count <= idx && const_count <= idx
+    terminates by params.length - idx
+{
+    match idx < params.length && idx < operands.length {
+        false -> ConformanceCaptureSummary {
+                error: ERR_NONE,
+                type_arg_count: type_count,
+                const_arg_count: const_count,
+                identity_checksum: checksum
+            },
+        true -> {
+            let param: ConformanceParam = params[idx];
+            let op: CaptureOperand = operands[idx];
+            match op.is_open {
+                true -> ConformanceCaptureSummary {
+                        error: ERR_OPEN_ARGUMENT,
+                        type_arg_count: 0u64,
+                        const_arg_count: 0u64,
+                        identity_checksum: 0u64
+                    },
+                false ->
+                    match param.kind == PARAM_TYPE {
+                        true ->
+                            match op.is_const {
+                                true ->
+                                    ConformanceCaptureSummary {
+                                        error: ERR_UNSUPPORTED_ARGUMENT_KIND,
+                                        type_arg_count: 0u64,
+                                        const_arg_count: 0u64,
+                                        identity_checksum: 0u64
+                                    },
+                                false -> capture_args_loop(params, operands, idx + 1u64, type_count + 1u64, const_count, checksum ^ op.type_identity)
+                            },
+                        false ->
+                            match param.kind == PARAM_CONST {
+                                true ->
+                                    match op.is_const {
+                                        false ->
+                                            ConformanceCaptureSummary {
+                                                error: ERR_UNSUPPORTED_ARGUMENT_KIND,
+                                                type_arg_count: 0u64,
+                                                const_arg_count: 0u64,
+                                                identity_checksum: 0u64
+                                            },
+                                        true -> {
+                                            let decoded: ConstDecodeResult = decode_capture_const_value(op);
+                                            match decoded.error == ERR_NONE {
+                                                false ->
+                                                    ConformanceCaptureSummary {
+                                                        error: decoded.error,
+                                                        type_arg_count: 0u64,
+                                                        const_arg_count: 0u64,
+                                                        identity_checksum: 0u64
+                                                    },
+                                                true ->
+                                                    capture_args_loop(
+                                                        params,
+                                                        operands,
+                                                        idx + 1u64,
+                                                        type_count,
+                                                        const_count + 1u64,
+                                                        checksum ^ decoded.identity ^ param.carrier_id
+                                                    )
+                                            }
+                                        }
+                                    },
+                                false ->
+                                    ConformanceCaptureSummary {
+                                        error: ERR_UNSUPPORTED_ARGUMENT_KIND,
+                                        type_arg_count: 0u64,
+                                        const_arg_count: 0u64,
+                                        identity_checksum: 0u64
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine capture_conformance_arguments(
+    header: ProviderCaptureHeader,
+    params: @[ConformanceParam],
+    operands: @[CaptureOperand]
+) -> ConformanceCaptureSummary {
+    let hdr_err: u8 = validate_provider_capture_header(header);
+    match hdr_err != ERR_NONE {
+        true -> ConformanceCaptureSummary {
+                error: hdr_err,
+                type_arg_count: 0u64,
+                const_arg_count: 0u64,
+                identity_checksum: 0u64
+            },
+        false ->
+            match params.length != operands.length {
+                true -> ConformanceCaptureSummary {
+                        error: ERR_PARAM_ARITY_OR_LIFETIME,
+                        type_arg_count: 0u64,
+                        const_arg_count: 0u64,
+                        identity_checksum: 0u64
+                    },
+                false -> capture_args_loop(params, operands, 0u64, 0u64, 0u64, 0u64)
+            }
+    }
+}
