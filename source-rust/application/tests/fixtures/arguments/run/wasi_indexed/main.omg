@@ -1,0 +1,52 @@
+use {system}/arguments.omg as args;
+use {omega}/language/core/authority/process_authority.omg as auth;
+machine reported_length(
+    item: |args|::ArgumentRead,
+    n: u64
+) -> bool {
+    transition item {
+        |args|::ArgumentRead::Ok { length } -> (length == n),
+        _ -> false
+    }
+}
+machine needs_length(
+    item: |args|::ArgumentRead,
+    n: u64
+) -> bool {
+    transition item {
+        |args|::ArgumentRead::InsufficientStorage { required } -> (required == n),
+        _ -> false
+    }
+}
+machine ended(
+    item: |args|::ArgumentRead
+) -> bool {
+    transition item {
+        |args|::ArgumentRead::End -> true,
+        _ -> false
+    }
+}
+machine entry()
+    reaches |auth|::ProcessArguments
+    crashes? Trap
+{
+    mutable bytes: [u8; 5];
+    let first: |args|::ArgumentRead = |args|::ProcessArgumentReader::read_argument(1, @mutable bytes[0..2]);
+    let first_ok: bool = reported_length(first, 2) && bytes[0] == 65u8 && bytes[1] == 98u8;
+    let empty: |args|::ArgumentRead = |args|::ProcessArgumentReader::read_argument(2, @mutable bytes[0..0]);
+    let short: |args|::ArgumentRead = |args|::ProcessArgumentReader::read_argument(3, @mutable bytes[0..4]);
+    let third: |args|::ArgumentRead = |args|::ProcessArgumentReader::read_argument(3, @mutable bytes[..]);
+    let third_ok: bool = reported_length(third, 5) && bytes[0] == 104u8 && bytes[4] == 111u8;
+    let past: |args|::ArgumentRead = |args|::ProcessArgumentReader::read_argument(4, @mutable bytes[..]);
+    transition first_ok && reported_length(empty, 0) && needs_length(short, 5) && third_ok && ended(past) {
+        true -> success(),
+        false -> failure()
+    }
+    machine success() {
+    }
+    machine failure()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}

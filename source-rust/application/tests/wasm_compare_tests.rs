@@ -501,6 +501,58 @@ public machine entry() reaches |process_authority|::StandardError crashes? Trap 
 }
 
 #[test]
+fn wasi_preview1_reads_indexed_arguments() {
+    let wasmtime = require_wasmtime();
+    let scratch = project::stage(
+        "wasi-indexed-arguments",
+        &[
+            (
+                "build.omg",
+                include_str!("fixtures/arguments/run/wasi_indexed/build.omg"),
+            ),
+            (
+                "main.omg",
+                include_str!("fixtures/arguments/run/wasi_indexed/main.omg"),
+            ),
+        ],
+    );
+    for target in ["wasm32_wasi", "wasm64_wasi"] {
+        let build = project::omega(
+            scratch.path(),
+            &[
+                "build",
+                "--target",
+                target,
+                "--build-dir",
+                target,
+                "build.omg",
+            ],
+        );
+        assert!(
+            build.status.success(),
+            "{target}: {}",
+            String::from_utf8_lossy(&build.stderr)
+        );
+
+        let image = scratch.path().join(target).join("wasi_argv.wasm");
+        for (first, expected_success) in [("Ab", true), ("Ax", false)] {
+            let run = Command::new(&wasmtime)
+                .arg("run")
+                .arg(&image)
+                .args([first, "", "hello"])
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8_lossy(&run.stderr);
+            assert_eq!(run.status.success(), expected_success, "{target}: {stderr}");
+            if !expected_success {
+                assert!(stderr.contains("unreachable"), "{target}: {stderr}");
+            }
+        }
+    }
+}
+
+#[test]
 fn wasm32_wasi_console_args_clock_and_private_filesystem_agree() {
     let _wt = require_wasmtime();
     let build = r#"use main.omg as app;
@@ -578,22 +630,6 @@ blocks? crashes? Trap terminates?
     let arg_len: u64 = |args|::CommandLine::read_command_line(@mutable arg_buf);
     expect(arg_len > 0u64 && arg_len <= 4096u64);
     |con|::Console::write(@arg_buf[0..arg_len]);
-
-    let required: u64 = match |args|::ProcessArgumentReader::read_argument(0, @mutable arg_buf[0..0]) {
-        |args|::ArgumentRead::InsufficientStorage { required as count } -> count,
-        _ -> 0u64
-    };
-    expect(required == arg_len);
-    let copied: u64 = match |args|::ProcessArgumentReader::read_argument(0, @mutable arg_buf[0..arg_len]) {
-        |args|::ArgumentRead::Ok { length } -> length,
-        _ -> 0u64
-    };
-    expect(copied == arg_len && arg_buf[0] == 111u8);
-    let ended: bool = match |args|::ProcessArgumentReader::read_argument(1, @mutable arg_buf[..]) {
-        |args|::ArgumentRead::End -> true,
-        _ -> false
-    };
-    expect(ended);
     |errcon|::ErrorConsole::write("err-ok");
 
     transition blocks? |fs|::Filesystem::open("seed.txt" as + |paths|::Path) {
