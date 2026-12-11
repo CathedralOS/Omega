@@ -14,31 +14,43 @@ pub(super) struct VexSpec {
     imm8: Option<u8>,
 }
 
-const fn reg_bin(pp: u8, opcode: u8, dst: u8, lhs: u8, rhs: u8) -> Option<VexSpec> {
+const fn reg_bin(
+    pp: u8,
+    opcode: u8,
+    destination_register: u8,
+    left_register: u8,
+    right_register: u8,
+) -> Option<VexSpec> {
     Some(VexSpec {
         map: 1,
         pp,
         w: false,
         is_256: false,
-        vvvv: lhs,
+        vvvv: left_register,
         opcode,
-        reg: dst,
-        rm: rhs,
+        reg: destination_register,
+        rm: right_register,
         mem_disp: None,
         imm8: None,
     })
 }
 
-const fn reg_bin_256(pp: u8, opcode: u8, dst: u8, lhs: u8, rhs: u8) -> Option<VexSpec> {
+const fn reg_bin_256(
+    pp: u8,
+    opcode: u8,
+    destination_register: u8,
+    left_register: u8,
+    right_register: u8,
+) -> Option<VexSpec> {
     Some(VexSpec {
         map: 1,
         pp,
         w: false,
         is_256: true,
-        vvvv: lhs,
+        vvvv: left_register,
         opcode,
-        reg: dst,
-        rm: rhs,
+        reg: destination_register,
+        rm: right_register,
         mem_disp: None,
         imm8: None,
     })
@@ -1750,31 +1762,31 @@ impl Instruction {
                 _ => {}
             }
         }
-        let mut buf = [0_u8; 15];
+        let mut instruction_bytes = [0_u8; 15];
         let inv_r = ((spec.reg >> 3) ^ 1) << 7;
         let inv_vvvv = ((!spec.vvvv) & 0x0f) << 3;
         let l_bit = if spec.is_256 { 0x04 } else { 0 };
-        let mut len: usize = if spec.map == 1 && !spec.w && spec.rm < 8 {
-            buf[0] = 0xc5;
-            buf[1] = inv_r | inv_vvvv | l_bit | spec.pp;
+        let mut encoded_byte_count: usize = if spec.map == 1 && !spec.w && spec.rm < 8 {
+            instruction_bytes[0] = 0xc5;
+            instruction_bytes[1] = inv_r | inv_vvvv | l_bit | spec.pp;
             2
         } else {
             let inv_b = ((spec.rm >> 3) ^ 1) << 5;
             let b1 = inv_r | 0x40 | inv_b | spec.map;
             let w_bit = if spec.w { 0x80 } else { 0 };
             let b2 = w_bit | inv_vvvv | l_bit | spec.pp;
-            buf[0] = 0xc4;
-            buf[1] = b1;
-            buf[2] = b2;
+            instruction_bytes[0] = 0xc4;
+            instruction_bytes[1] = b1;
+            instruction_bytes[2] = b2;
             3
         };
-        buf[len] = spec.opcode;
-        len += 1;
+        instruction_bytes[encoded_byte_count] = spec.opcode;
+        encoded_byte_count += 1;
         let low_rm = spec.rm & 7;
         match spec.mem_disp {
             None => {
-                buf[len] = 0xc0 | ((spec.reg & 7) << 3) | low_rm;
-                len += 1;
+                instruction_bytes[encoded_byte_count] = 0xc0 | ((spec.reg & 7) << 3) | low_rm;
+                encoded_byte_count += 1;
             }
             Some(disp) => {
                 let (mode, disp_len) = if disp == 0 && low_rm != 5 {
@@ -1784,34 +1796,35 @@ impl Instruction {
                 } else {
                     (2, 4)
                 };
-                buf[len] = (mode << 6) | ((spec.reg & 7) << 3) | low_rm;
-                len += 1;
+                instruction_bytes[encoded_byte_count] =
+                    (mode << 6) | ((spec.reg & 7) << 3) | low_rm;
+                encoded_byte_count += 1;
                 if low_rm == 4 {
-                    buf[len] = 0x24;
-                    len += 1;
+                    instruction_bytes[encoded_byte_count] = 0x24;
+                    encoded_byte_count += 1;
                 }
                 match disp_len {
                     0 => {}
                     1 => {
-                        buf[len] = (disp as i8) as u8;
-                        len += 1;
+                        instruction_bytes[encoded_byte_count] = (disp as i8) as u8;
+                        encoded_byte_count += 1;
                     }
                     4 => {
                         let [d0, d1, d2, d3] = disp.to_le_bytes();
-                        buf[len] = d0;
-                        buf[len + 1] = d1;
-                        buf[len + 2] = d2;
-                        buf[len + 3] = d3;
-                        len += 4;
+                        instruction_bytes[encoded_byte_count] = d0;
+                        instruction_bytes[encoded_byte_count + 1] = d1;
+                        instruction_bytes[encoded_byte_count + 2] = d2;
+                        instruction_bytes[encoded_byte_count + 3] = d3;
+                        encoded_byte_count += 4;
                     }
                     _ => unreachable!(),
                 }
             }
         }
         if let Some(imm) = spec.imm8 {
-            buf[len] = imm;
-            len += 1;
+            instruction_bytes[encoded_byte_count] = imm;
+            encoded_byte_count += 1;
         }
-        Some((buf, len as u8))
+        Some((instruction_bytes, encoded_byte_count as u8))
     }
 }
