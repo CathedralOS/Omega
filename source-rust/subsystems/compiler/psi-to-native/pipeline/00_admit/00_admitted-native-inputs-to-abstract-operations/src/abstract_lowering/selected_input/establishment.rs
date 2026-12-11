@@ -18,12 +18,18 @@ pub(super) fn establish_native_access_view_inputs(
     entry: semantic_vocabulary::MachineId,
     establishments: &[TerminalAccessViewEstablishment],
 ) -> Result<Vec<TerminalAccessViewEstablishment>, ArtifactLoweringError> {
+    if module.access.access_view_inputs.is_empty() && establishments.is_empty() {
+        return Ok(Vec::new());
+    }
     let entry_rows = module
         .access
         .access_view_inputs
         .iter()
         .filter(|row| row.machine == entry)
         .collect::<Vec<_>>();
+    if entry_rows.is_empty() && establishments.is_empty() {
+        return Ok(Vec::new());
+    }
     let mut matched: Vec<Option<&TerminalAccessViewEstablishment>> = vec![None; entry_rows.len()];
     for establishment in establishments {
         let Some(slot) = entry_rows
@@ -66,15 +72,12 @@ pub(super) fn establish_native_access_view_inputs(
             }
         })?;
     }
-    let mut bound: Vec<(
-        &terminal_psi::TerminalAccessViewInput,
-        &TerminalAccessViewEstablishment,
-    )> = Vec::with_capacity(entry_rows.len());
-    for (row, establishment) in entry_rows.into_iter().zip(matched) {
+    let mut result: Vec<TerminalAccessViewEstablishment> = Vec::with_capacity(entry_rows.len());
+    for (index, (row, establishment)) in entry_rows.iter().zip(matched).enumerate() {
         let Some(establishment) = establishment else {
             return Err(ArtifactLoweringError::AccessViewInputsRequireCustodyLowering);
         };
-        for (previous_row, previous) in &bound {
+        for (previous_row, previous) in entry_rows[..index].iter().zip(&result) {
             if (exclusive(row.access) || exclusive(previous_row.access))
                 && referent_overlaps(&establishment.referent, &previous.referent)
             {
@@ -83,10 +86,7 @@ pub(super) fn establish_native_access_view_inputs(
                 ));
             }
         }
-        bound.push((row, establishment));
+        result.push(establishment.clone());
     }
-    Ok(bound
-        .into_iter()
-        .map(|(_, establishment)| establishment.clone())
-        .collect())
+    Ok(result)
 }

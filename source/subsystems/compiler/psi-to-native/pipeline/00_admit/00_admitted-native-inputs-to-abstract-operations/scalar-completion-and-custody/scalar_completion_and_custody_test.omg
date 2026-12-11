@@ -1,0 +1,277 @@
+use scalar_completion_and_custody.omg;
+
+public trait AdmitScalarCompletionAndCustodyTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine empty_proposal(
+) -> |scalar_completion_and_custody|::ProviderProposalCustody {
+    |scalar_completion_and_custody|::ProviderProposalCustody {
+        target_identifier: 0u64,
+        terminal_psi_digest: 0u64,
+        optimization_selection_digest: 0u64,
+        application_required: false,
+        selection_digest: 0u64,
+        has_application_roots: false
+    }
+}
+
+machine empty_machine_record(
+) -> |scalar_completion_and_custody|::ExecutionMachineRecord {
+    |scalar_completion_and_custody|::ExecutionMachineRecord {
+        machine_identifier: 0u64,
+        has_authored_declaration: false,
+        admitted_by_primary_closure: false
+    }
+}
+
+machine empty_target_input(
+) -> |scalar_completion_and_custody|::ScalarTargetInputRecord {
+    |scalar_completion_and_custody|::ScalarTargetInputRecord {
+        carrier_layout_matches: false,
+        has_address_model: false,
+        address_model_matches: false
+    }
+}
+
+machine test_product_scalar_extend_custody()
+    satisfies AdmitScalarCompletionAndCustodyTests::run
+    crashes? Trap
+{
+    let empty: |scalar_completion_and_custody|::ProviderProposalCustody = empty_proposal();
+    let previous: [|scalar_completion_and_custody|::ProviderProposalCustody; 8] = [
+        |scalar_completion_and_custody|::ProviderProposalCustody {
+            target_identifier: 1u64,
+            terminal_psi_digest: 100u64,
+            optimization_selection_digest: 200u64,
+            application_required: true,
+            selection_digest: 300u64,
+            has_application_roots: false
+        },
+        empty,
+        empty,
+        empty,
+        empty,
+        empty,
+        empty,
+        empty
+    ];
+    let selected_with_roots: [|scalar_completion_and_custody|::ProviderProposalCustody; 8] = [
+        |scalar_completion_and_custody|::ProviderProposalCustody {
+            target_identifier: 1u64,
+            terminal_psi_digest: 100u64,
+            optimization_selection_digest: 200u64,
+            application_required: true,
+            selection_digest: 300u64,
+            has_application_roots: true
+        },
+        empty,
+        empty,
+        empty,
+        empty,
+        empty,
+        empty,
+        empty
+    ];
+    let completed: |scalar_completion_and_custody|::ScalarExtendSummary = |scalar_completion_and_custody|::validate_product_scalar_extend(
+        100u64,
+        100u64,
+        1u64,
+        1u64,
+        previous,
+        1u64,
+        selected_with_roots,
+        1u64,
+        true
+    );
+    assert_true(completed.status_code == |scalar_completion_and_custody|::SCALAR_EXTEND_COMPLETED);
+    assert_true(completed.deployed_scope_count == 1u64);
+    assert_true(completed.root_entry_count == 1u64);
+
+    // Absent demand returns Ok(None) while still checking artifact, target, and proposal custody.
+    let absent: |scalar_completion_and_custody|::ScalarExtendSummary = |scalar_completion_and_custody|::validate_product_scalar_extend(
+        100u64,
+        100u64,
+        1u64,
+        1u64,
+        previous,
+        1u64,
+        selected_with_roots,
+        1u64,
+        false
+    );
+    assert_true(absent.status_code == |scalar_completion_and_custody|::SCALAR_EXTEND_ABSENT_DEMAND);
+
+    // Negative twin: changing selection_digest is refused even when demand is absent.
+    let tampered: [|scalar_completion_and_custody|::ProviderProposalCustody; 8] = [
+        |scalar_completion_and_custody|::ProviderProposalCustody {
+            target_identifier: 1u64,
+            terminal_psi_digest: 100u64,
+            optimization_selection_digest: 200u64,
+            application_required: true,
+            selection_digest: 999u64,
+            has_application_roots: true
+        },
+        empty,
+        empty,
+        empty,
+        empty,
+        empty,
+        empty,
+        empty
+    ];
+    let refused: |scalar_completion_and_custody|::ScalarExtendSummary = |scalar_completion_and_custody|::validate_product_scalar_extend(
+        100u64,
+        100u64,
+        1u64,
+        1u64,
+        previous,
+        1u64,
+        tampered,
+        1u64,
+        false
+    );
+    assert_true(refused.status_code == |scalar_completion_and_custody|::SCALAR_EXTEND_PROPOSAL_CHANGED);
+}
+
+machine test_native_scalar_closure_binding()
+    satisfies AdmitScalarCompletionAndCustodyTests::run
+    crashes? Trap
+{
+    let empty_machine: |scalar_completion_and_custody|::ExecutionMachineRecord = empty_machine_record();
+    let machines: [|scalar_completion_and_custody|::ExecutionMachineRecord; 8] = [
+        |scalar_completion_and_custody|::ExecutionMachineRecord {
+            machine_identifier: 1u64,
+            has_authored_declaration: true,
+            admitted_by_primary_closure: true
+        },
+        |scalar_completion_and_custody|::ExecutionMachineRecord {
+            machine_identifier: 2u64,
+            has_authored_declaration: false,
+            admitted_by_primary_closure: false
+        },
+        empty_machine,
+        empty_machine,
+        empty_machine,
+        empty_machine,
+        empty_machine,
+        empty_machine
+    ];
+    let empty_input: |scalar_completion_and_custody|::ScalarTargetInputRecord = empty_target_input();
+    let target_inputs: [|scalar_completion_and_custody|::ScalarTargetInputRecord; 8] = [
+        |scalar_completion_and_custody|::ScalarTargetInputRecord {
+            carrier_layout_matches: true,
+            has_address_model: true,
+            address_model_matches: true
+        },
+        empty_input,
+        empty_input,
+        empty_input,
+        empty_input,
+        empty_input,
+        empty_input,
+        empty_input
+    ];
+    let local_adapters: [u64; 8] = [10u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let full_adapters: [u64; 8] = [10u64, 20u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let demanded: [u64; 8] = [501u64, 502u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let completed: [u64; 8] = [501u64, 502u64, 503u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    assert_true(|scalar_completion_and_custody|::validate_native_scalar_closure_bind(
+        true,
+        true,
+        machines,
+        2u64,
+        target_inputs,
+        1u64,
+        true,
+        local_adapters,
+        1u64,
+        full_adapters,
+        2u64,
+        demanded,
+        2u64,
+        completed,
+        3u64
+    ) == |scalar_completion_and_custody|::SCALAR_BIND_ACCEPTED);
+
+    // Negative twin: missing demanded scalar application is refused.
+    assert_true(|scalar_completion_and_custody|::validate_native_scalar_closure_bind(
+        true,
+        true,
+        machines,
+        2u64,
+        target_inputs,
+        1u64,
+        true,
+        local_adapters,
+        1u64,
+        full_adapters,
+        2u64,
+        demanded,
+        2u64,
+        completed,
+        1u64
+    ) == |scalar_completion_and_custody|::SCALAR_BIND_UNCOMPLETED_APPLICATION);
+}
+
+machine test_program_entry_calling_plan_single_pass_rules()
+    satisfies AdmitScalarCompletionAndCustodyTests::run
+    crashes? Trap
+{
+    let methods: [u64; 8] = [10u64, 20u64, 30u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let paired_ok: |scalar_completion_and_custody|::EntryPlanValidationSummary = |scalar_completion_and_custody|::validate_program_entry_calling_plan_rules(
+        methods,
+        3u64,
+        10u64,
+        20u64,
+        false,
+        101u64,
+        102u64,
+        false
+    );
+    assert_true(paired_ok.status_code == |scalar_completion_and_custody|::ENTRY_PLAN_ACCEPTED);
+    assert_true(paired_ok.physical_method_index == 1u64);
+
+    // Direct physical (UEFI) requires identical semantic and physical signatures.
+    let direct_ok: |scalar_completion_and_custody|::EntryPlanValidationSummary = |scalar_completion_and_custody|::validate_program_entry_calling_plan_rules(
+        methods,
+        3u64,
+        20u64,
+        20u64,
+        true,
+        102u64,
+        102u64,
+        false
+    );
+    assert_true(direct_ok.status_code == |scalar_completion_and_custody|::ENTRY_PLAN_ACCEPTED);
+    assert_true(direct_ok.physical_method_index == 1u64);
+
+    // Negative twin: paired entry with identical semantic and physical signatures is refused.
+    let paired_collided: |scalar_completion_and_custody|::EntryPlanValidationSummary = |scalar_completion_and_custody|::validate_program_entry_calling_plan_rules(
+        methods,
+        3u64,
+        10u64,
+        20u64,
+        false,
+        101u64,
+        101u64,
+        false
+    );
+    assert_true(paired_collided.status_code == |scalar_completion_and_custody|::ENTRY_PLAN_PAIRED_SIGNATURE_COLLIDED);
+}

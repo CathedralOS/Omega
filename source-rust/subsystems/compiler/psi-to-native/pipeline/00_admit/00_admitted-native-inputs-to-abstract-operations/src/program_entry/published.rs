@@ -92,9 +92,9 @@ pub(crate) fn plan_published_entry_calling_conventions_with_analyses(
     let physical = slot
         .physical_arrival_requirement
         .ok_or_else(|| refuse("selected entry slot has no physical arrival requirement".into()))?;
-    let semantic =
-        requirement_identity(&schema, slot.semantic_arrival_requirement).map_err(refuse)?;
-    let physical = requirement_identity(&schema, physical).map_err(refuse)?;
+    let semantic = requirement_identity(&declared.surface, slot.semantic_arrival_requirement)
+        .map_err(refuse)?;
+    let physical = requirement_identity(&declared.surface, physical).map_err(refuse)?;
     let authority = permissions.map(|scope| scope as &dyn DeclarationSelectionAuthority);
     let owner = schema
         .root_application_identity()
@@ -131,7 +131,7 @@ pub(crate) fn plan_published_entry_calling_conventions_with_analyses(
         &crate::calling_policy_plans::CallingProgram::new(std::sync::Arc::clone(artifact)),
         ProgramEntryCallingPlanRequest {
             slot,
-            schema: schema.clone(),
+            schema,
             declaring_schema,
             semantic_requirement: semantic,
             physical_requirement: physical,
@@ -147,12 +147,12 @@ pub(crate) fn plan_published_entry_calling_conventions_with_analyses(
     Ok(entry)
 }
 
-fn requirement_identity<'schema>(
-    schema: &'schema build_providers::plans::ServiceSchema,
+fn requirement_identity<'surface>(
+    surface: &'surface build_providers::plans::ServiceSurface,
     nominated: &str,
-) -> Result<&'schema str, String> {
-    let method = schema.declaration.entry_requirement(nominated)?;
-    let identity = schema.identity_text(method.requirement_identity);
+) -> Result<&'surface str, String> {
+    let method = surface.entry_requirement(nominated)?;
+    let identity = surface.identity_text(method.requirement_identity);
     if identity.is_empty() {
         return Err(format!(
             "entry requirement `{nominated}` lost its checked identity"

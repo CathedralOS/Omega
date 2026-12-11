@@ -1,0 +1,523 @@
+use {omega}/language/core/math/nat.omg;
+
+// Stage 00 scalar application completion custody, native scalar closure
+// binding, and single-pass program-entry requirement validation (ported from
+// `scalar-applications/src/completed.rs`,
+// `abstract_lowering/selected_input/scalar_applications.rs`, and
+// `program_entry/calling_plans.rs`).
+
+// Scalar completion extend outcomes matching `ProductScalarCompletion::extend`.
+public const SCALAR_EXTEND_ABSENT_DEMAND: u64 = 0u64;
+public const SCALAR_EXTEND_COMPLETED: u64 = 1u64;
+public const SCALAR_EXTEND_ARTIFACT_OR_TARGET_MISMATCH: u64 = 2u64;
+public const SCALAR_EXTEND_PROPOSAL_CHANGED: u64 = 3u64;
+
+// Native scalar closure binding outcomes matching `NativeScalarApplications::bind`.
+public const SCALAR_BIND_ACCEPTED: u64 = 0u64;
+public const SCALAR_BIND_NOT_PRODUCT_FORMED: u64 = 1u64;
+public const SCALAR_BIND_CONTEXT_MISMATCH: u64 = 2u64;
+public const SCALAR_BIND_UNADMITTED_MACHINE: u64 = 3u64;
+public const SCALAR_BIND_CARRIER_OR_ADDRESS_MISMATCH: u64 = 4u64;
+public const SCALAR_BIND_PROVIDER_CUSTODY_MISMATCH: u64 = 5u64;
+public const SCALAR_BIND_UNCOMPLETED_APPLICATION: u64 = 6u64;
+
+// Program-entry calling plan validation outcomes matching `program_entry/calling_plans.rs`.
+public const ENTRY_PLAN_ACCEPTED: u64 = 0u64;
+public const ENTRY_PLAN_SEMANTIC_METHOD_NOT_UNIQUE: u64 = 1u64;
+public const ENTRY_PLAN_PHYSICAL_METHOD_NOT_UNIQUE: u64 = 2u64;
+public const ENTRY_PLAN_DIRECT_SIGNATURE_DIVERGED: u64 = 3u64;
+public const ENTRY_PLAN_PAIRED_SIGNATURE_COLLIDED: u64 = 4u64;
+public const ENTRY_PLAN_DISPATCH_ONLY_FORBIDDEN: u64 = 5u64;
+
+public data ProviderProposalCustody [copy] {
+    target_identifier: u64;
+    terminal_psi_digest: u64;
+    optimization_selection_digest: u64;
+    application_required: bool;
+    selection_digest: u64;
+    has_application_roots: bool;
+}
+
+public data ScalarExtendSummary [copy] {
+    status_code: u64;
+    deployed_scope_count: u64;
+    root_entry_count: u64;
+}
+
+public data ExecutionMachineRecord [copy] {
+    machine_identifier: u64;
+    has_authored_declaration: bool;
+    admitted_by_primary_closure: bool;
+}
+
+public data ScalarTargetInputRecord [copy] {
+    carrier_layout_matches: bool;
+    has_address_model: bool;
+    address_model_matches: bool;
+}
+
+public data EntryPlanValidationSummary [copy] {
+    status_code: u64;
+    physical_method_index: u64;
+}
+
+machine check_proposals_unchanged_loop(
+    previous_proposals: [ProviderProposalCustody; 8],
+    selected_proposals: [ProviderProposalCustody; 8],
+    proposal_count: u64,
+    proposal_index: u64
+) -> bool
+    requires proposal_count <= 8u64
+    requires proposal_index <= proposal_count
+    terminates by (proposal_count - proposal_index) -> |nat|::Nat::Descending
+{
+    transition proposal_index >= proposal_count {
+        true -> {
+            true
+        },
+        false -> {
+            let previous: ProviderProposalCustody = previous_proposals[proposal_index];
+            let selected: ProviderProposalCustody = selected_proposals[proposal_index];
+            let unchanged: bool = previous.target_identifier == selected.target_identifier && previous.terminal_psi_digest == selected.terminal_psi_digest
+                && previous.optimization_selection_digest == selected.optimization_selection_digest && previous.application_required == selected.application_required
+                && previous.selection_digest == selected.selection_digest;
+            transition unchanged {
+                true -> {
+                    check_proposals_unchanged_loop(previous_proposals, selected_proposals, proposal_count, proposal_index + 1u64)
+                },
+                false -> {
+                    false
+                }
+            }
+        }
+    }
+}
+
+data ProposalScopeCounts [copy] {
+    required_count: u64;
+    root_count: u64;
+}
+
+machine count_proposal_scopes_loop(
+    selected_proposals: [ProviderProposalCustody; 8],
+    proposal_count: u64,
+    proposal_index: u64,
+    required_count: u64,
+    root_count: u64
+) -> ProposalScopeCounts
+    requires proposal_count <= 8u64
+    requires proposal_index <= proposal_count
+    requires required_count <= proposal_index
+    requires root_count <= proposal_index
+    terminates by (proposal_count - proposal_index) -> |nat|::Nat::Descending
+{
+    transition proposal_index >= proposal_count {
+        true -> {
+            ProposalScopeCounts { required_count: required_count, root_count: root_count }
+        },
+        false -> {
+            let proposal: ProviderProposalCustody = selected_proposals[proposal_index];
+            let next_required: u64 = match proposal.application_required {
+                true -> required_count + 1u64,
+                false -> required_count
+            };
+            let next_roots: u64 = match proposal.has_application_roots {
+                true -> root_count + 1u64,
+                false -> root_count
+            };
+            count_proposal_scopes_loop(selected_proposals, proposal_count, proposal_index + 1u64, next_required, next_roots)
+        }
+    }
+}
+
+public machine validate_product_scalar_extend(
+    completed_artifact_digest: u64,
+    requested_artifact_digest: u64,
+    completed_primary_target: u64,
+    requested_target: u64,
+    previous_proposals: [ProviderProposalCustody; 8],
+    previous_proposal_count: u64,
+    selected_proposals: [ProviderProposalCustody; 8],
+    selected_proposal_count: u64,
+    has_demand: bool
+) -> ScalarExtendSummary
+    requires previous_proposal_count <= 8u64
+    requires selected_proposal_count <= 8u64
+{
+    transition completed_artifact_digest != requested_artifact_digest || completed_primary_target != requested_target {
+        true -> {
+            ScalarExtendSummary {
+                status_code: SCALAR_EXTEND_ARTIFACT_OR_TARGET_MISMATCH,
+                deployed_scope_count: 0u64,
+                root_entry_count: 0u64
+            }
+        },
+        false -> {
+            transition previous_proposal_count != selected_proposal_count || !check_proposals_unchanged_loop(
+                    previous_proposals,
+                    selected_proposals,
+                    selected_proposal_count,
+                    0u64
+                ) {
+                true -> {
+                    ScalarExtendSummary {
+                        status_code: SCALAR_EXTEND_PROPOSAL_CHANGED,
+                        deployed_scope_count: 0u64,
+                        root_entry_count: 0u64
+                    }
+                },
+                false -> {
+                    transition !has_demand {
+                        true -> {
+                            ScalarExtendSummary {
+                                status_code: SCALAR_EXTEND_ABSENT_DEMAND,
+                                deployed_scope_count: 0u64,
+                                root_entry_count: 0u64
+                            }
+                        },
+                        false -> {
+                            let counts: ProposalScopeCounts = count_proposal_scopes_loop(selected_proposals, selected_proposal_count, 0u64, 0u64, 0u64);
+                            let deployed_scopes: u64 = match counts.root_count > 0u64 {
+                                true -> counts.required_count,
+                                false -> 0u64
+                            };
+                            ScalarExtendSummary {
+                                status_code: SCALAR_EXTEND_COMPLETED,
+                                deployed_scope_count: deployed_scopes,
+                                root_entry_count: counts.root_count
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_authored_machines_admitted_loop(
+    execution_machines: [ExecutionMachineRecord; 8],
+    machine_count: u64,
+    machine_index: u64
+) -> bool
+    requires machine_count <= 8u64
+    requires machine_index <= machine_count
+    terminates by (machine_count - machine_index) -> |nat|::Nat::Descending
+{
+    transition machine_index >= machine_count {
+        true -> {
+            true
+        },
+        false -> {
+            let entry: ExecutionMachineRecord = execution_machines[machine_index];
+            transition entry.has_authored_declaration && !entry.admitted_by_primary_closure {
+                true -> {
+                    false
+                },
+                false -> {
+                    check_authored_machines_admitted_loop(execution_machines, machine_count, machine_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine check_scalar_target_inputs_loop(
+    target_inputs: [ScalarTargetInputRecord; 8],
+    input_count: u64,
+    input_index: u64
+) -> bool
+    requires input_count <= 8u64
+    requires input_index <= input_count
+    terminates by (input_count - input_index) -> |nat|::Nat::Descending
+{
+    transition input_index >= input_count {
+        true -> {
+            true
+        },
+        false -> {
+            let entry: ScalarTargetInputRecord = target_inputs[input_index];
+            transition !entry.carrier_layout_matches || (entry.has_address_model && !entry.address_model_matches) {
+                true -> {
+                    false
+                },
+                false -> {
+                    check_scalar_target_inputs_loop(target_inputs, input_count, input_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine contains_identifier_loop(
+    identifiers: [u64; 8],
+    identifier_count: u64,
+    needle: u64,
+    identifier_index: u64
+) -> bool
+    requires identifier_count <= 8u64
+    requires identifier_index <= identifier_count
+    terminates by (identifier_count - identifier_index) -> |nat|::Nat::Descending
+{
+    transition identifier_index >= identifier_count {
+        true -> {
+            false
+        },
+        false -> {
+            transition identifiers[identifier_index] == needle {
+                true -> {
+                    true
+                },
+                false -> {
+                    contains_identifier_loop(identifiers, identifier_count, needle, identifier_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine check_all_contained_loop(
+    required_identifiers: [u64; 8],
+    required_count: u64,
+    available_identifiers: [u64; 8],
+    available_count: u64,
+    required_index: u64
+) -> bool
+    requires required_count <= 8u64
+    requires available_count <= 8u64
+    requires required_index <= required_count
+    terminates by (required_count - required_index) -> |nat|::Nat::Descending
+{
+    transition required_index >= required_count {
+        true -> {
+            true
+        },
+        false -> {
+            transition contains_identifier_loop(available_identifiers, available_count, required_identifiers[required_index], 0u64) {
+                true -> {
+                    check_all_contained_loop(required_identifiers, required_count, available_identifiers, available_count, required_index + 1u64)
+                },
+                false -> {
+                    false
+                }
+            }
+        }
+    }
+}
+
+public machine validate_native_scalar_closure_bind(
+    is_product_formed: bool,
+    context_matches: bool,
+    execution_machines: [ExecutionMachineRecord; 8],
+    machine_count: u64,
+    target_inputs: [ScalarTargetInputRecord; 8],
+    target_input_count: u64,
+    provider_installation_matches: bool,
+    local_adapters: [u64; 8],
+    local_adapter_count: u64,
+    full_adapters: [u64; 8],
+    full_adapter_count: u64,
+    demanded_applications: [u64; 8],
+    demanded_count: u64,
+    completed_applications: [u64; 8],
+    completed_count: u64
+) -> u64
+    requires machine_count <= 8u64
+    requires target_input_count <= 8u64
+    requires local_adapter_count <= 8u64
+    requires full_adapter_count <= 8u64
+    requires demanded_count <= 8u64
+    requires completed_count <= 8u64
+{
+    transition !is_product_formed {
+        true -> {
+            SCALAR_BIND_NOT_PRODUCT_FORMED
+        },
+        false -> {
+            transition !context_matches {
+                true -> {
+                    SCALAR_BIND_CONTEXT_MISMATCH
+                },
+                false -> {
+                    transition !check_authored_machines_admitted_loop(execution_machines, machine_count, 0u64) {
+                        true -> {
+                            SCALAR_BIND_UNADMITTED_MACHINE
+                        },
+                        false -> {
+                            transition !check_scalar_target_inputs_loop(target_inputs, target_input_count, 0u64) {
+                                true -> {
+                                    SCALAR_BIND_CARRIER_OR_ADDRESS_MISMATCH
+                                },
+                                false -> {
+                                    transition !provider_installation_matches || !check_all_contained_loop(
+                                            local_adapters,
+                                            local_adapter_count,
+                                            full_adapters,
+                                            full_adapter_count,
+                                            0u64
+                                        ) {
+                                        true -> {
+                                            SCALAR_BIND_PROVIDER_CUSTODY_MISMATCH
+                                        },
+                                        false -> {
+                                            transition !check_all_contained_loop(
+                                                    demanded_applications,
+                                                    demanded_count,
+                                                    completed_applications,
+                                                    completed_count,
+                                                    0u64
+                                                ) {
+                                                true -> {
+                                                    SCALAR_BIND_UNCOMPLETED_APPLICATION
+                                                },
+                                                false -> {
+                                                    SCALAR_BIND_ACCEPTED
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data SinglePassMethodCounts [copy] {
+    semantic_count: u64;
+    physical_count: u64;
+    physical_method_index: u64;
+}
+
+machine scan_entry_schema_methods_once(
+    method_requirements: [u64; 8],
+    method_count: u64,
+    semantic_requirement: u64,
+    physical_requirement: u64,
+    method_index: u64,
+    semantic_count: u64,
+    physical_count: u64,
+    physical_method_index: u64
+) -> SinglePassMethodCounts
+    requires method_count <= 8u64
+    requires method_index <= method_count
+    requires semantic_count <= method_index
+    requires physical_count <= method_index
+    terminates by (method_count - method_index) -> |nat|::Nat::Descending
+{
+    transition method_index >= method_count {
+        true -> {
+            SinglePassMethodCounts {
+                semantic_count: semantic_count,
+                physical_count: physical_count,
+                physical_method_index: physical_method_index
+            }
+        },
+        false -> {
+            let requirement: u64 = method_requirements[method_index];
+            let next_semantic: u64 = match requirement == semantic_requirement {
+                true -> semantic_count + 1u64,
+                false -> semantic_count
+            };
+            let is_physical: bool = requirement == physical_requirement;
+            let next_physical: u64 = match is_physical {
+                true -> physical_count + 1u64,
+                false -> physical_count
+            };
+            let next_physical_index: u64 = match is_physical {
+                true -> method_index,
+                false -> physical_method_index
+            };
+            scan_entry_schema_methods_once(
+                method_requirements,
+                method_count,
+                semantic_requirement,
+                physical_requirement,
+                method_index + 1u64,
+                next_semantic,
+                next_physical,
+                next_physical_index
+            )
+        }
+    }
+}
+
+public machine validate_program_entry_calling_plan_rules(
+    method_requirements: [u64; 8],
+    method_count: u64,
+    semantic_requirement: u64,
+    physical_requirement: u64,
+    is_direct_physical: bool,
+    semantic_signature_identifier: u64,
+    physical_signature_identifier: u64,
+    has_dispatch_only_formal: bool
+) -> EntryPlanValidationSummary
+    requires method_count <= 8u64
+{
+    let counts: SinglePassMethodCounts = scan_entry_schema_methods_once(
+        method_requirements,
+        method_count,
+        semantic_requirement,
+        physical_requirement,
+        0u64,
+        0u64,
+        0u64,
+        method_count
+    );
+    transition counts.semantic_count != 1u64 {
+        true -> {
+            EntryPlanValidationSummary {
+                status_code: ENTRY_PLAN_SEMANTIC_METHOD_NOT_UNIQUE,
+                physical_method_index: method_count
+            }
+        },
+        false -> {
+            transition counts.physical_count != 1u64 {
+                true -> {
+                    EntryPlanValidationSummary {
+                        status_code: ENTRY_PLAN_PHYSICAL_METHOD_NOT_UNIQUE,
+                        physical_method_index: method_count
+                    }
+                },
+                false -> {
+                    transition is_direct_physical && semantic_signature_identifier != physical_signature_identifier {
+                        true -> {
+                            EntryPlanValidationSummary {
+                                status_code: ENTRY_PLAN_DIRECT_SIGNATURE_DIVERGED,
+                                physical_method_index: counts.physical_method_index
+                            }
+                        },
+                        false -> {
+                            transition !is_direct_physical && semantic_signature_identifier == physical_signature_identifier {
+                                true -> {
+                                    EntryPlanValidationSummary {
+                                        status_code: ENTRY_PLAN_PAIRED_SIGNATURE_COLLIDED,
+                                        physical_method_index: counts.physical_method_index
+                                    }
+                                },
+                                false -> {
+                                    transition has_dispatch_only_formal {
+                                        true -> {
+                                            EntryPlanValidationSummary {
+                                                status_code: ENTRY_PLAN_DISPATCH_ONLY_FORBIDDEN,
+                                                physical_method_index: counts.physical_method_index
+                                            }
+                                        },
+                                        false -> {
+                                            EntryPlanValidationSummary {
+                                                status_code: ENTRY_PLAN_ACCEPTED,
+                                                physical_method_index: counts.physical_method_index
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
