@@ -68,16 +68,12 @@ pub fn has_anonymous_numeric_results(program: &TypedTrees, expression: Expressio
             return false;
         }
         if let Some(dispatch) = program.expression_table.match_node(expression) {
+            let arms = program.expression_table.match_arms(dispatch.arms);
+            if arms.is_empty() {
+                return false;
+            }
             active.push(expression);
-            let anonymous = !program
-                .expression_table
-                .match_arms(dispatch.arms)
-                .is_empty()
-                && program
-                    .expression_table
-                    .match_arms(dispatch.arms)
-                    .iter()
-                    .all(|arm| visit(program, arm.value, active));
+            let anonymous = arms.iter().all(|arm| visit(program, arm.value, active));
             active.pop();
             anonymous
         } else {
@@ -196,12 +192,7 @@ fn evaluate_value<const ALLOW_DECIMAL_LITERALS: bool>(
                     ExpressionNode::Integer(literal) if typed_owner.is_some() => {
                         let landing = literal.landing()?;
                         let (primitive, atom) = literal_carrier(landing.landed_type)?;
-                        let symbol = program
-                            .symbols
-                            .child_handles(program.symbols.root())?
-                            .find(|symbol| {
-                                program.symbols.builtin_type_atom(*symbol) == Some(atom)
-                            })?;
+                        let symbol = program.symbols.builtin_atom_symbol(atom)?;
                         let type_reference = program
                             .type_reference_table
                             .find_arithmetic_result_type_reference(symbol, landing.domain)?;

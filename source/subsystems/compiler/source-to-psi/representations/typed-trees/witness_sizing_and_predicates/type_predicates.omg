@@ -1,0 +1,295 @@
+public data TypeRefInfo [copy] {
+    is_closed: bool;
+    identity_id: u64;
+}
+
+public data PredExprKind [copy] {
+    case BoolLit;
+    case TypeEq;
+    case TypeNeq;
+    case And;
+    case Or;
+    case Not;
+    case Other;
+}
+
+public data PredExpr [copy] {
+    kind: PredExprKind;
+    bool_val: bool;
+    left: u64;
+    right: u64;
+}
+
+public data PredResult [copy] {
+    known: bool;
+    value: bool;
+}
+
+// Stack-machine evaluation for arbitrary boolean trees over static type equalities.
+// op_tag: 0 = Eval(expr), 1 = CombineAnd, 2 = CombineOr, 3 = CombineNot
+machine run_pred_eval(
+    exprs: @[PredExpr],
+    types: @[TypeRefInfo],
+    op_tag: @mutable [u8],
+    op_expr: @mutable [u64],
+    op_sp: u64,
+    val_stack: @mutable [bool],
+    val_sp: u64,
+    fuel: u64
+) -> PredResult
+    requires op_tag.length == op_expr.length && op_sp <= op_tag.length && val_sp <= val_stack.length
+    terminates by fuel
+{
+    match fuel == 0u64 {
+        true -> PredResult { known: false, value: false },
+        false ->
+            match op_sp == 0u64 {
+                true ->
+                    match val_sp == 1u64 {
+                        true -> PredResult { known: true, value: val_stack[0u64] },
+                        false -> PredResult { known: false, value: false }
+                    },
+                false -> {
+                    let tag: u8 = op_tag[op_sp - 1u64];
+                    let eid: u64 = op_expr[op_sp - 1u64];
+                    let next_op_sp: u64 = op_sp - 1u64;
+                    match tag == 1u8 {
+                        true ->
+                            match val_sp >= 2u64 {
+                                true -> {
+                                    let rhs: bool = val_stack[val_sp - 1u64];
+                                    let lhs: bool = val_stack[val_sp - 2u64];
+                                    val_stack[val_sp - 2u64] = lhs && rhs;
+                                    run_pred_eval(exprs, types, op_tag, op_expr, next_op_sp, val_stack, val_sp - 1u64, fuel - 1u64)
+                                },
+                                false -> PredResult { known: false, value: false }
+                            },
+                        false ->
+                            match tag == 2u8 {
+                                true ->
+                                    match val_sp >= 2u64 {
+                                        true -> {
+                                            let rhs: bool = val_stack[val_sp - 1u64];
+                                            let lhs: bool = val_stack[val_sp - 2u64];
+                                            val_stack[val_sp - 2u64] = lhs || rhs;
+                                            run_pred_eval(exprs, types, op_tag, op_expr, next_op_sp, val_stack, val_sp - 1u64, fuel - 1u64)
+                                        },
+                                        false -> PredResult { known: false, value: false }
+                                    },
+                                false ->
+                                    match tag == 3u8 {
+                                        true ->
+                                            match val_sp >= 1u64 {
+                                                true -> {
+                                                    val_stack[val_sp - 1u64] = !val_stack[val_sp - 1u64];
+                                                    run_pred_eval(exprs, types, op_tag, op_expr, next_op_sp, val_stack, val_sp, fuel - 1u64)
+                                                },
+                                                false -> PredResult { known: false, value: false }
+                                            },
+                                        false ->
+                                            match eid < exprs.length {
+                                                false -> PredResult { known: false, value: false },
+                                                true -> {
+                                                    let e: PredExpr = exprs[eid];
+                                                    let k: PredExprKind = e.kind;
+                                                    match k {
+                                                        PredExprKind::BoolLit ->
+                                                            match val_sp < val_stack.length {
+                                                                true -> {
+                                                                    val_stack[val_sp] = e.bool_val;
+                                                                    run_pred_eval(
+                                                                        exprs,
+                                                                        types,
+                                                                        op_tag,
+                                                                        op_expr,
+                                                                        next_op_sp,
+                                                                        val_stack,
+                                                                        val_sp + 1u64,
+                                                                        fuel - 1u64
+                                                                    )
+                                                                },
+                                                                false -> PredResult { known: false, value: false }
+                                                            },
+                                                        PredExprKind::TypeEq ->
+                                                            match e.left < types.length && e.right < types.length && val_sp < val_stack.length {
+                                                                true -> {
+                                                                    let lt: TypeRefInfo = types[e.left];
+                                                                    match !lt.is_closed {
+                                                                        true -> PredResult { known: false, value: false },
+                                                                        false ->
+                                                                            match e.left == e.right {
+                                                                                true -> {
+                                                                                    val_stack[val_sp] = true;
+                                                                                    run_pred_eval(
+                                                                                        exprs,
+                                                                                        types,
+                                                                                        op_tag,
+                                                                                        op_expr,
+                                                                                        next_op_sp,
+                                                                                        val_stack,
+                                                                                        val_sp + 1u64,
+                                                                                        fuel - 1u64
+                                                                                    )
+                                                                                },
+                                                                                false -> {
+                                                                                    let rt: TypeRefInfo = types[e.right];
+                                                                                    match !rt.is_closed {
+                                                                                        true -> PredResult { known: false, value: false },
+                                                                                        false -> {
+                                                                                            val_stack[val_sp] = lt.identity_id == rt.identity_id;
+                                                                                            run_pred_eval(
+                                                                                                exprs,
+                                                                                                types,
+                                                                                                op_tag,
+                                                                                                op_expr,
+                                                                                                next_op_sp,
+                                                                                                val_stack,
+                                                                                                val_sp + 1u64,
+                                                                                                fuel - 1u64
+                                                                                            )
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                    }
+                                                                },
+                                                                false -> PredResult { known: false, value: false }
+                                                            },
+                                                        PredExprKind::TypeNeq ->
+                                                            match e.left < types.length && e.right < types.length && val_sp < val_stack.length {
+                                                                true -> {
+                                                                    let lt: TypeRefInfo = types[e.left];
+                                                                    match !lt.is_closed {
+                                                                        true -> PredResult { known: false, value: false },
+                                                                        false ->
+                                                                            match e.left == e.right {
+                                                                                true -> {
+                                                                                    val_stack[val_sp] = false;
+                                                                                    run_pred_eval(
+                                                                                        exprs,
+                                                                                        types,
+                                                                                        op_tag,
+                                                                                        op_expr,
+                                                                                        next_op_sp,
+                                                                                        val_stack,
+                                                                                        val_sp + 1u64,
+                                                                                        fuel - 1u64
+                                                                                    )
+                                                                                },
+                                                                                false -> {
+                                                                                    let rt: TypeRefInfo = types[e.right];
+                                                                                    match !rt.is_closed {
+                                                                                        true -> PredResult { known: false, value: false },
+                                                                                        false -> {
+                                                                                            val_stack[val_sp] = lt.identity_id != rt.identity_id;
+                                                                                            run_pred_eval(
+                                                                                                exprs,
+                                                                                                types,
+                                                                                                op_tag,
+                                                                                                op_expr,
+                                                                                                next_op_sp,
+                                                                                                val_stack,
+                                                                                                val_sp + 1u64,
+                                                                                                fuel - 1u64
+                                                                                            )
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                    }
+                                                                },
+                                                                false -> PredResult { known: false, value: false }
+                                                            },
+                                                        PredExprKind::And ->
+                                                            match op_tag.length >= 3u64 && next_op_sp <= op_tag.length - 3u64 {
+                                                                true -> {
+                                                                    op_tag[next_op_sp] = 1u8;
+                                                                    op_expr[next_op_sp] = 0u64;
+                                                                    op_tag[next_op_sp + 1u64] = 0u8;
+                                                                    op_expr[next_op_sp + 1u64] = e.right;
+                                                                    op_tag[next_op_sp + 2u64] = 0u8;
+                                                                    op_expr[next_op_sp + 2u64] = e.left;
+                                                                    run_pred_eval(
+                                                                        exprs,
+                                                                        types,
+                                                                        op_tag,
+                                                                        op_expr,
+                                                                        next_op_sp + 3u64,
+                                                                        val_stack,
+                                                                        val_sp,
+                                                                        fuel - 1u64
+                                                                    )
+                                                                },
+                                                                false -> PredResult { known: false, value: false }
+                                                            },
+                                                        PredExprKind::Or ->
+                                                            match op_tag.length >= 3u64 && next_op_sp <= op_tag.length - 3u64 {
+                                                                true -> {
+                                                                    op_tag[next_op_sp] = 2u8;
+                                                                    op_expr[next_op_sp] = 0u64;
+                                                                    op_tag[next_op_sp + 1u64] = 0u8;
+                                                                    op_expr[next_op_sp + 1u64] = e.right;
+                                                                    op_tag[next_op_sp + 2u64] = 0u8;
+                                                                    op_expr[next_op_sp + 2u64] = e.left;
+                                                                    run_pred_eval(
+                                                                        exprs,
+                                                                        types,
+                                                                        op_tag,
+                                                                        op_expr,
+                                                                        next_op_sp + 3u64,
+                                                                        val_stack,
+                                                                        val_sp,
+                                                                        fuel - 1u64
+                                                                    )
+                                                                },
+                                                                false -> PredResult { known: false, value: false }
+                                                            },
+                                                        PredExprKind::Not ->
+                                                            match op_tag.length >= 2u64 && next_op_sp <= op_tag.length - 2u64 {
+                                                                true -> {
+                                                                    op_tag[next_op_sp] = 3u8;
+                                                                    op_expr[next_op_sp] = 0u64;
+                                                                    op_tag[next_op_sp + 1u64] = 0u8;
+                                                                    op_expr[next_op_sp + 1u64] = e.left;
+                                                                    run_pred_eval(
+                                                                        exprs,
+                                                                        types,
+                                                                        op_tag,
+                                                                        op_expr,
+                                                                        next_op_sp + 2u64,
+                                                                        val_stack,
+                                                                        val_sp,
+                                                                        fuel - 1u64
+                                                                    )
+                                                                },
+                                                                false -> PredResult { known: false, value: false }
+                                                            },
+                                                        PredExprKind::Other -> PredResult { known: false, value: false }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine eval_static_type_predicate(
+    exprs: @[PredExpr],
+    types: @[TypeRefInfo],
+    root: u64,
+    op_tag: @mutable [u8],
+    op_expr: @mutable [u64],
+    val_stack: @mutable [bool]
+) -> PredResult {
+    match op_tag.length == op_expr.length && op_tag.length > 0u64 && val_stack.length > 0u64 {
+        true -> {
+            op_tag[0u64] = 0u8;
+            op_expr[0u64] = root;
+            run_pred_eval(exprs, types, op_tag, op_expr, 1u64, val_stack, 0u64, 64u64)
+        },
+        false -> PredResult { known: false, value: false }
+    }
+}
