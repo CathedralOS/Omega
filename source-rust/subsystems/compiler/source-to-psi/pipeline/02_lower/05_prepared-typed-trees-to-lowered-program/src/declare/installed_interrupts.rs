@@ -56,7 +56,9 @@ pub(super) fn publish(
             ))
         })
         .collect();
-    machine_declarations.sort_unstable_by_key(|(key, _)| *key);
+    if machine_declarations.len() > 1 && !machine_declarations.is_sorted_by_key(|(key, _)| *key) {
+        machine_declarations.sort_unstable_by_key(|(key, _)| *key);
+    }
     let lookup_by_symbol = |symbol: SymbolHandle| -> Option<&CheckedMachineDeclaration> {
         let key = symbol_key(symbol);
         let start = machine_declarations.partition_point(|(id, _)| *id < key);
@@ -88,6 +90,7 @@ pub(super) fn publish(
 
     let mut new_callback_applications = Vec::new();
     let mut new_registrations = Vec::new();
+    let mut install_service_names: Option<(&'static str, Option<String>)> = None;
 
     for machine in &module.machines {
         for operation in machine.operations() {
@@ -100,10 +103,11 @@ pub(super) fn publish(
             let Some(checked) = boundary_decl.declaration.as_ref() else {
                 continue;
             };
-            if let Some((_, callbacks)) = program
-                .native_callback_boundaries
-                .iter()
-                .find(|(id, _)| *id == boundary)
+            if !program.native_callback_boundaries.is_empty()
+                && let Some((_, callbacks)) = program
+                    .native_callback_boundaries
+                    .iter()
+                    .find(|(id, _)| *id == boundary)
             {
                 for cb in callbacks {
                     let inbound_boundary = module
@@ -172,12 +176,19 @@ pub(super) fn publish(
                 .installed_interrupts
                 .get(site_index)
                 .ok_or("interrupt installation call index is out of range")?;
-            let required_service = StaticInterruptOperation::Install
-                .required_service_identity()
-                .ok_or("interrupt installation has no declared control service")?;
-            let applied_service = required_service
-                .strip_prefix("toolchain::")
-                .map(terminal_psi::core_marker_service_application);
+            let (required_service, applied_service) = match &install_service_names {
+                Some((required, applied)) => (*required, applied.as_deref()),
+                None => {
+                    let required = StaticInterruptOperation::Install
+                        .required_service_identity()
+                        .ok_or("interrupt installation has no declared control service")?;
+                    let applied = required
+                        .strip_prefix("toolchain::")
+                        .map(terminal_psi::core_marker_service_application);
+                    let (required, applied) = install_service_names.insert((required, applied));
+                    (*required, applied.as_deref())
+                }
+            };
             let service = module
                 .interfaces
                 .services
@@ -185,9 +196,7 @@ pub(super) fn publish(
                 .find(|row| {
                     let text = identities.text(row.identity);
                     let matches = text == Some(required_service)
-                        || applied_service
-                            .as_deref()
-                            .is_some_and(|expected| text == Some(expected));
+                        || applied_service.is_some_and(|expected| text == Some(expected));
                     matches && boundary_decl.published_service_ceiling.contains(&row.id)
                 })
                 .map(|row| row.id)
@@ -272,22 +281,40 @@ pub(super) fn publish(
         }
     }
 
-    module
-        .interfaces
-        .callback_applications
-        .extend(new_callback_applications);
-    module
-        .interfaces
-        .callback_applications
-        .sort_unstable_by_key(|row| row.application_index);
-    module
-        .interfaces
-        .installed_interrupt_registrations
-        .extend(new_registrations);
-    module
-        .interfaces
-        .installed_interrupt_registrations
-        .sort_unstable_by_key(|row| (row.machine, row.operation));
+    if !new_callback_applications.is_empty() {
+        module
+            .interfaces
+            .callback_applications
+            .extend(new_callback_applications);
+        if module.interfaces.callback_applications.len() > 1
+            && !module
+                .interfaces
+                .callback_applications
+                .is_sorted_by_key(|row| row.application_index)
+        {
+            module
+                .interfaces
+                .callback_applications
+                .sort_unstable_by_key(|row| row.application_index);
+        }
+    }
+    if !new_registrations.is_empty() {
+        module
+            .interfaces
+            .installed_interrupt_registrations
+            .extend(new_registrations);
+        if module.interfaces.installed_interrupt_registrations.len() > 1
+            && !module
+                .interfaces
+                .installed_interrupt_registrations
+                .is_sorted_by_key(|row| (row.machine, row.operation))
+        {
+            module
+                .interfaces
+                .installed_interrupt_registrations
+                .sort_unstable_by_key(|row| (row.machine, row.operation));
+        }
+    }
     Ok(())
 }
 
@@ -312,6 +339,11 @@ fn publish_helper_callbacks<'a>(
     let bindings = typed
         .expression_table
         .static_machine_application_bindings(instantiation.binding_application());
+    let callable_parameters = typed
+        .machine_by_symbol(source.source)
+        .and_then(|_| typed.machine_specialization(source.source))
+        .and_then(|row| typed.machine_by_symbol(row.template))
+        .map(|template| typed.machine_callable_parameters(template));
     let mut static_machine_ordinal = 0u32;
     for binding in bindings {
         let StaticMachineBindingValue::Machine(selected) = &binding.value else {
@@ -321,17 +353,11 @@ fn publish_helper_callbacks<'a>(
         static_machine_ordinal = static_machine_ordinal
             .checked_add(1)
             .ok_or("static interrupt helper ordinal overflow")?;
-        let Some(parameter) = typed
-            .machine_by_symbol(source.source)
-            .and_then(|_| typed.machine_specialization(source.source))
-            .and_then(|row| typed.machine_by_symbol(row.template))
-            .and_then(|template| {
-                typed
-                    .machine_callable_parameters(template)
-                    .into_iter()
-                    .find(|parameter| parameter.symbol == binding.parameter)
-            })
-        else {
+        let Some(parameter) = callable_parameters.as_deref().and_then(|params| {
+            params
+                .iter()
+                .find(|param| param.symbol == binding.parameter)
+        }) else {
             continue;
         };
         let crate::source_state::data::TypeParameterKind::Machine { contract } = &parameter.kind

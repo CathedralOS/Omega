@@ -81,8 +81,12 @@ impl DeclarationReferences {
             .filter(|symbol| symbol.is_valid())
             .map(key)
             .collect();
-        target_keys.sort_unstable();
-        target_keys.dedup();
+        if target_keys.len() > 1 {
+            if !target_keys.is_sorted() {
+                target_keys.sort_unstable();
+            }
+            target_keys.dedup();
+        }
         if target_keys.is_empty() {
             return Vec::new();
         }
@@ -96,12 +100,16 @@ impl DeclarationReferences {
             target_mask: u64,
             lowered: &'a LoweredSymbols,
             found: Vec<bool>,
+            remaining: usize,
             unit_range: Option<std::ops::Range<usize>>,
             next_unit: usize,
         }
 
         impl Extend<SymbolHandle> for TargetScanner<'_> {
             fn extend<T: IntoIterator<Item = SymbolHandle>>(&mut self, symbols: T) {
+                if self.remaining == 0 {
+                    return;
+                }
                 for symbol in symbols {
                     if !symbol.is_valid() {
                         continue;
@@ -109,8 +117,13 @@ impl DeclarationReferences {
                     let bit = 1u64 << (symbol.arena_index() & 63);
                     if (self.target_mask & bit) != 0
                         && let Ok(pos) = self.target_keys.binary_search(&key(symbol))
+                        && !self.found[pos]
                     {
                         self.found[pos] = true;
+                        self.remaining -= 1;
+                        if self.remaining == 0 {
+                            return;
+                        }
                     }
                 }
             }
@@ -127,7 +140,7 @@ impl DeclarationReferences {
                         return false;
                     }
                 }
-                !self.lowered.contains(symbol)
+                self.remaining > 0 && !self.lowered.contains(symbol)
             }
         }
 
@@ -140,6 +153,7 @@ impl DeclarationReferences {
                 target_mask,
                 lowered,
                 found: vec![false; target_keys.len()],
+                remaining: target_keys.len(),
                 unit_range: Some(0..0),
                 next_unit: 0,
             };
@@ -147,27 +161,30 @@ impl DeclarationReferences {
             let units = counter.next_unit;
             let runs = (workers * 2).min(32).min(units).max(1);
             let mut merged = counter.found;
-            let chunks: Vec<Vec<bool>> = (0..runs)
-                .into_par_iter()
-                .with_max_len(1)
-                .map(|run| {
-                    let start = units * run / runs;
-                    let end = units * (run + 1) / runs;
-                    let mut scanner = TargetScanner {
-                        target_keys: &target_keys,
-                        target_mask,
-                        lowered,
-                        found: vec![false; target_keys.len()],
-                        unit_range: Some(start..end),
-                        next_unit: 0,
-                    };
-                    visit_program_with_sidecars(typed, &mut scanner, &sidecars);
-                    scanner.found
-                })
-                .collect();
-            for chunk in chunks {
-                for (slot, hit) in merged.iter_mut().zip(chunk) {
-                    *slot |= hit;
+            if counter.remaining > 0 {
+                let chunks: Vec<Vec<bool>> = (0..runs)
+                    .into_par_iter()
+                    .with_max_len(1)
+                    .map(|run| {
+                        let start = units * run / runs;
+                        let end = units * (run + 1) / runs;
+                        let mut scanner = TargetScanner {
+                            target_keys: &target_keys,
+                            target_mask,
+                            lowered,
+                            found: vec![false; target_keys.len()],
+                            remaining: target_keys.len(),
+                            unit_range: Some(start..end),
+                            next_unit: 0,
+                        };
+                        visit_program_with_sidecars(typed, &mut scanner, &sidecars);
+                        scanner.found
+                    })
+                    .collect();
+                for chunk in chunks {
+                    for (slot, hit) in merged.iter_mut().zip(chunk) {
+                        *slot |= hit;
+                    }
                 }
             }
             merged
@@ -177,6 +194,7 @@ impl DeclarationReferences {
                 target_mask,
                 lowered,
                 found: vec![false; target_keys.len()],
+                remaining: target_keys.len(),
                 unit_range: None,
                 next_unit: 0,
             };
@@ -195,22 +213,37 @@ impl DeclarationReferences {
 /// The machines one module lowered, the declarations its own walk would skip.
 pub(crate) struct LoweredSymbols {
     keys: Vec<(u32, u32)>,
+    index_mask: u64,
 }
 
 impl LoweredSymbols {
     /// `None` when a lowered symbol is not a valid handle.
     pub(crate) fn new(symbols: impl IntoIterator<Item = SymbolHandle>) -> Option<Self> {
-        let mut keys = symbols
-            .into_iter()
-            .map(|symbol| symbol.is_valid().then(|| key(symbol)))
-            .collect::<Option<Vec<_>>>()?;
-        keys.sort_unstable();
-        keys.dedup();
-        Some(Self { keys })
+        let mut keys = Vec::new();
+        let mut index_mask = 0u64;
+        for symbol in symbols {
+            if !symbol.is_valid() {
+                return None;
+            }
+            let entry = key(symbol);
+            index_mask |= 1u64 << (entry.1 & 63);
+            keys.push(entry);
+        }
+        if keys.len() > 1 {
+            if !keys.is_sorted() {
+                keys.sort_unstable();
+            }
+            keys.dedup();
+        }
+        Some(Self { keys, index_mask })
     }
 
     fn contains(&self, symbol: SymbolHandle) -> bool {
-        symbol.is_valid() && self.keys.binary_search(&key(symbol)).is_ok()
+        if !symbol.is_valid() {
+            return false;
+        }
+        let bit = 1u64 << (symbol.arena_index() & 63);
+        (self.index_mask & bit) != 0 && self.keys.binary_search(&key(symbol)).is_ok()
     }
 }
 
@@ -252,5 +285,18 @@ mod tests {
     #[test]
     fn an_invalid_lowered_symbol_is_refused() {
         assert!(LoweredSymbols::new([SymbolHandle::from_parts(0, 1)]).is_none());
+    }
+
+    #[test]
+    fn lowered_symbols_index_mask_preserves_exact_membership_across_mod_64_slots() {
+        let a = SymbolHandle::from_parts(7, 1);
+        let b = SymbolHandle::from_parts(7 + 64, 1);
+        let c = SymbolHandle::from_parts(7 + 128, 1);
+        let lowered = LoweredSymbols::new([b, a, a]).unwrap();
+        assert!(lowered.contains(a));
+        assert!(lowered.contains(b));
+        assert!(!lowered.contains(c));
+        assert!(!lowered.contains(SymbolHandle::from_parts(7, 2)));
+        assert!(!lowered.contains(SymbolHandle::from_parts(8, 1)));
     }
 }
