@@ -131,9 +131,7 @@ public data OptProviderSelection [copy] {
 public machine exec_identity_eq(
     a: @TerminalExecutionIdentity,
     b: @TerminalExecutionIdentity
-) -> bool
-    terminates?
-{
+) -> bool {
     match a.is_portable == b.is_portable && a.custody_tag == b.custody_tag {
         true -> cmp_bytes(a, b, 0u64),
         _ -> false
@@ -145,9 +143,9 @@ public machine exec_identity_eq(
         i: u64
     ) -> bool
         requires i <= FINGERPRINT_LEN
-        terminates?
+        terminates by FINGERPRINT_LEN - i
     {
-        match i < FINGERPRINT_LEN {
+        transition i < FINGERPRINT_LEN {
             true ->
                 match a.semantic[i] == b.semantic[i] {
                     true -> cmp_bytes(a, b, i + 1u64),
@@ -167,7 +165,6 @@ public machine bytes_eq_slice(
     b_len: u64
 ) -> bool
     requires a_start <= a.length && a_len <= a.length - a_start && b_start <= b.length && b_len <= b.length - b_start
-    terminates?
 {
     match a_len == b_len {
         true -> loop_eq(a, a_start, b, b_start, a_len, 0u64),
@@ -183,9 +180,9 @@ public machine bytes_eq_slice(
         i: u64
     ) -> bool
         requires a_start <= a.length && len <= a.length - a_start && b_start <= b.length && len <= b.length - b_start && i <= len
-        terminates?
+        terminates by len - i
     {
-        match i < len {
+        transition i < len {
             true ->
                 match a[a_start + i] == b[b_start + i] {
                     true -> loop_eq(a, a_start, b, b_start, len, i + 1u64),
@@ -202,7 +199,6 @@ public machine copy_text(
 ) -> u64
     requires dst.length == MAX_TEXT_LEN
     ensures result <= MAX_TEXT_LEN
-    terminates?
 {
     let count: u64 = match src.length <= MAX_TEXT_LEN {
         true -> src.length,
@@ -218,9 +214,9 @@ public machine copy_text(
         i: u64
     )
         requires count <= dst.length && count <= src.length && i <= count
-        terminates?
+        terminates by count - i
     {
-        match i < count {
+        transition i < count {
             true -> {
                 dst[i] = src[i];
                 copy_loop(dst, src, count, i + 1u64)
@@ -234,9 +230,7 @@ public machine copy_text(
 public machine intern_identity(
     table: @mutable IdentityTable,
     text: @[u8]
-) -> u32
-    terminates?
-{
+) -> u32 {
     let start: u64 = table.byte_len;
     let len: u64 = text.length;
     match table.count < MAX_IDENTS && start <= MAX_IDENT_BYTES && len <= MAX_IDENT_BYTES - start {
@@ -259,9 +253,9 @@ public machine intern_identity(
         i: u64
     )
         requires start <= MAX_IDENT_BYTES && len <= MAX_IDENT_BYTES - start && len <= text.length && i <= len
-        terminates?
+        terminates by len - i
     {
-        match i < len {
+        transition i < len {
             true -> {
                 table.bytes[start + i] = text[i];
                 copy_bytes(table, start, text, len, i + 1u64)
@@ -279,7 +273,6 @@ public machine identity_matches_text(
     text_len: u64
 ) -> bool
     requires text_len <= text.length
-    terminates?
 {
     let idx: u64 = id as u64;
     match idx < table.count && idx < MAX_IDENTS {
@@ -301,9 +294,7 @@ public machine identity_tables_same_nonempty(
     left_id: u32,
     right: @IdentityTable,
     right_id: u32
-) -> bool
-    terminates?
-{
+) -> bool {
     let l_idx: u64 = left_id as u64;
     let r_idx: u64 = right_id as u64;
     match l_idx < left.count && l_idx < MAX_IDENTS && r_idx < right.count && r_idx < MAX_IDENTS {
@@ -328,9 +319,7 @@ public machine make_selection(
     provider_identity: @[u8],
     provider_declaration: @[u8],
     candidate: u32
-) -> ProviderInstallationSelection
-    terminates?
-{
+) -> ProviderInstallationSelection {
     mutable sel: ProviderInstallationSelection = ProviderInstallationSelection {
         boundary: boundary,
         provider_identity_len: 0u64,
@@ -352,7 +341,6 @@ machine u32_slices_eq(
     b_len: u64
 ) -> bool
     requires a_start <= a.length && a_len <= a.length - a_start && b_start <= b.length && b_len <= b.length - b_start
-    terminates?
 {
     match a_len == b_len {
         true -> loop_eq(a, a_start, b, b_start, a_len, 0u64),
@@ -368,9 +356,9 @@ machine u32_slices_eq(
         i: u64
     ) -> bool
         requires a_start <= a.length && len <= a.length - a_start && b_start <= b.length && len <= b.length - b_start && i <= len
-        terminates?
+        terminates by len - i
     {
-        match i < len {
+        transition i < len {
             true ->
                 match a[a_start + i] == b[b_start + i] {
                     true -> loop_eq(a, a_start, b, b_start, len, i + 1u64),
@@ -384,9 +372,7 @@ machine u32_slices_eq(
 public machine find_boundary_in_module(
     module: @ProviderModule,
     boundary: u32
-) -> u64
-    terminates?
-{
+) -> u64 {
     match module.boundary_count <= MAX_BOUNDARIES {
         true -> scan(module, module.boundary_count, boundary, 0u64),
         _ -> MAX_BOUNDARIES
@@ -399,9 +385,9 @@ public machine find_boundary_in_module(
         i: u64
     ) -> u64
         requires count <= MAX_BOUNDARIES && i <= count
-        terminates?
+        terminates by count - i
     {
-        match i < count {
+        transition i < count {
             true ->
                 match module.boundaries[i].id == boundary {
                     true -> i,
@@ -415,9 +401,7 @@ public machine find_boundary_in_module(
 public machine find_machine_in_module(
     module: @ProviderModule,
     machine_id: u32
-) -> u64
-    terminates?
-{
+) -> u64 {
     match module.machine_count <= MAX_MACHINES {
         true -> scan(module, module.machine_count, machine_id, 0u64),
         _ -> MAX_MACHINES
@@ -430,9 +414,9 @@ public machine find_machine_in_module(
         i: u64
     ) -> u64
         requires count <= MAX_MACHINES && i <= count
-        terminates?
+        terminates by count - i
     {
-        match i < count {
+        transition i < count {
             true ->
                 match module.machines[i].id == machine_id {
                     true -> i,
@@ -450,7 +434,6 @@ machine bsearch_provider_slot(
 ) -> u64
     requires count <= providers.length
     ensures result <= count
-    terminates?
 {
     lower_bound(providers, boundary, count, 0u64, count)
 
@@ -459,18 +442,25 @@ machine bsearch_provider_slot(
         boundary: u32,
         count: u64,
         lo: u64,
-        hi: u64
+        span: u64
     ) -> u64
-        requires lo <= hi && hi <= count && count <= providers.length
+        requires count <= providers.length && lo <= count && span <= count - lo
         ensures result <= count
-        terminates?
+        terminates by span
     {
-        match lo < hi {
+        transition span > 0u64 {
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                match providers[mid].boundary < boundary {
-                    true -> lower_bound(providers, boundary, count, mid + 1u64, hi),
-                    _ -> lower_bound(providers, boundary, count, lo, mid)
+                let half: u64 = span / 2u64;
+                let rem: u64 = span - half;
+                match half < span && half <= count - lo && rem >= 1u64 {
+                    true -> {
+                        let mid: u64 = lo + half;
+                        match providers[mid].boundary < boundary {
+                            true -> lower_bound(providers, boundary, count, mid + 1u64, rem - 1u64),
+                            _ -> lower_bound(providers, boundary, count, lo, half)
+                        }
+                    },
+                    _ -> lo
                 }
             },
             _ -> lo
@@ -481,9 +471,7 @@ machine bsearch_provider_slot(
 public machine admitted_provider_entry(
     admitted: @AdmittedProviderSelections,
     boundary: u32
-) -> OptProviderSelection
-    terminates?
-{
+) -> OptProviderSelection {
     let empty: AdmittedProviderSelection = AdmittedProviderSelection {
         boundary: 0u32,
         candidate: 0u32,
@@ -512,9 +500,7 @@ public machine admitted_provider_entry(
 public machine admitted_receiving_application(
     admitted: @AdmittedProviderSelections,
     boundary: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let entry: OptProviderSelection = admitted_provider_entry(admitted, boundary);
     match entry.found {
         true -> entry.selection.receiving_application,
@@ -526,9 +512,7 @@ public machine admitted_contains_candidate(
     admitted: @AdmittedProviderSelections,
     candidate: @ProviderCandidateConformance,
     module_region_args: @[u32]
-) -> bool
-    terminates?
-{
+) -> bool {
     let entry: OptProviderSelection = admitted_provider_entry(admitted, candidate.boundary);
     match entry.found {
         false -> false,
@@ -556,9 +540,7 @@ public machine admitted_contains_candidate(
 public machine admitted_is_subset_of(
     sub: @AdmittedProviderSelections,
     complete: @AdmittedProviderSelections
-) -> bool
-    terminates?
-{
+) -> bool {
     let id_ok: bool = exec_identity_eq(@sub.code_identity, @complete.code_identity);
     let folded_ok: bool = match sub.has_folded_constant_target {
         false -> true,
@@ -585,9 +567,9 @@ public machine admitted_is_subset_of(
         i: u64
     ) -> bool
         requires count <= MAX_SELECTIONS && i <= count
-        terminates?
+        terminates by count - i
     {
-        match i < count {
+        transition i < count {
             true -> {
                 let row: AdmittedProviderSelection = sub.providers[i];
                 let other: OptProviderSelection = admitted_provider_entry(complete, row.boundary);
@@ -621,7 +603,6 @@ machine find_unique_candidate_for_selection(
     count: u64
 ) -> u64
     requires count <= MAX_CANDIDATES && sel.provider_identity_len <= MAX_TEXT_LEN && sel.provider_declaration_len <= MAX_TEXT_LEN
-    terminates?
 {
     scan(module, sel, count, 0u64, MAX_CANDIDATES)
 
@@ -633,9 +614,9 @@ machine find_unique_candidate_for_selection(
         found_idx: u64
     ) -> u64
         requires count <= MAX_CANDIDATES && i <= count && sel.provider_identity_len <= MAX_TEXT_LEN && sel.provider_declaration_len <= MAX_TEXT_LEN
-        terminates?
+        terminates by count - i
     {
-        match i < count {
+        transition i < count {
             true -> {
                 let c: ProviderCandidateConformance = module.candidates[i];
                 let matches: bool = c.boundary == sel.boundary && c.candidate == sel.candidate && identity_matches_text(
@@ -664,7 +645,6 @@ machine insert_provider_sorted(
     row: AdmittedProviderSelection
 )
     requires out.provider_count < MAX_SELECTIONS && slot <= out.provider_count
-    terminates?
 {
     let count: u64 = out.provider_count;
     shift_up(out, slot, count);
@@ -677,9 +657,9 @@ machine insert_provider_sorted(
         k: u64
     )
         requires slot <= k && k < MAX_SELECTIONS
-        terminates?
+        terminates by k - slot
     {
-        match k > slot {
+        transition k > slot {
             true -> {
                 out.providers[k] = out.providers[k - 1u64];
                 shift_up(out, slot, k - 1u64)
@@ -697,7 +677,6 @@ machine copy_region_args(
     out: @mutable AdmittedProviderSelections
 ) -> bool
     requires src_start <= MAX_REGION_ARGS && src_len <= MAX_REGION_ARGS - src_start
-    terminates?
 {
     let dst_start: u64 = out.region_arg_count;
     match dst_start <= MAX_REGION_ARGS && src_len <= MAX_REGION_ARGS - dst_start {
@@ -722,9 +701,9 @@ machine copy_region_args(
             && dst_start <= MAX_REGION_ARGS
             && len <= MAX_REGION_ARGS - dst_start
             && i <= len
-        terminates?
+        terminates by len - i
     {
-        match i < len {
+        transition i < len {
             true -> {
                 out.region_args[dst_start + i] = module.region_args[src_start + i];
                 copy_loop(module, src_start, dst_start, len, out, i + 1u64)
@@ -743,7 +722,6 @@ public machine admit_provider_selections(
     out: @mutable AdmittedProviderSelections
 ) -> AdmitProvidersResult
     requires selection_count <= selections.length
-    terminates?
 {
     out.code_identity = identity;
     out.provider_count = 0u64;
@@ -767,9 +745,9 @@ public machine admit_provider_selections(
             && module.candidate_count <= MAX_CANDIDATES
             && module.boundary_count <= MAX_BOUNDARIES
             && module.machine_count <= MAX_MACHINES
-        terminates?
+        terminates by selection_count - i
     {
-        match i < selection_count {
+        transition i < selection_count {
             true -> {
                 let res: AdmitProvidersResult = admit_one(module, @selections[i], out);
                 match res.error == PROV_OK {
@@ -787,7 +765,6 @@ public machine admit_provider_selections(
         out: @mutable AdmittedProviderSelections
     ) -> AdmitProvidersResult
         requires module.candidate_count <= MAX_CANDIDATES && module.boundary_count <= MAX_BOUNDARIES && module.machine_count <= MAX_MACHINES
-        terminates?
     {
         let text_ok: bool = sel.provider_identity_len > 0u64 && sel.provider_identity_len <= MAX_TEXT_LEN && sel.provider_declaration_len > 0u64
             && sel.provider_declaration_len <= MAX_TEXT_LEN;
@@ -823,7 +800,6 @@ public machine admit_provider_selections(
         out: @mutable AdmittedProviderSelections
     ) -> AdmitProvidersResult
         requires b_idx < MAX_BOUNDARIES && c_idx < MAX_CANDIDATES
-        terminates?
     {
         let boundary: BoundaryMachineDecl = module.boundaries[b_idx];
         let cand: ProviderCandidateConformance = module.candidates[c_idx];
@@ -862,9 +838,7 @@ public machine admit_provider_selections(
         cand: ProviderCandidateConformance,
         slot: u64,
         out: @mutable AdmittedProviderSelections
-    ) -> AdmitProvidersResult
-        terminates?
-    {
+    ) -> AdmitProvidersResult {
         let r_start: u64 = cand.region_arg_start as u64;
         let r_len: u64 = cand.region_arg_len as u64;
         let out_r_start: u64 = out.region_arg_count;

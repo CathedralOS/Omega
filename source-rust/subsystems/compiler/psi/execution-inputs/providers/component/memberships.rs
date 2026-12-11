@@ -67,6 +67,18 @@ pub(super) fn admit_result_memberships(
     }
 }
 
+fn carrier_identity(
+    module: &TerminalModule,
+    id: StructuralTypeId,
+) -> Option<NominalDeclarationIdentity> {
+    module
+        .types
+        .structural_types
+        .iter()
+        .find(|row| row.id == id)
+        .map(|row| NominalDeclarationIdentity::new(row.identity))
+}
+
 fn admit_memberships(
     source_module: &TerminalModule,
     source_type: StructuralTypeId,
@@ -76,40 +88,75 @@ fn admit_memberships(
     target_required: &[StructuralDomainId],
 ) -> Result<Memberships, String> {
     let mut bindings = Vec::new();
-    for source in source_module
-        .types
-        .structural_domains
-        .iter()
-        .filter(|row| row.carrier == source_type)
-    {
-        if !source.complete_predicate_theory
-            || source
-                .required_domain_closure(&source_module.types.structural_domains)
-                .is_none()
-        {
-            continue;
-        }
-        let mut matches = target_module.types.structural_domains.iter().filter(|row| {
-            row.carrier == target_type && same_domain(source_module, source, target_module, row)
+    let carriers_match = carrier_identity(source_module, source_type)
+        .zip(carrier_identity(target_module, target_type))
+        .is_some_and(|(a, b)| {
+            a.same_identity_as(&source_module.identities, &b, &target_module.identities)
         });
-        if let Some(destination) = matches.next() {
-            if matches.next().is_some() {
-                return Err("has ambiguous membership theories".into());
+    if carriers_match {
+        // Pre-filter target domains for `target_type` once and cache each
+        // target's `required_domain_closure` validity (0 = unchecked,
+        // 1 = valid, 2 = invalid) so repeated `(source, target)` checks never
+        // recompute the same target closure.
+        let mut target_candidates: Vec<(&StructuralDomainDeclaration, u8)> = Vec::new();
+        let mut targets_collected = false;
+        for source in source_module
+            .types
+            .structural_domains
+            .iter()
+            .filter(|row| row.carrier == source_type)
+        {
+            if !source.complete_predicate_theory
+                || source
+                    .required_domain_closure(&source_module.types.structural_domains)
+                    .is_none()
+            {
+                continue;
             }
-            bindings.push((source.id, destination.id));
+            if !targets_collected {
+                target_candidates.extend(
+                    target_module
+                        .types
+                        .structural_domains
+                        .iter()
+                        .filter(|row| row.carrier == target_type && row.complete_predicate_theory)
+                        .map(|row| (row, 0u8)),
+                );
+                targets_collected = true;
+            }
+            let mut destination = None;
+            for (target, closure_state) in &mut target_candidates {
+                if same_domain(source_module, source, target_module, target, closure_state) {
+                    if destination.is_some() {
+                        return Err("has ambiguous membership theories".into());
+                    }
+                    destination = Some(target.id);
+                }
+            }
+            if let Some(destination) = destination {
+                bindings.push((source.id, destination));
+            }
         }
     }
     if source_required.is_empty() && target_required.is_empty() {
         return Ok(bindings);
     }
+    let bindings_sorted = bindings.len() > 8 && bindings.windows(2).all(|w| w[0].0 < w[1].0);
     let mut mapped = source_required
         .iter()
         .map(|source| {
-            bindings
-                .iter()
-                .find(|(domain, _)| domain == source)
-                .map(|(_, domain)| *domain)
-                .ok_or_else(|| "membership theories differ".to_owned())
+            let found = if bindings_sorted {
+                bindings
+                    .binary_search_by_key(source, |(domain, _)| *domain)
+                    .ok()
+                    .map(|index| bindings[index].1)
+            } else {
+                bindings
+                    .iter()
+                    .find(|(domain, _)| domain == source)
+                    .map(|(_, domain)| *domain)
+            };
+            found.ok_or_else(|| "membership theories differ".to_owned())
         })
         .collect::<Result<Vec<_>, _>>()?;
     if mapped.len() > 1 {
@@ -126,6 +173,7 @@ fn same_domain(
     source: &StructuralDomainDeclaration,
     right: &TerminalModule,
     target: &StructuralDomainDeclaration,
+    target_closure_state: &mut u8,
 ) -> bool {
     if !source.complete_predicate_theory
         || !target.complete_predicate_theory
@@ -138,21 +186,33 @@ fn same_domain(
     {
         return false;
     }
-    if target
-        .required_domain_closure(&right.types.structural_domains)
-        .is_none()
-    {
+    let target_closure_ok = match *target_closure_state {
+        1 => true,
+        2 => false,
+        _ => {
+            let valid = target
+                .required_domain_closure(&right.types.structural_domains)
+                .is_some();
+            *target_closure_state = if valid { 1 } else { 2 };
+            valid
+        }
+    };
+    if !target_closure_ok {
         return false;
     }
     let mut pending = vec![(source, target)];
     let mut paired = Vec::new();
     while let Some((source, target)) = pending.pop() {
-        if paired.iter().any(|(a, b)| {
-            (*a == source.id || *b == target.id) && (*a != source.id || *b != target.id)
-        }) {
-            return false;
+        let mut already_paired = false;
+        for &(a, b) in &paired {
+            if a == source.id || b == target.id {
+                if a != source.id || b != target.id {
+                    return false;
+                }
+                already_paired = true;
+            }
         }
-        if paired.contains(&(source.id, target.id)) {
+        if already_paired {
             continue;
         }
         if !same_domain_definition(left, source, right, target) {
@@ -226,20 +286,9 @@ fn same_domain_definition(
             &right.identities,
         )
     };
-    let carrier = |module: &TerminalModule, id| {
-        module
-            .types
-            .structural_types
-            .iter()
-            .find(|row| row.id == id)
-            .map(|row| row.identity)
-    };
     if !source.complete_predicate_theory
         || !target.complete_predicate_theory
         || !same_name(source.identity, target.identity)
-        || !carrier(left, source.carrier)
-            .zip(carrier(right, target.carrier))
-            .is_some_and(|(a, b)| same_name(a, b))
         || source.byte_predicate != target.byte_predicate
         || source
             .content_projection
