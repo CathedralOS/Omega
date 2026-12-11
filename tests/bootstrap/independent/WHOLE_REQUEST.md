@@ -634,6 +634,20 @@ in a positive Gamma integer. A private support function reconstructs ordinary
 immutable bytes, including the last short group. The sealed Product and
 constructor source retain their independent identities.
 
+The construction lowerer splits long literals on seven-byte word boundaries.
+It writes printable words of three to seven bytes as Gamma quoted integers.
+Source order in the quote is reversed because Gamma reads the first octet as
+least significant. The decoder still receives the original word length. A
+newline uses Gamma's newline escape. An apostrophe, backslash, tab or carriage
+return selects decimal spelling for that word. All ordinary Delta source and
+support validation precedes this choice.
+
+For example, the 75,547 source bytes in the frozen WASI filesystem module
+at `a675929dc4bc` produced 447,348 bytes of Gamma in an append-to-stdin
+program with the earlier decimal lowerer and 275,669 bytes with the aligned
+lowerer. The independent Linux programs each returned the complete original
+source followed by all 256 possible input bytes.
+
 Build the peer with the same seed-derived Gamma and Delta executables. Pass a
 canonical profile-2 request from `whole_request.py --frame-result` to compile
 the exact Delta source with the selected support. The driver reproduces the
