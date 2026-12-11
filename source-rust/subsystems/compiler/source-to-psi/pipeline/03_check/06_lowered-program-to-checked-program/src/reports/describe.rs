@@ -1095,14 +1095,20 @@ pub(crate) fn counterexample(
     };
     // Deduplicate identical `(name, value)` pairs while keeping distinct values
     // that happen to share a source name.
-    let mut seen = std::collections::HashSet::with_hasher(arena::BuildIndexHasher);
+    let mut seen: Vec<(String, _)> = Vec::with_capacity(counterexample.assignments.len());
     counterexample
         .assignments
         .iter()
         .filter_map(|(subject, value)| {
             let name = format_subject(subject);
+            if seen.iter().any(|(existing_name, existing_value)| {
+                existing_name == &name && existing_value == &value
+            }) {
+                return None;
+            }
             let assignment = format!("{name} = {value}");
-            seen.insert((name, value)).then_some(assignment)
+            seen.push((name, value));
+            Some(assignment)
         })
         .collect::<Vec<_>>()
         .join(", ")

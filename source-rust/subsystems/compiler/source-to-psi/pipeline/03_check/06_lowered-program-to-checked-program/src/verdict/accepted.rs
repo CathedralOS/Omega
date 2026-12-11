@@ -182,15 +182,23 @@ fn impossible_authored_arms<'a>(
             .ok()
             .map(|position| by_block[position])
     };
-    let mut excluded: std::collections::HashSet<_, arena::BuildIndexHasher> = branches
+    let span_key =
+        |span: source_text::SourceSpan| (span.source_id.0, span.span.start, span.span.end);
+    let mut excluded: Vec<_> = branches
         .iter()
         .filter(|branch| refutation(branch.block).is_none())
-        .filter_map(|branch| branch.arm.span())
+        .filter_map(|branch| branch.arm.span().map(span_key))
         .collect();
+    excluded.sort_unstable();
+    excluded.dedup();
     branches.iter().filter_map(move |branch| {
         let impossible = refutation(branch.block)?;
-        if branch.arm.span().is_some_and(|span| !excluded.insert(span)) {
-            return None;
+        if let Some(span) = branch.arm.span() {
+            let key = span_key(span);
+            match excluded.binary_search(&key) {
+                Ok(_) => return None,
+                Err(index) => excluded.insert(index, key),
+            }
         }
         Some((branch, impossible))
     })
@@ -382,15 +390,17 @@ pub(super) fn accept_proof_callables(
     if !non_tail_ranked_decls.is_empty() {
         non_tail_ranked_decls.sort_unstable();
         non_tail_ranked_decls.dedup();
-        let mut already_recorded = std::collections::HashSet::with_hasher(arena::BuildIndexHasher);
+        let mut already_recorded = Vec::new();
         for (_, component) in scope.recursive_components.iter() {
             for &member in scope.recursive_members.span_or_empty(component.members) {
-                already_recorded.insert(member.0);
+                already_recorded.push(member.0);
             }
         }
+        already_recorded.sort_unstable();
+        already_recorded.dedup();
         let fresh: Vec<_> = non_tail_ranked_decls
             .into_iter()
-            .filter(|decl| !already_recorded.contains(&decl.0))
+            .filter(|decl| already_recorded.binary_search(&decl.0).is_err())
             .collect();
         if !fresh.is_empty() {
             let mut recorded_calls = Vec::new();

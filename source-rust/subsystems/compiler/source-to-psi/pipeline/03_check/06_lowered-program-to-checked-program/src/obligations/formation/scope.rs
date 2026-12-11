@@ -2,7 +2,6 @@
 //! proving used to form declaration clauses.
 
 use std::borrow::Cow;
-use std::collections::BTreeSet;
 
 use semantic_vocabulary::{
     CanonicalStructuralPathSegment as Segment, ContentPlaceVersion as Version, MachineId,
@@ -56,6 +55,35 @@ pub(super) struct Value {
 }
 
 #[derive(Clone, Default)]
+pub(super) struct ProvedGoals(Vec<Proposition>);
+
+impl ProvedGoals {
+    pub(super) fn contains(&self, goal: &Proposition) -> bool {
+        self.0.binary_search(goal).is_ok()
+    }
+
+    pub(super) fn insert(&mut self, goal: Proposition) -> bool {
+        match self.0.binary_search(&goal) {
+            Ok(_) => false,
+            Err(index) => {
+                self.0.insert(index, goal);
+                true
+            }
+        }
+    }
+
+    pub(super) fn remove(&mut self, goal: &Proposition) -> bool {
+        match self.0.binary_search(goal) {
+            Ok(index) => {
+                self.0.remove(index);
+                true
+            }
+            Err(_) => false,
+        }
+    }
+}
+
+#[derive(Clone, Default)]
 pub(super) struct Facts {
     pub(super) values: Vec<Value>,
     pub(super) premises: Vec<Proposition>,
@@ -64,7 +92,7 @@ pub(super) struct Facts {
     /// scope's append-only values, premises, and equations. Each entry records
     /// `premises.len()` when proved so `pop_implication_premise` discards any
     /// goal that could have depended on popped temporary premises.
-    pub(super) proved_goals: BTreeSet<Proposition>,
+    pub(super) proved_goals: ProvedGoals,
     pub(super) proved_log: Vec<(usize, Proposition)>,
 }
 

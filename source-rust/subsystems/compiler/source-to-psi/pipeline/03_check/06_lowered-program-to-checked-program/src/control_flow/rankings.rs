@@ -6,7 +6,7 @@ use semantic_vocabulary::{
     BlockId, CycleComponentId, EdgeId, IntegerType, IntegerValue, MachineId, ObligationId,
     Proposition, ScalarTerm, ScalarType, ValueId,
 };
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::VecDeque;
 use terminal_check_tables::obligations::ObligationKind;
 use terminal_check_tables::values::ValueOrigin;
 use terminal_check_tables::{Checked, Construct, MachineTables, ProgramPoint, RefusalReason};
@@ -622,14 +622,19 @@ pub(crate) fn settle_comparisons(
                 Err(error) => Err(error),
             }
         };
-        let mut weak = BTreeMap::new();
+        let mut weak: Vec<(EdgeId, (ObligationId, usize, _))> = Vec::new();
         for &(obligation, index) in &edges {
             let edge = &cycle.edges[index];
             if edge.comparison == TerminalNaturalRankComparison::Strict
                 && matches!(&decided[slot(obligation)], Some(Err(error)) if missing(error))
                 && let Some(evidence) = probe(obligation, edge.edge, Comparison::Preserving)?
             {
-                weak.insert(edge.edge, (obligation, index, evidence));
+                match weak.binary_search_by_key(&edge.edge, |(existing, _)| *existing) {
+                    Ok(position) => weak[position].1 = (obligation, index, evidence),
+                    Err(position) => {
+                        weak.insert(position, (edge.edge, (obligation, index, evidence)))
+                    }
+                }
             }
         }
         if weak.is_empty() {
@@ -637,7 +642,9 @@ pub(crate) fn settle_comparisons(
         }
         let preserves = |edge: &terminal_psi::TerminalNaturalRankEdge| {
             edge.comparison == TerminalNaturalRankComparison::Preserving
-                || weak.contains_key(&edge.edge)
+                || weak
+                    .binary_search_by_key(&edge.edge, |(existing, _)| *existing)
+                    .is_ok()
         };
         if acyclic(machine, cycle, preserves)? {
             let Some(Ok(Discharged::FiniteIntegerRanking(checked))) =
@@ -648,11 +655,11 @@ pub(crate) fn settle_comparisons(
                     "settling a rank comparison lost its checked finite relation",
                 ));
             };
-            for (_, index, _) in weak.values() {
+            for (_, (_, index, _)) in &weak {
                 checked.bindings.edges[*index].comparison =
                     TerminalNaturalRankComparison::Preserving;
             }
-            for (obligation, _, evidence) in weak.into_values() {
+            for (_, (obligation, _, evidence)) in weak {
                 decided[slot(obligation)] = Some(Ok(Discharged::ProofEvidence(evidence)));
             }
             continue;
@@ -660,16 +667,21 @@ pub(crate) fn settle_comparisons(
 
         // Search failure alone leaves unsupported inputs incomplete. Diagnose a
         // nondecreasing circuit only when its actual transfers prove equality.
-        let mut fixed = BTreeSet::new();
+        let mut fixed = Vec::new();
         for (obligation, index) in edges {
             let edge = &cycle.edges[index];
-            if preserves(edge) && probe(obligation, edge.edge, Comparison::Equal)?.is_some() {
-                fixed.insert(edge.edge);
+            if preserves(edge)
+                && probe(obligation, edge.edge, Comparison::Equal)?.is_some()
+                && let Err(position) = fixed.binary_search(&edge.edge)
+            {
+                fixed.insert(position, edge.edge);
             }
         }
-        if !acyclic(machine, cycle, |edge| fixed.contains(&edge.edge))? {
+        if !acyclic(machine, cycle, |edge| {
+            fixed.binary_search(&edge.edge).is_ok()
+        })? {
             for (edge, (obligation, _, _)) in weak {
-                if fixed.contains(&edge) {
+                if fixed.binary_search(&edge).is_ok() {
                     decided[slot(obligation)] = Some(Err(refusal(
                         RefusalReason::Unproved(NoDerivation),
                         machine.id,

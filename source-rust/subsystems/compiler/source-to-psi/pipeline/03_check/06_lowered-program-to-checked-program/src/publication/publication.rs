@@ -307,11 +307,22 @@ fn accept_compilation_judgment(
     if !diagnostics.is_empty() {
         // A template and its applications can report the same error at the
         // same authored site. Keep the first occurrence in traversal order.
-        let mut reported = std::collections::HashSet::with_hasher(arena::BuildIndexHasher);
+        let mut reported: Vec<((usize, usize, usize), String)> = Vec::new();
         diagnostics.retain(|diagnostic| {
-            diagnostic
-                .source_span
-                .is_none_or(|span| reported.insert((span, diagnostic.message.clone())))
+            let Some(span) = diagnostic.source_span else {
+                return true;
+            };
+            let span_key = (span.source_id.0, span.span.start, span.span.end);
+            match reported.binary_search_by(|(existing_span, existing_msg)| {
+                (*existing_span, existing_msg.as_str())
+                    .cmp(&(span_key, diagnostic.message.as_str()))
+            }) {
+                Ok(_) => false,
+                Err(index) => {
+                    reported.insert(index, (span_key, diagnostic.message.clone()));
+                    true
+                }
+            }
         });
         return Err(PublicationRejection {
             diagnostics,

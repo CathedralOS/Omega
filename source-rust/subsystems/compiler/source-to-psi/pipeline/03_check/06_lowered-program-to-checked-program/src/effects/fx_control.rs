@@ -6,7 +6,6 @@ use crate::refusal;
 use semantic_vocabulary::{
     BlockId, CanonicalStructuralPathSegment, OperationId, PlaceId, StructuralPlaceKind,
 };
-use std::collections::BTreeSet;
 use terminal_check_tables::program::Elaboration;
 use terminal_check_tables::{Checked, Construct, RefusalReason};
 use terminal_psi::{
@@ -28,17 +27,17 @@ enum ControlState {
 #[derive(Clone, PartialEq, Eq)]
 struct State {
     control: ControlState,
-    /// Set of resolved `(root, static_path)` locations on exclusive storage
-    /// currently holding a canonical `fxsave64` image captured while
+    /// Sorted set of resolved `(root, static_path)` locations on exclusive
+    /// storage currently holding a canonical `fxsave64` image captured while
     /// `control == ControlState::Canonical` and unmodified since.
-    canonical_images: BTreeSet<CanonicalImageKey>,
+    canonical_images: Vec<CanonicalImageKey>,
 }
 
 impl State {
     fn entry() -> Self {
         Self {
             control: ControlState::Canonical,
-            canonical_images: BTreeSet::new(),
+            canonical_images: Vec::new(),
         }
     }
 
@@ -48,11 +47,13 @@ impl State {
 
     fn mark_canonical(&mut self, key: CanonicalImageKey) {
         self.invalidate_root(key.0);
-        self.canonical_images.insert(key);
+        if let Err(index) = self.canonical_images.binary_search(&key) {
+            self.canonical_images.insert(index, key);
+        }
     }
 
     fn is_canonical(&self, key: &CanonicalImageKey) -> bool {
-        self.canonical_images.contains(key)
+        self.canonical_images.binary_search(key).is_ok()
     }
 
     fn join(&mut self, incoming: &Self) -> bool {
@@ -65,7 +66,7 @@ impl State {
         }
         let before = self.canonical_images.len();
         self.canonical_images
-            .retain(|key| incoming.canonical_images.contains(key));
+            .retain(|key| incoming.canonical_images.binary_search(key).is_ok());
         if self.canonical_images.len() != before {
             changed = true;
         }
