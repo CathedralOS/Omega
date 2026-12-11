@@ -225,28 +225,28 @@ fn terminated_length<'cell>(
             "strlen byte loan is not an element of a byte array",
         ));
     };
-    let mut bytes: Vec<(u64, TerminalScalarValue)> = cells
+    let mut bytes: Vec<(u64, &terminal_interpreter::TerminalOriginalScalarValue)> = cells
         .filter_map(|cell| match cell.path().split_last() {
             Some((CanonicalStructuralPathSegment::FixedIndex(index), prefix))
                 if prefix == array && index >= first =>
             {
-                Some((*index, cell.value()))
+                Some((*index, cell))
             }
             _ => None,
         })
         .collect();
-    bytes.sort_by_key(|(index, _)| *index);
-    for (offset, (index, value)) in bytes.into_iter().enumerate() {
+    bytes.sort_unstable_by_key(|(index, _)| *index);
+    for (offset, (index, cell)) in bytes.into_iter().enumerate() {
         let TerminalScalarValue::Integer {
             scalar_type,
             value: IntegerValue::Unsigned(byte),
-        } = value
+        } = cell.value()
         else {
             return Err(TerminalEffectRejection::new(
                 "strlen text crosses a byte the interpreter cannot read",
             ));
         };
-        if index != first + offset as u64
+        if first.checked_add(offset as u64) != Some(index)
             || scalar_type.bits() != Some(8)
             || scalar_type.sign() != IntegerSign::Unsigned
         {

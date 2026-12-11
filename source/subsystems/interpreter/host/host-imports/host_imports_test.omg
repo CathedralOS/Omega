@@ -1,0 +1,136 @@
+use numerics_and_io.omg as nio;
+
+public trait InterpreterHostImportsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_native_word_envelope_and_scalar_extents()
+    satisfies InterpreterHostImportsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Record 0 -> Field 0 (offset 0) -> Integer 1 (4 bytes, align 4).
+    let shapes: [|nio|::BoundaryShapeNode; 3] = [
+        |nio|::BoundaryShapeNode {
+            value_class: |nio|::VALUE_CLASS_RECORD,
+            byte_size: 4u16,
+            alignment: 4u16,
+            first_field_index: 0u64,
+            field_count: 1u64
+        },
+        |nio|::BoundaryShapeNode {
+            value_class: |nio|::VALUE_CLASS_INTEGER,
+            byte_size: 4u16,
+            alignment: 4u16,
+            first_field_index: 0u64,
+            field_count: 0u64
+        },
+        |nio|::BoundaryShapeNode {
+            value_class: |nio|::VALUE_CLASS_RECORD,
+            byte_size: 4u16,
+            alignment: 4u16,
+            first_field_index: 1u64,
+            field_count: 1u64
+        }
+    ];
+    let fields: [|nio|::BoundaryFieldNode; 2] = [
+        |nio|::BoundaryFieldNode { byte_offset: 0u16, child_shape_index: 1u64 },
+        |nio|::BoundaryFieldNode { byte_offset: 0u16, child_shape_index: 2u64 }
+    ];
+
+    let wrapped: |nio|::NativeWordEnvelopeResult = |nio|::validate_native_word_envelope(@shapes[..], @fields[..], 0u64);
+    require_true(wrapped.status == |nio|::ENVELOPE_STATUS_OK && wrapped.byte_size == 4u16 && wrapped.alignment == 4u16 && wrapped.contains_record);
+    let bare: |nio|::NativeWordEnvelopeResult = |nio|::validate_native_word_envelope(@shapes[..], @fields[..], 1u64);
+    require_true(bare.status == |nio|::ENVELOPE_STATUS_OK && !bare.contains_record);
+    let cyclic: |nio|::NativeWordEnvelopeResult = |nio|::validate_native_word_envelope(@shapes[..], @fields[..], 2u64);
+    require_true(cyclic.status == |nio|::ENVELOPE_STATUS_CYCLIC);
+
+    // Scalar extents: boolean=1, f32=4, f64=8, u16=2, address64=8 (boundary only), symbolic=rejected.
+    let addr64: |nio|::ScalarDescriptor = |nio|::ScalarDescriptor {
+        scalar_kind: |nio|::SCALAR_KIND_INTEGER,
+        is_address: true,
+        bit_width: 64u16
+    };
+    require_true(!|nio|::closed_scalar_storage_extent(addr64).is_valid);
+    let addr64_boundary: |nio|::ScalarExtentResult = |nio|::boundary_scalar_byte_extent(addr64);
+    require_true(addr64_boundary.is_valid && addr64_boundary.byte_extent == 8u64);
+
+    let int16: |nio|::ScalarDescriptor = |nio|::ScalarDescriptor {
+        scalar_kind: |nio|::SCALAR_KIND_INTEGER,
+        is_address: false,
+        bit_width: 16u16
+    };
+    let int16_extent: |nio|::ScalarExtentResult = |nio|::closed_scalar_storage_extent(int16);
+    require_true(int16_extent.is_valid && int16_extent.byte_extent == 2u64);
+
+    let odd_int: |nio|::ScalarDescriptor = |nio|::ScalarDescriptor {
+        scalar_kind: |nio|::SCALAR_KIND_INTEGER,
+        is_address: false,
+        bit_width: 12u16
+    };
+    require_true(!|nio|::closed_scalar_storage_extent(odd_int).is_valid);
+}
+
+public machine test_c_string_length_descriptor_mode_and_buffered_streams()
+    satisfies InterpreterHostImportsTests::run
+    crashes? Trap
+    terminates?
+{
+    let cells: [|nio|::SortedByteCell; 4] = [
+        |nio|::SortedByteCell {
+            element_index: 2u64,
+            is_unsigned_byte: true,
+            byte_value: 72u8
+        },
+        |nio|::SortedByteCell {
+            element_index: 3u64,
+            is_unsigned_byte: true,
+            byte_value: 105u8
+        },
+        |nio|::SortedByteCell { element_index: 4u64, is_unsigned_byte: true, byte_value: 0u8 },
+        |nio|::SortedByteCell {
+            element_index: 5u64,
+            is_unsigned_byte: false,
+            byte_value: 99u8
+        }
+    ];
+    let measured: |nio|::CStringLengthResult = |nio|::measure_terminated_c_string_length(@cells[..], 4u64, 2u64);
+    require_true(measured.status == |nio|::CSTR_STATUS_OK && measured.length == 2u64);
+
+    let missing_nul: |nio|::CStringLengthResult = |nio|::measure_terminated_c_string_length(@cells[..], 2u64, 2u64);
+    require_true(missing_nul.status == |nio|::CSTR_STATUS_MISSING_NUL);
+
+    let gapped: |nio|::CStringLengthResult = |nio|::measure_terminated_c_string_length(@cells[..], 4u64, 1u64);
+    require_true(gapped.status == |nio|::CSTR_STATUS_UNREADABLE_OR_GAP);
+
+    // MSVCRT _setmode state transitions.
+    mutable modes: [i64; 3] = [|nio|::MODE_O_TEXT, |nio|::MODE_O_TEXT, |nio|::MODE_O_TEXT];
+    require_true(|nio|::set_descriptor_translation_mode(@mutable modes[..], 1i64, |nio|::MODE_O_BINARY) == |nio|::MODE_O_TEXT);
+    require_true(|nio|::set_descriptor_translation_mode(@mutable modes[..], 1i64, 1234i64) == -1i64);
+    require_true(|nio|::set_descriptor_translation_mode(@mutable modes[..], 3i64, |nio|::MODE_O_BINARY) == -1i64);
+    require_true(|nio|::set_descriptor_translation_mode(@mutable modes[..], 1i64, |nio|::MODE_O_U8TEXT) == |nio|::MODE_O_BINARY);
+    require_true(|nio|::set_descriptor_translation_mode(@mutable modes[..], 1i64, |nio|::MODE_O_TEXT) == |nio|::MODE_O_WTEXT);
+
+    // Buffered stream limits.
+    require_true(|nio|::check_buffered_stream_write(1i64, 10u64, 20u64, 5u64, true, 16u64, 32u64, 40u64) == |nio|::STREAM_WRITE_OK);
+    require_true(|nio|::check_buffered_stream_write(1i64, 10u64, 20u64, 7u64, true, 16u64, 32u64, 40u64) == |nio|::STREAM_WRITE_STREAM_LIMIT_EXCEEDED);
+    require_true(|nio|::check_buffered_stream_write(2i64, 10u64, 20u64, 11u64, true, 16u64, 32u64, 40u64) == |nio|::STREAM_WRITE_COMBINED_LIMIT_EXCEEDED);
+    require_true(|nio|::check_buffered_stream_write(3i64, 0u64, 0u64, 1u64, true, 16u64, 32u64, 40u64) == |nio|::STREAM_WRITE_INVALID_DESCRIPTOR);
+}

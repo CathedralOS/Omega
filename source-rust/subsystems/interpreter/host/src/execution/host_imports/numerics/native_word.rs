@@ -88,15 +88,17 @@ fn scalar_payload(
     match &declaration.shape {
         terminal_psi::StructuralTypeShape::PrimitiveScalar(value) if *value == scalar => {}
         terminal_psi::StructuralTypeShape::Record { fields, .. } => {
-            let relevant: Vec<_> = fields
-                .iter()
-                .filter(|field| !field.relevance.is_erased())
-                .collect();
-            let [field] = relevant.as_slice() else {
+            let mut relevant = fields.iter().filter(|field| !field.relevance.is_erased());
+            let Some(field) = relevant.next() else {
                 return Err(invalid(
                     "native owned value must contain exactly one scalar payload",
                 ));
             };
+            if relevant.next().is_some() {
+                return Err(invalid(
+                    "native owned value must contain exactly one scalar payload",
+                ));
+            }
             if field.storage.is_some() || matches!(field.field_type, StructuralFieldType::Atomic(_))
             {
                 return Err(invalid(
