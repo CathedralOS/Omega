@@ -302,7 +302,11 @@ impl StorageHistory<'_> {
             self.machine.id,
             destination.at,
             &destination.home,
-            |at| match transfers.get(&at) {
+            |at| match transfers
+                .binary_search_by_key(&at, |&(position, _)| position)
+                .ok()
+                .map(|index| &transfers[index].1)
+            {
                 Some(ResidentValueCapture::Complete(values)) => values
                     .iter()
                     .map(|value| (value.destination.clone(), (at, value.source.clone())))

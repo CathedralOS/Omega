@@ -2659,13 +2659,13 @@ fn stored_and_forwarded_scalars_keep_evaluated_binders_and_both_edge_cuts() {
     let captures = TerminalScalarCaptures::new(&module, &machine).unwrap();
     let entry = machine.entry;
     assert_eq!(
-        captures.writes[&(entry, 1)].as_ref().unwrap(),
+        captures.writes_at((entry, 1)).unwrap().as_ref().unwrap(),
         &vec![(
             DescriptorLocation::whole(home),
             ScalarTerm::value(saved.id, ScalarType::Boolean)
         )]
     );
-    let edges = &captures.arrivals[&(entry, 2)];
+    let edges = captures.arrivals_at((entry, 2)).unwrap();
     assert_eq!(edges.len(), 2);
     assert_eq!(edges[0][0].0, formal.id);
     assert_eq!(
@@ -2689,7 +2689,7 @@ fn stored_and_forwarded_scalars_keep_evaluated_binders_and_both_edge_cuts() {
         range_obligation: None,
     };
     let incomplete = TerminalScalarCaptures::new(&module, &machine).unwrap();
-    assert!(incomplete.writes[&(entry, 1)].is_err());
+    assert!(incomplete.writes_at((entry, 1)).unwrap().is_err());
     machine.structural_places[0].kind = StructuralPlaceKind::ProviderAttachment {
         attachment: carrier,
         field: semantic_vocabulary::StructuralFieldId::new(1).unwrap(),

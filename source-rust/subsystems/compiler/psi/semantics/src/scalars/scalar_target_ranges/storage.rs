@@ -32,20 +32,18 @@ impl<'r> StorageValues<'r> {
             .closure(DescriptorSlotKind::BorrowedStorage, [machine.id])
             .ok()?;
         let row = graph.machine(machine.id)?;
-        let mut writes: Vec<(DescriptorPosition, Vec<(DescriptorLocation, Stored)>)> = Vec::new();
-        for (at, captured) in TerminalScalarCaptures::new_indexed(rows.type_index(), machine)
+        let scalar_writes = TerminalScalarCaptures::new_indexed(rows.type_index(), machine)
             .ok()?
-            .writes
-        {
+            .writes;
+        let mut writes: Vec<(DescriptorPosition, Vec<(DescriptorLocation, Stored)>)> =
+            Vec::with_capacity(scalar_writes.len());
+        for (at, captured) in scalar_writes {
             if let Ok(values) = captured {
                 let entries: Vec<(DescriptorLocation, Stored)> = values
                     .into_iter()
                     .map(|(place, term)| (place, Stored::Scalar(at, term)))
                     .collect();
-                match writes.binary_search_by_key(&at, |&(position, _)| position) {
-                    Ok(index) => writes[index].1.extend(entries),
-                    Err(index) => writes.insert(index, (at, entries)),
-                }
+                writes.push((at, entries));
             }
         }
         for (at, captured) in terminal_resident_value_transfers(machine, row).ok()? {
