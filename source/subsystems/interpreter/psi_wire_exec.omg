@@ -2302,9 +2302,7 @@ public machine eval_simple_op(
         index: u64,
         projection: u64,
         width: u64
-    ) -> u64
-        terminates?
-    {
+    ) -> u64 {
         let offset: u64 = projection & 16777215;
         let element_size: u64 = (projection >> 24) & 65535;
         let stride: u64 = match element_size > 0 {
