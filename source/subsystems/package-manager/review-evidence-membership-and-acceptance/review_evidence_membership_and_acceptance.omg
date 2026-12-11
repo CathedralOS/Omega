@@ -500,24 +500,26 @@ machine perm_rows_bsearch(
     rows: @[PermRow],
     target: PermRow,
     lo: u64,
-    hi: u64,
-    rem: u64
+    span: u64
 ) -> bool
-    requires hi <= rows.length, lo <= hi
-    terminates by rem
+    requires lo <= rows.length
+    requires span <= rows.length - lo
+    terminates by span
 {
-    transition lo < hi && rem > 0 {
+    transition span > 0 {
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2;
-            transition lo <= mid && mid < hi {
+            let span_minus_one: u64 = span - 1;
+            let half: u64 = span / 2;
+            match half <= span_minus_one && half < rows.length - lo {
                 true -> {
+                    let mid: u64 = lo + half;
                     let v: PermRow = rows[mid];
                     match perm_row_eq(v, target) {
                         true -> true,
                         false ->
                             match perm_row_less(v, target) {
-                                true -> perm_rows_bsearch(rows, target, mid + 1, hi, rem - 1),
-                                false -> perm_rows_bsearch(rows, target, lo, mid, rem - 1)
+                                true -> perm_rows_bsearch(rows, target, mid + 1, span_minus_one - half),
+                                false -> perm_rows_bsearch(rows, target, lo, half)
                             }
                     }
                 },
@@ -544,7 +546,7 @@ machine count_unaccepted_components(
             let next_acc: u64 = match row.is_component {
                 true -> {
                     let present: bool = match accepted_sorted {
-                        true -> perm_rows_bsearch(accepted, row, 0, accepted.length, accepted.length),
+                        true -> perm_rows_bsearch(accepted, row, 0, accepted.length),
                         false -> perm_rows_contains_linear(accepted, row, 0)
                     };
                     match present {

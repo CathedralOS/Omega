@@ -485,18 +485,19 @@ machine write_fill_loop(
     start: u64,
     idx: u64,
     count: u64,
-    fill: u8,
-    rem: u64
+    fill: u8
 ) -> u64
-    terminates by rem
+    requires idx <= count
+    requires count <= 256u64
+    terminates by count - idx
 {
-    transition (rem > 0u64 && idx < count && start <= 256u64 && idx < 256u64) {
+    transition (idx < count && start <= 256u64 && idx < 256u64) {
         true -> {
             let slot: u64 = start + idx;
             transition (slot < 256u64) {
                 true -> {
                     enc.buf[slot] = fill;
-                    write_fill_loop(enc, start, idx + 1u64, count, fill, rem - 1u64)
+                    write_fill_loop(enc, start, idx + 1u64, count, fill)
                 },
                 false -> {
                     0u64
@@ -540,7 +541,7 @@ public machine encoder_fixed_fill(
                             let ok: bool = ensure_capacity(enc, req);
                             transition (ok) {
                                 true -> {
-                                    _ = write_fill_loop(enc, cur_len, 0u64, count, fill, 256u64);
+                                    _ = write_fill_loop(enc, cur_len, 0u64, count, fill);
                                     enc.len = req;
                                     0u64
                                 },

@@ -35,7 +35,9 @@ public data BatchRequestIdentity [copy] {
 machine min_u64(
     a: u64,
     b: u64
-) -> u64 {
+) -> u64
+    ensures result <= b
+{
     transition (a <= b) {
         true -> a,
         false -> b
@@ -149,17 +151,18 @@ machine verify_sorted_names_loop(
     listed: @[u64; 8],
     closed: @[u64; 8],
     count: u64,
-    idx: u64,
-    rem: u64
+    idx: u64
 ) -> u64
-    terminates by rem
+    requires count <= 8u64
+    requires idx <= count
+    terminates by count - idx
 {
-    transition (rem == 0u64 || idx >= count || idx >= 8u64) {
+    transition (idx >= count || idx >= 8u64) {
         true -> STATUS_OK,
         false -> {
             transition (listed[idx] != closed[idx]) {
                 true -> ERR_SOURCE_CHANGED,
-                false -> verify_sorted_names_loop(listed, closed, count, idx + 1u64, rem - 1u64)
+                false -> verify_sorted_names_loop(listed, closed, count, idx + 1u64)
             }
         }
     }
@@ -180,7 +183,7 @@ public machine verify_directory_member_names(
                 true -> STATUS_OK,
                 false -> {
                     let capped: u64 = min_u64(listed_len, 8u64);
-                    verify_sorted_names_loop(listed, closed, capped, 0u64, capped)
+                    verify_sorted_names_loop(listed, closed, capped, 0u64)
                 }
             }
         }

@@ -71,7 +71,9 @@ public data OldSourceRecoveryResult [copy] {
 machine min_u64(
     a: u64,
     b: u64
-) -> u64 {
+) -> u64
+    ensures result <= b
+{
     transition (a <= b) {
         true -> a,
         false -> b
@@ -98,12 +100,13 @@ machine prepare_decisions_loop(
     total_bytes: u64,
     blocked: bool,
     resolutions: u64,
-    reads: u64,
-    rem: u64
+    reads: u64
 ) -> DecisionsOutcome
-    terminates by rem
+    requires count <= 8u64
+    requires idx <= count
+    terminates by count - idx
 {
-    transition (rem == 0u64 || idx >= count || idx >= 8u64) {
+    transition (idx >= count || idx >= 8u64) {
         true -> DecisionsOutcome {
                 status: STATUS_OK,
                 blocked: blocked,
@@ -167,8 +170,7 @@ machine prepare_decisions_loop(
                                                 next_bytes,
                                                 blocked || is_unresolved || is_rejected,
                                                 (resolutions & 15u64) + res_inc,
-                                                (reads & 15u64) + 1u64,
-                                                rem - 1u64
+                                                (reads & 15u64) + 1u64
                                             )
                                         }
                                     }
@@ -190,7 +192,7 @@ public machine prepare_change_decisions(
     byte_limit: u64
 ) -> DecisionsOutcome {
     let capped: u64 = min_u64(count, 8u64);
-    prepare_decisions_loop(rows, capped, 0u64, resume, byte_limit, 0u64, false, 0u64, 0u64, capped)
+    prepare_decisions_loop(rows, capped, 0u64, resume, byte_limit, 0u64, false, 0u64, 0u64)
 }
 
 machine source_diff_budget_loop(
@@ -200,12 +202,13 @@ machine source_diff_budget_loop(
     byte_limit: u64,
     doc_bytes: u64,
     appended: u64,
-    fallbacks: u64,
-    rem: u64
+    fallbacks: u64
 ) -> SourceDiffBudgetOutcome
-    terminates by rem
+    requires count <= 8u64
+    requires idx <= count
+    terminates by count - idx
 {
-    transition (rem == 0u64 || idx >= count || idx >= 8u64) {
+    transition (idx >= count || idx >= 8u64) {
         true -> SourceDiffBudgetOutcome {
                 document_bytes: doc_bytes,
                 appended_patches: appended,
@@ -216,12 +219,12 @@ machine source_diff_budget_loop(
             let patch_add: u64 = row.patch_bytes & 16777215u64;
             let with_patch: u64 = (doc_bytes & 16777215u64) + patch_add;
             transition (row.patch_ok && with_patch <= byte_limit) {
-                true -> source_diff_budget_loop(rows, count, idx + 1u64, byte_limit, with_patch, (appended & 15u64) + 1u64, fallbacks, rem - 1u64),
+                true -> source_diff_budget_loop(rows, count, idx + 1u64, byte_limit, with_patch, (appended & 15u64) + 1u64, fallbacks),
                 false -> {
                     let fb_add: u64 = row.fallback_bytes & 16777215u64;
                     let with_fb: u64 = (doc_bytes & 16777215u64) + fb_add;
                     let next_doc: u64 = select_u64(with_fb <= byte_limit, with_fb, doc_bytes);
-                    source_diff_budget_loop(rows, count, idx + 1u64, byte_limit, next_doc, appended, (fallbacks & 15u64) + 1u64, rem - 1u64)
+                    source_diff_budget_loop(rows, count, idx + 1u64, byte_limit, next_doc, appended, (fallbacks & 15u64) + 1u64)
                 }
             }
         }
@@ -236,7 +239,7 @@ public machine budget_source_diff_document(
     byte_limit: u64
 ) -> SourceDiffBudgetOutcome {
     let capped: u64 = min_u64(count, 8u64);
-    source_diff_budget_loop(rows, capped, 0u64, byte_limit, header_bytes & 16777215u64, 0u64, 0u64, capped)
+    source_diff_budget_loop(rows, capped, 0u64, byte_limit, header_bytes & 16777215u64, 0u64, 0u64)
 }
 
 // Mirrors `old_sources.rs::recover` baseline custody routing and post-check.

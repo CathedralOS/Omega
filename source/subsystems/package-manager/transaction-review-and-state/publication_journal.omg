@@ -583,14 +583,13 @@ machine append_bytes(
 machine fill_decimal_digits_loop(
     remaining_value: u64,
     scratch: @mutable [u8; 20],
-    write_cursor: u64,
-    fuel: u64
+    write_cursor: u64
 ) -> u64
     requires write_cursor <= 20u64
     ensures result <= 20u64
-    terminates by fuel
+    terminates by write_cursor
 {
-    transition fuel == 0u64 || write_cursor == 0u64 {
+    transition write_cursor == 0u64 {
         true -> write_cursor,
         false -> {
             let next_cursor: u64 = write_cursor - 1u64;
@@ -599,7 +598,7 @@ machine fill_decimal_digits_loop(
             let quotient: u64 = remaining_value / 10u64;
             match quotient == 0u64 {
                 true -> next_cursor,
-                false -> fill_decimal_digits_loop(quotient, scratch, next_cursor, fuel - 1u64)
+                false -> fill_decimal_digits_loop(quotient, scratch, next_cursor)
             }
         }
     }
@@ -611,7 +610,7 @@ machine decimal_digit_count(
     ensures result <= 20u64
 {
     mutable scratch: [u8; 20];
-    let start_index: u64 = fill_decimal_digits_loop(value, @mutable scratch, 20u64, 20u64);
+    let start_index: u64 = fill_decimal_digits_loop(value, @mutable scratch, 20u64);
     20u64 - start_index
 }
 
@@ -623,7 +622,7 @@ machine append_payload_row(
 ) -> u64 {
     let after_prefix: u64 = append_bytes(destination, cursor_offset, prefix);
     mutable decimal_scratch: [u8; 20];
-    let start_index: u64 = fill_decimal_digits_loop(payload.length, @mutable decimal_scratch, 20u64, 20u64);
+    let start_index: u64 = fill_decimal_digits_loop(payload.length, @mutable decimal_scratch, 20u64);
     let after_decimal: u64 = append_bytes(destination, after_prefix, @decimal_scratch[start_index..20u64]);
     let newline_slice: [u8; 1] = [NEWLINE_BYTE];
     let after_length_nl: u64 = append_bytes(destination, after_decimal, @newline_slice[..]);
