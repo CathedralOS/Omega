@@ -23,25 +23,25 @@ public data StructuralParamLookup [copy] {
 
 machine paths_equal_step(
     segments: @[u64],
-    a_start: u64,
-    b: @[u64],
-    b_start: u64,
-    idx: u64,
-    len: u64
+    left_start: u64,
+    right: @[u64],
+    right_start: u64,
+    segment_index: u64,
+    length: u64
 ) -> bool
-    requires a_start <= segments.length
-    requires len <= segments.length - a_start
-    requires b_start <= b.length
-    requires len <= b.length - b_start
-    requires idx <= len
-    terminates?
+    requires left_start <= segments.length
+    requires length <= segments.length - left_start
+    requires right_start <= right.length
+    requires length <= right.length - right_start
+    requires segment_index <= length
+    terminates by length - segment_index
 {
-    transition idx == len {
+    transition segment_index == length {
         true -> true,
         false -> {
-            transition segments[a_start + idx] != b[b_start + idx] {
+            transition segments[left_start + segment_index] != right[right_start + segment_index] {
                 true -> false,
-                false -> paths_equal_step(segments, a_start, b, b_start, idx + 1u64, len)
+                false -> paths_equal_step(segments, left_start, right, right_start, segment_index + 1u64, length)
             }
         }
     }
@@ -54,7 +54,6 @@ machine region_matches_path(
     target_len: u64
 ) -> bool
     requires target_len <= target_path.length
-    terminates?
 {
     transition row.path_len != target_len {
         true -> false,
@@ -74,7 +73,7 @@ machine region_matches_path(
 
 machine collect_matching_regions_step(
     regions: @[ReferenceRegionRow],
-    idx: u64,
+    region_index: u64,
     regions_len: u64,
     segments: @[u64],
     target_path: @[u64],
@@ -82,24 +81,33 @@ machine collect_matching_regions_step(
     out_indices: @mutable [u64],
     out_len: u64
 ) -> u64
-    requires idx <= regions_len
+    requires region_index <= regions_len
     requires regions_len <= regions.length
     requires target_len <= target_path.length
     requires out_len <= out_indices.length
-    terminates?
+    terminates by regions_len - region_index
 {
-    transition idx == regions_len {
+    transition region_index == regions_len {
         true -> out_len,
         false -> {
-            let row: ReferenceRegionRow = regions[idx];
+            let row: ReferenceRegionRow = regions[region_index];
             transition region_matches_path(row, segments, target_path, target_len) {
-                false -> collect_matching_regions_step(regions, idx + 1u64, regions_len, segments, target_path, target_len, out_indices, out_len),
+                false -> collect_matching_regions_step(regions, region_index + 1u64, regions_len, segments, target_path, target_len, out_indices, out_len),
                 true -> {
                     transition out_len < out_indices.length {
                         false -> out_len,
                         true -> {
-                            out_indices[out_len] = idx;
-                            collect_matching_regions_step(regions, idx + 1u64, regions_len, segments, target_path, target_len, out_indices, out_len + 1u64)
+                            out_indices[out_len] = region_index;
+                            collect_matching_regions_step(
+                                regions,
+                                region_index + 1u64,
+                                regions_len,
+                                segments,
+                                target_path,
+                                target_len,
+                                out_indices,
+                                out_len + 1u64
+                            )
                         }
                     }
                 }
@@ -126,7 +134,6 @@ public machine collect_reference_regions_for_path(
 ) -> u64
     requires regions_len <= regions.length
     requires target_len <= target_path.length
-    terminates?
 {
     collect_matching_regions_step(regions, 0u64, regions_len, segments, target_path, target_len, out_indices, 0u64)
 }

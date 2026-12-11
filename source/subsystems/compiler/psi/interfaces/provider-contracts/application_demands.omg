@@ -12,26 +12,26 @@ public data ScopedDemandsResult [copy] {
 
 machine insert_sorted_step(
     rows: @mutable [|app|::BoundaryApplicationDemand],
-    pos: u64
+    position: u64
 ) -> bool
-    requires pos < rows.length
-    terminates?
+    requires position < rows.length
+    terminates by position
 {
-    transition pos == 0u64 {
+    transition position == 0u64 {
         true -> true,
         false -> {
-            let prev: u64 = pos - 1u64;
-            let a: |app|::BoundaryApplicationDemand = rows[prev];
-            let b: |app|::BoundaryApplicationDemand = rows[pos];
-            transition a.terminal_operation == b.terminal_operation {
+            let previous_index: u64 = position - 1u64;
+            let previous_row: |app|::BoundaryApplicationDemand = rows[previous_index];
+            let current_row: |app|::BoundaryApplicationDemand = rows[position];
+            transition previous_row.terminal_operation == current_row.terminal_operation {
                 true -> false,
                 false -> {
-                    transition a.terminal_operation < b.terminal_operation {
+                    transition previous_row.terminal_operation < current_row.terminal_operation {
                         true -> true,
                         false -> {
-                            rows[prev] = b;
-                            rows[pos] = a;
-                            insert_sorted_step(rows, prev)
+                            rows[previous_index] = current_row;
+                            rows[position] = previous_row;
+                            insert_sorted_step(rows, previous_index)
                         }
                     }
                 }
@@ -42,22 +42,22 @@ machine insert_sorted_step(
 
 machine build_scoped_step(
     input: @[|app|::BoundaryApplicationDemand],
-    idx: u64,
-    len: u64,
-    out: @mutable [|app|::BoundaryApplicationDemand]
+    demand_index: u64,
+    length: u64,
+    output: @mutable [|app|::BoundaryApplicationDemand]
 ) -> bool
-    requires idx <= len
-    requires len <= input.length
-    requires len <= out.length
-    terminates?
+    requires demand_index <= length
+    requires length <= input.length
+    requires length <= output.length
+    terminates by length - demand_index
 {
-    transition idx == len {
+    transition demand_index == length {
         true -> true,
         false -> {
-            out[idx] = input[idx];
-            transition insert_sorted_step(out, idx) {
+            output[demand_index] = input[demand_index];
+            transition insert_sorted_step(output, demand_index) {
                 false -> false,
-                true -> build_scoped_step(input, idx + 1u64, len, out)
+                true -> build_scoped_step(input, demand_index + 1u64, length, output)
             }
         }
     }
@@ -68,20 +68,19 @@ public machine build_scoped_demands(
     terminal_psi_lo: u64,
     terminal_psi_hi: u64,
     input: @[|app|::BoundaryApplicationDemand],
-    len: u64
+    length: u64
 ) -> ScopedDemandsResult
-    requires len <= input.length
-    requires len <= 16u64
-    terminates?
+    requires length <= input.length
+    requires length <= 16u64
 {
     mutable rows: [|app|::BoundaryApplicationDemand; 16];
-    let ok: bool = build_scoped_step(input, 0u64, len, @mutable rows[..]);
+    let ok: bool = build_scoped_step(input, 0u64, length, @mutable rows[..]);
     ScopedDemandsResult {
         ok: ok,
         terminal_psi_lo: terminal_psi_lo,
         terminal_psi_hi: terminal_psi_hi,
         len: match ok {
-            true -> len,
+            true -> length,
             false -> 0u64
         },
         rows: rows

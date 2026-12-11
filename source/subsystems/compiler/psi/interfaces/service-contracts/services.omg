@@ -24,20 +24,20 @@ public const NOT_FOUND: u64 = 18446744073709551615u64;
 
 machine find_service_step(
     services: @[ServiceDeclaration],
-    idx: u64,
+    service_index: u64,
     len: u64,
     id: u64
 ) -> u64
-    requires idx <= len
+    requires service_index <= len
     requires len <= services.length
-    terminates?
+    terminates by len - service_index
 {
-    transition idx == len {
+    transition service_index == len {
         true -> NOT_FOUND,
         false -> {
-            transition services[idx].id == id {
-                true -> idx,
-                false -> find_service_step(services, idx + 1u64, len, id)
+            transition services[service_index].id == id {
+                true -> service_index,
+                false -> find_service_step(services, service_index + 1u64, len, id)
             }
         }
     }
@@ -49,7 +49,6 @@ public machine find_service(
     id: u64
 ) -> u64
     requires len <= services.length
-    terminates?
 {
     find_service_step(services, 0u64, len, id)
 }
@@ -60,7 +59,6 @@ public machine service_has_unique_declaration(
     id: u64
 ) -> bool
     requires len <= services.length
-    terminates?
 {
     let first: u64 = find_service_step(services, 0u64, len, id);
     transition first < len {

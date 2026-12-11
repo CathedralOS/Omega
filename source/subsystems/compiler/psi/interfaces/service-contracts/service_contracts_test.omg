@@ -5,17 +5,16 @@ use reach_applications.omg as reach;
 
 public trait PsiInterfacesServiceContractsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
-    cond: bool
+    condition: bool
 )
     crashes? Trap
     reaches none
 {
-    transition cond {
+    transition condition {
         true -> {
         },
         _ -> {
@@ -27,7 +26,6 @@ machine require_true(
 machine schema_join_and_services_test()
     satisfies PsiInterfacesServiceContractsTests::run
     crashes? Trap
-    terminates?
 {
     mutable existing: [|sch|::ServiceSchemaRow; 2];
     existing[0u64] = |sch|::ServiceSchemaRow {
@@ -97,7 +95,6 @@ machine schema_join_and_services_test()
 machine non_observation_walk_test()
     satisfies PsiInterfacesServiceContractsTests::run
     crashes? Trap
-    terminates?
 {
     // Types: 1 = Primitive, 2 = Record with live write-only byte view, 3 = Record with erased write-only byte view,
     // 4 = Empty fixed array of 2 (must NOT require non-observation), 5 = Non-empty fixed array of 2 (MUST require).
@@ -213,7 +210,6 @@ machine non_observation_walk_test()
 machine reach_parameter_slot_and_arg_identity_test()
     satisfies PsiInterfacesServiceContractsTests::run
     crashes? Trap
-    terminates?
 {
     let s0: |reach|::ReachParameterSlot = |reach|::resolve_reach_parameter_slot(true, 2u64, 3u64, 1u64);
     let s1: |reach|::ReachParameterSlot = |reach|::resolve_reach_parameter_slot(true, 2u64, 3u64, 4u64);

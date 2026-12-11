@@ -58,21 +58,21 @@ public machine arg_valid(
 
 machine exact_args_step(
     args: @[BoundaryApplicationArg],
-    idx: u64,
-    len: u64
+    argument_index: u64,
+    length: u64
 ) -> bool
-    requires idx <= len
-    requires len <= args.length
-    terminates?
+    requires argument_index <= length
+    requires length <= args.length
+    terminates by length - argument_index
 {
-    transition idx == len {
+    transition argument_index == length {
         true -> true,
         false -> {
-            let a: BoundaryApplicationArg = args[idx];
-            let ord: u64 = a.binder_ordinal as u64;
-            transition ord == idx && arg_valid(a) {
+            let argument: BoundaryApplicationArg = args[argument_index];
+            let ordinal: u64 = argument.binder_ordinal as u64;
+            transition ordinal == argument_index && arg_valid(argument) {
                 false -> false,
-                true -> exact_args_step(args, idx + 1u64, len)
+                true -> exact_args_step(args, argument_index + 1u64, length)
             }
         }
     }
@@ -81,14 +81,13 @@ machine exact_args_step(
 // Mirrors `BoundaryApplication::exact`: non-empty, valid arguments in exact contiguous 0..len binder order.
 public machine boundary_application_exact_valid(
     args: @[BoundaryApplicationArg],
-    len: u64
+    length: u64
 ) -> bool
-    requires len <= args.length
-    terminates?
+    requires length <= args.length
 {
-    transition len == 0u64 {
+    transition length == 0u64 {
         true -> false,
-        false -> exact_args_step(args, 0u64, len)
+        false -> exact_args_step(args, 0u64, length)
     }
 }
 
@@ -102,23 +101,23 @@ public data BoundaryApplicationDemand [copy] {
 
 machine machines_sorted_step(
     machines: @[u64],
-    idx: u64,
-    len: u64
+    machine_index: u64,
+    length: u64
 ) -> bool
-    requires idx <= len
-    requires len <= machines.length
-    terminates?
+    requires machine_index <= length
+    requires length <= machines.length
+    terminates by length - machine_index
 {
-    transition idx == len {
+    transition machine_index == length {
         true -> true,
         false -> {
-            let next: u64 = idx + 1u64;
-            transition next == len {
+            let next_index: u64 = machine_index + 1u64;
+            transition next_index == length {
                 true -> true,
                 false -> {
-                    transition machines[idx] <= machines[next] {
+                    transition machines[machine_index] <= machines[next_index] {
                         false -> false,
-                        true -> machines_sorted_step(machines, next, len)
+                        true -> machines_sorted_step(machines, next_index, length)
                     }
                 }
             }
@@ -128,23 +127,23 @@ machine machines_sorted_step(
 
 machine demands_strictly_ordered_step(
     demands: @[BoundaryApplicationDemand],
-    idx: u64,
-    len: u64
+    demand_index: u64,
+    length: u64
 ) -> bool
-    requires idx <= len
-    requires len <= demands.length
-    terminates?
+    requires demand_index <= length
+    requires length <= demands.length
+    terminates by length - demand_index
 {
-    transition idx == len {
+    transition demand_index == length {
         true -> true,
         false -> {
-            let next: u64 = idx + 1u64;
-            transition next == len {
+            let next_index: u64 = demand_index + 1u64;
+            transition next_index == length {
                 true -> true,
                 false -> {
-                    transition demands[idx].terminal_operation < demands[next].terminal_operation {
+                    transition demands[demand_index].terminal_operation < demands[next_index].terminal_operation {
                         false -> false,
-                        true -> demands_strictly_ordered_step(demands, next, len)
+                        true -> demands_strictly_ordered_step(demands, next_index, length)
                     }
                 }
             }
@@ -154,20 +153,18 @@ machine demands_strictly_ordered_step(
 
 public machine demands_catalog_strictly_ordered(
     demands: @[BoundaryApplicationDemand],
-    len: u64
+    length: u64
 ) -> bool
-    requires len <= demands.length
-    terminates?
+    requires length <= demands.length
 {
-    demands_strictly_ordered_step(demands, 0u64, len)
+    demands_strictly_ordered_step(demands, 0u64, length)
 }
 
 public machine machine_roster_sorted(
     machines: @[u64],
-    len: u64
+    length: u64
 ) -> bool
-    requires len <= machines.length
-    terminates?
+    requires length <= machines.length
 {
-    machines_sorted_step(machines, 0u64, len)
+    machines_sorted_step(machines, 0u64, length)
 }
