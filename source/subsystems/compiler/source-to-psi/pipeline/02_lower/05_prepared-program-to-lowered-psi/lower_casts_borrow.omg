@@ -3708,6 +3708,10 @@ public machine lower_borrow_arg(
     {
         let pos: u64 = |lcor|::tok_abs_start(ts, i, base);
         let field: |lcor|::ExprResult = lower_field_read_mode(src, prog, ts, i, base, want_bty, false, true, ir);
+        let target: u16 = match want_bty == |fir|::TY_NONE {
+            true -> field.type_id,
+            _ -> want_bty
+        };
         let elem: u16 = match field.val_id > 0 && field.val_id < |fir|::MAX_VALS {
             true -> ir.val_elem_types[field.val_id],
             _ -> |fir|::TY_NONE
@@ -3749,7 +3753,7 @@ public machine lower_borrow_arg(
         // Call completion ends the child loan. The original descriptor remains
         // installed in its field, including when a later argument replaces it.
         transition stored && captured < |fir|::MAX_PLACES {
-            true -> emit_reborrow_arg(prog, field.next_tok, captured, want_bty, pos, ir),
+            true -> emit_reborrow_arg(prog, field.next_tok, captured, target, pos, ir),
             _ -> |lcor|::err_expr_d(ir, 125, pos)
         }
     }
@@ -4490,7 +4494,10 @@ machine lower_field_read_mode(
             terminates?
         {
             let field_ty: u16 = |fir|::strip_domains(prog, fp.type_id);
-            let wanted: u16 = |fir|::strip_domains(prog, expected_ty);
+            let wanted: u16 = match expected_ty == |fir|::TY_NONE {
+                true -> field_ty,
+                _ -> |fir|::strip_domains(prog, expected_ty)
+            };
             let root_ty: u16 = |fir|::strip_domains(prog, ir.places[pid].type_id);
             let suffix: u16 = |lcor|::tok_kind(ts, fp.next_tok);
             transition {
