@@ -572,6 +572,97 @@ public machine write_err_u64(
     }
 }
 
+public machine report_err_source_context(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    cs: @|cst|::CheckState
+)
+    reaches |process_authority|::StandardError
+    terminates?
+{
+    let pos: u64 = match cs.err_kind != 0 {
+        true -> cs.err_pos,
+        _ ->
+            match !ir.ok || ir.err_kind != 0 {
+                true -> ir.err_pos,
+                _ ->
+                    match !prog.ok || prog.err_kind != 0 {
+                        true -> prog.err_pos,
+                        _ -> 0
+                    }
+            }
+    };
+    let did: u64 = ir.decl_id;
+    let has_decl: bool = did > 0 && did <= prog.decl_count && did < |arena|::MAX_DECLS;
+    let has_pos: bool = pos < src.length;
+    transition has_decl || has_pos {
+        true -> emit_ctx(src, prog, did, has_decl, pos, has_pos),
+        _ -> {
+        }
+    }
+    machine emit_ctx(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        did: u64,
+        has_decl: bool,
+        pos: u64,
+        has_pos: bool
+    )
+        reaches |process_authority|::StandardError
+        terminates?
+    {
+        |stderr_svc|::ErrorConsole::write("note: in ");
+        match has_decl && did < |arena|::MAX_DECLS {
+            true -> write_decl_name(src, prog, did),
+            _ -> |stderr_svc|::ErrorConsole::write("<unknown>")
+        };
+        |stderr_svc|::ErrorConsole::write(" at \"");
+        match has_pos && pos < src.length {
+            true -> write_snip(src, pos, 0),
+            _ -> {
+            }
+        };
+        |stderr_svc|::ErrorConsole::write("\"\n");
+    }
+    machine write_decl_name(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        did: u64
+    )
+        requires did < |arena|::MAX_DECLS
+        reaches |process_authority|::StandardError
+        terminates?
+    {
+        let ns: u64 = prog.decls[did].name_start;
+        let nl: u64 = prog.decls[did].name_len;
+        transition nl > 0 && ns <= src.length && nl <= src.length - ns {
+            true -> |stderr_svc|::ErrorConsole::write(@src[ns..ns + nl]),
+            _ -> |stderr_svc|::ErrorConsole::write("<anon>")
+        }
+    }
+    machine write_snip(
+        src: @[u8],
+        pos: u64,
+        k: u64
+    )
+        requires pos < src.length
+        reaches |process_authority|::StandardError
+        terminates?
+    {
+        transition k < 48 && k < src.length - pos {
+            true -> {
+                let b: u8 = src[pos + k];
+                let ch: [u8; 1] = [match b >= 32 && b < 127 && b != 34 { true -> b, _ -> 32 }];
+                |stderr_svc|::ErrorConsole::write(@ch[..]);
+                write_snip(src, pos, k + 1)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
 public machine report_err_compiler_fail(
     cmd_name: @[u8],
     path: @[u8],
