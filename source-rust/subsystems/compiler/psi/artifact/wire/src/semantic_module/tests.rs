@@ -11,4 +11,5 @@ mod numeric_intrinsic_tests;
 mod opaque_value_tests;
 mod reference_transport_tests;
 mod routed_scalar_tests;
+mod scalar_leaf_type_tests;
 mod scalar_predicate_definition_tests;

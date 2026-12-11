@@ -443,10 +443,26 @@ impl GoalFreeScalarLeafSemantics {
     }
 }
 
-pub fn goal_free_scalar_leaf_semantics(
+/// Check the declared operand and result types of a goal-free scalar leaf
+/// without constructing its denotation. Other operations have their own rules.
+pub fn validate_goal_free_scalar_leaf_types(
     operation: &Operation,
     value_types: &dyn ValueTypes,
-) -> Result<Option<GoalFreeScalarLeafSemantics>, OperationSemanticError> {
+) -> Result<(), OperationSemanticError> {
+    checked_goal_free_scalar_leaf(operation, value_types).map(|_| ())
+}
+
+struct CheckedGoalFreeScalarLeaf<'operation> {
+    tag: OperationSemanticTag,
+    schema: GoalFreeScalarLeafSchema,
+    operands: ValidatedLeafOperands,
+    result: &'operation terminal_psi::ValueDeclaration,
+}
+
+fn checked_goal_free_scalar_leaf<'operation>(
+    operation: &'operation Operation,
+    value_types: &dyn ValueTypes,
+) -> Result<Option<CheckedGoalFreeScalarLeaf<'operation>>, OperationSemanticError> {
     let row = operation_semantic_row(&operation.kind)?;
     let Some(schema) = row.goal_free_scalar_leaf else {
         return Ok(None);
@@ -458,9 +474,30 @@ pub fn goal_free_scalar_leaf_semantics(
         .scalar_ref()
         .ok_or(OperationSemanticError::MissingScalarResult(row.tag))?;
     validate_result_shape(row.tag, schema.result, result.scalar_type)?;
-    let validated =
+    let operands =
         validate_operand_shape(row.tag, schema, inputs, result.scalar_type, value_types)?;
-    let denotation = denotation_term(row.tag, schema, validated, result.scalar_type)?;
+    Ok(Some(CheckedGoalFreeScalarLeaf {
+        tag: row.tag,
+        schema,
+        operands,
+        result,
+    }))
+}
+
+pub fn goal_free_scalar_leaf_semantics(
+    operation: &Operation,
+    value_types: &dyn ValueTypes,
+) -> Result<Option<GoalFreeScalarLeafSemantics>, OperationSemanticError> {
+    let Some(CheckedGoalFreeScalarLeaf {
+        tag,
+        schema,
+        operands,
+        result,
+    }) = checked_goal_free_scalar_leaf(operation, value_types)?
+    else {
+        return Ok(None);
+    };
+    let denotation = denotation_term(tag, schema, operands, result.scalar_type)?;
     Ok(Some(GoalFreeScalarLeafSemantics {
         result_equation: Proposition::Equal(
             ScalarTerm::value(result.id, result.scalar_type),

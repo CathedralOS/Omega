@@ -714,6 +714,19 @@ pub(in crate::foundation_validation) fn validate_operation_foundation(
             if !matches!(operation.result, OperationResult::Scalar(_)) {
                 return malformed("scalar operation declares a Unit result");
             }
+            terminal_semantics::validate_goal_free_scalar_leaf_types(operation, scalar_index)
+                .map_err(|error| {
+                    use terminal_semantics::OperationSemanticError;
+                    CodecError::MalformedStructuralFoundation(match error {
+                        OperationSemanticError::UnknownValue(_) => {
+                            "scalar leaf operand has no unique declared value"
+                        }
+                        OperationSemanticError::ResultShapeMismatch(_) => {
+                            "scalar leaf result type disagrees with its operation"
+                        }
+                        _ => "scalar leaf operand types disagree with its operation",
+                    })
+                })?;
         }
     }
     Ok(())

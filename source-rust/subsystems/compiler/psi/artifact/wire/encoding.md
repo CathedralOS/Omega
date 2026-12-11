@@ -1171,6 +1171,12 @@ declaration; 2 + structural operation result), the `u8` operation tag, that
 tag's fields, and a trailing `u8` possibly-suspending crossing flag (1 adds a
 crossing id binding the call-side suspension demand; 0 records none).
 
+For goal-free scalar leaves, each operand value ID must resolve to a unique
+scalar declaration in the machine. The operand and result types must satisfy
+the operation's scalar schema. For example, integer equality accepts different
+computational integer carriers and has a boolean result. Wrapping integer
+addition requires both operands and the result to share an integer carrier.
+
 <!-- operation-tags -->
 | Tag | Operation | Fields after the tag |
 | --- | --- | --- |
