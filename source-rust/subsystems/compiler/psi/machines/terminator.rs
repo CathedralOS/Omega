@@ -116,7 +116,37 @@ impl Terminator {
         &self,
         include: impl Fn(&StructuralArgument) -> bool,
     ) -> Vec<crate::OperationProjection<'_>> {
-        let mut projections = Vec::new();
+        let head_capacity = match self {
+            Self::InvokeNoNormal {
+                structural_arguments,
+                ..
+            }
+            | Self::ExternalCompletion {
+                structural_arguments,
+                ..
+            } => structural_arguments.len(),
+            Self::StructuralCase { .. }
+            | Self::EliminateEmpty { .. }
+            | Self::ReturnStructural { .. }
+            | Self::PrivilegeExit {
+                restored_registers: Some(_),
+                ..
+            } => 1,
+            Self::Jump { .. }
+            | Self::Conditional { .. }
+            | Self::Return { .. }
+            | Self::ReturnUnit { .. }
+            | Self::Crash { .. }
+            | Self::PrivilegeExit {
+                restored_registers: None,
+                ..
+            } => 0,
+        };
+        let successor_capacity: usize = self
+            .successors()
+            .map(|edge| edge.structural_arguments.len())
+            .sum();
+        let mut projections = Vec::with_capacity(head_capacity + successor_capacity);
         fn argument(argument: &StructuralArgument) -> crate::OperationProjection<'_> {
             crate::OperationProjection {
                 field: None,
@@ -190,13 +220,20 @@ impl Terminator {
         include: impl Fn(&StructuralArgument) -> bool,
     ) -> Vec<crate::OperationProjection<'_>> {
         let mut projections = self.execution_storage_uses_with_arguments(include);
-        for (_, actions) in self.cleanup_rosters() {
-            for action in actions {
-                projections.push(crate::OperationProjection {
-                    field: None,
-                    root: action.place(),
-                    path: action.path(),
-                });
+        let cleanup_count: usize = self
+            .cleanup_rosters()
+            .map(|(_, actions)| actions.len())
+            .sum();
+        if cleanup_count > 0 {
+            projections.reserve(cleanup_count);
+            for (_, actions) in self.cleanup_rosters() {
+                for action in actions {
+                    projections.push(crate::OperationProjection {
+                        field: None,
+                        root: action.place(),
+                        path: action.path(),
+                    });
+                }
             }
         }
         projections

@@ -66,7 +66,6 @@ public machine cycle_rank_values_valid(
     values: RankSpan
 ) -> bool
     requires block_ranks_count <= block_ranks.length
-    terminates?
 {
     transition block_ranks_count == 0u64 {
         true -> false,
@@ -105,7 +104,6 @@ public machine cycle_scalar_rank_value_valid(
     values: RankSpan
 ) -> bool
     requires block_ranks_count <= block_ranks.length
-    terminates?
 {
     values.len == 1u64 && cycle_rank_values_valid(rank_values, block_ranks, block_ranks_count, values)
 }
@@ -143,9 +141,7 @@ machine rank_value_spans_equal(
     left_span: RankSpan,
     right_values: @[TerminalIntegerRankValue],
     right_span: RankSpan
-) -> bool
-    terminates?
-{
+) -> bool {
     let left_start: u64 = left_span.start;
     let left_length: u64 = left_span.len;
     let right_start: u64 = right_span.start;
@@ -247,7 +243,6 @@ public machine natural_cycle_eq(
     requires right_ranks_count <= right_ranks.length
     requires left_edges_count <= left_edges.length
     requires right_edges_count <= right_edges.length
-    terminates?
 {
     transition left_ranks_count != right_ranks_count || left_edges_count != right_edges_count {
         true -> false,
