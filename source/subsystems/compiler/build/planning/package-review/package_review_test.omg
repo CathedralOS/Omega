@@ -3,10 +3,13 @@
 // and `package_review.rs::reviewed_build_requests`.
 
 use {compiler_foundation}/language-core/core_vocabulary.omg as cv;
+use {compiler_foundation}/language-core/source_semantics.omg as ss;
 use {compiler_build_providers}/acceptance.omg as acc;
 use authority_review.omg as ar;
 use declaration_review.omg as dr;
+use numeric_review.omg as nr;
 use policy_and_preparations.omg as pp;
+use representations_review.omg as rr;
 
 public data PackageReviewTestBufs {
     graph: |ar|::CsrCallGraph;
@@ -394,4 +397,467 @@ public machine test_policy_inventory_target_projection_and_preparations(
     require_true(|pp|::validate_restricted_build_request_target(false, 99u64, 7u64));
     require_true(|pp|::validate_restricted_build_request_target(true, 7u64, 7u64));
     require_true(!|pp|::validate_restricted_build_request_target(true, 8u64, 7u64));
+}
+
+public machine test_numeric_review_preparation_application_and_realization(
+    bufs: @mutable PackageReviewTestBufs
+)
+    satisfies PackageReviewTests::run
+    crashes? Trap
+{
+    // 1. Intrinsic execution policy classification (`numeric.rs::numeric_execution`).
+    let c_bin: |nr|::NumericExecutionClassification = |nr|::classify_numeric_execution(|nr|::SOURCE_INTRINSIC_PRIMITIVE_FLOAT_BINARY, 1u8, 2u8, 0u8);
+    require_true(c_bin.admitted && c_bin.policy_kind == |nr|::POLICY_INTRINSIC_PRIMITIVE_FLOAT_BINARY && c_bin.payload_a == 1u8 && c_bin.payload_b == 2u8);
+    let c_neg: |nr|::NumericExecutionClassification = |nr|::classify_numeric_execution(|nr|::SOURCE_INTRINSIC_NAMED_FLOAT_NEGATION, 3u8, 0u8, 0u8);
+    require_true(c_neg.admitted && c_neg.policy_kind == |nr|::POLICY_INTRINSIC_NAMED_FLOAT_NEGATION && c_neg.payload_a == 3u8);
+    let c_conv: |nr|::NumericExecutionClassification = |nr|::classify_numeric_execution(|nr|::SOURCE_INTRINSIC_NAMED_FLOAT_CONVERSION, 1u8, 2u8, 3u8);
+    require_true(c_conv.admitted && c_conv.policy_kind == |nr|::POLICY_INTRINSIC_NAMED_FLOAT_CONVERSION && c_conv.payload_c == 3u8);
+    let c_bi: |nr|::NumericExecutionClassification = |nr|::classify_numeric_execution(|nr|::SOURCE_INTRINSIC_BUILTIN_FUNCTION, 7u8, 0u8, 0u8);
+    require_true(c_bi.admitted && c_bi.policy_kind == |nr|::POLICY_INTRINSIC_BUILTIN_FUNCTION && c_bi.payload_a == 7u8);
+    let c_bad: |nr|::NumericExecutionClassification = |nr|::classify_numeric_execution(|nr|::SOURCE_INTRINSIC_OTHER, 0u8, 0u8, 0u8);
+    require_true(!c_bad.admitted && c_bad.policy_kind == |nr|::POLICY_INTRINSIC_UNSUPPORTED);
+
+    // 2. Unique numeric application plan lookup (`Application::finish`).
+    // Pool: "alpha" (0..5), "num_add" (5..12), "zeta" (12..16).
+    let plan_pool: [u8; 16] = "alphanum_addzeta";
+    let schema_a: [u8; 32] = fill_digest(11u8);
+    let schema_b: [u8; 32] = fill_digest(22u8);
+    let prov_a: [u8; 32] = fill_digest(33u8);
+    let zero_d: [u8; 32] = fill_digest(0u8);
+    let plans: [|nr|::NumericProviderPlanRow; 5] = [
+        |nr|::NumericProviderPlanRow {
+            plan_name: |nr|::NameSpan { start: 0u64, len: 5u64 },
+            has_realizing_package: false,
+            has_provider_type_decl: false,
+            provider_type_decl: zero_d,
+            schema_decl: schema_a,
+            target_profile: 1u8
+        },
+        |nr|::NumericProviderPlanRow {
+            plan_name: |nr|::NameSpan { start: 5u64, len: 7u64 },
+            has_realizing_package: true,
+            has_provider_type_decl: false,
+            provider_type_decl: zero_d,
+            schema_decl: schema_a,
+            target_profile: 1u8
+        },
+        |nr|::NumericProviderPlanRow {
+            plan_name: |nr|::NameSpan { start: 5u64, len: 7u64 },
+            has_realizing_package: false,
+            has_provider_type_decl: false,
+            provider_type_decl: zero_d,
+            schema_decl: schema_a,
+            target_profile: 2u8
+        },
+        |nr|::NumericProviderPlanRow {
+            plan_name: |nr|::NameSpan { start: 5u64, len: 7u64 },
+            has_realizing_package: false,
+            has_provider_type_decl: true,
+            provider_type_decl: prov_a,
+            schema_decl: schema_a,
+            target_profile: 1u8
+        },
+        |nr|::NumericProviderPlanRow {
+            plan_name: |nr|::NameSpan { start: 12u64, len: 4u64 },
+            has_realizing_package: false,
+            has_provider_type_decl: false,
+            provider_type_decl: zero_d,
+            schema_decl: schema_b,
+            target_profile: 1u8
+        }
+    ];
+    let q_ok: |nr|::NumericApplicationQuery = |nr|::NumericApplicationQuery {
+        plan_name: |nr|::NameSpan { start: 5u64, len: 7u64 },
+        target_profile: 1u8,
+        has_provider_type_decl: true,
+        provider_type_decl: prov_a,
+        schema_decl: schema_a
+    };
+    let r_ok: |nr|::NumericApplicationResult = |nr|::finish_numeric_application(@plans[..], @plan_pool[..], q_ok, @plan_pool[..]);
+    require_true(r_ok.status == |nr|::NUMERIC_OK && r_ok.selected_plan_index == 3u32);
+
+    let q_miss: |nr|::NumericApplicationQuery = |nr|::NumericApplicationQuery {
+        plan_name: |nr|::NameSpan { start: 5u64, len: 7u64 },
+        target_profile: 1u8,
+        has_provider_type_decl: false,
+        provider_type_decl: zero_d,
+        schema_decl: schema_a
+    };
+    require_true(|nr|::finish_numeric_application(@plans[..], @plan_pool[..], q_miss, @plan_pool[..]).status == |nr|::NUMERIC_ERR_NO_EXACT_PLAN);
+
+    let dup_plans: [|nr|::NumericProviderPlanRow; 2] = [plans[3u64], plans[3u64]];
+    require_true(|nr|::finish_numeric_application(@dup_plans[..], @plan_pool[..], q_ok, @plan_pool[..]).status == |nr|::NUMERIC_ERR_AMBIGUOUS_PLAN);
+
+    // 3. Preparation (`numeric.rs::prepare`) and realization (`PreparedNumeric::finish`).
+    // Pool: "f32_add" (0..7), "f64_sin" (7..14), "f64_unused" (14..24).
+    let id_pool: [u8; 24] = "f32_addf64_sinf64_unused";
+    let inputs: [|nr|::NumericBoundaryInput; 4] = [
+        |nr|::NumericBoundaryInput {
+            boundary_id: 1u32,
+            is_numeric_primitive: false,
+            has_original_decl: false,
+            has_complete_source_signature: false,
+            owner_kind: |nr|::NOMINAL_OWNER_PACKAGE,
+            is_sealed_float_op_req: false,
+            numeric_intrinsic_matches_boundary: false,
+            callable_identity_valid: false,
+            coordinate_matches_policy_requirement: false,
+            callable_identity_span: |nr|::NameSpan { start: 0u64, len: 0u64 }
+        },
+        |nr|::NumericBoundaryInput {
+            boundary_id: 10u32,
+            is_numeric_primitive: true,
+            has_original_decl: true,
+            has_complete_source_signature: true,
+            owner_kind: |nr|::NOMINAL_OWNER_TOOLCHAIN_SOURCE,
+            is_sealed_float_op_req: true,
+            numeric_intrinsic_matches_boundary: true,
+            callable_identity_valid: true,
+            coordinate_matches_policy_requirement: true,
+            callable_identity_span: |nr|::NameSpan { start: 0u64, len: 7u64 }
+        },
+        |nr|::NumericBoundaryInput {
+            boundary_id: 20u32,
+            is_numeric_primitive: true,
+            has_original_decl: true,
+            has_complete_source_signature: true,
+            owner_kind: |nr|::NOMINAL_OWNER_TOOLCHAIN_SOURCE,
+            is_sealed_float_op_req: true,
+            numeric_intrinsic_matches_boundary: true,
+            callable_identity_valid: true,
+            coordinate_matches_policy_requirement: true,
+            callable_identity_span: |nr|::NameSpan { start: 7u64, len: 7u64 }
+        },
+        |nr|::NumericBoundaryInput {
+            boundary_id: 30u32,
+            is_numeric_primitive: true,
+            has_original_decl: true,
+            has_complete_source_signature: true,
+            owner_kind: |nr|::NOMINAL_OWNER_TOOLCHAIN_SOURCE,
+            is_sealed_float_op_req: true,
+            numeric_intrinsic_matches_boundary: true,
+            callable_identity_valid: true,
+            coordinate_matches_policy_requirement: true,
+            callable_identity_span: |nr|::NameSpan { start: 14u64, len: 10u64 }
+        }
+    ];
+    let demanded: [u32; 2] = [10u32, 20u32];
+    mutable prep_rows: [|nr|::PreparedNumericRow; 4];
+    let prep_ok: |nr|::PrepareNumericOutcome = |nr|::prepare_numeric_declarations(@inputs[..], @demanded[..], 1u8, @mutable prep_rows[..]);
+    require_true(prep_ok.status == |nr|::NUMERIC_OK && prep_ok.declaration_count == 3u64 && prep_ok.demanded_count == 2u64);
+    require_true(prep_rows[0u64].is_demanded && prep_rows[1u64].is_demanded && !prep_rows[2u64].is_demanded);
+
+    // Demanded boundary missing from inputs must be refused.
+    let bad_demanded: [u32; 3] = [10u32, 20u32, 99u32];
+    require_true(|nr|::prepare_numeric_declarations(@inputs[..], @bad_demanded[..], 1u8, @mutable prep_rows[..]).status == |nr|::NUMERIC_ERR_DEMANDED_COUNT_MISMATCH);
+
+    // Non-toolchain owner must be refused.
+    let bad_owner_inputs: [|nr|::NumericBoundaryInput; 1] = [|nr|::NumericBoundaryInput { boundary_id: 10u32, is_numeric_primitive: true, has_original_decl: true, has_complete_source_signature: true, owner_kind: |nr|::NOMINAL_OWNER_PACKAGE, is_sealed_float_op_req: true, numeric_intrinsic_matches_boundary: true, callable_identity_valid: true, coordinate_matches_policy_requirement: true, callable_identity_span: |nr|::NameSpan { start: 0u64, len: 7u64 } }];
+    require_true(|nr|::prepare_numeric_declarations(@bad_owner_inputs[..], @demanded[..], 1u8, @mutable prep_rows[..]).status == |nr|::NUMERIC_ERR_NON_TOOLCHAIN_OWNER);
+
+    // Realize leaves: sorted by `callable_identity` ("f32_add", "f64_sin").
+    let leaves: [|nr|::NumericLeafRow; 2] = [
+        |nr|::NumericLeafRow {
+            boundary_id: 10u32,
+            callable_identity_span: |nr|::NameSpan { start: 0u64, len: 7u64 },
+            plan_target: 1u8,
+            method_count: 1u32,
+            row_count: 1u32,
+            direct_exec_kind: |nr|::DIRECT_EXEC_INTRINSIC,
+            has_intrinsic_exec: true,
+            source_intrinsic_kind: |nr|::SOURCE_INTRINSIC_PRIMITIVE_FLOAT_BINARY,
+            intrinsic_payload_a: 1u8,
+            intrinsic_payload_b: 2u8,
+            intrinsic_payload_c: 0u8,
+            has_checked_machine_target_realization: false,
+            has_core_revision_digest: false,
+            binding_kind: |nr|::PROVIDER_BINDING_COMPILER_INTRINSIC
+        },
+        |nr|::NumericLeafRow {
+            boundary_id: 20u32,
+            callable_identity_span: |nr|::NameSpan { start: 7u64, len: 7u64 },
+            plan_target: 1u8,
+            method_count: 1u32,
+            row_count: 1u32,
+            direct_exec_kind: |nr|::DIRECT_EXEC_CHECKED_MACHINE,
+            has_intrinsic_exec: false,
+            source_intrinsic_kind: 0u8,
+            intrinsic_payload_a: 0u8,
+            intrinsic_payload_b: 0u8,
+            intrinsic_payload_c: 0u8,
+            has_checked_machine_target_realization: true,
+            has_core_revision_digest: true,
+            binding_kind: |nr|::PROVIDER_BINDING_CHECKED_ADAPTER
+        }
+    ];
+    mutable projs: [|nr|::NumericProjectionRow; 4];
+    let fin_ok: |nr|::FinishNumericOutcome = |nr|::finish_prepared_numeric(
+        @prep_rows[0u64..3u64],
+        @id_pool[..],
+        1u8,
+        2u64,
+        true,
+        1u8,
+        true,
+        @leaves[..],
+        @id_pool[..],
+        1u8,
+        @mutable projs[..]
+    );
+    require_true(fin_ok.status == |nr|::NUMERIC_OK && fin_ok.projection_count == 3u64);
+    require_true(projs[0u64].has_realization && projs[0u64].realization_kind == |nr|::REALIZATION_EXACT_COMPILER_INTRINSIC && projs[0u64].policy_intrinsic_kind == |nr|::POLICY_INTRINSIC_PRIMITIVE_FLOAT_BINARY);
+    require_true(projs[1u64].has_realization && projs[1u64].realization_kind == |nr|::REALIZATION_NONGENERIC_CHECKED_BODY);
+    require_true(!projs[2u64].has_realization);
+
+    // Target mismatch and wrong leaf count must be refused.
+    require_true(|nr|::finish_prepared_numeric(
+        @prep_rows[0u64..3u64],
+        @id_pool[..],
+        1u8,
+        2u64,
+        true,
+        2u8,
+        true,
+        @leaves[..],
+        @id_pool[..],
+        1u8,
+        @mutable projs[..]
+    ).status == |nr|::NUMERIC_ERR_TARGET_MISMATCH);
+    require_true(|nr|::finish_prepared_numeric(
+        @prep_rows[0u64..3u64],
+        @id_pool[..],
+        1u8,
+        2u64,
+        true,
+        1u8,
+        true,
+        @leaves[0u64..1u64],
+        @id_pool[..],
+        1u8,
+        @mutable projs[..]
+    ).status == |nr|::NUMERIC_ERR_LEAF_COUNT_MISMATCH);
+}
+
+public machine test_opaque_representation_producers_selections_and_demands(
+    bufs: @mutable PackageReviewTestBufs
+)
+    satisfies PackageReviewTests::run
+    crashes? Trap
+{
+    let pkg: [u8; 32] = fill_digest(7u8);
+    let other_pkg: [u8; 32] = fill_digest(9u8);
+
+    // 1. Producer availability (`opaque_producer_availability`): filter + sort.
+    let confs: [|rr|::ProducerConformanceInput; 4] = [
+        // Ignored: private.
+        |rr|::ProducerConformanceInput {
+            is_public: false,
+            core_vocab_tag: |cv|::CV_OPAQUE_REPRESENTATION,
+            owner_package: pkg,
+            in_build_scope: true,
+            type_param_count: 1u32,
+            lifetime_param_count: 0u32,
+            trait_lifetime_arg_count: 0u32,
+            row_count: 0u32,
+            arg_count: 2u32,
+            opaque_arg_is_named: true,
+            opaque_supply_mode: |ss|::SUPPLY_BOUNDARY_OPAQUE,
+            carrier_is_closed_data: true,
+            opaque_symbol: 1u32,
+            conformance_symbol: 10u32,
+            carrier_symbol: 100u32,
+            conformance_sort_key: 50u64
+        },
+        // Ignored: different package.
+        |rr|::ProducerConformanceInput {
+            is_public: true,
+            core_vocab_tag: |cv|::CV_OPAQUE_REPRESENTATION,
+            owner_package: other_pkg,
+            in_build_scope: true,
+            type_param_count: 0u32,
+            lifetime_param_count: 0u32,
+            trait_lifetime_arg_count: 0u32,
+            row_count: 0u32,
+            arg_count: 2u32,
+            opaque_arg_is_named: true,
+            opaque_supply_mode: |ss|::SUPPLY_BOUNDARY_OPAQUE,
+            carrier_is_closed_data: true,
+            opaque_symbol: 2u32,
+            conformance_symbol: 20u32,
+            carrier_symbol: 200u32,
+            conformance_sort_key: 5u64
+        },
+        // Valid, higher sort key.
+        |rr|::ProducerConformanceInput {
+            is_public: true,
+            core_vocab_tag: |cv|::CV_OPAQUE_REPRESENTATION,
+            owner_package: pkg,
+            in_build_scope: false,
+            type_param_count: 0u32,
+            lifetime_param_count: 0u32,
+            trait_lifetime_arg_count: 0u32,
+            row_count: 0u32,
+            arg_count: 2u32,
+            opaque_arg_is_named: true,
+            opaque_supply_mode: |ss|::SUPPLY_BOUNDARY_OPAQUE,
+            carrier_is_closed_data: true,
+            opaque_symbol: 3u32,
+            conformance_symbol: 30u32,
+            carrier_symbol: 300u32,
+            conformance_sort_key: 40u64
+        },
+        // Valid, lower sort key (must sort first).
+        |rr|::ProducerConformanceInput {
+            is_public: true,
+            core_vocab_tag: |cv|::CV_OPAQUE_REPRESENTATION,
+            owner_package: pkg,
+            in_build_scope: false,
+            type_param_count: 0u32,
+            lifetime_param_count: 0u32,
+            trait_lifetime_arg_count: 0u32,
+            row_count: 0u32,
+            arg_count: 2u32,
+            opaque_arg_is_named: true,
+            opaque_supply_mode: |ss|::SUPPLY_BOUNDARY_OPAQUE,
+            carrier_is_closed_data: true,
+            opaque_symbol: 4u32,
+            conformance_symbol: 40u32,
+            carrier_symbol: 400u32,
+            conformance_sort_key: 10u64
+        }
+    ];
+    mutable prod_out: [|rr|::OpaqueProducerRow; 4];
+    let prod_res: |rr|::OpaqueProducerOutcome = |rr|::collect_opaque_producer_availability(@confs[..], pkg, @mutable prod_out[..]);
+    require_true(prod_res.status == |rr|::REPR_OK && prod_res.count == 2u64);
+    require_true(prod_out[0u64].conformance_symbol == 40u32 && prod_out[1u64].conformance_symbol == 30u32);
+
+    // Negative producer checks: Build-scope and non-boundary-opaque refusal.
+    let bad_build_scope: [|rr|::ProducerConformanceInput; 1] = [|rr|::ProducerConformanceInput { is_public: true, core_vocab_tag: |cv|::CV_OPAQUE_REPRESENTATION, owner_package: pkg, in_build_scope: true, type_param_count: 0u32, lifetime_param_count: 0u32, trait_lifetime_arg_count: 0u32, row_count: 0u32, arg_count: 2u32, opaque_arg_is_named: true, opaque_supply_mode: |ss|::SUPPLY_BOUNDARY_OPAQUE, carrier_is_closed_data: true, opaque_symbol: 5u32, conformance_symbol: 50u32, carrier_symbol: 500u32, conformance_sort_key: 1u64 }];
+    require_true(|rr|::collect_opaque_producer_availability(@bad_build_scope[..], pkg, @mutable prod_out[..]).status == |rr|::REPR_ERR_BUILD_SCOPE_PRODUCER);
+
+    let bad_supply: [|rr|::ProducerConformanceInput; 1] = [|rr|::ProducerConformanceInput { is_public: true, core_vocab_tag: |cv|::CV_OPAQUE_REPRESENTATION, owner_package: pkg, in_build_scope: false, type_param_count: 0u32, lifetime_param_count: 0u32, trait_lifetime_arg_count: 0u32, row_count: 0u32, arg_count: 2u32, opaque_arg_is_named: true, opaque_supply_mode: |ss|::SUPPLY_CHECKED_SHAPE, carrier_is_closed_data: true, opaque_symbol: 6u32, conformance_symbol: 60u32, carrier_symbol: 600u32, conformance_sort_key: 1u64 }];
+    require_true(|rr|::collect_opaque_producer_availability(@bad_supply[..], pkg, @mutable prod_out[..]).status == |rr|::REPR_ERR_NOT_BOUNDARY_OPAQUE);
+
+    // 2. Selected opaque availability (`opaque_selected_availability`).
+    let sel_c1: [u8; 32] = fill_digest(11u8);
+    let conf_c1: [u8; 32] = fill_digest(12u8);
+    let sel_c2: [u8; 32] = fill_digest(21u8);
+    let conf_c2: [u8; 32] = fill_digest(22u8);
+    let missing_c: [u8; 32] = fill_digest(99u8);
+    let configs: [|rr|::Commitment32; 2] = [
+        |rr|::Commitment32 { bytes: sel_c1 },
+        |rr|::Commitment32 { bytes: sel_c2 }
+    ];
+    let typed_sels: [|rr|::TypedOpaqueSelectionInput; 2] = [
+        |rr|::TypedOpaqueSelectionInput {
+            selected_application_commitment: sel_c1,
+            rederived_selected_application_commitment: sel_c1,
+            conformance_application_commitment: conf_c1,
+            lifetime_arg_count: 0u32,
+            const_arg_count: 0u32,
+            machine_arg_count: 0u32,
+            trait_lifetime_arg_count: 0u32,
+            row_count: 0u32,
+            trait_arg_count: 2u32,
+            selection_owner_kind: |rr|::OWNER_KIND_PACKAGE,
+            selection_owner_package: pkg,
+            origin: |rr|::OPAQUE_ORIGIN_NAMED_CONFORMANCE,
+            lifecycle: |rr|::OPAQUE_LIFECYCLE_INERT,
+            copy_disposition: |rr|::OPAQUE_COPY_PLACEMENT_ONLY,
+            opaque_symbol: 101u32,
+            carrier_symbol: 201u32,
+            opaque_sort_key: 80u64,
+            report_fingerprint: 700u64,
+            schema_version: 1u16
+        },
+        |rr|::TypedOpaqueSelectionInput {
+            selected_application_commitment: sel_c2,
+            rederived_selected_application_commitment: sel_c2,
+            conformance_application_commitment: conf_c2,
+            lifetime_arg_count: 0u32,
+            const_arg_count: 0u32,
+            machine_arg_count: 0u32,
+            trait_lifetime_arg_count: 0u32,
+            row_count: 0u32,
+            trait_arg_count: 2u32,
+            selection_owner_kind: |rr|::OWNER_KIND_PACKAGE,
+            selection_owner_package: pkg,
+            origin: |rr|::OPAQUE_ORIGIN_NAMED_CONFORMANCE,
+            lifecycle: |rr|::OPAQUE_LIFECYCLE_INERT,
+            copy_disposition: |rr|::OPAQUE_COPY_CHECKED_SEMANTIC_COPY,
+            opaque_symbol: 102u32,
+            carrier_symbol: 202u32,
+            opaque_sort_key: 20u64,
+            report_fingerprint: 800u64,
+            schema_version: 1u16
+        }
+    ];
+    let term_rels: [|rr|::TerminalOpaqueRelationInput; 2] = [
+        |rr|::TerminalOpaqueRelationInput {
+            selected_application_commitment: sel_c2,
+            conformance_application_commitment: conf_c2
+        },
+        |rr|::TerminalOpaqueRelationInput {
+            selected_application_commitment: sel_c1,
+            conformance_application_commitment: conf_c1
+        }
+    ];
+    mutable sel_out: [|rr|::SelectedOpaqueRecordRow; 4];
+    let sel_ok: |rr|::OpaqueSelectionOutcome = |rr|::collect_opaque_selected_availability(
+        @configs[..],
+        @typed_sels[..],
+        @term_rels[..],
+        pkg,
+        @mutable sel_out[..]
+    );
+    require_true(sel_ok.status == |rr|::REPR_OK && sel_ok.count == 2u64);
+    require_true(sel_out[0u64].opaque_symbol == 102u32 && sel_out[1u64].opaque_symbol == 101u32);
+
+    // Config absent from Product must be refused.
+    let bad_configs: [|rr|::Commitment32; 1] = [|rr|::Commitment32 { bytes: missing_c }];
+    require_true(|rr|::collect_opaque_selected_availability(@bad_configs[..], @typed_sels[..], @term_rels[..], pkg, @mutable sel_out[..]).status == |rr|::REPR_ERR_CONFIG_ABSENT_FROM_PRODUCT);
+
+    // Terminal relation absent from Build selections must be refused.
+    let bad_term: [|rr|::TerminalOpaqueRelationInput; 1] = [|rr|::TerminalOpaqueRelationInput { selected_application_commitment: sel_c1, conformance_application_commitment: missing_c }];
+    require_true(|rr|::collect_opaque_selected_availability(@configs[..], @typed_sels[..], @bad_term[..], pkg, @mutable sel_out[..]).status == |rr|::REPR_ERR_TERMINAL_ABSENT_FROM_BUILD);
+
+    // 3. Sorted deduplicated calling representation demands (`collect_demands`).
+    let raw_demands: [|rr|::RepresentationDemandRow; 5] = [
+        |rr|::RepresentationDemandRow {
+            opaque_sort_key: 20u64,
+            calling_sort_key: 2u64,
+            opaque_symbol: 2u32,
+            calling_index: 2u32
+        },
+        |rr|::RepresentationDemandRow {
+            opaque_sort_key: 10u64,
+            calling_sort_key: 5u64,
+            opaque_symbol: 1u32,
+            calling_index: 5u32
+        },
+        |rr|::RepresentationDemandRow {
+            opaque_sort_key: 20u64,
+            calling_sort_key: 2u64,
+            opaque_symbol: 2u32,
+            calling_index: 2u32
+        },
+        |rr|::RepresentationDemandRow {
+            opaque_sort_key: 10u64,
+            calling_sort_key: 1u64,
+            opaque_symbol: 1u32,
+            calling_index: 1u32
+        },
+        |rr|::RepresentationDemandRow {
+            opaque_sort_key: 10u64,
+            calling_sort_key: 1u64,
+            opaque_symbol: 1u32,
+            calling_index: 1u32
+        }
+    ];
+    mutable dem_out: [|rr|::RepresentationDemandRow; 5];
+    let dem_res: |rr|::CollectDemandsOutcome = |rr|::collect_representation_demands(@raw_demands[..], @mutable dem_out[..]);
+    require_true(dem_res.status == |rr|::REPR_OK && dem_res.count == 3u64);
+    require_true(dem_out[0u64].opaque_sort_key == 10u64 && dem_out[0u64].calling_sort_key == 1u64);
+    require_true(dem_out[1u64].opaque_sort_key == 10u64 && dem_out[1u64].calling_sort_key == 5u64);
+    require_true(dem_out[2u64].opaque_sort_key == 20u64 && dem_out[2u64].calling_sort_key == 2u64);
 }
