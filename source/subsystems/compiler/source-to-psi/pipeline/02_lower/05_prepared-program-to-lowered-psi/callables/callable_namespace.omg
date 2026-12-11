@@ -1,0 +1,608 @@
+// Stage 05 callable namespace and catalog publication.
+// 1:1 port of source-rust/.../05_prepared-typed-trees-to-lowered-program/src/callables/callables.rs
+// with MARK III dense O(1) reverse contract-to-source indexing and caller-owned flat tables.
+
+public data RuntimeCallableContractHandle [copy] {
+    arena_index: u64;
+    generation: u64;
+}
+
+public data SourceEnvelope [copy] {
+    service_reach_mask: u64;
+    suspends: bool;
+    blocks: bool;
+    terminates: bool;
+    progress_premises_mask: u64;
+}
+
+public data EnvelopeSlot [copy] {
+    present: bool;
+    envelope: SourceEnvelope;
+}
+
+public data SourceBindingSlot [copy] {
+    present: bool;
+    source: RuntimeCallableContractHandle;
+    contract_id: u64;
+}
+
+public data ReverseSourceSlot [copy] {
+    present: bool;
+    source: RuntimeCallableContractHandle;
+}
+
+public data CallableContractEntry [copy] {
+    contract_id: u64;
+    identity_hash: u64;
+    has_requirement: bool;
+    requirement_hash: u64;
+    ensures_count: u64;
+    // 0 = Unit, 1 = Scalar, 2 = Structural.
+    result_kind: u64;
+    has_result_lifetimes: bool;
+    termination_premises_mask: u64;
+    envelope: SourceEnvelope;
+}
+
+public data MachineSelectionEntry [copy] {
+    descriptor_id: u64;
+    contract_id: u64;
+    machine_id: u64;
+    application_hash: u64;
+    refinement_goal_count: u64;
+}
+
+public data PublishedContractRow [copy] {
+    contract_id: u64;
+    proof_contract_id: u64;
+    first_ensures_obligation: u64;
+    ensures_count: u64;
+    // 0 = Unit, 1 = Scalar, 2 = Structural.
+    boundary_result_kind: u64;
+    effective_progress_premises_mask: u64;
+}
+
+public data PublishedDescriptorRow [copy] {
+    descriptor_id: u64;
+    contract_id: u64;
+    machine_id: u64;
+    first_refinement_obligation: u64;
+    refinement_count: u64;
+}
+
+public data SourceContractLookup [copy] {
+    status: u64;
+    found: bool;
+    contract_id: u64;
+}
+
+public data ReverseSourceLookup [copy] {
+    found: bool;
+    source: RuntimeCallableContractHandle;
+}
+
+public data CheckedSum [copy] {
+    ok: bool;
+    value: u64;
+}
+
+public data PublishCatalogResult [copy] {
+    status: u64;
+    published_contracts: u64;
+    published_descriptors: u64;
+    next_obligation: u64;
+}
+
+public const STATUS_OK: u64 = 0u64;
+public const STATUS_LOST_MACHINE_COORDINATE: u64 = 1u64;
+public const STATUS_CHANGED_OPERATIONAL_CONTRACT: u64 = 2u64;
+public const STATUS_STALE_SIGNATURE_GENERATION: u64 = 3u64;
+public const STATUS_CHANGED_CONTRACT_ASSOCIATION: u64 = 4u64;
+public const STATUS_CATALOG_ALREADY_PUBLISHED: u64 = 5u64;
+public const STATUS_OBLIGATION_OVERFLOW: u64 = 6u64;
+public const STATUS_CONTRACT_ID_OVERFLOW: u64 = 7u64;
+public const STATUS_MISSING_RESULT_LIFETIMES: u64 = 8u64;
+public const STATUS_MISSING_MACHINE_ENVELOPE: u64 = 9u64;
+public const STATUS_CAPACITY_EXCEEDED: u64 = 10u64;
+
+public const RESULT_UNIT: u64 = 0u64;
+public const RESULT_SCALAR: u64 = 1u64;
+public const RESULT_STRUCTURAL: u64 = 2u64;
+
+const MAX_U64_VALUE: u64 = 18446744073709551615u64;
+
+public machine checked_add_u64(
+    lhs: u64,
+    rhs: u64
+) -> CheckedSum {
+    match rhs > MAX_U64_VALUE - lhs {
+        true -> CheckedSum { ok: false, value: 0u64 },
+        false -> CheckedSum { ok: true, value: lhs + rhs }
+    }
+}
+
+public machine handles_equal(
+    lhs: RuntimeCallableContractHandle,
+    rhs: RuntimeCallableContractHandle
+) -> bool {
+    lhs.arena_index == rhs.arena_index && lhs.generation == rhs.generation
+}
+
+public machine envelopes_equal(
+    lhs: SourceEnvelope,
+    rhs: SourceEnvelope
+) -> bool {
+    lhs.service_reach_mask == rhs.service_reach_mask && lhs.suspends == rhs.suspends && lhs.blocks == rhs.blocks && lhs.terminates == rhs.terminates
+        && lhs.progress_premises_mask == rhs.progress_premises_mask
+}
+
+public machine empty_handle(
+) -> RuntimeCallableContractHandle {
+    RuntimeCallableContractHandle { arena_index: 0u64, generation: 0u64 }
+}
+
+public machine empty_envelope(
+) -> SourceEnvelope {
+    SourceEnvelope {
+        service_reach_mask: 0u64,
+        suspends: false,
+        blocks: false,
+        terminates: true,
+        progress_premises_mask: 0u64
+    }
+}
+
+public machine empty_envelope_slot(
+) -> EnvelopeSlot {
+    EnvelopeSlot { present: false, envelope: empty_envelope() }
+}
+
+public machine empty_source_slot(
+) -> SourceBindingSlot {
+    SourceBindingSlot { present: false, source: empty_handle(), contract_id: 0u64 }
+}
+
+public machine empty_reverse_slot(
+) -> ReverseSourceSlot {
+    ReverseSourceSlot { present: false, source: empty_handle() }
+}
+
+public machine empty_published_contract(
+) -> PublishedContractRow {
+    PublishedContractRow {
+        contract_id: 0u64,
+        proof_contract_id: 0u64,
+        first_ensures_obligation: 0u64,
+        ensures_count: 0u64,
+        boundary_result_kind: RESULT_UNIT,
+        effective_progress_premises_mask: 0u64
+    }
+}
+
+public machine empty_published_descriptor(
+) -> PublishedDescriptorRow {
+    PublishedDescriptorRow {
+        descriptor_id: 0u64,
+        contract_id: 0u64,
+        machine_id: 0u64,
+        first_refinement_obligation: 0u64,
+        refinement_count: 0u64
+    }
+}
+
+// Binds a named machine's operational envelope at its 1-based machine coordinate.
+public machine bind_machine_envelope(
+    envelopes: @mutable [EnvelopeSlot],
+    machine_id: u64,
+    envelope: SourceEnvelope
+) -> u64 {
+    match machine_id == 0u64 {
+        true -> STATUS_LOST_MACHINE_COORDINATE,
+        false -> {
+            let ordinal: u64 = machine_id - 1u64;
+            match ordinal < envelopes.length {
+                false -> STATUS_LOST_MACHINE_COORDINATE,
+                true -> {
+                    let current: EnvelopeSlot = envelopes[ordinal];
+                    match current.present {
+                        true -> {
+                            match envelopes_equal(current.envelope, envelope) {
+                                true -> STATUS_OK,
+                                false -> STATUS_CHANGED_OPERATIONAL_CONTRACT
+                            }
+                        },
+                        false -> {
+                            envelopes[ordinal] = EnvelopeSlot { present: true, envelope: envelope };
+                            STATUS_OK
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Looks up a callable contract by its exact generational source coordinate.
+public machine source_contract(
+    sources: @[SourceBindingSlot],
+    source: RuntimeCallableContractHandle
+) -> SourceContractLookup {
+    match source.arena_index < sources.length {
+        false -> SourceContractLookup { status: STATUS_OK, found: false, contract_id: 0u64 },
+        true -> {
+            let slot: SourceBindingSlot = sources[source.arena_index];
+            match slot.present {
+                false -> SourceContractLookup { status: STATUS_OK, found: false, contract_id: 0u64 },
+                true -> {
+                    match handles_equal(slot.source, source) {
+                        true -> SourceContractLookup {
+                                status: STATUS_OK,
+                                found: true,
+                                contract_id: slot.contract_id
+                            },
+                        false -> SourceContractLookup {
+                                status: STATUS_STALE_SIGNATURE_GENERATION,
+                                found: false,
+                                contract_id: 0u64
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Associates a generational source coordinate with a callable contract ID and
+// records the first-seen reverse mapping for O(1) source_for_contract queries.
+public machine bind_source(
+    sources: @mutable [SourceBindingSlot],
+    contract_to_source: @mutable [ReverseSourceSlot],
+    source: RuntimeCallableContractHandle,
+    contract_id: u64
+) -> u64 {
+    match contract_id == 0u64 {
+        true -> STATUS_CONTRACT_ID_OVERFLOW,
+        false -> {
+            match source.arena_index < sources.length {
+                false -> STATUS_CAPACITY_EXCEEDED,
+                true -> {
+                    let existing: SourceBindingSlot = sources[source.arena_index];
+                    match existing.present {
+                        true -> {
+                            match handles_equal(existing.source, source) && existing.contract_id == contract_id {
+                                true -> STATUS_OK,
+                                false -> STATUS_CHANGED_CONTRACT_ASSOCIATION
+                            }
+                        },
+                        false -> {
+                            let contract_ordinal: u64 = contract_id - 1u64;
+                            match contract_ordinal < contract_to_source.length {
+                                false -> STATUS_CAPACITY_EXCEEDED,
+                                true -> {
+                                    sources[source.arena_index] = SourceBindingSlot { present: true, source: source, contract_id: contract_id };
+                                    let rev: ReverseSourceSlot = contract_to_source[contract_ordinal];
+                                    match rev.present {
+                                        true -> STATUS_OK,
+                                        false -> {
+                                            contract_to_source[contract_ordinal] = ReverseSourceSlot { present: true, source: source };
+                                            STATUS_OK
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// O(1) lookup of the first source handle registered for a callable contract ID.
+public machine source_for_contract(
+    contract_to_source: @[ReverseSourceSlot],
+    contract_id: u64
+) -> ReverseSourceLookup {
+    match contract_id == 0u64 {
+        true -> ReverseSourceLookup { found: false, source: empty_handle() },
+        false -> {
+            let ordinal: u64 = contract_id - 1u64;
+            match ordinal < contract_to_source.length {
+                false -> ReverseSourceLookup { found: false, source: empty_handle() },
+                true -> {
+                    let slot: ReverseSourceSlot = contract_to_source[ordinal];
+                    ReverseSourceLookup { found: slot.present, source: slot.source }
+                }
+            }
+        }
+    }
+}
+
+// Publishes a contract's progress premises onto its terminating envelope.
+public machine progress_termination_mask(
+    envelope: SourceEnvelope,
+    termination_premises_mask: u64
+) -> u64 {
+    match termination_premises_mask == 0u64 {
+        true -> envelope.progress_premises_mask,
+        false -> {
+            match envelope.terminates {
+                true -> termination_premises_mask,
+                false -> envelope.progress_premises_mask
+            }
+        }
+    }
+}
+
+// Maps TerminalMachineResult tag -> BoundaryMachineResult tag.
+public machine map_boundary_result_kind(
+    result_kind: u64
+) -> u64 {
+    match result_kind {
+        0u64 -> RESULT_UNIT,
+        1u64 -> RESULT_SCALAR,
+        _ -> RESULT_STRUCTURAL
+    }
+}
+
+machine publish_contracts_step(
+    contracts: @[CallableContractEntry],
+    contract_count: u64,
+    idx: u64,
+    machine_count: u64,
+    next_obligation: u64,
+    out_contracts: @mutable [PublishedContractRow]
+) -> PublishCatalogResult
+    requires contract_count <= contracts.length
+    requires idx <= contract_count
+    terminates by contract_count - idx
+{
+    match idx < contract_count {
+        false -> PublishCatalogResult {
+                status: STATUS_OK,
+                published_contracts: contract_count,
+                published_descriptors: 0u64,
+                next_obligation: next_obligation
+            },
+        true -> {
+            match idx < out_contracts.length {
+                false ->
+                    PublishCatalogResult {
+                        status: STATUS_CAPACITY_EXCEEDED,
+                        published_contracts: idx,
+                        published_descriptors: 0u64,
+                        next_obligation: next_obligation
+                    },
+                true -> {
+                    let entry: CallableContractEntry = contracts[idx];
+                    match entry.has_result_lifetimes {
+                        false ->
+                            PublishCatalogResult {
+                                status: STATUS_MISSING_RESULT_LIFETIMES,
+                                published_contracts: idx,
+                                published_descriptors: 0u64,
+                                next_obligation: next_obligation
+                            },
+                        true -> {
+                            match entry.contract_id == 0u64 {
+                                true ->
+                                    PublishCatalogResult {
+                                        status: STATUS_CONTRACT_ID_OVERFLOW,
+                                        published_contracts: idx,
+                                        published_descriptors: 0u64,
+                                        next_obligation: next_obligation
+                                    },
+                                false -> {
+                                    let proof_id_sum: CheckedSum = checked_add_u64(machine_count, entry.contract_id);
+                                    match proof_id_sum.ok {
+                                        false ->
+                                            PublishCatalogResult {
+                                                status: STATUS_CONTRACT_ID_OVERFLOW,
+                                                published_contracts: idx,
+                                                published_descriptors: 0u64,
+                                                next_obligation: next_obligation
+                                            },
+                                        true -> {
+                                            let next_ob_sum: CheckedSum = checked_add_u64(next_obligation, entry.ensures_count);
+                                            match next_ob_sum.ok {
+                                                false ->
+                                                    PublishCatalogResult {
+                                                        status: STATUS_OBLIGATION_OVERFLOW,
+                                                        published_contracts: idx,
+                                                        published_descriptors: 0u64,
+                                                        next_obligation: next_obligation
+                                                    },
+                                                true -> {
+                                                    let eff_mask: u64 = progress_termination_mask(entry.envelope, entry.termination_premises_mask);
+                                                    out_contracts[idx] = PublishedContractRow {
+                                                        contract_id: entry.contract_id,
+                                                        proof_contract_id: proof_id_sum.value,
+                                                        first_ensures_obligation: next_obligation,
+                                                        ensures_count: entry.ensures_count,
+                                                        boundary_result_kind: map_boundary_result_kind(entry.result_kind),
+                                                        effective_progress_premises_mask: eff_mask
+                                                    };
+                                                    publish_contracts_step(
+                                                        contracts,
+                                                        contract_count,
+                                                        idx + 1u64,
+                                                        machine_count,
+                                                        next_ob_sum.value,
+                                                        out_contracts
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine publish_descriptors_step(
+    descriptors: @[MachineSelectionEntry],
+    descriptor_count: u64,
+    idx: u64,
+    envelopes: @[EnvelopeSlot],
+    published_contracts: u64,
+    next_obligation: u64,
+    out_descriptors: @mutable [PublishedDescriptorRow]
+) -> PublishCatalogResult
+    requires descriptor_count <= descriptors.length
+    requires idx <= descriptor_count
+    terminates by descriptor_count - idx
+{
+    match idx < descriptor_count {
+        false ->
+            PublishCatalogResult {
+                status: STATUS_OK,
+                published_contracts: published_contracts,
+                published_descriptors: descriptor_count,
+                next_obligation: next_obligation
+            },
+        true -> {
+            match idx < out_descriptors.length {
+                false ->
+                    PublishCatalogResult {
+                        status: STATUS_CAPACITY_EXCEEDED,
+                        published_contracts: published_contracts,
+                        published_descriptors: idx,
+                        next_obligation: next_obligation
+                    },
+                true -> {
+                    let sel: MachineSelectionEntry = descriptors[idx];
+                    match sel.machine_id == 0u64 {
+                        true ->
+                            PublishCatalogResult {
+                                status: STATUS_MISSING_MACHINE_ENVELOPE,
+                                published_contracts: published_contracts,
+                                published_descriptors: idx,
+                                next_obligation: next_obligation
+                            },
+                        false -> {
+                            let env_idx: u64 = sel.machine_id - 1u64;
+                            match env_idx < envelopes.length {
+                                false ->
+                                    PublishCatalogResult {
+                                        status: STATUS_MISSING_MACHINE_ENVELOPE,
+                                        published_contracts: published_contracts,
+                                        published_descriptors: idx,
+                                        next_obligation: next_obligation
+                                    },
+                                true -> {
+                                    let env_slot: EnvelopeSlot = envelopes[env_idx];
+                                    match env_slot.present {
+                                        false ->
+                                            PublishCatalogResult {
+                                                status: STATUS_MISSING_MACHINE_ENVELOPE,
+                                                published_contracts: published_contracts,
+                                                published_descriptors: idx,
+                                                next_obligation: next_obligation
+                                            },
+                                        true -> {
+                                            let next_ob_sum: CheckedSum = checked_add_u64(next_obligation, sel.refinement_goal_count);
+                                            match next_ob_sum.ok {
+                                                false ->
+                                                    PublishCatalogResult {
+                                                        status: STATUS_OBLIGATION_OVERFLOW,
+                                                        published_contracts: published_contracts,
+                                                        published_descriptors: idx,
+                                                        next_obligation: next_obligation
+                                                    },
+                                                true -> {
+                                                    out_descriptors[idx] = PublishedDescriptorRow {
+                                                        descriptor_id: sel.descriptor_id,
+                                                        contract_id: sel.contract_id,
+                                                        machine_id: sel.machine_id,
+                                                        first_refinement_obligation: next_obligation,
+                                                        refinement_count: sel.refinement_goal_count
+                                                    };
+                                                    publish_descriptors_step(
+                                                        descriptors,
+                                                        descriptor_count,
+                                                        idx + 1u64,
+                                                        envelopes,
+                                                        published_contracts,
+                                                        next_ob_sum.value,
+                                                        out_descriptors
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Publishes registered callable contracts and selected machine descriptors into
+// caller-owned output slices with monotonic ObligationId and ContractId allocation.
+public machine publish_callable_catalog(
+    already_published: bool,
+    max_existing_obligation: u64,
+    machine_count: u64,
+    contracts: @[CallableContractEntry],
+    contract_count: u64,
+    descriptors: @[MachineSelectionEntry],
+    descriptor_count: u64,
+    envelopes: @[EnvelopeSlot],
+    out_contracts: @mutable [PublishedContractRow],
+    out_descriptors: @mutable [PublishedDescriptorRow]
+) -> PublishCatalogResult
+    requires contract_count <= contracts.length
+    requires descriptor_count <= descriptors.length
+{
+    match already_published {
+        true -> PublishCatalogResult {
+                status: STATUS_CATALOG_ALREADY_PUBLISHED,
+                published_contracts: 0u64,
+                published_descriptors: 0u64,
+                next_obligation: 0u64
+            },
+        false -> {
+            let first_ob: CheckedSum = checked_add_u64(max_existing_obligation, 1u64);
+            match first_ob.ok {
+                false ->
+                    PublishCatalogResult {
+                        status: STATUS_OBLIGATION_OVERFLOW,
+                        published_contracts: 0u64,
+                        published_descriptors: 0u64,
+                        next_obligation: 0u64
+                    },
+                true -> {
+                    let contract_res: PublishCatalogResult = publish_contracts_step(
+                        contracts,
+                        contract_count,
+                        0u64,
+                        machine_count,
+                        first_ob.value,
+                        out_contracts
+                    );
+                    match contract_res.status == STATUS_OK {
+                        false -> contract_res,
+                        true ->
+                            publish_descriptors_step(
+                                descriptors,
+                                descriptor_count,
+                                0u64,
+                                envelopes,
+                                contract_res.published_contracts,
+                                contract_res.next_obligation,
+                                out_descriptors
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
