@@ -7,6 +7,7 @@ public data MaterializationTestBufs {
     layout: [|materialization|::LayoutMemberSpec; 8];
     supplied_table: |materialization|::SuppliedFieldsTable;
     member_identities: |materialization|::MemberIdentityScratch;
+    planned_table: |materialization|::PlannedEntriesTable;
 }
 
 public trait MaterializationRecordsTests {
@@ -140,4 +141,47 @@ public machine test_scalar_values_repeated_aggregates_and_fragments(
     assert_ok(|materialization|::mr_validate_fragment(16u64, 14u64, 32u16, 0u16, 0u16, 32u16) == |materialization|::MR_ERR_OUTSIDE_BUFFER);
     assert_ok(|materialization|::mr_validate_fragment(16u64, 0u64, 12u16, 0u16, 0u16, 4u16) == |materialization|::MR_ERR_INVALID_CONTAINER);
     assert_ok(workspace.supplied_table.len == 0u64);
+}
+
+public machine test_planned_field_entries_grouping_and_range_lookup(
+    workspace: @mutable MaterializationTestBufs
+)
+    satisfies MaterializationRecordsTests::run
+    crashes? Trap
+{
+    // Unsorted layout entries with repeated fragments for numbered #2 and two positional fields.
+    workspace.layout[0u64] = |materialization|::LayoutMemberSpec { name_id: 20u32, has_identity: false, member_identity: 0u64 };
+    workspace.layout[1u64] = |materialization|::LayoutMemberSpec { name_id: 10u32, has_identity: true, member_identity: 2u64 };
+    workspace.layout[2u64] = |materialization|::LayoutMemberSpec { name_id: 15u32, has_identity: false, member_identity: 0u64 };
+    workspace.layout[3u64] = |materialization|::LayoutMemberSpec { name_id: 10u32, has_identity: true, member_identity: 2u64 };
+
+    assert_ok(|materialization|::mr_planned_entries_by_key(@workspace.layout[0u64..4u64], @mutable workspace.planned_table) == |materialization|::MR_OK);
+    assert_ok(workspace.planned_table.len == 4u64);
+
+    // Numbered #2 grouped at [0..2), preserving layout entry indices 1 then 3 (stable).
+    let r_id2: |materialization|::PlannedEntryRange = |materialization|::mr_planned_entries_range(
+        @workspace.planned_table,
+        |materialization|::mr_field_key(10u32, true, 2u64)
+    );
+    assert_ok(r_id2.found && r_id2.start == 0u64 && r_id2.end == 2u64);
+    assert_ok(workspace.planned_table.rows[0u64].entry_index == 1u32 && workspace.planned_table.rows[1u64].entry_index == 3u32);
+
+    // Positional name 15 at [2..3), entry_index 2.
+    let r_p15: |materialization|::PlannedEntryRange = |materialization|::mr_planned_entries_range(
+        @workspace.planned_table,
+        |materialization|::mr_field_key(15u32, false, 0u64)
+    );
+    assert_ok(r_p15.found && r_p15.start == 2u64 && r_p15.end == 3u64);
+    assert_ok(workspace.planned_table.rows[2u64].entry_index == 2u32);
+
+    // Negative twin: absent numbered and positional keys report found == false.
+    let r_miss_num: |materialization|::PlannedEntryRange = |materialization|::mr_planned_entries_range(
+        @workspace.planned_table,
+        |materialization|::mr_field_key(0u32, true, 99u64)
+    );
+    let r_miss_pos: |materialization|::PlannedEntryRange = |materialization|::mr_planned_entries_range(
+        @workspace.planned_table,
+        |materialization|::mr_field_key(99u32, false, 0u64)
+    );
+    assert_ok(!r_miss_num.found && !r_miss_pos.found);
 }

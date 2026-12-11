@@ -785,3 +785,246 @@ public machine mr_validate_fragment(
         }
     }
 }
+
+public data PlannedEntryRow [copy] {
+    key: FieldIdentityKey;
+    entry_index: u32;
+}
+
+public data PlannedEntriesTable [copy] {
+    rows: [PlannedEntryRow; 32];
+    len: u64;
+}
+
+public data PlannedEntryRange [copy] {
+    found: bool;
+    start: u64;
+    end: u64;
+}
+
+machine planned_is_non_decreasing(
+    table: @PlannedEntriesTable,
+    len: u64,
+    idx: u64
+) -> bool
+    reaches none
+    requires len <= MR_MAX_FIELDS
+    requires len >= 2u64
+    requires idx <= len - 1u64
+    terminates by len - idx
+{
+    match idx < len - 1u64 {
+        false -> true,
+        true ->
+            match field_key_less_than(table.rows[idx + 1u64].key, table.rows[idx].key) {
+                true -> false,
+                false -> planned_is_non_decreasing(table, len, idx + 1u64)
+            }
+    }
+}
+
+machine planned_sift_left(
+    table: @mutable PlannedEntriesTable,
+    cursor: u64
+)
+    reaches none
+    requires cursor < MR_MAX_FIELDS
+    terminates by cursor
+{
+    match cursor > 0u64 {
+        true -> {
+            let prev: u64 = cursor - 1u64;
+            // Strict `<` keeps insertion sort stable so fragments retain layout order.
+            match field_key_less_than(table.rows[cursor].key, table.rows[prev].key) {
+                true -> {
+                    let tmp: PlannedEntryRow = table.rows[prev];
+                    table.rows[prev] = table.rows[cursor];
+                    table.rows[cursor] = tmp;
+                    planned_sift_left(table, prev)
+                },
+                false -> done()
+            }
+        },
+        false -> done()
+    }
+
+    machine done() {
+    }
+}
+
+machine planned_sort_from(
+    table: @mutable PlannedEntriesTable,
+    len: u64,
+    idx: u64
+)
+    reaches none
+    requires len <= MR_MAX_FIELDS
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx < len {
+        true -> {
+            planned_sift_left(table, idx);
+            planned_sort_from(table, len, idx + 1u64)
+        },
+        false -> done()
+    }
+
+    machine done() {
+    }
+}
+
+machine planned_fill_rows(
+    layout: @[LayoutMemberSpec],
+    table: @mutable PlannedEntriesTable,
+    idx: u64
+)
+    reaches none
+    requires layout.length <= MR_MAX_FIELDS
+    requires idx <= layout.length
+    terminates by layout.length - idx
+{
+    match idx < layout.length {
+        true -> {
+            let entry: LayoutMemberSpec = layout[idx];
+            table.rows[idx] = PlannedEntryRow {
+                key: mr_field_key(entry.name_id, entry.has_identity, entry.member_identity),
+                entry_index: idx as u32
+            };
+            planned_fill_rows(layout, table, idx + 1u64)
+        },
+        false -> done()
+    }
+
+    machine done() {
+    }
+}
+
+/// Groups layout entries by canonical `FieldIdentityKey` into a single flat
+/// sorted table with an O(N) sorted fast path and stable sort fallback.
+/// Mirrors `field_identities::planned_entries_by_key`.
+public machine mr_planned_entries_by_key(
+    layout: @[LayoutMemberSpec],
+    table: @mutable PlannedEntriesTable
+) -> u8
+    reaches none
+{
+    let n: u64 = layout.length;
+    match n > MR_MAX_FIELDS {
+        true -> MR_ERR_OVERFLOW,
+        false -> {
+            table.len = n;
+            planned_fill_rows(layout, table, 0u64);
+            match n > 1u64 {
+                true -> {
+                    match planned_is_non_decreasing(table, n, 0u64) {
+                        true -> MR_OK,
+                        false -> {
+                            planned_sort_from(table, n, 1u64);
+                            MR_OK
+                        }
+                    }
+                },
+                false -> MR_OK
+            }
+        }
+    }
+}
+
+machine planned_lower_bound(
+    table: @PlannedEntriesTable,
+    lo: u64,
+    span: u64,
+    target: FieldIdentityKey
+) -> u64
+    reaches none
+    requires lo <= MR_MAX_FIELDS
+    requires span <= MR_MAX_FIELDS - lo
+    terminates by span
+{
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < MR_MAX_FIELDS - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    match field_key_less_than(table.rows[mid].key, target) {
+                        true -> {
+                            let next_lo: u64 = mid + 1u64;
+                            let next_span: u64 = span_m1 - half;
+                            match next_lo <= MR_MAX_FIELDS && next_span <= MR_MAX_FIELDS - next_lo {
+                                true -> planned_lower_bound(table, next_lo, next_span, target),
+                                false -> next_lo
+                            }
+                        },
+                        false -> planned_lower_bound(table, lo, half, target)
+                    }
+                },
+                false -> lo
+            }
+        }
+    }
+}
+
+machine planned_upper_bound(
+    table: @PlannedEntriesTable,
+    lo: u64,
+    span: u64,
+    target: FieldIdentityKey
+) -> u64
+    reaches none
+    requires lo <= MR_MAX_FIELDS
+    requires span <= MR_MAX_FIELDS - lo
+    terminates by span
+{
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < MR_MAX_FIELDS - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    match field_key_less_than(target, table.rows[mid].key) {
+                        true -> planned_upper_bound(table, lo, half, target),
+                        false -> {
+                            let next_lo: u64 = mid + 1u64;
+                            let next_span: u64 = span_m1 - half;
+                            match next_lo <= MR_MAX_FIELDS && next_span <= MR_MAX_FIELDS - next_lo {
+                                true -> planned_upper_bound(table, next_lo, next_span, target),
+                                false -> next_lo
+                            }
+                        }
+                    }
+                },
+                false -> lo
+            }
+        }
+    }
+}
+
+/// O(log N) range lookup for all planned entries matching `target`.
+/// Mirrors `PlannedFieldEntries::get` / `get_mut`.
+public machine mr_planned_entries_range(
+    table: @PlannedEntriesTable,
+    target: FieldIdentityKey
+) -> PlannedEntryRange
+    reaches none
+{
+    let n: u64 = table.len;
+    match n <= MR_MAX_FIELDS {
+        false -> PlannedEntryRange { found: false, start: 0u64, end: 0u64 },
+        true -> {
+            let start: u64 = planned_lower_bound(table, 0u64, n, target);
+            match start <= n {
+                true -> {
+                    let end: u64 = planned_upper_bound(table, start, n - start, target);
+                    PlannedEntryRange { found: start < end, start: start, end: end }
+                },
+                false -> PlannedEntryRange { found: false, start: 0u64, end: 0u64 }
+            }
+        }
+    }
+}
