@@ -144,8 +144,9 @@ public machine lower_empty_array_member(
     transition tid > 0 && tid < |arena|::MAX_TYPES && i < 4093 && |lcor|::tok_kind(ts, i) == |lex|::TOK_LBRACKET && |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_RBRACKET {
         true -> {
             let array: |ptab|::TypeEntry = prog.types[tid];
-            transition array.kind == |arena|::TYK_ARRAY && array.array_len == 0 && array.elem_ty > 0 && (array.elem_ty as u64) < |arena|::MAX_TYPES {
-                true -> emit_empty(|lcor|::resolve_type_entry_to_psi(prog, array.elem_ty as u64), i + 2, pos, ir),
+            let element_type_index: u64 = array.elem_ty as u64;
+            transition array.kind == |arena|::TYK_ARRAY && array.array_len == 0 && element_type_index > 0 && element_type_index < |arena|::MAX_TYPES {
+                true -> emit_empty(|lcor|::resolve_type_entry_to_psi(prog, element_type_index), i + 2, pos, ir),
                 _ -> |lcor|::err_expr_d(ir, 123, pos)
             }
         },
