@@ -85,6 +85,12 @@ impl AcceptedSemanticBinding {
         mut permissions: Vec<ServiceTerminalAuthorityPermission>,
         permission_identities: &terminal_psi::TerminalIdentityTable,
     ) -> Result<Self, &'static str> {
+        if permissions.is_empty() {
+            self.terminal_authority_permissions.clear();
+            self.terminal_authority_permission_identities =
+                terminal_psi::TerminalIdentityTable::default();
+            return Ok(self);
+        }
         let is_console_io = self.role == AcceptedSemanticBindingRole::ConsoleIo;
         for permission in &permissions {
             if is_console_io
