@@ -437,12 +437,15 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedAddU32x4Reg
             | SelectedInstructionKind::PackedCopy128Reg
             | SelectedInstructionKind::VZeroUpper
+            | SelectedInstructionKind::PackedLoad512 { .. }
             | SelectedInstructionKind::PackedLoad256 { .. }
+            | SelectedInstructionKind::PackedStore512 { .. }
             | SelectedInstructionKind::PackedStore256 { .. }
             | SelectedInstructionKind::PackedMaterializeZero256
             | SelectedInstructionKind::PackedBroadcastGpr256 { .. }
             | SelectedInstructionKind::PackedBroadcastLoad64To256 { .. }
             | SelectedInstructionKind::PackedBroadcastLoad128To256 { .. }
+            | SelectedInstructionKind::PackedCopy512Reg
             | SelectedInstructionKind::PackedCopy256Reg
             | SelectedInstructionKind::PackedSplatF32x8Reg
             | SelectedInstructionKind::PackedAddF32x8Reg

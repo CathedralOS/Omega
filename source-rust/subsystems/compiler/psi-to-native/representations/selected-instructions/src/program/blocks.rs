@@ -396,6 +396,7 @@ impl BlockEntry {
                     crate::SelectedInstructionKind::CopyI64
                     | crate::SelectedInstructionKind::CopyFloat64
                     | crate::SelectedInstructionKind::PackedCopy128Reg
+                    | crate::SelectedInstructionKind::PackedCopy512Reg
                     | crate::SelectedInstructionKind::PackedCopy256Reg => {
                         if let [source, destination] = instruction.operands.as_slice() {
                             if source.virtual_register != destination.virtual_register {
@@ -410,7 +411,9 @@ impl BlockEntry {
                             has_malformed_copy = true;
                         }
                     }
-                    crate::SelectedInstructionKind::PackedFmaF32x4Reg
+                    crate::SelectedInstructionKind::PackedFmaF32x16
+                    | crate::SelectedInstructionKind::PackedUsdotAddU8I8x64ToI32x16
+                    | crate::SelectedInstructionKind::PackedFmaF32x4Reg
                     | crate::SelectedInstructionKind::PackedFmaF64x2Reg
                     | crate::SelectedInstructionKind::PackedMulAddI32x4Reg
                     | crate::SelectedInstructionKind::PackedMulAddI16x8Reg

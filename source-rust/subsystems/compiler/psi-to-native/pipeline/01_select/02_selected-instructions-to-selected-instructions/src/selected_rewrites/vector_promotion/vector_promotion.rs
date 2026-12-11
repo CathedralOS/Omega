@@ -58,6 +58,11 @@ pub(crate) fn function_has_packed_op(function: &SelectedFunction) -> bool {
     function.blocks.iter().any(|b| {
         b.instructions.iter().any(|inst| {
             packed_op_spec(&inst.kind).is_some()
+                || matches!(
+                    inst.kind,
+                    SelectedInstructionKind::PackedLoad512 { .. }
+                        | SelectedInstructionKind::PackedStore512 { .. }
+                )
                 || vec256_promotion::is_vec256_instruction(&inst.kind)
                 || matches!(
                     inst.kind,
@@ -1380,11 +1385,19 @@ fn promote_function(
                 .constraint(key)
                 .and_then(|row| row.operands.first().map(|op| (key, row, op.class)))
         });
+        let copy_512 = keys.packed_copy_512_reg.and_then(|key| {
+            environment.constraint(key).and_then(|row| {
+                row.operands
+                    .first()
+                    .map(|operand| (key, row, operand.class))
+            })
+        });
         let edge_copy_rows = crate::selected_rewrites::call_inlining::EdgeCopyRows {
             copy_i64_row,
             copy_i64_class: gpr64_class,
             copy_128,
             copy_256,
+            copy_512,
         };
         reconcile_memory_accesses_with(function, |_| None, |_| false);
         prune_dead_metadata(function);
@@ -2117,7 +2130,18 @@ fn promote_function(
         &mut folded_ext_load_groups,
     );
 
-    let (vec256_non_escaping, vec256_edge_reads) = vec256_promotion::promote_vec256(
+    let (wide_non_escaping, wide_edge_reads) = vec256_promotion::promote_wide_vectors::<8>(
+        function,
+        environment,
+        keys,
+        &slot_sizes,
+        &multi_def_vregs,
+        &mut next_inst_id,
+        &mut next_vreg_id,
+        &mut next_value_id,
+        &mut mem_delete,
+    )?;
+    let (vec256_non_escaping, vec256_edge_reads) = vec256_promotion::promote_wide_vectors::<4>(
         function,
         environment,
         keys,
@@ -2131,6 +2155,7 @@ fn promote_function(
 
     let mut all_non_escaping = slot_analysis.non_escaping_slots.clone();
     all_non_escaping.extend(vec256_non_escaping);
+    all_non_escaping.extend(wide_non_escaping);
     let split_forwarded_slots = cleanup::forward_split_store32_to_load64(
         function,
         environment,
@@ -2147,7 +2172,11 @@ fn promote_function(
     );
     all_non_escaping.extend(split_forwarded_slots);
     let mut all_edge_reads = slot_analysis.structural_edge_read_slots.clone();
-    for (b_idx, slots) in vec256_edge_reads.into_iter().enumerate() {
+    for (b_idx, slots) in vec256_edge_reads
+        .into_iter()
+        .enumerate()
+        .chain(wide_edge_reads.into_iter().enumerate())
+    {
         if !slots.is_empty() {
             all_edge_reads.entry(b_idx).or_default().extend(slots);
         }
@@ -2305,11 +2334,19 @@ fn promote_function(
             .constraint(key)
             .and_then(|row| row.operands.first().map(|op| (key, row, op.class)))
     });
+    let copy_512 = keys.packed_copy_512_reg.and_then(|key| {
+        environment.constraint(key).and_then(|row| {
+            row.operands
+                .first()
+                .map(|operand| (key, row, operand.class))
+        })
+    });
     let edge_copy_rows = crate::selected_rewrites::call_inlining::EdgeCopyRows {
         copy_i64_row,
         copy_i64_class: gpr64_class,
         copy_128,
         copy_256,
+        copy_512,
     };
     let blocks_before = function.blocks.len();
     let threaded = crate::selected_rewrites::call_inlining::thread_trivial_jump_blocks(function);

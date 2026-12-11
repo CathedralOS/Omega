@@ -2101,6 +2101,7 @@ pub(super) fn dce_and_copy_prop_with_policy(
                     inst.kind,
                     SelectedInstructionKind::CopyI64
                         | SelectedInstructionKind::PackedCopy128Reg
+                        | SelectedInstructionKind::PackedCopy512Reg
                         | SelectedInstructionKind::PackedCopy256Reg
                 ) && inst.operands.len() == 2
                     && inst.operands[0].fixed_view.is_none()
@@ -2112,6 +2113,7 @@ pub(super) fn dce_and_copy_prop_with_policy(
                         || (matches!(
                             inst.kind,
                             SelectedInstructionKind::PackedCopy128Reg
+                                | SelectedInstructionKind::PackedCopy512Reg
                                 | SelectedInstructionKind::PackedCopy256Reg
                         ) && inst.provenance.edges.is_empty()))
                     && !has_protected_foreign_op(inst, &protected_foreign_ops)
@@ -2220,6 +2222,7 @@ pub(super) fn dce_and_copy_prop_with_policy(
                     }
                 } else if let SelectedInstructionKind::Load64 { byte_offset }
                 | SelectedInstructionKind::PackedLoad128 { byte_offset }
+                | SelectedInstructionKind::PackedLoad512 { byte_offset }
                 | SelectedInstructionKind::PackedLoad256 { byte_offset } = inst.kind
                 {
                     let width = inst
@@ -2303,7 +2306,8 @@ pub(super) fn dce_and_copy_prop_with_policy(
                             }
                         }
                     }
-                } else if let SelectedInstructionKind::PackedStore256 { byte_offset }
+                } else if let SelectedInstructionKind::PackedStore512 { byte_offset }
+                | SelectedInstructionKind::PackedStore256 { byte_offset }
                 | SelectedInstructionKind::PackedStore128 { byte_offset }
                 | SelectedInstructionKind::Store {
                     byte_offset,

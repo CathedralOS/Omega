@@ -44,36 +44,72 @@ impl Instruction {
                 left_zmm,
                 right_zmm,
             } => (destination_zmm, left_zmm, right_zmm, 1, 0, 0x59, false),
+            Self::VmovupsZmm {
+                destination_zmm,
+                source_zmm,
+            } => (destination_zmm, 0, source_zmm, 1, 0, 0x10, false),
             Self::VmovupsLoadZmm {
                 destination_zmm,
                 base,
+                ..
             } => (destination_zmm, 0, base, 1, 0, 0x10, true),
-            Self::VmovupsStoreZmm { source_zmm, base } => (source_zmm, 0, base, 1, 0, 0x11, true),
+            Self::VmovupsStoreZmm {
+                source_zmm, base, ..
+            } => (source_zmm, 0, base, 1, 0, 0x11, true),
             _ => return None,
         };
-        if register >= 16 || first_source >= 16 || operand >= 16 {
+        let vector_limit = if matches!(self, Self::EvexVpdpbusdYmm { .. }) {
+            16
+        } else {
+            32
+        };
+        if register >= vector_limit
+            || first_source >= vector_limit
+            || operand >= if memory { 16 } else { vector_limit }
+        {
             return None;
         }
         let mut bytes = [0; 15];
         bytes[0] = 0x62;
-        bytes[1] = (0xf0 | map) ^ ((register & 8) << 4) ^ ((operand & 8) << 2);
-        bytes[2] = (0x7c | prefix) ^ (first_source << 3);
+        bytes[1] = (0xf0 | map)
+            ^ ((register & 8) << 4)
+            ^ ((operand & 8) << 2)
+            ^ (register & 16)
+            ^ ((operand & 16) << 2);
+        bytes[2] = (0x7c | prefix) ^ ((first_source & 15) << 3);
         bytes[3] = if matches!(self, Self::EvexVpdpbusdYmm { .. }) {
             0x28
         } else {
-            0x48
+            0x48 ^ ((first_source & 16) >> 1)
         };
         bytes[4] = opcode;
         bytes[5] = ((register & 7) << 3) | (operand & 7);
         let mut length = 6;
         if !memory {
             bytes[5] |= 0xc0;
-        } else if operand & 7 == 4 {
-            bytes[6] = 0x24;
-            length = 7;
-        } else if operand & 7 == 5 {
-            bytes[5] |= 0x40;
-            length = 7;
+        } else {
+            let displacement = match self {
+                Self::VmovupsLoadZmm { displacement, .. }
+                | Self::VmovupsStoreZmm { displacement, .. } => displacement,
+                _ => return None,
+            };
+            if operand & 7 == 4 {
+                bytes[6] = 0x24;
+                length = 7;
+            }
+            if displacement != 0 {
+                bytes[5] |= 0x80;
+                let encoded = displacement.to_le_bytes();
+                let mut index = 0;
+                while index < 4 {
+                    bytes[length as usize + index] = encoded[index];
+                    index += 1;
+                }
+                length += 4;
+            } else if operand & 7 == 5 {
+                bytes[5] |= 0x40;
+                length = 7;
+            }
         }
         Some((bytes, length))
     }
@@ -83,7 +119,7 @@ impl Instruction {
             0x62,
             extensions,
             source,
-            vector_control @ (0x28 | 0x48),
+            vector_control @ (0x28 | 0x40 | 0x48),
             opcode,
             operands,
             ..,
@@ -91,9 +127,15 @@ impl Instruction {
         else {
             return None;
         };
-        let register = ((!extensions >> 4) & 8) | ((operands >> 3) & 7);
-        let first_source = (!source >> 3) & 15;
-        let operand = ((!extensions >> 2) & 8) | (operands & 7);
+        let register = (!extensions & 16) | ((!extensions >> 4) & 8) | ((operands >> 3) & 7);
+        let first_source = ((!source >> 3) & 15) | ((!vector_control & 8) << 1);
+        let operand = ((!extensions >> 2) & 16) | ((!extensions >> 2) & 8) | (operands & 7);
+        let displacement = if operands >> 6 == 2 {
+            let start = if operand & 7 == 4 { 7 } else { 6 };
+            i32::from_le_bytes(bytes.get(start..start + 4)?.try_into().ok()?)
+        } else {
+            0
+        };
         let instruction = match opcode {
             0xb8 => Self::Vfmadd231psZmm {
                 accumulator_zmm: register,
@@ -120,13 +162,19 @@ impl Instruction {
                 left_zmm: first_source,
                 right_zmm: operand,
             },
+            0x10 if operands >> 6 == 3 => Self::VmovupsZmm {
+                destination_zmm: register,
+                source_zmm: operand,
+            },
             0x10 => Self::VmovupsLoadZmm {
                 destination_zmm: register,
                 base: operand,
+                displacement,
             },
             0x11 => Self::VmovupsStoreZmm {
                 source_zmm: register,
                 base: operand,
+                displacement,
             },
             _ => return None,
         };

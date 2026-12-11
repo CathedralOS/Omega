@@ -34,6 +34,7 @@ pub(crate) enum SpillTransferKind {
     Packed128Indirect,
     /// 256-bit vector (x86-64 AVX2 `ymm`) via `FrameAddress` + `PackedLoad256` / `PackedStore256`.
     Packed256Indirect,
+    Packed512Indirect,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,6 +87,13 @@ impl SpillTransferKind {
             Self::Packed256Indirect => SpillSlotDescriptor {
                 byte_size: 32,
                 alignment: 32,
+                direct_frame_load: false,
+                direct_frame_store: false,
+                direct_float_frame: false,
+            },
+            Self::Packed512Indirect => SpillSlotDescriptor {
+                byte_size: 64,
+                alignment: 64,
                 direct_frame_load: false,
                 direct_frame_store: false,
                 direct_float_frame: false,
@@ -193,6 +201,10 @@ pub(crate) fn verify_spill_constraints<'source>(
                 (Some(load), Some(store)) => (load, store, false, false, false),
                 (None, _) | (_, None) => return Err(RuntimeSpillError::UnsupportedValue),
             },
+            SpillWidth::Packed512 => match (keys.packed_load_512, keys.packed_store_512) {
+                (Some(load), Some(store)) => (load, store, false, false, false),
+                (None, _) | (_, None) => return Err(RuntimeSpillError::UnsupportedValue),
+            },
         };
     let load = environment
         .constraint(load_key)
@@ -228,6 +240,7 @@ pub(crate) fn verify_spill_constraints<'source>(
             }
         }
         SpillWidth::Packed256 => SpillTransferKind::Packed256Indirect,
+        SpillWidth::Packed512 => SpillTransferKind::Packed512Indirect,
     };
     let descriptor = transfer_kind.descriptor();
     debug_assert_eq!(
@@ -254,6 +267,7 @@ pub(crate) fn verify_spill_constraints<'source>(
         let expected_bits = match width {
             SpillWidth::Packed128 => 128,
             SpillWidth::Packed256 => 256,
+            SpillWidth::Packed512 => 512,
             SpillWidth::Word => unreachable!(),
         };
         packed_rows_fit(

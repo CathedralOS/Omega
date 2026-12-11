@@ -289,6 +289,9 @@ pub use operation_keys::{
 pub use operation_keys::{
     X86_64_INLINE_ASSEMBLY_DEFAULT, X86_64_LINUX_SYSTEM_CALL, x86_64_required_register_constraints,
 };
+pub use operation_keys::{
+    X86_64_PACKED_COPY_512_REG, X86_64_PACKED_LOAD_512, X86_64_PACKED_STORE_512,
+};
 pub use packed_memory::{X86_64_LOAD_PACKED, X86_64_STORE_PACKED};
 pub(crate) use physical_model::{
     VIEW_R12, VIEW_R13, VIEW_R14, VIEW_R15, VIEW_RBP, VIEW_RBX, VIEW_RDI, VIEW_RSI, VIEW_XMM0_BASE,

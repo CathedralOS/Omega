@@ -73,11 +73,6 @@ memory_effects! {
     6 => HostedWriteByteV1 { stack_pointer: RegisterViewId },
     7 => WritePointerV1 { pointer_operand: u16 },
     8 => HostedReadByteV1 { stack_pointer: RegisterViewId },
-    80 => PackedBinary64BytesV1 {
-        left_pointer_operand: u16,
-        right_pointer_operand: u16,
-        destination_pointer_operand: u16,
-    },
     30 => PackedBinary16BytesV1 {
         left_pointer_operand: u16,
         right_pointer_operand: u16,
@@ -110,12 +105,6 @@ memory_effects! {
     37 => PackedVectorStoreBytesV1 {
         pointer_operand: u16,
         byte_count: u16,
-    },
-    81 => PackedTernary64BytesV1 {
-        a_pointer_operand: u16,
-        b_pointer_operand: u16,
-        c_pointer_operand: u16,
-        destination_pointer_operand: u16,
     },
     38 => PackedTernary16BytesV1 {
         a_pointer_operand: u16,

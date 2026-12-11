@@ -2346,6 +2346,7 @@ fn merges_cross_source_single_pred_blocks_with_work_and_bypasses_edge_transfer_s
         copy_i64_class: gp_class,
         copy_128: None,
         copy_256: None,
+        copy_512: None,
     };
     let mut loop_fn = caller_and_callee(&environment).caller;
     loop_fn.calls.clear();

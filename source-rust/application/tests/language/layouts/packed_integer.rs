@@ -8987,6 +8987,12 @@ fn wide_fp32_and_byte_dot_follow_deployment_and_match_psi() {
                 .any(|line| line.contains(mnemonic) && line.contains("zmm"));
             assert_eq!(emitted, expected, "{deployment}: {mnemonic}");
         }
+        if wide_float {
+            assert_resident_accumulators(&disassembly, "vfmadd231ps", 4);
+        }
+        if wide_dot {
+            assert_resident_accumulators(&disassembly, "vpdpbusd", 2);
+        }
         if available {
             let execution = std::process::Command::new(scratch.path().join("build/omega-program"))
                 .stdin(std::process::Stdio::null())
@@ -9030,6 +9036,8 @@ fn wide_fp32_and_byte_dot_follow_deployment_and_match_psi() {
             assert!(listing.status.success(), "{listing:?}");
             let disassembly = String::from_utf8(listing.stdout).unwrap();
             assert!(disassembly.contains("pei-x86-64"), "{disassembly}");
+            assert_resident_accumulators(&disassembly, "vfmadd231ps", 4);
+            assert_resident_accumulators(&disassembly, "vpdpbusd", 2);
             for mnemonic in ["vmovups", "vaddps", "vmulps", "vfmadd231ps", "vpdpbusd"] {
                 assert!(
                     disassembly
@@ -9040,4 +9048,66 @@ fn wide_fp32_and_byte_dot_follow_deployment_and_match_psi() {
             }
         }
     }
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn assert_resident_accumulators(disassembly: &str, mnemonic: &str, expected: usize) {
+    let instructions: Vec<_> = disassembly
+        .lines()
+        .filter_map(|line| {
+            let (address, encoded) = line.split_once(':')?;
+            let address = u64::from_str_radix(address.trim(), 16).ok()?;
+            let assembly = encoded.split('\t').nth(2)?.trim();
+            Some((address, assembly))
+        })
+        .collect();
+    for (index, &(address, assembly)) in instructions.iter().enumerate() {
+        let mut fields = assembly.split_whitespace();
+        if !fields.next().is_some_and(|opcode| opcode.starts_with('j')) {
+            continue;
+        }
+        let Some(target) = fields
+            .next()
+            .and_then(|operand| u64::from_str_radix(operand.trim_start_matches("0x"), 16).ok())
+        else {
+            continue;
+        };
+        if target >= address {
+            continue;
+        }
+        let Ok(start) =
+            instructions[..index].binary_search_by_key(&target, |&(location, _)| location)
+        else {
+            continue;
+        };
+        let body = &instructions[start..=index];
+        let mut destinations = Vec::new();
+        for &(_, instruction) in body {
+            if let Some(operands) = instruction.strip_prefix(mnemonic)
+                && operands.trim().starts_with("zmm")
+            {
+                let registers: Vec<_> = operands.trim().split(',').collect();
+                assert_eq!(registers.len(), 3, "{instruction}");
+                assert!(
+                    registers.iter().all(|register| register.starts_with("zmm")),
+                    "{instruction}"
+                );
+                destinations.push(registers[0]);
+            }
+        }
+        if destinations.len() != expected {
+            continue;
+        }
+        destinations.sort_unstable();
+        destinations.dedup();
+        assert_eq!(destinations.len(), expected, "{body:#?}");
+        assert!(
+            body.iter()
+                .all(|&(_, instruction)| !instruction.contains("rsp")
+                    && !instruction.starts_with("vmovups ZMMWORD")),
+            "{body:#?}"
+        );
+        return;
+    }
+    panic!("missing loop with {expected} {mnemonic} accumulators\n{disassembly}");
 }

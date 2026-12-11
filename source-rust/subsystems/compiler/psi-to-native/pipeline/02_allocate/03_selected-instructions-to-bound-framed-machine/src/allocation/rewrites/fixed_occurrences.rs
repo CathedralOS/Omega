@@ -50,6 +50,7 @@ struct CopyRows<'a> {
     float64: Option<&'a RegisterInstructionConstraint>,
     packed128: Option<&'a RegisterInstructionConstraint>,
     packed256: Option<&'a RegisterInstructionConstraint>,
+    packed512: Option<&'a RegisterInstructionConstraint>,
 }
 
 pub fn materialize_selected_fixed_occurrences(
@@ -76,6 +77,9 @@ pub fn materialize_selected_fixed_occurrences(
             .and_then(|key| environment.constraint(key)),
         packed256: keys
             .packed_copy_256_reg
+            .and_then(|key| environment.constraint(key)),
+        packed512: keys
+            .packed_copy_512_reg
             .and_then(|key| environment.constraint(key)),
     };
     let base_plan = source.selected_plan();
@@ -941,6 +945,7 @@ fn transport_kind(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::CopyFloat64
             | SelectedInstructionKind::PackedCopy128Reg
             | SelectedInstructionKind::PackedCopy256Reg
+            | SelectedInstructionKind::PackedCopy512Reg
             | SelectedInstructionKind::Float32ToBits
             | SelectedInstructionKind::Float64ToBits
             | SelectedInstructionKind::BitsToFloat32
@@ -990,6 +995,15 @@ fn select_copy_row<'a>(
     {
         return Some((SelectedInstructionKind::PackedCopy256Reg, p256_row));
     }
+    if matches!(register.scalar_type, ScalarType::Integer(integer) if integer.bits() == Some(512))
+        && let Some(vector_row) = copy_rows.packed512
+        && vector_row
+            .operands
+            .first()
+            .is_some_and(|operand| operand.class == register.class)
+    {
+        return Some((SelectedInstructionKind::PackedCopy512Reg, vector_row));
+    }
     None
 }
 
@@ -1020,6 +1034,9 @@ fn admit_copy_kind(
         }
         (SelectedInstructionKind::PackedCopy256Reg, ScalarType::Integer(integer)) => {
             integer.bits() == Some(256)
+        }
+        (SelectedInstructionKind::PackedCopy512Reg, ScalarType::Integer(integer)) => {
+            integer.bits() == Some(512)
         }
         _ => false,
     };

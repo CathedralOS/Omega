@@ -28,14 +28,21 @@ pub(crate) fn copy(
     if byte_size > extent_copy::INLINE_MAX_BYTES {
         return bulk(builder, origin, provenance, from, to, byte_size, false);
     }
-    let vector256_keys = (builder.allow_vector128_copy
+    let use_zmm = byte_size == 64
+        && builder
+            .x86_deployment_features
+            .contains(target::X86TargetFeature::Avx512f);
+    let vector_bytes = if use_zmm { 64 } else { 32 };
+    let vector_keys = (builder.allow_vector128_copy
         && byte_size >= extent_copy::VECTOR128_MIN_BYTES
         && builder.environment.target().architecture == target::Architecture::X86_64)
         .then(|| {
-            Some((
-                builder.constraints.keys.packed_load_256?,
-                builder.constraints.keys.packed_store_256?,
-            ))
+            let keys = &builder.constraints.keys;
+            if use_zmm {
+                Some((keys.packed_load_512?, keys.packed_store_512?))
+            } else {
+                Some((keys.packed_load_256?, keys.packed_store_256?))
+            }
         })
         .flatten();
     let vector128_keys = (builder.allow_vector128_copy
@@ -51,8 +58,8 @@ pub(crate) fn copy(
         ))
     })
     .flatten();
-    let max_width = if vector256_keys.is_some() {
-        32
+    let max_width = if vector_keys.is_some() {
+        vector_bytes
     } else if vector128_keys.is_some() {
         16
     } else {
@@ -72,16 +79,28 @@ pub(crate) fn copy(
                 u32::from(width),
                 provenance.clone(),
             )?;
-        if width == 32
-            && let Some((load256_key, store256_key)) = vector256_keys
+        if u32::from(width) == vector_bytes
+            && let Some((load_key, store_key)) = vector_keys
         {
-            let value = vector256_transport_register(builder, load256_key, from.place, offset)?;
-            access(builder, origin, &from, cursor, 32, Written::None)?;
+            let value = vector_transport_register(
+                builder,
+                load_key,
+                from.place,
+                offset,
+                u16::from(width) * 8,
+            )?;
+            access(builder, origin, &from, cursor, vector_bytes, Written::None)?;
             builder.emit(
-                SelectedInstructionKind::PackedLoad256 {
-                    byte_offset: displacement,
+                if use_zmm {
+                    SelectedInstructionKind::PackedLoad512 {
+                        byte_offset: displacement,
+                    }
+                } else {
+                    SelectedInstructionKind::PackedLoad256 {
+                        byte_offset: displacement,
+                    }
                 },
-                load256_key,
+                load_key,
                 &[input, value],
                 provenance.clone(),
             )?;
@@ -95,15 +114,28 @@ pub(crate) fn copy(
                     to.place,
                     to.pointer,
                     offset,
-                    32,
+                    vector_bytes,
                     provenance.clone(),
                 )?;
-            access(builder, origin, &to, cursor, 32, Written::Structural)?;
+            access(
+                builder,
+                origin,
+                &to,
+                cursor,
+                vector_bytes,
+                Written::Structural,
+            )?;
             builder.emit(
-                SelectedInstructionKind::PackedStore256 {
-                    byte_offset: displacement,
+                if use_zmm {
+                    SelectedInstructionKind::PackedStore512 {
+                        byte_offset: displacement,
+                    }
+                } else {
+                    SelectedInstructionKind::PackedStore256 {
+                        byte_offset: displacement,
+                    }
                 },
-                store256_key,
+                store_key,
                 &[output, value],
                 provenance.clone(),
             )?;
@@ -243,11 +275,11 @@ pub(crate) fn bulk(
 
 pub(crate) fn vector256_transport_register(
     builder: &mut Builder<'_>,
-    load256_key: register_model::RegisterConstraintKey,
+    load_key: register_model::RegisterConstraintKey,
     place: PlaceId,
     byte_offset: u32,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
-    vector_transport_register(builder, load256_key, place, byte_offset, 256)
+    vector_transport_register(builder, load_key, place, byte_offset, 256)
 }
 
 pub(crate) fn vector128_transport_register(

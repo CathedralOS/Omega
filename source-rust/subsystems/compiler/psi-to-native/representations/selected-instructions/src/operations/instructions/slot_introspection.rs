@@ -394,10 +394,13 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. }
         | SelectedInstructionKind::PackedCopy128Reg
         | SelectedInstructionKind::VZeroUpper
+        | SelectedInstructionKind::PackedLoad512 { .. }
         | SelectedInstructionKind::PackedLoad256 { .. }
+        | SelectedInstructionKind::PackedStore512 { .. }
         | SelectedInstructionKind::PackedStore256 { .. }
         | SelectedInstructionKind::PackedBroadcastLoad64To256 { .. }
         | SelectedInstructionKind::PackedBroadcastLoad128To256 { .. }
+        | SelectedInstructionKind::PackedCopy512Reg
         | SelectedInstructionKind::PackedCopy256Reg
         | SelectedInstructionKind::PackedSplatF32x8Reg
         | SelectedInstructionKind::PackedAddF32x8Reg

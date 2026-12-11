@@ -1960,9 +1960,43 @@ fn evex_zmm_forms_match_gnu_objdump() {
             &[0x62, 0x71, 0x0c, 0x48, 0x59, 0xe8],
         ),
         (
+            Vfmadd231psZmm {
+                accumulator_zmm: 24,
+                left_zmm: 25,
+                right_zmm: 31,
+            },
+            &[0x62, 0x02, 0x35, 0x40, 0xb8, 0xc7],
+        ),
+        (
+            VpdpbusdZmm {
+                accumulator_zmm: 24,
+                unsigned_bytes_zmm: 25,
+                signed_bytes_zmm: 31,
+            },
+            &[0x62, 0x02, 0x35, 0x40, 0x50, 0xc7],
+        ),
+        (
+            VmovupsZmm {
+                destination_zmm: 16,
+                source_zmm: 31,
+            },
+            &[0x62, 0x81, 0x7c, 0x48, 0x10, 0xc7],
+        ),
+        (
+            VmovupsLoadZmm {
+                destination_zmm: 16,
+                base: 12,
+                displacement: -64,
+            },
+            &[
+                0x62, 0xc1, 0x7c, 0x48, 0x10, 0x84, 0x24, 0xc0, 0xff, 0xff, 0xff,
+            ],
+        ),
+        (
             VmovupsLoadZmm {
                 destination_zmm: 1,
                 base: 0,
+                displacement: 0,
             },
             &[0x62, 0xf1, 0x7c, 0x48, 0x10, 0x08],
         ),
@@ -1970,6 +2004,7 @@ fn evex_zmm_forms_match_gnu_objdump() {
             VmovupsStoreZmm {
                 source_zmm: 2,
                 base: 5,
+                displacement: 0,
             },
             &[0x62, 0xf1, 0x7c, 0x48, 0x11, 0x55, 0x00],
         ),
@@ -2009,6 +2044,7 @@ fn evex_zmm_forms_match_gnu_objdump() {
             VmovupsLoadZmm {
                 destination_zmm: 8,
                 base: 12,
+                displacement: 0,
             },
             &[0x62, 0x51, 0x7c, 0x48, 0x10, 0x04, 0x24],
         ),
@@ -2016,6 +2052,7 @@ fn evex_zmm_forms_match_gnu_objdump() {
             VmovupsStoreZmm {
                 source_zmm: 15,
                 base: 13,
+                displacement: 0,
             },
             &[0x62, 0x51, 0x7c, 0x48, 0x11, 0x7d, 0],
         ),

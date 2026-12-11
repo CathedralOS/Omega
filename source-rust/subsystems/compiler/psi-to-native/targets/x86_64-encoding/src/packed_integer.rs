@@ -24,13 +24,19 @@ pub enum Instruction {
         left_zmm: u8,
         right_zmm: u8,
     },
+    VmovupsZmm {
+        destination_zmm: u8,
+        source_zmm: u8,
+    },
     VmovupsLoadZmm {
         destination_zmm: u8,
         base: u8,
+        displacement: i32,
     },
     VmovupsStoreZmm {
         source_zmm: u8,
         base: u8,
+        displacement: i32,
     },
     Crypto(super::crypto::CryptoInstruction),
     LoadUnaligned {

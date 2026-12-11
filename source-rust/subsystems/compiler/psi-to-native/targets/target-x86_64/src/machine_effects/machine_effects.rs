@@ -477,7 +477,9 @@ fn encoded_effects(
             effects.implicit_unit_clobbers = cached.ymm_high.clone();
             effects
         }
-        Semantic::PackedFmaF32x8Reg => plain(vec![0, 1, 2], vec![3]),
+        Semantic::PackedFmaF32x16
+        | Semantic::PackedUsdotAddU8I8x64ToI32x16
+        | Semantic::PackedFmaF32x8Reg => plain(vec![0, 1, 2], vec![3]),
         Semantic::PackedAvxVnniDotAddU8I8x32Reg => plain(vec![0, 1, 2], vec![3]),
         Semantic::PackedSdotAddI8x32ToI32x8Reg | Semantic::PackedUsdotAddU8I8x32ToI32x8Reg => {
             plain(vec![0, 1, 2], vec![3, 4, 5])
@@ -591,6 +593,7 @@ fn encoded_effects(
         | Semantic::BitsToFloat32
         | Semantic::BitsToFloat64
         | Semantic::PackedCopy128Reg
+        | Semantic::PackedCopy512Reg
         | Semantic::PackedCopy256Reg
         | Semantic::PackedSplatF32x8Reg
         | Semantic::PackedSraI16x16Reg
@@ -658,6 +661,8 @@ fn encoded_effects(
         | Semantic::PackedAddF32x4Reg
         | Semantic::PackedAlignRightBytesU8x32Reg
         | Semantic::PackedPermute2x128I16x16Reg
+        | Semantic::PackedAddF32x16
+        | Semantic::PackedMulF32x16
         | Semantic::PackedAddF32x8Reg
         | Semantic::PackedSubF32x8Reg
         | Semantic::PackedMulF32x8Reg
@@ -1323,6 +1328,11 @@ fn size(semantic: Semantic) -> Size {
         Semantic::PackedPackI32x8ToI16x16Reg | Semantic::PackedNarrowI16x16ToU8x32Reg => {
             crate::encoder_resolved(10, Some(11))
         }
+        Semantic::PackedCopy512Reg => crate::encoder_resolved(0, Some(6)),
+        Semantic::PackedFmaF32x16
+        | Semantic::PackedUsdotAddU8I8x64ToI32x16
+        | Semantic::PackedAddF32x16
+        | Semantic::PackedMulF32x16 => Size::ExactBytes(6),
         Semantic::PackedFmaF32x8Reg => crate::encoder_resolved(5, Some(10)),
         Semantic::PackedAvxVnniDotAddU8I8x32Reg => crate::encoder_resolved(5, Some(6)),
         Semantic::PackedSdotAddI8x32ToI32x8Reg => crate::encoder_resolved(32, Some(62)),

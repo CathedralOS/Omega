@@ -50,25 +50,19 @@ pub(super) fn is_recovery_candidate(
                     let index = body.blocks.instruction_index_in_block(block, instruction)?;
                     body.blocks[block].instructions.get(index)
                 });
-            register
-                .scalar_type
-                .as_integer()
-                .is_some_and(|integer| matches!(integer.bits(), Some(8 | 16 | 32 | 64 | 128 | 256)))
-                || (matches!(
-                    register.scalar_type,
-                    semantic_vocabulary::ScalarType::IeeeFloat(_)
-                ) && def_inst.is_some_and(|inst| {
-                    crate::allocation::rewrites::runtime_spill::is_scalar_float_scratch_def(
-                        body, inst,
-                    )
-                }))
-                || def_inst.is_some_and(|inst| {
-                    matches!(
-                        inst.kind,
-                        selected_instructions::SelectedInstructionKind::FrameAddress { .. }
-                    )
-                })
-                || body.is_entry_register(register)
+            register.scalar_type.as_integer().is_some_and(|integer| {
+                matches!(integer.bits(), Some(8 | 16 | 32 | 64 | 128 | 256 | 512))
+            }) || (matches!(
+                register.scalar_type,
+                semantic_vocabulary::ScalarType::IeeeFloat(_)
+            ) && def_inst.is_some_and(|inst| {
+                crate::allocation::rewrites::runtime_spill::is_scalar_float_scratch_def(body, inst)
+            })) || def_inst.is_some_and(|inst| {
+                matches!(
+                    inst.kind,
+                    selected_instructions::SelectedInstructionKind::FrameAddress { .. }
+                )
+            }) || body.is_entry_register(register)
         }
         _ => body.is_entry_register(register),
     }

@@ -262,7 +262,7 @@ impl ValidatedTargetRegisterEnvironment {
     pub fn admits_packed_vector_displacement(&self, byte_offset: u32, byte_size: u32) -> bool {
         match self.parts.target.architecture {
             Architecture::X86_64 => {
-                matches!(byte_size, 4 | 8 | 16 | 32) && byte_offset <= i32::MAX as u32
+                matches!(byte_size, 4 | 8 | 16 | 32 | 64) && byte_offset <= i32::MAX as u32
             }
             Architecture::Aarch64 => {
                 matches!(byte_size, 4 | 8 | 16)

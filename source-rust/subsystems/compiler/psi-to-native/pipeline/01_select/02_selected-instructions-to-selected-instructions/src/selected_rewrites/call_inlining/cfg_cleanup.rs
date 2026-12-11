@@ -14,6 +14,11 @@ pub(crate) struct EdgeCopyRows<'a> {
         &'a RegisterInstructionConstraint,
         RegisterClassId,
     )>,
+    pub(crate) copy_512: Option<(
+        register_model::RegisterConstraintKey,
+        &'a RegisterInstructionConstraint,
+        RegisterClassId,
+    )>,
 }
 
 /// Folds `A -> E -> B` into `A` when `A` jumps unconditionally to edge-transfer block `E`,
@@ -140,6 +145,9 @@ pub(crate) fn fold_edge_transfer_chains(
                                 || copy_rows
                                     .copy_256
                                     .is_some_and(|(_, _, vec_class)| class == vec_class)
+                                || copy_rows
+                                    .copy_512
+                                    .is_some_and(|(_, _, vector_class)| class == vector_class)
                         }
                         selected_instructions::SelectedValueTransport::Unused => true,
                     })
@@ -282,6 +290,10 @@ pub(crate) fn fold_edge_transfer_chains(
                 && class == vec_class
             {
                 (SelectedInstructionKind::PackedCopy256Reg, row)
+            } else if let Some((_, row, vector_class)) = copy_rows.copy_512
+                && class == vector_class
+            {
+                (SelectedInstructionKind::PackedCopy512Reg, row)
             } else {
                 unreachable!("checked above")
             };

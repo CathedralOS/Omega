@@ -23,6 +23,7 @@ const FLAGS: RegisterClassId = RegisterClassId(6);
 
 const INSTRUCTION_POINTER: RegisterClassId = RegisterClassId(7);
 const FLOAT_CONTROL: RegisterClassId = RegisterClassId(8);
+pub(crate) const VECTOR512: RegisterClassId = RegisterClassId(10);
 pub(crate) const VECTOR256: RegisterClassId = RegisterClassId(9);
 
 pub(crate) const VIEW_RAX: RegisterViewId = RegisterViewId(0);
@@ -143,6 +144,12 @@ pub(crate) fn canonical_view_id_named(name: &str) -> Option<RegisterViewId> {
                 let index = rest.parse::<u16>().ok()?;
                 return (index < 16).then_some(RegisterViewId(VIEW_YMM0_BASE + index));
             }
+            if let Some(suffix) = other.strip_prefix("zmm") {
+                let index = suffix.parse::<u16>().ok()?;
+                return (16..32)
+                    .contains(&index)
+                    .then(|| RegisterViewId(VIEW_YMM0_BASE + index));
+            }
             return None;
         }
     })
@@ -210,6 +217,7 @@ fn build_x86_64_physical_register_model() -> PhysicalRegisterModel {
         "x86.instruction-pointer",
         "x86.floating-control",
         "x86.vector256",
+        "x86.vector512",
     ]);
     const REGISTERS: [(&str, &str, &str, &str, Option<&str>); 16] = [
         ("rax", "eax", "ax", "al", Some("ah")),
@@ -377,6 +385,24 @@ fn build_x86_64_physical_register_model() -> PhysicalRegisterModel {
         );
     }
 
+    // EVEX-only registers are volatile on both ABIs and disjoint from
+    // the legacy XMM/YMM bank, including implicit scratch and vzeroupper.
+    for index in 16..32 {
+        let unit = builder.unit(
+            format!("zmm{index}.bits0_511"),
+            512,
+            RegisterUnitKind::VectorLane,
+        );
+        builder.view(
+            format!("zmm{index}"),
+            VECTOR512,
+            vec![unit],
+            vec![unit],
+            512,
+            RegisterWriteSemantics::ExactView,
+            true,
+        );
+    }
     let all_units = builder.unit_ids();
     let rsp = gpr_units[GPR_RSP].to_vec();
     let mut fixed = Vec::with_capacity(6);

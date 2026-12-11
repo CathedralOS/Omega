@@ -327,7 +327,7 @@ pub(super) fn emit_f32x8(
             ),
             _ => return Err(invalid()),
         };
-        return emit_zmm_memory_operation(
+        return emit_zmm_operation(
             builder,
             row,
             &input_ptrs[..input_count],
@@ -884,7 +884,7 @@ fn emit_f32_chunks_128(
     Ok(())
 }
 
-pub(super) fn emit_zmm_memory_operation(
+pub(super) fn emit_zmm_operation(
     builder: &mut Builder<'_>,
     row: &LegalizedScalarInstruction,
     inputs: &[(VirtualRegisterId, semantic_vocabulary::PlaceId, u32, u32)],
@@ -898,6 +898,20 @@ pub(super) fn emit_zmm_memory_operation(
         .keys
         .for_semantic(semantic)
         .ok_or_else(invalid)?;
+    let load_key = builder
+        .constraints
+        .keys
+        .packed_load_512
+        .ok_or_else(invalid)?;
+    let store_key = builder
+        .constraints
+        .keys
+        .packed_store_512
+        .ok_or_else(invalid)?;
+    let vector_type = semantic_vocabulary::ScalarType::Integer(
+        semantic_vocabulary::IntegerType::new(IntegerSign::Unsigned, 512)
+            .expect("u512 integer type"),
+    );
     let mut operands = Vec::with_capacity(inputs.len() + 1);
     for &(pointer, place, byte_offset, byte_count) in inputs {
         memory(
@@ -908,9 +922,39 @@ pub(super) fn emit_zmm_memory_operation(
             byte_count,
             SelectedMemoryAccessRole::ReadPlace,
         )?;
-        operands.push(pointer);
+        let input = push_typed_scratch(builder, load_key, 1, vector_type)?;
+        builder.emit(
+            SelectedInstructionKind::PackedLoad512 { byte_offset: 0 },
+            load_key,
+            &[pointer, input],
+            provenance(row),
+        )?;
+        operands.push(input);
     }
-    operands.push(destination);
+    // Both destructive forms tie the result to the last input.
+    if kind == SelectedInstructionKind::PackedFmaF32x16 {
+        operands.rotate_left(1);
+    }
+    // A cached load can have later users. Give a destructive instruction a
+    // single-use accumulator that the allocator can coalesce with its source.
+    if operands.len() == 3 {
+        let copy_key = builder
+            .constraints
+            .keys
+            .packed_copy_512_reg
+            .ok_or_else(invalid)?;
+        let accumulator = push_typed_scratch(builder, copy_key, 1, vector_type)?;
+        builder.emit(
+            SelectedInstructionKind::PackedCopy512Reg,
+            copy_key,
+            &[operands[2], accumulator],
+            provenance(row),
+        )?;
+        operands[2] = accumulator;
+    }
+    let output = push_typed_scratch(builder, key, operands.len(), vector_type)?;
+    operands.push(output);
+    builder.emit(kind, key, &operands, provenance(row))?;
     memory(
         builder,
         row,
@@ -919,7 +963,12 @@ pub(super) fn emit_zmm_memory_operation(
         64,
         SelectedMemoryAccessRole::WritePlace,
     )?;
-    builder.emit(kind, key, &operands, provenance(row))?;
+    builder.emit(
+        SelectedInstructionKind::PackedStore512 { byte_offset: 0 },
+        store_key,
+        &[destination, output],
+        provenance(row),
+    )?;
     builder.transport.pointers.push((result, destination));
     Ok(())
 }

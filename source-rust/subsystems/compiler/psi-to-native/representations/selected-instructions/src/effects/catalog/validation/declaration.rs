@@ -253,13 +253,6 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::PackedNarrowPairI16x8ToU8x16Saturating => {
             crate::MachineMemoryEffect::PackedBinary16BytesV1
         }
-        MachineSemanticKind::PackedAddF32x16 | MachineSemanticKind::PackedMulF32x16 => {
-            crate::MachineMemoryEffect::PackedBinary64BytesV1
-        }
-        MachineSemanticKind::PackedFmaF32x16
-        | MachineSemanticKind::PackedUsdotAddU8I8x64ToI32x16 => {
-            crate::MachineMemoryEffect::PackedTernary64BytesV1
-        }
         MachineSemanticKind::PackedFmaF32x4
         | MachineSemanticKind::PackedSha256Rounds2
         | MachineSemanticKind::PackedFmaF64x2
@@ -319,6 +312,7 @@ pub(super) fn validate_declaration_header(
             crate::MachineMemoryEffect::PackedUnary16To4BytesV1
         }
         MachineSemanticKind::PackedLoad128
+        | MachineSemanticKind::PackedLoad512
         | MachineSemanticKind::PackedLoad256
         | MachineSemanticKind::PackedBroadcastLoad64To256
         | MachineSemanticKind::PackedBroadcastLoad128To256
@@ -332,6 +326,7 @@ pub(super) fn validate_declaration_header(
             crate::MachineMemoryEffect::PackedVectorLoadBytesV1
         }
         MachineSemanticKind::PackedStore128
+        | MachineSemanticKind::PackedStore512
         | MachineSemanticKind::PackedStore256
         | MachineSemanticKind::PackedStore64
         | MachineSemanticKind::PackedStore32
@@ -476,10 +471,6 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::PackedAddF32x4
         | MachineSemanticKind::PackedSubF32x4
         | MachineSemanticKind::PackedMulF32x4
-        | MachineSemanticKind::PackedAddF32x16
-        | MachineSemanticKind::PackedMulF32x16
-        | MachineSemanticKind::PackedFmaF32x16
-        | MachineSemanticKind::PackedUsdotAddU8I8x64ToI32x16
         | MachineSemanticKind::PackedFmaF32x4
         | MachineSemanticKind::PackedSha256Rounds2
         | MachineSemanticKind::PackedFmaF64x2
@@ -588,7 +579,9 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::PackedUdotAddU8x16ToU32x4
         | MachineSemanticKind::PackedSdotAddI8x16ToI32x4
         | MachineSemanticKind::PackedUsdotAddU8I8x16ToI32x4
+        | MachineSemanticKind::PackedLoad512
         | MachineSemanticKind::PackedLoad256
+        | MachineSemanticKind::PackedStore512
         | MachineSemanticKind::PackedStore256
         | MachineSemanticKind::PackedBroadcastLoad64To256
         | MachineSemanticKind::PackedBroadcastLoad128To256
@@ -737,6 +730,7 @@ pub(super) fn validate_size_knowledge(
             MachineSemanticKind::CopyI64
                 | MachineSemanticKind::CopyFloat64
                 | MachineSemanticKind::PackedCopy128Reg
+                | MachineSemanticKind::PackedCopy512Reg
                 | MachineSemanticKind::PackedCopy256Reg
                 | MachineSemanticKind::PackedExtractLow128Of256Reg
                 | MachineSemanticKind::Float64ToVector128

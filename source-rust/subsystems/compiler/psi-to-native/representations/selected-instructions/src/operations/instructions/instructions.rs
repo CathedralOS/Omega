@@ -788,9 +788,11 @@ pub enum SelectedInstructionKind {
     },
     PackedCopy128Reg,
     VZeroUpper,
+    PackedLoad512 { byte_offset: u32 },
     PackedLoad256 {
         byte_offset: u32,
     },
+    PackedStore512 { byte_offset: u32 },
     PackedStore256 {
         byte_offset: u32,
     },
@@ -809,6 +811,7 @@ pub enum SelectedInstructionKind {
     PackedBroadcastLoad128To256 {
         byte_offset: u32,
     },
+    PackedCopy512Reg,
     PackedCopy256Reg,
     PackedSplatF32x8Reg,
     PackedAddF32x8Reg,
@@ -1703,12 +1706,15 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::Vector128ToFloat64
             | $crate::SelectedInstructionKind::MaterializeScalarFloatImmediate { .. }
             | $crate::SelectedInstructionKind::VZeroUpper
+            | $crate::SelectedInstructionKind::PackedLoad512 { .. }
             | $crate::SelectedInstructionKind::PackedLoad256 { .. }
+            | $crate::SelectedInstructionKind::PackedStore512 { .. }
             | $crate::SelectedInstructionKind::PackedStore256 { .. }
             | $crate::SelectedInstructionKind::PackedMaterializeZero256
             | $crate::SelectedInstructionKind::PackedBroadcastGpr256 { .. }
             | $crate::SelectedInstructionKind::PackedBroadcastLoad64To256 { .. }
             | $crate::SelectedInstructionKind::PackedBroadcastLoad128To256 { .. }
+            | $crate::SelectedInstructionKind::PackedCopy512Reg
             | $crate::SelectedInstructionKind::PackedCopy256Reg
             | $crate::SelectedInstructionKind::PackedSplatF32x8Reg
             | $crate::SelectedInstructionKind::PackedAddF32x8Reg

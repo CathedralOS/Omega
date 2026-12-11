@@ -1,4 +1,7 @@
-use crate::register_model::physical_model::{GPR64, VECTOR128, VECTOR256};
+use super::operation_keys::{
+    X86_64_PACKED_COPY_512_REG, X86_64_PACKED_LOAD_512, X86_64_PACKED_STORE_512,
+};
+use crate::register_model::physical_model::{GPR64, VECTOR128, VECTOR256, VECTOR512};
 use crate::register_model::{
     X86_64_PACKED_ABS_DIFF_I16X8, X86_64_PACKED_ABS_DIFF_I16X8_REG, X86_64_PACKED_ABS_I8X16,
     X86_64_PACKED_ABS_I8X16_REG, X86_64_PACKED_ABS_I16X8, X86_64_PACKED_ABS_I16X8_REG,
@@ -144,12 +147,10 @@ enum PackedClobberSet {
     Deinterleave3Reg = 10,
     Interleave3Reg = 11,
     Ymm0123 = 12,
-    Ymm01 = 13,
-    Ymm012 = 14,
 }
 
 impl PackedClobberSet {
-    const COUNT: usize = 15;
+    const COUNT: usize = 13;
 
     const NAMES: [&'static [&'static str]; Self::COUNT] = [
         &[],
@@ -169,8 +170,6 @@ impl PackedClobberSet {
         ],
         &["rax", "r10", "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5"],
         &["ymm0", "ymm1", "ymm2", "ymm3"],
-        &["ymm0", "ymm1"],
-        &["ymm0", "ymm1", "ymm2"],
     ];
 }
 
@@ -228,7 +227,6 @@ const PACKED_LANE_SPECS: &[PackedLaneSpec] = &[
     lane(X86_64_PACKED_BIT_AND_I16X8, 3, 3, XMM01),
     lane(X86_64_PACKED_BIT_ANDNOT_I16X8, 3, 3, XMM01),
     lane(X86_64_PACKED_ADD_F32X4, 3, 3, XMM01),
-    lane(X86_64_PACKED_ADD_F32X16, 3, 3, PackedClobberSet::Ymm01),
     lane(X86_64_PACKED_WIDEN_I16X4_TO_I32X4, 2, 2, XMM0),
     lane(X86_64_PACKED_WIDEN_LOW_I16X8_TO_I32X4, 2, 2, XMM0),
     lane(X86_64_PACKED_WIDEN_HIGH_I16X8_TO_I32X4, 2, 2, XMM0),
@@ -369,15 +367,7 @@ const PACKED_LANE_SPECS: &[PackedLaneSpec] = &[
     lane(X86_64_PACKED_ADD_U32X4, 3, 3, XMM01),
     lane(X86_64_PACKED_SUB_F32X4, 3, 3, XMM01),
     lane(X86_64_PACKED_MUL_F32X4, 3, 3, XMM01),
-    lane(X86_64_PACKED_MUL_F32X16, 3, 3, PackedClobberSet::Ymm01),
     lane(X86_64_PACKED_FMA_F32X4, 4, 4, XMM012),
-    lane(
-        X86_64_PACKED_USDOT_ADD_U8_I8X64_TO_I32X16,
-        4,
-        4,
-        PackedClobberSet::Ymm012,
-    ),
-    lane(X86_64_PACKED_FMA_F32X16, 4, 4, PackedClobberSet::Ymm012),
     lane(X86_64_PACKED_FMA_F64X2, 4, 4, XMM012),
     lane(X86_64_PACKED_BIT_SELECT_F32X4, 4, 4, XMM012),
     lane(X86_64_PACKED_NEG_F32X4, 2, 2, XMM01),
@@ -427,6 +417,11 @@ enum PackedRegShape {
     Vec128ToGpr,
     GprPairToVec128,
     GprPairVec128Store,
+    LoadVector512,
+    StoreVector512,
+    CopyVector512,
+    BinaryVector512,
+    AccumulateVector512,
     GprToVec256,
     GprVec256Store,
     Vec256Unary,
@@ -1082,6 +1077,37 @@ const PACKED_REG_SPECS: &[PackedRegSpec] = &[
         PackedRegShape::Vec128Binary,
         NONE,
     ),
+    reg(X86_64_PACKED_LOAD_512, PackedRegShape::LoadVector512, NONE),
+    reg(
+        X86_64_PACKED_STORE_512,
+        PackedRegShape::StoreVector512,
+        NONE,
+    ),
+    reg(
+        X86_64_PACKED_COPY_512_REG,
+        PackedRegShape::CopyVector512,
+        NONE,
+    ),
+    reg(
+        X86_64_PACKED_ADD_F32X16,
+        PackedRegShape::BinaryVector512,
+        NONE,
+    ),
+    reg(
+        X86_64_PACKED_MUL_F32X16,
+        PackedRegShape::BinaryVector512,
+        NONE,
+    ),
+    reg(
+        X86_64_PACKED_FMA_F32X16,
+        PackedRegShape::AccumulateVector512,
+        NONE,
+    ),
+    reg(
+        X86_64_PACKED_USDOT_ADD_U8_I8X64_TO_I32X16,
+        PackedRegShape::AccumulateVector512,
+        NONE,
+    ),
     reg(X86_64_PACKED_LOAD_256, PackedRegShape::GprToVec256, NONE),
     reg(
         X86_64_PACKED_STORE_256,
@@ -1320,6 +1346,32 @@ fn shape_operands(shape: PackedRegShape) -> Vec<RegisterOperandConstraint> {
             allocatable(0, Access::Use, GPR64),
             allocatable(1, Access::Use, GPR64),
             allocatable(2, Access::Use, VECTOR128),
+        ],
+        PackedRegShape::LoadVector512 => vec![
+            allocatable(0, Access::Use, GPR64),
+            allocatable(1, Access::Def, VECTOR512),
+        ],
+        PackedRegShape::StoreVector512 => vec![
+            allocatable(0, Access::Use, GPR64),
+            allocatable(1, Access::Use, VECTOR512),
+        ],
+        PackedRegShape::CopyVector512 => vec![
+            allocatable(0, Access::Use, VECTOR512),
+            allocatable(1, Access::Def, VECTOR512),
+        ],
+        PackedRegShape::BinaryVector512 => vec![
+            allocatable(0, Access::Use, VECTOR512),
+            allocatable(1, Access::Use, VECTOR512),
+            allocatable(2, Access::Def, VECTOR512),
+        ],
+        PackedRegShape::AccumulateVector512 => vec![
+            allocatable(0, Access::Use, VECTOR512),
+            allocatable(1, Access::Use, VECTOR512),
+            allocatable(2, Access::Use, VECTOR512),
+            RegisterOperandConstraint {
+                tied_to: Some(2),
+                ..allocatable(3, Access::Def, VECTOR512)
+            },
         ],
         PackedRegShape::GprToVec256 => vec![
             allocatable(0, Access::Use, GPR64),

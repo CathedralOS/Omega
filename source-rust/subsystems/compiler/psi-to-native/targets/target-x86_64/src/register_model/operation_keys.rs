@@ -109,6 +109,9 @@ pub const X86_64_SCALAR_FLOAT_BINARY_REG: Key = Key::instruction(1040);
 pub const X86_64_SCALAR_FLOAT_UNARY_REG: Key = Key::instruction(1041);
 pub const X86_64_SCALAR_FLOAT_COMPARE_REG: Key = Key::instruction(1042);
 pub const X86_64_VZEROUPPER: Key = Key::instruction(1043);
+pub const X86_64_PACKED_LOAD_512: Key = Key::instruction(2604);
+pub const X86_64_PACKED_STORE_512: Key = Key::instruction(2605);
+pub const X86_64_PACKED_COPY_512_REG: Key = Key::instruction(2606);
 pub const X86_64_PACKED_LOAD_256: Key = Key::instruction(1044);
 pub const X86_64_PACKED_STORE_256: Key = Key::instruction(1045);
 pub const X86_64_PACKED_MATERIALIZE_ZERO_256: Key = Key::instruction(1291);
@@ -496,7 +499,7 @@ pub const X86_64_COMPARE_I64_IMMEDIATE: Key = Key::instruction(10);
 
 pub const X86_64_JUMP: Key = Key::instruction(9);
 
-pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 440] = [
+pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 443] = [
     X86_64_PACKED_CLMUL_XOR_U64X2_REG,
     X86_64_PACKED_CONCAT_U8X8_REG,
     X86_64_PACKED_BIT_SELECT_I16X8_REG,
@@ -627,6 +630,9 @@ pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 440] = [
     X86_64_SCALAR_FLOAT_COMPARE_REG,
     X86_64_COPY_FLOAT64,
     X86_64_VZEROUPPER,
+    X86_64_PACKED_LOAD_512,
+    X86_64_PACKED_STORE_512,
+    X86_64_PACKED_COPY_512_REG,
     X86_64_PACKED_LOAD_256,
     X86_64_PACKED_STORE_256,
     X86_64_PACKED_MATERIALIZE_ZERO_256,

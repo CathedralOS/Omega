@@ -81,6 +81,7 @@ fn emitted_with_vector_policy(
         constraints: &constraints,
         catalog,
         allow_vector128_copy,
+        allow_vector512_copy: false,
     };
     let snapshots = snapshot(&mut emission, &mut slots, std::slice::from_ref(&binding)).unwrap();
     let capture_end = emission.instructions.len();
