@@ -1,0 +1,8 @@
+use inspect_test.omg as itest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "package_manager_review_inspect" };
+    _ = builder.tests.group::<|itest|::ReviewInspectTests::run, |itest|::with_review_inspect_bufs>();
+}

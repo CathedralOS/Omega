@@ -1,0 +1,277 @@
+// Adapter/locator parsing and text report rendering for read-only package-source inspection.
+// Mirrors `source-rust/subsystems/package-manager/review/inspect_source/{request.rs, report.rs}` 1:1.
+
+use rendering.omg as ren;
+
+public const ADAPTER_LOCAL: u8 = 0u8;
+public const ADAPTER_GIT: u8 = 1u8;
+public const ADAPTER_UNSUPPORTED: u8 = 255u8;
+
+public const REQ_OK: u8 = 0u8;
+public const REQ_ERR_UNSUPPORTED_ADAPTER: u8 = 1u8;
+public const REQ_ERR_EMPTY_LOCATOR: u8 = 2u8;
+public const REQ_ERR_LOCAL_CANNOT_USE_REV: u8 = 3u8;
+public const REQ_ERR_UNSUPPORTED_FILE_URL: u8 = 4u8;
+public const REQ_ERR_INVALID_GIT_REQUEST: u8 = 5u8;
+
+public data ParsedSourceRequest [copy] {
+    status: u8;
+    adapter: u8;
+    // Byte offset into the original `locator` slice where the normalized path/locator starts.
+    path_start: u64;
+    path_len: u64;
+}
+
+public data SourceInspectionReport [copy] {
+    source_kind: |ren|::TextSpan;
+    locator: |ren|::TextSpan;
+    has_transport_profile: bool;
+    transport_profile: |ren|::TextSpan;
+    has_requested_rev: bool;
+    requested_rev: |ren|::TextSpan;
+    has_resolved_commit: bool;
+    resolved_commit: |ren|::TextSpan;
+    has_resolved_tree: bool;
+    resolved_tree: |ren|::TextSpan;
+    content_identity: |ren|::TextSpan;
+    file_count: u64;
+    byte_count: u64;
+}
+
+// Mirrors `SourceAdapter::parse`.
+public machine parse_source_adapter(
+    value: @[u8]
+) -> u8 {
+    let kw_local: [u8; 5] = "local";
+    let kw_git: [u8; 3] = "git";
+    match |ren|::bytes_eq(value, @kw_local[..]) {
+        true -> ADAPTER_LOCAL,
+        _ ->
+            match |ren|::bytes_eq(value, @kw_git[..]) {
+                true -> ADAPTER_GIT,
+                _ -> ADAPTER_UNSUPPORTED
+            }
+    }
+}
+
+machine is_ascii_whitespace(
+    b: u8
+) -> bool {
+    b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8 || b == 12u8
+}
+
+machine is_blank(
+    bytes: @[u8]
+) -> bool {
+    scan(bytes, 0u64)
+
+    machine scan(
+        bytes: @[u8],
+        i: u64
+    ) -> bool
+        requires i <= bytes.length
+        terminates by bytes.length - i
+    {
+        transition i < bytes.length {
+            true ->
+                match is_ascii_whitespace(bytes[i]) {
+                    true -> scan(bytes, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+machine starts_with_bytes(
+    bytes: @[u8],
+    prefix: @[u8]
+) -> bool {
+    match bytes.length >= prefix.length {
+        false -> false,
+        _ -> |ren|::bytes_eq(@bytes[0u64..prefix.length], prefix)
+    }
+}
+
+// Mirrors `PackageSourceRequest::parse`, `file_url_path`, and `reject_local_rev`.
+public machine parse_package_source_request(
+    adapter: u8,
+    locator: @[u8],
+    has_rev: bool
+) -> ParsedSourceRequest {
+    match adapter != ADAPTER_LOCAL && adapter != ADAPTER_GIT {
+        true -> ParsedSourceRequest {
+                status: REQ_ERR_UNSUPPORTED_ADAPTER,
+                adapter: adapter,
+                path_start: 0u64,
+                path_len: 0u64
+            },
+        _ ->
+            match is_blank(locator) {
+                true -> ParsedSourceRequest {
+                        status: REQ_ERR_EMPTY_LOCATOR,
+                        adapter: adapter,
+                        path_start: 0u64,
+                        path_len: 0u64
+                    },
+                _ ->
+                    match adapter == ADAPTER_LOCAL {
+                        true -> {
+                            let file_scheme: [u8; 7] = "file://";
+                            match starts_with_bytes(locator, @file_scheme[..]) {
+                                true ->
+                                    match locator.length > 7u64 && locator[7u64] == 47u8 {
+                                        false ->
+                                            ParsedSourceRequest {
+                                                status: REQ_ERR_UNSUPPORTED_FILE_URL,
+                                                adapter: ADAPTER_LOCAL,
+                                                path_start: 0u64,
+                                                path_len: 0u64
+                                            },
+                                        _ ->
+                                            match has_rev {
+                                                true ->
+                                                    ParsedSourceRequest {
+                                                        status: REQ_ERR_LOCAL_CANNOT_USE_REV,
+                                                        adapter: ADAPTER_LOCAL,
+                                                        path_start: 0u64,
+                                                        path_len: 0u64
+                                                    },
+                                                _ ->
+                                                    ParsedSourceRequest {
+                                                        status: REQ_OK,
+                                                        adapter: ADAPTER_LOCAL,
+                                                        path_start: 7u64,
+                                                        path_len: locator.length - 7u64
+                                                    }
+                                            }
+                                    },
+                                _ ->
+                                    match has_rev {
+                                        true ->
+                                            ParsedSourceRequest {
+                                                status: REQ_ERR_LOCAL_CANNOT_USE_REV,
+                                                adapter: ADAPTER_LOCAL,
+                                                path_start: 0u64,
+                                                path_len: 0u64
+                                            },
+                                        _ -> ParsedSourceRequest {
+                                                status: REQ_OK,
+                                                adapter: ADAPTER_LOCAL,
+                                                path_start: 0u64,
+                                                path_len: locator.length
+                                            }
+                                    }
+                            }
+                        },
+                        _ -> ParsedSourceRequest {
+                                status: REQ_OK,
+                                adapter: ADAPTER_GIT,
+                                path_start: 0u64,
+                                path_len: locator.length
+                            }
+                    }
+            }
+    }
+}
+
+machine render_opt_row(
+    w: @mutable |ren|::TextWriter,
+    buf: @mutable [u8],
+    label: @[u8],
+    present: bool,
+    pool: @[u8],
+    sp: |ren|::TextSpan
+) -> u8 {
+    match !present {
+        true -> |ren|::RENDER_OK,
+        _ ->
+            match sp.start <= pool.length && sp.len <= pool.length - sp.start {
+                false -> |ren|::RENDER_ERR_CAPACITY,
+                _ -> {
+                    let s0: u8 = |ren|::writer_push(w, buf, label);
+                    let s1: u8 = match s0 == |ren|::RENDER_OK {
+                        true -> |ren|::writer_push(w, buf, @pool[sp.start..sp.start + sp.len]),
+                        _ -> s0
+                    };
+                    match s1 == |ren|::RENDER_OK {
+                        true -> |ren|::writer_push_byte(w, buf, 10u8),
+                        _ -> s1
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `PackageSourceInspection::to_text`.
+public machine render_source_inspection_report(
+    w: @mutable |ren|::TextWriter,
+    buf: @mutable [u8],
+    pool: @[u8],
+    report: @SourceInspectionReport
+) -> u8 {
+    let hdr: [u8; 26] = "package source inspection\n";
+    let l_kind: [u8; 13] = "source kind: ";
+    let l_loc: [u8; 9] = "locator: ";
+    let l_tp: [u8; 19] = "transport profile: ";
+    let l_rev: [u8; 15] = "requested rev: ";
+    let l_com: [u8; 17] = "resolved commit: ";
+    let l_tr: [u8; 15] = "resolved tree: ";
+    let l_cid: [u8; 18] = "content identity: ";
+    let l_files: [u8; 7] = "files: ";
+    let l_bytes: [u8; 7] = "bytes: ";
+
+    let s0: u8 = |ren|::writer_push(w, buf, @hdr[..]);
+    let s1: u8 = match s0 == |ren|::RENDER_OK {
+        true -> render_opt_row(w, buf, @l_kind[..], true, pool, report.source_kind),
+        _ -> s0
+    };
+    let s2: u8 = match s1 == |ren|::RENDER_OK {
+        true -> render_opt_row(w, buf, @l_loc[..], true, pool, report.locator),
+        _ -> s1
+    };
+    let s3: u8 = match s2 == |ren|::RENDER_OK {
+        true -> render_opt_row(w, buf, @l_tp[..], report.has_transport_profile, pool, report.transport_profile),
+        _ -> s2
+    };
+    let s4: u8 = match s3 == |ren|::RENDER_OK {
+        true -> render_opt_row(w, buf, @l_rev[..], report.has_requested_rev, pool, report.requested_rev),
+        _ -> s3
+    };
+    let s5: u8 = match s4 == |ren|::RENDER_OK {
+        true -> render_opt_row(w, buf, @l_com[..], report.has_resolved_commit, pool, report.resolved_commit),
+        _ -> s4
+    };
+    let s6: u8 = match s5 == |ren|::RENDER_OK {
+        true -> render_opt_row(w, buf, @l_tr[..], report.has_resolved_tree, pool, report.resolved_tree),
+        _ -> s5
+    };
+    let s7: u8 = match s6 == |ren|::RENDER_OK {
+        true -> render_opt_row(w, buf, @l_cid[..], true, pool, report.content_identity),
+        _ -> s6
+    };
+    let s8: u8 = match s7 == |ren|::RENDER_OK {
+        true -> |ren|::writer_push(w, buf, @l_files[..]),
+        _ -> s7
+    };
+    let s9: u8 = match s8 == |ren|::RENDER_OK {
+        true -> |ren|::writer_push_u64(w, buf, report.file_count),
+        _ -> s8
+    };
+    let s10: u8 = match s9 == |ren|::RENDER_OK {
+        true -> |ren|::writer_push_byte(w, buf, 10u8),
+        _ -> s9
+    };
+    let s11: u8 = match s10 == |ren|::RENDER_OK {
+        true -> |ren|::writer_push(w, buf, @l_bytes[..]),
+        _ -> s10
+    };
+    let s12: u8 = match s11 == |ren|::RENDER_OK {
+        true -> |ren|::writer_push_u64(w, buf, report.byte_count),
+        _ -> s11
+    };
+    match s12 == |ren|::RENDER_OK {
+        true -> |ren|::writer_push_byte(w, buf, 10u8),
+        _ -> s12
+    }
+}
