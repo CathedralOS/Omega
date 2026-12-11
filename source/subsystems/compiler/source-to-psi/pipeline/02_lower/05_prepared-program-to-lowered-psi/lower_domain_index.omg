@@ -273,8 +273,8 @@ machine find_template_trait_bound(
 // Check indexed domain argument compatibility when initializing `let x: T in Dom<E2> = y;`.
 public machine check_indexed_domain_let(
     src: @[u8],
-    prog: @|pops|::ProgramArena,
-    mono: @|mcor|::MonoTable,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
     ts: @|lex|::TokenStream,
     lhs_ty_s: u64,
     lhs_ty_e: u64,
@@ -297,8 +297,8 @@ public machine check_indexed_domain_let(
 
     machine check_pair(
         src: @[u8],
-        prog: @|pops|::ProgramArena,
-        mono: @|mcor|::MonoTable,
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
         lhs_arg: SpanPair,
         src_pid: u64,
         ir: @|psi|::TerminalMachine
@@ -334,8 +334,8 @@ public machine check_indexed_domain_let(
 
     machine compare_indices(
         src: @[u8],
-        prog: @|pops|::ProgramArena,
-        mono: @|mcor|::MonoTable,
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
         lhs_arg: SpanPair,
         rhs_arg: SpanPair
     ) -> bool
@@ -356,8 +356,24 @@ public machine check_indexed_domain_let(
             true -> |mcor|::eval_const_u64(src, prog, rhs_arg.start, rhs_arg.end - rhs_arg.start, @cur_s),
             _ -> |mcor|::ConstEvalRes { ok: false, val: 0 }
         };
+        // Resolve concrete type arguments before applying the constant-index
+        // proof rules. A law about a constant index cannot identify two types.
+        let specialization_depth: u64 = mono.cur_depth;
+        let saved_error_code: u8 = mono.err_code;
+        let saved_error_position: u64 = mono.err_pos;
+        let left_type: u16 = match !exact && !c1.ok {
+            true -> |lcor|::resolve_type_subst(src, prog, mono, lhs_arg.start, lhs_arg.end - lhs_arg.start, @cur_s, specialization_depth).type_id,
+            _ -> |psi|::TY_NONE
+        };
+        let right_type: u16 = match left_type != |psi|::TY_NONE {
+            true -> |lcor|::resolve_type_subst(src, prog, mono, rhs_arg.start, rhs_arg.end - rhs_arg.start, @cur_s, specialization_depth).type_id,
+            _ -> |psi|::TY_NONE
+        };
+        mono.err_code = saved_error_code;
+        mono.err_pos = saved_error_position;
         transition {
             exact -> true,
+            left_type != |psi|::TY_NONE && right_type != |psi|::TY_NONE -> (left_type == right_type),
             tr_did > 0 -> trait_has_equational_law(src, prog, tr_did),
             c1.ok && c2.ok -> (c1.val == c2.val),
             _ -> true

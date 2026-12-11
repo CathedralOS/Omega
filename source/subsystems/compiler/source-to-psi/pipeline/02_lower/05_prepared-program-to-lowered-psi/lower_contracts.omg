@@ -3068,8 +3068,13 @@ machine lower_predicate_atom(
             true -> saved + 1,
             _ -> 0
         };
-        transition extra_ok && rp > 0 && rp < 128 && saved < 510 {
-            true -> {
+        let identity: u16 = match extra_ok && rp > 0 && rp < 128 && first_arg > 0 && d.param_count == 2 && !is_gen && tf_hash == 0 {
+            true -> relation_identity_type(src, prog, d),
+            _ -> |psi|::TY_NONE
+        };
+        transition {
+            identity != |psi|::TY_NONE && first_arg < 511 && rp < 128 -> emit_relation_identity(ir, identity, first_arg, saved, rp + 1, pos),
+            extra_ok && rp > 0 && rp < 128 && saved < 510 -> {
                 let old_er: u8 = ir.erased_mode;
                 ir.erased_mode = |psi|::INST_ERASED;
                 let vid: u64 = |lcor|::emit_val_inst_local(|psi|::OP_MATH_APP, |psi|::TY_BOOL, mdid, first_arg, total_argc, pos, ir);
@@ -3086,6 +3091,145 @@ machine lower_predicate_atom(
                 ir.call_arg_count = saved;
                 |lcor|::err_expr_d(ir, 115, pos)
             }
+        }
+    }
+
+    // The Rust path normalizes named propositions before checking their
+    // obligations. Unfold the exact binary identity body without interpreting
+    // other predicates or treating an arbitrary relation as equality.
+    machine relation_identity_type(
+        source: @[u8],
+        program: @|pops|::ProgramArena,
+        declaration: |ptab|::Decl
+    ) -> u16
+        terminates?
+    {
+        let body_start: u64 = declaration.body_start;
+        let body_length: u64 = declaration.body_len;
+        transition body_length > 0 && body_start <= source.length && body_length <= source.length - body_start {
+            true -> inspect_identity_body(source, program, declaration),
+            _ -> |psi|::TY_NONE
+        }
+    }
+    machine inspect_identity_body(
+        source: @[u8],
+        program: @|pops|::ProgramArena,
+        declaration: |ptab|::Decl
+    ) -> u16
+        requires declaration.body_start <= source.length, declaration.body_len <= source.length - declaration.body_start
+        terminates?
+    {
+        mutable body_tokens: |lex|::SmallTokenStream;
+        let start: u64 = declaration.body_start;
+        let tokenized: bool = |lex|::lex_slice_small(@source[start..start + declaration.body_len], @mutable body_tokens);
+        let identity_name: [u8; 8] = "Identity";
+        let exact_shape: bool = tokenized && body_tokens.count == 14 && |lcor|::ctok_kind(@body_tokens, 1) == |lex|::TOK_PIPE && |lcor|::ctok_kind(
+            @body_tokens,
+            2
+        ) == |lex|::TOK_IDENT && |lcor|::ctok_kind(@body_tokens, 3) == |lex|::TOK_PIPE && |lcor|::ctok_kind(@body_tokens, 4) == |lex|::TOK_COLON2
+            && |lcor|::span_eq(source, |lcor|::ctok_abs_start(@body_tokens, 5, start), |lcor|::ctok_len(@body_tokens, 5), @identity_name[..])
+            && |lcor|::ctok_kind(@body_tokens, 6) == |lex|::TOK_COLON2 && |lcor|::ctok_kind(@body_tokens, 7) == |lex|::TOK_LT && |lcor|::ctok_kind(
+            @body_tokens,
+            8
+        ) == |lex|::TOK_IDENT && |lcor|::ctok_kind(@body_tokens, 9) == |lex|::TOK_GT && |lcor|::ctok_kind(@body_tokens, 10) == |lex|::TOK_LPAREN
+            && |lcor|::ctok_kind(@body_tokens, 11) == |lex|::TOK_IDENT && |lcor|::ctok_kind(@body_tokens, 12) == |lex|::TOK_COMMA && |lcor|::ctok_kind(
+            @body_tokens,
+            13
+        ) == |lex|::TOK_IDENT && |lcor|::ctok_kind(@body_tokens, 14) == |lex|::TOK_RPAREN;
+        let import_index: u64 = match exact_shape {
+            true ->
+                |arena|::find_file_import(
+                    source,
+                    program,
+                    declaration.file_id,
+                    |lcor|::ctok_abs_start(@body_tokens, 2, start),
+                    |lcor|::ctok_len(@body_tokens, 2)
+                ),
+            _ -> 0
+        };
+        transition import_index > 0 && import_index < |arena|::MAX_IMPORTS && declaration.first_param > 0 && declaration.first_param < |arena|::MAX_PARAMS - 1 {
+            true -> check_identity_operands(source, program, declaration, @body_tokens, import_index),
+            _ -> |psi|::TY_NONE
+        }
+    }
+    machine check_identity_operands(
+        source: @[u8],
+        program: @|pops|::ProgramArena,
+        declaration: |ptab|::Decl,
+        body_tokens: @|lex|::SmallTokenStream,
+        import_index: u64
+    ) -> u16
+        requires declaration.first_param < |arena|::MAX_PARAMS - 1, import_index < |arena|::MAX_IMPORTS
+        terminates?
+    {
+        let root_length: u64 = program.mods.imp_root_len[import_index];
+        let relative_start: u64 = program.mods.imp_rel_start[import_index];
+        let relative_length: u64 = program.mods.imp_rel_len[import_index];
+        let owner_package: u16 = match declaration.file_id < |arena|::MAX_FILES {
+            true -> program.mods.file_pkg_id[declaration.file_id],
+            _ -> 0
+        };
+        let builtin_identity: bool = root_length > 0 && |ptab|::canon_span_eq_lit(source, relative_start, relative_length, "language/core/proof/foundation.omg")
+            && |pops|::resolve_pkg_dep(source, program, owner_package, program.mods.imp_root_start[import_index], root_length) == |ptab|::PKG_OMEGA;
+        let source_base: u64 = declaration.body_start;
+        let left_param: |ptab|::Param = program.params[declaration.first_param];
+        let right_param: |ptab|::Param = program.params[declaration.first_param + 1];
+        let carrier: u16 = |lcor|::resolve_base_type_in_file(
+            source,
+            program,
+            declaration.file_id,
+            |lcor|::ctok_abs_start(body_tokens, 8, source_base),
+            |lcor|::ctok_len(body_tokens, 8)
+        );
+        let left_name: u64 = |lcor|::ctok_abs_start(body_tokens, 11, source_base);
+        let right_name: u64 = |lcor|::ctok_abs_start(body_tokens, 13, source_base);
+        let exact: bool = builtin_identity && |psi|::is_data_type(carrier) && left_param.name_len == |lcor|::ctok_len(body_tokens, 11) && right_param.name_len == |lcor|::ctok_len(
+            body_tokens,
+            13
+        ) && |ptab|::spans_equal_arena(source, left_param.name_start, left_param.name_len, left_name, left_param.name_len) && |ptab|::spans_equal_arena(
+            source,
+            right_param.name_start,
+            right_param.name_len,
+            right_name,
+            right_param.name_len
+        ) && |lcor|::resolve_base_type_in_file(source, program, declaration.file_id, left_param.type_start, left_param.type_len) == carrier && |lcor|::resolve_base_type_in_file(
+            source,
+            program,
+            declaration.file_id,
+            right_param.type_start,
+            right_param.type_len
+        ) == carrier;
+        match exact {
+            true -> carrier,
+            _ -> |psi|::TY_NONE
+        }
+    }
+    machine emit_relation_identity(
+        ir: @mutable |psi|::TerminalMachine,
+        carrier: u16,
+        first_argument: u64,
+        saved_arguments: u64,
+        next_token: u64,
+        position: u64
+    ) -> |lcor|::ExprResult
+        requires first_argument < 511
+        terminates?
+    {
+        let left_value: u64 = ir.call_args[first_argument];
+        let right_value: u64 = ir.call_args[first_argument + 1];
+        let exact: bool = left_value > 0 && left_value < |psi|::MAX_VALS && right_value > 0 && right_value < |psi|::MAX_VALS && ir.vals[left_value].type_id == carrier
+            && ir.vals[right_value].type_id == carrier;
+        ir.call_arg_count = saved_arguments;
+        let old_erasure: u8 = ir.erased_mode;
+        ir.erased_mode = |psi|::INST_ERASED;
+        let value: u64 = match exact {
+            true -> |lcor|::emit_val_inst_local(|psi|::OP_CMP_EQ, |psi|::TY_BOOL, left_value, right_value, 0, position, ir),
+            _ -> 0
+        };
+        ir.erased_mode = old_erasure;
+        transition value > 0 {
+            true -> |lcor|::ExprResult { val_id: value, type_id: |psi|::TY_BOOL, next_tok: next_token },
+            _ -> |lcor|::err_expr_d(ir, 115, position)
         }
     }
 
