@@ -58,7 +58,6 @@ public machine sort_and_dedup_bindings(
     len: u64
 ) -> u64
     requires len <= items.length
-    terminates?
 {
     match len <= 1u64 {
         true -> len,
@@ -77,7 +76,7 @@ public machine sort_and_dedup_bindings(
         i: u64
     )
         requires n <= xs.length && i <= n
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {
@@ -95,7 +94,7 @@ public machine sort_and_dedup_bindings(
         j: u64
     )
         requires j < xs.length
-        terminates?
+        terminates by j
     {
         transition j > 0u64 {
             true -> {
@@ -123,7 +122,7 @@ public machine sort_and_dedup_bindings(
         write: u64
     ) -> u64
         requires n <= xs.length && read <= n && write <= read && write >= 1u64
-        terminates?
+        terminates by n - read
     {
         transition read < n {
             true ->
@@ -144,9 +143,7 @@ public machine sort_and_dedup_bindings(
 public machine advance_binding_closure_step(
     previous: @[BindingPair],
     next: @[BindingPair]
-) -> u8
-    terminates?
-{
+) -> u8 {
     match has_competing_boundary(next, 0u64) {
         true -> CLOSURE_ERR_COMPETING_BODIES,
         _ ->
@@ -165,7 +162,7 @@ public machine advance_binding_closure_step(
         i: u64
     ) -> bool
         requires i <= xs.length
-        terminates?
+        terminates by xs.length - i
     {
         transition i < xs.length {
             true ->
@@ -183,7 +180,7 @@ public machine advance_binding_closure_step(
         i: u64
     ) -> bool
         requires i <= a.length
-        terminates?
+        terminates by a.length - i
     {
         match a.length != b.length {
             true -> false,
@@ -204,25 +201,40 @@ public machine advance_binding_closure_step(
         xs: @[BindingPair],
         target: BindingPair,
         lo: u64,
-        hi: u64
+        span: u64
     ) -> bool
-        requires hi <= xs.length && lo <= hi
-        terminates?
+        terminates by span
     {
-        transition lo < hi {
+        transition span > 0u64 {
+            false -> false,
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                let v: BindingPair = xs[mid];
-                match binding_pair_eq(v, target) {
-                    true -> true,
-                    _ ->
-                        match binding_pair_lt(v, target) {
-                            true -> contains_sorted(xs, target, mid + 1u64, hi),
-                            _ -> contains_sorted(xs, target, lo, mid)
+                let half: u64 = span / 2u64;
+                match half < span && half <= 18446744073709551615u64 - lo {
+                    false -> false,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let rem: u64 = span - half;
+                        match mid < xs.length {
+                            false -> false,
+                            true -> {
+                                let v: BindingPair = xs[mid];
+                                match binding_pair_eq(v, target) {
+                                    true -> true,
+                                    _ ->
+                                        match binding_pair_lt(v, target) {
+                                            true ->
+                                                match rem >= 1u64 {
+                                                    false -> false,
+                                                    true -> contains_sorted(xs, target, mid + 1u64, rem - 1u64)
+                                                },
+                                            _ -> contains_sorted(xs, target, lo, half)
+                                        }
+                                }
+                            }
                         }
+                    }
                 }
-            },
-            _ -> false
+            }
         }
     }
 
@@ -232,7 +244,7 @@ public machine advance_binding_closure_step(
         i: u64
     ) -> bool
         requires i <= prev.length
-        terminates?
+        terminates by prev.length - i
     {
         transition i < prev.length {
             true ->
@@ -252,9 +264,7 @@ public machine order_selected_provider_roots(
     bindings: @[CallableBoundaryImpl],
     selected_requirements: @[u32],
     out: @mutable [CallableBoundaryImpl]
-) -> SelectedRootOrderResult
-    terminates?
-{
+) -> SelectedRootOrderResult {
     let collected: SelectedRootOrderResult = collect_selected(bindings, selected_requirements, out, 0u64, 0u64);
     match !collected.ok || collected.count <= 1u64 || collected.count > out.length {
         true -> collected,
@@ -271,25 +281,40 @@ public machine order_selected_provider_roots(
         reqs: @[u32],
         target: u32,
         lo: u64,
-        hi: u64
+        span: u64
     ) -> bool
-        requires hi <= reqs.length && lo <= hi
-        terminates?
+        terminates by span
     {
-        transition lo < hi {
+        transition span > 0u64 {
+            false -> false,
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                let v: u32 = reqs[mid];
-                match v == target {
-                    true -> true,
-                    _ ->
-                        match v < target {
-                            true -> req_contains_sorted(reqs, target, mid + 1u64, hi),
-                            _ -> req_contains_sorted(reqs, target, lo, mid)
+                let half: u64 = span / 2u64;
+                match half < span && half <= 18446744073709551615u64 - lo {
+                    false -> false,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let rem: u64 = span - half;
+                        match mid < reqs.length {
+                            false -> false,
+                            true -> {
+                                let v: u32 = reqs[mid];
+                                match v == target {
+                                    true -> true,
+                                    _ ->
+                                        match v < target {
+                                            true ->
+                                                match rem >= 1u64 {
+                                                    false -> false,
+                                                    true -> req_contains_sorted(reqs, target, mid + 1u64, rem - 1u64)
+                                                },
+                                            _ -> req_contains_sorted(reqs, target, lo, half)
+                                        }
+                                }
+                            }
                         }
+                    }
                 }
-            },
-            _ -> false
+            }
         }
     }
 
@@ -301,7 +326,7 @@ public machine order_selected_provider_roots(
         written: u64
     ) -> SelectedRootOrderResult
         requires i <= bs.length && written <= dst.length
-        terminates?
+        terminates by bs.length - i
     {
         transition i < bs.length {
             true ->
@@ -341,7 +366,7 @@ public machine order_selected_provider_roots(
         i: u64
     )
         requires n <= xs.length && i <= n
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {
@@ -359,7 +384,7 @@ public machine order_selected_provider_roots(
         j: u64
     )
         requires j < xs.length
-        terminates?
+        terminates by j
     {
         transition j > 0u64 {
             true -> {

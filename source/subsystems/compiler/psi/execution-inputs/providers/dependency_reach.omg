@@ -37,34 +37,47 @@ public data EdgeCheckResult [copy] {
 public machine is_generated_accessor_boundary_sorted(
     sorted_accessors: @[u32],
     boundary_id: u32
-) -> bool
-    terminates?
-{
+) -> bool {
     bsearch(sorted_accessors, boundary_id, 0u64, sorted_accessors.length)
 
     machine bsearch(
         xs: @[u32],
         target: u32,
         lo: u64,
-        hi: u64
+        span: u64
     ) -> bool
-        requires hi <= xs.length && lo <= hi
-        terminates?
+        terminates by span
     {
-        transition lo < hi {
+        transition span > 0u64 {
+            false -> false,
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                let v: u32 = xs[mid];
-                match v == target {
-                    true -> true,
-                    _ ->
-                        match v < target {
-                            true -> bsearch(xs, target, mid + 1u64, hi),
-                            _ -> bsearch(xs, target, lo, mid)
+                let half: u64 = span / 2u64;
+                match half < span && half <= 18446744073709551615u64 - lo {
+                    false -> false,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let rem: u64 = span - half;
+                        match mid < xs.length {
+                            false -> false,
+                            true -> {
+                                let v: u32 = xs[mid];
+                                match v == target {
+                                    true -> true,
+                                    _ ->
+                                        match v < target {
+                                            true ->
+                                                match rem >= 1u64 {
+                                                    false -> false,
+                                                    true -> bsearch(xs, target, mid + 1u64, rem - 1u64)
+                                                },
+                                            _ -> bsearch(xs, target, lo, half)
+                                        }
+                                }
+                            }
                         }
+                    }
                 }
-            },
-            _ -> false
+            }
         }
     }
 }
@@ -72,9 +85,7 @@ public machine is_generated_accessor_boundary_sorted(
 machine find_owner_index(
     owners: @[CallablePackageOwner],
     node: |cp|::CallableId
-) -> u64
-    terminates?
-{
+) -> u64 {
     scan(owners, node, 0u64)
 
     machine scan(
@@ -83,7 +94,7 @@ machine find_owner_index(
         i: u64
     ) -> u64
         requires i <= os.length
-        terminates?
+        terminates by os.length - i
     {
         transition i < os.length {
             true ->
@@ -105,9 +116,7 @@ public machine toolchain_boundary_invoked_by_requester(
     boundary: |cp|::CallableId,
     has_edge_requester: bool,
     edge_requester_pkg: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     let edge_count: u64 = match graph.edge_count <= |cp|::MAX_EDGES {
         true -> graph.edge_count,
         _ -> |cp|::MAX_EDGES
@@ -125,7 +134,7 @@ public machine toolchain_boundary_invoked_by_requester(
         has_caller: bool
     ) -> bool
         requires n <= |cp|::MAX_EDGES && i <= n
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {
@@ -187,7 +196,6 @@ public machine check_dependency_gate(
     reached: @mutable [|cp|::CallableId]
 ) -> EdgeCheckResult
     requires reached.length >= |cp|::MAX_NODES
-    terminates?
 {
     paths.count = 0u64;
     queue.head = 0u64;
@@ -277,7 +285,7 @@ public machine check_dependency_gate(
         i: u64
     )
         requires n <= |cp|::MAX_EDGES && i <= n
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {
@@ -322,7 +330,7 @@ public machine check_dependency_gate(
         bit: u64
     ) -> UnmetServiceCandidate
         requires bit <= 64u64
-        terminates?
+        terminates by 64u64 - bit
     {
         transition bit < 64u64 {
             true -> {
@@ -380,7 +388,7 @@ public machine check_dependency_gate(
         prior: UnmetServiceCandidate
     ) -> UnmetServiceCandidate
         requires remaining <= rs.length
-        terminates?
+        terminates by remaining
     {
         transition remaining > 0u64 {
             true -> {

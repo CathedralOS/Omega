@@ -263,7 +263,25 @@ fn admit_provider_selections(
             callable_boundaries.sort_unstable();
         }
         callable_boundaries.dedup();
-        for selection in selections {
+        let first_dup_boundary = if selections.len() > 1 {
+            let mut indexed: Vec<_> = selections
+                .iter()
+                .enumerate()
+                .map(|(index, selection)| (selection.boundary, index))
+                .collect();
+            indexed.sort_unstable();
+            let mut earliest: Option<usize> = None;
+            for pair in indexed.windows(2) {
+                if pair[0].0 == pair[1].0 {
+                    let dup = pair[1].1;
+                    earliest = Some(earliest.map_or(dup, |best| best.min(dup)));
+                }
+            }
+            earliest
+        } else {
+            None
+        };
+        for (selection_index, selection) in selections.iter().enumerate() {
             let start = candidates_by_boundary
                 .partition_point(|candidate| candidate.boundary < selection.boundary);
             let mut candidates = candidates_by_boundary[start..]
@@ -280,13 +298,12 @@ fn admit_provider_selections(
                         && candidate.candidate == selection.candidate
                 });
             let candidate = candidates.next();
-            let install_slot = installed.binary_search_by_key(&selection.boundary, |&(id, _)| id);
             if selection.provider_identity.is_empty()
                 || selection.provider_declaration.is_empty()
                 || callable_boundaries
                     .binary_search(&selection.boundary)
                     .is_err()
-                || install_slot.is_ok()
+                || first_dup_boundary == Some(selection_index)
                 || candidates.next().is_some()
             {
                 return Err(ProviderInstallationError::UnknownOrDuplicateSelection {
@@ -329,19 +346,19 @@ fn admit_provider_selections(
                         terminal_codec::CodecError::MalformedStructuralFoundation(reason),
                     )
                 })?;
-            installed.insert(
-                install_slot.expect_err("duplicate boundary checked above"),
-                (
-                    selection.boundary,
-                    AdmittedProviderSelection {
-                        candidate: candidate.candidate,
-                        provider_declaration: candidate.provider_declaration.clone(),
-                        declaration_application: candidate.declaration_application,
-                        receiving_application: candidate.receiving_application,
-                        receiving_region_arguments: candidate.receiving_region_arguments.clone(),
-                    },
-                ),
-            );
+            installed.push((
+                selection.boundary,
+                AdmittedProviderSelection {
+                    candidate: candidate.candidate,
+                    provider_declaration: candidate.provider_declaration.clone(),
+                    declaration_application: candidate.declaration_application,
+                    receiving_application: candidate.receiving_application,
+                    receiving_region_arguments: candidate.receiving_region_arguments.clone(),
+                },
+            ));
+        }
+        if installed.len() > 1 && !installed.is_sorted_by_key(|&(id, _)| id) {
+            installed.sort_unstable_by_key(|&(id, _)| id);
         }
     }
     Ok(AdmittedProviderSelections {

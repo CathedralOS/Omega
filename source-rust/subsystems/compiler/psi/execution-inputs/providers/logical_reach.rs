@@ -332,7 +332,37 @@ fn close_roots_with_analyses(
 ) -> Result<ClosedLogicalProviderReach, Vec<Diagnostic>> {
     let mut bindings = Vec::new();
     let mut reached = Vec::new();
-    let mut invoked_machines = Vec::new();
+    let machine_id_bound = module
+        .machines
+        .iter()
+        .map(|machine| machine.id.get() as usize)
+        .max()
+        .map_or(0, |max_id| max_id.saturating_add(1))
+        .min(module.machines.len().saturating_mul(4).saturating_add(64));
+    let mut invoked_dense = vec![false; machine_id_bound];
+    let mut invoked_overflow = Vec::new();
+    let is_invoked = |id: semantic_vocabulary::MachineId,
+                      dense: &[bool],
+                      overflow: &[semantic_vocabulary::MachineId]| {
+        let raw = id.get() as usize;
+        if raw < dense.len() {
+            dense[raw]
+        } else {
+            overflow.binary_search(&id).is_ok()
+        }
+    };
+    let mark_invoked = |ids: &[semantic_vocabulary::MachineId],
+                        dense: &mut [bool],
+                        overflow: &mut Vec<semantic_vocabulary::MachineId>| {
+        for &id in ids {
+            let raw = id.get() as usize;
+            if raw < dense.len() {
+                dense[raw] = true;
+            } else if let Err(slot) = overflow.binary_search(&id) {
+                overflow.insert(slot, id);
+            }
+        }
+    };
     loop {
         let reach = analyses
             .map(|analyses| BoundaryCallReach::new(analyses, &bindings))
@@ -345,17 +375,18 @@ fn close_roots_with_analyses(
                 .map_err(|error| vec![error])
         };
         reached.clear();
-        invoked_machines.clear();
+        invoked_dense.fill(false);
+        invoked_overflow.clear();
         for &root in entry_roots {
-            if invoked_machines.binary_search(&root).is_err() {
+            if !is_invoked(root, &invoked_dense, &invoked_overflow) {
                 let sub = reach_from(root)?;
                 reached.extend(sub.boundaries);
                 if !sub.reached_machines.is_empty() {
-                    invoked_machines.extend(sub.reached_machines);
-                    if invoked_machines.len() > 1 {
-                        invoked_machines.sort_unstable();
-                        invoked_machines.dedup();
-                    }
+                    mark_invoked(
+                        &sub.reached_machines,
+                        &mut invoked_dense,
+                        &mut invoked_overflow,
+                    );
                 }
             }
         }
@@ -389,15 +420,15 @@ fn close_roots_with_analyses(
                 });
             }
             for binding in selected_bindings {
-                if invoked_machines.binary_search(&binding.machine).is_err() {
+                if !is_invoked(binding.machine, &invoked_dense, &invoked_overflow) {
                     let sub = reach_from(binding.machine)?;
                     reached.extend(sub.boundaries);
                     if !sub.reached_machines.is_empty() {
-                        invoked_machines.extend(sub.reached_machines);
-                        if invoked_machines.len() > 1 {
-                            invoked_machines.sort_unstable();
-                            invoked_machines.dedup();
-                        }
+                        mark_invoked(
+                            &sub.reached_machines,
+                            &mut invoked_dense,
+                            &mut invoked_overflow,
+                        );
                     }
                 }
             }
