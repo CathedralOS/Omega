@@ -628,6 +628,7 @@ machine_semantic_kinds! {
     { fixed Store },
     { fixed AddressOffset },
     { fixed MaterializeBooleanEqual },
+    { fixed MaterializeBooleanNotEqual },
     { fixed MaterializeBooleanU64LessThan },
     { fixed MaterializeBooleanI64LessThan },
     { fixed MaterializeBooleanU64LessOrEqual },
@@ -1335,6 +1336,7 @@ pub enum MachineAlternativeFamily {
     Store,
     AddressOffset,
     MaterializeBooleanEqual,
+    MaterializeBooleanNotEqual,
     MaterializeBooleanU64LessThan,
     MaterializeBooleanI64LessThan,
     MaterializeBooleanU64LessOrEqual,
@@ -2065,6 +2067,7 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             MachineSemanticKind::SignExtendI16 => Self::SignExtendI16,
             MachineSemanticKind::SignExtendI32 => Self::SignExtendI32,
             MachineSemanticKind::MaterializeBooleanEqual => Self::MaterializeBooleanEqual,
+            MachineSemanticKind::MaterializeBooleanNotEqual => Self::MaterializeBooleanNotEqual,
             MachineSemanticKind::MaterializeBooleanU64LessThan => {
                 Self::MaterializeBooleanU64LessThan
             }

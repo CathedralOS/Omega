@@ -75,6 +75,7 @@ fn scalar_forms_match_golden_words_and_reject_bit_flips() {
         (Kind::ReturnScalar, Fam::ReturnScalar, &["d0"], &[0xd65f_03c0], false),
         (Kind::ReturnAggregate { fragment_count: 2 }, Fam::ReturnAggregate, &["x0", "x1"], &[0xd65f_03c0], false),
         (Kind::MaterializeBooleanEqual, Fam::MaterializeBooleanEqual, &["x2"], &[0x9a9f_17e2], false),
+        (Kind::MaterializeBooleanNotEqual, Fam::MaterializeBooleanNotEqual, &["x2"], &[0x9a9f_07e2], false),
         (Kind::MaterializeBooleanU64LessThan, Fam::MaterializeBooleanU64LessThan, &["x2"], &[0x9a9f_27e2], false),
         (Kind::MaterializeBooleanI64LessThan, Fam::MaterializeBooleanI64LessThan, &["x2"], &[0x9a9f_a7e2], false),
         (Kind::MaterializeBooleanU64LessOrEqual, Fam::MaterializeBooleanU64LessOrEqual, &["x2"], &[0x9a9f_87e2], false),

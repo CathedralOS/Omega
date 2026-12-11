@@ -464,6 +464,7 @@ pub(crate) fn is_boolean_reader(kind: SelectedInstructionKind) -> bool {
     matches!(
         kind,
         SelectedInstructionKind::MaterializeBooleanEqual
+            | SelectedInstructionKind::MaterializeBooleanNotEqual
             | SelectedInstructionKind::MaterializeBooleanU64LessThan
             | SelectedInstructionKind::MaterializeBooleanI64LessThan
             | SelectedInstructionKind::MaterializeBooleanU64LessOrEqual

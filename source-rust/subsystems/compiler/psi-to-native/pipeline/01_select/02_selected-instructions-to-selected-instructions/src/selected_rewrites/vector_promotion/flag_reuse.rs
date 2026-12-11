@@ -228,6 +228,29 @@ struct SavedBoolCompare {
     cond: SelectI64Condition,
 }
 
+fn materialize_boolean_for_cond(cond: SelectI64Condition) -> Option<SelectedInstructionKind> {
+    match cond {
+        SelectI64Condition::Equal => Some(SelectedInstructionKind::MaterializeBooleanEqual),
+        SelectI64Condition::NotEqual => Some(SelectedInstructionKind::MaterializeBooleanNotEqual),
+        SelectI64Condition::U64LessThan => {
+            Some(SelectedInstructionKind::MaterializeBooleanU64LessThan)
+        }
+        SelectI64Condition::I64LessThan => {
+            Some(SelectedInstructionKind::MaterializeBooleanI64LessThan)
+        }
+        SelectI64Condition::U64LessOrEqual => {
+            Some(SelectedInstructionKind::MaterializeBooleanU64LessOrEqual)
+        }
+        SelectI64Condition::I64LessOrEqual => {
+            Some(SelectedInstructionKind::MaterializeBooleanI64LessOrEqual)
+        }
+        SelectI64Condition::U64GreaterOrEqual
+        | SelectI64Condition::I64GreaterOrEqual
+        | SelectI64Condition::U64GreaterThan
+        | SelectI64Condition::I64GreaterThan => None,
+    }
+}
+
 fn swap_compare_pair_operands(inst: &mut SelectedInstruction) {
     debug_assert_eq!(inst.kind, SelectedInstructionKind::CompareI64);
     debug_assert_eq!(inst.operands.len(), 2);
@@ -329,7 +352,7 @@ pub(super) fn fold_select_flag_reuse(
     let mut saved_bool_compares: StampMap<SavedBoolCompare> = StampMap::new();
     let mut saved_bool_keys: Vec<VirtualRegisterId> = Vec::new();
     let mut delete: Vec<bool> = Vec::new();
-    let mut select_targets: Vec<(usize, SelectI64Condition)> = Vec::new();
+    let mut consumer_rewrites: Vec<(usize, SelectedInstructionKind)> = Vec::new();
 
     for block in function.blocks.iter_mut() {
         let len = block.instructions.len();
@@ -373,34 +396,65 @@ pub(super) fn fold_select_flag_reuse(
                         (cmp_ok && worth_resinking).then_some((saved.cond, Some(saved)))
                     })
             {
-                select_targets.clear();
+                consumer_rewrites.clear();
                 let mut can_fold = true;
                 let mut hit_flag_write = false;
                 for (j, cand) in block.instructions.iter().enumerate().skip(i + 1) {
                     if inst_reads_nzcv(cand, nzcv_units) {
                         #[allow(clippy::wildcard_enum_match_arm)]
-                        // Any flag consumer other than SelectI64(Equal|NotEqual) blocks flag-reuse folding.
+                        // Any flag consumer other than SelectI64(Equal|NotEqual) or
+                        // MaterializeBoolean(Equal|NotEqual) blocks flag-reuse folding.
                         match cand.kind {
                             SelectedInstructionKind::SelectI64 {
                                 condition: SelectI64Condition::NotEqual,
-                            } => select_targets.push((
+                            } => consumer_rewrites.push((
                                 j,
-                                if nonzero_is_true {
-                                    orig_cond
-                                } else {
-                                    orig_cond.invert()
+                                SelectedInstructionKind::SelectI64 {
+                                    condition: if nonzero_is_true {
+                                        orig_cond
+                                    } else {
+                                        orig_cond.invert()
+                                    },
                                 },
                             )),
                             SelectedInstructionKind::SelectI64 {
                                 condition: SelectI64Condition::Equal,
-                            } => select_targets.push((
+                            } => consumer_rewrites.push((
                                 j,
-                                if nonzero_is_true {
+                                SelectedInstructionKind::SelectI64 {
+                                    condition: if nonzero_is_true {
+                                        orig_cond.invert()
+                                    } else {
+                                        orig_cond
+                                    },
+                                },
+                            )),
+                            SelectedInstructionKind::MaterializeBooleanEqual => {
+                                let new_cond = if nonzero_is_true {
                                     orig_cond.invert()
                                 } else {
                                     orig_cond
-                                },
-                            )),
+                                };
+                                if let Some(mat_kind) = materialize_boolean_for_cond(new_cond) {
+                                    consumer_rewrites.push((j, mat_kind));
+                                } else {
+                                    can_fold = false;
+                                    break;
+                                }
+                            }
+                            SelectedInstructionKind::MaterializeBooleanNotEqual => {
+                                let new_cond = if nonzero_is_true {
+                                    orig_cond
+                                } else {
+                                    orig_cond.invert()
+                                };
+                                if let Some(mat_kind) = materialize_boolean_for_cond(new_cond) {
+                                    consumer_rewrites.push((j, mat_kind));
+                                } else {
+                                    can_fold = false;
+                                    break;
+                                }
+                            }
                             _ => {
                                 can_fold = false;
                                 break;
@@ -489,7 +543,7 @@ pub(super) fn fold_select_flag_reuse(
                         .filter(|&cmp_idx| !delete[cmp_idx]);
                     let op_cont_ok = !has_op_cont
                         || resink_cmp.is_some()
-                        || !select_targets.is_empty()
+                        || !consumer_rewrites.is_empty()
                         || live_cmp_host.is_some()
                         || (block.instructions[i].provenance.work.is_empty()
                             && block.instructions[i].provenance.edges.is_empty());
@@ -512,7 +566,10 @@ pub(super) fn fold_select_flag_reuse(
                         Some(
                             c @ (SelectI64Condition::I64LessOrEqual
                             | SelectI64Condition::I64GreaterThan),
-                        ) if op_cont_ok && !has_case_dispatch_cont && select_targets.is_empty() => {
+                        ) if op_cont_ok
+                            && !has_case_dispatch_cont
+                            && consumer_rewrites.is_empty() =>
+                        {
                             let swapped_cond = if c == SelectI64Condition::I64LessOrEqual {
                                 SelectI64Condition::I64GreaterOrEqual
                             } else {
@@ -547,11 +604,9 @@ pub(super) fn fold_select_flag_reuse(
                         }
                     }
                 }
-                if can_fold && (!select_targets.is_empty() || term_new_cond.is_some()) {
-                    for &(j, new_cond) in &select_targets {
-                        block.instructions[j].kind = SelectedInstructionKind::SelectI64 {
-                            condition: new_cond,
-                        };
+                if can_fold && (!consumer_rewrites.is_empty() || term_new_cond.is_some()) {
+                    for &(j, new_kind) in &consumer_rewrites {
+                        block.instructions[j].kind = new_kind;
                     }
                     if let Some(saved) = resink_cmp {
                         // Replace `CompareI64Zero(b)` in place with the earlier compare.
@@ -580,7 +635,7 @@ pub(super) fn fold_select_flag_reuse(
                                 .map(|c| (cmp_idx, c));
                         }
                         let folded_prov = std::mem::take(&mut block.instructions[i].provenance);
-                        if term_new_cond.is_some() && select_targets.is_empty() {
+                        if term_new_cond.is_some() && consumer_rewrites.is_empty() {
                             if let Some((cmp_idx, _)) = live_cmp
                                 && !delete[cmp_idx]
                             {
@@ -599,7 +654,7 @@ pub(super) fn fold_select_flag_reuse(
                             }
                         } else {
                             merge_provenance_data(
-                                &mut block.instructions[select_targets[0].0].provenance,
+                                &mut block.instructions[consumer_rewrites[0].0].provenance,
                                 folded_prov,
                             );
                         }

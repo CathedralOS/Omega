@@ -476,12 +476,14 @@ pub(crate) fn encode_unchecked(
         }
         Kind::ImageAddress { .. } => bytes.extend(byte_literal_address_bytes(regs[0])),
         Kind::MaterializeBooleanEqual
+        | Kind::MaterializeBooleanNotEqual
         | Kind::MaterializeBooleanU64LessThan
         | Kind::MaterializeBooleanI64LessThan
         | Kind::MaterializeBooleanU64LessOrEqual
         | Kind::MaterializeBooleanI64LessOrEqual => {
             let cc = match kind {
                 Kind::MaterializeBooleanEqual => 4,
+                Kind::MaterializeBooleanNotEqual => 5,
                 Kind::MaterializeBooleanU64LessThan => 2,
                 Kind::MaterializeBooleanI64LessThan => 12,
                 Kind::MaterializeBooleanU64LessOrEqual => 6,
@@ -951,6 +953,7 @@ pub(crate) fn footprint(
         Kind::PortWrite { .. } | Kind::AtomicFence | Kind::Crash => (vec![], vec![], false),
         Kind::PrivilegedCrash => (vec![], vec![], true),
         Kind::MaterializeBooleanEqual
+        | Kind::MaterializeBooleanNotEqual
         | Kind::MaterializeBooleanU64LessThan
         | Kind::MaterializeBooleanI64LessThan
         | Kind::MaterializeBooleanU64LessOrEqual
@@ -1072,6 +1075,7 @@ pub(crate) fn footprint(
             if matches!(
                 kind,
                 Kind::MaterializeBooleanEqual
+                    | Kind::MaterializeBooleanNotEqual
                     | Kind::MaterializeBooleanU64LessThan
                     | Kind::MaterializeBooleanI64LessThan
                     | Kind::MaterializeBooleanU64LessOrEqual

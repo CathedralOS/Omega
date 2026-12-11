@@ -410,6 +410,7 @@ fn materialize_boolean_for_select(
     };
     match eff {
         SelectI64Condition::Equal => Some(SelectedInstructionKind::MaterializeBooleanEqual),
+        SelectI64Condition::NotEqual => Some(SelectedInstructionKind::MaterializeBooleanNotEqual),
         SelectI64Condition::U64LessThan => {
             Some(SelectedInstructionKind::MaterializeBooleanU64LessThan)
         }
@@ -422,8 +423,7 @@ fn materialize_boolean_for_select(
         SelectI64Condition::I64LessOrEqual => {
             Some(SelectedInstructionKind::MaterializeBooleanI64LessOrEqual)
         }
-        SelectI64Condition::NotEqual
-        | SelectI64Condition::U64GreaterOrEqual
+        SelectI64Condition::U64GreaterOrEqual
         | SelectI64Condition::I64GreaterOrEqual
         | SelectI64Condition::U64GreaterThan
         | SelectI64Condition::I64GreaterThan => None,
@@ -447,6 +447,7 @@ fn is_pure_flag_consumer(kind: &SelectedInstructionKind) -> bool {
         kind,
         SelectedInstructionKind::SelectI64 { .. }
             | SelectedInstructionKind::MaterializeBooleanEqual
+            | SelectedInstructionKind::MaterializeBooleanNotEqual
             | SelectedInstructionKind::MaterializeBooleanU64LessThan
             | SelectedInstructionKind::MaterializeBooleanI64LessThan
             | SelectedInstructionKind::MaterializeBooleanU64LessOrEqual

@@ -74,6 +74,7 @@ fn producer_normalization(
         SelectedInstructionKind::SignExtendI32 => Normalization::SignExtended { width: 32 },
         SelectedInstructionKind::Float32ToBits => Normalization::MeaningfulLow { width: 32 },
         SelectedInstructionKind::MaterializeBooleanEqual
+        | SelectedInstructionKind::MaterializeBooleanNotEqual
         | SelectedInstructionKind::MaterializeBooleanU64LessThan
         | SelectedInstructionKind::MaterializeBooleanI64LessThan
         | SelectedInstructionKind::MaterializeBooleanU64LessOrEqual

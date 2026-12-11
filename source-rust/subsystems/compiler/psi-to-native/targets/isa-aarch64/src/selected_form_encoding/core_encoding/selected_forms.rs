@@ -271,6 +271,7 @@ fn simple_form(kind: Kind) -> Option<(Fam, SimpleForm)> {
         }
         Kind::Crash => (Fam::Crash, S::Fixed(enc::BRK_0)),
         Kind::MaterializeBooleanEqual => (Fam::MaterializeBooleanEqual, S::Cset(enc::EQ)),
+        Kind::MaterializeBooleanNotEqual => (Fam::MaterializeBooleanNotEqual, S::Cset(enc::NE)),
         Kind::MaterializeBooleanU64LessThan => (Fam::MaterializeBooleanU64LessThan, S::Cset(enc::LO)),
         Kind::MaterializeBooleanI64LessThan => (Fam::MaterializeBooleanI64LessThan, S::Cset(enc::LT)),
         Kind::MaterializeBooleanU64LessOrEqual => (Fam::MaterializeBooleanU64LessOrEqual, S::Cset(enc::LS)),

@@ -78,6 +78,7 @@ pub(crate) const fn equality_sensing_reader(kind: SelectedInstructionKind) -> bo
     matches!(
         kind,
         SelectedInstructionKind::MaterializeBooleanEqual
+            | SelectedInstructionKind::MaterializeBooleanNotEqual
             | SelectedInstructionKind::ConditionalBranchNonZero
             | SelectedInstructionKind::ConditionalBranchZero
     )
