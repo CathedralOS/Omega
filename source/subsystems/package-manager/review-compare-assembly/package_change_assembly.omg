@@ -255,6 +255,39 @@ machine assemble_union_loop(
     }
 }
 
+machine assemble_same_subject_loop(
+    old_pkgs: @[PackageSnapshotRow; 16],
+    new_pkgs: @[PackageSnapshotRow; 16],
+    package_index: u64,
+    package_count: u64,
+    out: @mutable [PackageChangeSummary; 32],
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem > 0u64 && package_index < package_count && package_index < 16u64) {
+        true -> {
+            let old_package: PackageSnapshotRow = old_pkgs[package_index];
+            let new_package: PackageSnapshotRow = new_pkgs[package_index];
+            let context_changed: bool = old_package.occ_context_hash != new_package.occ_context_hash;
+            let audit_recommended: bool = new_package.audit_present || new_package.row_audit_changed || context_changed;
+            out[package_index] = PackageChangeSummary {
+                key_id: new_package.key_id,
+                in_baseline: true,
+                in_candidate: true,
+                source_changed: false,
+                source_association_changed: false,
+                occurrence_contexts_changed: context_changed,
+                audit_recommended: audit_recommended
+            };
+            assemble_same_subject_loop(old_pkgs, new_pkgs, package_index + 1u64, package_count, out, rem - 1u64)
+        },
+        false -> {
+            package_index
+        }
+    }
+}
+
 public machine assemble_package_changes(
     old_pkgs: @[PackageSnapshotRow; 16],
     old_count: u64,
@@ -264,4 +297,25 @@ public machine assemble_package_changes(
     out: @mutable [PackageChangeSummary; 32]
 ) -> u64 {
     assemble_union_loop(old_pkgs, 0u64, old_count, new_pkgs, 0u64, new_count, has_accepted_lock, out, 0u64, 32u64)
+}
+
+// Mirrors `assembly.rs`'s `same_source_subject` fast path when baseline and candidate
+// share an identical canonical source subject fingerprint.
+public machine assemble_package_changes_with_subject_fast_path(
+    old_pkgs: @[PackageSnapshotRow; 16],
+    old_count: u64,
+    new_pkgs: @[PackageSnapshotRow; 16],
+    new_count: u64,
+    has_accepted_lock: bool,
+    same_source_subject: bool,
+    out: @mutable [PackageChangeSummary; 32]
+) -> u64 {
+    transition (same_source_subject && has_accepted_lock && old_count == new_count && new_count <= 16u64) {
+        true -> {
+            assemble_same_subject_loop(old_pkgs, new_pkgs, 0u64, new_count, out, 16u64)
+        },
+        false -> {
+            assemble_union_loop(old_pkgs, 0u64, old_count, new_pkgs, 0u64, new_count, has_accepted_lock, out, 0u64, 32u64)
+        }
+    }
 }

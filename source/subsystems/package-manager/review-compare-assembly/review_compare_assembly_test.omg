@@ -371,6 +371,15 @@ public machine test_sorted_union_count_and_package_change_assembly()
     assert_true(out[1].key_id == 20u64 && !out[1].source_changed && !out[1].audit_recommended);
     assert_true(out[2].key_id == 30u64 && out[2].source_changed && out[2].audit_recommended);
     assert_true(out[3].key_id == 40u64 && !out[3].in_baseline && out[3].in_candidate && out[3].audit_recommended);
+
+    // Same-source-subject fast path produces identical unchanged summaries and respects occurrence context changes.
+    mutable same_new: [|pca|::PackageSnapshotRow; 16] = old_pkgs;
+    same_new[1u64].occ_context_hash = 99u64;
+    let fast_n: u64 = |pca|::assemble_package_changes_with_subject_fast_path(@old_pkgs, 3u64, @same_new, 3u64, true, true, @mutable out);
+    assert_true(fast_n == 3u64);
+    assert_true(out[0].key_id == 10u64 && !out[0].source_changed && !out[0].source_association_changed && !out[0].audit_recommended);
+    assert_true(out[1].key_id == 20u64 && !out[1].source_changed && out[1].occurrence_contexts_changed && out[1].audit_recommended);
+    assert_true(out[2].key_id == 30u64 && !out[2].source_changed && !out[2].occurrence_contexts_changed && !out[2].audit_recommended);
 }
 
 public machine test_audit_recommendation_and_source_association_flags()

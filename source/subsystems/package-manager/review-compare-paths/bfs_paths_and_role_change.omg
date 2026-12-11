@@ -38,6 +38,7 @@ public data BfsTable [copy] {
     pkg_count: u64;
     bfs_pops: u64;
     parents: [ParentLink; 16];
+    package_identities: [u64; 16];
 }
 
 public data PathStep [copy] {
@@ -282,6 +283,48 @@ machine empty_parents(
     [p, p, p, p, p, p, p, p, p, p, p, p, p, p, p, p]
 }
 
+machine empty_identities(
+) -> [u64; 16] {
+    [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ]
+}
+
+machine fill_package_identities_loop(
+    pkg_keys: @[u64; 16],
+    pkg_count: u64,
+    package_index: u64,
+    identities: @mutable [u64; 16],
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem > 0u64 && package_index < pkg_count && package_index < 16u64) {
+        true -> {
+            identities[package_index] = key_identity(pkg_keys[package_index]);
+            fill_package_identities_loop(pkg_keys, pkg_count, package_index + 1u64, identities, rem - 1u64)
+        },
+        false -> {
+            package_index
+        }
+    }
+}
+
 public machine build_bfs_parents(
     pkg_keys: @[u64; 16],
     pkg_count: u64,
@@ -290,6 +333,7 @@ public machine build_bfs_parents(
     root_key: u64
 ) -> BfsTable {
     mutable parents: [ParentLink; 16] = empty_parents();
+    mutable identities: [u64; 16] = empty_identities();
     transition (pkg_count == 0u64 || pkg_count > 16u64 || edge_count > 32u64) {
         true -> {
             BfsTable {
@@ -298,7 +342,8 @@ public machine build_bfs_parents(
                 root_identity: 0u64,
                 pkg_count: 0u64,
                 bfs_pops: 0u64,
-                parents: parents
+                parents: parents,
+                package_identities: identities
             }
         },
         false -> {
@@ -311,11 +356,13 @@ public machine build_bfs_parents(
                         root_identity: 0u64,
                         pkg_count: pkg_count,
                         bfs_pops: 0u64,
-                        parents: parents
+                        parents: parents,
+                        package_identities: identities
                     }
                 },
                 false -> {
-                    let root_id: u64 = key_identity(pkg_keys[root]);
+                    _ = fill_package_identities_loop(pkg_keys, pkg_count, 0u64, @mutable identities, 16u64);
+                    let root_id: u64 = identities[root];
                     transition (edge_count == 0u64) {
                         true -> {
                             BfsTable {
@@ -324,7 +371,8 @@ public machine build_bfs_parents(
                                 root_identity: root_id,
                                 pkg_count: pkg_count,
                                 bfs_pops: 0u64,
-                                parents: parents
+                                parents: parents,
+                                package_identities: identities
                             }
                         },
                         false -> {
@@ -364,7 +412,8 @@ public machine build_bfs_parents(
                                 root_identity: root_id,
                                 pkg_count: pkg_count,
                                 bfs_pops: bres.pops,
-                                parents: parents
+                                parents: parents,
+                                package_identities: identities
                             }
                         }
                     }
@@ -579,6 +628,122 @@ public machine reconstruct_shortest_path(
                                         root_identity: table.root_identity,
                                         step_count: md.depth,
                                         identity_hashes: total_hashes,
+                                        steps: steps
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_steps_precomputed_loop(
+    table: BfsTable,
+    edges: @[EdgeRow; 32],
+    current_package_index: u64,
+    target_identity: u64,
+    steps: @mutable [PathStep; 16],
+    step_index: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem > 0u64 && current_package_index != table.root_idx && current_package_index < 16u64 && step_index < 16u64) {
+        true -> {
+            let link: ParentLink = table.parents[current_package_index];
+            let edge_index: u64 = link.edge_idx;
+            transition (edge_index < 32u64 && link.requester_idx < 16u64) {
+                true -> {
+                    let edge_row: EdgeRow = edges[edge_index];
+                    let requester_identity: u64 = table.package_identities[link.requester_idx];
+                    steps[step_index] = PathStep {
+                        requester_identity: requester_identity,
+                        purpose: edge_row.purpose,
+                        dep_index: edge_row.dep_index,
+                        alias_id: edge_row.alias_id,
+                        target_identity: target_identity
+                    };
+                    collect_steps_precomputed_loop(table, edges, link.requester_idx, requester_identity, steps, step_index + 1u64, rem - 1u64)
+                },
+                false -> {
+                    step_index
+                }
+            }
+        },
+        false -> {
+            step_index
+        }
+    }
+}
+
+// Mirrors `Paths::path_at` in `review/compare/paths.rs` using precomputed per-package
+// identities from `BfsTable::package_identities` (0 per-step identity hashes).
+public machine reconstruct_shortest_path_precomputed(
+    table: BfsTable,
+    pkg_keys: @[u64; 16],
+    edges: @[EdgeRow; 32],
+    edge_count: u64,
+    target_key: u64,
+    max_steps: u64
+) -> ReconstructedPath {
+    mutable steps: [PathStep; 16] = empty_steps();
+    let package_index: u64 = bsearch_key(pkg_keys, 0u64, table.pkg_count, target_key, 6u64);
+    transition (package_index >= table.pkg_count || package_index >= 16u64) {
+        true -> {
+            ReconstructedPath {
+                status: ERR_INVALID_SOURCE_PATH,
+                root_identity: table.root_identity,
+                step_count: 0u64,
+                identity_hashes: 0u64,
+                steps: steps
+            }
+        },
+        false -> {
+            transition (package_index == table.root_idx) {
+                true -> {
+                    ReconstructedPath {
+                        status: PATH_OK,
+                        root_identity: table.root_identity,
+                        step_count: 0u64,
+                        identity_hashes: 0u64,
+                        steps: steps
+                    }
+                },
+                false -> {
+                    let measured: WalkDepthOutcome = measure_depth_loop(table, edge_count, package_index, 0u64, max_steps, 16u64);
+                    transition (measured.status != PATH_OK) {
+                        true -> {
+                            ReconstructedPath {
+                                status: measured.status,
+                                root_identity: table.root_identity,
+                                step_count: 0u64,
+                                identity_hashes: 0u64,
+                                steps: steps
+                            }
+                        },
+                        false -> {
+                            let start_identity: u64 = table.package_identities[package_index];
+                            _ = collect_steps_precomputed_loop(table, edges, package_index, start_identity, @mutable steps, 0u64, 16u64);
+                            transition (measured.depth > 1u64 && measured.depth <= 16u64) {
+                                true -> {
+                                    _ = reverse_steps_loop(@mutable steps, 0u64, measured.depth - 1u64, 8u64);
+                                    ReconstructedPath {
+                                        status: PATH_OK,
+                                        root_identity: table.root_identity,
+                                        step_count: measured.depth,
+                                        identity_hashes: 0u64,
+                                        steps: steps
+                                    }
+                                },
+                                false -> {
+                                    ReconstructedPath {
+                                        status: PATH_OK,
+                                        root_identity: table.root_identity,
+                                        step_count: measured.depth,
+                                        identity_hashes: 0u64,
                                         steps: steps
                                     }
                                 }

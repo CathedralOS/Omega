@@ -53,15 +53,31 @@ pub(super) fn compare(
     let Some(baseline) = baseline else {
         return Ok(Vec::new());
     };
+    if baseline.fingerprint() == candidate.fingerprint() {
+        return Ok(Vec::new());
+    }
     let old_root = baseline.root().selected().key();
     let new_root = candidate.root().selected().key();
-    let old = ordered_bindings(baseline, budget)?;
-    let new = ordered_bindings(candidate, budget)?;
+    let has_shared_edge_candidates =
+        !baseline.dependency_requests().is_empty() && !candidate.dependency_requests().is_empty();
+    let (old, new) = if has_shared_edge_candidates {
+        (
+            ordered_bindings(baseline, budget)?,
+            ordered_bindings(candidate, budget)?,
+        )
+    } else {
+        (Vec::new(), Vec::new())
+    };
     let mut count = usize::from(old_root != new_root);
-    visit_replacements(&old, &new, |_, _| {
-        count = count.checked_add(1).ok_or(Error::AllocationFailed)?;
-        Ok(())
-    })?;
+    if has_shared_edge_candidates {
+        visit_replacements(&old, &new, |_, _| {
+            count = count.checked_add(1).ok_or(Error::AllocationFailed)?;
+            Ok(())
+        })?;
+    }
+    if count == 0 {
+        return Ok(Vec::new());
+    }
     budget.source_replacements(count)?;
     budget.slots::<PackagePolicySourceReplacement>(count)?;
     let mut replacements = Vec::new();
@@ -77,22 +93,24 @@ pub(super) fn compare(
         )?;
     }
 
-    visit_replacements(&old, &new, |previous, current| {
-        budget.key(previous.requester())?;
-        budget.context(previous.alias().as_str().len())?;
-        push(
-            &mut replacements,
-            PackagePolicyReplacementSite::Dependency {
-                requester: previous.requester().clone(),
-                purpose: previous.purpose(),
-                alias: previous.alias().clone(),
-            },
-            previous.selected().key(),
-            current.selected().key(),
-            comparison,
-            budget,
-        )
-    })?;
+    if has_shared_edge_candidates {
+        visit_replacements(&old, &new, |previous, current| {
+            budget.key(previous.requester())?;
+            budget.context(previous.alias().as_str().len())?;
+            push(
+                &mut replacements,
+                PackagePolicyReplacementSite::Dependency {
+                    requester: previous.requester().clone(),
+                    purpose: previous.purpose(),
+                    alias: previous.alias().clone(),
+                },
+                previous.selected().key(),
+                current.selected().key(),
+                comparison,
+                budget,
+            )
+        })?;
+    }
     Ok(replacements)
 }
 

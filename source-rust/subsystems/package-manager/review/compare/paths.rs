@@ -32,6 +32,7 @@ pub(super) struct Paths<'a> {
     subject: &'a CanonicalSourceClosureSubject,
     root: usize,
     root_identity: PackageKeyIdentity,
+    identities: Vec<PackageKeyIdentity>,
     parents: Vec<ParentLink>,
 }
 impl<'a> Paths<'a> {
@@ -50,7 +51,13 @@ impl<'a> Paths<'a> {
             .map_err(|_| Error::InvalidSourcePath {
                 package: Box::new(root_key.clone()),
             })?;
-        let root_identity = packages[root].key().identity();
+        budget.slots::<PackageKeyIdentity>(packages.len())?;
+        let mut identities = Vec::new();
+        super::limits::reserve(&mut identities, packages.len())?;
+        for package in packages {
+            identities.push(package.key().identity());
+        }
+        let root_identity = identities[root];
         budget.slots::<ParentLink>(packages.len())?;
         budget.slots::<usize>(packages.len())?;
         let mut parents = Vec::new();
@@ -91,8 +98,13 @@ impl<'a> Paths<'a> {
             subject,
             root,
             root_identity,
+            identities,
             parents,
         })
+    }
+
+    pub(super) fn identity_at(&self, package_index: usize) -> PackageKeyIdentity {
+        self.identities[package_index]
     }
 
     pub(super) fn path_at(
@@ -143,14 +155,10 @@ impl<'a> Paths<'a> {
         let mut steps = Vec::new();
         super::limits::reserve(&mut steps, count)?;
         current = start;
-        let mut target_identity = packages[start].key().identity();
+        let mut target_identity = self.identities[start];
         while current != self.root {
             let (requester_index, edge) = self.parent(current, key)?;
-            let requester_identity = if requester_index == self.root {
-                self.root_identity
-            } else {
-                edge.requester().identity()
-            };
+            let requester_identity = self.identities[requester_index];
             let mut alias = String::new();
             crate::reserve!(alias, edge.alias().as_str().len(), Error);
             alias.push_str(edge.alias().as_str());
@@ -169,6 +177,16 @@ impl<'a> Paths<'a> {
             root: self.root_identity,
             steps,
         })
+    }
+
+    pub(super) fn charge_cloned_path(
+        path: &PackagePolicyDependencyPath,
+        budget: &mut Budget,
+    ) -> Result<(), Error> {
+        for step in &path.steps {
+            budget.context(step.alias.len())?;
+        }
+        budget.slots::<PackagePolicyDependencyPathStep>(path.steps.len())
     }
 
     fn parent(

@@ -14,6 +14,7 @@ use crate::lock::{PackageAcceptanceRow, PackageCheckedContext};
 use crate::resolution::graph::CanonicalSourceClosureSubject;
 use crate::review::{CompilerIssuedPackageReview, candidate::build_observation_commitment};
 use review_evidence::record::PACKAGE_POLICY_ROW_VERSION;
+use semantic_vocabulary::PackageKeyIdentity;
 
 pub(super) fn context(
     accepted: Option<&PackageLockTarget>,
@@ -34,12 +35,13 @@ pub(super) fn context(
 pub(super) fn package_context(
     hash: &mut wire::crypto::blake3::Hasher,
     key: &PackageKey,
+    key_identity: PackageKeyIdentity,
     baseline_context: Option<PackageCheckedContext>,
     baseline: &[PackageAcceptanceRow],
     candidate: Option<&CompilerIssuedPackageReview>,
     rows: &[PackageAcceptanceRow],
 ) {
-    field(hash, &key.identity().digest());
+    field(hash, &key_identity.digest());
     checked_context(hash, baseline_context);
     row_set(hash, baseline);
     checked_context(
@@ -79,12 +81,13 @@ pub(super) fn package_context(
 pub(super) fn finish_package(
     context: PackagePolicyChangeFingerprint,
     package: &mut PackagePolicyPackageChange,
+    key_identity: PackageKeyIdentity,
 ) {
     let mut hash = wire::crypto::blake3::Hasher::new();
     field(&mut hash, b"OMEGA-PACKAGE-POLICY-PACKAGE-CHANGE\0");
     hash.update(&3_u16.to_le_bytes());
     field(&mut hash, &context.digest());
-    field(&mut hash, &package.key.identity().digest());
+    field(&mut hash, &key_identity.digest());
     path(&mut hash, package.baseline_path.as_ref());
     path(&mut hash, package.candidate_path.as_ref());
     context_set(&mut hash, &package.baseline_occurrence_contexts);
