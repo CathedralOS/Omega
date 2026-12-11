@@ -1,0 +1,158 @@
+use product_declaration_index.omg as pdi;
+use request_author_lookup.omg as ral;
+
+public trait ProductOperandLookupTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_product_declaration_index_roles_operand_and_suffix_range()
+    satisfies ProductOperandLookupTests::run
+    crashes? Trap
+{
+    // Direct role positions 0..11, WireCompatibilityFact -> sentinel 255
+    require_true(|pdi|::product_role_position(0u64) == 0u64);
+    require_true(|pdi|::product_role_position(11u64) == 11u64);
+    require_true(|pdi|::product_role_position(12u64) == 255u64);
+
+    // Bare operand validation (including retained same-declaration TypeReferenceNode::Named)
+    let bare_no_ty: |pdi|::OperandProbe = |pdi|::OperandProbe {
+        has_application: false,
+        has_const_literal: false,
+        has_evidence_projection: false,
+        path_empty: false,
+        type_ref_valid: false,
+        symbol: 10u64,
+        type_ref_is_named: false,
+        type_ref_symbol: 0u64
+    };
+    require_true(|pdi|::is_declaration_operand(bare_no_ty));
+
+    let bare_matching_ty: |pdi|::OperandProbe = |pdi|::OperandProbe {
+        has_application: false,
+        has_const_literal: false,
+        has_evidence_projection: false,
+        path_empty: false,
+        type_ref_valid: true,
+        symbol: 10u64,
+        type_ref_is_named: true,
+        type_ref_symbol: 10u64
+    };
+    require_true(|pdi|::is_declaration_operand(bare_matching_ty));
+
+    let drifted_ty: |pdi|::OperandProbe = |pdi|::OperandProbe {
+        has_application: false,
+        has_const_literal: false,
+        has_evidence_projection: false,
+        path_empty: false,
+        type_ref_valid: true,
+        symbol: 10u64,
+        type_ref_is_named: true,
+        type_ref_symbol: 99u64
+    };
+    require_true(!|pdi|::is_declaration_operand(drifted_ty));
+
+    // Suffix-only equal-range query over sorted candidate rows
+    let sorted_rows: [|pdi|::ProductNameRow; 5] = [
+        |pdi|::ProductNameRow { name_tag: 10u64, symbol: 1u64, is_public: true },
+        |pdi|::ProductNameRow { name_tag: 20u64, symbol: 2u64, is_public: true },
+        |pdi|::ProductNameRow { name_tag: 20u64, symbol: 3u64, is_public: false },
+        |pdi|::ProductNameRow { name_tag: 20u64, symbol: 4u64, is_public: true },
+        |pdi|::ProductNameRow { name_tag: 40u64, symbol: 5u64, is_public: true }
+    ];
+    let r20: |pdi|::CandidateRange = |pdi|::resolve_candidates_range(@sorted_rows[..], 5u64, 20u64);
+    require_true(r20.first == 1u64);
+    require_true(r20.last == 4u64);
+
+    // Absent short name short-circuits with empty range
+    let r30: |pdi|::CandidateRange = |pdi|::resolve_candidates_range(@sorted_rows[..], 5u64, 30u64);
+    require_true(r30.first == 4u64);
+    require_true(r30.last == 4u64);
+
+    // Single-shot candidate filter preserves exact source order and skips invalid symbol 0
+    let unsorted: [|pdi|::ProductNameRow; 5] = [
+        |pdi|::ProductNameRow { name_tag: 20u64, symbol: 7u64, is_public: true },
+        |pdi|::ProductNameRow { name_tag: 10u64, symbol: 8u64, is_public: true },
+        |pdi|::ProductNameRow { name_tag: 20u64, symbol: 0u64, is_public: true },
+        |pdi|::ProductNameRow { name_tag: 20u64, symbol: 9u64, is_public: false },
+        |pdi|::ProductNameRow { name_tag: 40u64, symbol: 11u64, is_public: true }
+    ];
+    mutable matched: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let count: u64 = |pdi|::filter_single_path_candidates(@unsorted[..], 5u64, 20u64, @mutable matched[..]);
+    require_true(count == 2u64);
+    require_true(matched[0u64] == 7u64);
+    require_true(matched[1u64] == 9u64);
+}
+
+public machine test_request_author_single_shot_and_o1_ambiguity_lookup()
+    satisfies ProductOperandLookupTests::run
+    crashes? Trap
+{
+    let sorted_authors: [|ral|::AuthorSpanEntry; 4] = [
+        |ral|::AuthorSpanEntry {
+            source_id: 1u64,
+            span_start: 10u64,
+            span_end: 20u64,
+            symbol: 100u64
+        },
+        |ral|::AuthorSpanEntry {
+            source_id: 1u64,
+            span_start: 30u64,
+            span_end: 40u64,
+            symbol: 200u64
+        },
+        |ral|::AuthorSpanEntry {
+            source_id: 1u64,
+            span_start: 30u64,
+            span_end: 40u64,
+            symbol: 201u64
+        },
+        |ral|::AuthorSpanEntry {
+            source_id: 2u64,
+            span_start: 5u64,
+            span_end: 15u64,
+            symbol: 300u64
+        }
+    ];
+
+    // Unique match (first)
+    let u1: |ral|::AuthorLookupOutcome = |ral|::resolve_sorted_request_author(@sorted_authors[..], 4u64, 1u64, 10u64, 20u64);
+    require_true(u1.status == 1u64);
+    require_true(u1.symbol == 100u64);
+
+    // Unique match (last element edge case: first + 1 == len)
+    let u2: |ral|::AuthorLookupOutcome = |ral|::resolve_sorted_request_author(@sorted_authors[..], 4u64, 2u64, 5u64, 15u64);
+    require_true(u2.status == 1u64);
+    require_true(u2.symbol == 300u64);
+
+    // Ambiguous match detected in O(1) via first + 1
+    let amb: |ral|::AuthorLookupOutcome = |ral|::resolve_sorted_request_author(@sorted_authors[..], 4u64, 1u64, 30u64, 40u64);
+    require_true(amb.status == 2u64);
+
+    // Missing match
+    let miss: |ral|::AuthorLookupOutcome = |ral|::resolve_sorted_request_author(@sorted_authors[..], 4u64, 1u64, 21u64, 25u64);
+    require_true(miss.status == 0u64);
+
+    // Single-shot zero-alloc scan agrees on unique, ambiguous, and missing
+    let s_u1: |ral|::AuthorLookupOutcome = |ral|::resolve_single_request_author(@sorted_authors[..], 4u64, 1u64, 10u64, 20u64);
+    require_true(s_u1.status == 1u64 && s_u1.symbol == 100u64);
+    let s_amb: |ral|::AuthorLookupOutcome = |ral|::resolve_single_request_author(@sorted_authors[..], 4u64, 1u64, 30u64, 40u64);
+    require_true(s_amb.status == 2u64);
+    let s_miss: |ral|::AuthorLookupOutcome = |ral|::resolve_single_request_author(@sorted_authors[..], 4u64, 3u64, 0u64, 1u64);
+    require_true(s_miss.status == 0u64);
+}

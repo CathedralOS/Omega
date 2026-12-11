@@ -84,7 +84,42 @@ pub fn resolve_product_path(
     occurrence: source_text::SourceSpan,
     kind: ProductOperandKind,
 ) -> Option<symbols::SymbolHandle> {
-    ProductDeclarationLookup::new(typed, &[kind]).resolve(path, occurrence, kind)
+    product_role_position(kind)?;
+    let occurrence = typed.symbols.rejoin_product_occurrence(occurrence);
+    let name = product_member_name(path);
+    let token_bound_machines = match kind {
+        ProductOperandKind::BoundarySubject => {
+            let mut members = typed
+                .machine_token_bindings()
+                .iter()
+                .filter(|binding| binding.is_boundary)
+                .map(|binding| binding.symbol)
+                .collect::<Vec<_>>();
+            members.extend(
+                typed
+                    .boundary_token_requirements()
+                    .map(|(_, member)| member.symbol),
+            );
+            members
+        }
+        ProductOperandKind::RootGrantSubject => typed
+            .machine_token_bindings()
+            .iter()
+            .filter(|binding| binding.is_boundary)
+            .map(|binding| binding.symbol)
+            .collect::<Vec<_>>(),
+        _ => Vec::new(),
+    };
+    let candidates = product_candidates(typed, kind);
+    typed.symbols.find_build_subject_declaration_from_source(
+        path,
+        occurrence,
+        candidates.into_iter().filter(|(symbol, _)| {
+            typed.symbols.symbols().nodes().is_valid(*symbol)
+                && product_member_name(typed.symbols.name(*symbol)) == name
+        }),
+        &token_bound_machines,
+    )
 }
 
 /// Prepares one immutable declaration frontier for a batch of Build operands.
@@ -150,7 +185,11 @@ impl ProductDeclarationIndex {
         // complete path, source file and visibility at the authored occurrence.
         let name = product_member_name(path);
         let first = rows.partition_point(|row| row.name.as_ref() < name);
-        let last = rows.partition_point(|row| row.name.as_ref() <= name);
+        let last = if first < rows.len() && rows[first].name.as_ref() == name {
+            first + rows[first..].partition_point(|row| row.name.as_ref() == name)
+        } else {
+            first
+        };
         symbols.find_build_subject_declaration_from_source(
             path,
             occurrence,
@@ -177,10 +216,22 @@ const PRODUCT_ROLES: [ProductOperandKind; 12] = [
     ProductOperandKind::CheckedMachine,
 ];
 
-fn product_role_position(role: ProductOperandKind) -> Option<usize> {
-    PRODUCT_ROLES
-        .iter()
-        .position(|candidate| *candidate == role)
+const fn product_role_position(role: ProductOperandKind) -> Option<usize> {
+    match role {
+        ProductOperandKind::BoundarySubject => Some(0),
+        ProductOperandKind::RootGrantSubject => Some(1),
+        ProductOperandKind::Provider => Some(2),
+        ProductOperandKind::Requirement => Some(3),
+        ProductOperandKind::TestRequirement => Some(4),
+        ProductOperandKind::Data => Some(5),
+        ProductOperandKind::Representation => Some(6),
+        ProductOperandKind::Formal => Some(7),
+        ProductOperandKind::Field => Some(8),
+        ProductOperandKind::Case => Some(9),
+        ProductOperandKind::Domain => Some(10),
+        ProductOperandKind::CheckedMachine => Some(11),
+        ProductOperandKind::WireCompatibilityFact => None,
+    }
 }
 
 fn product_member_name(path: &str) -> &str {
@@ -222,7 +273,9 @@ impl TypedTrees {
             }
         }
         // Stable sorting retains the original representative of an operator family.
-        rows.sort_by(|left, right| left.name.cmp(&right.name));
+        if rows.len() > 1 {
+            rows.sort_by(|left, right| left.name.cmp(&right.name));
+        }
         rows
     }
 
@@ -506,20 +559,14 @@ impl<'program> ProductEntryDeclaration<'program> {
     ) -> Option<Self> {
         let machine = program.machine(symbol)?;
         let contracts = program.machine_contracts(machine);
-        if contracts.len() != machine.contracts.len()
-            || program.machine_states(machine).len() != machine.states.len()
-        {
+        let states = program.machine_states(machine);
+        if contracts.len() != machine.contracts.len() || states.len() != machine.states.len() {
             return None;
         }
-        let entry_contracts = program
-            .machine_states(machine)
-            .first()
-            .map_or_else(Default::default, |entry| program.state_contracts(entry));
-        if program
-            .machine_states(machine)
-            .first()
-            .is_some_and(|entry| entry_contracts.len() != entry.contracts.len())
-        {
+        let first_state = states.first();
+        let entry_contracts =
+            first_state.map_or_else(Default::default, |entry| program.state_contracts(entry));
+        if first_state.is_some_and(|entry| entry_contracts.len() != entry.contracts.len()) {
             return None;
         }
         if contracts.iter().chain(entry_contracts).any(|contract| {
@@ -558,7 +605,21 @@ pub fn resolve_build_request_author(
     typed: &TypedTrees,
     author: source_text::SourceSpan,
 ) -> Result<SymbolHandle, String> {
-    ProductRequestAuthors::new(typed).resolve(author)
+    let target = source_span_key(typed.symbols.rejoin_product_occurrence(author));
+    let mut matched = None;
+    for machine in typed.machines() {
+        if typed
+            .symbols
+            .symbol_source_span(machine.symbol)
+            .is_some_and(|span| source_span_key(span) == target)
+        {
+            if matched.is_some() {
+                return Err("executed Build request has ambiguous authored machine custody".into());
+            }
+            matched = Some(machine.symbol);
+        }
+    }
+    matched.ok_or_else(|| "executed Build request has no authored selecting machine".into())
 }
 
 /// Retains exact authored-machine spans for one immutable source batch.
@@ -643,7 +704,9 @@ fn collect_request_authors(program: &TypedTrees) -> Vec<(source_text::SourceSpan
                 .map(|span| (span, machine.symbol))
         })
         .collect::<Vec<_>>();
-    authors.sort_by_key(|(span, _)| source_span_key(*span));
+    if authors.len() > 1 {
+        authors.sort_by_key(|(span, _)| source_span_key(*span));
+    }
     authors
 }
 
@@ -655,12 +718,13 @@ fn resolve_request_author(
     let author = symbols.rejoin_product_occurrence(author);
     let key = source_span_key(author);
     let first = authors.partition_point(|(span, _)| source_span_key(*span) < key);
-    let last = authors.partition_point(|(span, _)| source_span_key(*span) <= key);
-    match &authors[first..last] {
-        [(_, symbol)] => Ok(*symbol),
-        [] => Err("executed Build request has no authored selecting machine".into()),
-        _ => Err("executed Build request has ambiguous authored machine custody".into()),
+    if first >= authors.len() || source_span_key(authors[first].0) != key {
+        return Err("executed Build request has no authored selecting machine".into());
     }
+    if first + 1 < authors.len() && source_span_key(authors[first + 1].0) == key {
+        return Err("executed Build request has ambiguous authored machine custody".into());
+    }
+    Ok(authors[first].1)
 }
 
 impl<'program> ProductRequestAuthors<'program> {
