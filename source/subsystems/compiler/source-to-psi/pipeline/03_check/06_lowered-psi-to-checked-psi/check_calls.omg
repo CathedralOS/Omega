@@ -2896,7 +2896,7 @@ machine inherit_prior_pure_call(
     terminates?
 {
     let pure_c: bool = prog.effects.decl_reaches[callee_id] == 0 && prog.effects.decl_crashes[callee_id] == 0 && prog.effects.decl_invokes[callee_id] == 0
-        && prog.effects.decl_op_flags[callee_id] == 0;
+        && (prog.effects.decl_op_flags[callee_id] & (|arena|::EFF_SUSPENDS | |arena|::EFF_BLOCKS)) == 0;
     let ret_scalar: bool = |psi|::is_uint_width(ty) || |psi|::is_sint_width(ty) || |psi|::is_float_type(ty) || ty == |psi|::TY_BOOL;
     transition {
         pure_c && argument_count == 0 && ret_scalar -> {
