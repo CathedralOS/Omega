@@ -128,9 +128,11 @@ impl<'t> Program<'t> {
             let declaration = self.static_parameter(row.owner, row.parameter)?;
             declared.push((declaration, row.requirement, row.owner));
         }
-        declared.sort_unstable_by_key(|(declaration, requirement, _)| {
-            (symbol_key(declaration.symbol()), *requirement)
-        });
+        if declared.len() > 1 {
+            declared.sort_unstable_by_key(|(declaration, requirement, _)| {
+                (symbol_key(declaration.symbol()), *requirement)
+            });
+        }
         let mut origins: Vec<Origin> = Vec::new();
         for (declaration, requirement, owner) in declared {
             if origins
@@ -189,18 +191,24 @@ impl<'t> Program<'t> {
                 }));
             }
         }
-        parameters.sort_unstable();
-        parameters.dedup();
-        positions.sort_unstable_by_key(|(key, _)| *key);
+        if parameters.len() > 1 {
+            parameters.sort_unstable();
+            parameters.dedup();
+        }
+        if positions.len() > 1 {
+            positions.sort_unstable_by_key(|(key, _)| *key);
+        }
 
         let mut source_calls = calls.iter().collect::<Vec<_>>();
-        source_calls.sort_unstable_by_key(|call| (call.machine, call.site));
-        for pair in source_calls.windows(2) {
-            if (pair[0].machine, pair[0].site) == (pair[1].machine, pair[1].site) {
-                return Err(identity(
-                    pair[1].machine,
-                    "static callback context repeats a source call",
-                ));
+        if source_calls.len() > 1 {
+            source_calls.sort_unstable_by_key(|call| (call.machine, call.site));
+            for pair in source_calls.windows(2) {
+                if (pair[0].machine, pair[0].site) == (pair[1].machine, pair[1].site) {
+                    return Err(identity(
+                        pair[1].machine,
+                        "static callback context repeats a source call",
+                    ));
+                }
             }
         }
         let normalize = |owner, site, callee, binding| -> Checked<u32> {
@@ -241,8 +249,14 @@ impl<'t> Program<'t> {
             .iter()
             .map(|row| row.requirement)
             .collect::<Vec<_>>();
-        requirements.sort_unstable();
-        requirements.dedup();
+        if requirements.len() > 1 {
+            requirements.sort_unstable();
+            requirements.dedup();
+        }
+        let is_tracked_requirement = |callee: MachineId| match requirements.as_slice() {
+            [only] => *only == callee,
+            slice => slice.binary_search(&callee).is_ok(),
+        };
         for machine in &mut module.machines {
             for block in &mut machine.blocks {
                 for operation in &mut block.operations {
@@ -255,7 +269,7 @@ impl<'t> Program<'t> {
                             "static callback binding is attached to a non-call operation",
                         ));
                     };
-                    if requirements.binary_search(&inputs.callee).is_ok() {
+                    if is_tracked_requirement(inputs.callee) {
                         operation.static_reach_binding = Some(normalize(
                             machine.id,
                             InvocationSite::Operation(operation.id),
@@ -270,7 +284,7 @@ impl<'t> Program<'t> {
                     static_reach_binding: Some(binding),
                     ..
                 } = &mut block.terminator
-                    && requirements.binary_search(callee).is_ok()
+                    && is_tracked_requirement(*callee)
                 {
                     *binding = normalize(
                         machine.id,
