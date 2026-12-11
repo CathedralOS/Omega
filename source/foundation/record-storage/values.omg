@@ -44,9 +44,7 @@ public machine rw_write_char(
     w: @mutable |wr|::RecordWriter,
     buf: @mutable [u8],
     code_point: u32
-) -> |lim|::RecordStatus
-    terminates?
-{
+) -> |lim|::RecordStatus {
     match is_unicode_scalar(code_point) {
         false -> |lim|::status_err(|lim|::REC_ERR_INVALID_TAG, w.pos),
         true -> |wr|::rw_write_u32(w, buf, code_point)
@@ -77,9 +75,7 @@ public machine rw_write_option_u64(
     buf: @mutable [u8],
     some: bool,
     value: u64
-) -> |lim|::RecordStatus
-    terminates?
-{
+) -> |lim|::RecordStatus {
     let enter: |lim|::RecordStatus = |wr|::rw_enter_record(w);
     match enter.code == |lim|::REC_OK {
         false -> enter,
@@ -88,17 +84,17 @@ public machine rw_write_option_u64(
                 true -> 1u8,
                 false -> 0u8
             };
-            let st_tag: |lim|::RecordStatus = |wr|::rw_write_u8(w, buf, tag);
-            let final_st: |lim|::RecordStatus = match st_tag.code == |lim|::REC_OK {
-                false -> st_tag,
+            let tag_status: |lim|::RecordStatus = |wr|::rw_write_u8(w, buf, tag);
+            let final_status: |lim|::RecordStatus = match tag_status.code == |lim|::REC_OK {
+                false -> tag_status,
                 true ->
                     match some {
                         true -> |wr|::rw_write_u64(w, buf, value),
-                        false -> st_tag
+                        false -> tag_status
                     }
             };
             |wr|::rw_leave_record(w);
-            final_st
+            final_status
         }
     }
 }
@@ -148,9 +144,7 @@ public machine rw_write_result_u64_u32(
     is_ok: bool,
     ok_value: u64,
     err_value: u32
-) -> |lim|::RecordStatus
-    terminates?
-{
+) -> |lim|::RecordStatus {
     let enter: |lim|::RecordStatus = |wr|::rw_enter_record(w);
     match enter.code == |lim|::REC_OK {
         false -> enter,
@@ -159,9 +153,9 @@ public machine rw_write_result_u64_u32(
                 true -> 0u8,
                 false -> 1u8
             };
-            let st_tag: |lim|::RecordStatus = |wr|::rw_write_u8(w, buf, tag);
-            let final_st: |lim|::RecordStatus = match st_tag.code == |lim|::REC_OK {
-                false -> st_tag,
+            let tag_status: |lim|::RecordStatus = |wr|::rw_write_u8(w, buf, tag);
+            let final_status: |lim|::RecordStatus = match tag_status.code == |lim|::REC_OK {
+                false -> tag_status,
                 true ->
                     match is_ok {
                         true -> |wr|::rw_write_u64(w, buf, ok_value),
@@ -169,7 +163,7 @@ public machine rw_write_result_u64_u32(
                     }
             };
             |wr|::rw_leave_record(w);
-            final_st
+            final_status
         }
     }
 }
@@ -234,13 +228,11 @@ public machine rw_write_range_u64(
     buf: @mutable [u8],
     start: u64,
     end: u64
-) -> |lim|::RecordStatus
-    terminates?
-{
-    let st: |lim|::RecordStatus = |wr|::rw_write_u64(w, buf, start);
-    match st.code == |lim|::REC_OK {
+) -> |lim|::RecordStatus {
+    let start_status: |lim|::RecordStatus = |wr|::rw_write_u64(w, buf, start);
+    match start_status.code == |lim|::REC_OK {
         true -> |wr|::rw_write_u64(w, buf, end),
-        false -> st
+        false -> start_status
     }
 }
 
@@ -263,13 +255,11 @@ public machine rw_write_fixed_bytes(
     w: @mutable |wr|::RecordWriter,
     buf: @mutable [u8],
     data: @[u8]
-) -> |lim|::RecordStatus
-    terminates?
-{
-    let st: |lim|::RecordStatus = |wr|::rw_sequence(w, buf, data.length);
-    match st.code == |lim|::REC_OK {
+) -> |lim|::RecordStatus {
+    let sequence_status: |lim|::RecordStatus = |wr|::rw_sequence(w, buf, data.length);
+    match sequence_status.code == |lim|::REC_OK {
         true -> |wr|::rw_extend(w, buf, data),
-        false -> st
+        false -> sequence_status
     }
 }
 
@@ -277,9 +267,7 @@ public machine rr_read_fixed_bytes(
     r: @mutable |rd|::RecordReader,
     bytes: @[u8],
     expected_len: u64
-) -> |rd|::TakeResult
-    terminates?
-{
+) -> |rd|::TakeResult {
     let seq: |rd|::ReadU64Res = |rd|::rr_sequence(r, bytes, 1u64);
     match seq.status.code == |lim|::REC_OK {
         false -> |rd|::TakeResult { status: seq.status, start: 0u64, end: 0u64 },
@@ -300,17 +288,15 @@ public machine rw_write_unix_os_str(
     w: @mutable |wr|::RecordWriter,
     buf: @mutable [u8],
     path_bytes: @[u8]
-) -> |lim|::RecordStatus
-    terminates?
-{
-    let st_tag: |lim|::RecordStatus = |wr|::rw_write_u8(w, buf, 0u8);
-    match st_tag.code == |lim|::REC_OK {
-        false -> st_tag,
+) -> |lim|::RecordStatus {
+    let tag_status: |lim|::RecordStatus = |wr|::rw_write_u8(w, buf, 0u8);
+    match tag_status.code == |lim|::REC_OK {
+        false -> tag_status,
         true -> {
-            let st_seq: |lim|::RecordStatus = |wr|::rw_sequence(w, buf, path_bytes.length);
-            match st_seq.code == |lim|::REC_OK {
+            let sequence_status: |lim|::RecordStatus = |wr|::rw_sequence(w, buf, path_bytes.length);
+            match sequence_status.code == |lim|::REC_OK {
                 true -> |wr|::rw_extend(w, buf, path_bytes),
-                false -> st_seq
+                false -> sequence_status
             }
         }
     }
@@ -319,9 +305,7 @@ public machine rw_write_unix_os_str(
 public machine rr_read_unix_os_str(
     r: @mutable |rd|::RecordReader,
     bytes: @[u8]
-) -> |rd|::TakeResult
-    terminates?
-{
+) -> |rd|::TakeResult {
     let tag: |rd|::ReadU8Res = |rd|::rr_read_u8(r, bytes);
     match tag.status.code == |lim|::REC_OK {
         false -> |rd|::TakeResult { status: tag.status, start: 0u64, end: 0u64 },
@@ -353,36 +337,35 @@ public machine rr_read_unix_os_str(
 
 machine cmp_spans_loop(
     blob: @[u8],
-    ls: u64,
-    le: u64,
-    rs: u64,
-    re: u64,
-    offset: u64
+    left_start: u64,
+    left_length: u64,
+    right_start: u64,
+    right_length: u64,
+    byte_offset: u64
 ) -> i8
-    requires ls <= le && le <= blob.length
-    requires rs <= re && re <= blob.length
-    terminates?
+    requires left_start <= blob.length && left_length <= blob.length - left_start
+    requires right_start <= blob.length && right_length <= blob.length - right_start
+    requires byte_offset <= left_length && byte_offset <= right_length
+    terminates by left_length - byte_offset
 {
-    let l_len: u64 = le - ls;
-    let r_len: u64 = re - rs;
-    match offset < l_len {
+    match byte_offset < left_length {
         false ->
-            match offset < r_len {
+            match byte_offset < right_length {
                 true -> -1i8,
                 false -> 0i8
             },
         true ->
-            match offset < r_len {
+            match byte_offset < right_length {
                 false -> 1i8,
                 true -> {
-                    let lb: u8 = blob[ls + offset];
-                    let rb: u8 = blob[rs + offset];
-                    match lb < rb {
+                    let left_byte: u8 = blob[left_start + byte_offset];
+                    let right_byte: u8 = blob[right_start + byte_offset];
+                    match left_byte < right_byte {
                         true -> -1i8,
                         false ->
-                            match lb > rb {
+                            match left_byte > right_byte {
                                 true -> 1i8,
-                                false -> cmp_spans_loop(blob, ls, le, rs, re, offset + 1u64)
+                                false -> cmp_spans_loop(blob, left_start, left_length, right_start, right_length, byte_offset + 1u64)
                             }
                     }
                 }
@@ -395,9 +378,7 @@ public machine compare_key_spans(
     blob: @[u8],
     left: KeyByteSpan,
     right: KeyByteSpan
-) -> i8
-    terminates?
-{
+) -> i8 {
     match left.start <= left.end {
         false -> 0i8,
         true ->
@@ -409,7 +390,7 @@ public machine compare_key_spans(
                         true ->
                             match right.end <= blob.length {
                                 false -> 0i8,
-                                true -> cmp_spans_loop(blob, left.start, left.end, right.start, right.end, 0u64)
+                                true -> cmp_spans_loop(blob, left.start, left.end - left.start, right.start, right.end - right.start, 0u64)
                             }
                     }
             }
@@ -419,15 +400,15 @@ public machine compare_key_spans(
 machine init_order_loop(
     order: @mutable [u64],
     count: u64,
-    idx: u64
+    entry_index: u64
 )
-    requires count <= order.length
-    terminates?
+    requires entry_index <= count && count <= order.length
+    terminates by count - entry_index
 {
-    match idx < count {
+    match entry_index < count {
         true -> {
-            order[idx] = idx;
-            init_order_loop(order, count, idx + 1u64)
+            order[entry_index] = entry_index;
+            init_order_loop(order, count, entry_index + 1u64)
         },
         false -> {
         }
@@ -438,32 +419,32 @@ machine insert_order_loop(
     blob: @[u8],
     spans: @[KeyByteSpan],
     order: @mutable [u64],
-    key_idx: u64,
-    pos: u64
+    key_index: u64,
+    insert_position: u64
 )
-    requires pos < order.length
-    requires key_idx < spans.length
-    terminates?
+    requires insert_position < order.length
+    requires key_index < spans.length
+    terminates by insert_position
 {
-    match pos > 0u64 {
+    match insert_position > 0u64 {
         false -> {
-            order[0u64] = key_idx;
+            order[0u64] = key_index;
         },
         true -> {
-            let prev_pos: u64 = pos - 1u64;
-            let prev_key: u64 = order[prev_pos];
-            match prev_key < spans.length {
+            let previous_position: u64 = insert_position - 1u64;
+            let previous_key_index: u64 = order[previous_position];
+            match previous_key_index < spans.length {
                 false -> {
-                    order[pos] = key_idx;
+                    order[insert_position] = key_index;
                 },
                 true ->
-                    match compare_key_spans(blob, spans[key_idx], spans[prev_key]) < 0i8 {
+                    match compare_key_spans(blob, spans[key_index], spans[previous_key_index]) < 0i8 {
                         true -> {
-                            order[pos] = prev_key;
-                            insert_order_loop(blob, spans, order, key_idx, prev_pos)
+                            order[insert_position] = previous_key_index;
+                            insert_order_loop(blob, spans, order, key_index, previous_position)
                         },
                         false -> {
-                            order[pos] = key_idx;
+                            order[insert_position] = key_index;
                         }
                     }
             }
@@ -476,23 +457,24 @@ machine sort_order_loop(
     spans: @[KeyByteSpan],
     order: @mutable [u64],
     count: u64,
-    idx: u64
+    entry_index: u64
 )
+    requires entry_index <= count
     requires count <= spans.length
     requires count <= order.length
-    terminates?
+    terminates by count - entry_index
 {
-    match idx < count {
+    match entry_index < count {
         true -> {
-            let key_idx: u64 = order[idx];
-            match key_idx < spans.length {
+            let key_index: u64 = order[entry_index];
+            match key_index < spans.length {
                 true -> {
-                    insert_order_loop(blob, spans, order, key_idx, idx);
+                    insert_order_loop(blob, spans, order, key_index, entry_index);
                 },
                 false -> {
                 }
             };
-            sort_order_loop(blob, spans, order, count, idx + 1u64)
+            sort_order_loop(blob, spans, order, count, entry_index + 1u64)
         },
         false -> {
         }
@@ -506,9 +488,7 @@ public machine canonical_key_order(
     spans: @[KeyByteSpan],
     count: u64,
     order_out: @mutable [u64]
-) -> bool
-    terminates?
-{
+) -> bool {
     match count <= spans.length {
         false -> false,
         true ->
@@ -532,26 +512,26 @@ machine check_distinct_loop(
     blob: @[u8],
     spans: @[KeyByteSpan],
     order: @[u64],
-    last: u64,
-    idx: u64
+    last_index: u64,
+    entry_index: u64
 ) -> bool
-    requires last < order.length
-    terminates?
+    requires entry_index <= last_index && last_index < order.length
+    terminates by last_index - entry_index
 {
-    match idx < last {
+    match entry_index < last_index {
         false -> true,
         true -> {
-            let left_idx: u64 = order[idx];
-            let right_idx: u64 = order[idx + 1u64];
-            match left_idx < spans.length {
+            let left_key_index: u64 = order[entry_index];
+            let right_key_index: u64 = order[entry_index + 1u64];
+            match left_key_index < spans.length {
                 false -> false,
                 true ->
-                    match right_idx < spans.length {
+                    match right_key_index < spans.length {
                         false -> false,
                         true ->
-                            match compare_key_spans(blob, spans[left_idx], spans[right_idx]) == 0i8 {
+                            match compare_key_spans(blob, spans[left_key_index], spans[right_key_index]) == 0i8 {
                                 true -> false,
-                                false -> check_distinct_loop(blob, spans, order, last, idx + 1u64)
+                                false -> check_distinct_loop(blob, spans, order, last_index, entry_index + 1u64)
                             }
                     }
             }
@@ -565,9 +545,7 @@ public machine sorted_keys_are_distinct(
     spans: @[KeyByteSpan],
     order: @[u64],
     count: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match count <= 1u64 {
         true -> true,
         false ->
