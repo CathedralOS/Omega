@@ -57,7 +57,7 @@ pub(super) fn primitive_literal_declaration(
     selection: Option<&ConstantSelection>,
 ) -> bool {
     use syntax_trees::expression::ExpressionNode;
-    if !constant.type_reference.is_valid() || !scalar_literal_tree(syntax, constant.value()) {
+    if !constant.type_reference.is_valid() {
         return false;
     }
     let mut type_reference = constant.type_reference;
@@ -73,10 +73,10 @@ pub(super) fn primitive_literal_declaration(
     {
         return false;
     }
-    loop {
+    let carrier_admits = loop {
         match syntax.type_references.type_reference(type_reference) {
             TypeReferenceNode::Named(name) => {
-                return selection
+                break selection
                     .and_then(|selection| selection.builtin_type(syntax, name))
                     .is_some_and(|atom| {
                         crate::constants::is_structural_scalar_carrier(atom)
@@ -93,7 +93,8 @@ pub(super) fn primitive_literal_declaration(
             } => type_reference = *element_type,
             _ => return false,
         }
-    }
+    };
+    carrier_admits && scalar_literal_tree(syntax, constant.value())
 }
 
 /*
@@ -118,18 +119,26 @@ fn generic_const_carrier_leaf<'a>(
     }
 }
 
-fn scalar_literal_tree(syntax: &SyntaxTrees, expression: ExpressionHandle) -> bool {
+fn scalar_literal_tree(syntax: &SyntaxTrees, root_expression: ExpressionHandle) -> bool {
     use syntax_trees::expression::ExpressionNode;
-    match syntax.expressions.expression(expression) {
-        ExpressionNode::Boolean(_)
-        | ExpressionNode::Integer(_)
-        | ExpressionNode::Float(_)
-        | ExpressionNode::UndeterminedNaN(_)
-        | ExpressionNode::String(_) => true,
-        ExpressionNode::ArrayLiteral(elements) => syntax_expressions(syntax)
-            .expression_handles(*elements)
-            .iter()
-            .all(|element| scalar_literal_tree(syntax, *element)),
-        _ => false,
+    let mut pending = vec![root_expression];
+    while let Some(expression) = pending.pop() {
+        match syntax.expressions.expression(expression) {
+            ExpressionNode::Boolean(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::String(_) => {}
+            ExpressionNode::ArrayLiteral(elements) => {
+                pending.extend(
+                    syntax_expressions(syntax)
+                        .expression_handles(*elements)
+                        .iter()
+                        .copied(),
+                );
+            }
+            _ => return false,
+        }
     }
+    true
 }

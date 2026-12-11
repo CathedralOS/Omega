@@ -105,34 +105,34 @@ pub(super) fn is_payloadless_case_literal(
     };
     let type_text = type_name.as_str(syntax);
     let case_text = case_name.as_str(syntax);
-    let has_matching_const = syntax.root_items().any(|item| {
-        matches!(
-            item,
-            Item::Const(constant) if constant.name.as_str(syntax) == case_text
-        )
-    });
-    if has_matching_const {
-        return false;
+    let mut found_matching_data = false;
+    for item in syntax.root_items() {
+        match item {
+            Item::Const(constant) if constant.name.as_str(syntax) == case_text => return false,
+            _ if !found_matching_data => {
+                if let Some(data) = item.as_data()
+                    && data.name.as_str(syntax) == type_text
+                    && data.requires_facts.is_empty()
+                    && syntax_items(syntax)
+                        .data_members(data.members)
+                        .iter()
+                        .any(|member| {
+                            matches!(
+                                member,
+                                DataMember::Variant(variant)
+                                    if variant.name.as_str(syntax) == case_text
+                                        && variant.payload.is_empty()
+                                        && variant.requires_facts.is_empty()
+                            )
+                        })
+                {
+                    found_matching_data = true;
+                }
+            }
+            _ => {}
+        }
     }
-    syntax.root_items().any(|item| {
-        let Some(data) = item.as_data() else {
-            return false;
-        };
-        data.name.as_str(syntax) == type_text
-            && data.requires_facts.is_empty()
-            && syntax_items(syntax)
-                .data_members(data.members)
-                .iter()
-                .any(|member| {
-                    matches!(
-                        member,
-                        DataMember::Variant(variant)
-                            if variant.name.as_str(syntax) == case_text
-                                && variant.payload.is_empty()
-                                && variant.requires_facts.is_empty()
-                    )
-                })
-    })
+    found_matching_data
 }
 
 /*

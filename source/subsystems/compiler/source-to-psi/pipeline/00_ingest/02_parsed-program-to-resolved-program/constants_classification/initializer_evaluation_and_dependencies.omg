@@ -1,0 +1,384 @@
+// Stage 02 single-pass payloadless case literal detection, const initializer
+// evaluation classification, and bitmap-visited call-target span collection.
+// Mirrors source-rust/.../02_syntax-trees-to-symbol-resolved-trees/src/constants/{constants.rs,initializer_dependencies/initializer_dependencies.rs}.
+
+public const EVALUATION_ABSENT: u32 = 4294967295u32;
+
+public const ROOT_ITEM_CONST: u32 = 0u32;
+public const ROOT_ITEM_DATA: u32 = 1u32;
+public const ROOT_ITEM_OTHER: u32 = 2u32;
+
+public const INITIALIZER_EXPRESSION_CLOSED_SCALAR: u32 = 0u32;
+public const INITIALIZER_EXPRESSION_LANDED_FLOAT: u32 = 1u32;
+public const INITIALIZER_EXPRESSION_PAYLOADLESS_CASE: u32 = 2u32;
+public const INITIALIZER_EXPRESSION_COMPOSITE_LITERAL: u32 = 3u32;
+public const INITIALIZER_EXPRESSION_NEEDS_EVALUATION: u32 = 4u32;
+
+public data RootItemSummaryRow [copy] {
+    item_kind: u32;
+    item_name_hash: u64;
+    has_requires_facts: bool;
+    variant_start: u32;
+    variant_count: u32;
+}
+
+public data DataVariantSummaryRow [copy] {
+    variant_name_hash: u64;
+    has_payload: bool;
+    has_requires_facts: bool;
+}
+
+public data InitializerExpressionRow [copy] {
+    expression_kind: u32;
+    child_start: u32;
+    child_count: u32;
+}
+
+public data DependencyExpressionNode [copy] {
+    is_call: bool;
+    call_target_span_hash: u64;
+    child_start: u32;
+    child_count: u32;
+}
+
+machine clamp_u64_to_u32(
+    value: u64
+) -> u32 {
+    match value <= 4294967295u64 {
+        true -> value as u32,
+        false -> 4294967295u32
+    }
+}
+
+machine data_has_payloadless_variant(
+    variants: @[DataVariantSummaryRow],
+    variant_offset: u64,
+    remaining_count: u64,
+    case_name_hash: u64
+) -> bool
+    terminates?
+{
+    transition remaining_count == 0u64 || variant_offset >= variants.length {
+        true -> false,
+        false -> {
+            let row: DataVariantSummaryRow = variants[variant_offset];
+            let matched: bool = row.variant_name_hash == case_name_hash && (row.has_payload == false) && (row.has_requires_facts == false);
+            match matched {
+                true -> true,
+                false -> data_has_payloadless_variant(variants, variant_offset +% 1u64, remaining_count - 1u64, case_name_hash)
+            }
+        }
+    }
+}
+
+// Single-pass scan over root items: immediately returns `false` if any `Const`
+// shares `case_name_hash`, while recording whether a predicate-free `Data`
+// declares the payloadless predicate-free variant `type_name_hash::case_name_hash`.
+public machine is_payloadless_case_literal_single_pass(
+    root_items: @[RootItemSummaryRow],
+    variants: @[DataVariantSummaryRow],
+    type_name_hash: u64,
+    case_name_hash: u64
+) -> bool
+    terminates?
+{
+    scan_root_items(root_items, variants, type_name_hash, case_name_hash, 0u64, false)
+
+    machine scan_root_items(
+        root_items: @[RootItemSummaryRow],
+        variants: @[DataVariantSummaryRow],
+        type_name_hash: u64,
+        case_name_hash: u64,
+        item_index: u64,
+        found_matching_data: bool
+    ) -> bool
+        terminates?
+    {
+        transition item_index >= root_items.length {
+            true -> found_matching_data,
+            false -> {
+                let item: RootItemSummaryRow = root_items[item_index];
+                match item.item_kind {
+                    0u32 ->
+                        match item.item_name_hash == case_name_hash {
+                            true -> false,
+                            false -> scan_root_items(root_items, variants, type_name_hash, case_name_hash, item_index +% 1u64, found_matching_data)
+                        },
+                    1u32 -> {
+                        let next_found: bool = match found_matching_data {
+                            true -> true,
+                            false ->
+                                match item.item_name_hash == type_name_hash && (item.has_requires_facts == false) {
+                                    true -> data_has_payloadless_variant(variants, item.variant_start as u64, item.variant_count as u64, case_name_hash),
+                                    false -> false
+                                }
+                        };
+                        scan_root_items(root_items, variants, type_name_hash, case_name_hash, item_index +% 1u64, next_found)
+                    },
+                    _ -> scan_root_items(root_items, variants, type_name_hash, case_name_hash, item_index +% 1u64, found_matching_data)
+                }
+            }
+        }
+    }
+}
+
+// Decide whether a constant initializer requires build-time evaluation using an
+// explicit work stack over composite array/struct literal children.
+public machine requires_const_initializer_evaluation(
+    pending_target_observation: bool,
+    root_expression: u32,
+    expressions: @[InitializerExpressionRow],
+    child_indices: @[u32],
+    work_stack: @mutable [u32]
+) -> bool
+    terminates?
+{
+    match pending_target_observation {
+        true -> false,
+        false -> {
+            transition (root_expression as u64) >= expressions.length || work_stack.length == 0u64 {
+                true -> true,
+                false -> {
+                    work_stack[0u64] = root_expression;
+                    drain_initializer_stack(expressions, child_indices, work_stack, 1u64)
+                }
+            }
+        }
+    }
+
+    machine push_child_nodes(
+        child_indices: @[u32],
+        child_offset: u64,
+        child_remaining: u64,
+        work_stack: @mutable [u32],
+        stack_depth: u64
+    ) -> u64
+        terminates?
+    {
+        transition child_remaining == 0u64 || child_offset >= child_indices.length || stack_depth >= work_stack.length {
+            true -> stack_depth,
+            false -> {
+                work_stack[stack_depth] = child_indices[child_offset];
+                push_child_nodes(child_indices, child_offset +% 1u64, child_remaining - 1u64, work_stack, stack_depth +% 1u64)
+            }
+        }
+    }
+
+    machine drain_initializer_stack(
+        expressions: @[InitializerExpressionRow],
+        child_indices: @[u32],
+        work_stack: @mutable [u32],
+        stack_depth: u64
+    ) -> bool
+        terminates?
+    {
+        transition stack_depth == 0u64 {
+            true -> false,
+            false -> {
+                let popped_depth: u64 = stack_depth - 1u64;
+                transition popped_depth >= work_stack.length {
+                    true -> true,
+                    false -> {
+                        let expression_index: u32 = work_stack[popped_depth];
+                        transition (expression_index as u64) >= expressions.length {
+                            true -> true,
+                            false -> {
+                                let node: InitializerExpressionRow = expressions[expression_index as u64];
+                                match node.expression_kind {
+                                    0u32 -> drain_initializer_stack(expressions, child_indices, work_stack, popped_depth),
+                                    1u32 -> drain_initializer_stack(expressions, child_indices, work_stack, popped_depth),
+                                    2u32 -> drain_initializer_stack(expressions, child_indices, work_stack, popped_depth),
+                                    3u32 -> {
+                                        let next_depth: u64 = push_child_nodes(
+                                            child_indices,
+                                            node.child_start as u64,
+                                            node.child_count as u64,
+                                            work_stack,
+                                            popped_depth
+                                        );
+                                        drain_initializer_stack(expressions, child_indices, work_stack, next_depth)
+                                    },
+                                    _ -> true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine clear_bitmap(
+    bitmap: @mutable [u64],
+    word_index: u64
+)
+    terminates?
+{
+    transition word_index >= bitmap.length {
+        true -> {
+        },
+        false -> {
+            bitmap[word_index] = 0u64;
+            clear_bitmap(bitmap, word_index +% 1u64)
+        }
+    }
+}
+
+machine bitmap_test_and_set(
+    bitmap: @mutable [u64],
+    bit_index: u32
+) -> bool {
+    let word_index: u64 = (bit_index as u64) >> 6u64;
+    let bit_offset: u64 = (bit_index as u64) & 63u64;
+    let bit_mask: u64 = 1u64 << bit_offset;
+    match word_index < bitmap.length {
+        false -> true,
+        true -> {
+            let word: u64 = bitmap[word_index];
+            let already_seen: bool = (word & bit_mask) != 0u64;
+            match already_seen {
+                true -> true,
+                false -> {
+                    bitmap[word_index] = word | bit_mask;
+                    false
+                }
+            }
+        }
+    }
+}
+
+machine span_hash_already_recorded(
+    recorded: @[u64],
+    recorded_count: u64,
+    span_hash: u64,
+    scan_index: u64
+) -> bool
+    terminates?
+{
+    transition scan_index >= recorded_count || scan_index >= recorded.length {
+        true -> false,
+        false ->
+            match recorded[scan_index] == span_hash {
+                true -> true,
+                false -> span_hash_already_recorded(recorded, recorded_count, span_hash, scan_index +% 1u64)
+            }
+    }
+}
+
+// Collect unique call-target span hashes reachable from `roots` using a dense
+// bitmap for visited expressions (avoiding hashing arena handles).
+public machine collect_unique_call_target_spans(
+    roots: @[u32],
+    nodes: @[DependencyExpressionNode],
+    child_indices: @[u32],
+    visited_bitmap: @mutable [u64],
+    work_stack: @mutable [u32],
+    output_span_hashes: @mutable [u64]
+) -> u32
+    terminates?
+{
+    clear_bitmap(visited_bitmap, 0u64);
+    let initial_depth: u64 = seed_roots(roots, work_stack, 0u64);
+    let recorded_count: u64 = drain_dependency_stack(nodes, child_indices, visited_bitmap, work_stack, initial_depth, output_span_hashes, 0u64);
+    clamp_u64_to_u32(recorded_count)
+
+    machine seed_roots(
+        roots: @[u32],
+        work_stack: @mutable [u32],
+        root_index: u64
+    ) -> u64
+        terminates?
+    {
+        transition root_index >= roots.length || root_index >= work_stack.length {
+            true -> root_index,
+            false -> {
+                work_stack[root_index] = roots[root_index];
+                seed_roots(roots, work_stack, root_index +% 1u64)
+            }
+        }
+    }
+
+    machine push_children(
+        child_indices: @[u32],
+        child_offset: u64,
+        child_remaining: u64,
+        work_stack: @mutable [u32],
+        stack_depth: u64
+    ) -> u64
+        terminates?
+    {
+        transition child_remaining == 0u64 || child_offset >= child_indices.length || stack_depth >= work_stack.length {
+            true -> stack_depth,
+            false -> {
+                work_stack[stack_depth] = child_indices[child_offset];
+                push_children(child_indices, child_offset +% 1u64, child_remaining - 1u64, work_stack, stack_depth +% 1u64)
+            }
+        }
+    }
+
+    machine drain_dependency_stack(
+        nodes: @[DependencyExpressionNode],
+        child_indices: @[u32],
+        visited_bitmap: @mutable [u64],
+        work_stack: @mutable [u32],
+        stack_depth: u64,
+        output_span_hashes: @mutable [u64],
+        recorded_count: u64
+    ) -> u64
+        terminates?
+    {
+        transition stack_depth == 0u64 {
+            true -> recorded_count,
+            false -> {
+                let popped_depth: u64 = stack_depth - 1u64;
+                transition popped_depth >= work_stack.length {
+                    true -> recorded_count,
+                    false -> {
+                        let expression_index: u32 = work_stack[popped_depth];
+                        transition (expression_index as u64) >= nodes.length {
+                            true -> drain_dependency_stack(nodes, child_indices, visited_bitmap, work_stack, popped_depth, output_span_hashes, recorded_count),
+                            false -> {
+                                let already_visited: bool = bitmap_test_and_set(visited_bitmap, expression_index);
+                                match already_visited {
+                                    true ->
+                                        drain_dependency_stack(
+                                            nodes,
+                                            child_indices,
+                                            visited_bitmap,
+                                            work_stack,
+                                            popped_depth,
+                                            output_span_hashes,
+                                            recorded_count
+                                        ),
+                                    false -> {
+                                        let node: DependencyExpressionNode = nodes[expression_index as u64];
+                                        let next_recorded: u64 = match node.is_call && recorded_count < output_span_hashes.length {
+                                            false -> recorded_count,
+                                            true ->
+                                                match span_hash_already_recorded(@output_span_hashes[..], recorded_count, node.call_target_span_hash, 0u64) {
+                                                    true -> recorded_count,
+                                                    false -> {
+                                                        output_span_hashes[recorded_count] = node.call_target_span_hash;
+                                                        recorded_count +% 1u64
+                                                    }
+                                                }
+                                        };
+                                        let next_depth: u64 = push_children(
+                                            child_indices,
+                                            node.child_start as u64,
+                                            node.child_count as u64,
+                                            work_stack,
+                                            popped_depth
+                                        );
+                                        drain_dependency_stack(nodes, child_indices, visited_bitmap, work_stack, next_depth, output_span_hashes, next_recorded)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

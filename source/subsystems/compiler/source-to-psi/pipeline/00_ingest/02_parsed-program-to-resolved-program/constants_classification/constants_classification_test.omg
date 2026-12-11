@@ -1,0 +1,313 @@
+use initializer_evaluation_and_dependencies.omg;
+use scalar_and_literal_classification.omg;
+
+public trait Stage02ConstantsClassificationTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_equal_u32(
+    actual: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_equal_bool(
+    actual: bool,
+    expected: bool
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// 1. Scalar carrier classification and carrier-first primitive literal declaration gating.
+public machine test_scalar_carrier_classification_and_primitive_literal_declaration()
+    satisfies Stage02ConstantsClassificationTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_equal_bool(|scalar_and_literal_classification|::is_structural_scalar_carrier(|scalar_and_literal_classification|::BUILTIN_ATOM_INTEGER), true);
+    assert_equal_bool(|scalar_and_literal_classification|::is_structural_scalar_carrier(|scalar_and_literal_classification|::BUILTIN_ATOM_F64), false);
+    assert_equal_bool(|scalar_and_literal_classification|::is_builtin_scalar_carrier(|scalar_and_literal_classification|::BUILTIN_ATOM_F64), true);
+
+    // Type 0: [u32; 2] -> Type 1: Named u32
+    // Type 2: [f64; 2] -> Type 3: Named f64 (float arrays are NOT primitive literal declarations!)
+    // Type 4: [Box<u64>; 2] -> Type 5: Generic Box (symbol 88)
+    mutable type_nodes: [|scalar_and_literal_classification|::ConstantTypeNode; 6];
+    type_nodes[0u64] = |scalar_and_literal_classification|::ConstantTypeNode {
+        node_kind: |scalar_and_literal_classification|::TYPE_NODE_FIXED_ARRAY_LITERAL,
+        builtin_atom: |scalar_and_literal_classification|::BUILTIN_ATOM_NONE,
+        element_type_node: 1u32,
+        generic_base_symbol: |scalar_and_literal_classification|::CONSTANT_ABSENT
+    };
+    type_nodes[1u64] = |scalar_and_literal_classification|::ConstantTypeNode {
+        node_kind: |scalar_and_literal_classification|::TYPE_NODE_NAMED,
+        builtin_atom: |scalar_and_literal_classification|::BUILTIN_ATOM_INTEGER,
+        element_type_node: |scalar_and_literal_classification|::CONSTANT_ABSENT,
+        generic_base_symbol: |scalar_and_literal_classification|::CONSTANT_ABSENT
+    };
+    type_nodes[2u64] = |scalar_and_literal_classification|::ConstantTypeNode {
+        node_kind: |scalar_and_literal_classification|::TYPE_NODE_FIXED_ARRAY_LITERAL,
+        builtin_atom: |scalar_and_literal_classification|::BUILTIN_ATOM_NONE,
+        element_type_node: 3u32,
+        generic_base_symbol: |scalar_and_literal_classification|::CONSTANT_ABSENT
+    };
+    type_nodes[3u64] = |scalar_and_literal_classification|::ConstantTypeNode {
+        node_kind: |scalar_and_literal_classification|::TYPE_NODE_NAMED,
+        builtin_atom: |scalar_and_literal_classification|::BUILTIN_ATOM_F64,
+        element_type_node: |scalar_and_literal_classification|::CONSTANT_ABSENT,
+        generic_base_symbol: |scalar_and_literal_classification|::CONSTANT_ABSENT
+    };
+    type_nodes[4u64] = |scalar_and_literal_classification|::ConstantTypeNode {
+        node_kind: |scalar_and_literal_classification|::TYPE_NODE_FIXED_ARRAY_LITERAL,
+        builtin_atom: |scalar_and_literal_classification|::BUILTIN_ATOM_NONE,
+        element_type_node: 5u32,
+        generic_base_symbol: |scalar_and_literal_classification|::CONSTANT_ABSENT
+    };
+    type_nodes[5u64] = |scalar_and_literal_classification|::ConstantTypeNode {
+        node_kind: |scalar_and_literal_classification|::TYPE_NODE_GENERIC,
+        builtin_atom: |scalar_and_literal_classification|::BUILTIN_ATOM_NONE,
+        element_type_node: |scalar_and_literal_classification|::CONSTANT_ABSENT,
+        generic_base_symbol: 88u32
+    };
+
+    // Expr 0: ArrayLiteral [Expr 1, Expr 2]; Expr 1 & 2: scalar literals.
+    mutable expressions: [|scalar_and_literal_classification|::LiteralExpressionNode; 3];
+    expressions[0u64] = |scalar_and_literal_classification|::LiteralExpressionNode {
+        node_kind: |scalar_and_literal_classification|::LITERAL_EXPRESSION_ARRAY,
+        child_start: 0u32,
+        child_count: 2u32
+    };
+    expressions[1u64] = |scalar_and_literal_classification|::LiteralExpressionNode {
+        node_kind: |scalar_and_literal_classification|::LITERAL_EXPRESSION_SCALAR,
+        child_start: 0u32,
+        child_count: 0u32
+    };
+    expressions[2u64] = |scalar_and_literal_classification|::LiteralExpressionNode {
+        node_kind: |scalar_and_literal_classification|::LITERAL_EXPRESSION_SCALAR,
+        child_start: 0u32,
+        child_count: 0u32
+    };
+    mutable child_indices: [u32; 2];
+    child_indices[0u64] = 1u32;
+    child_indices[1u64] = 2u32;
+    mutable work_stack: [u32; 8];
+
+    assert_equal_bool(
+        |scalar_and_literal_classification|::is_primitive_literal_declaration(
+            @type_nodes[..],
+            0u32,
+            @expressions[..],
+            @child_indices[..],
+            0u32,
+            @mutable work_stack[..]
+        ),
+        true
+    );
+    assert_equal_bool(
+        |scalar_and_literal_classification|::is_primitive_literal_declaration(
+            @type_nodes[..],
+            2u32,
+            @expressions[..],
+            @child_indices[..],
+            0u32,
+            @mutable work_stack[..]
+        ),
+        false
+    );
+    assert_equal_bool(
+        |scalar_and_literal_classification|::is_primitive_literal_declaration(
+            @type_nodes[..],
+            3u32,
+            @expressions[..],
+            @child_indices[..],
+            1u32,
+            @mutable work_stack[..]
+        ),
+        true
+    );
+    assert_equal_u32(|scalar_and_literal_classification|::generic_constant_carrier_leaf(@type_nodes[..], 4u32, 8u32), 88u32);
+}
+
+// 2. Single-pass payloadless case literal check rejects when a same-named const exists anywhere in root items.
+public machine test_single_pass_payloadless_case_literal_detection()
+    satisfies Stage02ConstantsClassificationTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable variants: [|initializer_evaluation_and_dependencies|::DataVariantSummaryRow; 1];
+    variants[0u64] = |initializer_evaluation_and_dependencies|::DataVariantSummaryRow {
+        variant_name_hash: 200u64,
+        has_payload: false,
+        has_requires_facts: false
+    };
+    mutable items: [|initializer_evaluation_and_dependencies|::RootItemSummaryRow; 2];
+    items[0u64] = |initializer_evaluation_and_dependencies|::RootItemSummaryRow {
+        item_kind: |initializer_evaluation_and_dependencies|::ROOT_ITEM_DATA,
+        item_name_hash: 100u64,
+        has_requires_facts: false,
+        variant_start: 0u32,
+        variant_count: 1u32
+    };
+    items[1u64] = |initializer_evaluation_and_dependencies|::RootItemSummaryRow {
+        item_kind: |initializer_evaluation_and_dependencies|::ROOT_ITEM_CONST,
+        item_name_hash: 999u64,
+        has_requires_facts: false,
+        variant_start: 0u32,
+        variant_count: 0u32
+    };
+
+    assert_equal_bool(|initializer_evaluation_and_dependencies|::is_payloadless_case_literal_single_pass(@items[..], @variants[..], 100u64, 200u64), true);
+
+    // A later Const sharing `case_name_hash` (200) must still reject even though Data matched earlier.
+    items[1u64] = |initializer_evaluation_and_dependencies|::RootItemSummaryRow {
+        item_kind: |initializer_evaluation_and_dependencies|::ROOT_ITEM_CONST,
+        item_name_hash: 200u64,
+        has_requires_facts: false,
+        variant_start: 0u32,
+        variant_count: 0u32
+    };
+    assert_equal_bool(|initializer_evaluation_and_dependencies|::is_payloadless_case_literal_single_pass(@items[..], @variants[..], 100u64, 200u64), false);
+}
+
+// 3. Initializer evaluation classifier handles composite literals, pending target observations, and computed nodes.
+public machine test_const_initializer_evaluation_requirement_classifier()
+    satisfies Stage02ConstantsClassificationTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable expressions: [|initializer_evaluation_and_dependencies|::InitializerExpressionRow; 4];
+    expressions[0u64] = |initializer_evaluation_and_dependencies|::InitializerExpressionRow {
+        expression_kind: |initializer_evaluation_and_dependencies|::INITIALIZER_EXPRESSION_COMPOSITE_LITERAL,
+        child_start: 0u32,
+        child_count: 2u32
+    };
+    expressions[1u64] = |initializer_evaluation_and_dependencies|::InitializerExpressionRow {
+        expression_kind: |initializer_evaluation_and_dependencies|::INITIALIZER_EXPRESSION_CLOSED_SCALAR,
+        child_start: 0u32,
+        child_count: 0u32
+    };
+    expressions[2u64] = |initializer_evaluation_and_dependencies|::InitializerExpressionRow {
+        expression_kind: |initializer_evaluation_and_dependencies|::INITIALIZER_EXPRESSION_PAYLOADLESS_CASE,
+        child_start: 0u32,
+        child_count: 0u32
+    };
+    expressions[3u64] = |initializer_evaluation_and_dependencies|::InitializerExpressionRow {
+        expression_kind: |initializer_evaluation_and_dependencies|::INITIALIZER_EXPRESSION_NEEDS_EVALUATION,
+        child_start: 0u32,
+        child_count: 0u32
+    };
+    mutable child_indices: [u32; 2];
+    child_indices[0u64] = 1u32;
+    child_indices[1u64] = 2u32;
+    mutable work_stack: [u32; 8];
+
+    // All closed leaves -> no evaluation required.
+    assert_equal_bool(
+        |initializer_evaluation_and_dependencies|::requires_const_initializer_evaluation(
+            false,
+            0u32,
+            @expressions[..],
+            @child_indices[..],
+            @mutable work_stack[..]
+        ),
+        false
+    );
+
+    // Replacing child 1 with a computed node -> evaluation required unless pending_target_observation.
+    child_indices[1u64] = 3u32;
+    assert_equal_bool(
+        |initializer_evaluation_and_dependencies|::requires_const_initializer_evaluation(
+            false,
+            0u32,
+            @expressions[..],
+            @child_indices[..],
+            @mutable work_stack[..]
+        ),
+        true
+    );
+    assert_equal_bool(
+        |initializer_evaluation_and_dependencies|::requires_const_initializer_evaluation(
+            true,
+            0u32,
+            @expressions[..],
+            @child_indices[..],
+            @mutable work_stack[..]
+        ),
+        false
+    );
+}
+
+// 4. Call-target span collection visits DAG nodes once via dense bitmap and deduplicates span hashes.
+public machine test_call_target_span_collection_with_visited_bitmap()
+    satisfies Stage02ConstantsClassificationTests::run
+    crashes? Trap
+    terminates?
+{
+    // Node 0: Call(span 500) -> children [1, 2]
+    // Node 1: Call(span 600) -> child [3]
+    // Node 2: Call(span 600) -> child [3] (duplicate span hash + shared DAG child 3!)
+    // Node 3: Call(span 700) -> no children
+    mutable nodes: [|initializer_evaluation_and_dependencies|::DependencyExpressionNode; 4];
+    nodes[0u64] = |initializer_evaluation_and_dependencies|::DependencyExpressionNode {
+        is_call: true,
+        call_target_span_hash: 500u64,
+        child_start: 0u32,
+        child_count: 2u32
+    };
+    nodes[1u64] = |initializer_evaluation_and_dependencies|::DependencyExpressionNode {
+        is_call: true,
+        call_target_span_hash: 600u64,
+        child_start: 2u32,
+        child_count: 1u32
+    };
+    nodes[2u64] = |initializer_evaluation_and_dependencies|::DependencyExpressionNode {
+        is_call: true,
+        call_target_span_hash: 600u64,
+        child_start: 3u32,
+        child_count: 1u32
+    };
+    nodes[3u64] = |initializer_evaluation_and_dependencies|::DependencyExpressionNode {
+        is_call: true,
+        call_target_span_hash: 700u64,
+        child_start: 4u32,
+        child_count: 0u32
+    };
+    mutable child_indices: [u32; 4];
+    child_indices[0u64] = 1u32;
+    child_indices[1u64] = 2u32;
+    child_indices[2u64] = 3u32;
+    child_indices[3u64] = 3u32;
+    mutable roots: [u32; 1];
+    roots[0u64] = 0u32;
+    mutable visited: [u64; 1];
+    mutable work_stack: [u32; 8];
+    mutable output_hashes: [u64; 8];
+
+    let count: u32 = |initializer_evaluation_and_dependencies|::collect_unique_call_target_spans(
+        @roots[..],
+        @nodes[..],
+        @child_indices[..],
+        @mutable visited[..],
+        @mutable work_stack[..],
+        @mutable output_hashes[..]
+    );
+    assert_equal_u32(count, 3u32);
+}
