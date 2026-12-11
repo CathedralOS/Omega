@@ -7282,11 +7282,8 @@ machine pratt_expect_atom(
                         }
                 }
         };
-        let integer_token: bool = |lcor|::tok_kind(ts, i) == |lex|::TOK_INT;
-        let fast_int: bool = i < 4094 && integer_token && |lcor|::tok_kind(ts, i + 1) != |lex|::TOK_AS;
-        let domain_recast: bool = i < 4093 && integer_token && |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_AS && (|lcor|::tok_kind(ts, i + 2) == |lex|::TOK_PLUS
-            || |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_MINUS);
-        let raw_int_exp: u16 = match (fast_int || domain_recast) && a_exp > |psi|::TY_QUAL_BASE {
+        let fast_int: bool = i < 4094 && |lcor|::tok_kind(ts, i) == |lex|::TOK_INT && |lcor|::tok_kind(ts, i + 1) != |lex|::TOK_AS;
+        let raw_int_exp: u16 = match fast_int && a_exp > |psi|::TY_QUAL_BASE {
             true -> |psi|::strip_domains(prog, a_exp),
             _ -> a_exp
         };
@@ -7299,7 +7296,7 @@ machine pratt_expect_atom(
             true -> |psi|::strip_domains(prog, ir.places[peek_pid].type_id),
             _ -> raw_int_exp
         };
-        let a: |lcor|::ExprResult = match fast_int || domain_recast {
+        let a: |lcor|::ExprResult = match fast_int {
             true -> |llfp|::lower_leaf(src, ts, i, base, int_exp, ir),
             _ -> lower_simple_atom(src, prog, mono, prov, ts, i, base, a_exp, ir)
         };
