@@ -242,9 +242,7 @@ fn collect_authored_transition_call_candidate(
             compiler_partition,
             target: resolved_or_late(
                 program
-                    .machines
-                    .iter()
-                    .find(|machine| machine.symbol == target.symbol)
+                    .machine(target.symbol)
                     .and_then(|machine| program.machine_state_handles(machine.states).first())
                     .map(|state| program.machine_state(*state).symbol)
                     .unwrap_or(target.symbol),

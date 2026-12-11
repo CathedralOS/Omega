@@ -1,0 +1,8 @@
+use authored_selection_ledger_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage02_authored_selection_ledger" };
+    _ = builder.tests.group::<|authored_selection_ledger_test|::Stage02AuthoredSelectionLedgerTests::run>();
+}

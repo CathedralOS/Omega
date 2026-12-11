@@ -1,0 +1,322 @@
+use selection_reconciliation_and_groups.omg;
+
+public trait Stage02AuthoredSelectionLedgerTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_equal_u32(
+    actual: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// 1. Copy-target reconciliation: resolved beats late-bound, same-custody copies pick earlier symbol, mismatch refuses.
+public machine test_copy_target_reconciliation_and_earlier_symbol_selection()
+    satisfies Stage02AuthoredSelectionLedgerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable custody: [|selection_reconciliation_and_groups|::SymbolCustodyRow; 3];
+    // Symbols 0 and 1 share declaration source 42 and symbol kind 3 (copies of same declaration).
+    // Symbol 2 has a different declaration source 99.
+    custody[0u64] = |selection_reconciliation_and_groups|::SymbolCustodyRow {
+        symbol_kind: 3u32,
+        has_declaration_source: true,
+        declaration_source_id: 42u32
+    };
+    custody[1u64] = |selection_reconciliation_and_groups|::SymbolCustodyRow {
+        symbol_kind: 3u32,
+        has_declaration_source: true,
+        declaration_source_id: 42u32
+    };
+    custody[2u64] = |selection_reconciliation_and_groups|::SymbolCustodyRow {
+        symbol_kind: 3u32,
+        has_declaration_source: true,
+        declaration_source_id: 99u32
+    };
+
+    let resolved_one: |selection_reconciliation_and_groups|::CandidateTargetValue = |selection_reconciliation_and_groups|::CandidateTargetValue {
+        target_kind: |selection_reconciliation_and_groups|::TARGET_KIND_RESOLVED,
+        symbol_or_late_binding: 1u32
+    };
+    let resolved_zero: |selection_reconciliation_and_groups|::CandidateTargetValue = |selection_reconciliation_and_groups|::CandidateTargetValue {
+        target_kind: |selection_reconciliation_and_groups|::TARGET_KIND_RESOLVED,
+        symbol_or_late_binding: 0u32
+    };
+    let resolved_two: |selection_reconciliation_and_groups|::CandidateTargetValue = |selection_reconciliation_and_groups|::CandidateTargetValue {
+        target_kind: |selection_reconciliation_and_groups|::TARGET_KIND_RESOLVED,
+        symbol_or_late_binding: 2u32
+    };
+    let late_call: |selection_reconciliation_and_groups|::CandidateTargetValue = |selection_reconciliation_and_groups|::CandidateTargetValue {
+        target_kind: |selection_reconciliation_and_groups|::TARGET_KIND_LATE_BOUND,
+        symbol_or_late_binding: |selection_reconciliation_and_groups|::LATE_BINDING_CHECKED_CALL
+    };
+
+    let same_custody: |selection_reconciliation_and_groups|::ReconcileResult = |selection_reconciliation_and_groups|::reconcile_copy_targets(
+        @custody[..],
+        resolved_one,
+        resolved_zero
+    );
+    assert_equal_u32(same_custody.status, |selection_reconciliation_and_groups|::RECONCILE_OK);
+    assert_equal_u32(same_custody.chosen.symbol_or_late_binding, 0u32);
+
+    let resolved_wins: |selection_reconciliation_and_groups|::ReconcileResult = |selection_reconciliation_and_groups|::reconcile_copy_targets(
+        @custody[..],
+        late_call,
+        resolved_one
+    );
+    assert_equal_u32(resolved_wins.status, |selection_reconciliation_and_groups|::RECONCILE_OK);
+    assert_equal_u32(resolved_wins.chosen.target_kind, |selection_reconciliation_and_groups|::TARGET_KIND_RESOLVED);
+    assert_equal_u32(resolved_wins.chosen.symbol_or_late_binding, 1u32);
+
+    let conflict: |selection_reconciliation_and_groups|::ReconcileResult = |selection_reconciliation_and_groups|::reconcile_copy_targets(
+        @custody[..],
+        resolved_zero,
+        resolved_two
+    );
+    assert_equal_u32(conflict.status, |selection_reconciliation_and_groups|::RECONCILE_INCONSISTENT);
+}
+
+// 2. Expression candidate grouping merges compiler copies and rejects static position disagreement.
+public machine test_expression_candidate_grouping_and_position_conflict_refusal()
+    satisfies Stage02AuthoredSelectionLedgerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable custody: [|selection_reconciliation_and_groups|::SymbolCustodyRow; 1];
+    custody[0u64] = |selection_reconciliation_and_groups|::SymbolCustodyRow {
+        symbol_kind: 3u32,
+        has_declaration_source: true,
+        declaration_source_id: 10u32
+    };
+
+    mutable candidates: [|selection_reconciliation_and_groups|::ExpressionCandidateRow; 2];
+    candidates[0u64] = |selection_reconciliation_and_groups|::ExpressionCandidateRow {
+        expression_id: 100u32,
+        source_span_key: 777u64,
+        exposure: 1u32,
+        selection_kind: |selection_reconciliation_and_groups|::SELECTION_KIND_CALL,
+        compiler_partition: 0u32,
+        operator_question: 0u32,
+        top_level_static_position: |selection_reconciliation_and_groups|::LEDGER_ABSENT,
+        target: |selection_reconciliation_and_groups|::CandidateTargetValue {
+            target_kind: |selection_reconciliation_and_groups|::TARGET_KIND_LATE_BOUND,
+            symbol_or_late_binding: |selection_reconciliation_and_groups|::LATE_BINDING_CHECKED_CALL
+        }
+    };
+    candidates[1u64] = |selection_reconciliation_and_groups|::ExpressionCandidateRow {
+        expression_id: 101u32,
+        source_span_key: 777u64,
+        exposure: 1u32,
+        selection_kind: |selection_reconciliation_and_groups|::SELECTION_KIND_CALL,
+        compiler_partition: 0u32,
+        operator_question: 0u32,
+        top_level_static_position: |selection_reconciliation_and_groups|::LEDGER_ABSENT,
+        target: |selection_reconciliation_and_groups|::CandidateTargetValue {
+            target_kind: |selection_reconciliation_and_groups|::TARGET_KIND_RESOLVED,
+            symbol_or_late_binding: 0u32
+        }
+    };
+    mutable groups: [|selection_reconciliation_and_groups|::GroupedOccurrenceRow; 4];
+
+    let merged: |selection_reconciliation_and_groups|::GroupingResult = |selection_reconciliation_and_groups|::group_expression_candidates(
+        @custody[..],
+        @candidates[..],
+        @mutable groups[..]
+    );
+    assert_equal_u32(merged.status, |selection_reconciliation_and_groups|::GROUP_STATUS_OK);
+    assert_equal_u32(merged.group_count, 1u32);
+    assert_equal_u32(groups[0u64].member_count, 2u32);
+    assert_equal_u32(groups[0u64].target.target_kind, |selection_reconciliation_and_groups|::TARGET_KIND_RESOLVED);
+
+    // Disagreeing static argument position across copies must refuse.
+    candidates[1u64] = |selection_reconciliation_and_groups|::ExpressionCandidateRow {
+        expression_id: 102u32,
+        source_span_key: 777u64,
+        exposure: 1u32,
+        selection_kind: |selection_reconciliation_and_groups|::SELECTION_KIND_CALL,
+        compiler_partition: 0u32,
+        operator_question: 0u32,
+        top_level_static_position: 2u32,
+        target: candidates[1u64].target
+    };
+    let conflict: |selection_reconciliation_and_groups|::GroupingResult = |selection_reconciliation_and_groups|::group_expression_candidates(
+        @custody[..],
+        @candidates[..],
+        @mutable groups[..]
+    );
+    assert_equal_u32(conflict.status, |selection_reconciliation_and_groups|::GROUP_STATUS_POSITION_CONFLICT);
+    assert_equal_u32(conflict.failing_expression_id, 102u32);
+}
+
+// 3. Trait operation-record diamond inheritance deduplication and cross-trait short-name qualification.
+public machine test_trait_operation_record_diamond_inheritance_and_qualification()
+    satisfies Stage02AuthoredSelectionLedgerTests::run
+    crashes? Trap
+    terminates?
+{
+    // Diamond: Child(0) -> Left(1), Right(2) -> Root(3).
+    // Root(3) declares `shared` (member_symbol 10, hash 500) -> deduplicated once!
+    // Left(1) declares `clash` (member_symbol 11, hash 600).
+    // Right(2) declares `clash` (member_symbol 12, hash 600).
+    mutable traits: [|selection_reconciliation_and_groups|::TraitClosureNode; 4];
+    traits[0u64] = |selection_reconciliation_and_groups|::TraitClosureNode {
+        trait_symbol: 100u32,
+        member_start: 0u32,
+        member_count: 0u32,
+        refines_trait_index: |selection_reconciliation_and_groups|::LEDGER_ABSENT,
+        parent_edge_start: 0u32,
+        parent_edge_count: 2u32
+    };
+    traits[1u64] = |selection_reconciliation_and_groups|::TraitClosureNode {
+        trait_symbol: 101u32,
+        member_start: 0u32,
+        member_count: 1u32,
+        refines_trait_index: 3u32,
+        parent_edge_start: 2u32,
+        parent_edge_count: 0u32
+    };
+    traits[2u64] = |selection_reconciliation_and_groups|::TraitClosureNode {
+        trait_symbol: 102u32,
+        member_start: 1u32,
+        member_count: 1u32,
+        refines_trait_index: 3u32,
+        parent_edge_start: 2u32,
+        parent_edge_count: 0u32
+    };
+    traits[3u64] = |selection_reconciliation_and_groups|::TraitClosureNode {
+        trait_symbol: 103u32,
+        member_start: 2u32,
+        member_count: 1u32,
+        refines_trait_index: |selection_reconciliation_and_groups|::LEDGER_ABSENT,
+        parent_edge_start: 2u32,
+        parent_edge_count: 0u32
+    };
+    mutable trait_members: [|selection_reconciliation_and_groups|::TraitClosureMemberRow; 3];
+    trait_members[0u64] = |selection_reconciliation_and_groups|::TraitClosureMemberRow { member_symbol: 11u32, member_name_hash: 600u64 };
+    trait_members[1u64] = |selection_reconciliation_and_groups|::TraitClosureMemberRow { member_symbol: 12u32, member_name_hash: 600u64 };
+    trait_members[2u64] = |selection_reconciliation_and_groups|::TraitClosureMemberRow { member_symbol: 10u32, member_name_hash: 500u64 };
+    mutable parent_edges: [u32; 2];
+    parent_edges[0u64] = 1u32;
+    parent_edges[1u64] = 2u32;
+    mutable visited_traits: [u64; 1];
+    mutable seen_members: [u64; 1];
+    mutable work_stack: [u32; 8];
+    mutable closure_scratch: [|selection_reconciliation_and_groups|::ClosureMemberEntry; 8];
+
+    // Unqualified `shared` resolves uniquely to 10; qualified `Right::clash` resolves uniquely to 12.
+    mutable fields: [|selection_reconciliation_and_groups|::OperationRecordFieldRow; 2];
+    fields[0u64] = |selection_reconciliation_and_groups|::OperationRecordFieldRow {
+        existing_field_symbol: |selection_reconciliation_and_groups|::LEDGER_ABSENT,
+        has_qualifier: false,
+        qualifier_trait_symbol: |selection_reconciliation_and_groups|::LEDGER_ABSENT,
+        field_name_hash: 500u64,
+        resolved_field_symbol: |selection_reconciliation_and_groups|::LEDGER_ABSENT
+    };
+    fields[1u64] = |selection_reconciliation_and_groups|::OperationRecordFieldRow {
+        existing_field_symbol: |selection_reconciliation_and_groups|::LEDGER_ABSENT,
+        has_qualifier: true,
+        qualifier_trait_symbol: 102u32,
+        field_name_hash: 600u64,
+        resolved_field_symbol: |selection_reconciliation_and_groups|::LEDGER_ABSENT
+    };
+
+    let ok_fields: |selection_reconciliation_and_groups|::FieldResolutionSummary = |selection_reconciliation_and_groups|::resolve_trait_operation_record_fields(
+        0u32,
+        @traits[..],
+        @trait_members[..],
+        @parent_edges[..],
+        @mutable visited_traits[..],
+        @mutable seen_members[..],
+        @mutable work_stack[..],
+        @mutable closure_scratch[..],
+        @mutable fields[..]
+    );
+    assert_equal_u32(ok_fields.status, |selection_reconciliation_and_groups|::FIELD_RESOLVE_OK);
+    assert_equal_u32(ok_fields.resolved_count, 2u32);
+    assert_equal_u32(fields[0u64].resolved_field_symbol, 10u32);
+    assert_equal_u32(fields[1u64].resolved_field_symbol, 12u32);
+
+    // Unqualified `clash` must refuse as ambiguous across Left and Right.
+    mutable ambiguous_fields: [|selection_reconciliation_and_groups|::OperationRecordFieldRow; 1];
+    ambiguous_fields[0u64] = |selection_reconciliation_and_groups|::OperationRecordFieldRow {
+        existing_field_symbol: |selection_reconciliation_and_groups|::LEDGER_ABSENT,
+        has_qualifier: false,
+        qualifier_trait_symbol: |selection_reconciliation_and_groups|::LEDGER_ABSENT,
+        field_name_hash: 600u64,
+        resolved_field_symbol: |selection_reconciliation_and_groups|::LEDGER_ABSENT
+    };
+    let ambiguous: |selection_reconciliation_and_groups|::FieldResolutionSummary = |selection_reconciliation_and_groups|::resolve_trait_operation_record_fields(
+        0u32,
+        @traits[..],
+        @trait_members[..],
+        @parent_edges[..],
+        @mutable visited_traits[..],
+        @mutable seen_members[..],
+        @mutable work_stack[..],
+        @mutable closure_scratch[..],
+        @mutable ambiguous_fields[..]
+    );
+    assert_equal_u32(ambiguous.status, |selection_reconciliation_and_groups|::FIELD_RESOLVE_AMBIGUOUS_UNQUALIFIED);
+}
+
+// 4. Normalized static operand finalization upgrades late-bound static entries and rejects conflicts.
+public machine test_normalized_static_operand_finalization_and_custody_refusal()
+    satisfies Stage02AuthoredSelectionLedgerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable occurrences: [|selection_reconciliation_and_groups|::RecordedSelectionOccurrence; 1];
+    occurrences[0u64] = |selection_reconciliation_and_groups|::RecordedSelectionOccurrence {
+        source_span_key: 888u64,
+        exposure: 2u32,
+        selection_kind: |selection_reconciliation_and_groups|::SELECTION_KIND_STATIC_ARGUMENT,
+        compiler_partition: 0u32,
+        target: |selection_reconciliation_and_groups|::CandidateTargetValue {
+            target_kind: |selection_reconciliation_and_groups|::TARGET_KIND_LATE_BOUND,
+            symbol_or_late_binding: |selection_reconciliation_and_groups|::LATE_BINDING_CHECKED_STATIC_ARGUMENT
+        }
+    };
+    mutable operands: [|selection_reconciliation_and_groups|::NormalizedStaticOperandRow; 1];
+    operands[0u64] = |selection_reconciliation_and_groups|::NormalizedStaticOperandRow {
+        source_span_key: 888u64,
+        exposure: 2u32,
+        has_exposure: true,
+        compiler_partition: 0u32,
+        resolved_entry_symbol: 905u32
+    };
+
+    let upgraded: |selection_reconciliation_and_groups|::StaticOperandFinalizeResult = |selection_reconciliation_and_groups|::finalize_normalized_static_operands(
+        @mutable occurrences[..],
+        @operands[..]
+    );
+    assert_equal_u32(upgraded.status, |selection_reconciliation_and_groups|::FINALIZE_OPERAND_OK);
+    assert_equal_u32(upgraded.finalized_count, 1u32);
+    assert_equal_u32(occurrences[0u64].target.target_kind, |selection_reconciliation_and_groups|::TARGET_KIND_RESOLVED);
+    assert_equal_u32(occurrences[0u64].target.symbol_or_late_binding, 905u32);
+
+    // Re-finalizing with a conflicting resolved symbol must refuse.
+    operands[0u64] = |selection_reconciliation_and_groups|::NormalizedStaticOperandRow {
+        source_span_key: 888u64,
+        exposure: 2u32,
+        has_exposure: true,
+        compiler_partition: 0u32,
+        resolved_entry_symbol: 906u32
+    };
+    let conflict: |selection_reconciliation_and_groups|::StaticOperandFinalizeResult = |selection_reconciliation_and_groups|::finalize_normalized_static_operands(
+        @mutable occurrences[..],
+        @operands[..]
+    );
+    assert_equal_u32(conflict.status, |selection_reconciliation_and_groups|::FINALIZE_OPERAND_CONFLICTING_TARGET);
+}

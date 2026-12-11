@@ -256,20 +256,36 @@ pub(super) fn finalize_expression_groups(
     resolve_trait_struct_literal_fields(program, &authored_expressions)?;
     let contract_clause_expressions =
         contract_clause_expression_handles(program, first_signature_contract);
-    let mut operand_nodes = Vec::new();
-    let mut type_predicate_nodes = Vec::new();
+    let mut operand_nodes = arena::HandleSet::new();
+    let mut type_predicate_nodes = arena::HandleSet::new();
+    let mut type_parameters = None;
     for &(expression, _) in &authored_expressions {
-        if crate::names::type_predicates::is_type_predicate(program, expression)
-            && let ExpressionNode::Binary(binary) =
-                program.tables.bodies.expressions.expression(expression)
+        if crate::names::type_predicates::is_type_predicate_cached(
+            program,
+            expression,
+            &mut type_parameters,
+        ) && let ExpressionNode::Binary(binary) =
+            program.tables.bodies.expressions.expression(expression)
         {
-            type_predicate_nodes.push(expression);
-            type_operand_nodes(program, binary.left, &mut operand_nodes);
-            type_operand_nodes(program, binary.right, &mut operand_nodes);
+            if expression.is_valid() {
+                type_predicate_nodes.insert(expression);
+            }
+            type_operand_nodes(
+                program,
+                binary.left,
+                &mut type_parameters,
+                &mut operand_nodes,
+            );
+            type_operand_nodes(
+                program,
+                binary.right,
+                &mut type_parameters,
+                &mut operand_nodes,
+            );
         }
     }
-    let type_predicates = SortedExpressionHandles::from_handles(type_predicate_nodes);
-    let type_operands = SortedExpressionHandles::from_handles(operand_nodes);
+    let type_predicates = SortedExpressionHandles::from_set(type_predicate_nodes);
+    let type_operands = SortedExpressionHandles::from_set(operand_nodes);
     let mut groups: Vec<CandidateGroup> = Vec::with_capacity(authored_expressions.len());
     let mut group_index = GroupIndex::with_capacity(authored_expressions.len());
     let mut candidate_scratch = Vec::new();
@@ -614,18 +630,24 @@ fn resolve_trait_struct_literal_fields(
         {
             continue;
         }
-        let mut closure = Vec::new();
-        collect_trait_operation_requirements(
-            program,
-            literal.type_symbol,
-            &mut Vec::new(),
-            &mut closure,
-        );
         let fields = program
             .tables
             .bodies
             .expressions
             .struct_fields(literal.fields);
+        if fields.iter().all(|field| field.field_symbol.is_valid()) {
+            continue;
+        }
+        let mut closure = Vec::new();
+        let mut visited_traits = arena::HandleSet::new();
+        let mut seen_members = arena::HandleSet::new();
+        collect_trait_operation_requirements(
+            program,
+            literal.type_symbol,
+            &mut visited_traits,
+            &mut seen_members,
+            &mut closure,
+        );
         for (offset, field) in fields.iter().enumerate() {
             if field.field_symbol.is_valid() {
                 continue;
@@ -642,7 +664,7 @@ fn resolve_trait_struct_literal_fields(
                     ));
                 }
                 let mut matches = closure.iter().filter(|(declaring_trait, _, op_name)| {
-                    *declaring_trait == field.qualifier_symbol && op_name == field.name.as_str()
+                    *declaring_trait == field.qualifier_symbol && *op_name == field.name.as_str()
                 });
                 match (matches.next(), matches.next()) {
                     (Some((_, op_symbol, _)), None) => *op_symbol,
@@ -670,7 +692,7 @@ fn resolve_trait_struct_literal_fields(
             } else {
                 let mut matches = closure
                     .iter()
-                    .filter(|(_, _, op_name)| op_name == field.name.as_str());
+                    .filter(|(_, _, op_name)| *op_name == field.name.as_str());
                 match (matches.next(), matches.next()) {
                     (Some((_, op_symbol, _)), None) => *op_symbol,
                     (Some(_), Some(_)) => {
@@ -720,50 +742,38 @@ fn resolve_trait_struct_literal_fields(
     Ok(())
 }
 
-fn collect_trait_operation_requirements(
-    program: &SymbolResolvedTrees,
+fn collect_trait_operation_requirements<'program>(
+    program: &'program SymbolResolvedTrees,
     trait_symbol: symbols::SymbolHandle,
-    visited: &mut Vec<symbols::SymbolHandle>,
-    out: &mut Vec<(symbols::SymbolHandle, symbols::SymbolHandle, String)>,
+    visited: &mut arena::HandleSet<symbols::Symbol>,
+    seen_members: &mut arena::HandleSet<symbols::Symbol>,
+    out: &mut Vec<(symbols::SymbolHandle, symbols::SymbolHandle, &'program str)>,
 ) {
-    if !trait_symbol.is_valid() || visited.contains(&trait_symbol) {
+    if !trait_symbol.is_valid() || !visited.insert(trait_symbol) {
         return;
     }
-    visited.push(trait_symbol);
     let Some(owner) = program.roots.trait_definition(trait_symbol) else {
         return;
     };
     for operation in program.trait_machine_signatures(owner.machines) {
-        if operation.symbol.is_valid()
-            && !out
-                .iter()
-                .any(|(_, existing, _)| *existing == operation.symbol)
-        {
-            out.push((
-                trait_symbol,
-                operation.symbol,
-                operation.name.as_str().to_owned(),
-            ));
+        if operation.symbol.is_valid() && seen_members.insert(operation.symbol) {
+            out.push((trait_symbol, operation.symbol, operation.name.as_str()));
         }
     }
     for field in program.trait_fields(owner.fields) {
-        if field.symbol.is_valid() && !out.iter().any(|(_, existing, _)| *existing == field.symbol)
-        {
-            out.push((trait_symbol, field.symbol, field.name.as_str().to_owned()));
+        if field.symbol.is_valid() && seen_members.insert(field.symbol) {
+            out.push((trait_symbol, field.symbol, field.name.as_str()));
         }
     }
     if let Some(base) = &owner.refines {
-        collect_trait_operation_requirements(program, base.symbol, visited, out);
+        collect_trait_operation_requirements(program, base.symbol, visited, seen_members, out);
     }
-    let parents = program
+    for parent in program
         .tables
         .declarations
         .trait_requirements
         .span_or_empty(owner.requires)
-        .iter()
-        .map(|req| req.symbol)
-        .collect::<Vec<_>>();
-    for parent in parents {
-        collect_trait_operation_requirements(program, parent, visited, out);
+    {
+        collect_trait_operation_requirements(program, parent.symbol, visited, seen_members, out);
     }
 }
