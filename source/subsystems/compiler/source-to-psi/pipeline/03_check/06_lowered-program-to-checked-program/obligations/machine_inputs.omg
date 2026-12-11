@@ -1,0 +1,282 @@
+// Stage 06 machine check input preparation (ported from
+// source-rust/.../06_lowered-program-to-checked-program/src/obligations/
+// machine_inputs.rs).
+//
+// Keeps each machine's borrowed branch slice range, requirement membership,
+// and first carried proof offer in a flat dense table indexed by
+// `machine_id - 1`. Association work is strictly linear:
+// `machine_count + authored_count + req_count + carried_count`, with zero
+// branch payload copies.
+
+public data AuthoredSourceRow [copy] {
+    machine_id: u64;
+    branch_start: u64;
+    branch_len: u64;
+}
+
+public data CarriedOffer [copy] {
+    specialization_machine_id: u64;
+}
+
+public data MachineInputRow [copy] {
+    branch_start: u64;
+    branch_len: u64;
+    has_carried: u8;
+    carried_index: u64;
+    requirement: u8;
+}
+
+public data PrepareSummary [copy] {
+    machine_count: u64;
+    association_visits: u64;
+}
+
+public data InputLookup [copy] {
+    found: u8;
+    row: MachineInputRow;
+}
+
+public machine empty_input_row(
+) -> MachineInputRow {
+    MachineInputRow {
+        branch_start: 0u64,
+        branch_len: 0u64,
+        has_carried: 0u8,
+        carried_index: 0u64,
+        requirement: 0u8
+    }
+}
+
+machine sat_add(
+    a: u64,
+    b: u64
+) -> u64 {
+    let max_u64: u64 = 18446744073709551615u64;
+    match a > max_u64 - b {
+        true -> max_u64,
+        false -> a + b
+    }
+}
+
+machine init_inputs_loop(
+    out_inputs: @mutable [MachineInputRow],
+    machine_count: u64,
+    pos: u64,
+    visits: u64
+) -> u64
+    requires machine_count <= out_inputs.length
+    requires pos <= machine_count
+    terminates by machine_count - pos
+{
+    match pos >= machine_count {
+        true -> visits,
+        false -> {
+            out_inputs[pos] = empty_input_row();
+            init_inputs_loop(out_inputs, machine_count, pos + 1u64, sat_add(visits, 1u64))
+        }
+    }
+}
+
+machine bind_one_authored_source(
+    src: AuthoredSourceRow,
+    machine_count: u64,
+    out_inputs: @mutable [MachineInputRow]
+)
+    requires machine_count <= out_inputs.length
+{
+    match src.machine_id >= 1u64 {
+        false -> {
+        },
+        true -> {
+            let slot: u64 = src.machine_id - 1u64;
+            match slot < machine_count {
+                false -> {
+                },
+                true -> {
+                    let cur: MachineInputRow = out_inputs[slot];
+                    out_inputs[slot] = MachineInputRow {
+                        branch_start: src.branch_start,
+                        branch_len: src.branch_len,
+                        has_carried: cur.has_carried,
+                        carried_index: cur.carried_index,
+                        requirement: cur.requirement
+                    };
+                }
+            }
+        }
+    }
+}
+
+machine bind_authored_sources_loop(
+    authored: @[AuthoredSourceRow],
+    authored_count: u64,
+    machine_count: u64,
+    pos: u64,
+    visits: u64,
+    out_inputs: @mutable [MachineInputRow]
+) -> u64
+    requires authored_count <= authored.length
+    requires machine_count <= out_inputs.length
+    requires pos <= authored_count
+    terminates by authored_count - pos
+{
+    match pos >= authored_count {
+        true -> visits,
+        false -> {
+            bind_one_authored_source(authored[pos], machine_count, out_inputs);
+            bind_authored_sources_loop(authored, authored_count, machine_count, pos + 1u64, sat_add(visits, 1u64), out_inputs)
+        }
+    }
+}
+
+machine mark_one_requirement(
+    mid: u64,
+    machine_count: u64,
+    out_inputs: @mutable [MachineInputRow]
+)
+    requires machine_count <= out_inputs.length
+{
+    match mid >= 1u64 {
+        false -> {
+        },
+        true -> {
+            let slot: u64 = mid - 1u64;
+            match slot < machine_count {
+                false -> {
+                },
+                true -> {
+                    let cur: MachineInputRow = out_inputs[slot];
+                    out_inputs[slot] = MachineInputRow {
+                        branch_start: cur.branch_start,
+                        branch_len: cur.branch_len,
+                        has_carried: cur.has_carried,
+                        carried_index: cur.carried_index,
+                        requirement: 1u8
+                    };
+                }
+            }
+        }
+    }
+}
+
+machine mark_requirements_loop(
+    requirements: @[u64],
+    req_count: u64,
+    machine_count: u64,
+    pos: u64,
+    visits: u64,
+    out_inputs: @mutable [MachineInputRow]
+) -> u64
+    requires req_count <= requirements.length
+    requires machine_count <= out_inputs.length
+    requires pos <= req_count
+    terminates by req_count - pos
+{
+    match pos >= req_count {
+        true -> visits,
+        false -> {
+            mark_one_requirement(requirements[pos], machine_count, out_inputs);
+            mark_requirements_loop(requirements, req_count, machine_count, pos + 1u64, sat_add(visits, 1u64), out_inputs)
+        }
+    }
+}
+
+machine bind_one_carried(
+    offer: CarriedOffer,
+    offer_pos: u64,
+    machine_count: u64,
+    out_inputs: @mutable [MachineInputRow]
+)
+    requires machine_count <= out_inputs.length
+{
+    match offer.specialization_machine_id >= 1u64 {
+        false -> {
+        },
+        true -> {
+            let slot: u64 = offer.specialization_machine_id - 1u64;
+            match slot < machine_count {
+                false -> {
+                },
+                true -> {
+                    let cur: MachineInputRow = out_inputs[slot];
+                    match cur.has_carried == 0u8 {
+                        false -> {
+                        },
+                        true -> {
+                            out_inputs[slot] = MachineInputRow {
+                                branch_start: cur.branch_start,
+                                branch_len: cur.branch_len,
+                                has_carried: 1u8,
+                                carried_index: offer_pos,
+                                requirement: cur.requirement
+                            };
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine bind_first_carried_loop(
+    carried: @[CarriedOffer],
+    carried_count: u64,
+    machine_count: u64,
+    pos: u64,
+    visits: u64,
+    out_inputs: @mutable [MachineInputRow]
+) -> u64
+    requires carried_count <= carried.length
+    requires machine_count <= out_inputs.length
+    requires pos <= carried_count
+    terminates by carried_count - pos
+{
+    match pos >= carried_count {
+        true -> visits,
+        false -> {
+            bind_one_carried(carried[pos], pos, machine_count, out_inputs);
+            bind_first_carried_loop(carried, carried_count, machine_count, pos + 1u64, sat_add(visits, 1u64), out_inputs)
+        }
+    }
+}
+
+public machine prepare_machine_inputs(
+    machine_count: u64,
+    authored: @[AuthoredSourceRow],
+    authored_count: u64,
+    requirements: @[u64],
+    req_count: u64,
+    carried: @[CarriedOffer],
+    carried_count: u64,
+    out_inputs: @mutable [MachineInputRow]
+) -> PrepareSummary
+    requires machine_count <= out_inputs.length
+    requires authored_count <= authored.length
+    requires req_count <= requirements.length
+    requires carried_count <= carried.length
+{
+    let v1: u64 = init_inputs_loop(out_inputs, machine_count, 0u64, 0u64);
+    let v2: u64 = bind_authored_sources_loop(authored, authored_count, machine_count, 0u64, v1, out_inputs);
+    let v3: u64 = mark_requirements_loop(requirements, req_count, machine_count, 0u64, v2, out_inputs);
+    let v4: u64 = bind_first_carried_loop(carried, carried_count, machine_count, 0u64, v3, out_inputs);
+    PrepareSummary { machine_count: machine_count, association_visits: v4 }
+}
+
+public machine lookup_machine_input(
+    inputs: @[MachineInputRow],
+    machine_count: u64,
+    machine_id: u64
+) -> InputLookup
+    requires machine_count <= inputs.length
+{
+    match machine_id >= 1u64 {
+        false -> InputLookup { found: 0u8, row: empty_input_row() },
+        true -> {
+            let slot: u64 = machine_id - 1u64;
+            match slot < machine_count {
+                false -> InputLookup { found: 0u8, row: empty_input_row() },
+                true -> InputLookup { found: 1u8, row: inputs[slot] }
+            }
+        }
+    }
+}
