@@ -17,7 +17,8 @@ machine stage_scalar_field_loop(
     idx: u64,
     matched: bool
 ) -> u8
-    terminates?
+    requires idx <= entries.length
+    terminates by entries.length - idx
 {
     transition (idx >= entry_count || idx >= entries.length) {
         true -> {
@@ -65,9 +66,7 @@ public machine stage_scalar_field(
     value: u64,
     byte_order: u8,
     destination: @mutable [u8]
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition (destination.length < layout_byte_len) {
         true -> |mat|::MAT_ERR_BUFFER_TOO_SHORT,
         false -> stage_scalar_field_loop(entries, entry_count, layout_byte_len, field_key, width_bits, value, byte_order, destination, 0u64, false)
@@ -90,7 +89,8 @@ machine scan_field_entries_loop(
     idx: u64,
     summary: FieldScanSummary
 ) -> FieldScanSummary
-    terminates?
+    requires idx <= entries.length
+    terminates by entries.length - idx
 {
     transition (idx >= entry_count || idx >= entries.length) {
         true -> summary,
@@ -168,9 +168,10 @@ machine collect_at_offsets_loop(
     offsets_out: @mutable [u64],
     written: u64
 ) -> u64
+    requires idx <= entries.length
     requires written <= offsets_out.length
     ensures result <= offsets_out.length
-    terminates?
+    terminates by entries.length - idx
 {
     transition (idx >= entry_count || idx >= entries.length) {
         true -> written,
@@ -202,7 +203,8 @@ machine gather_chunks_loop(
     dst_pos: u64,
     idx: u64
 ) -> u8
-    terminates?
+    requires idx <= offsets.length
+    terminates by offsets.length - idx
 {
     transition (idx >= offset_count || idx >= offsets.length) {
         true -> |mat|::MAT_OK,
@@ -235,9 +237,7 @@ public machine decode_aggregate_field_into(
     source: @[u8],
     destination: @mutable [u8],
     scratch_offsets: @mutable [u64]
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition (source.length < layout_byte_len) {
         true -> |mat|::MAT_ERR_BUFFER_TOO_SHORT,
         false -> {
@@ -272,9 +272,7 @@ machine decode_bits_aggregate_field(
     source: @[u8],
     destination: @mutable [u8],
     summary: FieldScanSummary
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition (field.is_repeated || field.byte_size == 0u64 || field.byte_size > 8u64) {
         true -> |mat|::MAT_ERR_INVALID_SHAPE,
         false -> {
@@ -325,9 +323,7 @@ machine decode_at_aggregate_field(
     destination: @mutable [u8],
     scratch_offsets: @mutable [u64],
     summary: FieldScanSummary
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition (destination.length != field.byte_size) {
         true -> |mat|::MAT_ERR_BUFFER_TOO_SHORT,
         false -> {
@@ -348,7 +344,7 @@ machine decode_at_aggregate_field(
                         true -> |mat|::MAT_ERR_INVALID_SHAPE,
                         false -> {
                             let collected: u64 = collect_at_offsets_loop(entries, entry_count, field.field_key, 0u64, scratch_offsets, 0u64);
-                            |mat|::sort_offsets_loop(scratch_offsets, collected, 1u64);
+                            |mat|::sort_offsets_loop(scratch_offsets, collected, 0u64);
                             transition (!|mat|::verify_repeated_geometry(
                                     scratch_offsets,
                                     collected,

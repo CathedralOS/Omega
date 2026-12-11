@@ -39,12 +39,13 @@ machine binary_search_node_summary_loop(
     sorted_nodes: @[IndexedNodeSummary],
     target_type_id: u64,
     low_index: u64,
-    high_index: u64
+    high_index: u64,
+    remaining: u64
 ) -> NodeLookup
     requires high_index <= sorted_nodes.length
     requires low_index <= high_index
     ensures !result.found || result.node_index < high_index
-    terminates?
+    terminates by remaining
 {
     match low_index < high_index {
         false -> NodeLookup { found: false, node_index: 0u64 },
@@ -56,8 +57,21 @@ machine binary_search_node_summary_loop(
                 true -> NodeLookup { found: true, node_index: middle_index },
                 false ->
                     match middle_id < target_type_id {
-                        true -> binary_search_node_summary_loop(sorted_nodes, target_type_id, middle_index + 1u64, high_index),
-                        false -> binary_search_node_summary_loop(sorted_nodes, target_type_id, low_index, middle_index)
+                        true -> {
+                            let next_low: u64 = middle_index + 1u64;
+                            let next_rem: u64 = high_index - next_low;
+                            match next_rem < remaining {
+                                true -> binary_search_node_summary_loop(sorted_nodes, target_type_id, next_low, high_index, next_rem),
+                                false -> NodeLookup { found: false, node_index: 0u64 }
+                            }
+                        },
+                        false -> {
+                            let next_rem: u64 = middle_index - low_index;
+                            match next_rem < remaining {
+                                true -> binary_search_node_summary_loop(sorted_nodes, target_type_id, low_index, middle_index, next_rem),
+                                false -> NodeLookup { found: false, node_index: 0u64 }
+                            }
+                        }
                     }
             }
         }
@@ -116,7 +130,7 @@ machine summarize_record_fields_single_pass_loop(
     requires field_count <= fields.length
     requires field_index <= field_count
     requires node_count <= sorted_nodes.length
-    terminates?
+    terminates by field_count - field_index
 {
     match field_index < field_count {
         false ->
@@ -145,7 +159,7 @@ machine summarize_record_fields_single_pass_loop(
                 false ->
                     match field.field_kind == AGGREGATE_FIELD_STRUCTURAL {
                         true -> {
-                            let lookup: NodeLookup = binary_search_node_summary_loop(sorted_nodes, field.child_structural_type_id, 0u64, node_count);
+                            let lookup: NodeLookup = binary_search_node_summary_loop(sorted_nodes, field.child_structural_type_id, 0u64, node_count, node_count);
                             match lookup.found {
                                 false ->
                                     AggregateSummaryResult {
@@ -201,7 +215,6 @@ public machine summarize_record_aggregate_single_pass(
 ) -> AggregateSummaryResult
     requires field_count <= fields.length
     requires node_count <= sorted_nodes.length
-    terminates?
 {
     summarize_record_fields_single_pass_loop(fields, field_count, 0u64, sorted_nodes, node_count, true, 0u64, false, true)
 }
@@ -216,7 +229,7 @@ machine checked_mul_u64_loop(
     remaining_factor: u64,
     accumulated: u64
 ) -> CheckedMulResult
-    terminates?
+    terminates by remaining_factor
 {
     match remaining_factor == 0u64 {
         true -> CheckedMulResult { overflowed: false, product: accumulated },
@@ -231,7 +244,7 @@ machine checked_mul_u64_loop(
                         true -> accumulated + base_value,
                         false -> accumulated
                     };
-                    match next_factor == 0u64 {
+                    match next_factor == 0u64 || next_factor >= remaining_factor {
                         true -> CheckedMulResult { overflowed: false, product: next_accumulated },
                         false -> {
                             let remaining_after_base: u64 = 18446744073709551615u64 - base_value;
@@ -250,9 +263,7 @@ machine checked_mul_u64_loop(
 public machine summarize_fixed_array_aggregate(
     element_summary: IndexedNodeSummary,
     array_length: u64
-) -> AggregateSummaryResult
-    terminates?
-{
+) -> AggregateSummaryResult {
     match array_length == 0u64 {
         true ->
             AggregateSummaryResult {
@@ -315,7 +326,7 @@ machine summarize_sum_cases_loop(
     requires case_count <= cases.length
     requires case_index <= case_count
     requires node_count <= sorted_nodes.length
-    terminates?
+    terminates by case_count - case_index
 {
     match case_index < case_count {
         false ->
@@ -404,7 +415,6 @@ public machine summarize_sum_aggregate(
 ) -> AggregateSummaryResult
     requires case_count <= cases.length
     requires node_count <= sorted_nodes.length
-    terminates?
 {
     summarize_sum_cases_loop(cases, case_count, 0u64, case_fields, sorted_nodes, node_count, 1u64, false)
 }

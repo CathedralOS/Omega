@@ -91,7 +91,7 @@ machine check_scalar_argument_carriers_loop(
     requires carrier_count <= expected_carriers.length
     requires carrier_count <= actual_carriers.length
     requires carrier_index <= carrier_count
-    terminates?
+    terminates by carrier_count - carrier_index
 {
     match carrier_index < carrier_count {
         false -> true,
@@ -111,7 +111,6 @@ public machine check_scalar_arguments_match_signature(
 ) -> bool
     requires expected_count <= expected_carriers.length
     requires actual_count <= actual_carriers.length
-    terminates?
 {
     match expected_count == actual_count {
         false -> false,
@@ -172,7 +171,7 @@ machine count_prior_parameters_of_kind_loop(
     requires stop_position <= parameter_order.length
     requires parameter_index <= stop_position
     requires matched_count <= parameter_index
-    terminates?
+    terminates by stop_position - parameter_index
 {
     match parameter_index < stop_position {
         false -> matched_count,
@@ -191,7 +190,6 @@ public machine compute_call_observation_carrier_index(
     argument_position: u64
 ) -> u64
     requires argument_position < parameter_order.length
-    terminates?
 {
     let target_kind: u8 = parameter_order[argument_position];
     count_prior_parameters_of_kind_loop(parameter_order, argument_position, 0u64, target_kind, 0u64)
@@ -248,7 +246,7 @@ machine verify_selectors_strictly_sorted_loop(
     requires last_pair_index <
     selectors.length
     requires selector_index <= last_pair_index
-    terminates?
+    terminates by last_pair_index - selector_index
 {
     match selector_index < last_pair_index {
         false -> true,
@@ -268,7 +266,6 @@ public machine verify_call_observation_selectors_unique_sorted(
 ) -> bool
     requires selector_count <=
     selectors.length
-    terminates?
 {
     match selector_count <= 1u64 {
         true -> true,
@@ -282,12 +279,13 @@ machine lower_bound_call_selector_loop(
     operation_id: u64,
     callee_machine_id: u64,
     low_index: u64,
-    high_index: u64
+    high_index: u64,
+    remaining: u64
 ) -> u64
     requires high_index <= sorted_selectors.length
     requires low_index <= high_index
     ensures result <= high_index
-    terminates?
+    terminates by remaining
 {
     match low_index < high_index {
         false -> low_index,
@@ -295,8 +293,31 @@ machine lower_bound_call_selector_loop(
             let half_span: u64 = (high_index - low_index) / 2u64;
             let middle_index: u64 = low_index + half_span;
             match selector_call_key_less_than(sorted_selectors[middle_index], caller_machine_id, operation_id, callee_machine_id) {
-                true -> lower_bound_call_selector_loop(sorted_selectors, caller_machine_id, operation_id, callee_machine_id, middle_index + 1u64, high_index),
-                false -> lower_bound_call_selector_loop(sorted_selectors, caller_machine_id, operation_id, callee_machine_id, low_index, middle_index)
+                true -> {
+                    let next_low: u64 = middle_index + 1u64;
+                    let next_rem: u64 = high_index - next_low;
+                    match next_rem < remaining {
+                        true ->
+                            lower_bound_call_selector_loop(sorted_selectors, caller_machine_id, operation_id, callee_machine_id, next_low, high_index, next_rem),
+                        false -> low_index
+                    }
+                },
+                false -> {
+                    let next_rem: u64 = middle_index - low_index;
+                    match next_rem < remaining {
+                        true ->
+                            lower_bound_call_selector_loop(
+                                sorted_selectors,
+                                caller_machine_id,
+                                operation_id,
+                                callee_machine_id,
+                                low_index,
+                                middle_index,
+                                next_rem
+                            ),
+                        false -> low_index
+                    }
+                }
             }
         }
     }
@@ -314,7 +335,7 @@ machine scan_matching_call_selector_end_loop(
     requires selector_index <= selector_count
     ensures result <= selector_count
     ensures result >= selector_index
-    terminates?
+    terminates by selector_count - selector_index
 {
     match selector_index < selector_count {
         false -> selector_index,
@@ -342,9 +363,16 @@ public machine find_call_observation_range(
     callee_machine_id: u64
 ) -> CallObservationRange
     requires selector_count <= sorted_selectors.length
-    terminates?
 {
-    let start_index: u64 = lower_bound_call_selector_loop(sorted_selectors, caller_machine_id, operation_id, callee_machine_id, 0u64, selector_count);
+    let start_index: u64 = lower_bound_call_selector_loop(
+        sorted_selectors,
+        caller_machine_id,
+        operation_id,
+        callee_machine_id,
+        0u64,
+        selector_count,
+        selector_count
+    );
     let end_index: u64 = scan_matching_call_selector_end_loop(sorted_selectors, selector_count, caller_machine_id, operation_id, callee_machine_id, start_index);
     CallObservationRange { start_index: start_index, end_index: end_index }
 }

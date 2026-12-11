@@ -74,18 +74,33 @@ machine lower_bound_identity_loop(
     rows: @[HostAtomRow],
     lo: u64,
     hi: u64,
+    remaining: u64,
     target_id: u64
 ) -> u64
     requires lo <= hi && hi <= rows.length
-    terminates?
+    ensures result <= hi
+    terminates by remaining
 {
     transition (lo >= hi) {
         true -> lo,
         false -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
             transition (rows[mid].opaque_identity < target_id) {
-                true -> lower_bound_identity_loop(rows, mid + 1u64, hi, target_id),
-                false -> lower_bound_identity_loop(rows, lo, mid, target_id)
+                true -> {
+                    let next_lo: u64 = mid + 1u64;
+                    let next_rem: u64 = hi - next_lo;
+                    transition (next_rem < remaining) {
+                        true -> lower_bound_identity_loop(rows, next_lo, hi, next_rem, target_id),
+                        false -> lo
+                    }
+                },
+                false -> {
+                    let next_rem: u64 = mid - lo;
+                    transition (next_rem < remaining) {
+                        true -> lower_bound_identity_loop(rows, lo, mid, next_rem, target_id),
+                        false -> lo
+                    }
+                }
             }
         }
     }
@@ -101,8 +116,8 @@ machine check_lent_overlap_loop(
     changed_seg0: u64,
     changed_seg1: u64
 ) -> u8
-    requires lent_len <= lent.length
-    terminates?
+    requires lent_len <= lent.length && idx <= lent_len
+    terminates by lent_len - idx
 {
     transition (idx >= lent_len) {
         true -> SS_OK,
@@ -138,12 +153,11 @@ public machine require_guest_storage_mutation(
     changed_seg1: u64
 ) -> u8
     requires lent_len <= lent.length
-    terminates?
 {
     transition (lent_len == 0u64) {
         true -> SS_OK,
         false -> {
-            let start: u64 = lower_bound_identity_loop(lent, 0u64, lent_len, changed_id);
+            let start: u64 = lower_bound_identity_loop(lent, 0u64, lent_len, lent_len, changed_id);
             check_lent_overlap_loop(lent, lent_len, start, changed_id, changed_len, changed_seg0, changed_seg1)
         }
     }
@@ -171,8 +185,8 @@ machine invalidate_atoms_loop(
     changed_seg1: u64,
     acc: u64
 ) -> u64
-    requires atom_len <= atoms.length
-    terminates?
+    requires atom_len <= atoms.length && idx <= atom_len
+    terminates by atom_len - idx
 {
     transition (idx >= atom_len) {
         true -> acc,
@@ -211,12 +225,11 @@ public machine invalidate_host_atoms(
     changed_seg1: u64
 ) -> u64
     requires atom_len <= atoms.length
-    terminates?
 {
     transition (atom_len == 0u64) {
         true -> 0u64,
         false -> {
-            let start: u64 = lower_bound_identity_loop(atoms, 0u64, atom_len, changed_id);
+            let start: u64 = lower_bound_identity_loop(atoms, 0u64, atom_len, atom_len, changed_id);
             invalidate_atoms_loop(atoms, atom_len, start, changed_id, changed_len, changed_seg0, changed_seg1, 0u64)
         }
     }
@@ -233,8 +246,8 @@ machine export_atom_scan_loop(
     val_seg1: u64,
     saw_modified_ancestor: bool
 ) -> ExportAtomResult
-    requires atom_len <= atoms.length
-    terminates?
+    requires atom_len <= atoms.length && idx <= atom_len
+    terminates by atom_len - idx
 {
     transition (idx >= atom_len) {
         true -> {
@@ -308,7 +321,6 @@ public machine export_host_atom(
     val_seg1: u64
 ) -> ExportAtomResult
     requires atom_len <= atoms.length
-    terminates?
 {
     transition (atom_len == 0u64) {
         true -> ExportAtomResult {
@@ -318,7 +330,7 @@ public machine export_host_atom(
                 new_path_len: val_len
             },
         false -> {
-            let start: u64 = lower_bound_identity_loop(atoms, 0u64, atom_len, val_id);
+            let start: u64 = lower_bound_identity_loop(atoms, 0u64, atom_len, atom_len, val_id);
             export_atom_scan_loop(atoms, atom_len, start, val_id, val_len, val_seg0, val_seg1, false)
         }
     }
@@ -334,8 +346,8 @@ machine forward_atom_scan_loop(
     val_seg0: u64,
     val_seg1: u64
 ) -> ExportAtomResult
-    requires atom_len <= atoms.length
-    terminates?
+    requires atom_len <= atoms.length && idx <= atom_len
+    terminates by atom_len - idx
 {
     transition (idx >= atom_len) {
         true -> ExportAtomResult {
@@ -378,7 +390,6 @@ public machine forward_host_atom(
     val_seg1: u64
 ) -> ExportAtomResult
     requires atom_len <= atoms.length
-    terminates?
 {
     transition (atom_len == 0u64) {
         true -> ExportAtomResult {
@@ -388,7 +399,7 @@ public machine forward_host_atom(
                 new_path_len: val_len
             },
         false -> {
-            let start: u64 = lower_bound_identity_loop(atoms, 0u64, atom_len, val_id);
+            let start: u64 = lower_bound_identity_loop(atoms, 0u64, atom_len, atom_len, val_id);
             forward_atom_scan_loop(atoms, atom_len, start, val_id, val_len, val_seg0, val_seg1)
         }
     }

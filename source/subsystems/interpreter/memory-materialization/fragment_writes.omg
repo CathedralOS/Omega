@@ -46,7 +46,7 @@ public machine shl_u64(
     value: u64,
     shift: u64
 ) -> u64
-    terminates?
+    terminates by shift
 {
     transition (shift == 0u64 || value == 0u64) {
         true -> value,
@@ -219,7 +219,7 @@ machine read_container_le_loop(
     remaining: u64,
     acc: u64
 ) -> u64
-    terminates?
+    terminates by remaining
 {
     transition (remaining == 0u64 || acc > 72057594037927935u64) {
         true -> acc,
@@ -249,7 +249,8 @@ machine read_container_be_loop(
     idx: u64,
     acc: u64
 ) -> u64
-    terminates?
+    requires idx <= byte_len
+    terminates by byte_len - idx
 {
     transition (idx >= byte_len || acc > 72057594037927935u64) {
         true -> acc,
@@ -277,9 +278,7 @@ public machine read_container(
     start: u64,
     byte_len: u64,
     byte_order: u8
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition (byte_order == BYTE_ORDER_LITTLE) {
         true -> read_container_le_loop(bytes, start, byte_len, 0u64),
         false -> read_container_be_loop(bytes, start, byte_len, 0u64, 0u64)
@@ -293,7 +292,8 @@ machine write_container_le_loop(
     idx: u64,
     value: u64
 )
-    terminates?
+    requires idx <= byte_len
+    terminates by byte_len - idx
 {
     transition (idx >= byte_len) {
         true -> {
@@ -324,7 +324,7 @@ machine write_container_be_loop(
     remaining: u64,
     value: u64
 )
-    terminates?
+    terminates by remaining
 {
     transition (remaining == 0u64) {
         true -> {
@@ -357,9 +357,7 @@ public machine write_container(
     byte_len: u64,
     byte_order: u8,
     value: u64
-)
-    terminates?
-{
+) {
     transition (byte_order == BYTE_ORDER_LITTLE) {
         true -> write_container_le_loop(bytes, start, byte_len, 0u64, value),
         false -> write_container_be_loop(bytes, start, byte_len, value)
@@ -373,9 +371,7 @@ public machine apply_fragment(
     byte_order: u8,
     fragment: ScalarFragment,
     source_value: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     transition (materialization_len > bytes.length || !validate_fragment(materialization_len, fragment)) {
         true -> false,
         false -> {
