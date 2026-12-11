@@ -142,3 +142,47 @@ public machine should_skip_borrowed_storage_byte_loan(
 ) -> bool {
     is_borrowed_storage_parameter && has_stored_reference_access && !has_borrowed_storage_ceiling
 }
+
+// Zero-allocation bitmask uniqueness check for <= 64 storage arguments
+// (mirrors `byte_buffers.rs` storage-argument deduplication).
+machine storage_arguments_unique_mask_loop(
+    storage_arguments: @[u64],
+    argument_count: u64,
+    argument_position: u64,
+    parameter_count: u64,
+    seen_mask: u64
+) -> bool
+    requires argument_count <= storage_arguments.length
+    requires argument_position <= argument_count
+    requires parameter_count <= 64u64
+    terminates by argument_count - argument_position
+{
+    match argument_position < argument_count {
+        false -> true,
+        true -> {
+            let parameter_index: u64 = storage_arguments[argument_position];
+            match parameter_index < parameter_count {
+                false -> false,
+                true -> {
+                    let bit: u64 = 1u64 << parameter_index;
+                    match (seen_mask & bit) != 0u64 {
+                        true -> false,
+                        false ->
+                            storage_arguments_unique_mask_loop(storage_arguments, argument_count, argument_position + 1u64, parameter_count, seen_mask | bit)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine storage_arguments_are_unique_in_bounds(
+    storage_arguments: @[u64],
+    argument_count: u64,
+    parameter_count: u64
+) -> bool
+    requires argument_count <= storage_arguments.length
+    requires parameter_count <= 64u64
+{
+    storage_arguments_unique_mask_loop(storage_arguments, argument_count, 0u64, parameter_count, 0u64)
+}

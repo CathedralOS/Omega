@@ -181,7 +181,9 @@ impl TerminalExecution<'_> {
                     }
                 }
                 if value.projected_qualifications.len() > 1 {
-                    value.projected_qualifications.sort();
+                    if !value.projected_qualifications.is_sorted() {
+                        value.projected_qualifications.sort_unstable();
+                    }
                     value.projected_qualifications.dedup();
                 }
             }
@@ -200,6 +202,7 @@ impl TerminalExecution<'_> {
                 } else {
                     let types = self.structural_types();
                     let cases = self.array_initialization.cases(&self.structural_cases);
+                    let projected_sorted = value.projected_qualifications.is_sorted();
                     let mut receiving = Vec::with_capacity(result.projected_qualifications.len());
                     for row in &result.projected_qualifications {
                         if crate::boundary::structural_inputs::case_membership::case_projection_in_value_is_active(
@@ -208,7 +211,12 @@ impl TerminalExecution<'_> {
                             &cases,
                             &row.path,
                         )? {
-                            if !value.projected_qualifications.contains(row) {
+                            let present = if projected_sorted {
+                                value.projected_qualifications.binary_search(row).is_ok()
+                            } else {
+                                value.projected_qualifications.contains(row)
+                            };
+                            if !present {
                                 return Err(malformed());
                             }
                             receiving.push(row.clone());

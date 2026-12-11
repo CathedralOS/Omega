@@ -544,4 +544,12 @@ public machine test_byte_buffers_companion_admission_and_effective_access()
     require_true(|bb|::should_skip_borrowed_storage_byte_loan(true, true, false));
     require_true(!|bb|::should_skip_borrowed_storage_byte_loan(true, true, true));
     require_true(!|bb|::should_skip_borrowed_storage_byte_loan(false, true, false));
+
+    // Bitmask uniqueness & bounds check for storage arguments.
+    let unique_args: [u64; 3] = [4u64, 0u64, 2u64];
+    let duplicate_args: [u64; 3] = [1u64, 3u64, 1u64];
+    let out_of_range_args: [u64; 2] = [0u64, 5u64];
+    require_true(|bb|::storage_arguments_are_unique_in_bounds(@unique_args[..], 3u64, 5u64));
+    require_true(!|bb|::storage_arguments_are_unique_in_bounds(@duplicate_args[..], 3u64, 5u64));
+    require_true(!|bb|::storage_arguments_are_unique_in_bounds(@out_of_range_args[..], 2u64, 5u64));
 }

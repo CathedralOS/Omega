@@ -207,7 +207,9 @@ impl ResultClaimOrigin {
                 expected.push(establishment.domain);
             }
         }
-        expected.sort();
+        if !expected.is_sorted() {
+            expected.sort_unstable();
+        }
         result.qualifications == expected
     }
 
@@ -231,7 +233,9 @@ impl ResultClaimOrigin {
             let mut expected = Vec::with_capacity(declared.len() + preserved.len());
             expected.extend_from_slice(declared);
             expected.extend_from_slice(preserved);
-            expected.sort();
+            if !expected.is_sorted() {
+                expected.sort_unstable();
+            }
             expected.dedup();
             result.projected_qualifications == expected
         }
