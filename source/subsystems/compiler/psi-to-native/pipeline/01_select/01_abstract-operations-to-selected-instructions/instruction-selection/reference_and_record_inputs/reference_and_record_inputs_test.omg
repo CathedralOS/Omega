@@ -1,0 +1,90 @@
+use reference_and_record_inputs.omg as rri;
+
+public trait ReferenceAndRecordInputsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_record_field_layout_and_descriptor_readability()
+    satisfies ReferenceAndRecordInputsTests::run
+    crashes? Trap
+{
+    // Field 0: 1 byte at offset 0 -> next_cursor = 1.
+    let f0: |rri|::FieldStepResult = |rri|::place_record_field_offset(0u64, |rri|::FieldLayoutMode::NaturalAligned, 0u64, 1u64, 1u64, 16u64);
+    assert_true(f0.valid && f0.field_offset == 0u64 && f0.next_cursor == 1u64);
+
+    // Field 1: 8-byte aligned after cursor=1 -> offset 8, next_cursor = 16.
+    let f1: |rri|::FieldStepResult = |rri|::place_record_field_offset(f0.next_cursor, |rri|::FieldLayoutMode::NaturalAligned, 0u64, 8u64, 8u64, 16u64);
+    assert_true(f1.valid && f1.field_offset == 8u64 && f1.next_cursor == 16u64);
+
+    // Exceeding record_total_bytes rejected.
+    let f_over: |rri|::FieldStepResult = |rri|::place_record_field_offset(16u64, |rri|::FieldLayoutMode::NaturalAligned, 0u64, 4u64, 4u64, 16u64);
+    assert_true(!f_over.valid);
+
+    // Authored direct offset bypasses alignment cursor.
+    let f_dir: |rri|::FieldStepResult = |rri|::place_record_field_offset(1u64, |rri|::FieldLayoutMode::AuthoredDirectOffset, 2u64, 4u64, 8u64, 16u64);
+    assert_true(f_dir.valid && f_dir.field_offset == 2u64 && f_dir.next_cursor == 6u64);
+
+    assert_true(|rri|::package_reference_slot_compatible(16u64, 8u64, 8u64, 8u64));
+    assert_true(|rri|::package_reference_slot_compatible(16u64, 8u64, 16u64, 8u64));
+    assert_true(!|rri|::package_reference_slot_compatible(8u64, 8u64, 8u64, 8u64));
+
+    assert_true(|rri|::descriptor_field_is_readable(|rri|::BorrowAccessKind::SharedBorrow, |rri|::MultiplicityKind::Unrestricted, false));
+    assert_true(|rri|::descriptor_field_is_readable(|rri|::BorrowAccessKind::MutableBorrow, |rri|::MultiplicityKind::Affine, false));
+    assert_true(|rri|::descriptor_field_is_readable(|rri|::BorrowAccessKind::MutableBorrow, |rri|::MultiplicityKind::Unrestricted, true));
+    assert_true(!|rri|::descriptor_field_is_readable(|rri|::BorrowAccessKind::MutableBorrow, |rri|::MultiplicityKind::Unrestricted, false));
+    assert_true(!|rri|::descriptor_field_is_readable(|rri|::BorrowAccessKind::WriteOnlyBorrow, |rri|::MultiplicityKind::Affine, true));
+}
+
+public machine test_address_joins_owner_loans_and_codec_lattice()
+    satisfies ReferenceAndRecordInputsTests::run
+    crashes? Trap
+{
+    let sc: |rri|::CarrierShape = |rri|::address_join_carrier_shape(true);
+    assert_true(sc.byte_size == 16u64 && sc.alignment == 8u64);
+    let st: |rri|::CarrierShape = |rri|::address_join_carrier_shape(false);
+    assert_true(st.byte_size == 8u64 && st.alignment == 8u64);
+
+    assert_true(|rri|::address_join_storage_bytes(true, true, true, 4u64, 32u64) == 8u64);
+    assert_true(|rri|::address_join_storage_bytes(false, true, true, 4u64, 32u64) == 16u64);
+    assert_true(|rri|::address_join_storage_bytes(false, false, true, 4u64, 32u64) == 4u64);
+    assert_true(|rri|::address_join_storage_bytes(false, false, false, 0u64, 32u64) == 32u64);
+
+    assert_true(|rri|::bounded_owner_loan_eligible(true, true, true, false, |rri|::MultiplicityKind::Unrestricted, false));
+    assert_true(!|rri|::bounded_owner_loan_eligible(true, true, true, false, |rri|::MultiplicityKind::Linear, false));
+    assert_true(!|rri|::bounded_owner_loan_eligible(false, true, true, false, |rri|::MultiplicityKind::Unrestricted, false));
+
+    let c0: |rri|::CodecLatticeState = |rri|::CodecLatticeState { kind: |rri|::CodecLatticeKind::Unset, codec_id: 0u64 };
+    let c1: |rri|::CodecLatticeState = |rri|::merge_uniform_codec(c0, 42u64);
+    let c2: |rri|::CodecLatticeState = |rri|::merge_uniform_codec(c1, 42u64);
+    match c2.kind {
+        |rri|::CodecLatticeKind::Uniform -> {
+            assert_true(c2.codec_id == 42u64);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    let c3: |rri|::CodecLatticeState = |rri|::merge_uniform_codec(c2, 99u64);
+    match c3.kind {
+        |rri|::CodecLatticeKind::Conflict -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}

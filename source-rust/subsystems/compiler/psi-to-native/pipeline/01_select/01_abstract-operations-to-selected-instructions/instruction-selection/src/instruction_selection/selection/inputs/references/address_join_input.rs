@@ -60,16 +60,17 @@ pub(crate) fn projection(
     {
         return None;
     }
+    let owner_loan = structural_storage_queries::owner_loans::is_bounded_owner_loan_in(
+        parameter,
+        source.geometry(),
+    );
     let owner_home = || {
         let (_, result) = crate::instruction_selection::selection::aggregate_result_input::home(
             source,
             argument.place,
         )?;
         (argument.path.is_empty()
-            && structural_storage_queries::owner_loans::is_bounded_owner_loan_in(
-                parameter,
-                source.geometry(),
-            )
+            && owner_loan
             && result.structural_type == parameter.structural_type
             && result.claims.is_empty()
             && result.multiplicity != terminal_psi::StructuralMultiplicity::Linear
@@ -104,10 +105,6 @@ pub(crate) fn projection(
     {
         return None;
     }
-    let owner_loan = structural_storage_queries::owner_loans::is_bounded_owner_loan_in(
-        parameter,
-        source.geometry(),
-    );
     let formal = crate::instruction_selection::selection::arrival_parameter_input::parameter(
         source,
         argument.place,
