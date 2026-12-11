@@ -1637,9 +1637,9 @@ pub fn run(args: &[String]) -> Result<(), u8> {
     let mut cli_override: Option<PathBuf> = None;
     let mut target = host_target().to_owned();
 
-    let mut i = 0;
-    while i < args.len() {
-        match args[i].as_str() {
+    let mut argument_index = 0;
+    while argument_index < args.len() {
+        match args[argument_index].as_str() {
             "-h" | "--help" => {
                 println!(
                     "usage: cargo xtask sample-gate [--filter <paths-or-fragments>] [--exact] [--facts | --facts-core] [--programs-only] [--target <target>] [--cli <path>] [--jobs <n>] [--check-only | --source-only] [--no-cache] [--out <file.json>]\n       cargo xtask sample-gate --summarize <file.json>"
@@ -1648,7 +1648,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
             }
             "--no-cache" => use_cache = false,
             "--check-only" | "--source-only" => {
-                let selected = if args[i] == "--check-only" {
+                let selected = if args[argument_index] == "--check-only" {
                     GateMode::CheckOnly
                 } else {
                     GateMode::SourceOnly
@@ -1664,9 +1664,9 @@ pub fn run(args: &[String]) -> Result<(), u8> {
             "--facts-core" => facts_core_only = true,
             "--programs-only" => programs_only = true,
             "--jobs" => {
-                i += 1;
+                argument_index += 1;
                 jobs = args
-                    .get(i)
+                    .get(argument_index)
                     .and_then(|value| value.parse().ok())
                     .filter(|jobs: &usize| *jobs > 0)
                     .ok_or_else(|| {
@@ -1675,35 +1675,38 @@ pub fn run(args: &[String]) -> Result<(), u8> {
                     })?;
             }
             "--out" => {
-                i += 1;
-                out = Some(PathBuf::from(args.get(i).ok_or_else(|| {
-                    eprintln!("sample-gate: --out requires a path");
-                    2u8
-                })?));
+                argument_index += 1;
+                out = Some(PathBuf::from(args.get(argument_index).ok_or_else(
+                    || {
+                        eprintln!("sample-gate: --out requires a path");
+                        2u8
+                    },
+                )?));
             }
             "--filter" => {
-                i += 1;
-                let val = args.get(i).ok_or_else(|| {
+                argument_index += 1;
+                let filter_value = args.get(argument_index).ok_or_else(|| {
                     eprintln!("sample-gate: --filter requires a value");
                     2u8
                 })?;
                 filters.extend(
-                    val.split(',')
+                    filter_value
+                        .split(',')
                         .map(str::trim)
                         .filter(|s| !s.is_empty())
                         .map(str::to_owned),
                 );
             }
             "--target" => {
-                i += 1;
-                target = args.get(i).cloned().ok_or_else(|| {
+                argument_index += 1;
+                target = args.get(argument_index).cloned().ok_or_else(|| {
                     eprintln!("sample-gate: --target requires a value");
                     2u8
                 })?;
             }
             "--cli" => {
-                i += 1;
-                let path = args.get(i).ok_or_else(|| {
+                argument_index += 1;
+                let path = args.get(argument_index).ok_or_else(|| {
                     eprintln!("sample-gate: --cli requires a path");
                     2u8
                 })?;
@@ -1714,7 +1717,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
                 return Err(2);
             }
         }
-        i += 1;
+        argument_index += 1;
     }
 
     let search_root = if facts_core_only || facts_only {
