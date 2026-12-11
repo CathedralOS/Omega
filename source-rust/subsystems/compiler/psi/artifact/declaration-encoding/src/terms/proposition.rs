@@ -208,6 +208,7 @@ fn write_identity(
                         writer.bytes(selection);
                     }
                 }
+                writer.reserve(4usize.saturating_add(arguments.len().saturating_mul(4)));
                 writer.len("clause arguments", arguments.len())?;
                 for &argument in arguments {
                     writer.u32(argument);
@@ -235,6 +236,7 @@ fn write_identity(
                 if let Some(case) = case {
                     writer.id(*case);
                 }
+                writer.reserve(4usize.saturating_add(arguments.len().saturating_mul(4)));
                 writer.len("clause arguments", arguments.len())?;
                 for &argument in arguments {
                     writer.u32(argument);
@@ -266,7 +268,12 @@ fn read_identity(
 ) -> Result<semantic_vocabulary::ClauseIdentity, CodecError> {
     use semantic_vocabulary::{ClauseCarrier, ClauseIdentity, ClauseOperand, ClauseValue};
     let count = bounded_count(reader, 2)?;
-    let mut values = Vec::with_capacity(count);
+    let mut values = Vec::new();
+    if count > 0 {
+        values
+            .try_reserve_exact(count)
+            .map_err(|_| CodecError::CollectionTooLong("clause operands"))?;
+    }
     for _ in 0..count {
         let carrier = match reader.u8()? {
             1 => ClauseCarrier::Scalar(crate::terms::scalar_types::decode_scalar_type(reader)?),
@@ -285,8 +292,17 @@ fn read_identity(
             4 => ClauseOperand::FloatMeaning(MeaningValue::read(reader)?),
             5 => {
                 let declaration = semantic_vocabulary::ClauseDeclaration::Selected(reader.array()?);
-                let count = bounded_count(reader, 4)?;
-                let arguments = (0..count).map(|_| reader.u32()).collect::<Result<_, _>>()?;
+                let argument_count = bounded_count(reader, 4)?;
+                let mut arguments = Vec::new();
+                if argument_count > 0 {
+                    let raw_bytes = reader.take(argument_count * 4)?;
+                    arguments
+                        .try_reserve_exact(argument_count)
+                        .map_err(|_| CodecError::CollectionTooLong("clause arguments"))?;
+                    for chunk in raw_bytes.as_chunks::<4>().0 {
+                        arguments.push(u32::from_le_bytes(*chunk));
+                    }
+                }
                 ClauseOperand::Application {
                     declaration,
                     arguments,

@@ -17,15 +17,13 @@ public trait InvocationsTests {
     machine run(
         bufs: @mutable InvocationsTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data InvocationsTestFn = machine(bufs: @mutable InvocationsTestBufs) crashes? Trap terminates?;
+public data InvocationsTestFn = machine(bufs: @mutable InvocationsTestBufs) crashes? Trap;
 
 public machine with_invocations_bufs<const Test: InvocationsTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: InvocationsTestBufs;
     Test(@mutable bufs);
@@ -51,7 +49,6 @@ public machine test_unknown_contents_and_invalid_tag_8_refused(
 )
     satisfies InvocationsTests::run
     crashes? Trap
-    terminates?
 {
     let zs: |pl|::ScalarTypeWire = |pl|::ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 };
     let unknown: |inv|::ResolvedPathSegWire = |inv|::ResolvedPathSegWire {
@@ -95,7 +92,7 @@ machine verify_all_prefixes_fail(
 )
     requires prefix <= total_len && total_len <= buf.length
     crashes? Trap
-    terminates?
+    terminates by total_len - prefix
 {
     transition prefix < total_len {
         true -> {
@@ -113,7 +110,6 @@ public machine test_callable_invocations_canonical_round_trip_and_truncations(
 )
     satisfies InvocationsTests::run
     crashes? Trap
-    terminates?
 {
     let zs: |pl|::ScalarTypeWire = |pl|::ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 };
     let bool_sc: |pl|::ScalarTypeWire = |pl|::ScalarTypeWire {

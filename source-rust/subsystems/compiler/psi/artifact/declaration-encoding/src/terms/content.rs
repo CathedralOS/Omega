@@ -171,6 +171,7 @@ pub fn encode_content_term(writer: &mut Writer, term: &ContentTerm) -> Result<()
         ContentTerm::Projection { .. } => encode_content_projection(writer, term),
         ContentTerm::Separate(terms) => {
             writer.u8(2);
+            writer.reserve(4usize.saturating_add(terms.len().saturating_mul(30)));
             writer.len("separated content terms", terms.len())?;
             for term in terms {
                 encode_content_projection(writer, term)?;
