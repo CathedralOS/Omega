@@ -1,0 +1,297 @@
+// Stage 05 source-record semantic reference resolution, static machine sampler
+// selection, and record operation schema verification (`read/storage/source_records/source_records.rs`).
+
+public const SR_OK: u64 = 0u64;
+public const SR_MALFORMED: u64 = 1u64;
+public const SR_REJECTED: u64 = 2u64;
+public const SR_UNSERVED: u64 = 3u64;
+
+public const SYM_MACHINE: u64 = 0u64;
+public const SYM_STATE: u64 = 1u64;
+public const SYM_MACHINE_PARAM: u64 = 2u64;
+public const SYM_TYPE_PARAM: u64 = 3u64;
+public const SYM_CONFORMANCE: u64 = 4u64;
+public const SYM_OTHER: u64 = 5u64;
+
+public const OP_ARG_NAMED: u64 = 0u64;
+public const OP_ARG_GENERIC: u64 = 1u64;
+public const OP_ARG_OTHER: u64 = 2u64;
+
+public data SemanticRefResult [copy] {
+    status: u64;
+    reference: u64;
+}
+
+public data StorageLayoutArgs [copy] {
+    present: bool;
+    semantic_type: u64;
+    semantic_identity: u64;
+    application_identity: u64;
+}
+
+public data PlanLayoutInfo [copy] {
+    present: bool;
+    semantic_type: u64;
+    semantic_identity: u64;
+    application_identity: u64;
+}
+
+public data FormalTypeRef [copy] {
+    valid: bool;
+    handle: u64;
+    identity: u64;
+}
+
+public data SamplerOperand [copy] {
+    operand_ok: bool;
+    is_const_literal: bool;
+    symbol_valid: bool;
+    symbol_id: u64;
+    has_type_ref: bool;
+    has_application: bool;
+    has_evidence_projection: bool;
+    symbol_kind: u64;
+    param_found: bool;
+    param_is_machine: bool;
+    param_is_structural: bool;
+    machine_found: bool;
+    machine_symbol: u64;
+    machine_has_type_params: bool;
+    entry_found: bool;
+    entry_symbol: u64;
+    contracts_complete: bool;
+    machine_contract_count: u64;
+    entry_contract_count: u64;
+    has_requires_premise: bool;
+    return_ref: FormalTypeRef;
+}
+
+public data SamplerResult [copy] {
+    status: u64;
+    symbol_id: u64;
+}
+
+public data RecordOpArg [copy] {
+    kind: u64;
+    symbol_valid: bool;
+    symbol_kind: u64;
+    schema_ok: bool;
+    scope_admits: bool;
+    conformance_found: bool;
+    conformance_param_count: u64;
+    conformance_lifetime_count: u64;
+    supplied_arg_count: u64;
+    supplied_lifetime_count: u64;
+    has_applied_schema: bool;
+    schema_has_parameters: bool;
+    invocation_ok: bool;
+    same_application: bool;
+}
+
+public machine semantic_reference_with_plan(
+    reference_available: bool,
+    reference: u64,
+    storage: StorageLayoutArgs,
+    plan: PlanLayoutInfo
+) -> SemanticRefResult {
+    match !reference_available {
+        true -> SemanticRefResult { status: SR_MALFORMED, reference: 0u64 },
+        false ->
+            match !storage.present && !plan.present {
+                true -> SemanticRefResult { status: SR_OK, reference: reference },
+                false ->
+                    match storage.present && plan.present {
+                        true ->
+                            match storage.semantic_identity == plan.semantic_identity && storage.application_identity == plan.application_identity {
+                                true -> SemanticRefResult { status: SR_OK, reference: plan.semantic_type },
+                                false -> SemanticRefResult { status: SR_MALFORMED, reference: 0u64 }
+                            },
+                        false ->
+                            match storage.present && !plan.present {
+                                true -> SemanticRefResult { status: SR_OK, reference: storage.semantic_type },
+                                false -> SemanticRefResult { status: SR_MALFORMED, reference: 0u64 }
+                            }
+                    }
+            }
+    }
+}
+
+// Fast-path handle identity check: verify validity first, then accept equal handles
+// in O(1) before comparing normalized scope identities.
+public machine same_formal_type(
+    selected: FormalTypeRef,
+    declared: FormalTypeRef
+) -> bool {
+    selected.valid && declared.valid && (selected.handle == declared.handle || selected.identity == declared.identity)
+}
+
+public machine formals_match_loop(
+    supplied: @[FormalTypeRef],
+    declared: @[FormalTypeRef],
+    idx: u64
+) -> bool
+    requires supplied.length == declared.length
+    requires idx <= supplied.length
+    terminates by supplied.length - idx
+{
+    match idx >= supplied.length {
+        true -> true,
+        false ->
+            match same_formal_type(supplied[idx], declared[idx]) {
+                true -> formals_match_loop(supplied, declared, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+public machine signature_matches(
+    supplied_formals: @[FormalTypeRef],
+    supplied_return: FormalTypeRef,
+    declared_formals: @[FormalTypeRef],
+    declared_return: FormalTypeRef
+) -> bool {
+    match supplied_formals.length != declared_formals.length {
+        true -> false,
+        false -> formals_match_loop(supplied_formals, declared_formals, 0u64) && same_formal_type(supplied_return, declared_return)
+    }
+}
+
+public machine selected_sampler(
+    op: SamplerOperand,
+    supplied_formals: @[FormalTypeRef],
+    declared_formals: @[FormalTypeRef],
+    declared_return: FormalTypeRef
+) -> SamplerResult {
+    match !op.operand_ok {
+        true -> SamplerResult { status: SR_MALFORMED, symbol_id: 0u64 },
+        false ->
+            match op.is_const_literal || (!op.symbol_valid && op.has_type_ref) {
+                true -> SamplerResult { status: SR_REJECTED, symbol_id: 0u64 },
+                false ->
+                    match !op.symbol_valid {
+                        true -> SamplerResult { status: SR_MALFORMED, symbol_id: 0u64 },
+                        false ->
+                            match op.has_application || op.has_evidence_projection {
+                                true -> SamplerResult { status: SR_UNSERVED, symbol_id: 0u64 },
+                                false ->
+                                    match op.symbol_kind == SYM_MACHINE_PARAM {
+                                        true ->
+                                            match !op.param_found || !op.param_is_machine {
+                                                true -> SamplerResult { status: SR_MALFORMED, symbol_id: 0u64 },
+                                                false ->
+                                                    match !op.param_is_structural {
+                                                        true -> SamplerResult { status: SR_UNSERVED, symbol_id: 0u64 },
+                                                        false ->
+                                                            match signature_matches(supplied_formals, op.return_ref, declared_formals, declared_return) {
+                                                                true -> SamplerResult { status: SR_OK, symbol_id: op.symbol_id },
+                                                                false -> SamplerResult { status: SR_REJECTED, symbol_id: 0u64 }
+                                                            }
+                                                    }
+                                            },
+                                        false ->
+                                            match op.symbol_kind != SYM_MACHINE && op.symbol_kind != SYM_STATE {
+                                                true -> SamplerResult { status: SR_REJECTED, symbol_id: 0u64 },
+                                                false ->
+                                                    match !op.machine_found {
+                                                        true -> SamplerResult { status: SR_MALFORMED, symbol_id: 0u64 },
+                                                        false ->
+                                                            match op.machine_has_type_params {
+                                                                true -> SamplerResult { status: SR_REJECTED, symbol_id: 0u64 },
+                                                                false ->
+                                                                    match !op.entry_found {
+                                                                        true -> SamplerResult { status: SR_MALFORMED, symbol_id: 0u64 },
+                                                                        false ->
+                                                                            match op.symbol_id != op.machine_symbol && op.symbol_id != op.entry_symbol {
+                                                                                true -> SamplerResult { status: SR_REJECTED, symbol_id: 0u64 },
+                                                                                false ->
+                                                                                    match !signature_matches(
+                                                                                            supplied_formals,
+                                                                                            op.return_ref,
+                                                                                            declared_formals,
+                                                                                            declared_return
+                                                                                        ) {
+                                                                                        true -> SamplerResult { status: SR_REJECTED, symbol_id: 0u64 },
+                                                                                        false ->
+                                                                                            match !op.contracts_complete {
+                                                                                                true -> SamplerResult { status: SR_MALFORMED, symbol_id: 0u64 },
+                                                                                                false ->
+                                                                                                    // O(1) empty-contract fast path before scanning premises.
+                                                                                                    match op.machine_contract_count == 0u64 && op.entry_contract_count == 0u64 {
+                                                                                                        true ->
+                                                                                                            SamplerResult {
+                                                                                                                status: SR_OK,
+                                                                                                                symbol_id: op.machine_symbol
+                                                                                                            },
+                                                                                                        false ->
+                                                                                                            match op.has_requires_premise {
+                                                                                                                true ->
+                                                                                                                    SamplerResult {
+                                                                                                                        status: SR_UNSERVED,
+                                                                                                                        symbol_id: 0u64
+                                                                                                                    },
+                                                                                                                false ->
+                                                                                                                    SamplerResult {
+                                                                                                                        status: SR_OK,
+                                                                                                                        symbol_id: op.machine_symbol
+                                                                                                                    }
+                                                                                                            }
+                                                                                                    }
+                                                                                            }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine check_record_operations(
+    arg: RecordOpArg
+) -> u64 {
+    match arg.kind == OP_ARG_NAMED {
+        true ->
+            match !arg.schema_ok {
+                true -> SR_REJECTED,
+                false ->
+                    match arg.symbol_kind == SYM_TYPE_PARAM && !arg.scope_admits {
+                        true -> SR_UNSERVED,
+                        false -> SR_OK
+                    }
+            },
+        false ->
+            match arg.kind == OP_ARG_GENERIC {
+                true ->
+                    match !arg.conformance_found {
+                        true ->
+                            match !arg.symbol_valid || arg.symbol_kind == SYM_CONFORMANCE {
+                                true -> SR_MALFORMED,
+                                false -> SR_REJECTED
+                            },
+                        false ->
+                            match arg.supplied_lifetime_count != arg.conformance_lifetime_count || arg.supplied_arg_count != arg.conformance_param_count {
+                                true -> SR_REJECTED,
+                                false ->
+                                    match !arg.has_applied_schema {
+                                        true -> SR_MALFORMED,
+                                        false ->
+                                            match arg.schema_has_parameters && (arg.conformance_param_count != 0u64 || arg.conformance_lifetime_count != 0u64)
+                                                    && !arg.invocation_ok {
+                                                true -> SR_MALFORMED,
+                                                false ->
+                                                    match arg.same_application {
+                                                        true -> SR_OK,
+                                                        false -> SR_REJECTED
+                                                    }
+                                            }
+                                    }
+                            }
+                    },
+                false -> SR_REJECTED
+            }
+    }
+}
