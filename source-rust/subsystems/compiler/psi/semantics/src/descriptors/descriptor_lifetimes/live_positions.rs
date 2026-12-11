@@ -5,13 +5,27 @@ use super::lifetimes::root_bit;
 use super::{DescriptorFlowStep, DescriptorLocation, DescriptorPosition, FlowPredecessors};
 use arena::BuildIndexHasher;
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
+use std::hash::BuildHasher;
 
 const SMALL_LOC_LINEAR_LIMIT: usize = 8;
+const LOCATION_TABLE_INITIAL_CAPACITY: usize = 32;
+const EMPTY_LOCATION_BUCKET: u32 = u32::MAX;
 
 const OCC_EMPTY_KEY: u64 = u64::MAX;
 const OCC_INITIAL_CAPACITY: usize = 64;
 const SCRATCH_RETENTION_LIMIT: usize = 16_384;
+
+#[inline]
+fn hash_location(location: &DescriptorLocation) -> u64 {
+    BuildIndexHasher.hash_one(location)
+}
+
+#[inline]
+fn location_bucket_slot(hash: u64, mask: usize) -> usize {
+    let mixed = hash.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    ((mixed ^ (mixed >> 32)) as usize) & mask
+}
 
 #[inline]
 fn occ_key(pos_idx: u32, loc_idx: u32) -> u64 {
@@ -35,7 +49,11 @@ struct LivePositionsScratch {
     occ_count: usize,
     locs: Vec<DescriptorLocation>,
     loc_root_bits: Vec<u64>,
-    loc_ids: HashMap<DescriptorLocation, u32, BuildIndexHasher>,
+    loc_hashes: Vec<u64>,
+    /// Flat open-addressing index table mapping location hashes to dense indices
+    /// in `locs` without cloning `DescriptorLocation` into a separate map.
+    loc_buckets: Vec<u32>,
+    loc_table_active: bool,
     derived: Vec<DescriptorLocation>,
     occ_pos: Vec<u32>,
     occ_loc: Vec<u32>,
@@ -62,7 +80,9 @@ impl LivePositionsScratch {
             occ_count: 0,
             locs: Vec::new(),
             loc_root_bits: Vec::new(),
-            loc_ids: HashMap::with_hasher(BuildIndexHasher),
+            loc_hashes: Vec::new(),
+            loc_buckets: Vec::new(),
+            loc_table_active: false,
             derived: Vec::new(),
             occ_pos: Vec::new(),
             occ_loc: Vec::new(),
@@ -83,7 +103,11 @@ impl LivePositionsScratch {
     fn reset(&mut self, pos_count: usize) {
         self.locs.clear();
         self.loc_root_bits.clear();
-        self.loc_ids.clear();
+        self.loc_hashes.clear();
+        if self.loc_table_active {
+            self.loc_buckets.fill(EMPTY_LOCATION_BUCKET);
+            self.loc_table_active = false;
+        }
         self.derived.clear();
         self.occ_pos.clear();
         self.occ_loc.clear();
@@ -117,12 +141,20 @@ impl LivePositionsScratch {
     fn release_oversized(&mut self) {
         self.locs.clear();
         self.loc_root_bits.clear();
-        self.loc_ids.clear();
+        self.loc_hashes.clear();
+        if self.loc_table_active {
+            self.loc_buckets.fill(EMPTY_LOCATION_BUCKET);
+            self.loc_table_active = false;
+        }
         self.derived.clear();
         if self.locs.capacity() > SCRATCH_RETENTION_LIMIT {
             self.locs = Vec::new();
             self.loc_root_bits = Vec::new();
-            self.loc_ids = HashMap::with_hasher(BuildIndexHasher);
+            self.loc_hashes = Vec::new();
+        }
+        if self.loc_buckets.capacity() > SCRATCH_RETENTION_LIMIT {
+            self.loc_buckets = Vec::new();
+            self.loc_table_active = false;
         }
         if self.derived.capacity() > SCRATCH_RETENTION_LIMIT {
             self.derived = Vec::new();
@@ -174,8 +206,95 @@ impl LivePositionsScratch {
         self.occ_vals = new_vals;
     }
 
+    fn grow_location_table(&mut self, new_capacity: usize) {
+        debug_assert!(new_capacity.is_power_of_two());
+        let mut new_buckets = vec![EMPTY_LOCATION_BUCKET; new_capacity];
+        let mask = new_capacity - 1;
+        for (location_index, &hash) in self.loc_hashes.iter().enumerate() {
+            let mut bucket_index = location_bucket_slot(hash, mask);
+            while new_buckets[bucket_index] != EMPTY_LOCATION_BUCKET {
+                bucket_index = (bucket_index + 1) & mask;
+            }
+            new_buckets[bucket_index] = location_index as u32;
+        }
+        self.loc_buckets = new_buckets;
+        self.loc_table_active = true;
+    }
+
+    fn activate_location_table(&mut self) {
+        self.loc_hashes.clear();
+        self.loc_hashes.reserve(self.locs.len());
+        for existing in &self.locs {
+            self.loc_hashes.push(hash_location(existing));
+        }
+        let needed_capacity = (self.locs.len() * 2)
+            .next_power_of_two()
+            .max(LOCATION_TABLE_INITIAL_CAPACITY);
+        if self.loc_buckets.len() >= needed_capacity {
+            self.loc_buckets.fill(EMPTY_LOCATION_BUCKET);
+            let mask = self.loc_buckets.len() - 1;
+            for (location_index, &hash) in self.loc_hashes.iter().enumerate() {
+                let mut bucket_index = location_bucket_slot(hash, mask);
+                while self.loc_buckets[bucket_index] != EMPTY_LOCATION_BUCKET {
+                    bucket_index = (bucket_index + 1) & mask;
+                }
+                self.loc_buckets[bucket_index] = location_index as u32;
+            }
+            self.loc_table_active = true;
+        } else {
+            self.grow_location_table(needed_capacity);
+        }
+    }
+
+    fn find_location_bucket(&mut self, location: &DescriptorLocation) -> Result<u32, (u64, usize)> {
+        if (self.locs.len() + 1) * 2 > self.loc_buckets.len() {
+            let new_capacity = (self.loc_buckets.len() * 2).max(LOCATION_TABLE_INITIAL_CAPACITY);
+            self.grow_location_table(new_capacity);
+        }
+        let hash = hash_location(location);
+        let mask = self.loc_buckets.len() - 1;
+        let mut bucket_index = location_bucket_slot(hash, mask);
+        loop {
+            let slot = self.loc_buckets[bucket_index];
+            if slot == EMPTY_LOCATION_BUCKET {
+                return Err((hash, bucket_index));
+            }
+            let entry_index = slot as usize;
+            if self.loc_hashes[entry_index] == hash && self.locs[entry_index] == *location {
+                return Ok(slot);
+            }
+            bucket_index = (bucket_index + 1) & mask;
+        }
+    }
+
+    fn intern_loc_ref(&mut self, location: &DescriptorLocation) -> u32 {
+        if !self.loc_table_active {
+            if let Some(id) = self.locs.iter().position(|existing| existing == location) {
+                return id as u32;
+            }
+            let id = self.locs.len() as u32;
+            self.loc_root_bits.push(root_bit(location.root));
+            self.locs.push(location.clone());
+            if self.locs.len() > SMALL_LOC_LINEAR_LIMIT {
+                self.activate_location_table();
+            }
+            return id;
+        }
+        match self.find_location_bucket(location) {
+            Ok(existing_id) => existing_id,
+            Err((hash, bucket_index)) => {
+                let id = self.locs.len() as u32;
+                self.loc_root_bits.push(root_bit(location.root));
+                self.loc_hashes.push(hash);
+                self.locs.push(location.clone());
+                self.loc_buckets[bucket_index] = id;
+                id
+            }
+        }
+    }
+
     fn intern_loc(&mut self, loc: DescriptorLocation) -> u32 {
-        if self.loc_ids.is_empty() {
+        if !self.loc_table_active {
             if let Some(id) = self.locs.iter().position(|existing| existing == &loc) {
                 return id as u32;
             }
@@ -183,20 +302,21 @@ impl LivePositionsScratch {
             self.loc_root_bits.push(root_bit(loc.root));
             self.locs.push(loc);
             if self.locs.len() > SMALL_LOC_LINEAR_LIMIT {
-                for (idx, existing) in self.locs.iter().enumerate() {
-                    self.loc_ids.insert(existing.clone(), idx as u32);
-                }
+                self.activate_location_table();
             }
             return id;
         }
-        if let Some(&id) = self.loc_ids.get(&loc) {
-            return id;
+        match self.find_location_bucket(&loc) {
+            Ok(existing_id) => existing_id,
+            Err((hash, bucket_index)) => {
+                let id = self.locs.len() as u32;
+                self.loc_root_bits.push(root_bit(loc.root));
+                self.loc_hashes.push(hash);
+                self.locs.push(loc);
+                self.loc_buckets[bucket_index] = id;
+                id
+            }
         }
-        let id = self.locs.len() as u32;
-        self.loc_root_bits.push(root_bit(loc.root));
-        self.loc_ids.insert(loc.clone(), id);
-        self.locs.push(loc);
-        id
     }
 
     fn intern_occ(&mut self, pos_idx: u32, loc_idx: u32) -> u32 {
@@ -509,13 +629,13 @@ fn run_live_positions_with_scratch(
     match start {
         DescriptorStart::OnEdgeTo(target) => {
             if let Some(target_idx) = index.position_index(target) {
-                let loc_idx = scratch.intern_loc(descriptor.clone());
+                let loc_idx = scratch.intern_loc_ref(descriptor);
                 scratch.intern_occ(target_idx, loc_idx);
             }
         }
         DescriptorStart::AtEntry => {
             if let Some(birth_idx) = index.position_index(birth) {
-                let loc_idx = scratch.intern_loc(descriptor.clone());
+                let loc_idx = scratch.intern_loc_ref(descriptor);
                 scratch.intern_occ(birth_idx, loc_idx);
             }
         }
@@ -617,10 +737,12 @@ fn run_live_positions_with_scratch(
                     } else {
                         edge.forward(output)
                     };
-                    destinations.extend(edge.bindings.iter().filter_map(|binding| {
-                        let source = binding.indexed_borrow_source()?;
-                        source.overlaps(output).then(|| binding.parameter.clone())
-                    }));
+                    if !edge.bindings.is_empty() {
+                        destinations.extend(edge.bindings.iter().filter_map(|binding| {
+                            let source = binding.indexed_borrow_source()?;
+                            source.overlaps(output).then(|| binding.parameter.clone())
+                        }));
+                    }
                     destinations
                 };
                 for destination in destinations {
