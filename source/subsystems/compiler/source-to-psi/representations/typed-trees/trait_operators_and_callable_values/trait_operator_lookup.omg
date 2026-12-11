@@ -1,0 +1,230 @@
+// Trait operator fast-path predicates, leaf-trait bound short-circuits, and
+// public-first boundary trait visibility checks.
+// Mirrors source-rust/.../typed-trees/definitions/operator_declarations/operator/trait_operators.rs.
+
+public data TypeBinding [copy] {
+    param_symbol: u64;
+    actual_identity: u64;
+}
+
+public data TraitNode [copy] {
+    symbol: u64;
+    has_spelling: bool;
+    bound_target: u64;
+    require_target: u64;
+}
+
+machine any_known_operand_loop(
+    operands: @[u64],
+    idx: u64,
+    len: u64
+) -> bool
+    requires idx <= len
+    requires len <= operands.length
+    terminates by len - idx
+{
+    match idx < len {
+        false -> false,
+        true ->
+            match operands[idx] != 0u64 {
+                true -> true,
+                false -> any_known_operand_loop(operands, idx + 1u64, len)
+            }
+    }
+}
+
+public machine has_known_operand(
+    operands: @[u64],
+    len: u64
+) -> bool
+    requires len <= operands.length
+{
+    any_known_operand_loop(operands, 0u64, len)
+}
+
+machine find_binding_identity_loop(
+    bindings: @[TypeBinding],
+    idx: u64,
+    len: u64,
+    param_symbol: u64
+) -> u64
+    requires idx <= len
+    requires len <= bindings.length
+    terminates by len - idx
+{
+    match idx < len {
+        false -> 0u64,
+        true ->
+            match bindings[idx].param_symbol == param_symbol {
+                true -> bindings[idx].actual_identity,
+                false -> find_binding_identity_loop(bindings, idx + 1u64, len, param_symbol)
+            }
+    }
+}
+
+machine check_trait_args_match_loop(
+    param_symbols: @[u64],
+    expected_args: @[u64],
+    idx: u64,
+    pair_len: u64,
+    bindings: @[TypeBinding],
+    bindings_len: u64
+) -> bool
+    requires idx <= pair_len
+    requires pair_len <= param_symbols.length
+    requires pair_len <= expected_args.length
+    requires bindings_len <= bindings.length
+    terminates by pair_len - idx
+{
+    match idx < pair_len {
+        false -> true,
+        true -> {
+            let actual: u64 = find_binding_identity_loop(bindings, 0u64, bindings_len, param_symbols[idx]);
+            match actual == 0u64 || actual == expected_args[idx] {
+                true -> check_trait_args_match_loop(param_symbols, expected_args, idx + 1u64, pair_len, bindings, bindings_len),
+                false -> false
+            }
+        }
+    }
+}
+
+// Fast-path trait_operator_matches_application: skips scanning trait type parameters
+// whenever the application targets another trait or bindings.types is empty.
+public machine trait_operator_args_match(
+    app_trait_symbol: u64,
+    trait_symbol: u64,
+    param_symbols: @[u64],
+    expected_args: @[u64],
+    pair_len: u64,
+    bindings: @[TypeBinding],
+    bindings_len: u64
+) -> bool
+    requires pair_len <= param_symbols.length
+    requires pair_len <= expected_args.length
+    requires bindings_len <= bindings.length
+{
+    match app_trait_symbol != trait_symbol || bindings_len == 0u64 {
+        true -> true,
+        false -> check_trait_args_match_loop(param_symbols, expected_args, 0u64, pair_len, bindings, bindings_len)
+    }
+}
+
+// Public-first visibility check: skips package provenance comparison for public traits.
+public machine boundary_trait_visible(
+    is_public: bool,
+    has_provenance: bool,
+    same_package: bool,
+    can_see_symbol: bool
+) -> bool {
+    match is_public {
+        true -> can_see_symbol,
+        false -> (!has_provenance || same_package) && can_see_symbol
+    }
+}
+
+machine walk_bound_reach_loop(
+    nodes: @[TraitNode],
+    node_count: u64,
+    pending_idx: @mutable [u64],
+    pending_through_bound: @mutable [bool],
+    pending_len: u64,
+    fuel: u64
+) -> bool
+    requires node_count <= nodes.length
+    requires pending_len <= pending_idx.length
+    requires pending_len <= pending_through_bound.length
+    terminates by fuel
+{
+    match fuel == 0u64 || pending_len == 0u64 {
+        true -> false,
+        false -> {
+            let top: u64 = pending_len - 1u64;
+            let cur_idx: u64 = pending_idx[top];
+            let through_bound: bool = pending_through_bound[top];
+            match cur_idx >= node_count {
+                true -> walk_bound_reach_loop(nodes, node_count, pending_idx, pending_through_bound, top, fuel - 1u64),
+                false -> {
+                    let node: TraitNode = nodes[cur_idx];
+                    match through_bound && node.has_spelling {
+                        true -> true,
+                        false -> {
+                            let len1: u64 = match node.bound_target < node_count && top < pending_idx.length && top < pending_through_bound.length {
+                                true -> {
+                                    pending_idx[top] = node.bound_target;
+                                    pending_through_bound[top] = true;
+                                    top + 1u64
+                                },
+                                false -> top
+                            };
+                            let len2: u64 = match node.require_target < node_count && len1 < pending_idx.length && len1 < pending_through_bound.length {
+                                true -> {
+                                    pending_idx[len1] = node.require_target;
+                                    pending_through_bound[len1] = through_bound;
+                                    len1 + 1u64
+                                },
+                                false -> len1
+                            };
+                            walk_bound_reach_loop(nodes, node_count, pending_idx, pending_through_bound, len2, fuel - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Leaf-trait zero-alloc fast path: if root has neither conformance bounds nor
+// requires/refines parents (sentinel >= node_count), returns false immediately.
+public machine abstract_requirement_may_have_operator_bound(
+    nodes: @[TraitNode],
+    node_count: u64,
+    root_idx: u64
+) -> bool
+    requires node_count <= nodes.length
+    requires root_idx < node_count
+    requires node_count <= 1000000u64
+{
+    let root: TraitNode = nodes[root_idx];
+    match root.bound_target >= node_count && root.require_target >= node_count {
+        true -> false,
+        false -> {
+            mutable pending_idx: [u64; 16] = [
+                root_idx,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64
+            ];
+            mutable pending_through_bound: [bool; 16] = [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ];
+            walk_bound_reach_loop(nodes, node_count, @mutable pending_idx[..], @mutable pending_through_bound[..], 1u64, node_count * 2u64 + 1u64)
+        }
+    }
+}

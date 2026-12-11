@@ -1,0 +1,172 @@
+// RuntimeCallableLowering source-row table rebuild, sorted requirement interning,
+// and cycle-checked alias / constrained callable unwrapping.
+// Mirrors source-rust/.../typed-trees/callables/callable_values.rs.
+
+public data SourceContractEntry [copy] {
+    has_resolved_source: bool;
+    source_index: u64;
+    contract_handle: u64;
+}
+
+public data AliasNode [copy] {
+    // 0 = None/other, 1 = MachineValue(val_id), 2 = Name(next_idx)
+    kind: u64;
+    target: u64;
+}
+
+public data AliasOutcome [copy] {
+    // 0 = None, 1 = Found(value_id), 2 = CycleError
+    status: u64;
+    value_id: u64;
+}
+
+machine rebuild_sources_loop(
+    entries: @[SourceContractEntry],
+    idx: u64,
+    len: u64,
+    sources: @mutable [u64]
+) -> bool
+    requires idx <= len
+    requires len <= entries.length
+    terminates by len - idx
+{
+    match idx < len {
+        false -> true,
+        true -> {
+            let entry: SourceContractEntry = entries[idx];
+            match entry.has_resolved_source {
+                false -> rebuild_sources_loop(entries, idx + 1u64, len, sources),
+                true ->
+                    match entry.source_index < sources.length {
+                        false -> false,
+                        true ->
+                            match sources[entry.source_index] != 0u64 {
+                                true -> false,
+                                false -> {
+                                    sources[entry.source_index] = entry.contract_handle;
+                                    rebuild_sources_loop(entries, idx + 1u64, len, sources)
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine rebuild_source_rows(
+    entries: @[SourceContractEntry],
+    len: u64,
+    sources: @mutable [u64]
+) -> bool
+    requires len <= entries.length
+{
+    rebuild_sources_loop(entries, 0u64, len, sources)
+}
+
+machine seen_contains_loop(
+    seen: @[u64],
+    idx: u64,
+    len: u64,
+    target: u64
+) -> bool
+    requires idx <= len
+    requires len <= seen.length
+    terminates by len - idx
+{
+    match idx < len {
+        false -> false,
+        true ->
+            match seen[idx] == target {
+                true -> true,
+                false -> seen_contains_loop(seen, idx + 1u64, len, target)
+            }
+    }
+}
+
+machine follow_alias_deep_loop(
+    nodes: @[AliasNode],
+    node_count: u64,
+    current: u64,
+    seen: @mutable [u64],
+    seen_len: u64,
+    fuel: u64
+) -> AliasOutcome
+    requires node_count <= nodes.length
+    requires seen_len <= seen.length
+    terminates by fuel
+{
+    match fuel == 0u64 || current >= node_count {
+        true -> AliasOutcome { status: 0u64, value_id: 0u64 },
+        false ->
+            match seen_contains_loop(seen, 0u64, seen_len, current) {
+                true -> AliasOutcome { status: 2u64, value_id: 0u64 },
+                false -> {
+                    let node: AliasNode = nodes[current];
+                    match node.kind == 1u64 {
+                        true -> AliasOutcome { status: 1u64, value_id: node.target },
+                        false ->
+                            match node.kind == 2u64 {
+                                false -> AliasOutcome { status: 0u64, value_id: 0u64 },
+                                true ->
+                                    match seen_len < seen.length {
+                                        false -> AliasOutcome { status: 2u64, value_id: 0u64 },
+                                        true -> {
+                                            seen[seen_len] = current;
+                                            follow_alias_deep_loop(nodes, node_count, node.target, seen, seen_len + 1u64, fuel - 1u64)
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// Zero-alloc depth-0 / depth-1 fast path matching named_bound_callable_selection:
+// resolves direct MachineValue or single-hop const alias without touching `seen`.
+public machine follow_const_callable_alias(
+    nodes: @[AliasNode],
+    node_count: u64,
+    start: u64,
+    seen: @mutable [u64]
+) -> AliasOutcome
+    requires node_count <= nodes.length
+    requires seen.length >= 2u64
+{
+    match start >= node_count {
+        true -> AliasOutcome { status: 0u64, value_id: 0u64 },
+        false -> {
+            let n0: AliasNode = nodes[start];
+            match n0.kind == 1u64 {
+                true -> AliasOutcome { status: 1u64, value_id: n0.target },
+                false ->
+                    match n0.kind == 2u64 {
+                        false -> AliasOutcome { status: 0u64, value_id: 0u64 },
+                        true ->
+                            match n0.target == start {
+                                true -> AliasOutcome { status: 2u64, value_id: 0u64 },
+                                false ->
+                                    match n0.target >= node_count {
+                                        true -> AliasOutcome { status: 0u64, value_id: 0u64 },
+                                        false -> {
+                                            let n1: AliasNode = nodes[n0.target];
+                                            match n1.kind == 1u64 {
+                                                true -> AliasOutcome { status: 1u64, value_id: n1.target },
+                                                false ->
+                                                    match n1.kind == 2u64 {
+                                                        false -> AliasOutcome { status: 0u64, value_id: 0u64 },
+                                                        true -> {
+                                                            seen[0u64] = start;
+                                                            seen[1u64] = n0.target;
+                                                            follow_alias_deep_loop(nodes, node_count, n1.target, seen, 2u64, node_count)
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
