@@ -23,15 +23,15 @@ impl<'a> Cursor<'a> {
         self.encoded.len().saturating_sub(self.offset)
     }
 
-    pub fn take(&mut self, count: usize) -> Result<&'a [u8], Truncated> {
-        let end = self.offset.checked_add(count).ok_or(Truncated)?;
-        let value = self.encoded.get(self.offset..end).ok_or(Truncated)?;
-        self.offset = end;
-        Ok(value)
+    pub fn take(&mut self, byte_count: usize) -> Result<&'a [u8], Truncated> {
+        let end_offset = self.offset.checked_add(byte_count).ok_or(Truncated)?;
+        let encoded_bytes = self.encoded.get(self.offset..end_offset).ok_or(Truncated)?;
+        self.offset = end_offset;
+        Ok(encoded_bytes)
     }
 
-    pub fn array<const N: usize>(&mut self) -> Result<[u8; N], Truncated> {
-        self.take(N)?.try_into().map_err(|_| Truncated)
+    pub fn array<const BYTE_COUNT: usize>(&mut self) -> Result<[u8; BYTE_COUNT], Truncated> {
+        self.take(BYTE_COUNT)?.try_into().map_err(|_| Truncated)
     }
 
     pub fn byte(&mut self) -> Result<u8, Truncated> {
@@ -73,18 +73,18 @@ impl<'a> Cursor<'a> {
     ///
     /// # Panics
     ///
-    /// Panics if the count can be read and `width` is zero.
-    pub fn counted(&mut self, width: usize) -> Result<usize, Truncated> {
-        let count = self.u32()? as usize;
-        if count > self.remaining() / width {
+    /// Panics if the count can be read and `minimum_element_byte_count` is zero.
+    pub fn counted(&mut self, minimum_element_byte_count: usize) -> Result<usize, Truncated> {
+        let element_count = self.u32()? as usize;
+        if element_count > self.remaining() / minimum_element_byte_count {
             return Err(Truncated);
         }
-        Ok(count)
+        Ok(element_count)
     }
 
     pub fn length(&mut self) -> Result<usize, TakeError> {
-        let value = self.u64().map_err(|_| TakeError::Truncated)?;
-        usize::try_from(value).map_err(|_| TakeError::LengthOverflow)
+        let encoded_length = self.u64().map_err(|_| TakeError::Truncated)?;
+        usize::try_from(encoded_length).map_err(|_| TakeError::LengthOverflow)
     }
 }
 
