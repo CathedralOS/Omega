@@ -1,0 +1,724 @@
+/*
+Semantics/plain-affine-regions-and-access/resident_contents.omg:
+1:1 Omega port of flat sorted `resident::Contents` (`Slot`, `Field`, `Contents`,
+`get`, `insert`, `remove`, `vacant_owner`, `check_claims`, `meet`, `expose`,
+`handoff`, and `slot_intersects` / `slot_same_location`) from
+`source-rust/subsystems/compiler/psi/semantics/src/storage/plain_affine/regions/resident.rs`.
+*/
+
+public const RC_MAX_SLOTS: u64 = 16u64;
+public const RC_MAX_CLAIMS: u64 = 32u64;
+
+public const RC_FIELD_VACANT: u8 = 0u8;
+public const RC_FIELD_INSTALLED: u8 = 1u8;
+
+public const RC_OK: u8 = 0u8;
+public const RC_ERR_DUP_RESIDENT_CLAIM: u8 = 1u8;
+public const RC_ERR_LOCAL_OVERLAP_CLAIM: u8 = 2u8;
+public const RC_ERR_UNRESTORED: u8 = 3u8;
+public const RC_ERR_MEET_MISMATCH: u8 = 4u8;
+
+public data ResidentSlot [copy] {
+    owner_place: u64;
+    owner_seg: u64;
+    has_owner_seg: bool;
+    carrier: u64;
+    field_seg: u64;
+    elem_seg: u64;
+    has_elem_seg: bool;
+}
+
+public data ResidentEntry [copy] {
+    slot: ResidentSlot;
+    field_kind: u8;
+    claim_count: u8;
+    claim0: u64;
+    claim1: u64;
+}
+
+public data ResidentContents [copy] {
+    entries: [ResidentEntry; 16];
+    len: u64;
+}
+
+public data ResidentLookup [copy] {
+    found: bool;
+    field_kind: u8;
+    claim_count: u8;
+    claim0: u64;
+    claim1: u64;
+}
+
+public data VacantOwnerResult [copy] {
+    found: bool;
+    place: u64;
+}
+
+machine bool_cmp(
+    a: bool,
+    b: bool
+) -> i8
+    reaches none
+{
+    match a == b {
+        true -> 0i8,
+        false ->
+            match b {
+                true -> -1i8,
+                false -> 1i8
+            }
+    }
+}
+
+machine u64_cmp(
+    a: u64,
+    b: u64
+) -> i8
+    reaches none
+{
+    transition a < b {
+        true -> -1i8,
+        _ -> {
+            transition a > b {
+                true -> 1i8,
+                _ -> 0i8
+            }
+        }
+    }
+}
+
+public machine slot_cmp(
+    a: ResidentSlot,
+    b: ResidentSlot
+) -> i8
+    reaches none
+{
+    let c0: i8 = u64_cmp(a.owner_place, b.owner_place);
+    transition c0 != 0i8 {
+        true -> c0,
+        _ -> {
+            let c1: i8 = bool_cmp(a.has_owner_seg, b.has_owner_seg);
+            transition c1 != 0i8 {
+                true -> c1,
+                _ -> {
+                    let c2: i8 = u64_cmp(a.owner_seg, b.owner_seg);
+                    transition c2 != 0i8 {
+                        true -> c2,
+                        _ -> {
+                            let c3: i8 = u64_cmp(a.carrier, b.carrier);
+                            transition c3 != 0i8 {
+                                true -> c3,
+                                _ -> {
+                                    let c4: i8 = u64_cmp(a.field_seg, b.field_seg);
+                                    transition c4 != 0i8 {
+                                        true -> c4,
+                                        _ -> {
+                                            let c5: i8 = bool_cmp(a.has_elem_seg, b.has_elem_seg);
+                                            transition c5 != 0i8 {
+                                                true -> c5,
+                                                _ -> u64_cmp(a.elem_seg, b.elem_seg)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine slot_same_location(
+    a: ResidentSlot,
+    b: ResidentSlot
+) -> bool
+    reaches none
+{
+    slot_cmp(a, b) == 0i8
+}
+
+// Mirrors Rust `Slot::intersects`: same owner place, overlapping owner paths,
+// and either distinct carrier or overlapping field/element path.
+public machine slot_intersects(
+    a: ResidentSlot,
+    b: ResidentSlot
+) -> bool
+    reaches none
+{
+    let owner_overlap: bool = (!a.has_owner_seg) || (!b.has_owner_seg) || (a.owner_seg == b.owner_seg);
+    let field_overlap: bool = (a.field_seg == b.field_seg) && ((!a.has_elem_seg) || (!b.has_elem_seg) || (a.elem_seg == b.elem_seg));
+    a.owner_place == b.owner_place && owner_overlap && ((a.carrier != b.carrier) || field_overlap)
+}
+
+machine field_eq(
+    a: ResidentEntry,
+    b: ResidentEntry
+) -> bool
+    reaches none
+{
+    a.field_kind == b.field_kind && a.claim_count == b.claim_count && a.claim0 == b.claim0 && a.claim1 == b.claim1
+}
+
+public machine rc_reset(
+    contents: @mutable ResidentContents
+)
+    reaches none
+{
+    contents.len = 0u64;
+}
+
+machine rc_lower_bound(
+    entries: @[ResidentEntry],
+    lo: u64,
+    span: u64,
+    target: ResidentSlot
+) -> u64
+    requires lo <= entries.length && span <= entries.length - lo
+    reaches none
+    terminates by span
+{
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < entries.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    match slot_cmp(entries[mid].slot, target) < 0i8 {
+                        true -> rc_lower_bound(entries, mid + 1u64, span_m1 - half, target),
+                        false -> rc_lower_bound(entries, lo, half, target)
+                    }
+                },
+                false -> lo
+            }
+        }
+    }
+}
+
+machine rc_shift_right(
+    contents: @mutable ResidentContents,
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < RC_MAX_SLOTS
+    reaches none
+    terminates by cur - pos
+{
+    transition cur > pos {
+        true -> {
+            contents.entries[cur] = contents.entries[cur - 1u64];
+            rc_shift_right(contents, pos, cur - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine rc_shift_left(
+    contents: @mutable ResidentContents,
+    idx: u64,
+    last: u64
+)
+    requires last < RC_MAX_SLOTS && idx <= last
+    reaches none
+    terminates by last - idx
+{
+    transition idx < last {
+        true -> {
+            contents.entries[idx] = contents.entries[idx + 1u64];
+            rc_shift_left(contents, idx + 1u64, last)
+        },
+        _ -> {
+        }
+    }
+}
+
+// Mirrors Rust `Contents::get`: O(log N) binary search over sorted slots.
+public machine rc_get(
+    contents: @ResidentContents,
+    slot: ResidentSlot
+) -> ResidentLookup
+    reaches none
+{
+    let len: u64 = contents.len;
+    transition len > 0u64 && len <= RC_MAX_SLOTS {
+        true -> {
+            let pos: u64 = rc_lower_bound(@contents.entries[0u64..len], 0u64, len, slot);
+            transition pos < len {
+                true -> {
+                    let e: ResidentEntry = contents.entries[pos];
+                    transition slot_cmp(e.slot, slot) == 0i8 {
+                        true -> ResidentLookup {
+                                found: true,
+                                field_kind: e.field_kind,
+                                claim_count: e.claim_count,
+                                claim0: e.claim0,
+                                claim1: e.claim1
+                            },
+                        _ -> ResidentLookup {
+                                found: false,
+                                field_kind: 0u8,
+                                claim_count: 0u8,
+                                claim0: 0u64,
+                                claim1: 0u64
+                            }
+                    }
+                },
+                _ -> ResidentLookup {
+                        found: false,
+                        field_kind: 0u8,
+                        claim_count: 0u8,
+                        claim0: 0u64,
+                        claim1: 0u64
+                    }
+            }
+        },
+        _ -> ResidentLookup {
+                found: false,
+                field_kind: 0u8,
+                claim_count: 0u8,
+                claim0: 0u64,
+                claim1: 0u64
+            }
+    }
+}
+
+// Mirrors Rust `Contents::insert`: sorted insert or overwrite by `Slot`.
+public machine rc_insert(
+    contents: @mutable ResidentContents,
+    entry: ResidentEntry
+) -> bool
+    reaches none
+{
+    let len: u64 = contents.len;
+    transition len <= RC_MAX_SLOTS {
+        true -> {
+            let pos: u64 = rc_lower_bound(@contents.entries[0u64..len], 0u64, len, entry.slot);
+            let hit: bool = match pos < len {
+                true -> slot_cmp(contents.entries[pos].slot, entry.slot) == 0i8,
+                _ -> false
+            };
+            transition hit {
+                true -> {
+                    contents.entries[pos] = entry;
+                    true
+                },
+                _ -> {
+                    transition len < RC_MAX_SLOTS && pos <= len {
+                        true -> {
+                            rc_shift_right(contents, pos, len);
+                            contents.entries[pos] = entry;
+                            contents.len = len + 1u64;
+                            true
+                        },
+                        _ -> false
+                    }
+                }
+            }
+        },
+        _ -> false
+    }
+}
+
+// Mirrors Rust `Contents::remove`: O(log N) lookup + contiguous shift-left.
+public machine rc_remove(
+    contents: @mutable ResidentContents,
+    slot: ResidentSlot
+) -> bool
+    reaches none
+{
+    let len: u64 = contents.len;
+    transition len > 0u64 && len <= RC_MAX_SLOTS {
+        true -> {
+            let pos: u64 = rc_lower_bound(@contents.entries[0u64..len], 0u64, len, slot);
+            transition pos < len {
+                true -> {
+                    transition slot_cmp(contents.entries[pos].slot, slot) == 0i8 {
+                        true -> {
+                            let last: u64 = len - 1u64;
+                            rc_shift_left(contents, pos, last);
+                            contents.len = last;
+                            true
+                        },
+                        _ -> false
+                    }
+                },
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+machine rc_vacant_owner_loop(
+    contents: @ResidentContents,
+    idx: u64,
+    len: u64
+) -> VacantOwnerResult
+    requires len <= RC_MAX_SLOTS && idx <= len
+    reaches none
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            let e: ResidentEntry = contents.entries[idx];
+            transition e.field_kind == RC_FIELD_VACANT {
+                true -> VacantOwnerResult { found: true, place: e.slot.owner_place },
+                _ -> rc_vacant_owner_loop(contents, idx + 1u64, len)
+            }
+        },
+        _ -> VacantOwnerResult { found: false, place: 0u64 }
+    }
+}
+
+public machine rc_vacant_owner(
+    contents: @ResidentContents
+) -> VacantOwnerResult
+    reaches none
+{
+    let len: u64 = contents.len;
+    transition len <= RC_MAX_SLOTS {
+        true -> rc_vacant_owner_loop(contents, 0u64, len),
+        _ -> VacantOwnerResult { found: false, place: 0u64 }
+    }
+}
+
+machine claim_lower_bound(
+    ids: @[u64],
+    lo: u64,
+    span: u64,
+    target: u64
+) -> u64
+    requires lo <= ids.length && span <= ids.length - lo
+    reaches none
+    terminates by span
+{
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < ids.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    match ids[mid] < target {
+                        true -> claim_lower_bound(ids, mid + 1u64, span_m1 - half, target),
+                        false -> claim_lower_bound(ids, lo, half, target)
+                    }
+                },
+                false -> lo
+            }
+        }
+    }
+}
+
+machine claim_shift_right(
+    ids: @mutable [u64],
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < ids.length
+    reaches none
+    terminates by cur - pos
+{
+    transition cur > pos {
+        true -> {
+            ids[cur] = ids[cur - 1u64];
+            claim_shift_right(ids, pos, cur - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine insert_sorted_claim(
+    ids: @mutable [u64],
+    len: u64,
+    claim_id: u64
+) -> u64
+    requires len <= ids.length
+    ensures result <= ids.length
+    reaches none
+{
+    // Returns new len, or ids.length + 1? Keep exact: return 0u64 on duplicate since valid new_len >= 1!
+    let pos: u64 = claim_lower_bound(@ids[0u64..len], 0u64, len, claim_id);
+    let dup: bool = match pos < len {
+        true -> ids[pos] == claim_id,
+        _ -> false
+    };
+    transition dup {
+        true -> 0u64,
+        _ -> {
+            transition len < ids.length && pos <= len {
+                true -> {
+                    claim_shift_right(ids, pos, len);
+                    ids[pos] = claim_id;
+                    len + 1u64
+                },
+                _ -> 0u64
+            }
+        }
+    }
+}
+
+machine collect_claims_loop(
+    contents: @ResidentContents,
+    idx: u64,
+    len: u64,
+    installed: @mutable [u64],
+    inst_len: u64
+) -> u64
+    requires len <= RC_MAX_SLOTS && idx <= len && inst_len <= installed.length
+    reaches none
+    terminates by len - idx
+{
+    // Returns inst_len + 1 on ok (so 0 means duplicate error).
+    transition idx < len {
+        true -> {
+            let e: ResidentEntry = contents.entries[idx];
+            transition e.field_kind == RC_FIELD_INSTALLED && e.claim_count > 0u8 {
+                true -> {
+                    let n1: u64 = insert_sorted_claim(installed, inst_len, e.claim0);
+                    transition n1 == 0u64 {
+                        true -> 0u64,
+                        _ -> {
+                            transition e.claim_count > 1u8 {
+                                true -> {
+                                    let n2: u64 = insert_sorted_claim(installed, n1, e.claim1);
+                                    transition n2 == 0u64 {
+                                        true -> 0u64,
+                                        _ -> collect_claims_loop(contents, idx + 1u64, len, installed, n2)
+                                    }
+                                },
+                                _ -> collect_claims_loop(contents, idx + 1u64, len, installed, n1)
+                            }
+                        }
+                    }
+                },
+                _ -> collect_claims_loop(contents, idx + 1u64, len, installed, inst_len)
+            }
+        },
+        _ -> {
+            match inst_len < 1000u64 {
+                true -> inst_len + 1u64,
+                _ -> 0u64
+            }
+        }
+    }
+}
+
+machine check_local_overlap_loop(
+    installed: @[u64],
+    locals: @[u64],
+    idx: u64
+) -> bool
+    requires idx <= locals.length
+    reaches none
+    terminates by locals.length - idx
+{
+    transition idx < locals.length {
+        true -> {
+            let cid: u64 = locals[idx];
+            let pos: u64 = claim_lower_bound(installed, 0u64, installed.length, cid);
+            let hit: bool = match pos < installed.length {
+                true -> installed[pos] == cid,
+                _ -> false
+            };
+            transition hit {
+                true -> true,
+                _ -> check_local_overlap_loop(installed, locals, idx + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+// Mirrors Rust `Contents::check_claims`: flat sorted Vec duplicate & local-overlap check.
+public machine rc_check_claims(
+    contents: @ResidentContents,
+    local_claims: @[u64]
+) -> u8
+    reaches none
+{
+    let len: u64 = contents.len;
+    transition len == 0u64 {
+        true -> RC_OK,
+        _ -> {
+            transition len <= RC_MAX_SLOTS {
+                true -> {
+                    mutable installed: [u64; 32];
+                    let res: u64 = collect_claims_loop(contents, 0u64, len, @mutable installed[..], 0u64);
+                    transition res == 0u64 {
+                        true -> RC_ERR_DUP_RESIDENT_CLAIM,
+                        _ -> {
+                            let inst_len: u64 = res - 1u64;
+                            transition inst_len > 0u64 && inst_len <= RC_MAX_CLAIMS {
+                                true -> {
+                                    match check_local_overlap_loop(@installed[0u64..inst_len], local_claims, 0u64) {
+                                        true -> RC_ERR_LOCAL_OVERLAP_CLAIM,
+                                        false -> RC_OK
+                                    }
+                                },
+                                _ -> RC_OK
+                            }
+                        }
+                    }
+                },
+                _ -> RC_ERR_DUP_RESIDENT_CLAIM
+            }
+        }
+    }
+}
+
+machine rc_meet_loop(
+    a: @ResidentContents,
+    b: @ResidentContents,
+    idx: u64,
+    len: u64
+) -> bool
+    requires len <= RC_MAX_SLOTS && idx <= len
+    reaches none
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            let ea: ResidentEntry = a.entries[idx];
+            let eb: ResidentEntry = b.entries[idx];
+            transition slot_same_location(ea.slot, eb.slot) && field_eq(ea, eb) {
+                true -> rc_meet_loop(a, b, idx + 1u64, len),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+// Mirrors Rust `Contents::meet`: sorted entries must match elementwise.
+public machine rc_meet_agrees(
+    a: @ResidentContents,
+    b: @ResidentContents
+) -> u8
+    reaches none
+{
+    let la: u64 = a.len;
+    let lb: u64 = b.len;
+    transition la != lb {
+        true -> RC_ERR_MEET_MISMATCH,
+        _ -> {
+            transition la <= RC_MAX_SLOTS {
+                true -> {
+                    match rc_meet_loop(a, b, 0u64, la) {
+                        true -> RC_OK,
+                        false -> RC_ERR_MEET_MISMATCH
+                    }
+                },
+                _ -> RC_ERR_MEET_MISMATCH
+            }
+        }
+    }
+}
+
+machine rc_owner_aliases(
+    slot: ResidentSlot,
+    place: u64,
+    has_seg: bool,
+    seg: u64
+) -> bool
+    reaches none
+{
+    slot.owner_place == place && ((!slot.has_owner_seg) || (!has_seg) || (slot.owner_seg == seg))
+}
+
+machine rc_has_aliased_vacancy(
+    contents: @ResidentContents,
+    place: u64,
+    has_seg: bool,
+    seg: u64,
+    idx: u64,
+    len: u64
+) -> bool
+    requires len <= RC_MAX_SLOTS && idx <= len
+    reaches none
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            let e: ResidentEntry = contents.entries[idx];
+            transition e.field_kind == RC_FIELD_VACANT && rc_owner_aliases(e.slot, place, has_seg, seg) {
+                true -> true,
+                _ -> rc_has_aliased_vacancy(contents, place, has_seg, seg, idx + 1u64, len)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine rc_retain_unaliased(
+    contents: @mutable ResidentContents,
+    place: u64,
+    has_seg: bool,
+    seg: u64,
+    read_idx: u64,
+    write_idx: u64,
+    len: u64
+) -> u64
+    requires len <= RC_MAX_SLOTS && read_idx <= len && write_idx <= len
+    ensures result <= len
+    reaches none
+    terminates by len - read_idx
+{
+    match read_idx >= len || write_idx >= len {
+        true -> write_idx,
+        false -> {
+            let e: ResidentEntry = contents.entries[read_idx];
+            match rc_owner_aliases(e.slot, place, has_seg, seg) {
+                true -> rc_retain_unaliased(contents, place, has_seg, seg, read_idx + 1u64, write_idx, len),
+                false -> {
+                    contents.entries[write_idx] = e;
+                    rc_retain_unaliased(contents, place, has_seg, seg, read_idx + 1u64, write_idx + 1u64, len)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors Rust `Contents::handoff` / `Contents::expose`: refuses aliased
+// vacancies (`RC_ERR_UNRESTORED`), and retains only unaliased entries when
+// `may_replace` is true.
+public machine rc_expose_owner(
+    contents: @mutable ResidentContents,
+    may_replace: bool,
+    place: u64,
+    has_seg: bool,
+    seg: u64
+) -> u8
+    reaches none
+{
+    let len: u64 = contents.len;
+    transition len == 0u64 {
+        true -> RC_OK,
+        _ -> {
+            transition len <= RC_MAX_SLOTS {
+                true -> {
+                    transition rc_has_aliased_vacancy(contents, place, has_seg, seg, 0u64, len) {
+                        true -> RC_ERR_UNRESTORED,
+                        _ -> {
+                            transition may_replace {
+                                true -> {
+                                    let new_len: u64 = rc_retain_unaliased(contents, place, has_seg, seg, 0u64, 0u64, len);
+                                    contents.len = new_len;
+                                    RC_OK
+                                },
+                                _ -> RC_OK
+                            }
+                        }
+                    }
+                },
+                _ -> RC_ERR_UNRESTORED
+            }
+        }
+    }
+}

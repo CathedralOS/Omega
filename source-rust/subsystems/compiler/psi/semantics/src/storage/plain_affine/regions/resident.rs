@@ -3,7 +3,6 @@
 //! view of it therefore observes the same field vacancies and installed claims.
 use super::*;
 use crate::descriptor_results::DescriptorCallOrigin;
-use std::collections::BTreeMap;
 use terminal_psi::{StructuralResultClaimBinding, TerminalAccessorKind as Kind};
 
 type Path = Vec<StructuralPathSegment>;
@@ -55,39 +54,63 @@ enum Field {
 }
 
 // Unmentioned fields retain their incoming resident value. Only entries with
-// a vacancy or an activation-local claim name need representation.
+// a vacancy or an activation-local claim name need representation. Kept sorted
+// by `Slot` for deterministic equality and O(log N) lookup without BTree nodes.
 #[derive(Default, Debug, Clone, PartialEq, Eq)]
-pub(super) struct Contents(BTreeMap<Slot, Field>);
+pub(super) struct Contents(Vec<(Slot, Field)>);
 
 impl Contents {
     pub(super) fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 
+    fn get(&self, slot: &Slot) -> Option<&Field> {
+        self.0
+            .binary_search_by(|(key, _)| key.cmp(slot))
+            .ok()
+            .map(|position| &self.0[position].1)
+    }
+
+    fn insert(&mut self, slot: Slot, field: Field) {
+        match self.0.binary_search_by(|(key, _)| key.cmp(&slot)) {
+            Ok(position) => self.0[position].1 = field,
+            Err(position) => self.0.insert(position, (slot, field)),
+        }
+    }
+
+    fn remove(&mut self, slot: &Slot) -> Option<Field> {
+        self.0
+            .binary_search_by(|(key, _)| key.cmp(slot))
+            .ok()
+            .map(|position| self.0.remove(position).1)
+    }
+
     pub(super) fn check_claims(&self, locals: &claims::ClaimsState) -> Result<(), Error> {
         if self.0.is_empty() {
             return Ok(());
         }
-        let mut installed: Option<std::collections::BTreeSet<_>> = None;
-        for field in self.0.values() {
+        let mut installed: Vec<semantic_vocabulary::ClaimId> = Vec::new();
+        for (_, field) in &self.0 {
             if let Field::Installed(bindings) = field {
                 if bindings.is_empty() {
                     continue;
                 }
-                let set = installed.get_or_insert_with(std::collections::BTreeSet::new);
                 for binding in bindings {
-                    if !set.insert(binding.claim) {
-                        return Err(Error::malformed(
-                            "two resident fields hold the same logical claim",
-                        ));
+                    match installed.binary_search(&binding.claim) {
+                        Ok(_) => {
+                            return Err(Error::malformed(
+                                "two resident fields hold the same logical claim",
+                            ));
+                        }
+                        Err(position) => installed.insert(position, binding.claim),
                     }
                 }
             }
         }
-        if let Some(installed) = installed
+        if !installed.is_empty()
             && locals
                 .live()
-                .any(|binding| installed.contains(&binding.identity))
+                .any(|binding| installed.binary_search(&binding.identity).is_ok())
         {
             return Err(Error::malformed(
                 "a logical claim is live in both resident and local storage",
@@ -97,7 +120,7 @@ impl Contents {
     }
 
     pub(super) fn collect_runtime_selectors(&self, output: &mut Vec<semantic_vocabulary::ValueId>) {
-        for slot in self.0.keys() {
+        for (slot, _) in &self.0 {
             output.extend(
                 slot.owner
                     .path
@@ -161,7 +184,7 @@ impl Contents {
         if let Some((slot, _)) = self
             .0
             .iter()
-            .find(|(slot, field)| aliases(slot) && **field == Field::Vacant)
+            .find(|(slot, field)| aliases(slot) && *field == Field::Vacant)
         {
             return Err(Error::Unavailable(Unavailable {
                 place: slot.owner.place,
@@ -170,7 +193,7 @@ impl Contents {
             }));
         }
         if may_replace {
-            self.0.retain(|slot, _| !aliases(slot));
+            self.0.retain(|(slot, _)| !aliases(slot));
         }
         Ok(())
     }
@@ -402,11 +425,11 @@ impl Analysis<'_> {
         // A bounds receipt authenticates use of its index. Renewing the
         // receipt does not select a different extent or resident element.
         let mut existing = None;
-        for other in state
+        for (other, _) in state
             .residents
             .0
-            .keys()
-            .filter(|other| other.intersects(&slot))
+            .iter()
+            .filter(|(other, _)| other.intersects(&slot))
         {
             if !other.same_location(&slot) {
                 return Err(Error::unsupported(
@@ -416,7 +439,7 @@ impl Analysis<'_> {
             existing = Some(other);
         }
         let slot = existing.cloned().unwrap_or(slot);
-        let vacant = matches!(state.residents.0.get(&slot), Some(Field::Vacant));
+        let vacant = matches!(state.residents.get(&slot), Some(Field::Vacant));
         if vacant && accessor.kind != Kind::Write {
             return Err(Error::Unavailable(Unavailable {
                 place,
@@ -471,7 +494,7 @@ impl Analysis<'_> {
             )?;
             self.argument(state, replacement, site, true)?;
         }
-        let mut installed = match state.residents.0.remove(&slot) {
+        let mut installed = match state.residents.remove(&slot) {
             Some(Field::Installed(bindings)) => Some(bindings),
             _ => None,
         };
@@ -488,9 +511,9 @@ impl Analysis<'_> {
             )?;
         }
         if accessor.kind == Kind::Take {
-            state.residents.0.insert(slot, Field::Vacant);
+            state.residents.insert(slot, Field::Vacant);
         } else if let Some(bindings) = installed {
-            state.residents.0.insert(slot, Field::Installed(bindings));
+            state.residents.insert(slot, Field::Installed(bindings));
         }
         Ok(())
     }

@@ -1,5 +1,6 @@
 use region_tree_and_meet.omg as reg;
 use access_and_erased.omg as acc;
+use resident_contents.omg as rc;
 
 public trait PlainAffineRegionsAndAccessTests {
     machine run()
@@ -128,4 +129,107 @@ public machine test_placed_stable_accessor_checks()
     assert_true(p_refill.ok);
     let p_read_bad: |acc|::PlacedCheckResult = |acc|::check_placed_accessor(0u64, false, false, false, false, false, true, true, false, 0u64, true);
     assert_true((!p_read_bad.ok) && p_read_bad.code == 3u64);
+}
+
+public machine test_resident_contents_sorted_claims_meet_and_expose()
+    satisfies PlainAffineRegionsAndAccessTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable contents: |rc|::ResidentContents;
+    |rc|::rc_reset(@mutable contents);
+
+    let slot_a: |rc|::ResidentSlot = |rc|::ResidentSlot {
+        owner_place: 1u64,
+        owner_seg: 0u64,
+        has_owner_seg: false,
+        carrier: 10u64,
+        field_seg: 2u64,
+        elem_seg: 0u64,
+        has_elem_seg: false
+    };
+    let slot_b: |rc|::ResidentSlot = |rc|::ResidentSlot {
+        owner_place: 2u64,
+        owner_seg: 5u64,
+        has_owner_seg: true,
+        carrier: 10u64,
+        field_seg: 1u64,
+        elem_seg: 0u64,
+        has_elem_seg: false
+    };
+    let slot_missing: |rc|::ResidentSlot = |rc|::ResidentSlot {
+        owner_place: 9u64,
+        owner_seg: 0u64,
+        has_owner_seg: false,
+        carrier: 10u64,
+        field_seg: 1u64,
+        elem_seg: 0u64,
+        has_elem_seg: false
+    };
+
+    // Negative twin: empty lookup misses, no vacant owner.
+    assert_true(!|rc|::rc_get(@contents, slot_a).found);
+    assert_true(!|rc|::rc_vacant_owner(@contents).found);
+
+    // Out-of-order inserts maintain sorted slot order.
+    let ent_b: |rc|::ResidentEntry = |rc|::ResidentEntry {
+        slot: slot_b,
+        field_kind: |rc|::RC_FIELD_INSTALLED,
+        claim_count: 2u8,
+        claim0: 101u64,
+        claim1: 102u64
+    };
+    let ent_a: |rc|::ResidentEntry = |rc|::ResidentEntry {
+        slot: slot_a,
+        field_kind: |rc|::RC_FIELD_VACANT,
+        claim_count: 0u8,
+        claim0: 0u64,
+        claim1: 0u64
+    };
+    assert_true(|rc|::rc_insert(@mutable contents, ent_b));
+    assert_true(|rc|::rc_insert(@mutable contents, ent_a));
+    assert_true(contents.len == 2u64);
+    assert_true(|rc|::slot_same_location(contents.entries[0u64].slot, slot_a));
+    assert_true(|rc|::slot_same_location(contents.entries[1u64].slot, slot_b));
+
+    let hit_b: |rc|::ResidentLookup = |rc|::rc_get(@contents, slot_b);
+    assert_true(hit_b.found && hit_b.field_kind == |rc|::RC_FIELD_INSTALLED && hit_b.claim0 == 101u64 && hit_b.claim1 == 102u64);
+    assert_true(!|rc|::rc_get(@contents, slot_missing).found);
+
+    // Vacant owner reports place 1; exposing place 1 fails closed with RC_ERR_UNRESTORED.
+    let vac: |rc|::VacantOwnerResult = |rc|::rc_vacant_owner(@contents);
+    assert_true(vac.found && vac.place == 1u64);
+    assert_true(|rc|::rc_expose_owner(@mutable contents, true, 1u64, false, 0u64) == |rc|::RC_ERR_UNRESTORED);
+
+    // Check claims: disjoint local claims pass; overlapping local claim fails closed.
+    mutable locals_ok: [u64; 2];
+    locals_ok[0u64] = 200u64;
+    locals_ok[1u64] = 201u64;
+    assert_true(|rc|::rc_check_claims(@contents, @locals_ok[..]) == |rc|::RC_OK);
+
+    mutable locals_bad: [u64; 1];
+    locals_bad[0u64] = 102u64;
+    assert_true(|rc|::rc_check_claims(@contents, @locals_bad[..]) == |rc|::RC_ERR_LOCAL_OVERLAP_CLAIM);
+
+    // Negative twin: duplicate claim across two resident entries fails closed.
+    mutable dup_contents: |rc|::ResidentContents = contents;
+    let ent_a_dup: |rc|::ResidentEntry = |rc|::ResidentEntry {
+        slot: slot_a,
+        field_kind: |rc|::RC_FIELD_INSTALLED,
+        claim_count: 1u8,
+        claim0: 101u64,
+        claim1: 0u64
+    };
+    assert_true(|rc|::rc_insert(@mutable dup_contents, ent_a_dup));
+    assert_true(|rc|::rc_check_claims(@dup_contents, @locals_ok[..]) == |rc|::RC_ERR_DUP_RESIDENT_CLAIM);
+
+    // Meet: identical states agree; differing states disagree.
+    assert_true(|rc|::rc_meet_agrees(@contents, @contents) == |rc|::RC_OK);
+    assert_true(|rc|::rc_meet_agrees(@contents, @dup_contents) == |rc|::RC_ERR_MEET_MISMATCH);
+
+    // Exposing place 2 with may_replace drops slot_b while keeping slot_a; remove clears slot_a.
+    assert_true(|rc|::rc_expose_owner(@mutable contents, true, 2u64, true, 5u64) == |rc|::RC_OK);
+    assert_true(contents.len == 1u64 && !|rc|::rc_get(@contents, slot_b).found);
+    assert_true(|rc|::rc_remove(@mutable contents, slot_a));
+    assert_true(contents.len == 0u64 && !|rc|::rc_vacant_owner(@contents).found);
 }
