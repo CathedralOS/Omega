@@ -1,0 +1,531 @@
+use knowledge_index.omg as ki;
+
+public trait KnowledgeIndexTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine assert_eq_u32(
+    actual: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine assert_eq_u8(
+    actual: u8,
+    expected: u8
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_definition_classification()
+    satisfies KnowledgeIndexTests::run
+    crashes? Trap
+    terminates?
+{
+    let origins: [|ki|::ValueOriginInfo; 4] = [
+        |ki|::ValueOriginInfo { is_operation: false, op_id: 0u64 },
+        |ki|::ValueOriginInfo { is_operation: true, op_id: 10u64 },
+        |ki|::ValueOriginInfo { is_operation: true, op_id: 10u64 },
+        |ki|::ValueOriginInfo { is_operation: true, op_id: 20u64 }
+    ];
+
+    // 1. OperationSemantics with a single op-10 value (val 2) defines val 2.
+    let op_meta: |ki|::DefinitionRowMeta = |ki|::DefinitionRowMeta {
+        justification: |ki|::JUST_OP_SEMANTICS,
+        op_id: 10u64,
+        is_pure_eq_def: false,
+        lhs_val_id: 0u64
+    };
+    assert_true(|ki|::is_definition_row(op_meta, @origins[..]));
+    let vals_single: [u64; 3] = [1u64, 2u64, 2u64];
+    let d1: |ki|::DefinedResult = |ki|::defined_value_of_row(op_meta, @vals_single[..], 3u64, @origins[..]);
+    assert_true(d1.has_def);
+    assert_eq_u64(d1.val_id, 2u64);
+
+    // 2. OperationSemantics mentioning two distinct op-10 values (val 2 and val 3) is ambiguous -> None.
+    let vals_ambig: [u64; 2] = [2u64, 3u64];
+    let d2: |ki|::DefinedResult = |ki|::defined_value_of_row(op_meta, @vals_ambig[..], 2u64, @origins[..]);
+    assert_true(!d2.has_def);
+
+    // 3. CalleeGuarantee pure definition on operation-origin val 4 defines val 4.
+    let cg_ok: |ki|::DefinitionRowMeta = |ki|::DefinitionRowMeta {
+        justification: |ki|::JUST_CALLEE_GUARANTEE,
+        op_id: 0u64,
+        is_pure_eq_def: true,
+        lhs_val_id: 4u64
+    };
+    assert_true(|ki|::is_definition_row(cg_ok, @origins[..]));
+    let d3: |ki|::DefinedResult = |ki|::defined_value_of_row(cg_ok, @vals_single[..], 3u64, @origins[..]);
+    assert_true(d3.has_def);
+    assert_eq_u64(d3.val_id, 4u64);
+
+    // 4. CalleeGuarantee on non-operation value (val 1) is NOT a definition.
+    let cg_param: |ki|::DefinitionRowMeta = |ki|::DefinitionRowMeta {
+        justification: |ki|::JUST_CALLEE_GUARANTEE,
+        op_id: 0u64,
+        is_pure_eq_def: true,
+        lhs_val_id: 1u64
+    };
+    assert_true(!|ki|::is_definition_row(cg_param, @origins[..]));
+
+    // 5. FormalType is not a definition.
+    let ft_meta: |ki|::DefinitionRowMeta = |ki|::DefinitionRowMeta {
+        justification: |ki|::JUST_FORMAL_TYPE,
+        op_id: 0u64,
+        is_pure_eq_def: false,
+        lhs_val_id: 0u64
+    };
+    assert_true(!|ki|::is_definition_row(ft_meta, @origins[..]));
+}
+
+public machine test_cone_of_influence_construction()
+    satisfies KnowledgeIndexTests::run
+    crashes? Trap
+    terminates?
+{
+    // 4 dense values (0, 1, 2, 3), 4 knowledge rows:
+    //   row 0: v1 = v0 + 1  (defines 1, uses {0, 1}, not constraint)
+    //   row 1: v2 = v1 + 1  (defines 2, uses {1, 2}, not constraint)
+    //   row 2: v3 = v0 * 2  (defines 3, uses {0, 3}, dead forward def, not constraint)
+    //   row 3: v2 < 10      (no def, uses {2}, seeds constraint!)
+    // Backward propagation: v2 constrained -> row 1 reaches constraint -> v1 constrained ->
+    // row 0 reaches constraint -> v0 constrained. Row 2 does NOT reach any constraint!
+    // So in cone adjacency for v0: row 0 is KEPT (reaches constraint), row 2 is PRUNED!
+    let row_def_dense: [u32; 4] = [1u32, 2u32, 3u32, |ki|::NO_DEF];
+    let row_seeds_constraint: [u8; 4] = [0u8, 0u8, 0u8, 1u8];
+    let row_val_offsets: [u64; 5] = [0u64, 2u64, 4u64, 6u64, 7u64];
+    let row_vals: [u32; 7] = [0u32, 1u32, 1u32, 2u32, 0u32, 3u32, 2u32];
+
+    let val_row_offsets: [u64; 5] = [0u64, 2u64, 4u64, 6u64, 7u64];
+    let val_rows: [|ki|::ValueRowRef; 7] = [
+        // v0 -> row 0, row 2
+        |ki|::ValueRowRef { traversal_start: 0u64, pos: 1u64, row_idx: 0u32 },
+        |ki|::ValueRowRef { traversal_start: 0u64, pos: 3u64, row_idx: 2u32 },
+        // v1 -> row 0, row 1
+        |ki|::ValueRowRef { traversal_start: 0u64, pos: 1u64, row_idx: 0u32 },
+        |ki|::ValueRowRef { traversal_start: 0u64, pos: 2u64, row_idx: 1u32 },
+        // v2 -> row 1, row 3
+        |ki|::ValueRowRef { traversal_start: 0u64, pos: 2u64, row_idx: 1u32 },
+        |ki|::ValueRowRef { traversal_start: 0u64, pos: 4u64, row_idx: 3u32 },
+        // v3 -> row 2
+        |ki|::ValueRowRef { traversal_start: 0u64, pos: 3u64, row_idx: 2u32 }
+    ];
+
+    mutable val_def_offsets: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable val_def_cursor: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable val_def_rows: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    mutable val_constrained: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    mutable def_reaches_constraint: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    mutable work: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    mutable cone_offsets: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    let zv: |ki|::ValueRowRef = |ki|::ValueRowRef { traversal_start: 0u64, pos: 0u64, row_idx: 0u32 };
+    mutable cone_rows: [|ki|::ValueRowRef; 7] = [zv, zv, zv, zv, zv, zv, zv];
+
+    let total_cone: u64 = |ki|::build_cone_of_influence(
+        4u64,
+        4u64,
+        @row_def_dense[..],
+        @row_seeds_constraint[..],
+        @row_val_offsets[..],
+        @row_vals[..],
+        @val_row_offsets[..],
+        @val_rows[..],
+        @mutable val_def_offsets[..],
+        @mutable val_def_cursor[..],
+        @mutable val_def_rows[..],
+        @mutable val_constrained[..],
+        @mutable def_reaches_constraint[..],
+        @mutable work[..],
+        @mutable cone_offsets[..],
+        @mutable cone_rows[..]
+    );
+    assert_eq_u8(def_reaches_constraint[0u64], 1u8);
+    assert_eq_u8(def_reaches_constraint[1u64], 1u8);
+    assert_eq_u8(def_reaches_constraint[2u64], 0u8);
+    assert_eq_u8(def_reaches_constraint[3u64], 0u8);
+    // 7 entries minus 1 pruned entry (v0 -> row 2) = 6 cone entries.
+    assert_eq_u64(total_cone, 6u64);
+    assert_eq_u64(cone_offsets[0u64], 0u64);
+    assert_eq_u64(cone_offsets[1u64], 1u64);
+    assert_eq_u32(cone_rows[0u64].row_idx, 0u32);
+    // Backward edge v3 -> row 2 is still preserved because def == dense (3 == 3).
+    assert_eq_u64(cone_offsets[3u64], 5u64);
+    assert_eq_u64(cone_offsets[4u64], 6u64);
+    assert_eq_u32(cone_rows[5u64].row_idx, 2u32);
+}
+
+public machine test_stamped_bfs_narrowed_and_cone()
+    satisfies KnowledgeIndexTests::run
+    crashes? Trap
+    terminates?
+{
+    // 3-block dominance tree:
+    //   slot 0 [0..2, idom=NONE] -> slot 1 [1..1, idom=0], slot 2 [2..2, idom=0]
+    // 5 rows:
+    //   row 0: slot 0, pos 1, values {v0, v1} (dominates slot 1)
+    //   row 1: slot 1, pos 2, values {v1}     (dominates slot 1 at pos >= 2)
+    //   row 2: slot 2, pos 0, values {v0}     (sibling block 2 -> does NOT dominate slot 1!)
+    //   row 3: slot 0, pos 2, values {v2}     (disconnected value v2 -> excluded from goal {v0}!)
+    //   row 4: slot 0, pos 0, ground row (always_kept!)
+    let doms: [|ki|::DominanceInterval; 3] = [
+        |ki|::DominanceInterval { start: 0u64, end: 2u64, idom_slot: |ki|::NO_IDOM },
+        |ki|::DominanceInterval { start: 1u64, end: 1u64, idom_slot: 0u64 },
+        |ki|::DominanceInterval { start: 2u64, end: 2u64, idom_slot: 0u64 }
+    ];
+    let locs: [|ki|::RowLocation; 5] = [
+        |ki|::RowLocation {
+            kind: |ki|::LOC_BLOCK,
+            block_slot: 0u64,
+            pos: 1u64,
+            edge_id: 0u64,
+            cleanup_ordinal: 0u64
+        },
+        |ki|::RowLocation {
+            kind: |ki|::LOC_BLOCK,
+            block_slot: 1u64,
+            pos: 2u64,
+            edge_id: 0u64,
+            cleanup_ordinal: 0u64
+        },
+        |ki|::RowLocation {
+            kind: |ki|::LOC_BLOCK,
+            block_slot: 2u64,
+            pos: 0u64,
+            edge_id: 0u64,
+            cleanup_ordinal: 0u64
+        },
+        |ki|::RowLocation {
+            kind: |ki|::LOC_BLOCK,
+            block_slot: 0u64,
+            pos: 2u64,
+            edge_id: 0u64,
+            cleanup_ordinal: 0u64
+        },
+        |ki|::RowLocation {
+            kind: |ki|::LOC_BLOCK,
+            block_slot: 0u64,
+            pos: 0u64,
+            edge_id: 0u64,
+            cleanup_ordinal: 0u64
+        }
+    ];
+    let adj_offsets: [u64; 4] = [0u64, 2u64, 4u64, 5u64];
+    let adj_rows: [|ki|::ValueRowRef; 5] = [
+        // v0 -> row 0 (start 0, pos 1), row 2 (start 2, pos 0)
+        |ki|::ValueRowRef { traversal_start: 0u64, pos: 1u64, row_idx: 0u32 },
+        |ki|::ValueRowRef { traversal_start: 2u64, pos: 0u64, row_idx: 2u32 },
+        // v1 -> row 0 (start 0, pos 1), row 1 (start 1, pos 2)
+        |ki|::ValueRowRef { traversal_start: 0u64, pos: 1u64, row_idx: 0u32 },
+        |ki|::ValueRowRef { traversal_start: 1u64, pos: 2u64, row_idx: 1u32 },
+        // v2 -> row 3 (start 0, pos 2)
+        |ki|::ValueRowRef { traversal_start: 0u64, pos: 2u64, row_idx: 3u32 }
+    ];
+    let row_val_offsets: [u64; 6] = [0u64, 2u64, 3u64, 4u64, 5u64, 5u64];
+    let row_vals: [u32; 5] = [0u32, 1u32, 1u32, 0u32, 2u32];
+    let always_kept: [u32; 1] = [4u32];
+    let goal_v0: [u32; 1] = [0u32];
+    let goal_all: [u32; 2] = [0u32, 2u32];
+
+    mutable visited_val: [u32; 3] = [0u32, 0u32, 0u32];
+    mutable visited_row: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable queue: [u32; 3] = [0u32, 0u32, 0u32];
+    mutable kept: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
+
+    // Query 1 at (block 1, pos 3) with goal {v0}, total_dominating = 4 (rows 0, 1, 3, 4):
+    // Keeps {0, 1, 4} -> NARROW_NARROWED (excludes disconnected row 3 and sibling row 2!).
+    let r1: |ki|::NarrowResult = |ki|::narrowed_bfs(
+        3u64,
+        5u64,
+        @goal_v0[..],
+        1u64,
+        |ki|::QUERY_BLOCK_POINT,
+        1u64,
+        3u64,
+        0u64,
+        0u64,
+        4u64,
+        @doms[..],
+        @locs[..],
+        @adj_offsets[..],
+        @adj_rows[..],
+        @row_val_offsets[..],
+        @row_vals[..],
+        @always_kept[..],
+        1u64,
+        0u32,
+        @mutable visited_val[..],
+        @mutable visited_row[..],
+        @mutable queue[..],
+        @mutable kept[..]
+    );
+    assert_eq_u8(r1.status, |ki|::NARROW_NARROWED);
+    assert_eq_u64(r1.kept_count, 3u64);
+    assert_eq_u32(r1.next_stamp, 1u32);
+    assert_eq_u32(kept[0u64], 0u32);
+    assert_eq_u32(kept[1u64], 1u32);
+    assert_eq_u32(kept[2u64], 4u32);
+
+    // Query 2 with stamp wraparound (`prev_stamp = MAX_STAMP`) and goal {v0, v2}:
+    // Keeps all 4 dominating rows {0, 1, 3, 4} -> NARROW_ALL, resets stamp to 1.
+    let r2: |ki|::NarrowResult = |ki|::narrowed_bfs(
+        3u64,
+        5u64,
+        @goal_all[..],
+        2u64,
+        |ki|::QUERY_BLOCK_POINT,
+        1u64,
+        3u64,
+        0u64,
+        0u64,
+        4u64,
+        @doms[..],
+        @locs[..],
+        @adj_offsets[..],
+        @adj_rows[..],
+        @row_val_offsets[..],
+        @row_vals[..],
+        @always_kept[..],
+        1u64,
+        |ki|::MAX_STAMP,
+        @mutable visited_val[..],
+        @mutable visited_row[..],
+        @mutable queue[..],
+        @mutable kept[..]
+    );
+    assert_eq_u8(r2.status, |ki|::NARROW_ALL);
+    assert_eq_u64(r2.kept_count, 4u64);
+    assert_eq_u32(r2.next_stamp, 1u32);
+    assert_eq_u32(kept[2u64], 3u32);
+    assert_eq_u32(kept[3u64], 4u32);
+}
+
+public machine test_strict_dom_counts_and_edge_cleanup_counting()
+    satisfies KnowledgeIndexTests::run
+    crashes? Trap
+    terminates?
+{
+    // 3-block chain: slot 0 -> slot 1 -> slot 2
+    //   slot 0 has 2 block rows (pos 0, pos 2) and 0 edge-target rows
+    //   slot 1 has 2 block rows (pos 0, pos 3) and 1 edge-target row (row 4, edge 7)
+    //   slot 2 has 1 block row  (pos 1)        and 0 edge-target rows
+    // Plus exact_edge_rows has (edge 7, row 4 [already edge-dominated]) and (edge 7, row 5 [exact only]),
+    // and cleanup_rows has row 6 (edge 7, cleanup_ordinal 0).
+    let doms: [|ki|::DominanceInterval; 3] = [
+        |ki|::DominanceInterval { start: 0u64, end: 2u64, idom_slot: |ki|::NO_IDOM },
+        |ki|::DominanceInterval { start: 1u64, end: 2u64, idom_slot: 0u64 },
+        |ki|::DominanceInterval { start: 2u64, end: 2u64, idom_slot: 1u64 }
+    ];
+    let preorder: [u64; 3] = [0u64, 1u64, 2u64];
+    let block_row_offsets: [u64; 4] = [0u64, 2u64, 4u64, 5u64];
+    let block_rows: [|ki|::BlockKnowledgeRow; 5] = [
+        |ki|::BlockKnowledgeRow { pos: 0u64, row_idx: 0u32 },
+        |ki|::BlockKnowledgeRow { pos: 2u64, row_idx: 1u32 },
+        |ki|::BlockKnowledgeRow { pos: 0u64, row_idx: 2u32 },
+        |ki|::BlockKnowledgeRow { pos: 3u64, row_idx: 3u32 },
+        |ki|::BlockKnowledgeRow { pos: 1u64, row_idx: 7u32 }
+    ];
+    let edge_target_offsets: [u64; 4] = [0u64, 0u64, 1u64, 1u64];
+    let edge_target_rows: [u32; 1] = [4u32];
+    let exact_edge_rows: [|ki|::ExactEdgeRow; 2] = [
+        |ki|::ExactEdgeRow { edge_id: 7u64, row_idx: 4u32 },
+        |ki|::ExactEdgeRow { edge_id: 7u64, row_idx: 5u32 }
+    ];
+    let cleanup_rows: [u32; 1] = [6u32];
+    let locs: [|ki|::RowLocation; 8] = [
+        |ki|::RowLocation {
+            kind: |ki|::LOC_BLOCK,
+            block_slot: 0u64,
+            pos: 0u64,
+            edge_id: 0u64,
+            cleanup_ordinal: 0u64
+        },
+        |ki|::RowLocation {
+            kind: |ki|::LOC_BLOCK,
+            block_slot: 0u64,
+            pos: 2u64,
+            edge_id: 0u64,
+            cleanup_ordinal: 0u64
+        },
+        |ki|::RowLocation {
+            kind: |ki|::LOC_BLOCK,
+            block_slot: 1u64,
+            pos: 0u64,
+            edge_id: 0u64,
+            cleanup_ordinal: 0u64
+        },
+        |ki|::RowLocation {
+            kind: |ki|::LOC_BLOCK,
+            block_slot: 1u64,
+            pos: 3u64,
+            edge_id: 0u64,
+            cleanup_ordinal: 0u64
+        },
+        |ki|::RowLocation {
+            kind: |ki|::LOC_EDGE_DOMINATED,
+            block_slot: 1u64,
+            pos: 0u64,
+            edge_id: 7u64,
+            cleanup_ordinal: 0u64
+        },
+        |ki|::RowLocation {
+            kind: |ki|::LOC_EXACT_EDGE,
+            block_slot: 0u64,
+            pos: 0u64,
+            edge_id: 7u64,
+            cleanup_ordinal: 0u64
+        },
+        |ki|::RowLocation {
+            kind: |ki|::LOC_CLEANUP,
+            block_slot: 0u64,
+            pos: 0u64,
+            edge_id: 7u64,
+            cleanup_ordinal: 0u64
+        },
+        |ki|::RowLocation {
+            kind: |ki|::LOC_BLOCK,
+            block_slot: 2u64,
+            pos: 1u64,
+            edge_id: 0u64,
+            cleanup_ordinal: 0u64
+        }
+    ];
+
+    mutable strict_bc: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable strict_ec: [u64; 3] = [0u64, 0u64, 0u64];
+    |ki|::build_strict_dom_counts(
+        3u64,
+        @preorder[..],
+        @doms[..],
+        @block_row_offsets[..],
+        @edge_target_offsets[..],
+        @mutable strict_bc[..],
+        @mutable strict_ec[..]
+    );
+    assert_eq_u64(strict_bc[0u64], 0u64);
+    assert_eq_u64(strict_bc[1u64], 2u64);
+    assert_eq_u64(strict_bc[2u64], 4u64);
+    assert_eq_u64(strict_ec[1u64], 0u64);
+    assert_eq_u64(strict_ec[2u64], 1u64);
+
+    // 1. Block point at (slot 1, pos 1) without edge/cleanup fast path -> strict_bc[1]=2 + 1 in-block (pos 0) = 3.
+    let c_fast: u64 = |ki|::count_dominating_rows(
+        3u64,
+        |ki|::QUERY_BLOCK_POINT,
+        1u64,
+        1u64,
+        0u64,
+        0u64,
+        false,
+        @doms[..],
+        @locs[..],
+        @strict_bc[..],
+        @strict_ec[..],
+        @block_row_offsets[..],
+        @block_rows[..],
+        @edge_target_offsets[..],
+        @edge_target_rows[..],
+        @exact_edge_rows[..],
+        2u64,
+        @cleanup_rows[..],
+        1u64
+    );
+    assert_eq_u64(c_fast, 3u64);
+
+    // 2. Block point at (slot 2, pos 2) with edge/cleanup enabled -> 4 strict block + 1 in-block + 1 edge_target (row 4) = 6.
+    let c_block2: u64 = |ki|::count_dominating_rows(
+        3u64,
+        |ki|::QUERY_BLOCK_POINT,
+        2u64,
+        2u64,
+        0u64,
+        0u64,
+        true,
+        @doms[..],
+        @locs[..],
+        @strict_bc[..],
+        @strict_ec[..],
+        @block_row_offsets[..],
+        @block_rows[..],
+        @edge_target_offsets[..],
+        @edge_target_rows[..],
+        @exact_edge_rows[..],
+        2u64,
+        @cleanup_rows[..],
+        1u64
+    );
+    assert_eq_u64(c_block2, 6u64);
+
+    // 3. Edge point on edge 7 at (slot 1, pos 10):
+    //    block rows = 2 + 2 = 4; edge_target row 4 = +1 (not double-counted by exact_edge!);
+    //    exact_edge row 5 = +1; cleanup row 6 = +1 -> total = 7.
+    let c_edge7: u64 = |ki|::count_dominating_rows(
+        3u64,
+        |ki|::QUERY_EDGE_POINT,
+        1u64,
+        10u64,
+        7u64,
+        0u64,
+        true,
+        @doms[..],
+        @locs[..],
+        @strict_bc[..],
+        @strict_ec[..],
+        @block_row_offsets[..],
+        @block_rows[..],
+        @edge_target_offsets[..],
+        @edge_target_rows[..],
+        @exact_edge_rows[..],
+        2u64,
+        @cleanup_rows[..],
+        1u64
+    );
+    assert_eq_u64(c_edge7, 7u64);
+}
