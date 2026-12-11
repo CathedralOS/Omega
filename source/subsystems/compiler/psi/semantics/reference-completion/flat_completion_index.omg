@@ -1,0 +1,291 @@
+// 1:1 Omega port of flat sorted occurrence identity indexing and O((N + E) log N)
+// surviving-child checking from
+// `source-rust/subsystems/compiler/psi/semantics/src/references/reference_completion/reference_completion.rs`.
+
+use reference_completion.omg as rc;
+
+public data OccurrenceIndexRow [copy] {
+    identity: u64;
+    position: u64;
+}
+
+public data IndexBuildResult [copy] {
+    ok: bool;
+    fast_path: bool;
+}
+
+public data IndexLookupResult [copy] {
+    found: bool;
+    position: u64;
+}
+
+machine is_strictly_sorted(
+    index: @[OccurrenceIndexRow],
+    len: u64,
+    cursor: u64
+) -> bool
+    requires len <= index.length
+    requires len >= 2u64
+    requires cursor <= len - 1u64
+    terminates by len - cursor
+{
+    match cursor < len - 1u64 {
+        false -> true,
+        true ->
+            match index[cursor].identity < index[cursor + 1u64].identity {
+                true -> is_strictly_sorted(index, len, cursor + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine sift_left(
+    index: @mutable [OccurrenceIndexRow],
+    cursor: u64
+)
+    reaches none
+    requires cursor < index.length
+    terminates by cursor
+{
+    match cursor > 0u64 {
+        true -> {
+            let prev: u64 = cursor - 1u64;
+            match index[prev].identity > index[cursor].identity {
+                true -> {
+                    let tmp: OccurrenceIndexRow = index[prev];
+                    index[prev] = index[cursor];
+                    index[cursor] = tmp;
+                    sift_left(index, prev)
+                },
+                false -> done()
+            }
+        },
+        false -> done()
+    }
+
+    machine done() {
+    }
+}
+
+machine sort_from(
+    index: @mutable [OccurrenceIndexRow],
+    len: u64,
+    cursor: u64
+)
+    reaches none
+    requires len <= index.length
+    requires cursor <= len
+    terminates by len - cursor
+{
+    match cursor < len {
+        true -> {
+            sift_left(index, cursor);
+            sort_from(index, len, cursor + 1u64)
+        },
+        false -> done()
+    }
+
+    machine done() {
+    }
+}
+
+machine has_adjacent_duplicate(
+    index: @[OccurrenceIndexRow],
+    len: u64,
+    cursor: u64
+) -> bool
+    requires len <= index.length
+    requires len >= 2u64
+    requires cursor <= len - 1u64
+    terminates by len - cursor
+{
+    match cursor < len - 1u64 {
+        false -> false,
+        true ->
+            match index[cursor].identity == index[cursor + 1u64].identity {
+                true -> true,
+                false -> has_adjacent_duplicate(index, len, cursor + 1u64)
+            }
+    }
+}
+
+machine fill_index(
+    occurrences: @[|rc|::OccurrenceRow],
+    index: @mutable [OccurrenceIndexRow],
+    cursor: u64
+)
+    reaches none
+    requires occurrences.length <= index.length
+    requires cursor <= occurrences.length
+    terminates by occurrences.length - cursor
+{
+    match cursor < occurrences.length {
+        true -> {
+            index[cursor] = OccurrenceIndexRow { identity: occurrences[cursor].identity, position: cursor };
+            fill_index(occurrences, index, cursor + 1u64)
+        },
+        false -> done()
+    }
+
+    machine done() {
+    }
+}
+
+/// Builds a flat sorted `(identity, position)` index with an O(N) strictly-sorted
+/// fast path and adjacent duplicate detection.
+/// Mirrors `validate_reference_result_completion`'s flat index build.
+public machine build_occurrence_index(
+    occurrences: @[|rc|::OccurrenceRow],
+    index: @mutable [OccurrenceIndexRow]
+) -> IndexBuildResult
+    requires occurrences.length <= index.length
+{
+    let n: u64 = occurrences.length;
+    fill_index(occurrences, index, 0u64);
+    match n <= 1u64 {
+        true -> IndexBuildResult { ok: true, fast_path: true },
+        false ->
+            match is_strictly_sorted(index, n, 0u64) {
+                true -> IndexBuildResult { ok: true, fast_path: true },
+                false -> {
+                    sort_from(index, n, 1u64);
+                    match has_adjacent_duplicate(index, n, 0u64) {
+                        true -> IndexBuildResult { ok: false, fast_path: false },
+                        false -> IndexBuildResult { ok: true, fast_path: false }
+                    }
+                }
+            }
+    }
+}
+
+/// O(log N) binary-search lookup over a sorted `OccurrenceIndexRow` slice.
+/// Mirrors `reference_completion::lookup_occurrence`.
+public machine lookup_occurrence_indexed(
+    index: @[OccurrenceIndexRow],
+    len: u64,
+    target: u64
+) -> IndexLookupResult
+    requires len <= index.length
+{
+    search(index, target, 0u64, len)
+
+    machine search(
+        xs: @[OccurrenceIndexRow],
+        target: u64,
+        lo: u64,
+        span: u64
+    ) -> IndexLookupResult
+        requires lo <= xs.length
+        requires span <= xs.length - lo
+        terminates by span
+    {
+        match span == 0u64 {
+            true -> IndexLookupResult { found: false, position: 0u64 },
+            false -> {
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < xs.length - lo {
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let key: u64 = xs[mid].identity;
+                        match key == target {
+                            true -> IndexLookupResult { found: true, position: xs[mid].position },
+                            false ->
+                                match key < target {
+                                    true -> search(xs, target, mid + 1u64, span_m1 - half),
+                                    false -> search(xs, target, lo, half)
+                                }
+                        }
+                    },
+                    false -> IndexLookupResult { found: false, position: 0u64 }
+                }
+            }
+        }
+    }
+}
+
+/// O((N + E) log N) surviving-child check over the flat sorted occurrence index:
+/// returns `true` iff some non-returned, non-caller-storage, non-disposed child
+/// has an immediate parent marked `closing[parent_pos]`.
+public machine has_surviving_child_indexed(
+    occurrences: @[|rc|::OccurrenceRow],
+    parents: @[u64],
+    index: @[OccurrenceIndexRow],
+    closing: @[bool]
+) -> bool
+    requires occurrences.length <= index.length
+    requires occurrences.length <= closing.length
+{
+    scan_children(occurrences, parents, index, closing, 0u64)
+
+    machine check_parent_slice(
+        parent_slice: @[u64],
+        index: @[OccurrenceIndexRow],
+        n: u64,
+        closing: @[bool],
+        cursor: u64
+    ) -> bool
+        requires n <= index.length
+        requires n <= closing.length
+        requires cursor <= parent_slice.length
+        terminates by parent_slice.length - cursor
+    {
+        match cursor < parent_slice.length {
+            false -> false,
+            true -> {
+                let found: IndexLookupResult = lookup_occurrence_indexed(index, n, parent_slice[cursor]);
+                match found.found && found.position < n {
+                    true ->
+                        match closing[found.position] {
+                            true -> true,
+                            false -> check_parent_slice(parent_slice, index, n, closing, cursor + 1u64)
+                        },
+                    false -> check_parent_slice(parent_slice, index, n, closing, cursor + 1u64)
+                }
+            }
+        }
+    }
+
+    machine scan_children(
+        occurrences: @[|rc|::OccurrenceRow],
+        parents: @[u64],
+        index: @[OccurrenceIndexRow],
+        closing: @[bool],
+        cursor: u64
+    ) -> bool
+        requires occurrences.length <= index.length
+        requires occurrences.length <= closing.length
+        requires cursor <= occurrences.length
+        terminates by occurrences.length - cursor
+    {
+        match cursor < occurrences.length {
+            false -> false,
+            true -> {
+                let occ: |rc|::OccurrenceRow = occurrences[cursor];
+                match occ.returned || occ.in_caller_storage || occ.disposed {
+                    true -> scan_children(occurrences, parents, index, closing, cursor + 1u64),
+                    false -> {
+                        let ps: u64 = occ.parent_start;
+                        let pl: u64 = occ.parent_len;
+                        match ps <= parents.length {
+                            true -> {
+                                let tail: @[u64] = @parents[ps..];
+                                match pl <= tail.length {
+                                    true -> {
+                                        let slice: @[u64] = @tail[0u64..pl];
+                                        match check_parent_slice(slice, index, occurrences.length, closing, 0u64) {
+                                            true -> true,
+                                            false -> scan_children(occurrences, parents, index, closing, cursor + 1u64)
+                                        }
+                                    },
+                                    false -> scan_children(occurrences, parents, index, closing, cursor + 1u64)
+                                }
+                            },
+                            false -> scan_children(occurrences, parents, index, closing, cursor + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,4 +1,5 @@
 use reference_completion.omg as rc;
+use flat_completion_index.omg as fci;
 
 public trait ReferenceCompletionTests {
     machine run()
@@ -240,4 +241,118 @@ public machine test_return_disposal_and_call_lifetime_helpers()
     };
     require_true(|rc|::parameter_accepts_stored_references(|rc|::ACCESS_OWNED, mut_elem_view));
     require_true(!|rc|::parameter_accepts_stored_references(|rc|::ACCESS_MUTABLE, shared_elem_view));
+}
+
+public machine test_flat_occurrence_index_and_surviving_child()
+    satisfies ReferenceCompletionTests::run
+    crashes? Trap
+{
+    let zidx: |fci|::OccurrenceIndexRow = |fci|::OccurrenceIndexRow { identity: 0u64, position: 0u64 };
+
+    // Positive: strictly ascending occurrences take the O(N) fast path.
+    let sorted_occs: [|rc|::OccurrenceRow; 3] = [
+        |rc|::OccurrenceRow {
+            identity: 10u64,
+            parent_start: 0u64,
+            parent_len: 0u64,
+            returned: false,
+            in_caller_storage: true,
+            disposed: false
+        },
+        |rc|::OccurrenceRow {
+            identity: 20u64,
+            parent_start: 0u64,
+            parent_len: 1u64,
+            returned: false,
+            in_caller_storage: false,
+            disposed: true
+        },
+        |rc|::OccurrenceRow {
+            identity: 30u64,
+            parent_start: 1u64,
+            parent_len: 1u64,
+            returned: true,
+            in_caller_storage: false,
+            disposed: false
+        }
+    ];
+    mutable idx_buf: [|fci|::OccurrenceIndexRow; 4] = [zidx, zidx, zidx, zidx];
+    let b_fast: |fci|::IndexBuildResult = |fci|::build_occurrence_index(@sorted_occs[..], @mutable idx_buf[..]);
+    require_true(b_fast.ok && b_fast.fast_path);
+
+    let hit20: |fci|::IndexLookupResult = |fci|::lookup_occurrence_indexed(@idx_buf[..], 3u64, 20u64);
+    let miss99: |fci|::IndexLookupResult = |fci|::lookup_occurrence_indexed(@idx_buf[..], 3u64, 99u64);
+    require_true(hit20.found && hit20.position == 1u64 && !miss99.found);
+
+    // Out-of-order occurrences fall back to sorting and resolve original positions accurately.
+    let unsorted_occs: [|rc|::OccurrenceRow; 4] = [
+        |rc|::OccurrenceRow {
+            identity: 30u64,
+            parent_start: 1u64,
+            parent_len: 1u64,
+            returned: true,
+            in_caller_storage: false,
+            disposed: false
+        },
+        |rc|::OccurrenceRow {
+            identity: 40u64,
+            parent_start: 1u64,
+            parent_len: 1u64,
+            returned: false,
+            in_caller_storage: false,
+            disposed: false
+        },
+        |rc|::OccurrenceRow {
+            identity: 10u64,
+            parent_start: 0u64,
+            parent_len: 0u64,
+            returned: false,
+            in_caller_storage: true,
+            disposed: false
+        },
+        |rc|::OccurrenceRow {
+            identity: 20u64,
+            parent_start: 0u64,
+            parent_len: 1u64,
+            returned: false,
+            in_caller_storage: false,
+            disposed: true
+        }
+    ];
+    let parents: [u64; 2] = [10u64, 20u64];
+    let b_sort: |fci|::IndexBuildResult = |fci|::build_occurrence_index(@unsorted_occs[..], @mutable idx_buf[..]);
+    require_true(b_sort.ok && !b_sort.fast_path);
+
+    let pos20: |fci|::IndexLookupResult = |fci|::lookup_occurrence_indexed(@idx_buf[..], 4u64, 20u64);
+    require_true(pos20.found && pos20.position == 3u64);
+
+    // Indexed surviving-child check: position 3 (id 20) is closing, child 40 (pos 1) is live -> true.
+    let closing_yes: [bool; 4] = [false, false, false, true];
+    require_true(|fci|::has_surviving_child_indexed(@unsorted_occs[..], @parents[..], @idx_buf[..], @closing_yes[..]));
+
+    // When no parent is closing -> false.
+    let closing_no: [bool; 4] = [false, false, false, false];
+    require_true(!|fci|::has_surviving_child_indexed(@unsorted_occs[..], @parents[..], @idx_buf[..], @closing_no[..]));
+
+    // Negative: duplicate occurrence identity rejected (`ok == false`).
+    let dup_occs: [|rc|::OccurrenceRow; 2] = [
+        |rc|::OccurrenceRow {
+            identity: 20u64,
+            parent_start: 0u64,
+            parent_len: 0u64,
+            returned: false,
+            in_caller_storage: true,
+            disposed: false
+        },
+        |rc|::OccurrenceRow {
+            identity: 20u64,
+            parent_start: 0u64,
+            parent_len: 0u64,
+            returned: false,
+            in_caller_storage: true,
+            disposed: false
+        }
+    ];
+    let b_dup: |fci|::IndexBuildResult = |fci|::build_occurrence_index(@dup_occs[..], @mutable idx_buf[..]);
+    require_true(!b_dup.ok);
 }
