@@ -83,12 +83,16 @@ public machine hset_contains(
         true -> set.len,
         _ -> HSET_MAX_ITEMS
     };
-    match !set.spilled {
-        true -> scan_inline(set, handle, 0u64, item_count),
-        _ -> {
-            let start_slot: u64 = |h|::handle_hash(handle) & HSET_BUCKET_MASK;
-            probe_contains(set, handle, start_slot, 0u64, item_count)
-        }
+    match item_count == 0u64 {
+        true -> false,
+        _ ->
+            match !set.spilled {
+                true -> scan_inline(set, handle, 0u64, item_count),
+                _ -> {
+                    let start_slot: u64 = |h|::handle_hash(handle) & HSET_BUCKET_MASK;
+                    probe_contains(set, handle, start_slot, 0u64, item_count)
+                }
+            }
     }
 
     machine scan_inline(
@@ -257,7 +261,11 @@ public machine hset_eq(
         true ->
             match check_same_order(a, b, 0u64, a.len) {
                 true -> true,
-                _ -> check_all(a, b, 0u64, a.len)
+                _ ->
+                    match a.spilled && !b.spilled {
+                        true -> check_all(b, a, 0u64, a.len),
+                        _ -> check_all(a, b, 0u64, a.len)
+                    }
             },
         _ -> false
     }
@@ -383,6 +391,81 @@ public machine hset_retain_max_index(
                 }
             },
             _ -> write_idx
+        }
+    }
+}
+
+// Checks whether `set.items[0..len]` is already sorted in canonical `(arena_index, generation)` order.
+// Mirrors the zero-sort fast path in `HandleSet::Record::write`.
+public machine hset_is_sorted_canonical(
+    set: @HandleSet
+) -> bool {
+    let item_count: u64 = match set.len <= HSET_MAX_ITEMS {
+        true -> set.len,
+        _ -> HSET_MAX_ITEMS
+    };
+    match item_count <= 1u64 {
+        true -> true,
+        _ -> check_sorted(set, 1u64, item_count)
+    }
+
+    machine canonical_key(
+        handle: |h|::Handle
+    ) -> u64 {
+        ((handle.arena_index as u64) << 32u64) | (handle.generation as u64)
+    }
+
+    machine check_sorted(
+        set: @HandleSet,
+        item_index: u64,
+        item_count: u64
+    ) -> bool
+        requires item_index >= 1u64 && item_index <= item_count && item_count <= HSET_MAX_ITEMS
+        terminates by item_count - item_index
+    {
+        transition item_index < item_count {
+            true ->
+                match canonical_key(set.items[item_index - 1u64]) <= canonical_key(set.items[item_index]) {
+                    true -> check_sorted(set, item_index + 1u64, item_count),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+// Bulk-inserts `incoming`, pre-spilling once upfront when `len + incoming.length > HSET_INLINE_LIMIT`.
+// Mirrors `HandleSet::extend`.
+public machine hset_extend_slice(
+    set: @mutable HandleSet,
+    incoming: @[|h|::Handle]
+) -> u64 {
+    match !set.spilled && incoming.length > 0u64 && set.len <= HSET_INLINE_LIMIT && incoming.length > HSET_INLINE_LIMIT - set.len {
+        true -> spill_set(set),
+        _ -> {
+        }
+    };
+    feed_all(set, incoming, 0u64, 0u64)
+
+    machine feed_all(
+        set: @mutable HandleSet,
+        handles: @[|h|::Handle],
+        handle_index: u64,
+        inserted_count: u64
+    ) -> u64
+        requires handle_index <= handles.length && inserted_count <= handle_index
+        terminates by handles.length - handle_index
+    {
+        transition handle_index < handles.length {
+            true -> {
+                let res: HandleInsertResult = hset_insert(set, handles[handle_index]);
+                let next_count: u64 = match res.ok && res.inserted {
+                    true -> inserted_count + 1u64,
+                    _ -> inserted_count
+                };
+                feed_all(set, handles, handle_index + 1u64, next_count)
+            },
+            _ -> inserted_count
         }
     }
 }

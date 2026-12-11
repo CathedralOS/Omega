@@ -73,7 +73,15 @@ impl<T> PartialEq for HandleSet<T> {
         if left.len() != right.len() {
             return false;
         }
-        left == right || left.iter().all(|handle| other.contains(handle))
+        if left == right {
+            return true;
+        }
+        if matches!(self.storage, Storage::Spilled { .. })
+            && matches!(other.storage, Storage::Inline { .. })
+        {
+            return right.iter().all(|handle| self.contains(handle));
+        }
+        left.iter().all(|handle| other.contains(handle))
     }
 }
 
@@ -126,6 +134,9 @@ impl<T> HandleSet<T> {
         match &self.storage {
             Storage::Inline { items, len } => items[..*len as usize].contains(handle),
             Storage::Spilled { items, buckets } => {
+                if items.is_empty() {
+                    return false;
+                }
                 let bucket_mask = buckets.len() - 1;
                 let mut bucket_index = hash_handle(*handle) & bucket_mask;
                 loop {
@@ -224,6 +235,28 @@ impl<T> HandleSet<T> {
     #[inline]
     pub fn difference<'a>(&'a self, other: &'a Self) -> impl Iterator<Item = &'a Handle<T>> {
         self.iter().filter(move |handle| !other.contains(handle))
+    }
+
+    #[cold]
+    fn spill_with_capacity(&mut self, target_items: usize) {
+        let Storage::Inline { items: inline, len } = self.storage else {
+            unreachable!("spill_with_capacity is only called from inline storage");
+        };
+        let count = len as usize;
+        let capacity = target_items.max(count);
+        let bucket_count = capacity.saturating_mul(2).next_power_of_two().max(64);
+        let mut items = Vec::with_capacity(capacity);
+        let mut buckets = vec![0u32; bucket_count];
+        let bucket_mask = bucket_count - 1;
+        for handle in inline[..count].iter().copied() {
+            items.push(handle);
+            let mut bucket_index = hash_handle(handle) & bucket_mask;
+            while buckets[bucket_index] != 0 {
+                bucket_index = (bucket_index + 1) & bucket_mask;
+            }
+            buckets[bucket_index] = items.len() as u32;
+        }
+        self.storage = Storage::Spilled { items, buckets };
     }
 
     #[cold]
@@ -336,6 +369,23 @@ impl<T> Iterator for HandleSetIntoIter<T> {
         let remaining = self.len();
         (remaining, Some(remaining))
     }
+
+    #[inline]
+    fn nth(&mut self, n: usize) -> Option<Self::Item> {
+        match self {
+            Self::Inline { items, front, back } => {
+                let remaining = (*back - *front) as usize;
+                if n >= remaining {
+                    *front = *back;
+                    return None;
+                }
+                let index = *front as usize + n;
+                *front = (index + 1) as u8;
+                Some(items[index])
+            }
+            Self::Spilled(iter) => iter.nth(n),
+        }
+    }
 }
 
 impl<T> DoubleEndedIterator for HandleSetIntoIter<T> {
@@ -353,6 +403,23 @@ impl<T> DoubleEndedIterator for HandleSetIntoIter<T> {
             Self::Spilled(iter) => iter.next_back(),
         }
     }
+
+    #[inline]
+    fn nth_back(&mut self, n: usize) -> Option<Self::Item> {
+        match self {
+            Self::Inline { items, front, back } => {
+                let remaining = (*back - *front) as usize;
+                if n >= remaining {
+                    *back = *front;
+                    return None;
+                }
+                let index = *back as usize - 1 - n;
+                *back = index as u8;
+                Some(items[index])
+            }
+            Self::Spilled(iter) => iter.nth_back(n),
+        }
+    }
 }
 
 impl<T> ExactSizeIterator for HandleSetIntoIter<T> {
@@ -365,17 +432,27 @@ impl<T> ExactSizeIterator for HandleSetIntoIter<T> {
     }
 }
 
+impl<T> std::iter::FusedIterator for HandleSetIntoIter<T> {}
+
 impl<T> Extend<Handle<T>> for HandleSet<T> {
     fn extend<I: IntoIterator<Item = Handle<T>>>(&mut self, iter: I) {
         let iter = iter.into_iter();
         let additional = iter.size_hint().0;
-        if additional > 0
-            && let Storage::Spilled { items, buckets } = &mut self.storage
-        {
-            let target_items = items.len().saturating_add(additional);
-            items.reserve(additional);
-            if target_items.saturating_mul(2) > buckets.len() {
-                Self::grow_buckets_to(items, buckets, target_items);
+        if additional > 0 {
+            match &mut self.storage {
+                Storage::Inline { len, .. } => {
+                    let target_items = (*len as usize).saturating_add(additional);
+                    if target_items > INLINE_LIMIT {
+                        self.spill_with_capacity(target_items);
+                    }
+                }
+                Storage::Spilled { items, buckets } => {
+                    let target_items = items.len().saturating_add(additional);
+                    items.reserve(additional);
+                    if target_items.saturating_mul(2) > buckets.len() {
+                        Self::grow_buckets_to(items, buckets, target_items);
+                    }
+                }
             }
         }
         for handle in iter {
@@ -428,8 +505,13 @@ where
         &self,
         writer: &mut record_storage::RecordWriter,
     ) -> Result<(), record_storage::RecordError> {
+        #[inline]
+        const fn canonical_order_key<U>(handle: &Handle<U>) -> u64 {
+            ((handle.arena_index() as u64) << 32) | (handle.generation() as u64)
+        }
+
         let handles = self.as_slice();
-        if handles.is_sorted_by_key(|handle| (handle.arena_index(), handle.generation())) {
+        if handles.is_sorted_by_key(canonical_order_key) {
             return writer.record(|writer| {
                 writer.sequence(handles.len())?;
                 for handle in handles {
@@ -438,8 +520,21 @@ where
                 Ok(())
             });
         }
+        if handles.len() <= INLINE_LIMIT {
+            let mut stack_sorted = [Handle::invalid(); INLINE_LIMIT];
+            let sorted = &mut stack_sorted[..handles.len()];
+            sorted.copy_from_slice(handles);
+            sorted.sort_unstable_by_key(canonical_order_key);
+            return writer.record(|writer| {
+                writer.sequence(sorted.len())?;
+                for handle in sorted.iter() {
+                    handle.write(writer)?;
+                }
+                Ok(())
+            });
+        }
         let mut sorted_handles = handles.to_vec();
-        sorted_handles.sort_unstable_by_key(|handle| (handle.arena_index(), handle.generation()));
+        sorted_handles.sort_unstable_by_key(canonical_order_key);
         sorted_handles.write(writer)
     }
 
@@ -589,5 +684,51 @@ mod tests {
         assert_eq!(set, reversed);
         assert!(set.contains(&Handle::from_arena_index(200)));
         assert!(!set.contains(&Handle::from_arena_index(201)));
+
+        // Extending an inline set directly past INLINE_LIMIT pre-spills once to final size.
+        let mut inline_extended = HandleSet::<Marker>::new();
+        inline_extended.insert(Handle::from_arena_index(1));
+        inline_extended.insert(Handle::from_arena_index(2));
+        inline_extended.extend((3..=100u32).map(Handle::from_arena_index));
+        assert_eq!(inline_extended.len(), 100);
+        let Storage::Spilled { buckets, .. } = &inline_extended.storage else {
+            panic!("expected pre-spilled storage");
+        };
+        assert_eq!(buckets.len(), 256);
+
+        // Asymmetric equality (spilled vs inline), inline Record stack sort, and nth/nth_back.
+        let mut spilled_small = HandleSet::<Marker>::with_capacity(20);
+        let mut inline_small = HandleSet::<Marker>::new();
+        for index in [9u32, 2, 7, 4, 1] {
+            spilled_small.insert(Handle::from_arena_index(index));
+        }
+        for index in [1u32, 4, 7, 2, 9] {
+            inline_small.insert(Handle::from_arena_index(index));
+        }
+        assert_eq!(spilled_small, inline_small);
+        assert_eq!(inline_small, spilled_small);
+
+        let limits = record_storage::RecordLimits::default();
+        let encoded_inline = record_storage::encode(&inline_small, limits).unwrap();
+        let encoded_spilled = record_storage::encode(&spilled_small, limits).unwrap();
+        assert_eq!(encoded_inline, encoded_spilled);
+        let decoded: HandleSet<Marker> = record_storage::decode(&encoded_inline, limits).unwrap();
+        assert_eq!(
+            decoded.as_slice(),
+            &[
+                Handle::from_arena_index(1),
+                Handle::from_arena_index(2),
+                Handle::from_arena_index(4),
+                Handle::from_arena_index(7),
+                Handle::from_arena_index(9),
+            ]
+        );
+
+        let mut iter = inline_small.into_iter();
+        assert_eq!(iter.nth(1), Some(Handle::from_arena_index(4)));
+        assert_eq!(iter.nth_back(1), Some(Handle::from_arena_index(2)));
+        assert_eq!(iter.next(), Some(Handle::from_arena_index(7)));
+        assert_eq!(iter.next(), None);
+        assert_eq!(iter.next_back(), None);
     }
 }
