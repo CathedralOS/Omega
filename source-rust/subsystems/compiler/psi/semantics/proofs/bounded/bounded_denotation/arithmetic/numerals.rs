@@ -90,17 +90,17 @@ impl Denotation {
     }
     pub(super) fn binary_term(
         &mut self,
-        neg: bool,
-        mag: u128,
+        is_negative: bool,
+        magnitude: u128,
     ) -> Result<TermHandle, BoundedDenotationError> {
-        let p = self.binary_integer(neg, mag)?;
-        Ok(self.constant(p))
+        let numeral_position = self.binary_integer(is_negative, magnitude)?;
+        Ok(self.constant(numeral_position))
     }
     pub(super) fn integer_numeral(
         &mut self,
-        v: i128,
+        integer_value: i128,
     ) -> Result<TermHandle, BoundedDenotationError> {
-        self.binary_term(v < 0, v.unsigned_abs())
+        self.binary_term(integer_value < 0, integer_value.unsigned_abs())
     }
     pub(super) fn declare_numerals(&mut self) -> Result<NumeralPositions, BoundedDenotationError> {
         Ok(NumeralPositions {
@@ -203,9 +203,12 @@ impl Denotation {
         Ok(())
     }
 
-    fn numeral_ctor_term(&mut self, c: NumeralCtor) -> Result<TermHandle, BoundedDenotationError> {
-        let p = self.numeral_ctor(c)?;
-        Ok(self.constant(p))
+    fn numeral_ctor_term(
+        &mut self,
+        constructor: NumeralCtor,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let constructor_position = self.numeral_ctor(constructor)?;
+        Ok(self.constant(constructor_position))
     }
 
     /// From `0 < 1` derive `upper - 1 < upper - 0`. Check the numeral
@@ -981,26 +984,29 @@ impl Denotation {
 
     pub(super) fn numeral_binary_equation_big(
         &mut self,
-        op: BinaryOp,
-        l: BigInt,
-        r: BigInt,
-        res: BigInt,
-        lt: TermHandle,
-        rt: TermHandle,
-        rest: TermHandle,
+        operation: BinaryOp,
+        left_value: BigInt,
+        right_value: BigInt,
+        result_value: BigInt,
+        left_term: TermHandle,
+        right_term: TermHandle,
+        result_term: TermHandle,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
-        if op.eval_big(&l, &r) != res {
+        if operation.eval_big(&left_value, &right_value) != result_value {
             return Ok(None);
         }
-        let p = self.interned_keyed(
+        let equation_position = self.interned_keyed(
             |s| &mut s.tables.numeral_equations,
-            (op, l, r, res),
+            (operation, left_value, right_value, result_value),
             |s| {
-                let (int, app) = (s.integer_constant()?, s.binary_terms(op, lt, rt)?);
-                Ok(s.id(int, app, rest))
+                let (integer_carrier, application) = (
+                    s.integer_constant()?,
+                    s.binary_terms(operation, left_term, right_term)?,
+                );
+                Ok(s.id(integer_carrier, application, result_term))
             },
         )?;
-        Ok(Some(self.constant(p)))
+        Ok(Some(self.constant(equation_position)))
     }
 
     pub(super) fn numeral_quotient(
