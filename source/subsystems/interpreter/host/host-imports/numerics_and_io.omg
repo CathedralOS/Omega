@@ -1,0 +1,377 @@
+// Ported from:
+//   - source-rust/subsystems/interpreter/host/src/execution/host_imports/numerics/native_word.rs
+//   - source-rust/subsystems/interpreter/host/src/execution/host_imports/numerics/scalar_codec.rs
+//   - source-rust/subsystems/interpreter/host/src/execution/host_imports/numerics/c_string_length.rs
+//   - source-rust/subsystems/interpreter/host/src/execution/host_imports/io/descriptor_mode.rs
+//   - source-rust/subsystems/interpreter/host/src/execution/host_imports/io/buffered_output.rs
+//
+// Native word single-field record unwrapping, closed scalar storage byte extents,
+// bounded NUL-terminated C string length measurement, MSVCRT _setmode state
+// transitions, and buffered stdout/stderr capture limit enforcement.
+
+public const VALUE_CLASS_INTEGER: u8 = 0u8;
+public const VALUE_CLASS_RECORD: u8 = 1u8;
+public const VALUE_CLASS_OTHER: u8 = 2u8;
+
+public const ENVELOPE_STATUS_OK: u8 = 0u8;
+public const ENVELOPE_STATUS_MISSING_TYPE: u8 = 1u8;
+public const ENVELOPE_STATUS_SIZE_OR_ALIGN_MISMATCH: u8 = 2u8;
+public const ENVELOPE_STATUS_NONZERO_FIELD_OFFSET: u8 = 3u8;
+public const ENVELOPE_STATUS_UNSUPPORTED_SHAPE: u8 = 4u8;
+public const ENVELOPE_STATUS_CYCLIC: u8 = 5u8;
+
+public const SCALAR_KIND_BOOLEAN: u8 = 0u8;
+public const SCALAR_KIND_F32: u8 = 1u8;
+public const SCALAR_KIND_F64: u8 = 2u8;
+public const SCALAR_KIND_INTEGER: u8 = 3u8;
+public const SCALAR_KIND_SYMBOLIC: u8 = 4u8;
+
+public const CSTR_STATUS_OK: u8 = 0u8;
+public const CSTR_STATUS_UNREADABLE_OR_GAP: u8 = 1u8;
+public const CSTR_STATUS_MISSING_NUL: u8 = 2u8;
+
+public const MODE_O_TEXT: i64 = 16384i64;
+public const MODE_O_BINARY: i64 = 32768i64;
+public const MODE_O_WTEXT: i64 = 65536i64;
+public const MODE_O_U16TEXT: i64 = 131072i64;
+public const MODE_O_U8TEXT: i64 = 262144i64;
+
+public const STREAM_WRITE_OK: u8 = 0u8;
+public const STREAM_WRITE_INVALID_DESCRIPTOR: u8 = 1u8;
+public const STREAM_WRITE_STREAM_LIMIT_EXCEEDED: u8 = 2u8;
+public const STREAM_WRITE_COMBINED_LIMIT_EXCEEDED: u8 = 3u8;
+
+public data BoundaryShapeNode [copy] {
+    value_class: u8;
+    byte_size: u16;
+    alignment: u16;
+    first_field_index: u64;
+    field_count: u64;
+}
+
+public data BoundaryFieldNode [copy] {
+    byte_offset: u16;
+    child_shape_index: u64;
+}
+
+public data NativeWordEnvelopeResult [copy] {
+    status: u8;
+    byte_size: u16;
+    alignment: u16;
+    contains_record: bool;
+}
+
+machine unwrap_native_word_envelope_loop(
+    shapes: @[BoundaryShapeNode],
+    fields: @[BoundaryFieldNode],
+    current_shape_index: u64,
+    remaining_steps: u64,
+    expected_byte_size: u16,
+    expected_alignment: u16,
+    contains_record: bool
+) -> NativeWordEnvelopeResult
+    terminates?
+{
+    match remaining_steps == 0u64 {
+        true -> NativeWordEnvelopeResult {
+                status: ENVELOPE_STATUS_CYCLIC,
+                byte_size: 0u16,
+                alignment: 0u16,
+                contains_record: false
+            },
+        false ->
+            match current_shape_index < shapes.length {
+                false -> NativeWordEnvelopeResult {
+                        status: ENVELOPE_STATUS_MISSING_TYPE,
+                        byte_size: 0u16,
+                        alignment: 0u16,
+                        contains_record: false
+                    },
+                true -> {
+                    let shape: BoundaryShapeNode = shapes[current_shape_index];
+                    match shape.byte_size != expected_byte_size || shape.alignment != expected_alignment {
+                        true ->
+                            NativeWordEnvelopeResult {
+                                status: ENVELOPE_STATUS_SIZE_OR_ALIGN_MISMATCH,
+                                byte_size: 0u16,
+                                alignment: 0u16,
+                                contains_record: false
+                            },
+                        false ->
+                            match shape.value_class == VALUE_CLASS_INTEGER {
+                                true ->
+                                    NativeWordEnvelopeResult {
+                                        status: ENVELOPE_STATUS_OK,
+                                        byte_size: expected_byte_size,
+                                        alignment: expected_alignment,
+                                        contains_record: contains_record
+                                    },
+                                false ->
+                                    match shape.value_class == VALUE_CLASS_RECORD && shape.field_count == 1u64 {
+                                        false ->
+                                            NativeWordEnvelopeResult {
+                                                status: ENVELOPE_STATUS_UNSUPPORTED_SHAPE,
+                                                byte_size: 0u16,
+                                                alignment: 0u16,
+                                                contains_record: false
+                                            },
+                                        true ->
+                                            match shape.first_field_index < fields.length {
+                                                false ->
+                                                    NativeWordEnvelopeResult {
+                                                        status: ENVELOPE_STATUS_MISSING_TYPE,
+                                                        byte_size: 0u16,
+                                                        alignment: 0u16,
+                                                        contains_record: false
+                                                    },
+                                                true -> {
+                                                    let field: BoundaryFieldNode = fields[shape.first_field_index];
+                                                    match field.byte_offset != 0u16 {
+                                                        true ->
+                                                            NativeWordEnvelopeResult {
+                                                                status: ENVELOPE_STATUS_NONZERO_FIELD_OFFSET,
+                                                                byte_size: 0u16,
+                                                                alignment: 0u16,
+                                                                contains_record: false
+                                                            },
+                                                        false ->
+                                                            unwrap_native_word_envelope_loop(
+                                                                shapes,
+                                                                fields,
+                                                                field.child_shape_index,
+                                                                remaining_steps - 1u64,
+                                                                expected_byte_size,
+                                                                expected_alignment,
+                                                                true
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine validate_native_word_envelope(
+    shapes: @[BoundaryShapeNode],
+    fields: @[BoundaryFieldNode],
+    root_shape_index: u64
+) -> NativeWordEnvelopeResult
+    terminates?
+{
+    match root_shape_index < shapes.length {
+        false -> NativeWordEnvelopeResult {
+                status: ENVELOPE_STATUS_MISSING_TYPE,
+                byte_size: 0u16,
+                alignment: 0u16,
+                contains_record: false
+            },
+        true -> {
+            let initial: BoundaryShapeNode = shapes[root_shape_index];
+            unwrap_native_word_envelope_loop(shapes, fields, root_shape_index, shapes.length, initial.byte_size, initial.alignment, false)
+        }
+    }
+}
+
+// Closed scalar byte extent calculation (mirrors `scalar_codec.rs`).
+
+public data ScalarDescriptor [copy] {
+    scalar_kind: u8;
+    is_address: bool;
+    bit_width: u16;
+}
+
+public data ScalarExtentResult [copy] {
+    is_valid: bool;
+    byte_extent: u64;
+}
+
+public machine closed_scalar_storage_extent(
+    descriptor: ScalarDescriptor
+) -> ScalarExtentResult {
+    match descriptor.scalar_kind == SCALAR_KIND_BOOLEAN {
+        true -> ScalarExtentResult { is_valid: true, byte_extent: 1u64 },
+        false ->
+            match descriptor.scalar_kind == SCALAR_KIND_F32 {
+                true -> ScalarExtentResult { is_valid: true, byte_extent: 4u64 },
+                false ->
+                    match descriptor.scalar_kind == SCALAR_KIND_F64 {
+                        true -> ScalarExtentResult { is_valid: true, byte_extent: 8u64 },
+                        false ->
+                            match descriptor.scalar_kind == SCALAR_KIND_INTEGER && !descriptor.is_address && descriptor.bit_width != 0u16 && descriptor.bit_width <= 128u16
+                                    && (descriptor.bit_width % 8u16) == 0u16 {
+                                true -> ScalarExtentResult {
+                                        is_valid: true,
+                                        byte_extent: (descriptor.bit_width / 8u16) as u64
+                                    },
+                                false -> ScalarExtentResult { is_valid: false, byte_extent: 0u64 }
+                            }
+                    }
+            }
+    }
+}
+
+public machine boundary_scalar_byte_extent(
+    descriptor: ScalarDescriptor
+) -> ScalarExtentResult {
+    match descriptor.scalar_kind == SCALAR_KIND_INTEGER && descriptor.is_address {
+        true ->
+            match descriptor.bit_width == 32u16 {
+                true -> ScalarExtentResult { is_valid: true, byte_extent: 4u64 },
+                false ->
+                    match descriptor.bit_width == 64u16 {
+                        true -> ScalarExtentResult { is_valid: true, byte_extent: 8u64 },
+                        false -> ScalarExtentResult { is_valid: false, byte_extent: 0u64 }
+                    }
+            },
+        false -> closed_scalar_storage_extent(descriptor)
+    }
+}
+
+// Bounded NUL-terminated C string length over sorted allocation cells (mirrors `c_string_length.rs`).
+
+public data SortedByteCell [copy] {
+    element_index: u64;
+    is_unsigned_byte: bool;
+    byte_value: u8;
+}
+
+public data CStringLengthResult [copy] {
+    status: u8;
+    length: u64;
+}
+
+machine measure_terminated_c_string_loop(
+    sorted_cells: @[SortedByteCell],
+    cell_count: u64,
+    cell_index: u64,
+    expected_element_index: u64,
+    scanned_offset: u64
+) -> CStringLengthResult
+    requires cell_count <= sorted_cells.length
+    requires cell_index <= cell_count
+    requires scanned_offset <= cell_index
+    terminates?
+{
+    match cell_index < cell_count {
+        false -> CStringLengthResult { status: CSTR_STATUS_MISSING_NUL, length: 0u64 },
+        true -> {
+            let cell: SortedByteCell = sorted_cells[cell_index];
+            match !cell.is_unsigned_byte || cell.element_index != expected_element_index {
+                true -> CStringLengthResult { status: CSTR_STATUS_UNREADABLE_OR_GAP, length: 0u64 },
+                false ->
+                    match cell.byte_value == 0u8 {
+                        true -> CStringLengthResult { status: CSTR_STATUS_OK, length: scanned_offset },
+                        false ->
+                            match expected_element_index == 18446744073709551615u64 {
+                                true -> CStringLengthResult { status: CSTR_STATUS_UNREADABLE_OR_GAP, length: 0u64 },
+                                false ->
+                                    measure_terminated_c_string_loop(
+                                        sorted_cells,
+                                        cell_count,
+                                        cell_index + 1u64,
+                                        expected_element_index + 1u64,
+                                        scanned_offset + 1u64
+                                    )
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine measure_terminated_c_string_length(
+    sorted_cells: @[SortedByteCell],
+    cell_count: u64,
+    start_element_index: u64
+) -> CStringLengthResult
+    requires cell_count <= sorted_cells.length
+    terminates?
+{
+    measure_terminated_c_string_loop(sorted_cells, cell_count, 0u64, start_element_index, 0u64)
+}
+
+// MSVCRT _setmode translation mode table (mirrors `descriptor_mode.rs`).
+
+public machine is_valid_descriptor_mode(
+    mode: i64
+) -> bool {
+    mode == MODE_O_TEXT || mode == MODE_O_BINARY || mode == MODE_O_WTEXT || mode == MODE_O_U16TEXT || mode == MODE_O_U8TEXT
+}
+
+public machine set_descriptor_translation_mode(
+    modes: @mutable [i64],
+    descriptor: i64,
+    new_mode: i64
+) -> i64
+    requires modes.length == 3u64
+{
+    match descriptor < 0i64 || descriptor > 2i64 || !is_valid_descriptor_mode(new_mode) {
+        true -> -1i64,
+        false -> {
+            let slot_index: u64 = descriptor as u64;
+            let previous_mode: i64 = modes[slot_index];
+            modes[slot_index] = new_mode;
+            match previous_mode == MODE_O_U16TEXT || previous_mode == MODE_O_U8TEXT {
+                true -> MODE_O_WTEXT,
+                false -> previous_mode
+            }
+        }
+    }
+}
+
+// Buffered stdout/stderr allowance check (mirrors `buffered_output.rs`).
+
+public machine check_buffered_stream_write(
+    descriptor: i64,
+    current_stdout_bytes: u64,
+    current_stderr_bytes: u64,
+    write_byte_count: u64,
+    has_limits: bool,
+    stdout_limit_bytes: u64,
+    stderr_limit_bytes: u64,
+    combined_limit_bytes: u64
+) -> u8 {
+    match descriptor != 1i64 && descriptor != 2i64 {
+        true -> STREAM_WRITE_INVALID_DESCRIPTOR,
+        false ->
+            match has_limits {
+                false -> STREAM_WRITE_OK,
+                true -> {
+                    let current_stream_bytes: u64 = match descriptor == 1i64 {
+                        true -> current_stdout_bytes,
+                        false -> current_stderr_bytes
+                    };
+                    let stream_limit: u64 = match descriptor == 1i64 {
+                        true -> stdout_limit_bytes,
+                        false -> stderr_limit_bytes
+                    };
+                    let stream_remaining: u64 = match stream_limit >= current_stream_bytes {
+                        true -> stream_limit - current_stream_bytes,
+                        false -> 0u64
+                    };
+                    match write_byte_count > stream_remaining {
+                        true -> STREAM_WRITE_STREAM_LIMIT_EXCEEDED,
+                        false -> {
+                            let max_addable: u64 = 18446744073709551615u64 - current_stdout_bytes;
+                            let combined_current: u64 = match current_stderr_bytes > max_addable {
+                                true -> 18446744073709551615u64,
+                                false -> current_stdout_bytes + current_stderr_bytes
+                            };
+                            let combined_remaining: u64 = match combined_limit_bytes >= combined_current {
+                                true -> combined_limit_bytes - combined_current,
+                                false -> 0u64
+                            };
+                            match write_byte_count > combined_remaining {
+                                true -> STREAM_WRITE_COMBINED_LIMIT_EXCEEDED,
+                                false -> STREAM_WRITE_OK
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}

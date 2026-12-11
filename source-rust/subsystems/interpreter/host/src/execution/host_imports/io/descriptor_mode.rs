@@ -42,20 +42,20 @@ impl DescriptorModeImport {
             "descriptor-mode adapter differs from its exact admitted declaration/ABI",
         );
         let word = IntegerType::new(IntegerSign::Signed, 32).map_err(|_| invalid())?;
-        let signature = TerminalImportSignature::from(declaration);
-        let native_signature = CallSignature {
-            parameters: vec![ValueShape::integer(4, 4), ValueShape::integer(4, 4)],
-            result: Some(ValueShape::integer(4, 4)),
-        };
-        if signature.scalar_parameters != [ScalarType::Integer(word), ScalarType::Integer(word)]
-            || !signature.structural_parameters.is_empty()
-            || signature.result
+        if declaration.scalar_parameters != [ScalarType::Integer(word), ScalarType::Integer(word)]
+            || !declaration.structural_parameters.is_empty()
+            || declaration.result
                 != terminal_psi::BoundaryMachineResult::Scalar(ScalarType::Integer(word).into())
             || declaration.parameter_order
                 != [BoundaryParameterKind::Scalar, BoundaryParameterKind::Scalar]
         {
             return Err(invalid());
         }
+        let signature = TerminalImportSignature::from(declaration);
+        let native_signature = CallSignature {
+            parameters: vec![ValueShape::integer(4, 4), ValueShape::integer(4, 4)],
+            result: Some(ValueShape::integer(4, 4)),
+        };
         super::super::admit_exact_foreign_call(
             &signature,
             declaration,
