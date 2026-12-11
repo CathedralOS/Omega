@@ -2,6 +2,7 @@
 // extraction & indicators, call substitution, and RPN interval evaluation.
 
 use storage.omg as st;
+use flat_tables.omg as ft;
 use guards.omg as gd;
 use calls.omg as cl;
 use scalar_target_ranges.omg as str;
@@ -181,4 +182,47 @@ machine test_call_substitution_and_interval_range_requirements()
     mutable stack: [|str|::Interval; 8] = [zint, zint, zint, zint, zint, zint, zint, zint];
     assert_true(|str|::proves_fixed_unsigned_range(@rpn[..], 9u64, @mutable stack[..], 5u64, 11u64));
     assert_true(!|str|::proves_fixed_unsigned_range(@rpn[..], 9u64, @mutable stack[..], 6u64, 11u64));
+}
+
+machine test_flat_visit_subst_and_owned_frontier()
+    satisfies PsiSemanticsScalarTargetRangesTests::run
+    crashes? Trap
+    terminates?
+{
+    // SortedVisitTable: out-of-order insert succeeds (0), duplicate cycle detected (1)
+    mutable vt: |ft|::SortedVisitTable;
+    let k1: |ft|::VisitKey = |ft|::VisitKey { block_id: 2u64, op_index: 4u64, location_id: 9u64 };
+    let k2: |ft|::VisitKey = |ft|::VisitKey { block_id: 1u64, op_index: 0u64, location_id: 3u64 };
+    let k3: |ft|::VisitKey = |ft|::VisitKey { block_id: 2u64, op_index: 4u64, location_id: 5u64 };
+    assert_true(|ft|::visit_table_enter(@mutable vt, k1) == 0u8);
+    assert_true(|ft|::visit_table_enter(@mutable vt, k2) == 0u8);
+    assert_true(|ft|::visit_table_enter(@mutable vt, k3) == 0u8);
+    assert_true(|ft|::visit_table_enter(@mutable vt, k1) == 1u8);
+    assert_true(vt.len == 3u64);
+
+    // BoundarySubstTable: sorted insert, overwrite, lookup hit and miss
+    mutable bs: |ft|::BoundarySubstTable;
+    assert_true(|ft|::boundary_subst_insert(@mutable bs, 30u64, 300u64));
+    assert_true(|ft|::boundary_subst_insert(@mutable bs, 10u64, 100u64));
+    assert_true(|ft|::boundary_subst_insert(@mutable bs, 20u64, 200u64));
+    assert_true(|ft|::boundary_subst_insert(@mutable bs, 20u64, 205u64));
+    let s10: |ft|::SubstLookup = |ft|::boundary_subst_get(@bs, 10u64);
+    let s20: |ft|::SubstLookup = |ft|::boundary_subst_get(@bs, 20u64);
+    let s99: |ft|::SubstLookup = |ft|::boundary_subst_get(@bs, 99u64);
+    assert_true(s10.found && s10.target_id == 100u64);
+    assert_true(s20.found && s20.target_id == 205u64);
+    assert_true(!s99.found);
+
+    // OwnedFrontierMatcher: duplicate claim refused, missing/double consume refused, exact coverage succeeds
+    mutable fm: |ft|::OwnedFrontierMatcher;
+    assert_true(|ft|::frontier_register_claim(@mutable fm, 40u64));
+    assert_true(|ft|::frontier_register_claim(@mutable fm, 15u64));
+    assert_true(!|ft|::frontier_register_claim(@mutable fm, 40u64));
+    assert_true(!|ft|::frontier_all_matched(@fm));
+    assert_true(!|ft|::frontier_consume_claim(@mutable fm, 99u64));
+    assert_true(|ft|::frontier_consume_claim(@mutable fm, 15u64));
+    assert_true(!|ft|::frontier_consume_claim(@mutable fm, 15u64));
+    assert_true(!|ft|::frontier_all_matched(@fm));
+    assert_true(|ft|::frontier_consume_claim(@mutable fm, 40u64));
+    assert_true(|ft|::frontier_all_matched(@fm));
 }

@@ -1,0 +1,405 @@
+/*
+Semantics/scalar-target-ranges/flat_tables.omg:
+1:1 Omega port of:
+- `scalars/scalar_target_ranges/storage.rs` sorted `(position, location)` cycle-detecting
+  visited table and sorted position-indexed write lookup,
+- `structural/content_transformations/boundary_calls.rs` sorted `ContentPlaceSubstitution`
+  table (`substitutions`) and sorted `input_claims`,
+- `structural/owned_structure/owned_structure.rs::validate_owned_claim_frontier`
+  sorted unique `remaining` claim paths paired with dense `matched: [bool; 16]` flags.
+*/
+
+public const FT_MAX_ROWS: u64 = 16u64;
+
+public data VisitKey [copy] {
+    block_id: u64;
+    op_index: u64;
+    location_id: u64;
+}
+
+public data SortedVisitTable [copy] {
+    entries: [VisitKey; 16];
+    len: u64;
+}
+
+machine visit_key_cmp(
+    a: VisitKey,
+    b: VisitKey
+) -> i8
+    reaches none
+{
+    match a.block_id < b.block_id {
+        true -> -1i8,
+        false ->
+            match a.block_id > b.block_id {
+                true -> 1i8,
+                false ->
+                    match a.op_index < b.op_index {
+                        true -> -1i8,
+                        false ->
+                            match a.op_index > b.op_index {
+                                true -> 1i8,
+                                false ->
+                                    match a.location_id < b.location_id {
+                                        true -> -1i8,
+                                        false ->
+                                            match a.location_id > b.location_id {
+                                                true -> 1i8,
+                                                false -> 0i8
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine visit_lower_bound(
+    xs: @[VisitKey],
+    lo: u64,
+    span: u64,
+    target: VisitKey
+) -> u64
+    requires lo <= xs.length && span <= xs.length - lo
+    reaches none
+    terminates by span
+{
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < xs.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    match visit_key_cmp(xs[mid], target) < 0i8 {
+                        true -> visit_lower_bound(xs, mid + 1u64, span_m1 - half, target),
+                        false -> visit_lower_bound(xs, lo, half, target)
+                    }
+                },
+                false -> lo
+            }
+        }
+    }
+}
+
+machine visit_shift_right(
+    tbl: @mutable SortedVisitTable,
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < FT_MAX_ROWS
+    reaches none
+    terminates by cur - pos
+{
+    transition cur > pos {
+        true -> {
+            tbl.entries[cur] = tbl.entries[cur - 1u64];
+            visit_shift_right(tbl, pos, cur - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+// Returns 0 = newly inserted, 1 = duplicate (loop-carried cycle), 2 = capacity exceeded.
+public machine visit_table_enter(
+    tbl: @mutable SortedVisitTable,
+    key: VisitKey
+) -> u8
+    reaches none
+{
+    let len: u64 = tbl.len;
+    match len <= FT_MAX_ROWS {
+        true -> {
+            let pos: u64 = visit_lower_bound(@tbl.entries[0u64..len], 0u64, len, key);
+            let hit: bool = match pos < len {
+                true -> visit_key_cmp(tbl.entries[pos], key) == 0i8,
+                _ -> false
+            };
+            match hit {
+                true -> 1u8,
+                false ->
+                    match len < FT_MAX_ROWS && pos <= len {
+                        true -> {
+                            visit_shift_right(tbl, pos, len);
+                            tbl.entries[pos] = key;
+                            tbl.len = len + 1u64;
+                            0u8
+                        },
+                        false -> 2u8
+                    }
+            }
+        },
+        false -> 2u8
+    }
+}
+
+// Mirrors Rust `boundary_calls.rs` sorted `Vec<ContentPlaceSubstitution>`.
+public data PlaceSubstEntry [copy] {
+    source_id: u64;
+    target_id: u64;
+}
+
+public data BoundarySubstTable [copy] {
+    entries: [PlaceSubstEntry; 16];
+    len: u64;
+}
+
+public data SubstLookup [copy] {
+    found: bool;
+    target_id: u64;
+}
+
+machine subst_lower_bound(
+    xs: @[PlaceSubstEntry],
+    lo: u64,
+    span: u64,
+    source_id: u64
+) -> u64
+    requires lo <= xs.length && span <= xs.length - lo
+    reaches none
+    terminates by span
+{
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < xs.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    match xs[mid].source_id < source_id {
+                        true -> subst_lower_bound(xs, mid + 1u64, span_m1 - half, source_id),
+                        false -> subst_lower_bound(xs, lo, half, source_id)
+                    }
+                },
+                false -> lo
+            }
+        }
+    }
+}
+
+machine subst_shift_right(
+    tbl: @mutable BoundarySubstTable,
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < FT_MAX_ROWS
+    reaches none
+    terminates by cur - pos
+{
+    transition cur > pos {
+        true -> {
+            tbl.entries[cur] = tbl.entries[cur - 1u64];
+            subst_shift_right(tbl, pos, cur - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine boundary_subst_insert_new(
+    tbl: @mutable BoundarySubstTable,
+    pos: u64,
+    len: u64,
+    source_id: u64,
+    target_id: u64
+) -> bool
+    requires len <= FT_MAX_ROWS
+    reaches none
+{
+    transition len < FT_MAX_ROWS && pos <= len {
+        true -> {
+            subst_shift_right(tbl, pos, len);
+            tbl.entries[pos] = PlaceSubstEntry { source_id: source_id, target_id: target_id };
+            tbl.len = len + 1u64;
+            true
+        },
+        false -> false
+    }
+}
+
+public machine boundary_subst_insert(
+    tbl: @mutable BoundarySubstTable,
+    source_id: u64,
+    target_id: u64
+) -> bool
+    reaches none
+{
+    let len: u64 = tbl.len;
+    transition len <= FT_MAX_ROWS {
+        true -> {
+            let pos: u64 = subst_lower_bound(@tbl.entries[0u64..len], 0u64, len, source_id);
+            transition pos < len {
+                true -> {
+                    transition tbl.entries[pos].source_id == source_id {
+                        true -> {
+                            tbl.entries[pos].target_id = target_id;
+                            true
+                        },
+                        false -> boundary_subst_insert_new(tbl, pos, len, source_id, target_id)
+                    }
+                },
+                false -> boundary_subst_insert_new(tbl, pos, len, source_id, target_id)
+            }
+        },
+        false -> false
+    }
+}
+
+public machine boundary_subst_get(
+    tbl: @BoundarySubstTable,
+    source_id: u64
+) -> SubstLookup
+    reaches none
+{
+    let len: u64 = tbl.len;
+    match len <= FT_MAX_ROWS {
+        true -> {
+            let pos: u64 = subst_lower_bound(@tbl.entries[0u64..len], 0u64, len, source_id);
+            match pos < len {
+                true -> {
+                    let e: PlaceSubstEntry = tbl.entries[pos];
+                    match e.source_id == source_id {
+                        true -> SubstLookup { found: true, target_id: e.target_id },
+                        false -> SubstLookup { found: false, target_id: 0u64 }
+                    }
+                },
+                false -> SubstLookup { found: false, target_id: 0u64 }
+            }
+        },
+        false -> SubstLookup { found: false, target_id: 0u64 }
+    }
+}
+
+// Mirrors Rust `owned_structure.rs::validate_owned_claim_frontier`:
+// sorted unique claim ids + dense `matched: [bool; 16]` flags + `matched_count`.
+public data OwnedFrontierMatcher [copy] {
+    claims: [u64; 16];
+    matched: [bool; 16];
+    len: u64;
+    matched_count: u64;
+}
+
+machine u64_claim_lower_bound(
+    xs: @[u64],
+    lo: u64,
+    span: u64,
+    target: u64
+) -> u64
+    requires lo <= xs.length && span <= xs.length - lo
+    reaches none
+    terminates by span
+{
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < xs.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    match xs[mid] < target {
+                        true -> u64_claim_lower_bound(xs, mid + 1u64, span_m1 - half, target),
+                        false -> u64_claim_lower_bound(xs, lo, half, target)
+                    }
+                },
+                false -> lo
+            }
+        }
+    }
+}
+
+machine frontier_shift_right(
+    fm: @mutable OwnedFrontierMatcher,
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < FT_MAX_ROWS
+    reaches none
+    terminates by cur - pos
+{
+    transition cur > pos {
+        true -> {
+            fm.claims[cur] = fm.claims[cur - 1u64];
+            frontier_shift_right(fm, pos, cur - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+// Registers an accounted claim path in sorted order; returns false on duplicate or overflow.
+public machine frontier_register_claim(
+    fm: @mutable OwnedFrontierMatcher,
+    claim_id: u64
+) -> bool
+    reaches none
+{
+    let len: u64 = fm.len;
+    match len <= FT_MAX_ROWS {
+        true -> {
+            let pos: u64 = u64_claim_lower_bound(@fm.claims[0u64..len], 0u64, len, claim_id);
+            let dup: bool = match pos < len {
+                true -> fm.claims[pos] == claim_id,
+                _ -> false
+            };
+            match dup {
+                true -> false,
+                false ->
+                    match len < FT_MAX_ROWS && pos <= len {
+                        true -> {
+                            frontier_shift_right(fm, pos, len);
+                            fm.claims[pos] = claim_id;
+                            fm.len = len + 1u64;
+                            true
+                        },
+                        false -> false
+                    }
+            }
+        },
+        false -> false
+    }
+}
+
+// Consumes an exact live nominal claim; returns false if missing or already matched.
+public machine frontier_consume_claim(
+    fm: @mutable OwnedFrontierMatcher,
+    claim_id: u64
+) -> bool
+    reaches none
+{
+    let len: u64 = fm.len;
+    match len <= FT_MAX_ROWS {
+        true -> {
+            let pos: u64 = u64_claim_lower_bound(@fm.claims[0u64..len], 0u64, len, claim_id);
+            match pos < len {
+                true ->
+                    match fm.claims[pos] == claim_id && !fm.matched[pos] {
+                        true -> {
+                            fm.matched[pos] = true;
+                            match fm.matched_count < FT_MAX_ROWS {
+                                true -> {
+                                    fm.matched_count = fm.matched_count + 1u64;
+                                    true
+                                },
+                                false -> false
+                            }
+                        },
+                        false -> false
+                    },
+                false -> false
+            }
+        },
+        false -> false
+    }
+}
+
+public machine frontier_all_matched(
+    fm: @OwnedFrontierMatcher
+) -> bool
+    reaches none
+{
+    fm.matched_count == fm.len
+}
