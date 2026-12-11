@@ -1,4 +1,5 @@
 use cleanup_passes.omg as cp;
+use aarch64_bitops.omg as neon;
 use strength_reduce.omg as sr;
 
 public trait StrengthReduceAndCleanupTests {
@@ -260,4 +261,85 @@ public machine test_packed_reg_fusion_and_compare_zero_branch_fusion()
         term_kind: 1u8,
         term_has_operands: false
     }) == 0u8);
+}
+
+machine bitop(
+    kind: u8,
+    a: u32,
+    b: u32,
+    dst: u32,
+    unique: bool,
+    multi_def: bool
+) -> |cp|::PackedInstRow {
+    |cp|::PackedInstRow {
+        kind: kind,
+        op0: a,
+        op1: b,
+        op2: 0u32,
+        dst: dst,
+        shift_count: 0u8,
+        has_edges: false,
+        single_use_dst: unique,
+        multi_def_any: multi_def
+    }
+}
+
+public machine test_packed_bsl_and_bic()
+    satisfies StrengthReduceAndCleanupTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable producers: [|cp|::ProducerEntry; 16];
+    _ = |neon|::fold_packed_bitop(true, true, true, bitop(|neon|::PACKED_XOR, 2u32, 1u32, 4u32, true, false), 0u32, @mutable producers[..], 1u32);
+    _ = |neon|::fold_packed_bitop(true, true, true, bitop(|neon|::PACKED_AND, 3u32, 4u32, 5u32, true, false), 1u32, @mutable producers[..], 1u32);
+    let bsl: |neon|::BitopRewrite = |neon|::fold_packed_bitop(
+        true,
+        true,
+        true,
+        bitop(|neon|::PACKED_XOR, 2u32, 5u32, 6u32, false, false),
+        2u32,
+        @mutable producers[..],
+        1u32
+    );
+    require_true(bsl.row.kind == |neon|::PACKED_BSL_16B && bsl.row.dst == 6u32);
+    require_true(bsl.row.op0 == 3u32 && bsl.row.op1 == 1u32 && bsl.row.op2 == 2u32);
+    require_true(bsl.transfer_first == 0u32 && bsl.transfer_second == 1u32);
+
+    let redefined: |neon|::BitopRewrite = |neon|::fold_packed_bitop(
+        true,
+        true,
+        true,
+        bitop(|neon|::PACKED_XOR, 2u32, 5u32, 7u32, false, true),
+        3u32,
+        @mutable producers[..],
+        1u32
+    );
+    require_true(redefined.row.kind == |neon|::PACKED_XOR && redefined.transfer_first == |neon|::NO_TRANSFER);
+
+    _ = |neon|::fold_packed_bitop(true, true, true, bitop(|neon|::PACKED_INTEGER_EQ, 9u32, 9u32, 4u32, false, false), 0u32, @mutable producers[..], 2u32);
+    _ = |neon|::fold_packed_bitop(true, true, true, bitop(|neon|::PACKED_XOR, 4u32, 3u32, 5u32, true, false), 1u32, @mutable producers[..], 2u32);
+    let bic: |neon|::BitopRewrite = |neon|::fold_packed_bitop(
+        true,
+        true,
+        true,
+        bitop(|neon|::PACKED_AND, 1u32, 5u32, 6u32, false, false),
+        2u32,
+        @mutable producers[..],
+        2u32
+    );
+    require_true(bic.row.kind == |neon|::PACKED_BIC_16B && bic.row.op0 == 3u32 && bic.row.op1 == 1u32);
+    require_true(bic.transfer_first == 1u32 && bic.transfer_second == |neon|::NO_TRANSFER);
+
+    _ = |neon|::fold_packed_bitop(true, true, true, bitop(|neon|::PACKED_INTEGER_EQ, 9u32, 8u32, 4u32, false, false), 0u32, @mutable producers[..], 3u32);
+    _ = |neon|::fold_packed_bitop(true, true, true, bitop(|neon|::PACKED_XOR, 4u32, 3u32, 5u32, true, false), 1u32, @mutable producers[..], 3u32);
+    let partial: |neon|::BitopRewrite = |neon|::fold_packed_bitop(
+        true,
+        true,
+        true,
+        bitop(|neon|::PACKED_AND, 1u32, 5u32, 6u32, false, false),
+        2u32,
+        @mutable producers[..],
+        3u32
+    );
+    require_true(partial.row.kind == |neon|::PACKED_AND && partial.transfer_first == |neon|::NO_TRANSFER);
 }

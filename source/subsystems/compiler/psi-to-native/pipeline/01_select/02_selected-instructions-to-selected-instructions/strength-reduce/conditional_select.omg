@@ -1,0 +1,113 @@
+// AArch64 CSEL arithmetic-arm alternatives (#11396). The operand and constant
+// facts describe producers in the same pure expression region as the select.
+use range_and_shift.omg as rs;
+
+public const ARM_PLAIN: u8 = 0u8;
+public const ARM_ADD: u8 = 1u8;
+public const ARM_ADD_IMMEDIATE: u8 = 2u8;
+public const ARM_NOT: u8 = 3u8;
+public const ARM_SUB: u8 = 4u8;
+
+public const SELECT_PLAIN: u8 = 0u8;
+public const SELECT_INCREMENT: u8 = 1u8;
+public const SELECT_INVERT: u8 = 2u8;
+public const SELECT_NEGATE: u8 = 3u8;
+
+public data SelectArm [copy] {
+    value: u32;
+    kind: u8;
+    lhs: u32;
+    rhs: u32;
+    lhs_known: bool;
+    rhs_known: bool;
+    lhs_constant: u64;
+    rhs_constant: u64;
+}
+
+public data SelectAlternative [copy] {
+    transform: u8;
+    condition: u8;
+    lhs: u32;
+    rhs: u32;
+}
+
+public data SelectAlternatives [copy] {
+    transform_false: SelectAlternative;
+    transform_true: SelectAlternative;
+}
+
+machine invert_condition(
+    condition: u8
+) -> u8 {
+    match condition {
+        |rs|::COND_EQ -> |rs|::COND_NE,
+        |rs|::COND_NE -> |rs|::COND_EQ,
+        |rs|::COND_ULT -> |rs|::COND_UGE,
+        |rs|::COND_ULE -> |rs|::COND_UGT,
+        |rs|::COND_UGE -> |rs|::COND_ULT,
+        |rs|::COND_UGT -> |rs|::COND_ULE,
+        |rs|::COND_ILT -> |rs|::COND_IGE,
+        |rs|::COND_ILE -> |rs|::COND_IGT,
+        |rs|::COND_IGE -> |rs|::COND_ILT,
+        |rs|::COND_IGT -> |rs|::COND_ILE,
+        _ -> condition
+    }
+}
+
+machine select_alternative(
+    available: bool,
+    condition: u8,
+    plain: u32,
+    arm: SelectArm
+) -> SelectAlternative {
+    let rhs_one: bool = arm.rhs_known && arm.rhs_constant == 1u64;
+    let lhs_one: bool = arm.lhs_known && arm.lhs_constant == 1u64;
+    let lhs_zero: bool = arm.lhs_known && arm.lhs_constant == 0u64;
+    match {
+        available && (arm.kind == ARM_ADD || arm.kind == ARM_ADD_IMMEDIATE) && rhs_one ->
+            SelectAlternative {
+                transform: SELECT_INCREMENT,
+                condition: condition,
+                lhs: plain,
+                rhs: arm.lhs
+            },
+        available && arm.kind == ARM_ADD && lhs_one -> SelectAlternative {
+                transform: SELECT_INCREMENT,
+                condition: condition,
+                lhs: plain,
+                rhs: arm.rhs
+            },
+        available && arm.kind == ARM_NOT -> SelectAlternative {
+                transform: SELECT_INVERT,
+                condition: condition,
+                lhs: plain,
+                rhs: arm.lhs
+            },
+        available && arm.kind == ARM_SUB && lhs_zero -> SelectAlternative {
+                transform: SELECT_NEGATE,
+                condition: condition,
+                lhs: plain,
+                rhs: arm.rhs
+            },
+        _ -> SelectAlternative {
+                transform: SELECT_PLAIN,
+                condition: condition,
+                lhs: plain,
+                rhs: arm.value
+            }
+    }
+}
+
+public machine select_arithmetic_arm_alternatives(
+    is_aarch64: bool,
+    has_select_row: bool,
+    condition: u8,
+    true_arm: SelectArm,
+    false_arm: SelectArm
+) -> SelectAlternatives {
+    let available: bool = is_aarch64 && has_select_row && condition <= |rs|::COND_IGT && true_arm.value != false_arm.value;
+    SelectAlternatives {
+        transform_false: select_alternative(available, condition, true_arm.value, false_arm),
+        transform_true: select_alternative(available, invert_condition(condition), false_arm.value, true_arm)
+    }
+}

@@ -3,6 +3,8 @@
 
 use mul_div_model.omg as md;
 use range_and_shift.omg as rs;
+use conditional_select.omg as cs;
+use divisibility.omg as div;
 
 public data TestBufs {
     dead_blocks: [u8; 8];
@@ -68,7 +70,8 @@ machine mk_inst2(
         shift_dir: |rs|::SH_NONE,
         imm_mask: mask,
         has_work_or_obl: false,
-        is_pinned_or_mem: false
+        is_pinned_or_mem: false,
+        flag_observations: 0u8
     }
 }
 
@@ -90,7 +93,8 @@ machine mk_inst3(
         shift_dir: |rs|::SH_NONE,
         imm_mask: 0u64,
         has_work_or_obl: false,
-        is_pinned_or_mem: false
+        is_pinned_or_mem: false,
+        flag_observations: 0u8
     }
 }
 
@@ -313,4 +317,344 @@ machine test_fuse_ubfx_and_shifted_alu_with_settlement_remap(
     require_true(bufs.insts[3u64].kind == |rs|::IK_SHL_IMM);
     require_true(bufs.insts[4u64].kind == |rs|::IK_ADD);
     require_true(bufs.prefix_map[6u64] == 3u64);
+}
+
+machine test_signed_ubfx_sign_fill_boundary(
+    bufs: @mutable TestBufs
+)
+    satisfies StrengthReduceTests::run
+    crashes? Trap
+    terminates?
+{
+    _ = zero_u32_buf(@mutable bufs.defs[..], 0u64);
+    _ = zero_u32_buf(@mutable bufs.uses[..], 0u64);
+
+    // ASR by 56 followed by an 8-bit mask reaches input bit 63.
+    bufs.insts[0u64] = mk_inst2(|rs|::IK_SHR_S_IMM, 1u32, 2u32, 56u8, 0u8, 0u64);
+    bufs.insts[1u64] = mk_inst2(|rs|::IK_AND_IMM, 2u32, 3u32, 0u8, 0u8, 255u64);
+    // ASR by 57 would retain one sign-fill bit, so keep both operations.
+    bufs.insts[2u64] = mk_inst2(|rs|::IK_SHR_S_IMM, 4u32, 5u32, 57u8, 0u8, 0u64);
+    bufs.insts[3u64] = mk_inst2(|rs|::IK_AND_IMM, 5u32, 6u32, 0u8, 0u8, 255u64);
+    bufs.defs[2u64] = 1u32;
+    bufs.uses[2u64] = 1u32;
+    bufs.defs[5u64] = 1u32;
+    bufs.uses[5u64] = 1u32;
+
+    let result: |rs|::FuseResult = |rs|::fuse_block_shifted_alu_and_ubfx(
+        @mutable bufs.insts[..],
+        4u64,
+        @mutable bufs.deleted[..],
+        @bufs.defs[..],
+        @mutable bufs.uses[..],
+        @bufs.settlements[..],
+        0u64,
+        @mutable bufs.prefix_map[..],
+        true,
+        63u8
+    );
+
+    require_true(result.fused_count == 1u64 && result.new_len == 3u64);
+    require_true(bufs.insts[0u64].kind == |rs|::IK_EXTRACT_BITS_U64);
+    require_true(bufs.insts[0u64].shift == 56u8 && bufs.insts[0u64].width == 8u8);
+    require_true(bufs.insts[0u64].op0 == 1u32 && bufs.insts[0u64].op1 == 3u32);
+    require_true(bufs.insts[1u64].kind == |rs|::IK_SHR_S_IMM);
+    require_true(bufs.insts[2u64].kind == |rs|::IK_AND_IMM);
+}
+
+machine make_select_arm(
+    value: u32,
+    kind: u8,
+    lhs_known: bool,
+    lhs_constant: u64,
+    rhs_known: bool,
+    rhs_constant: u64
+) -> |cs|::SelectArm {
+    |cs|::SelectArm {
+        value: value,
+        kind: kind,
+        lhs: 2u32,
+        rhs: 3u32,
+        lhs_known: lhs_known,
+        lhs_constant: lhs_constant,
+        rhs_known: rhs_known,
+        rhs_constant: rhs_constant
+    }
+}
+
+machine test_conditional_select_arithmetic_arms(
+    bufs: @mutable TestBufs
+)
+    satisfies StrengthReduceTests::run
+    crashes? Trap
+    terminates?
+{
+    bufs.dead_blocks[0u64] = 0u8;
+    let plain: |cs|::SelectArm = make_select_arm(1u32, |cs|::ARM_PLAIN, false, 0u64, false, 0u64);
+    let increment: |cs|::SelectArm = make_select_arm(4u32, |cs|::ARM_ADD, false, 0u64, true, 1u64);
+    let invert: |cs|::SelectArm = make_select_arm(4u32, |cs|::ARM_NOT, false, 0u64, false, 0u64);
+    let negate: |cs|::SelectArm = make_select_arm(4u32, |cs|::ARM_SUB, true, 0u64, false, 0u64);
+    let plus_two: |cs|::SelectArm = make_select_arm(4u32, |cs|::ARM_ADD, false, 0u64, true, 2u64);
+    let one_minus: |cs|::SelectArm = make_select_arm(4u32, |cs|::ARM_SUB, true, 1u64, false, 0u64);
+
+    let inc: |cs|::SelectAlternatives = |cs|::select_arithmetic_arm_alternatives(true, true, |rs|::COND_ILT, plain, increment);
+    require_true(inc.transform_false.transform == |cs|::SELECT_INCREMENT);
+    require_true(inc.transform_false.condition == |rs|::COND_ILT && inc.transform_false.lhs == 1u32 && inc.transform_false.rhs == 2u32);
+    let inv: |cs|::SelectAlternatives = |cs|::select_arithmetic_arm_alternatives(true, true, |rs|::COND_ILT, invert, plain);
+    require_true(inv.transform_true.transform == |cs|::SELECT_INVERT && inv.transform_true.condition == |rs|::COND_IGE);
+    require_true(inv.transform_true.lhs == 1u32 && inv.transform_true.rhs == 2u32);
+    let neg: |cs|::SelectAlternatives = |cs|::select_arithmetic_arm_alternatives(true, true, |rs|::COND_EQ, plain, negate);
+    require_true(neg.transform_false.transform == |cs|::SELECT_NEGATE && neg.transform_false.rhs == 3u32);
+
+    let wrong_addend: |cs|::SelectAlternatives = |cs|::select_arithmetic_arm_alternatives(true, true, |rs|::COND_EQ, plain, plus_two);
+    let wrong_minuend: |cs|::SelectAlternatives = |cs|::select_arithmetic_arm_alternatives(true, true, |rs|::COND_EQ, one_minus, plain);
+    let other_target: |cs|::SelectAlternatives = |cs|::select_arithmetic_arm_alternatives(false, true, |rs|::COND_EQ, plain, increment);
+    require_true(wrong_addend.transform_false.transform == |cs|::SELECT_PLAIN);
+    require_true(wrong_minuend.transform_true.transform == |cs|::SELECT_PLAIN);
+    require_true(other_target.transform_false.transform == |cs|::SELECT_PLAIN);
+}
+
+machine divisibility_input(
+    divisor: u64,
+    remainder_uses: u32,
+    compare_zero: bool
+) -> |div|::DivisibilityInput {
+    |div|::DivisibilityInput {
+        is_aarch64: true,
+        unsigned_remainder: true,
+        divisor_is_constant: true,
+        divisor: divisor,
+        remainder_uses: remainder_uses,
+        compare_is_adjacent_zero: compare_zero,
+        operands_are_free: true,
+        effects_match: true,
+        flags_dead_after_consumer: true,
+        condition: |rs|::COND_EQ,
+        compare_limit_first: false
+    }
+}
+
+machine test_modular_inverse_divisibility(
+    bufs: @mutable TestBufs
+)
+    satisfies StrengthReduceTests::run
+    crashes? Trap
+    terminates?
+{
+    bufs.dead_blocks[0u64] = 0u8;
+    let odd: |div|::DivisibilityPlan = |div|::plan_divisibility(divisibility_input(3u64, 1u32, true));
+    require_true(odd.folded && odd.rotate == 0u8 && odd.condition == |rs|::COND_ULE);
+    require_true(odd.inverse == 12297829382473034411u64 && odd.limit == 6148914691236517205u64);
+    require_true((|md|::MAX_U64 *% odd.inverse) <= odd.limit);
+    require_true(((|md|::MAX_U64 - 1u64) *% odd.inverse) > odd.limit);
+
+    let even: |div|::DivisibilityPlan = |div|::plan_divisibility(divisibility_input(6u64, 1u32, true));
+    require_true(even.folded && even.rotate == 1u8 && even.inverse == odd.inverse);
+    let multiple: u64 = 18446744073709551612u64 *% even.inverse;
+    let nonmultiple: u64 = 18446744073709551615u64 *% even.inverse;
+    require_true(((multiple >> 1u64) | (multiple <<% 63u64)) <= even.limit);
+    require_true(((nonmultiple >> 1u64) | (nonmultiple <<% 63u64)) > even.limit);
+
+    let power: |div|::DivisibilityPlan = |div|::plan_divisibility(divisibility_input(8u64, 1u32, true));
+    let shared: |div|::DivisibilityPlan = |div|::plan_divisibility(divisibility_input(3u64, 2u32, true));
+    let nonzero: |div|::DivisibilityPlan = |div|::plan_divisibility(divisibility_input(3u64, 1u32, false));
+    require_true(!power.folded && !shared.folded && !nonzero.folded);
+    let regs: |div|::DivisibilityRegisters = |div|::DivisibilityRegisters {
+        dividend: 1u32,
+        remainder: 2u32,
+        inverse: 3u32,
+        rotated: 4u32,
+        limit: 5u32
+    };
+    let odd_rows: |div|::DivisibilityRewrite = |div|::lower_divisibility(divisibility_input(3u64, 1u32, true), regs);
+    require_true(odd_rows.length == 4u8 && odd_rows.condition == |rs|::COND_ULE);
+    require_true(odd_rows.steps[0u64].kind == |div|::DIV_MATERIALIZE && odd_rows.steps[0u64].immediate == odd.inverse);
+    require_true(odd_rows.steps[1u64].kind == |div|::DIV_MULTIPLY && odd_rows.steps[1u64].dst == 2u32);
+    require_true(odd_rows.steps[3u64].kind == |div|::DIV_COMPARE && odd_rows.steps[3u64].lhs == 2u32);
+    mutable inverted: |div|::DivisibilityInput = divisibility_input(6u64, 1u32, true);
+    inverted.compare_limit_first = true;
+    inverted.condition = |rs|::COND_NE;
+    let even_rows: |div|::DivisibilityRewrite = |div|::lower_divisibility(inverted, regs);
+    require_true(even_rows.length == 5u8 && even_rows.condition == |rs|::COND_ULT);
+    require_true(even_rows.steps[2u64].kind == |div|::DIV_ROTATE_RIGHT && even_rows.steps[2u64].immediate == 1u64);
+    require_true(even_rows.steps[4u64].kind == |div|::DIV_COMPARE && even_rows.steps[4u64].lhs == 5u32 && even_rows.steps[4u64].rhs == 4u32);
+    let unfused: |div|::DivisibilityRewrite = |div|::lower_divisibility(divisibility_input(3u64, 2u32, true), regs);
+    require_true(unfused.length == 0u8);
+}
+
+machine test_shifted_add_cmp_tst_and_word_alu(
+    bufs: @mutable TestBufs
+)
+    satisfies StrengthReduceTests::run
+    crashes? Trap
+    terminates?
+{
+    _ = zero_u32_buf(@mutable bufs.defs[..], 0u64);
+    _ = zero_u32_buf(@mutable bufs.uses[..], 0u64);
+    bufs.insts[0u64] = mk_inst2(|rs|::IK_SHR_S_IMM, 1u32, 2u32, 5u8, 0u8, 0u64);
+    bufs.insts[1u64] = mk_inst3(|rs|::IK_ADD, 3u32, 2u32, 4u32);
+    bufs.insts[2u64] = mk_inst2(|rs|::IK_SHL_IMM, 1u32, 5u32, 2u8, 0u8, 0u64);
+    bufs.insts[3u64] = mk_inst2(|rs|::IK_CMP, 3u32, 5u32, 0u8, 0u8, 0u64);
+    bufs.insts[4u64] = mk_inst2(|rs|::IK_SHR_U_IMM, 1u32, 6u32, 6u8, 0u8, 0u64);
+    bufs.insts[5u64] = mk_inst3(|rs|::IK_AND, 3u32, 6u32, 7u32);
+    bufs.insts[6u64] = mk_compare_zero(7u32, 0u8);
+    bufs.insts[7u64] = mk_inst2(|rs|::IK_SHL_IMM, 1u32, 8u32, 4u8, 0u8, 0u64);
+    bufs.insts[8u64] = mk_inst3(|rs|::IK_XOR, 3u32, 8u32, 9u32);
+    bufs.insts[9u64] = mk_inst2(|rs|::IK_ZEXT_U32, 9u32, 10u32, 0u8, 0u8, 0u64);
+    bufs.insts[10u64] = mk_inst2(|rs|::IK_SHL_IMM, 1u32, 11u32, 32u8, 0u8, 0u64);
+    bufs.insts[11u64] = mk_inst3(|rs|::IK_AND, 3u32, 11u32, 12u32);
+    bufs.insts[12u64] = mk_compare_zero(12u32, |rs|::FLAGS_UNSIGNED);
+    bufs.insts[13u64] = mk_inst2(|rs|::IK_SHL_IMM, 1u32, 13u32, 32u8, 0u8, 0u64);
+    bufs.insts[14u64] = mk_inst3(|rs|::IK_XOR, 3u32, 13u32, 14u32);
+    bufs.insts[15u64] = mk_inst2(|rs|::IK_ZEXT_U32, 14u32, 15u32, 0u8, 0u8, 0u64);
+    bufs.defs[2u64] = 1u32;
+    bufs.uses[2u64] = 1u32;
+    bufs.defs[5u64] = 1u32;
+    bufs.uses[5u64] = 1u32;
+    bufs.defs[6u64] = 1u32;
+    bufs.uses[6u64] = 1u32;
+    bufs.defs[7u64] = 1u32;
+    bufs.uses[7u64] = 1u32;
+    bufs.defs[8u64] = 1u32;
+    bufs.uses[8u64] = 1u32;
+    bufs.defs[9u64] = 1u32;
+    bufs.uses[9u64] = 1u32;
+    bufs.defs[11u64] = 1u32;
+    bufs.uses[11u64] = 1u32;
+    bufs.defs[12u64] = 1u32;
+    bufs.uses[12u64] = 1u32;
+    bufs.defs[13u64] = 1u32;
+    bufs.uses[13u64] = 1u32;
+    bufs.defs[14u64] = 1u32;
+    bufs.uses[14u64] = 1u32;
+
+    let result: |rs|::FuseResult = |rs|::fuse_block_shifted_alu_and_ubfx(
+        @mutable bufs.insts[..],
+        16u64,
+        @mutable bufs.deleted[..],
+        @bufs.defs[..],
+        @mutable bufs.uses[..],
+        @bufs.settlements[..],
+        0u64,
+        @mutable bufs.prefix_map[..],
+        true,
+        63u8
+    );
+    require_true(result.new_len == 8u64);
+    require_true(bufs.insts[0u64].kind == |rs|::IK_SHIFTED_ALU && bufs.insts[0u64].alu_op == |rs|::ALU_ADD);
+    require_true(bufs.insts[0u64].shift_dir == |rs|::SH_RIGHT_S && bufs.insts[0u64].shift == 5u8);
+    require_true(bufs.insts[1u64].kind == |rs|::IK_CMP_SHIFTED && bufs.insts[1u64].op1 == 1u32);
+    require_true(bufs.insts[2u64].kind == |rs|::IK_TST_SHIFTED && bufs.insts[2u64].shift == 6u8);
+    require_true(bufs.insts[3u64].kind == |rs|::IK_SHIFTED_WORD && bufs.insts[3u64].alu_op == |rs|::ALU_XOR);
+    require_true(bufs.insts[3u64].op2 == 10u32 && bufs.insts[3u64].width == 32u8);
+    require_true(bufs.insts[4u64].kind == |rs|::IK_SHIFTED_ALU && bufs.insts[4u64].shift == 32u8);
+    require_true(bufs.insts[5u64].kind == |rs|::IK_CMP_ZERO && bufs.insts[7u64].kind == |rs|::IK_ZEXT_U32);
+}
+
+machine mk_compare_zero(
+    src: u32,
+    flags: u8
+) -> |rs|::FuseInst {
+    |rs|::FuseInst {
+        kind: |rs|::IK_CMP_ZERO,
+        op0: src,
+        op1: 0u32,
+        op2: 0u32,
+        op_count: 1u8,
+        shift: 0u8,
+        width: 0u8,
+        alu_op: |rs|::ALU_NONE,
+        shift_dir: |rs|::SH_NONE,
+        imm_mask: 0u64,
+        has_work_or_obl: false,
+        is_pinned_or_mem: false,
+        flag_observations: flags
+    }
+}
+
+machine test_word_compare_signed_flag_observation(
+    bufs: @mutable TestBufs
+)
+    satisfies StrengthReduceTests::run
+    crashes? Trap
+    terminates?
+{
+    _ = zero_u32_buf(@mutable bufs.defs[..], 0u64);
+    _ = zero_u32_buf(@mutable bufs.uses[..], 0u64);
+    bufs.insts[0u64] = mk_inst2(|rs|::IK_ZEXT_U32, 1u32, 2u32, 0u8, 0u8, 0u64);
+    bufs.insts[1u64] = mk_inst2(|rs|::IK_SEXT_I32, 3u32, 4u32, 0u8, 0u8, 0u64);
+    bufs.insts[2u64] = mk_inst2(|rs|::IK_SHR_U_IMM, 2u32, 5u32, 3u8, 0u8, 0u64);
+    bufs.insts[3u64] = mk_inst2(|rs|::IK_SEXT_I32, 5u32, 6u32, 0u8, 0u8, 0u64);
+    bufs.insts[4u64] = mk_inst2(|rs|::IK_CMP, 4u32, 6u32, 0u8, 0u8, 0u64);
+    bufs.insts[4u64].flag_observations = |rs|::FLAGS_SIGNED;
+
+    bufs.insts[5u64] = mk_inst2(|rs|::IK_ZEXT_U32, 7u32, 8u32, 0u8, 0u8, 0u64);
+    bufs.insts[6u64] = mk_inst2(|rs|::IK_SHL_IMM, 9u32, 10u32, 2u8, 0u8, 0u64);
+    bufs.insts[7u64] = mk_inst2(|rs|::IK_ZEXT_U32, 10u32, 11u32, 0u8, 0u8, 0u64);
+    bufs.insts[8u64] = mk_inst2(|rs|::IK_CMP, 8u32, 11u32, 0u8, 0u8, 0u64);
+    bufs.insts[8u64].flag_observations = |rs|::FLAGS_SIGNED;
+    bufs.defs[5u64] = 1u32;
+    bufs.uses[5u64] = 1u32;
+    bufs.defs[6u64] = 1u32;
+    bufs.uses[6u64] = 1u32;
+    bufs.defs[10u64] = 1u32;
+    bufs.uses[10u64] = 1u32;
+    bufs.defs[11u64] = 1u32;
+    bufs.uses[11u64] = 1u32;
+
+    let result: |rs|::FuseResult = |rs|::fuse_block_shifted_alu_and_ubfx(
+        @mutable bufs.insts[..],
+        9u64,
+        @mutable bufs.deleted[..],
+        @bufs.defs[..],
+        @mutable bufs.uses[..],
+        @bufs.settlements[..],
+        0u64,
+        @mutable bufs.prefix_map[..],
+        true,
+        63u8
+    );
+    require_true(result.new_len == 7u64 && result.fused_count == 1u64);
+    require_true(bufs.insts[2u64].kind == |rs|::IK_CMP_SHIFTED_WORD);
+    require_true(bufs.insts[2u64].shift_dir == |rs|::SH_RIGHT_U && bufs.insts[2u64].op1 == 2u32);
+    require_true(bufs.insts[6u64].kind == |rs|::IK_CMP);
+}
+
+machine test_word_tst_preserves_observed_nzcv(
+    bufs: @mutable TestBufs
+)
+    satisfies StrengthReduceTests::run
+    crashes? Trap
+    terminates?
+{
+    _ = zero_u32_buf(@mutable bufs.defs[..], 0u64);
+    _ = zero_u32_buf(@mutable bufs.uses[..], 0u64);
+    bufs.insts[0u64] = mk_inst3(|rs|::IK_SHIFTED_WORD, 1u32, 2u32, 3u32);
+    bufs.insts[0u64].width = 32u8;
+    bufs.insts[0u64].alu_op = |rs|::ALU_AND;
+    bufs.insts[0u64].shift_dir = |rs|::SH_RIGHT_U;
+    bufs.insts[0u64].shift = 7u8;
+    bufs.insts[1u64] = mk_compare_zero(3u32, 0u8);
+    bufs.insts[2u64] = bufs.insts[0u64];
+    bufs.insts[2u64].op2 = 4u32;
+    bufs.insts[3u64] = mk_compare_zero(4u32, |rs|::FLAGS_SIGNED);
+    bufs.defs[3u64] = 1u32;
+    bufs.uses[3u64] = 1u32;
+    bufs.defs[4u64] = 1u32;
+    bufs.uses[4u64] = 1u32;
+
+    let result: |rs|::FuseResult = |rs|::fuse_block_shifted_alu_and_ubfx(
+        @mutable bufs.insts[..],
+        4u64,
+        @mutable bufs.deleted[..],
+        @bufs.defs[..],
+        @mutable bufs.uses[..],
+        @bufs.settlements[..],
+        0u64,
+        @mutable bufs.prefix_map[..],
+        true,
+        63u8
+    );
+    require_true(result.new_len == 3u64 && result.fused_count == 1u64);
+    require_true(bufs.insts[0u64].kind == |rs|::IK_TST_SHIFTED_WORD && bufs.insts[0u64].shift == 7u8);
+    require_true(bufs.insts[1u64].kind == |rs|::IK_SHIFTED_WORD && bufs.insts[2u64].kind == |rs|::IK_CMP_ZERO);
 }

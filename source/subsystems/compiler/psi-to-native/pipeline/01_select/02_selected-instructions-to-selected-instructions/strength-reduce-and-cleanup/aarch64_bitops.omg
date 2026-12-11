@@ -1,0 +1,191 @@
+// Packed AArch64 BSL/BIC selection after register promotion (#11418).
+use cleanup_passes.omg as cp;
+
+public const PACKED_XOR: u8 = 27u8;
+public const PACKED_AND: u8 = 28u8;
+public const PACKED_INTEGER_EQ: u8 = 29u8;
+public const PACKED_BSL_16B: u8 = 30u8;
+public const PACKED_BIC_16B: u8 = 31u8;
+
+public data BitopRewrite [copy] {
+    row: |cp|::PackedInstRow;
+    transfer_first: u32;
+    transfer_second: u32;
+}
+
+public const NO_TRANSFER: u32 = 4294967295u32;
+
+machine producer_at(
+    producers: @[|cp|::ProducerEntry],
+    reg: u32,
+    generation: u32,
+    tag: u8
+) -> |cp|::ProducerEntry {
+    let index: u64 = reg as u64;
+    let empty: |cp|::ProducerEntry = |cp|::ProducerEntry {
+        stamp: 0u32,
+        tag: 0u8,
+        prod_idx: 0u32,
+        src0: 0u32,
+        src1: 0u32,
+        shift_count: 0u8
+    };
+    match index < producers.length {
+        true -> {
+            let producer: |cp|::ProducerEntry = producers[index];
+            match producer.stamp == generation && producer.tag == tag {
+                true -> producer,
+                false -> empty
+            }
+        },
+        false -> empty
+    }
+}
+
+machine blend_order(
+    row: |cp|::PackedInstRow,
+    masked_reg: u32,
+    base: u32,
+    producers: @[|cp|::ProducerEntry],
+    generation: u32
+) -> BitopRewrite {
+    let masked: |cp|::ProducerEntry = producer_at(producers, masked_reg, generation, PACKED_AND);
+    let left: |cp|::ProducerEntry = producer_at(producers, masked.src0, generation, PACKED_XOR);
+    let right: |cp|::ProducerEntry = producer_at(producers, masked.src1, generation, PACKED_XOR);
+    let left_matches: bool = left.tag == PACKED_XOR && (left.src0 == base || left.src1 == base);
+    let right_matches: bool = right.tag == PACKED_XOR && (right.src0 == base || right.src1 == base);
+    match masked.tag == PACKED_AND && (left_matches || right_matches) {
+        true -> {
+            let diff: |cp|::ProducerEntry = match left_matches {
+                true -> left,
+                false -> right
+            };
+            let mask: u32 = match left_matches {
+                true -> masked.src1,
+                false -> masked.src0
+            };
+            let other: u32 = match diff.src0 == base {
+                true -> diff.src1,
+                false -> diff.src0
+            };
+            BitopRewrite {
+                row: |cp|::PackedInstRow {
+                    kind: PACKED_BSL_16B,
+                    op0: mask,
+                    op1: other,
+                    op2: base,
+                    dst: row.dst,
+                    shift_count: 0u8,
+                    has_edges: row.has_edges,
+                    single_use_dst: row.single_use_dst,
+                    multi_def_any: false
+                },
+                transfer_first: diff.prod_idx,
+                transfer_second: masked.prod_idx
+            }
+        },
+        false -> unchanged(row)
+    }
+}
+
+machine clear_order(
+    row: |cp|::PackedInstRow,
+    inverted: u32,
+    value: u32,
+    producers: @[|cp|::ProducerEntry],
+    generation: u32
+) -> BitopRewrite {
+    let diff: |cp|::ProducerEntry = producer_at(producers, inverted, generation, PACKED_XOR);
+    let left: |cp|::ProducerEntry = producer_at(producers, diff.src0, generation, PACKED_INTEGER_EQ);
+    let right: |cp|::ProducerEntry = producer_at(producers, diff.src1, generation, PACKED_INTEGER_EQ);
+    match diff.tag == PACKED_XOR && (left.tag == PACKED_INTEGER_EQ || right.tag == PACKED_INTEGER_EQ) {
+        true -> {
+            let mask: u32 = match left.tag == PACKED_INTEGER_EQ {
+                true -> diff.src1,
+                false -> diff.src0
+            };
+            BitopRewrite {
+                row: |cp|::PackedInstRow {
+                    kind: PACKED_BIC_16B,
+                    op0: mask,
+                    op1: value,
+                    op2: 0u32,
+                    dst: row.dst,
+                    shift_count: 0u8,
+                    has_edges: row.has_edges,
+                    single_use_dst: row.single_use_dst,
+                    multi_def_any: false
+                },
+                transfer_first: diff.prod_idx,
+                transfer_second: NO_TRANSFER
+            }
+        },
+        false -> unchanged(row)
+    }
+}
+
+machine unchanged(
+    row: |cp|::PackedInstRow
+) -> BitopRewrite {
+    BitopRewrite {
+        row: row,
+        transfer_first: NO_TRANSFER,
+        transfer_second: NO_TRANSFER
+    }
+}
+
+// A fresh generation describes one block. The returned producer indices let
+// the caller transfer provenance before dead-code elimination.
+public machine fold_packed_bitop(
+    is_aarch64: bool,
+    has_bsl_row: bool,
+    has_bic_row: bool,
+    row: |cp|::PackedInstRow,
+    position: u32,
+    producers: @mutable [|cp|::ProducerEntry],
+    generation: u32
+) -> BitopRewrite
+    requires generation != 0u32
+    requires position != NO_TRANSFER
+{
+    match !is_aarch64 || row.multi_def_any {
+        true -> unchanged(row),
+        false -> {
+            let rewrite: BitopRewrite = match {
+                row.kind == PACKED_XOR && has_bsl_row -> {
+                    let first: BitopRewrite = blend_order(row, row.op0, row.op1, @producers, generation);
+                    match first.transfer_first != NO_TRANSFER {
+                        true -> first,
+                        false -> blend_order(row, row.op1, row.op0, @producers, generation)
+                    }
+                },
+                row.kind == PACKED_AND && has_bic_row -> {
+                    let first: BitopRewrite = clear_order(row, row.op0, row.op1, @producers, generation);
+                    match first.transfer_first != NO_TRANSFER {
+                        true -> first,
+                        false -> clear_order(row, row.op1, row.op0, @producers, generation)
+                    }
+                },
+                _ -> unchanged(row)
+            };
+            let dst: u64 = row.dst as u64;
+            let all_ones: bool = row.kind == PACKED_INTEGER_EQ && row.op0 == row.op1;
+            let single_use_bitop: bool = (row.kind == PACKED_XOR || row.kind == PACKED_AND) && row.single_use_dst && !row.has_edges;
+            match dst < producers.length && rewrite.transfer_first == NO_TRANSFER && (all_ones || single_use_bitop) {
+                true -> {
+                    producers[dst] = |cp|::ProducerEntry {
+                        stamp: generation,
+                        tag: row.kind,
+                        prod_idx: position,
+                        src0: row.op0,
+                        src1: row.op1,
+                        shift_count: 0u8
+                    };
+                },
+                false -> {
+                }
+            };
+            rewrite
+        }
+    }
+}
