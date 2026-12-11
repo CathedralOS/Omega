@@ -1,0 +1,155 @@
+/*
+    Pure-Omega port of typed-trees `callables/machine_instances/machine_instances.rs`:
+    - `MachineInstantiation::entry_template` unique state correspondence check
+    - `specialization_binding_declaration` parameter-kind vs binding-value compatibility
+    - hoisted short-circuiting `supplied_invocation_type` matcher.
+*/
+
+public const PARAM_TYPE: u8 = 0u8;
+public const PARAM_CONST: u8 = 1u8;
+public const PARAM_VALUE: u8 = 2u8;
+public const PARAM_MACHINE: u8 = 3u8;
+public const PARAM_IMPL: u8 = 4u8;
+public const PARAM_OTHER: u8 = 5u8;
+
+public const BIND_TYPE: u8 = 0u8;
+public const BIND_CONST: u8 = 1u8;
+public const BIND_RUNTIME_VALUE: u8 = 2u8;
+public const BIND_MACHINE: u8 = 3u8;
+public const BIND_CONFORMANCE: u8 = 4u8;
+public const BIND_OTHER: u8 = 5u8;
+
+public const ENTRY_OK: u8 = 0u8;
+public const ENTRY_ERR_INCOMPLETE: u8 = 1u8;
+public const ENTRY_ERR_NOT_UNIQUE: u8 = 2u8;
+public const ENTRY_ERR_FOREIGN_STATE: u8 = 3u8;
+
+public data StateCorrespondenceRow [copy] {
+    template_state: u64;
+    instance_state: u64;
+}
+
+public data EntryTemplateResult [copy] {
+    status: u8;
+    template_state: u64;
+}
+
+machine slice_contains_u64_loop(
+    items: @[u64],
+    target: u64,
+    idx: u64
+) -> bool
+    requires idx <= items.length
+    terminates by items.length - idx
+{
+    match idx < items.length {
+        false -> false,
+        true ->
+            match items[idx] == target {
+                true -> true,
+                false -> slice_contains_u64_loop(items, target, idx + 1u64)
+            }
+    }
+}
+
+machine find_unique_entry_mapping_loop(
+    rows: @[StateCorrespondenceRow],
+    entry_state: u64,
+    idx: u64,
+    found_template: u64,
+    match_count: u64
+) -> EntryTemplateResult
+    requires idx <= rows.length && match_count <= idx
+    terminates by rows.length - idx
+{
+    match idx < rows.length {
+        false ->
+            match match_count == 1u64 {
+                true -> EntryTemplateResult { status: ENTRY_OK, template_state: found_template },
+                false -> EntryTemplateResult { status: ENTRY_ERR_NOT_UNIQUE, template_state: 0u64 }
+            },
+        true ->
+            match rows[idx].instance_state == entry_state {
+                false -> find_unique_entry_mapping_loop(rows, entry_state, idx + 1u64, found_template, match_count),
+                true -> find_unique_entry_mapping_loop(rows, entry_state, idx + 1u64, rows[idx].template_state, match_count + 1u64)
+            }
+    }
+}
+
+/*
+    Mirrors `MachineInstantiation::entry_template`.
+*/
+public machine resolve_entry_template(
+    correspondence: @[StateCorrespondenceRow],
+    source_states: @[u64],
+    instance_states: @[u64],
+    entry_state: u64
+) -> EntryTemplateResult {
+    match correspondence.length != source_states.length || correspondence.length != instance_states.length {
+        true -> EntryTemplateResult { status: ENTRY_ERR_INCOMPLETE, template_state: 0u64 },
+        false -> {
+            let mapped: EntryTemplateResult = find_unique_entry_mapping_loop(correspondence, entry_state, 0u64, 0u64, 0u64);
+            match mapped.status != ENTRY_OK {
+                true -> mapped,
+                false ->
+                    match slice_contains_u64_loop(instance_states, entry_state, 0u64) && slice_contains_u64_loop(source_states, mapped.template_state, 0u64) {
+                        true -> mapped,
+                        false -> EntryTemplateResult { status: ENTRY_ERR_FOREIGN_STATE, template_state: 0u64 }
+                    }
+            }
+        }
+    }
+}
+
+/*
+    Mirrors parameter-kind vs static-binding-value compatibility in
+    `specialization_binding_declaration`.
+*/
+public machine binding_matches_parameter_kind(
+    param_kind: u8,
+    binding_kind: u8
+) -> bool {
+    (param_kind == PARAM_TYPE && binding_kind == BIND_TYPE) || ((param_kind == PARAM_CONST || param_kind == PARAM_VALUE) && binding_kind == BIND_CONST)
+        || (param_kind == PARAM_VALUE && binding_kind == BIND_RUNTIME_VALUE) || (param_kind == PARAM_MACHINE && binding_kind == BIND_MACHINE)
+        || (param_kind == PARAM_IMPL && binding_kind == BIND_CONFORMANCE)
+}
+
+public data SuppliedTypeMeta [copy] {
+    handle: u64;
+    lifetime_owner: u64;
+    ref_shape_tag: u64;
+    type_symbol: u64;
+    operand_origin: u64;
+    alias_count: u64;
+}
+
+public data SuppliedMatchResult [copy] {
+    matched: bool;
+    checked_aliases_and_carriers: bool;
+}
+
+/*
+    Mirrors optimized `supplied_invocation_type` matcher:
+    1. direct handle equality returns immediately without alias/carrier checks
+    2. owner / ref_shape / type_symbol / operand_origin / alias_count reject early
+    3. alias & carrier comparison runs only when all cheap structural checks match.
+*/
+public machine match_supplied_invocation_type(
+    source_owner: u64,
+    reference: SuppliedTypeMeta,
+    actual: SuppliedTypeMeta,
+    aliases_and_carriers_match: bool
+) -> SuppliedMatchResult {
+    match actual.handle == reference.handle {
+        true -> SuppliedMatchResult { matched: true, checked_aliases_and_carriers: false },
+        false ->
+            match actual.lifetime_owner == source_owner && actual.ref_shape_tag == reference.ref_shape_tag && actual.type_symbol == reference.type_symbol
+                    && actual.operand_origin == reference.operand_origin && actual.alias_count == reference.alias_count {
+                false -> SuppliedMatchResult { matched: false, checked_aliases_and_carriers: false },
+                true -> SuppliedMatchResult {
+                        matched: aliases_and_carriers_match,
+                        checked_aliases_and_carriers: true
+                    }
+            }
+    }
+}

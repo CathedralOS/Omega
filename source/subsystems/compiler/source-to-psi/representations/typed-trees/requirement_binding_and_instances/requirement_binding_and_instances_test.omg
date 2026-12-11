@@ -1,0 +1,136 @@
+use requirement_and_nominal_binding.omg as rnb;
+use machine_instance_matching.omg as mim;
+
+public trait RequirementBindingAndInstancesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_requirement_and_nominal_binding()
+    satisfies RequirementBindingAndInstancesTests::run
+    crashes? Trap
+{
+    // Zero-param requirement keeping declared signatures skips without cloning.
+    let skip_in: |rnb|::RequirementPrepInput = |rnb|::RequirementPrepInput {
+        scope_matches_owner: true,
+        param_count: 0u64,
+        arg_count: 0u64,
+        keeps_declared_signatures: true,
+        app_lifetime_count: 0u64,
+        registration_op_matches_target: true,
+        trait_operands_owned: true
+    };
+    let r_skip: |rnb|::RequirementPrepOutcome = |rnb|::evaluate_requirement_prep_guards(skip_in);
+    require_true(r_skip.status == |rnb|::REQ_SKIP_KEEP_DECLARED && !r_skip.needs_param_clone);
+
+    // Arity mismatch rejects before cloning parameters.
+    let bad_arity: |rnb|::RequirementPrepInput = |rnb|::RequirementPrepInput {
+        scope_matches_owner: true,
+        param_count: 2u64,
+        arg_count: 1u64,
+        keeps_declared_signatures: false,
+        app_lifetime_count: 0u64,
+        registration_op_matches_target: true,
+        trait_operands_owned: true
+    };
+    let r_arity: |rnb|::RequirementPrepOutcome = |rnb|::evaluate_requirement_prep_guards(bad_arity);
+    require_true(r_arity.status == |rnb|::REQ_ERR_ARITY_MISMATCH && !r_arity.needs_param_clone);
+
+    // Valid generic requirement proceeds and requests parameter clone.
+    let ok_in: |rnb|::RequirementPrepInput = |rnb|::RequirementPrepInput {
+        scope_matches_owner: true,
+        param_count: 2u64,
+        arg_count: 2u64,
+        keeps_declared_signatures: false,
+        app_lifetime_count: 0u64,
+        registration_op_matches_target: true,
+        trait_operands_owned: true
+    };
+    let r_ok: |rnb|::RequirementPrepOutcome = |rnb|::evaluate_requirement_prep_guards(ok_in);
+    require_true(r_ok.status == |rnb|::REQ_READY && r_ok.needs_param_clone);
+
+    // Nominal callback scope matching: zero-param fast false vs unevaluated const deferral.
+    let m_zero: |rnb|::NominalScopeMatchResult = |rnb|::match_nominal_callback_scope(10u64, 10u64, false, 0u64, true, true);
+    require_true(m_zero.outcome == |rnb|::NOM_NO_MATCH && !m_zero.inspected_const_args);
+
+    let m_const: |rnb|::NominalScopeMatchResult = |rnb|::match_nominal_callback_scope(10u64, 10u64, false, 1u64, false, true);
+    require_true(m_const.outcome == |rnb|::NOM_UNSERVED_CONST && m_const.inspected_const_args);
+
+    let m_same: |rnb|::NominalScopeMatchResult = |rnb|::match_nominal_callback_scope(10u64, 10u64, true, 1u64, false, false);
+    require_true(m_same.outcome == |rnb|::NOM_MATCH && !m_same.inspected_const_args);
+}
+
+public machine test_machine_instance_matching()
+    satisfies RequirementBindingAndInstancesTests::run
+    crashes? Trap
+{
+    // Entry correspondence resolves unique template state and rejects incomplete/duplicate rows.
+    let rows: [|mim|::StateCorrespondenceRow; 2] = [
+        |mim|::StateCorrespondenceRow { template_state: 10u64, instance_state: 100u64 },
+        |mim|::StateCorrespondenceRow { template_state: 20u64, instance_state: 200u64 }
+    ];
+    let src_states: [u64; 2] = [10u64, 20u64];
+    let inst_states: [u64; 2] = [100u64, 200u64];
+    let e_ok: |mim|::EntryTemplateResult = |mim|::resolve_entry_template(@rows[..], @src_states[..], @inst_states[..], 200u64);
+    require_true(e_ok.status == |mim|::ENTRY_OK && e_ok.template_state == 20u64);
+
+    let bad_src: [u64; 2] = [10u64, 99u64];
+    let e_foreign: |mim|::EntryTemplateResult = |mim|::resolve_entry_template(@rows[..], @bad_src[..], @inst_states[..], 200u64);
+    require_true(e_foreign.status == |mim|::ENTRY_ERR_FOREIGN_STATE);
+
+    // Parameter kind vs binding value compatibility.
+    require_true(|mim|::binding_matches_parameter_kind(|mim|::PARAM_TYPE, |mim|::BIND_TYPE));
+    require_true(|mim|::binding_matches_parameter_kind(|mim|::PARAM_VALUE, |mim|::BIND_CONST));
+    require_true(|mim|::binding_matches_parameter_kind(|mim|::PARAM_VALUE, |mim|::BIND_RUNTIME_VALUE));
+    require_true(!|mim|::binding_matches_parameter_kind(|mim|::PARAM_CONST, |mim|::BIND_RUNTIME_VALUE));
+    require_true(|mim|::binding_matches_parameter_kind(|mim|::PARAM_IMPL, |mim|::BIND_CONFORMANCE));
+
+    // Supplied invocation type matcher short-circuits on handle equality and cheap metadata mismatch.
+    let ref_meta: |mim|::SuppliedTypeMeta = |mim|::SuppliedTypeMeta {
+        handle: 50u64,
+        lifetime_owner: 7u64,
+        ref_shape_tag: 1u64,
+        type_symbol: 300u64,
+        operand_origin: 2u64,
+        alias_count: 1u64
+    };
+    let same_handle: |mim|::SuppliedMatchResult = |mim|::match_supplied_invocation_type(7u64, ref_meta, ref_meta, false);
+    require_true(same_handle.matched && !same_handle.checked_aliases_and_carriers);
+
+    let wrong_sym: |mim|::SuppliedTypeMeta = |mim|::SuppliedTypeMeta {
+        handle: 51u64,
+        lifetime_owner: 7u64,
+        ref_shape_tag: 1u64,
+        type_symbol: 999u64,
+        operand_origin: 2u64,
+        alias_count: 1u64
+    };
+    let fast_reject: |mim|::SuppliedMatchResult = |mim|::match_supplied_invocation_type(7u64, ref_meta, wrong_sym, true);
+    require_true(!fast_reject.matched && !fast_reject.checked_aliases_and_carriers);
+
+    let copy_meta: |mim|::SuppliedTypeMeta = |mim|::SuppliedTypeMeta {
+        handle: 52u64,
+        lifetime_owner: 7u64,
+        ref_shape_tag: 1u64,
+        type_symbol: 300u64,
+        operand_origin: 2u64,
+        alias_count: 1u64
+    };
+    let deep_ok: |mim|::SuppliedMatchResult = |mim|::match_supplied_invocation_type(7u64, ref_meta, copy_meta, true);
+    require_true(deep_ok.matched && deep_ok.checked_aliases_and_carriers);
+}
