@@ -803,7 +803,7 @@ impl<'a> Printer<'a> {
         indent: usize,
     ) {
         let inline_clause_width =
-            self.measure_inline_width(clause_start_token_index, clause_limit_token_index);
+            self.measure_inline_byte_width(clause_start_token_index, clause_limit_token_index);
         let has_internal_comments = self
             .token_range_has_internal_comments(clause_start_token_index, clause_limit_token_index);
         if !has_internal_comments && indent + inline_clause_width <= self.rules.max_width {
@@ -1039,7 +1039,7 @@ impl<'a> Printer<'a> {
                 let arm_body_start_index = arm_arrow_token_index + 1;
                 if arm_body_start_index < arm_limit_token_index {
                     let inline_arm_body_width_bytes =
-                        self.measure_inline_width(arm_body_start_index, arm_limit_token_index);
+                        self.measure_inline_byte_width(arm_body_start_index, arm_limit_token_index);
                     let arm_body_is_block = self.tokens[arm_body_start_index].kind
                         == TokenKind::Punctuation(PunctuationKind::LeftBrace);
                     let arm_body_requires_multiline_layout = self
@@ -1183,7 +1183,8 @@ impl<'a> Printer<'a> {
         self.format_inline_tokens(statement_start_index, open_brace_index, indent);
         self.emit_token_gap(Some(open_brace_index - 1), open_brace_index, indent, false);
 
-        let inline_body_width = self.measure_inline_width(open_brace_index + 1, close_brace_index);
+        let inline_body_width =
+            self.measure_inline_byte_width(open_brace_index + 1, close_brace_index);
         let has_assembly_comments =
             self.token_range_has_internal_comments(open_brace_index, close_brace_index + 1);
         let has_original_assembly_blank_line = self.tokens[open_brace_index].span.end
@@ -1757,7 +1758,7 @@ impl<'a> Printer<'a> {
             return;
         }
         let inline_width_bytes =
-            self.measure_inline_width(open_bracket_index, close_bracket_index + 1);
+            self.measure_inline_byte_width(open_bracket_index, close_bracket_index + 1);
         let has_internal_comments =
             self.token_range_has_internal_comments(open_bracket_index, close_bracket_index + 1);
         let has_multiline_items =
@@ -1856,7 +1857,8 @@ impl<'a> Printer<'a> {
             return;
         }
 
-        let inline_width_bytes = self.measure_inline_width(open_brace_index, close_brace_index + 1);
+        let inline_width_bytes =
+            self.measure_inline_byte_width(open_brace_index, close_brace_index + 1);
         let has_internal_comments =
             self.token_range_has_internal_comments(open_brace_index, close_brace_index + 1);
         let has_multiline_items =
@@ -1934,7 +1936,8 @@ impl<'a> Printer<'a> {
         let first_item_range_index = self.scratch_item_token_ranges.len();
         self.collect_comma_separated_item_ranges(open_paren_index + 1, close_paren_index);
         let item_range_limit_index = self.scratch_item_token_ranges.len();
-        let inline_width_bytes = self.measure_inline_width(open_paren_index, close_paren_index + 1);
+        let inline_width_bytes =
+            self.measure_inline_byte_width(open_paren_index, close_paren_index + 1);
         let has_internal_comments =
             self.token_range_has_internal_comments(open_paren_index, close_paren_index + 1);
         let has_multiline_items =
@@ -2859,21 +2862,25 @@ impl<'a> Printer<'a> {
         }
     }
 
-    fn measure_inline_width(&self, start_token_index: usize, end_token_index: usize) -> usize {
-        if start_token_index >= end_token_index {
+    fn measure_inline_byte_width(
+        &self,
+        first_token_index: usize,
+        token_limit_index: usize,
+    ) -> usize {
+        if first_token_index >= token_limit_index {
             return 0;
         }
         let mut inline_width_bytes = 0usize;
-        for token_index in start_token_index..end_token_index {
-            if token_index > start_token_index
-                && self.needs_space_between_tokens(token_index - 1, token_index)
+        for measured_token_index in first_token_index..token_limit_index {
+            if measured_token_index > first_token_index
+                && self.needs_space_between_tokens(measured_token_index - 1, measured_token_index)
             {
                 inline_width_bytes += 1;
             }
-            for comment in self.model.inline_comments_before(token_index) {
-                inline_width_bytes += comment.text.len() + 2;
+            for inline_comment in self.model.inline_comments_before(measured_token_index) {
+                inline_width_bytes += inline_comment.text.len() + 2;
             }
-            inline_width_bytes += self.tokens[token_index].text.len();
+            inline_width_bytes += self.tokens[measured_token_index].text.len();
         }
         inline_width_bytes
     }
