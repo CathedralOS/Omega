@@ -14,7 +14,6 @@ use semantic_vocabulary::{
     IeeeFloatFormat, IeeeFloatValue, IntegerSign, IntegerValue, MachineId, PlaceId, ScalarType,
     StructuralTypeId,
 };
-use std::collections::BTreeMap;
 use terminal_psi::{
     ArrayExtent, ByteSequenceCarrier, StructuralFieldDeclaration, StructuralPathSegment,
     StructuralRecordStorage, StructuralTypeDeclaration, StructuralTypeShape,
@@ -40,7 +39,7 @@ pub(crate) struct GuestExposedSpan {
 pub(crate) struct GuestAddressTable {
     storage_cursor: u32,
     machine_cursor: u32,
-    by_storage: BTreeMap<ScalarStorageAddress, u32>,
+    by_storage: Vec<(ScalarStorageAddress, u32)>,
     by_machine: Vec<Option<u32>>,
     spans: Vec<GuestExposedSpan>,
 }
@@ -50,7 +49,7 @@ impl Default for GuestAddressTable {
         Self {
             storage_cursor: GUEST_STORAGE_BASE,
             machine_cursor: GUEST_MACHINE_BASE,
-            by_storage: BTreeMap::new(),
+            by_storage: Vec::new(),
             by_machine: Vec::new(),
             spans: Vec::new(),
         }
@@ -74,7 +73,10 @@ impl GuestAddressTable {
     }
 
     pub(crate) fn get_storage(&self, key: &ScalarStorageAddress) -> Option<u32> {
-        self.by_storage.get(key).copied()
+        self.by_storage
+            .binary_search_by(|(existing, _)| existing.cmp(key))
+            .ok()
+            .map(|pos| self.by_storage[pos].1)
     }
 
     pub(crate) fn insert_storage(
@@ -82,9 +84,13 @@ impl GuestAddressTable {
         key: ScalarStorageAddress,
         mut span: GuestExposedSpan,
     ) -> Option<u32> {
-        if let Some(&existing) = self.by_storage.get(&key) {
-            return Some(existing);
-        }
+        let insert_at = match self
+            .by_storage
+            .binary_search_by(|(existing, _)| existing.cmp(&key))
+        {
+            Ok(pos) => return Some(self.by_storage[pos].1),
+            Err(pos) => pos,
+        };
         let base = self.storage_cursor;
         let advance = align_up_u32(span.byte_len.max(16), 16)?;
         let next = base
@@ -92,7 +98,7 @@ impl GuestAddressTable {
             .filter(|&n| n <= GUEST_STORAGE_LIMIT)?;
         span.base = base;
         self.storage_cursor = next;
-        self.by_storage.insert(key, base);
+        self.by_storage.insert(insert_at, (key, base));
         self.spans.push(span);
         Some(base)
     }

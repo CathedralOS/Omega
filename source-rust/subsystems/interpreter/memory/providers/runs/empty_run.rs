@@ -6,7 +6,6 @@ use crate::engine::custody::bind_result_claim;
 use crate::engine::execution::{TerminalExecution, operation_kind};
 use crate::storage::record::storage::{ConstructorStorage, ConstructorValue};
 use semantic_vocabulary::{IntegerSign, IntegerValue, ScalarType, StructuralFieldId};
-use std::collections::BTreeSet;
 use std::sync::Arc;
 use terminal_psi::{
     BoundaryMachineDeclaration, Operation, OperationKind, StructuralPathSegment,
@@ -81,10 +80,12 @@ impl TerminalExecution<'_> {
             parameter.multiplicity,
             &mut identity_cursor,
         )?;
-        let expected_run_claims =
-            BTreeSet::from([vec![StructuralPathSegment::Field(contract.storage)]]);
-        let actual_run_claims: BTreeSet<_> = retained.claim_paths.iter().cloned().collect();
-        if actual_run_claims != expected_run_claims
+        let expected_run_claim = [StructuralPathSegment::Field(contract.storage)];
+        if retained.claim_paths.is_empty()
+            || retained
+                .claim_paths
+                .iter()
+                .any(|path| path.as_slice() != expected_run_claim)
             || completion_receipts.len() != retained.claim_paths.len()
             || backing
                 .qualifications
@@ -351,10 +352,12 @@ impl TerminalExecution<'_> {
             parameter.multiplicity,
             &mut identity_cursor,
         )?;
-        let expected_run_claims =
-            BTreeSet::from([vec![StructuralPathSegment::Field(contract.run.storage)]]);
-        let actual_run_claims: BTreeSet<_> = retained.claim_paths.iter().cloned().collect();
-        if actual_run_claims != expected_run_claims
+        let expected_run_claim = [StructuralPathSegment::Field(contract.run.storage)];
+        if retained.claim_paths.is_empty()
+            || retained
+                .claim_paths
+                .iter()
+                .any(|path| path.as_slice() != expected_run_claim)
             || completion_receipts.len() != retained.claim_paths.len()
         {
             return Err(TerminalInterpretError::ClaimTransferMismatch);
@@ -622,8 +625,7 @@ impl TerminalExecution<'_> {
             .get(&right_backing)
             .copied();
         let mut identity_cursor = self.local_structural_identities.cursor();
-        let expected_run_claims =
-            BTreeSet::from([vec![StructuralPathSegment::Field(contract.run.storage)]]);
+        let expected_run_claim = [StructuralPathSegment::Field(contract.run.storage)];
         let mut expected_receipts = 0usize;
         for (source, parameter) in structural_arguments
             .iter()
@@ -635,8 +637,12 @@ impl TerminalExecution<'_> {
                 parameter.multiplicity,
                 &mut identity_cursor,
             )?;
-            let actual_claims: BTreeSet<_> = retained.claim_paths.iter().cloned().collect();
-            if actual_claims != expected_run_claims {
+            if retained.claim_paths.is_empty()
+                || retained
+                    .claim_paths
+                    .iter()
+                    .any(|path| path.as_slice() != expected_run_claim)
+            {
                 return Err(TerminalInterpretError::ClaimTransferMismatch);
             }
             expected_receipts += retained.claim_paths.len();
@@ -1693,10 +1699,12 @@ impl TerminalExecution<'_> {
             parameter.multiplicity,
             &mut identity_cursor,
         )?;
-        let expected_run_claims =
-            BTreeSet::from([vec![StructuralPathSegment::Field(contract.run.storage)]]);
-        let actual_run_claims: BTreeSet<_> = retained.claim_paths.iter().cloned().collect();
-        if actual_run_claims != expected_run_claims
+        let expected_run_claim = [StructuralPathSegment::Field(contract.run.storage)];
+        if retained.claim_paths.is_empty()
+            || retained
+                .claim_paths
+                .iter()
+                .any(|path| path.as_slice() != expected_run_claim)
             || completion_receipts.len() != retained.claim_paths.len()
             || backing
                 .qualifications

@@ -9,7 +9,7 @@ use crate::engine::execution::{TerminalExecution, operation_kind};
 use crate::storage::primitive_storage::PrimitiveStorageEndpoint;
 use crate::storage::record::storage::{ConstructorStorage, ConstructorValue};
 use semantic_vocabulary::IntegerValue;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use terminal_psi::{
     BoundaryMachineDeclaration, Operation, OperationKind, StructuralAccess,
     StructuralAffineDiscard, StructuralMultiplicity, StructuralOperationResult,
@@ -313,7 +313,8 @@ impl TerminalExecution<'_> {
         storage.stage_case(root, result.structural_type, rejected.id)?;
         let mut frontier = self.live_affine_frontier.clone();
         let mut consumed = Vec::new();
-        let mut transported = BTreeMap::new();
+        let mut transported: Vec<(Vec<StructuralPathSegment>, semantic_vocabulary::ClaimId)> =
+            Vec::new();
         for (position, (source, field)) in [extent, original].into_iter().zip(returned).enumerate()
         {
             let parameter = boundary
@@ -356,8 +357,9 @@ impl TerminalExecution<'_> {
             for (identity, claim) in &source_claims {
                 let mut path = destination_path.clone();
                 path.extend_from_slice(&claim.path);
-                if transported.insert(path, *identity).is_some() {
-                    return Err(TerminalInterpretError::ClaimTransferMismatch);
+                match transported.binary_search_by(|(existing, _)| existing.cmp(&path)) {
+                    Ok(_) => return Err(TerminalInterpretError::ClaimTransferMismatch),
+                    Err(pos) => transported.insert(pos, (path, *identity)),
                 }
             }
             let (whole, projected) = child.memberships();
@@ -410,16 +412,18 @@ impl TerminalExecution<'_> {
             structural_arguments,
             completion_receipts,
         )?;
-        let mut received = BTreeSet::new();
+        let mut received = Vec::new();
         for binding in &result.claims {
             if !self.constructor_claim_is_active(result, &binding.path, &selected)? {
                 continue;
             }
-            let original_identity = transported
-                .remove(&binding.path)
-                .ok_or(TerminalInterpretError::ClaimTransferMismatch)?;
-            if !received.insert(original_identity) {
-                return Err(TerminalInterpretError::ClaimTransferMismatch);
+            let pos = transported
+                .binary_search_by(|(existing, _)| existing.cmp(&binding.path))
+                .map_err(|_| TerminalInterpretError::ClaimTransferMismatch)?;
+            let original_identity = transported.remove(pos).1;
+            match received.binary_search(&original_identity) {
+                Ok(_) => return Err(TerminalInterpretError::ClaimTransferMismatch),
+                Err(insert_at) => received.insert(insert_at, original_identity),
             }
             bind_result_claim(&mut claims, binding, result)?;
         }

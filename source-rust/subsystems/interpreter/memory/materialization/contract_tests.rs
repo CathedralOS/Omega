@@ -825,12 +825,15 @@ mod conventional_materializations {
             &bytes,
         )
         .expect("stable identities should decode through current schema spellings");
-        let decoded = decoded
-            .iter()
-            .map(|value| (value.field.as_str(), (value.member_identity, value.value)))
-            .collect::<std::collections::BTreeMap<_, _>>();
-        assert_eq!(decoded["counter"], (Some(7), 0x1234));
-        assert_eq!(decoded["status"], (Some(9), 0xabcd));
+        let field = |name: &str| {
+            decoded
+                .iter()
+                .find(|value| value.field == name)
+                .map(|value| (value.member_identity, value.value))
+                .expect("decoded field present")
+        };
+        assert_eq!(field("counter"), (Some(7), 0x1234));
+        assert_eq!(field("status"), (Some(9), 0xabcd));
 
         let mut drifted = layout.clone();
         drifted.entries[1].member_identity = Some(8);
@@ -892,15 +895,18 @@ mod conventional_materializations {
             &little_endian,
         )
         .expect("stored integers should decode into their semantic carriers");
-        let decoded = decoded
-            .iter()
-            .map(|field| (field.field.as_str(), field.value))
-            .collect::<std::collections::BTreeMap<_, _>>();
+        let field = |name: &str| {
+            decoded
+                .iter()
+                .find(|field| field.field == name)
+                .expect("decoded field present")
+                .value
+        };
         assert_eq!(
-            i8::from_ne_bytes([u8::try_from(decoded["signed"]).unwrap()]),
+            i8::from_ne_bytes([u8::try_from(field("signed")).unwrap()]),
             -9
         );
-        assert_eq!(decoded["unsigned"], 0x1234);
+        assert_eq!(field("unsigned"), 0x1234);
 
         let mut big_endian = [0xa5_u8; 3];
         stage_scalars(&layout, &values, ByteOrder::BigEndian, &mut big_endian);

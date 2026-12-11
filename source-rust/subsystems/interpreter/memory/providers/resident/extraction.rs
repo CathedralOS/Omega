@@ -60,14 +60,15 @@ impl TerminalExecution<'_> {
             .storage
             .owner_storage_path(&program.catalogs.types.structural_types)
             .ok_or(malformed())?;
-        let expected_owner_claims = match plan.storage.owner {
-            terminal_psi::TerminalAccessOwner::Extent => {
-                BTreeSet::from([Vec::<StructuralPathSegment>::new()])
-            }
-            terminal_psi::TerminalAccessOwner::Run { .. } => BTreeSet::from([backing_path.clone()]),
+        let expected_owner_claim: &[StructuralPathSegment] = match plan.storage.owner {
+            terminal_psi::TerminalAccessOwner::Extent => &[],
+            terminal_psi::TerminalAccessOwner::Run { .. } => backing_path.as_slice(),
         };
-        let actual_owner_claims: BTreeSet<_> = owner.claim_paths.iter().cloned().collect();
-        if actual_owner_claims != expected_owner_claims
+        if owner.claim_paths.is_empty()
+            || owner
+                .claim_paths
+                .iter()
+                .any(|path| path.as_slice() != expected_owner_claim)
             || !owner.value.qualifications.contains(&resident_domain)
         {
             return Err(TerminalInterpretError::ClaimTransferMismatch);
@@ -247,7 +248,7 @@ impl TerminalExecution<'_> {
             return Err(TerminalInterpretError::ClaimTransferMismatch);
         }
         self.stage_result_affine_frontier(result, &mut frontier, &selected)?;
-        let actual_affine = frontier
+        let mut actual_affine = frontier
             .iter()
             .filter(|region| region.place == result.place)
             .filter_map(|region| {
@@ -256,12 +257,16 @@ impl TerminalExecution<'_> {
                     .strip_prefix(value_path.as_slice())
                     .map(|path| (path.to_vec(), region.structural_type))
             })
-            .collect::<BTreeSet<_>>();
-        let expected_affine = custody
+            .collect::<Vec<_>>();
+        actual_affine.sort();
+        actual_affine.dedup();
+        let mut expected_affine = custody
             .affine_regions
             .iter()
             .map(|region| (region.path.clone(), region.structural_type))
-            .collect::<BTreeSet<_>>();
+            .collect::<Vec<_>>();
+        expected_affine.sort();
+        expected_affine.dedup();
         if actual_affine != expected_affine {
             return Err(TerminalInterpretError::AffineFrontierMismatch);
         }

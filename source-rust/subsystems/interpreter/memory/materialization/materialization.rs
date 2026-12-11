@@ -363,13 +363,15 @@ pub fn decode_scalar_layout(
     let mut decoded = supplied
         .fields_by_key()
         .map(|(key, field)| (key.clone(), (field, 0_u64, 0_u64)))
-        .collect::<std::collections::BTreeMap<_, _>>();
+        .collect::<Vec<_>>();
+    decoded.sort_by(|left, right| left.0.cmp(&right.0));
 
     for entry in &layout.entries {
         let key = materialization_field_key(&entry.field, entry.member_identity);
-        let (field, value, covered) = decoded
-            .get_mut(&key)
+        let pos = decoded
+            .binary_search_by(|(existing, _)| existing.cmp(&key))
             .expect("complete field set validated above");
+        let (field, value, covered) = &mut decoded[pos].1;
         let width_bits = field.width_bits;
         let fragment = scalar_fragment(entry, width_bits)?;
         validate_fragment(
