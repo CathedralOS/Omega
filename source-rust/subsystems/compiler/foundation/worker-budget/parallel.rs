@@ -694,7 +694,7 @@ impl<'a, T: Sync> IndexedParallelIterator for ParSlice<'a, T> {
                     return;
                 }
                 let end_item_index = (first_item_index + step).min(item_count);
-                for (offset, item) in slice[first_item_index..end].iter().enumerate() {
+                for (offset, item) in slice[first_item_index..end_item_index].iter().enumerate() {
                     consumer(&mut state, first_item_index + offset, item);
                 }
             }
@@ -781,7 +781,7 @@ impl<'a, T: Send> IndexedParallelIterator for ParSliceMut<'a, T> {
                     return;
                 }
                 let end_item_index = (first_item_index + step).min(item_count);
-                for item_index in first_item_index..end {
+                for item_index in first_item_index..end_item_index {
                     // SAFETY: `item_index` is uniquely claimed.
                     let item = unsafe { shared.get_mut(item_index) };
                     consumer(&mut state, item_index, item);
@@ -839,7 +839,7 @@ impl IndexedParallelIterator for ParRange {
                     return;
                 }
                 let end_item_index = (first_item_index + step).min(item_count);
-                for item_index in first_item_index..end {
+                for item_index in first_item_index..end_item_index {
                     consumer(&mut state, item_index, start_val + item_index);
                 }
             }
