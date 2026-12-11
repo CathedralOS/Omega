@@ -8,11 +8,25 @@ use terminal_psi::{
 
 pub fn encode(writer: &mut Writer, body: &CheckedMachineDeclaration) -> Result<(), CodecError> {
     validate(body)?;
+    let specialization_bytes = body
+        .specialization
+        .as_ref()
+        .map_or(0usize, |specialization| {
+            if specialization.capture.is_some() {
+                117
+            } else {
+                49
+            }
+        });
+    let total_bytes = 59usize
+        .saturating_add(body.parameter_types.len().saturating_mul(4))
+        .saturating_add(specialization_bytes)
+        .saturating_add(usize::from(body.crypto_round.is_some()));
+    writer.reserve(total_bytes);
     writer.u32(body.machine.identity().0);
     writer.u32(body.state.identity().0);
     writer.u32(body.semantic_declaration.0);
     writer.len("machine parameter identities", body.parameter_types.len())?;
-    writer.reserve(body.parameter_types.len().saturating_mul(4));
     for identity in &body.parameter_types {
         writer.u32(identity.0);
     }
@@ -48,11 +62,14 @@ pub fn decode(reader: &mut Reader<'_>) -> Result<CheckedMachineDeclaration, Code
     let semantic_declaration = TerminalIdentityIndex(reader.u32()?);
     let param_count = bounded_count(reader, 4)?;
     let mut parameter_types = Vec::new();
-    parameter_types
-        .try_reserve_exact(param_count)
-        .map_err(|_| CodecError::CollectionTooLong("machine parameter identities"))?;
-    for _ in 0..param_count {
-        parameter_types.push(TerminalIdentityIndex(reader.u32()?));
+    if param_count > 0 {
+        let raw_bytes = reader.take(param_count * 4)?;
+        parameter_types
+            .try_reserve_exact(param_count)
+            .map_err(|_| CodecError::CollectionTooLong("machine parameter identities"))?;
+        for chunk in raw_bytes.as_chunks::<4>().0 {
+            parameter_types.push(TerminalIdentityIndex(u32::from_le_bytes(*chunk)));
+        }
     }
     let callable = TerminalIdentityIndex(reader.u32()?);
     let result_type = TerminalIdentityIndex(reader.u32()?);
@@ -137,4 +154,58 @@ fn validate(body: &CheckedMachineDeclaration) -> Result<(), CodecError> {
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn machine_declaration_round_trips_parameters_and_crypto_round_extensions() {
+        let declaration = CheckedMachineDeclaration {
+            crypto_round: Some(CheckedCryptoRound::Sha256Rounds2),
+            machine: NominalDeclarationIdentity::new(TerminalIdentityIndex(10)),
+            state: NominalDeclarationIdentity::new(TerminalIdentityIndex(11)),
+            semantic_declaration: TerminalIdentityIndex(12),
+            parameter_types: vec![TerminalIdentityIndex(100), TerminalIdentityIndex(200)],
+            callable: TerminalIdentityIndex(13),
+            result_type: TerminalIdentityIndex(14),
+            contract: [0xAA; 32],
+            published_may_suspend: true,
+            published_may_block: false,
+            specialization: Some(CheckedMachineSpecialization {
+                template: NominalDeclarationIdentity::new(TerminalIdentityIndex(20)),
+                template_entry: NominalDeclarationIdentity::new(TerminalIdentityIndex(21)),
+                template_callable: TerminalIdentityIndex(22),
+                template_semantic_declaration: TerminalIdentityIndex(23),
+                commitment: [0xBB; 32],
+                capture: Some(terminal_psi::CheckedMachineCapture {
+                    template_identity: TerminalIdentityIndex(30),
+                    template_commitment: [0xCC; 32],
+                    specialization_commitment: [0xDD; 32],
+                }),
+            }),
+        };
+        let mut writer = Writer::default();
+        encode(&mut writer, &declaration).unwrap();
+        let bytes = writer.finish();
+        assert_eq!(bytes.len(), 185);
+        let mut reader = Reader::new(&bytes);
+        assert_eq!(decode(&mut reader).unwrap(), declaration);
+        assert_eq!(reader.remaining(), 0);
+
+        let mut bad_extensions = bytes.clone();
+        bad_extensions[66] = 4;
+        assert!(matches!(
+            decode(&mut Reader::new(&bad_extensions)),
+            Err(CodecError::InvalidTag("checked machine extensions", 4))
+        ));
+
+        let mut bad_round = bytes;
+        *bad_round.last_mut().unwrap() = 8;
+        assert!(matches!(
+            decode(&mut Reader::new(&bad_round)),
+            Err(CodecError::InvalidTag("checked crypto round", 8))
+        ));
+    }
 }

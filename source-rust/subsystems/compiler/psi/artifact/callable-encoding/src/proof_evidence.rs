@@ -8,7 +8,7 @@ use psi_declaration_encoding::terms::{
     table::{ChildSink, TableChildren, TermEncoding, decode_term_table, encode_term_table},
 };
 use terminal_psi::{
-    ProofEvidenceEnvelope, CorrelatedAffineBranchWitness, PrimitiveJudgment, ProofNode, ProofRule,
+    CorrelatedAffineBranchWitness, PrimitiveJudgment, ProofEvidenceEnvelope, ProofNode, ProofRule,
 };
 /// The canonical bytes of one proof evidence.
 pub fn canonical_proof_evidence_bytes(proof: &ProofNode) -> Result<Vec<u8>, CodecError> {
@@ -34,6 +34,7 @@ fn optional_index(writer: &mut Writer, value: Option<usize>) -> Result<(), Codec
 }
 
 fn indices(writer: &mut Writer, values: &[usize]) -> Result<(), CodecError> {
+    writer.reserve(4usize.saturating_add(values.len().saturating_mul(8)));
     writer.len("proof evidence indices", values.len())?;
     for value in values {
         index(writer, *value)?;
@@ -44,6 +45,7 @@ fn indices(writer: &mut Writer, values: &[usize]) -> Result<(), CodecError> {
 fn branch(writer: &mut Writer, branch: &CorrelatedAffineBranchWitness) -> Result<(), CodecError> {
     encode_scalar_term(writer, &branch.root)?;
     encode_scalar_term(writer, &branch.target)?;
+    writer.reserve(4usize.saturating_add(branch.steps.len().saturating_mul(9)));
     writer.len("correlated branch steps", branch.steps.len())?;
     for step in &branch.steps {
         index(writer, step.definition_axiom)?;
@@ -375,7 +377,10 @@ fn write_proof_row(writer: &mut Writer, node: &ProofNode) -> Result<(), CodecErr
 /// A complete ordinary proof evidence, including its current proof-system marker.
 pub struct ProofEvidence;
 impl crate::fields::Field<ProofEvidenceEnvelope> for ProofEvidence {
-    fn write(writer: &mut Writer, proof_evidence: &ProofEvidenceEnvelope) -> Result<(), CodecError> {
+    fn write(
+        writer: &mut Writer,
+        proof_evidence: &ProofEvidenceEnvelope,
+    ) -> Result<(), CodecError> {
         writer.id(proof_evidence.identity);
         writer.u16(proof_evidence.proof_system_marker.get());
         encode_proof_node(writer, &proof_evidence.proof)

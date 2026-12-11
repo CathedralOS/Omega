@@ -83,8 +83,8 @@ pub fn encode_proof_formals(
     writer: &mut Writer,
     formals: &[ErasedProofFormal],
 ) -> Result<(), CodecError> {
+    writer.reserve(4usize.saturating_add(formals.len().saturating_mul(9)));
     writer.len("erased proof formals", formals.len())?;
-    writer.reserve(formals.len().saturating_mul(9));
     for formal in formals {
         match formal.source {
             ProofFormalSource::ValueParameter(position) => {
@@ -106,17 +106,20 @@ pub fn decode_proof_formals(reader: &mut Reader<'_>) -> Result<Vec<ErasedProofFo
     if count == 0 {
         return Ok(Vec::new());
     }
+    let raw_bytes = reader.take(count * 9)?;
     let mut formals = Vec::new();
     formals
         .try_reserve_exact(count)
         .map_err(|_| CodecError::CollectionTooLong("erased proof formals"))?;
-    for _ in 0..count {
-        let source = match reader.u8()? {
-            1 => ProofFormalSource::ValueParameter(reader.u32()?),
-            2 => ProofFormalSource::GenericParameter(reader.u32()?),
+    for chunk in raw_bytes.as_chunks::<9>().0 {
+        let position = u32::from_le_bytes([chunk[1], chunk[2], chunk[3], chunk[4]]);
+        let source = match chunk[0] {
+            1 => ProofFormalSource::ValueParameter(position),
+            2 => ProofFormalSource::GenericParameter(position),
             tag => return Err(CodecError::InvalidTag("erased proof formal source", tag)),
         };
-        let type_identity = TerminalIdentityIndex(reader.u32()?);
+        let type_identity =
+            TerminalIdentityIndex(u32::from_le_bytes([chunk[5], chunk[6], chunk[7], chunk[8]]));
         if type_identity.is_absent() {
             return Err(CodecError::MalformedStructuralFoundation(
                 "empty erased proof formal type",

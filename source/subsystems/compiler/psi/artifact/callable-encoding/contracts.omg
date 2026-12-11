@@ -65,9 +65,7 @@ public machine encode_proof_formals(
     buf: @mutable [u8],
     start_offset: u64,
     formals: @[ErasedProofFormal]
-) -> |md|::EncodeResult
-    terminates?
-{
+) -> |md|::EncodeResult {
     match formals.length > 4294967295u64 {
         true -> |md|::EncodeResult {
                 status: |md|::CALLABLE_ERR_COLLECTION_TOO_LONG,
@@ -92,7 +90,7 @@ public machine encode_proof_formals(
         i: u64
     ) -> |md|::EncodeResult
         requires i <= formals.length
-        terminates?
+        terminates by formals.length - i
     {
         transition i < formals.length {
             true -> {
@@ -131,9 +129,7 @@ public machine decode_proof_formals(
     bytes: @[u8],
     start_offset: u64,
     out_formals: @mutable [ErasedProofFormal]
-) -> DecodeProofFormalsResult
-    terminates?
-{
+) -> DecodeProofFormalsResult {
     match start_offset <= bytes.length && 4u64 <= bytes.length - start_offset {
         false -> DecodeProofFormalsResult {
                 status: |md|::CALLABLE_ERR_UNEXPECTED_END,
@@ -183,7 +179,7 @@ public machine decode_proof_formals(
     ) -> DecodeProofFormalsResult
         requires count <= out_formals.length
         requires i <= count
-        terminates?
+        terminates by count - i
     {
         transition i < count {
             true ->
@@ -238,9 +234,7 @@ public machine encode_static_dispatch(
     buf: @mutable [u8],
     start_offset: u64,
     d: @StaticRequirementDispatch
-) -> |md|::EncodeResult
-    terminates?
-{
+) -> |md|::EncodeResult {
     match d.realization == 0u64 {
         true -> |md|::EncodeResult {
                 status: |md|::CALLABLE_ERR_ZERO_IDENTITY,
@@ -290,9 +284,7 @@ public machine encode_static_dispatch(
 public machine decode_static_dispatch(
     bytes: @[u8],
     start_offset: u64
-) -> DecodeDispatchResult
-    terminates?
-{
+) -> DecodeDispatchResult {
     let zero: [u8; 32] = "00000000000000000000000000000000";
     // Fixed 68 bytes: 8 + 32 + 5*4 + 8 = 68.
     match start_offset <= bytes.length && 68u64 <= bytes.length - start_offset && start_offset <= 18446744073709551547u64 {
@@ -356,7 +348,7 @@ public machine decode_static_dispatch(
     )
         requires src.length == 32u64
         requires i <= 32u64
-        terminates?
+        terminates by 32u64 - i
     {
         transition i < 32u64 {
             true -> {

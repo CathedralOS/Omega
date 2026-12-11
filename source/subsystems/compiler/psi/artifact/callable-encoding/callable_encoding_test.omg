@@ -6,8 +6,7 @@ use result_and_proof_evidence.omg as ec;
 
 public trait PsiCallableEncodingTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -31,7 +30,6 @@ machine require_true(
 public machine test_machine_declaration_roundtrip_and_validation()
     satisfies PsiCallableEncodingTests::run
     crashes? Trap
-    terminates?
 {
     let comm_a: [u8; 32] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     let comm_b: [u8; 32] = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -60,7 +58,8 @@ public machine test_machine_declaration_roundtrip_and_validation()
                 template_commitment: comm_c,
                 specialization_commitment: comm_d
             }
-        }
+        },
+        crypto_round: |md|::CRYPTO_ROUND_NONE
     };
     let ptypes: [u32; 2] = [100u32, 200u32];
     mutable buf: [u8; 256];
@@ -72,7 +71,35 @@ public machine test_machine_declaration_roundtrip_and_validation()
     let dec: |md|::DecodeMachineDeclResult = |md|::decode_machine_declaration(@buf[0u64..184u64], 0u64, @mutable out_ptypes[..]);
     require_true(dec.status == |md|::CALLABLE_OK && dec.next_offset == 184u64 && dec.declaration.machine == 10u32 && dec.declaration.parameter_count == 2u64
         && out_ptypes[0u64] == 100u32 && out_ptypes[1u64] == 200u32 && dec.declaration.published_may_suspend && !dec.declaration.published_may_block
-        && dec.declaration.has_specialization && dec.declaration.specialization.has_capture && dec.declaration.specialization.capture.template_identity == 30u32);
+        && dec.declaration.has_specialization && dec.declaration.specialization.has_capture && dec.declaration.specialization.capture.template_identity == 30u32
+        && dec.declaration.crypto_round == |md|::CRYPTO_ROUND_NONE);
+
+    // Combined specialization + crypto_round extension (extensions = 3, +1 byte = 185 bytes).
+    let crypto_decl: |md|::CheckedMachineDeclaration = |md|::CheckedMachineDeclaration {
+        machine: 10u32,
+        state: 11u32,
+        semantic_declaration: 12u32,
+        parameter_count: 2u64,
+        callable: 13u32,
+        result_type: 14u32,
+        contract: comm_a,
+        published_may_suspend: true,
+        published_may_block: false,
+        has_specialization: true,
+        specialization: decl.specialization,
+        crypto_round: |md|::CRYPTO_ROUND_SHA256_ROUNDS2
+    };
+    let enc_cr: |md|::EncodeResult = |md|::encode_machine_declaration(@mutable buf[..], 0u64, @crypto_decl, @ptypes[..]);
+    require_true(enc_cr.status == |md|::CALLABLE_OK && enc_cr.next_offset == 185u64 && buf[66u64] == 3u8 && buf[184u64] == |md|::CRYPTO_ROUND_SHA256_ROUNDS2);
+    let dec_cr: |md|::DecodeMachineDeclResult = |md|::decode_machine_declaration(@buf[0u64..185u64], 0u64, @mutable out_ptypes[..]);
+    require_true(dec_cr.status == |md|::CALLABLE_OK && dec_cr.next_offset == 185u64 && dec_cr.declaration.crypto_round == |md|::CRYPTO_ROUND_SHA256_ROUNDS2);
+
+    // Invalid crypto_round tag (8) refused on decode.
+    buf[184u64] = 8u8;
+    require_true(|md|::decode_machine_declaration(@buf[0u64..185u64], 0u64, @mutable out_ptypes[..]).status == |md|::CALLABLE_ERR_INVALID_TAG);
+    // Invalid extensions bitmask (4) refused on decode.
+    buf[66u64] = 4u8;
+    require_true(|md|::decode_machine_declaration(@buf[0u64..185u64], 0u64, @mutable out_ptypes[..]).status == |md|::CALLABLE_ERR_INVALID_TAG);
 
     // Zero contract commitment is refused.
     let zero_bytes: [u8; 32] = [
@@ -132,7 +159,8 @@ public machine test_machine_declaration_roundtrip_and_validation()
                 template_commitment: comm_c,
                 specialization_commitment: comm_d
             }
-        }
+        },
+        crypto_round: |md|::CRYPTO_ROUND_NONE
     };
     require_true(|md|::validate_machine_declaration(@bad_decl) == |md|::CALLABLE_ERR_EMPTY_COMMITMENT);
 }
@@ -140,7 +168,6 @@ public machine test_machine_declaration_roundtrip_and_validation()
 public machine test_proof_formals_and_static_dispatch()
     satisfies PsiCallableEncodingTests::run
     crashes? Trap
-    terminates?
 {
     let formals: [|ct|::ErasedProofFormal; 2] = [
         |ct|::ErasedProofFormal {
@@ -208,7 +235,6 @@ public machine test_proof_formals_and_static_dispatch()
 public machine test_evidence_reference_origins_and_lifetimes()
     satisfies PsiCallableEncodingTests::run
     crashes? Trap
-    terminates?
 {
     mutable buf: [u8; 64];
 
@@ -258,7 +284,6 @@ public machine test_evidence_reference_origins_and_lifetimes()
 public machine test_scalar_predicate_telescope_and_proof_rule_arities()
     satisfies PsiCallableEncodingTests::run
     crashes? Trap
-    terminates?
 {
     // ScalarPredicatePrefix without erased telescope: decl = 5.
     let plain: [u8; 4] = [5u8, 0u8, 0u8, 0u8];
