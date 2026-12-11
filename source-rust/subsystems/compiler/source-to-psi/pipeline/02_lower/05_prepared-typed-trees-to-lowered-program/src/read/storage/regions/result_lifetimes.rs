@@ -84,7 +84,8 @@ impl Program<'_> {
         for (region, path, _) in results {
             let key = region_key(region);
             let start = inputs.partition_point(|(known, _)| region_key(*known) < key);
-            let end = inputs.partition_point(|(known, _)| region_key(*known) <= key);
+            let end =
+                start + inputs[start..].partition_point(|(known, _)| region_key(*known) <= key);
             let sources = inputs[start..end].iter().map(|(_, source)| source.clone());
             if let Some((_, existing)) = by_path.iter_mut().find(|(known, _)| *known == path) {
                 existing.extend(sources);
@@ -94,8 +95,10 @@ impl Program<'_> {
         }
         let mut groups: Vec<DeclaredResultLifetime> = Vec::new();
         for (path, mut sources) in by_path {
-            sources.sort_unstable();
-            sources.dedup();
+            if sources.len() > 1 {
+                sources.sort_unstable();
+                sources.dedup();
+            }
             if let Some(group) = groups.iter_mut().find(|group| group.inputs == sources) {
                 group.results.push(path);
             } else {
@@ -106,10 +109,14 @@ impl Program<'_> {
             }
         }
         for group in &mut groups {
-            group.results.sort_unstable();
-            group.results.dedup();
+            if group.results.len() > 1 {
+                group.results.sort_unstable();
+                group.results.dedup();
+            }
         }
-        groups.sort_unstable();
+        if groups.len() > 1 {
+            groups.sort_unstable();
+        }
         Ok(Some(groups))
     }
 
@@ -181,9 +188,9 @@ impl Program<'_> {
         let mut declared = Vec::with_capacity(outputs.len());
         for (position, path) in outputs {
             let family = declared_storage_path(&path);
-            let destination = (position, family.as_slice());
+            let destination = (position, family.as_ref());
             let first = stored.partition_point(|(key, _)| *key < destination);
-            let last = stored.partition_point(|(key, _)| *key <= destination);
+            let last = first + stored[first..].partition_point(|(key, _)| *key <= destination);
             let [(_, region)] = &stored[first..last] else {
                 return Err("writable descriptor has no unique declared lifetime");
             };
@@ -196,7 +203,8 @@ impl Program<'_> {
                     .ok_or("writable descriptor has no declared access")?;
             let key = region_key(*region);
             let start = inputs.partition_point(|(other, _)| region_key(*other) < key);
-            let end = inputs.partition_point(|(other, _)| region_key(*other) <= key);
+            let end =
+                start + inputs[start..].partition_point(|(other, _)| region_key(*other) <= key);
             let dependencies =
                 boundary_output_dependencies(types, parameters, &inputs[start..end])?;
             if dependencies.is_empty() {
@@ -209,18 +217,30 @@ impl Program<'_> {
                 dependencies,
             });
         }
-        declared.sort_unstable();
+        if declared.len() > 1 {
+            declared.sort_unstable();
+        }
         Ok(declared)
     }
 }
 
-fn declared_storage_path(path: &[StructuralPathSegment]) -> Vec<StructuralPathSegment> {
-    path.iter()
-        .map(|segment| match segment {
-            StructuralPathSegment::FixedIndex(_) => StructuralPathSegment::AllElements,
-            segment => segment.clone(),
-        })
-        .collect()
+fn declared_storage_path(
+    path: &[StructuralPathSegment],
+) -> std::borrow::Cow<'_, [StructuralPathSegment]> {
+    if !path
+        .iter()
+        .any(|segment| matches!(segment, StructuralPathSegment::FixedIndex(_)))
+    {
+        return std::borrow::Cow::Borrowed(path);
+    }
+    std::borrow::Cow::Owned(
+        path.iter()
+            .map(|segment| match segment {
+                StructuralPathSegment::FixedIndex(_) => StructuralPathSegment::AllElements,
+                segment => segment.clone(),
+            })
+            .collect(),
+    )
 }
 
 fn boundary_output_dependencies(
@@ -262,8 +282,10 @@ fn boundary_output_dependencies(
             });
         }
     }
-    dependencies.sort_unstable();
-    dependencies.dedup();
+    if dependencies.len() > 1 {
+        dependencies.sort_unstable();
+        dependencies.dedup();
+    }
     Ok(dependencies)
 }
 
@@ -309,6 +331,8 @@ impl Frontier<'_, '_> {
     fn inputs(&mut self, signature: &Signature) -> Checked<Option<Vec<Input>>> {
         let mut inputs = Vec::new();
         let mut lane = 0_u32;
+        let mut path = Vec::new();
+        let mut stored = Vec::new();
         for (position, parameter) in signature.parameters.iter().enumerate() {
             if !signature.is_place(position) {
                 continue;
@@ -351,25 +375,25 @@ impl Frontier<'_, '_> {
                                     access: None, ..
                                 },
                             ) => {
-                                let tuple = self
-                                    .program
-                                    .region_tuple(regions)
-                                    .iter()
-                                    .map(|region| self.region(*region, &[]))
-                                    .collect::<Checked<Option<Vec<_>>>>()?;
-                                let Some(tuple) = tuple else {
-                                    return Ok(None);
-                                };
-                                let Some((outer, nested)) = tuple.split_first() else {
+                                let raw = self.program.region_tuple(regions);
+                                let Some((&first, rest)) = raw.split_first() else {
                                     return Err(
                                         "borrowed slice formal has no declared outer region",
                                     );
                                 };
-                                if !nested.is_empty() {
+                                let Some(outer) = self.region(first, &[])? else {
+                                    return Ok(None);
+                                };
+                                if !rest.is_empty() {
+                                    for &region in rest {
+                                        if self.region(region, &[])?.is_none() {
+                                            return Ok(None);
+                                        }
+                                    }
                                     return Ok(None);
                                 }
                                 inputs.push((
-                                    *outer,
+                                    outer,
                                     BoundaryLifetimeDependency::Referent {
                                         argument_index: lane,
                                         access,
@@ -403,12 +427,13 @@ impl Frontier<'_, '_> {
                                         access,
                                     },
                                 ));
-                                let mut stored = Vec::new();
-                                let mut path = vec![StructuralPathSegment::AllElements];
+                                stored.clear();
+                                path.clear();
+                                path.push(StructuralPathSegment::AllElements);
                                 if !self.record(*element, nested, &[], &mut path, &mut stored)? {
                                     return Ok(None);
                                 }
-                                inputs.extend(stored.into_iter().map(|(region, path, access)| {
+                                inputs.extend(stored.drain(..).map(|(region, path, access)| {
                                     (
                                         region,
                                         BoundaryLifetimeDependency::Stored {
@@ -436,11 +461,12 @@ impl Frontier<'_, '_> {
                 }
             }
             if !slice_handled {
-                let mut stored = Vec::new();
-                if !self.value(*parameter, &[], &mut Vec::new(), &mut stored)? {
+                stored.clear();
+                path.clear();
+                if !self.value(*parameter, &[], &mut path, &mut stored)? {
                     return Ok(None);
                 }
-                inputs.extend(stored.into_iter().map(|(region, path, access)| {
+                inputs.extend(stored.drain(..).map(|(region, path, access)| {
                     (
                         region,
                         BoundaryLifetimeDependency::Stored {
@@ -457,7 +483,9 @@ impl Frontier<'_, '_> {
         }
         // Sort once by source identity, then merge each result with its full
         // input set. There is no input × output expansion in the product.
-        inputs.sort_unstable_by_key(|(region, _)| region_key(*region));
+        if inputs.len() > 1 {
+            inputs.sort_unstable_by_key(|(region, _)| region_key(*region));
+        }
         Ok(Some(inputs))
     }
 
@@ -491,16 +519,26 @@ impl Frontier<'_, '_> {
             ValueType::Scalar(..) => Ok(true),
             ValueType::Rigid(_) => Ok(self.allow_rigid_non_reference),
             ValueType::Record(record, _, regions) => {
-                let tuple = self
-                    .program
-                    .region_tuple(regions)
-                    .iter()
-                    .map(|region| self.region(*region, substitution))
-                    .collect::<Checked<Option<Vec<_>>>>()?;
-                let Some(tuple) = tuple else {
-                    return Ok(false);
-                };
-                self.record(record, &tuple, substitution, path, members)
+                let raw = self.program.region_tuple(regions);
+                match raw {
+                    [] => self.record(record, &[], substitution, path, members),
+                    [only] => {
+                        let Some(resolved) = self.region(*only, substitution)? else {
+                            return Ok(false);
+                        };
+                        self.record(record, &[resolved], substitution, path, members)
+                    }
+                    _ => {
+                        let tuple = raw
+                            .iter()
+                            .map(|region| self.region(*region, substitution))
+                            .collect::<Checked<Option<Vec<_>>>>()?;
+                        let Some(tuple) = tuple else {
+                            return Ok(false);
+                        };
+                        self.record(record, &tuple, substitution, path, members)
+                    }
+                }
             }
         }
     }
@@ -522,8 +560,9 @@ impl Frontier<'_, '_> {
             .map_err(|_| "declared reference frontier has no prepared source type")?;
         let canonical = self
             .types
-            .iter()
-            .find(|row| row.id == record)
+            .get((record.get() as usize).saturating_sub(1))
+            .filter(|row| row.id == record)
+            .or_else(|| self.types.iter().find(|row| row.id == record))
             .ok_or("declared reference frontier lost its canonical type")?;
         match &source.shape {
             StorageShape::TypeParameter(_) => return Ok(self.allow_rigid_non_reference),
@@ -599,22 +638,25 @@ impl Frontier<'_, '_> {
             .program
             .source_declaration(self.machine, record)
             .map_err(|_| "declared reference frontier has no source declaration")?;
-        let own_declared_count = if declaration.is_valid() {
-            self.program.own_regions(declaration).len()
-        } else {
-            0
-        };
-        let mut bound = substitution.to_vec();
-        if declaration.is_valid() {
+        let bound: std::borrow::Cow<'_, Substitution> = if declaration.is_valid() {
             let own = self
                 .program
                 .record_region_parameters(self.machine, record)
                 .map_err(|_| "declared reference frontier lost its record source")?;
-            bound.extend(
-                self.program
-                    .record_field_lifetime_bindings(record, &own, regions)?,
-            );
-        }
+            let extra = self
+                .program
+                .record_field_lifetime_bindings(record, &own, regions)?;
+            if extra.is_empty() {
+                std::borrow::Cow::Borrowed(substitution)
+            } else {
+                let mut merged = Vec::with_capacity(substitution.len() + extra.len());
+                merged.extend_from_slice(substitution);
+                merged.extend(extra);
+                std::borrow::Cow::Owned(merged)
+            }
+        } else {
+            std::borrow::Cow::Borrowed(substitution)
+        };
         let members_before = members.len();
         let known = match &source.shape {
             StorageShape::FixedArray {
@@ -624,7 +666,7 @@ impl Frontier<'_, '_> {
                     true
                 } else {
                     path.push(StructuralPathSegment::AllElements);
-                    let known = self.record(*element, regions, &bound, path, members)?;
+                    let known = self.record(*element, regions, bound.as_ref(), path, members)?;
                     path.pop();
                     known
                 }
@@ -641,7 +683,7 @@ impl Frontier<'_, '_> {
                     elements = nested;
                 }
                 path.push(StructuralPathSegment::AllElements);
-                let known = self.record(*element, elements, &bound, path, members)?;
+                let known = self.record(*element, elements, bound.as_ref(), path, members)?;
                 path.pop();
                 known
             }
@@ -652,7 +694,7 @@ impl Frontier<'_, '_> {
                 else {
                     return Err("reference frontier changed its record shape");
                 };
-                self.fields(fields, declared, &bound, path, members)?
+                self.fields(fields, declared, bound.as_ref(), path, members)?
             }
             StorageShape::Sum(cases) => {
                 let StructuralTypeShape::Sum { cases: declared } = &canonical.shape else {
@@ -667,15 +709,21 @@ impl Frontier<'_, '_> {
                         return Err("reference frontier changed a case identity");
                     }
                     path.push(StructuralPathSegment::Case(canonical.id));
-                    known &=
-                        self.fields(&source.fields, &canonical.fields, &bound, path, members)?;
+                    known &= self.fields(
+                        &source.fields,
+                        &canonical.fields,
+                        bound.as_ref(),
+                        path,
+                        members,
+                    )?;
                     path.pop();
                 }
                 known
             }
             _ => unreachable!("leaf shapes returned above"),
         };
-        if known && canonical.has_erased_lifetimes {
+        if known && canonical.has_erased_lifetimes && declaration.is_valid() {
+            let own_declared_count = self.program.own_regions(declaration).len();
             for &region in regions.iter().take(own_declared_count) {
                 let already_carried = members[members_before..]
                     .iter()
@@ -708,14 +756,18 @@ impl Frontier<'_, '_> {
                 path.pop();
             }
         } else {
-            let relevant: Vec<_> = canonical
+            let relevant_count = canonical
                 .iter()
                 .filter(|field| !field.relevance.is_erased())
-                .collect();
-            if source.len() != relevant.len() {
+                .count();
+            if source.len() != relevant_count {
                 return Err("reference frontier changed its field roster");
             }
-            for (source, canonical) in source.iter().zip(relevant) {
+            for (source, canonical) in source.iter().zip(
+                canonical
+                    .iter()
+                    .filter(|field| !field.relevance.is_erased()),
+            ) {
                 if source.id != canonical.id {
                     return Err("reference frontier changed its field roster");
                 }
