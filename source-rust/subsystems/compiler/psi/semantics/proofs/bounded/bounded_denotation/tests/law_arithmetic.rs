@@ -584,44 +584,44 @@ impl<'a> Model<'a> {
     }
 }
 
-fn declared(d: &mut Denotation, law: CoreLaw) -> TermHandle {
-    d.law(law, &[]).expect("law declares");
-    let p = d.tables.laws[&law];
-    d.declarations[p as usize].ty
+fn declared(denotation: &mut Denotation, law: CoreLaw) -> TermHandle {
+    denotation.law(law, &[]).expect("law declares");
+    let declaration_index = denotation.tables.laws[&law];
+    denotation.declarations[declaration_index as usize].ty
 }
 
 /// The premises of a statement `Π(x : Int)… Π(_ : P₁)… Q`, outermost first.
-fn integer_binder(d: &Denotation, domain: TermHandle) -> bool {
-    matches!(d.arena.get(domain), Term::Constant { declaration, .. } if
-        Some(declaration) == d.tables.integer ||
-        d.tables.carriers.iter().any(|(ty, position)| ty.as_integer().is_some() && *position == declaration))
+fn integer_binder(denotation: &Denotation, domain: TermHandle) -> bool {
+    matches!(denotation.arena.get(domain), Term::Constant { declaration, .. } if
+        Some(declaration) == denotation.tables.integer ||
+        denotation.tables.carriers.iter().any(|(carrier_type, position)| carrier_type.as_integer().is_some() && *position == declaration))
 }
 
-fn premise_count(d: &Denotation, mut ty: TermHandle) -> usize {
-    let mut n = 0;
-    while let Term::Pi { domain, codomain } = d.arena.get(ty) {
-        n += usize::from(!integer_binder(d, domain));
-        ty = codomain;
+fn premise_count(denotation: &Denotation, mut statement: TermHandle) -> usize {
+    let mut count = 0;
+    while let Term::Pi { domain, codomain } = denotation.arena.get(statement) {
+        count += usize::from(!integer_binder(denotation, domain));
+        statement = codomain;
     }
-    n
+    count
 }
 
-/// `ty` with its `index`th premise replaced by `Empty → Empty`, which always
+/// `statement` with its `index`th premise replaced by `Empty → Empty`, which always
 /// holds. The binder stays, so no variable of the statement moves.
-fn weaken_premise(d: &mut Denotation, ty: TermHandle, index: usize) -> TermHandle {
-    let Term::Pi { domain, codomain } = d.arena.get(ty) else {
+fn weaken_premise(denotation: &mut Denotation, statement: TermHandle, index: usize) -> TermHandle {
+    let Term::Pi { domain, codomain } = denotation.arena.get(statement) else {
         panic!("premise {index} is past the statement's conclusion");
     };
-    let is_binder = integer_binder(d, domain);
-    let (domain, codomain) = match (is_binder, index) {
-        (true, _) => (domain, weaken_premise(d, codomain, index)),
+    let binds_integer = integer_binder(denotation, domain);
+    let (domain, codomain) = match (binds_integer, index) {
+        (true, _) => (domain, weaken_premise(denotation, codomain, index)),
         (false, 0) => {
-            let empty = d.arena.insert(Term::Empty);
-            (d.pi(empty, empty), codomain)
+            let empty = denotation.arena.insert(Term::Empty);
+            (denotation.pi(empty, empty), codomain)
         }
-        (false, _) => (domain, weaken_premise(d, codomain, index - 1)),
+        (false, _) => (domain, weaken_premise(denotation, codomain, index - 1)),
     };
-    d.pi(domain, codomain)
+    denotation.pi(domain, codomain)
 }
 
 fn integers(d: &Denotation) -> Model<'_> {

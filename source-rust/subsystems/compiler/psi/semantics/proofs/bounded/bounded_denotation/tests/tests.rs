@@ -194,27 +194,27 @@ fn mle(l: IntegerMathTerm, r: IntegerMathTerm) -> Proposition {
 fn mlt(l: IntegerMathTerm, r: IntegerMathTerm) -> Proposition {
     Proposition::IntegerMathLessThan(l, r)
 }
-fn meq(l: IntegerMathTerm, r: IntegerMathTerm) -> Proposition {
-    Proposition::IntegerMathEqual(l, r)
+fn meq(left: IntegerMathTerm, right: IntegerMathTerm) -> Proposition {
+    Proposition::IntegerMathEqual(left, right)
 }
-fn imp(p: Proposition, c: Proposition) -> Proposition {
+fn imp(premise: Proposition, conclusion: Proposition) -> Proposition {
     Proposition::Implication {
-        premise: Box::new(p),
-        conclusion: Box::new(c),
+        premise: Box::new(premise),
+        conclusion: Box::new(conclusion),
     }
 }
 
-fn assert_rechecks_and_rejects_forge(d: &BoundedDenotation) {
-    let mut evidence = d.proof_evidence.clone();
-    let mut arena = d.arena.clone();
+fn assert_rechecks_and_rejects_forge(denotation: &BoundedDenotation) {
+    let mut evidence = denotation.proof_evidence.clone();
+    let mut arena = denotation.arena.clone();
     verify_mathematical_proof_evidence(&mut arena, &evidence, &mut budget()).expect("re-verifies");
     let two = arena.insert(Term::Two);
-    let z = arena.insert(Term::TwoZero);
-    let o = arena.insert(Term::TwoOne);
+    let zero = arena.insert(Term::TwoZero);
+    let one = arena.insert(Term::TwoOne);
     evidence.expected = arena.insert(Term::Id {
         ty: two,
-        left: z,
-        right: o,
+        left: zero,
+        right: one,
     });
     assert!(verify_mathematical_proof_evidence(&mut arena, &evidence, &mut budget()).is_err());
 }
