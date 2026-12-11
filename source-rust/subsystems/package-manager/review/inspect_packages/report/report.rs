@@ -494,6 +494,7 @@ const SORTED_REVIEW_LOOKUP_THRESHOLD: usize = 16;
 
 enum ReviewLookup {
     Linear,
+    DirectSorted,
     Sorted(Vec<usize>),
 }
 
@@ -503,10 +504,16 @@ impl ReviewLookup {
         if entries.len() <= SORTED_REVIEW_LOOKUP_THRESHOLD {
             return Self::Linear;
         }
-        let mut review_order: Vec<usize> = (0..entries.len()).collect();
-        if !entries.is_sorted_by(|left, right| left.key() <= right.key()) {
-            review_order.sort_by(|&left, &right| entries[left].key().cmp(entries[right].key()));
+        if entries.is_sorted_by(|left, right| left.key() <= right.key()) {
+            return Self::DirectSorted;
         }
+        let mut review_order: Vec<usize> = (0..entries.len()).collect();
+        review_order.sort_unstable_by(|&left, &right| {
+            entries[left]
+                .key()
+                .cmp(entries[right].key())
+                .then_with(|| left.cmp(&right))
+        });
         Self::Sorted(review_order)
     }
 
@@ -518,6 +525,19 @@ impl ReviewLookup {
     ) -> Option<&'a CompilerIssuedPackageReview> {
         match self {
             Self::Linear => reviews.review_occurrence(key, purpose),
+            Self::DirectSorted => {
+                let entries = reviews.reviews();
+                let start = entries.partition_point(|review| review.key() < key);
+                for review in &entries[start..] {
+                    if review.key() != key {
+                        break;
+                    }
+                    if review.checked_context().purpose() == purpose {
+                        return Some(review);
+                    }
+                }
+                None
+            }
             Self::Sorted(review_order) => {
                 let entries = reviews.reviews();
                 let start =
@@ -545,6 +565,17 @@ impl ReviewLookup {
         match self {
             Self::Linear => {
                 for review in reviews.reviews_for(key) {
+                    visit(review)?;
+                }
+                Ok(())
+            }
+            Self::DirectSorted => {
+                let entries = reviews.reviews();
+                let start = entries.partition_point(|review| review.key() < key);
+                for review in &entries[start..] {
+                    if review.key() != key {
+                        break;
+                    }
                     visit(review)?;
                 }
                 Ok(())

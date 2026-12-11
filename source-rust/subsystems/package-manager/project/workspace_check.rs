@@ -83,6 +83,9 @@ pub fn open_check_subjects<'a>(
             };
             let mut members: Vec<(PathBuf, AcquiredBuildSource)> =
                 Vec::with_capacity(roster.members.len());
+            let mut out_of_order_members: Option<
+                std::collections::BTreeMap<PathBuf, AcquiredBuildSource>,
+            > = None;
             for member in &roster.members {
                 let relative = Path::new(member.as_str());
                 let describe = |reason: String| {
@@ -109,20 +112,31 @@ pub fn open_check_subjects<'a>(
                 acquired
                     .require_compilation_source(Path::new("build.omg"))
                     .map_err(|error| describe(error.to_string()))?;
-                if members
+                if let Some(member_map) = out_of_order_members.as_mut() {
+                    if member_map.insert(relative.to_owned(), acquired).is_some() {
+                        return Err(describe("duplicate member path".into()));
+                    }
+                } else if members
                     .last()
-                    .is_some_and(|(last, _)| last.as_path() < relative)
+                    .is_none_or(|(last, _)| last.as_path() < relative)
                 {
                     members.push((relative.to_owned(), acquired));
+                } else if members
+                    .last()
+                    .is_some_and(|(last, _)| last.as_path() == relative)
+                {
+                    return Err(describe("duplicate member path".into()));
                 } else {
-                    match members.binary_search_by(|(existing, _)| existing.as_path().cmp(relative))
-                    {
-                        Ok(_) => return Err(describe("duplicate member path".into())),
-                        Err(insert_pos) => {
-                            members.insert(insert_pos, (relative.to_owned(), acquired));
-                        }
+                    let mut member_map: std::collections::BTreeMap<_, _> =
+                        members.drain(..).collect();
+                    if member_map.insert(relative.to_owned(), acquired).is_some() {
+                        return Err(describe("duplicate member path".into()));
                     }
+                    out_of_order_members = Some(member_map);
                 }
+            }
+            if let Some(member_map) = out_of_order_members {
+                members = member_map.into_iter().collect();
             }
             let captured = Arc::new(LocalWorkspaceMembers {
                 catalog: catalog.source_capture().clone(),
@@ -132,10 +146,10 @@ pub fn open_check_subjects<'a>(
         }
     };
     let workspace = workspace.into_iter().flat_map(move |(roster, members)| {
-        let mut names: Vec<(
+        let mut names: std::collections::BTreeMap<
             package_compilation::build_declarations::ProjectName,
             package_compilation::build_declarations::WorkspaceMemberPath,
-        )> = Vec::with_capacity(roster.len());
+        > = std::collections::BTreeMap::new();
         roster.into_iter().map(move |member| {
             let acquired = members
                 .get(Path::new(member.as_str()))
@@ -151,33 +165,26 @@ pub fn open_check_subjects<'a>(
                 OpenPurpose::Member(acquired, &members, write_log),
             )
             .and_then(|opened| match opened {
-                OpenedRoot::Product(product, Some(name)) => {
-                    if names.last().is_some_and(|(last, _)| last < &name) {
-                        names.push((name, member.clone()));
-                        Ok(product)
-                    } else {
-                        match names.binary_search_by(|(existing, _)| existing.cmp(&name)) {
-                            Ok(pos) => {
-                                let previous = &names[pos].1;
-                                Err(vec![
-                                    Diagnostic::error(format!(
-                                        "duplicate declared name `{}` for workspace members `{}` and `{}`",
-                                        name.as_str(),
-                                        previous.as_str(),
-                                        member.as_str()
-                                    ))
-                                    .with_refusal_kind(
-                                        diagnostics::PackageRefusalKind::ProjectConfigurationInvalid,
-                                    ),
-                                ])
-                            }
-                            Err(insert_pos) => {
-                                names.insert(insert_pos, (name, member.clone()));
-                                Ok(product)
-                            }
-                        }
+                OpenedRoot::Product(product, Some(name)) => match names.entry(name) {
+                    std::collections::btree_map::Entry::Occupied(existing) => {
+                        let previous = existing.get();
+                        Err(vec![
+                            Diagnostic::error(format!(
+                                "duplicate declared name `{}` for workspace members `{}` and `{}`",
+                                existing.key().as_str(),
+                                previous.as_str(),
+                                member.as_str()
+                            ))
+                            .with_refusal_kind(
+                                diagnostics::PackageRefusalKind::ProjectConfigurationInvalid,
+                            ),
+                        ])
                     }
-                }
+                    std::collections::btree_map::Entry::Vacant(slot) => {
+                        slot.insert(member.clone());
+                        Ok(product)
+                    }
+                },
                 _ => Err(vec![
                     Diagnostic::error(format!(
                         "workspace member `{}` must return a named package or application",
