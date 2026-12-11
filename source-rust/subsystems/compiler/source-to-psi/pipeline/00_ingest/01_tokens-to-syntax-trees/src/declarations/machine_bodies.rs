@@ -82,13 +82,17 @@ pub(crate) fn parse_body<'tokens, 'source>(
 }
 
 pub(crate) fn starts_machine_member(input: Input<'_, '_>) -> bool {
-    input.at_punctuation(PunctuationKind::RightBrace)
-        || input.at_keyword(KeywordKind::Public)
-        || input.at_keyword(KeywordKind::Machine)
-        || starts_retired_entry_member(input)
-        || starts_state_member(input)
-        || starts_retired_invariant_member(input)
-        || starts_machine_declaration(input)
+    if input.first_punctuation() == Some(PunctuationKind::RightBrace) {
+        return true;
+    }
+    match input.current_word_spelling() {
+        Some("public" | "machine") => true,
+        Some("boundary") => starts_machine_declaration(input),
+        Some("entry") => starts_retired_entry_member(input),
+        Some("state") => starts_state_member(input),
+        Some("invariant") => starts_retired_invariant_member(input),
+        _ => false,
+    }
 }
 
 fn starts_retired_entry_member(input: Input<'_, '_>) -> bool {
@@ -110,13 +114,15 @@ fn starts_retired_entry_member(input: Input<'_, '_>) -> bool {
                 nesting = nesting.saturating_sub(1);
                 if nesting == 0 {
                     let tail = after_name.restarted_from(position + 1);
-                    return tail.at_punctuation(PunctuationKind::LeftBrace)
-                        || tail.at_punctuation(PunctuationKind::Arrow)
-                        || [
-                            "requires", "ensures", "crashes", "reaches", "blocks", "suspends",
-                        ]
-                        .iter()
-                        .any(|keyword| tail.at_contextual(keyword));
+                    return matches!(
+                        tail.first_punctuation(),
+                        Some(PunctuationKind::LeftBrace | PunctuationKind::Arrow)
+                    ) || matches!(
+                        tail.current_word_spelling(),
+                        Some(
+                            "requires" | "ensures" | "crashes" | "reaches" | "blocks" | "suspends"
+                        )
+                    );
                 }
             }
             _ => {}
@@ -145,7 +151,5 @@ fn starts_state_member(input: Input<'_, '_>) -> bool {
         return false;
     }
 
-    input
-        .restarted_after_first()
-        .at_name_like()
+    input.restarted_after_first().at_name_like()
 }

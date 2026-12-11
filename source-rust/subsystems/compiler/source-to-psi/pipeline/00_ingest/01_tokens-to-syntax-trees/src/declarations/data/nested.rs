@@ -91,25 +91,37 @@ impl NestedData {
             if !start.types.contains(handle) || self.qualified_types.contains(&handle) {
                 continue;
             }
-            let mut node = node.clone();
-            let name = match &mut node {
+            let head_name = match node {
                 TypeReferenceNode::Named(name)
                 | TypeReferenceNode::Generic {
                     base_name: name, ..
                 } => name,
                 TypeReferenceNode::ConstructorCarrier(selection)
                 | TypeReferenceNode::StaticSelection(selection) => {
-                    let Some(head) = selection.path.first_mut() else {
+                    let Some(head) = selection.path.first() else {
                         continue;
                     };
                     head
                 }
                 _ => continue,
             };
-            if let Some(qualified) = joined(name) {
-                let span = name.source_span();
+            if let Some(qualified) = joined(head_name) {
+                let span = head_name.source_span();
+                let mut node = node.clone();
                 if !applied {
-                    *name = qualified;
+                    match &mut node {
+                        TypeReferenceNode::Named(name)
+                        | TypeReferenceNode::Generic {
+                            base_name: name, ..
+                        } => *name = qualified,
+                        TypeReferenceNode::ConstructorCarrier(selection)
+                        | TypeReferenceNode::StaticSelection(selection) => {
+                            if let Some(head) = selection.path.first_mut() {
+                                *head = qualified;
+                            }
+                        }
+                        _ => unreachable!("matched nominal type reference above"),
+                    }
                 }
                 types.push((handle, node, span));
             }

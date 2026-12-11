@@ -90,11 +90,14 @@ fn initializer_shown_type(
     };
     Ok(syntax_trees
         .type_references
-        .insert(TypeReferenceNode::Named(Identifier::new(name, span))))
+        .insert(TypeReferenceNode::Named(Identifier::new(
+            name.as_ref(),
+            span,
+        ))))
 }
 
 enum ShownType {
-    Named(String),
+    Named(std::borrow::Cow<'static, str>),
     Cast(TypeReferenceHandle),
     Anonymous,
     NeedsTyping,
@@ -103,17 +106,19 @@ enum ShownType {
 fn shown_type(syntax_trees: &SyntaxTrees, expression: ExpressionHandle) -> ShownType {
     match syntax_trees.expressions.expression(expression) {
         ExpressionNode::Integer(literal) => match literal.landing() {
-            Some(landing) => ShownType::Named(landing.landed_type.to_string()),
+            Some(landing) => {
+                ShownType::Named(std::borrow::Cow::Owned(landing.landed_type.to_string()))
+            }
             None => ShownType::Anonymous,
         },
         ExpressionNode::Float(spelling) => match spelling
             .literal(syntax_trees)
             .and_then(|literal| literal.landing())
         {
-            Some(format) => ShownType::Named(format.name().to_owned()),
+            Some(format) => ShownType::Named(std::borrow::Cow::Borrowed(format.name())),
             None => ShownType::Anonymous,
         },
-        ExpressionNode::Boolean(_) => ShownType::Named("bool".to_owned()),
+        ExpressionNode::Boolean(_) => ShownType::Named(std::borrow::Cow::Borrowed("bool")),
         // A cast that adds a domain lands in a qualified type that the cast's
         // carrier alone does not spell.
         ExpressionNode::Cast(cast) if cast.semantic_domain.is_empty() => {
