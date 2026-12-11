@@ -1,0 +1,309 @@
+// Functional tests for `pm_policy_decisions_and_bindings`.
+
+use decisions_and_bindings.omg as db;
+
+public data PolicyTestBufs {
+    raw_subjects: [|db|::PolicySubjectEntry; 16];
+    sorted_subjects: [|db|::PolicySubjectEntry; 16];
+    decisions: [|db|::PolicyDecisionEntry; 16];
+    sorted_decisions: [|db|::PolicyDecisionEntry; 16];
+    binding_inputs: [|db|::SemanticBindingInput; 16];
+    seen_roles: [|db|::RoleKey; 16];
+    groups: [|db|::ConsumerGroup; 16];
+}
+
+public trait PolicyDecisionsAndBindingsTests {
+    machine run(
+        bufs: @mutable PolicyTestBufs
+    )
+        crashes? Trap;
+}
+
+public data TestFn = machine(bufs: @mutable PolicyTestBufs) crashes? Trap;
+
+public machine with_policy_bufs<const Test: TestFn>()
+    crashes? Trap
+{
+    mutable bufs: PolicyTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+// Test 1: Policy decision resolution happy paths (all accepted, partial rejection) & exact error coverage.
+machine test_policy_decision_resolution(
+    bufs: @mutable PolicyTestBufs
+)
+    satisfies PolicyDecisionsAndBindingsTests::run
+    crashes? Trap
+{
+    // Subjects (unsorted input): Row(20, req), RootRole(0, req), Row(10, non-blocking), SourceReplacement(5, req)
+    bufs.raw_subjects[0] = |db|::PolicySubjectEntry { kind: |db|::SUBJ_ROW, digest_id: 20, required: true };
+    bufs.raw_subjects[1] = |db|::PolicySubjectEntry { kind: |db|::SUBJ_ROOT_ROLE, digest_id: 0, required: true };
+    bufs.raw_subjects[2] = |db|::PolicySubjectEntry { kind: |db|::SUBJ_ROW, digest_id: 10, required: false };
+    bufs.raw_subjects[3] = |db|::PolicySubjectEntry {
+        kind: |db|::SUBJ_SOURCE_REPLACEMENT,
+        digest_id: 5,
+        required: true
+    };
+
+    // Decisions for all 3 required subjects (unsorted input):
+    bufs.decisions[0] = |db|::PolicyDecisionEntry {
+        kind: |db|::SUBJ_ROW,
+        digest_id: 20,
+        disposition: |db|::DISP_ACCEPT
+    };
+    bufs.decisions[1] = |db|::PolicyDecisionEntry {
+        kind: |db|::SUBJ_SOURCE_REPLACEMENT,
+        digest_id: 5,
+        disposition: |db|::DISP_ACCEPT
+    };
+    bufs.decisions[2] = |db|::PolicyDecisionEntry {
+        kind: |db|::SUBJ_ROOT_ROLE,
+        digest_id: 0,
+        disposition: |db|::DISP_ACCEPT
+    };
+
+    let ok_all: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions(
+        999u64,
+        999u64,
+        @bufs.raw_subjects[..],
+        4u64,
+        @bufs.decisions[..],
+        3u64,
+        @mutable bufs.sorted_subjects,
+        @mutable bufs.sorted_decisions
+    );
+    require_true(ok_all.err == |db|::DEC_OK && ok_all.decision_count == 3u64 && ok_all.all_accepted);
+    require_true(bufs.sorted_decisions[0].kind == |db|::SUBJ_ROOT_ROLE && bufs.sorted_decisions[1].kind == |db|::SUBJ_SOURCE_REPLACEMENT && bufs.sorted_decisions[2].kind == |db|::SUBJ_ROW);
+
+    // Rejecting one required decision resolves cleanly with all_accepted = false.
+    bufs.decisions[0].disposition = |db|::DISP_REJECT;
+    let ok_rej: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions(
+        999u64,
+        999u64,
+        @bufs.raw_subjects[..],
+        4u64,
+        @bufs.decisions[..],
+        3u64,
+        @mutable bufs.sorted_subjects,
+        @mutable bufs.sorted_decisions
+    );
+    require_true(ok_rej.err == |db|::DEC_OK && !ok_rej.all_accepted);
+
+    // Wrong comparison fingerprint -> ERR_WRONG_COMPARISON.
+    let e_fp: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions(
+        999u64,
+        998u64,
+        @bufs.raw_subjects[..],
+        4u64,
+        @bufs.decisions[..],
+        3u64,
+        @mutable bufs.sorted_subjects,
+        @mutable bufs.sorted_decisions
+    );
+    require_true(e_fp.err == |db|::ERR_WRONG_COMPARISON);
+
+    // Missing decision -> ERR_MISSING_DECISION.
+    let e_miss: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions(
+        999u64,
+        999u64,
+        @bufs.raw_subjects[..],
+        4u64,
+        @bufs.decisions[..],
+        2u64,
+        @mutable bufs.sorted_subjects,
+        @mutable bufs.sorted_decisions
+    );
+    require_true(e_miss.err == |db|::ERR_MISSING_DECISION);
+
+    // Too many decisions -> ERR_TOO_MANY_DECISIONS.
+    bufs.decisions[3] = bufs.decisions[2];
+    let e_many: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions(
+        999u64,
+        999u64,
+        @bufs.raw_subjects[..],
+        4u64,
+        @bufs.decisions[..],
+        4u64,
+        @mutable bufs.sorted_subjects,
+        @mutable bufs.sorted_decisions
+    );
+    require_true(e_many.err == |db|::ERR_TOO_MANY_DECISIONS);
+
+    // Decision on non-blocking row -> ERR_NON_BLOCKING_CHANGE.
+    bufs.decisions[0] = |db|::PolicyDecisionEntry {
+        kind: |db|::SUBJ_ROW,
+        digest_id: 10,
+        disposition: |db|::DISP_ACCEPT
+    };
+    let e_nb: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions(
+        999u64,
+        999u64,
+        @bufs.raw_subjects[..],
+        4u64,
+        @bufs.decisions[..],
+        3u64,
+        @mutable bufs.sorted_subjects,
+        @mutable bufs.sorted_decisions
+    );
+    require_true(e_nb.err == |db|::ERR_NON_BLOCKING_CHANGE);
+
+    // Unknown subject -> ERR_UNKNOWN_SUBJECT.
+    bufs.decisions[0] = |db|::PolicyDecisionEntry {
+        kind: |db|::SUBJ_ROW,
+        digest_id: 777,
+        disposition: |db|::DISP_ACCEPT
+    };
+    let e_unk: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions(
+        999u64,
+        999u64,
+        @bufs.raw_subjects[..],
+        4u64,
+        @bufs.decisions[..],
+        3u64,
+        @mutable bufs.sorted_subjects,
+        @mutable bufs.sorted_decisions
+    );
+    require_true(e_unk.err == |db|::ERR_UNKNOWN_SUBJECT);
+
+    // Duplicate decision -> ERR_DUPLICATE_DECISION.
+    bufs.decisions[0] = bufs.decisions[1];
+    let e_dup: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions(
+        999u64,
+        999u64,
+        @bufs.raw_subjects[..],
+        4u64,
+        @bufs.decisions[..],
+        3u64,
+        @mutable bufs.sorted_subjects,
+        @mutable bufs.sorted_decisions
+    );
+    require_true(e_dup.err == |db|::ERR_DUPLICATE_DECISION);
+
+    // Duplicate comparison subject -> ERR_DUPLICATE_COMPARISON_SUBJECT.
+    bufs.raw_subjects[4] = bufs.raw_subjects[0];
+    let e_dup_subj: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions(
+        999u64,
+        999u64,
+        @bufs.raw_subjects[..],
+        5u64,
+        @bufs.decisions[..],
+        3u64,
+        @mutable bufs.sorted_subjects,
+        @mutable bufs.sorted_decisions
+    );
+    require_true(e_dup_subj.err == |db|::ERR_DUPLICATE_COMPARISON_SUBJECT);
+}
+
+// Test 2: Consumer-scoped semantic bindings validation & candidate permission scoping.
+machine test_semantic_bindings_and_permission_scoping(
+    bufs: @mutable PolicyTestBufs
+)
+    satisfies PolicyDecisionsAndBindingsTests::run
+    crashes? Trap
+{
+    // Consumer 1 (Product, target 10, host 20): roles FS and TIME -> 1 group with 2 bindings.
+    // Consumer 1 (Build, target 20, host 20): role FS -> separate group with 1 binding.
+    bufs.binding_inputs[0] = |db|::SemanticBindingInput {
+        consumer_id: 1,
+        has_custody: true,
+        in_roster: true,
+        purpose: |db|::PURPOSE_PRODUCT,
+        target_id: 10u32,
+        has_build_exec_profile: true,
+        build_exec_profile: 20u32,
+        role: |db|::ROLE_FILESYSTEM_HOST
+    };
+    bufs.binding_inputs[1] = |db|::SemanticBindingInput {
+        consumer_id: 1,
+        has_custody: true,
+        in_roster: true,
+        purpose: |db|::PURPOSE_PRODUCT,
+        target_id: 10u32,
+        has_build_exec_profile: true,
+        build_exec_profile: 20u32,
+        role: |db|::ROLE_TIME_HOST
+    };
+    bufs.binding_inputs[2] = |db|::SemanticBindingInput {
+        consumer_id: 1,
+        has_custody: true,
+        in_roster: true,
+        purpose: |db|::PURPOSE_BUILD,
+        target_id: 20u32,
+        has_build_exec_profile: true,
+        build_exec_profile: 20u32,
+        role: |db|::ROLE_FILESYSTEM_HOST
+    };
+
+    let ok: |db|::BindingsValidationResult = |db|::semantic_bindings_by_consumer(
+        @bufs.binding_inputs[..],
+        3u64,
+        10u32,
+        true,
+        20u32,
+        @mutable bufs.seen_roles,
+        @mutable bufs.groups
+    );
+    require_true(ok.err == |db|::BIND_OK && ok.group_count == 2u64 && bufs.groups[0].binding_count == 2u64 && bufs.groups[1].binding_count == 1u64);
+
+    // Duplicate role for same (consumer, purpose) -> ERR_DUPLICATE_CONSUMER_ROLE.
+    bufs.binding_inputs[1].role = |db|::ROLE_FILESYSTEM_HOST;
+    let dup: |db|::BindingsValidationResult = |db|::semantic_bindings_by_consumer(
+        @bufs.binding_inputs[..],
+        3u64,
+        10u32,
+        true,
+        20u32,
+        @mutable bufs.seen_roles,
+        @mutable bufs.groups
+    );
+    require_true(dup.err == |db|::ERR_DUPLICATE_CONSUMER_ROLE);
+    bufs.binding_inputs[1].role = |db|::ROLE_TIME_HOST;
+
+    // Build occurrence with wrong target (product target 10 instead of exec_profile 20) -> ERR_CONTEXT_MISMATCH.
+    bufs.binding_inputs[2].target_id = 10u32;
+    let ctx_err: |db|::BindingsValidationResult = |db|::semantic_bindings_by_consumer(
+        @bufs.binding_inputs[..],
+        3u64,
+        10u32,
+        true,
+        20u32,
+        @mutable bufs.seen_roles,
+        @mutable bufs.groups
+    );
+    require_true(ctx_err.err == |db|::ERR_CONTEXT_MISMATCH);
+    bufs.binding_inputs[2].target_id = 20u32;
+
+    // Absent custody -> ERR_CONSUMER_ABSENT.
+    bufs.binding_inputs[0].has_custody = false;
+    let abs_err: |db|::BindingsValidationResult = |db|::semantic_bindings_by_consumer(
+        @bufs.binding_inputs[..],
+        3u64,
+        10u32,
+        true,
+        20u32,
+        @mutable bufs.seen_roles,
+        @mutable bufs.groups
+    );
+    require_true(abs_err.err == |db|::ERR_CONSUMER_ABSENT);
+
+    // Permission scoping policy: only root Product keeps/derives permissions; non-root or Build clears.
+    require_true(|db|::candidate_permission_action(true, |db|::PURPOSE_PRODUCT, |db|::ROLE_FILESYSTEM_HOST) == |db|::PERM_DERIVE_SETTLED);
+    require_true(|db|::candidate_permission_action(true, |db|::PURPOSE_PRODUCT, |db|::ROLE_TIME_HOST) == |db|::PERM_DERIVE_SETTLED);
+    require_true(|db|::candidate_permission_action(true, |db|::PURPOSE_PRODUCT, |db|::ROLE_OTHER) == |db|::PERM_KEEP_EXISTING);
+    require_true(|db|::candidate_permission_action(true, |db|::PURPOSE_BUILD, |db|::ROLE_FILESYSTEM_HOST) == |db|::PERM_CLEAR);
+    require_true(|db|::candidate_permission_action(false, |db|::PURPOSE_PRODUCT, |db|::ROLE_FILESYSTEM_HOST) == |db|::PERM_CLEAR);
+}
