@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 mod bindings;
 
 pub(super) struct PlannedTest {
-    pub(super) roster_idx: usize,
+    pub(super) roster_index: usize,
     pub(super) cohort_id: Option<usize>,
     root: TestRoot,
     target: TargetProfile,
@@ -219,13 +219,13 @@ impl PlannedTest {
     ) -> Vec<Self> {
         let mut results = Vec::with_capacity(items.len());
         let mut valid: Vec<(usize, TestRoot, Engines, bool, bool)> = Vec::new();
-        for (roster_idx, root) in items {
+        for (roster_index, root) in items {
             let (engines, compile_native, run_psi) = Self::engines_for(&root, target, request);
             if !root.inputs.private_filesystem
                 && (!root.inputs.files.is_empty() || !root.expected.files.is_empty())
             {
                 results.push(Self {
-                    roster_idx,
+                    roster_index,
                     cohort_id: None,
                     root,
                     target,
@@ -240,14 +240,14 @@ impl PlannedTest {
                 });
                 continue;
             }
-            valid.push((roster_idx, root, engines, compile_native, run_psi));
+            valid.push((roster_index, root, engines, compile_native, run_psi));
         }
         if valid.len() < 2 {
-            for (roster_idx, root, _, _, _) in valid {
+            for (roster_index, root, _, _, _) in valid {
                 results.push(Self::prepare_single(
                     stage,
                     suite,
-                    roster_idx,
+                    roster_index,
                     root,
                     target,
                     assumptions,
@@ -266,11 +266,11 @@ impl PlannedTest {
         let compile_native = valid[0].3;
         let run_psi = valid[0].4;
         if compile_native && target.is_wasm() {
-            for (roster_idx, root, ..) in valid {
+            for (roster_index, root, ..) in valid {
                 results.push(Self::prepare_single(
                     stage,
                     suite,
-                    roster_idx,
+                    roster_index,
                     root,
                     target,
                     assumptions,
@@ -414,7 +414,7 @@ impl PlannedTest {
                 if matches!(shared_psi, Some(CohortPsiState::Loaded(_))) {
                     *keep_in_memory = false;
                 }
-                for ((roster_idx, root, engines, ..), (entry_id, staged)) in valid
+                for ((roster_index, root, engines, ..), (entry_id, staged)) in valid
                     .into_iter()
                     .zip(entries.into_iter().zip(staged_natives))
                 {
@@ -431,7 +431,7 @@ impl PlannedTest {
                         ),
                     });
                     results.push(Self {
-                        roster_idx,
+                        roster_index,
                         cohort_id: shared_psi.as_ref().map(|_| cohort_id),
                         root,
                         target,
@@ -459,11 +459,11 @@ impl PlannedTest {
                     );
                 }
                 // Cohort fallback preserves exact per-test diagnostics and source spans.
-                for (roster_idx, root, ..) in valid {
+                for (roster_index, root, ..) in valid {
                     results.push(Self::prepare_single(
                         stage,
                         suite,
-                        roster_idx,
+                        roster_index,
                         root,
                         target,
                         assumptions,
@@ -482,7 +482,7 @@ impl PlannedTest {
     pub(super) fn prepare_single(
         stage: &ProductStage<'_>,
         suite: &RegisteredTests<'_>,
-        roster_idx: usize,
+        roster_index: usize,
         root: TestRoot,
         target: TargetProfile,
         assumptions: &[InstallationEnvironmentAssumption],
@@ -587,7 +587,7 @@ impl PlannedTest {
         };
         let product = prepare();
         Self {
-            roster_idx,
+            roster_index,
             cohort_id: None,
             root,
             target,
