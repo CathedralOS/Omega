@@ -5,6 +5,7 @@ use portable_paths.omg as pp;
 use staged_output_tree.omg as sot;
 use captured_source.omg as cs;
 use namespace_and_memory_tree.omg as nmt;
+use source_snapshot_rows.omg as ssr;
 
 public trait BuildInputTreesTests {
     machine run()
@@ -428,4 +429,94 @@ public machine test_namespace_digest_and_memory_tree()
     require_true(r_dir.status == |nmt|::MEMFS_ERR_IS_A_DIR);
     let r_miss: |nmt|::MemFsResult = |nmt|::memfs_read_file(@pool[..], @m_files[..], 2u64, @m_dirs[..], 2u64, p_gen_a);
     require_true(r_miss.status == |nmt|::MEMFS_ERR_NOT_FOUND);
+}
+
+public machine test_flat_source_snapshot_rows()
+    satisfies BuildInputTreesTests::run
+    crashes? Trap
+{
+    // Pool: "" (0..0) + "a.omg" (0..5) + "dir" (5..8) + "dir/b.omg" (8..17) + "z.omg" (17..22)
+    let pool: [u8; 22] = "a.omgdirdir/b.omgz.omg";
+    let p_root: |nmt|::PathSpan = |nmt|::PathSpan { start: 0u64, len: 0u64 };
+    let p_a: |nmt|::PathSpan = |nmt|::PathSpan { start: 0u64, len: 5u64 };
+    let p_dir: |nmt|::PathSpan = |nmt|::PathSpan { start: 5u64, len: 3u64 };
+    let p_b: |nmt|::PathSpan = |nmt|::PathSpan { start: 8u64, len: 9u64 };
+    let p_z: |nmt|::PathSpan = |nmt|::PathSpan { start: 17u64, len: 5u64 };
+
+    let r_root: |ssr|::SnapshotMetadataRow = |ssr|::SnapshotMetadataRow {
+        path: p_root,
+        kind: |ssr|::SNAP_ROW_DIR,
+        executable: false,
+        logical_byte_length: 0u64,
+        digest_tag: 0u64
+    };
+    let r_a: |ssr|::SnapshotMetadataRow = |ssr|::SnapshotMetadataRow {
+        path: p_a,
+        kind: |ssr|::SNAP_ROW_FILE,
+        executable: false,
+        logical_byte_length: 10u64,
+        digest_tag: 101u64
+    };
+    let r_dir: |ssr|::SnapshotMetadataRow = |ssr|::SnapshotMetadataRow {
+        path: p_dir,
+        kind: |ssr|::SNAP_ROW_DIR,
+        executable: false,
+        logical_byte_length: 0u64,
+        digest_tag: 0u64
+    };
+    let r_b: |ssr|::SnapshotMetadataRow = |ssr|::SnapshotMetadataRow {
+        path: p_b,
+        kind: |ssr|::SNAP_ROW_FILE,
+        executable: true,
+        logical_byte_length: 25u64,
+        digest_tag: 202u64
+    };
+    let r_z: |ssr|::SnapshotMetadataRow = |ssr|::SnapshotMetadataRow {
+        path: p_z,
+        kind: |ssr|::SNAP_ROW_SYMLINK,
+        executable: false,
+        logical_byte_length: 5u64,
+        digest_tag: 303u64
+    };
+
+    // 1. Already-sorted flat capture takes O(N) fast path without sorting.
+    mutable sorted_rows: [|ssr|::SnapshotMetadataRow; 5] = [r_root, r_root, r_root, r_root, r_root];
+    let a0: |ssr|::AppendRowResult = |ssr|::append_capture_row(@mutable sorted_rows[..], 0u64, 5u64, 0u64, 64u64, 0u64, 100u64, r_root);
+    require_true(a0.status == |ssr|::CANON_OK && a0.new_len == 1u64);
+    let a1: |ssr|::AppendRowResult = |ssr|::append_capture_row(@mutable sorted_rows[..], 1u64, 5u64, a0.path_bytes, 64u64, a0.content_bytes, 100u64, r_a);
+    require_true(a1.status == |ssr|::CANON_OK && a1.new_len == 2u64 && a1.path_bytes == 5u64 && a1.content_bytes == 10u64);
+    let a2: |ssr|::AppendRowResult = |ssr|::append_capture_row(@mutable sorted_rows[..], 2u64, 5u64, a1.path_bytes, 64u64, a1.content_bytes, 100u64, r_dir);
+    require_true(a2.status == |ssr|::CANON_OK && a2.new_len == 3u64 && a2.path_bytes == 8u64 && a2.content_bytes == 10u64);
+    let a3: |ssr|::AppendRowResult = |ssr|::append_capture_row(@mutable sorted_rows[..], 3u64, 5u64, a2.path_bytes, 64u64, a2.content_bytes, 100u64, r_b);
+    require_true(a3.status == |ssr|::CANON_OK && a3.new_len == 4u64 && a3.path_bytes == 17u64 && a3.content_bytes == 35u64);
+    let c_fast: |ssr|::CanonicalizeRowsResult = |ssr|::canonicalize_capture_rows(@pool[..], @mutable sorted_rows[..], 4u64);
+    require_true(c_fast.status == |ssr|::CANON_OK && c_fast.fast_path);
+
+    // O(log N) required-member verification (positive & negative twins).
+    require_true(|ssr|::contains_required_member(@pool[..], @sorted_rows[..], 4u64, p_b));
+    require_true(!|ssr|::contains_required_member(@pool[..], @sorted_rows[..], 4u64, p_z));
+
+    // 2. Unsorted capture sorts in place into canonical byte order.
+    mutable unsorted_rows: [|ssr|::SnapshotMetadataRow; 5] = [r_z, r_b, r_root, r_dir, r_a];
+    let c_sort: |ssr|::CanonicalizeRowsResult = |ssr|::canonicalize_capture_rows(@pool[..], @mutable unsorted_rows[..], 5u64);
+    require_true(c_sort.status == |ssr|::CANON_OK && !c_sort.fast_path);
+    require_true(unsorted_rows[0u64].path.len == 0u64);
+    require_true(unsorted_rows[1u64].digest_tag == 101u64);
+    require_true(unsorted_rows[2u64].kind == |ssr|::SNAP_ROW_DIR);
+    require_true(unsorted_rows[3u64].digest_tag == 202u64);
+    require_true(unsorted_rows[4u64].digest_tag == 303u64);
+    require_true(|ssr|::contains_required_member(@pool[..], @unsorted_rows[..], 5u64, p_z));
+
+    // 3. Negative twin: duplicate path is rejected after canonicalization.
+    mutable dup_rows: [|ssr|::SnapshotMetadataRow; 4] = [r_b, r_root, r_a, r_b];
+    let c_dup: |ssr|::CanonicalizeRowsResult = |ssr|::canonicalize_capture_rows(@pool[..], @mutable dup_rows[..], 4u64);
+    require_true(c_dup.status == |ssr|::CANON_ERR_DUPLICATE && !c_dup.fast_path && c_dup.duplicate_index == 2u64);
+
+    // 4. Negative twins: row-limit, path-byte ceiling, and content-byte ceiling rejections.
+    let e_row: |ssr|::AppendRowResult = |ssr|::append_capture_row(@mutable sorted_rows[..], 4u64, 4u64, 17u64, 64u64, 35u64, 100u64, r_z);
+    require_true(e_row.status == |ssr|::CANON_ERR_ROW_LIMIT);
+    let e_path: |ssr|::AppendRowResult = |ssr|::append_capture_row(@mutable sorted_rows[..], 4u64, 5u64, 17u64, 20u64, 35u64, 100u64, r_z);
+    require_true(e_path.status == |ssr|::CANON_ERR_PATH_BYTES);
+    let e_content: |ssr|::AppendRowResult = |ssr|::append_capture_row(@mutable sorted_rows[..], 4u64, 5u64, 17u64, 64u64, 35u64, 39u64, r_z);
+    require_true(e_content.status == |ssr|::CANON_ERR_CONTENT_BYTES);
 }
