@@ -1,0 +1,582 @@
+// Stage 05 elaboration storage-plan installation and displaced-store
+// pre-filtering.
+//
+// Ported from `source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/
+// 05_prepared-typed-trees-to-lowered-program/src/elaboration/storage.rs`.
+//
+// Uses a single-pass fused retain over edge cleanup rosters to track
+// `rosters_changed` and `invoke_owned_changed` together, and mirrors the
+// exact four-level `ApplyOutcome` classification (`Unchanged`,
+// `AnalysisInvariant`, `LocalOnly`, `AffectsCallers`).
+
+public const OUTCOME_UNCHANGED: u8 = 0u8;
+public const OUTCOME_ANALYSIS_INVARIANT: u8 = 1u8;
+public const OUTCOME_LOCAL_ONLY: u8 = 2u8;
+public const OUTCOME_AFFECTS_CALLERS: u8 = 3u8;
+
+public const DISP_VACANT: u8 = 1u8;
+public const DISP_REPLACE_DISCARDABLE: u8 = 2u8;
+public const DISP_INIT: u8 = 3u8;
+
+public const ACTION_DISCARD_ROOT: u8 = 1u8;
+public const ACTION_RETIRE_HOME: u8 = 2u8;
+public const ACTION_INVOKE_OWNED: u8 = 3u8;
+
+public data StoreOpSpec [copy] {
+    op_id: u64;
+    is_store: bool;
+    disposition: u8;
+}
+
+public data PlannedStoreEntry [copy] {
+    op_id: u64;
+    disposition: u8;
+}
+
+public data CleanupAction [copy] {
+    kind: u8;
+    place_id: u64;
+}
+
+public data EdgeRosterSpan [copy] {
+    edge_id: u64;
+    action_start: u64;
+    action_count: u64;
+}
+
+public data PlannedCleanupEdge [copy] {
+    edge_id: u64;
+    action_start: u64;
+    action_count: u64;
+}
+
+public data InstallPlanResult [copy] {
+    outcome: u8;
+    any_changed: bool;
+    rosters_changed: bool;
+    invoke_owned_changed: bool;
+    out_action_count: u64;
+}
+
+public const MULT_COPY: u8 = 0u8;
+public const MULT_AFFINE: u8 = 1u8;
+public const MULT_LINEAR: u8 = 2u8;
+
+public data StructuralTypeFlags [copy] {
+    type_id: u64;
+    no_code_affine_cleanup: bool;
+    descriptor_cleanup: bool;
+    has_nominal_cleanup: bool;
+}
+
+public data DisplacedStoreCandidateOp [copy] {
+    op_id: u64;
+    is_store: bool;
+    destination_place: u64;
+    crosses_referent: bool;
+    dest_is_mutable_borrow_param: bool;
+    value_admitted_replace_discardable: bool;
+    value_type_id: u64;
+    value_multiplicity: u8;
+}
+
+public data FilterDisplacedResult [copy] {
+    skipped_all_discardable: bool;
+    candidate_count: u64;
+}
+
+machine bit_mask(
+    bit: u64
+) -> u64 {
+    match bit < 64u64 {
+        true -> 1u64 << bit,
+        false -> 0u64
+    }
+}
+
+machine binary_search_store_step(
+    planned: @[PlannedStoreEntry],
+    op_id: u64,
+    lo: u64,
+    hi: u64,
+    fuel: u64
+) -> u64
+    requires lo <= hi
+    terminates by fuel
+{
+    match fuel == 0u64 || lo == hi {
+        true -> planned.length,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match mid < planned.length {
+                true -> {
+                    let mid_id: u64 = planned[mid].op_id;
+                    match mid_id == op_id {
+                        true -> mid,
+                        false ->
+                            match mid_id < op_id {
+                                true ->
+                                    match mid < hi {
+                                        true -> binary_search_store_step(planned, op_id, mid + 1u64, hi, fuel - 1u64),
+                                        false -> planned.length
+                                    },
+                                false -> binary_search_store_step(planned, op_id, lo, mid, fuel - 1u64)
+                            }
+                    }
+                },
+                false -> planned.length
+            }
+        }
+    }
+}
+
+machine update_stores_step(
+    ops: @mutable [StoreOpSpec],
+    planned_stores: @[PlannedStoreEntry],
+    idx: u64,
+    changed: bool
+) -> bool
+    requires idx <= ops.length
+    terminates by ops.length - idx
+{
+    match idx == ops.length {
+        true -> changed,
+        false -> {
+            let op: StoreOpSpec = ops[idx];
+            let next_changed: bool = match op.is_store {
+                true -> {
+                    let pos: u64 = binary_search_store_step(planned_stores, op.op_id, 0u64, planned_stores.length, 64u64);
+                    match pos < planned_stores.length && op.disposition != planned_stores[pos].disposition {
+                        true -> {
+                            ops[idx] = StoreOpSpec {
+                                op_id: op.op_id,
+                                is_store: true,
+                                disposition: planned_stores[pos].disposition
+                            };
+                            true
+                        },
+                        false -> changed
+                    }
+                },
+                false -> changed
+            };
+            update_stores_step(ops, planned_stores, idx + 1u64, next_changed)
+        }
+    }
+}
+
+machine binary_search_cleanup_edge_step(
+    planned: @[PlannedCleanupEdge],
+    edge_id: u64,
+    lo: u64,
+    hi: u64,
+    fuel: u64
+) -> u64
+    requires lo <= hi
+    terminates by fuel
+{
+    match fuel == 0u64 || lo == hi {
+        true -> planned.length,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match mid < planned.length {
+                true -> {
+                    let mid_id: u64 = planned[mid].edge_id;
+                    match mid_id == edge_id {
+                        true -> mid,
+                        false ->
+                            match mid_id < edge_id {
+                                true ->
+                                    match mid < hi {
+                                        true -> binary_search_cleanup_edge_step(planned, edge_id, mid + 1u64, hi, fuel - 1u64),
+                                        false -> planned.length
+                                    },
+                                false -> binary_search_cleanup_edge_step(planned, edge_id, lo, mid, fuel - 1u64)
+                            }
+                    }
+                },
+                false -> planned.length
+            }
+        }
+    }
+}
+
+data RetainActionsOut [copy] {
+    out_cursor: u64;
+    removed_any: bool;
+    removed_invoke_owned: bool;
+}
+
+// Single-pass fused retain: keeps actions whose `place_id` is NOT in
+// `scheduled_roots_mask`, while simultaneously detecting whether any removed
+// action was `ACTION_INVOKE_OWNED`.
+machine retain_edge_actions_step(
+    in_actions: @[CleanupAction],
+    start: u64,
+    count: u64,
+    offset: u64,
+    scheduled_roots_mask: u64,
+    out_actions: @mutable [CleanupAction],
+    out_cursor: u64,
+    removed_any: bool,
+    removed_invoke_owned: bool
+) -> RetainActionsOut
+    requires offset <= count
+    terminates by count - offset
+{
+    match offset == count {
+        true -> RetainActionsOut {
+                out_cursor: out_cursor,
+                removed_any: removed_any,
+                removed_invoke_owned: removed_invoke_owned
+            },
+        false ->
+            match start <= in_actions.length && offset < in_actions.length - start {
+                true -> {
+                    let act: CleanupAction = in_actions[start + offset];
+                    let drop_it: bool = (scheduled_roots_mask & bit_mask(act.place_id)) != 0u64;
+                    match drop_it {
+                        true ->
+                            retain_edge_actions_step(
+                                in_actions,
+                                start,
+                                count,
+                                offset + 1u64,
+                                scheduled_roots_mask,
+                                out_actions,
+                                out_cursor,
+                                true,
+                                removed_invoke_owned || act.kind == ACTION_INVOKE_OWNED
+                            ),
+                        false -> {
+                            let next_cursor: u64 = match out_cursor < out_actions.length {
+                                true -> {
+                                    out_actions[out_cursor] = act;
+                                    out_cursor + 1u64
+                                },
+                                false -> out_cursor
+                            };
+                            retain_edge_actions_step(
+                                in_actions,
+                                start,
+                                count,
+                                offset + 1u64,
+                                scheduled_roots_mask,
+                                out_actions,
+                                next_cursor,
+                                removed_any,
+                                removed_invoke_owned
+                            )
+                        }
+                    }
+                },
+                false -> RetainActionsOut {
+                        out_cursor: out_cursor,
+                        removed_any: removed_any,
+                        removed_invoke_owned: removed_invoke_owned
+                    }
+            }
+    }
+}
+
+data AppendActionsOut [copy] {
+    out_cursor: u64;
+    added_invoke_owned: bool;
+}
+
+machine append_planned_actions_step(
+    planned_actions: @[CleanupAction],
+    start: u64,
+    count: u64,
+    offset: u64,
+    out_actions: @mutable [CleanupAction],
+    out_cursor: u64,
+    added_invoke_owned: bool
+) -> AppendActionsOut
+    requires offset <= count
+    terminates by count - offset
+{
+    match offset == count {
+        true -> AppendActionsOut {
+                out_cursor: out_cursor,
+                added_invoke_owned: added_invoke_owned
+            },
+        false ->
+            match start <= planned_actions.length && offset < planned_actions.length - start {
+                true -> {
+                    let act: CleanupAction = planned_actions[start + offset];
+                    let next_cursor: u64 = match out_cursor < out_actions.length {
+                        true -> {
+                            out_actions[out_cursor] = act;
+                            out_cursor + 1u64
+                        },
+                        false -> out_cursor
+                    };
+                    append_planned_actions_step(
+                        planned_actions,
+                        start,
+                        count,
+                        offset + 1u64,
+                        out_actions,
+                        next_cursor,
+                        added_invoke_owned || act.kind == ACTION_INVOKE_OWNED
+                    )
+                },
+                false -> AppendActionsOut {
+                        out_cursor: out_cursor,
+                        added_invoke_owned: added_invoke_owned
+                    }
+            }
+    }
+}
+
+data RosterLoopOut [copy] {
+    out_cursor: u64;
+    rosters_changed: bool;
+    invoke_owned_changed: bool;
+}
+
+machine update_rosters_step(
+    edges: @[EdgeRosterSpan],
+    in_actions: @[CleanupAction],
+    scheduled_roots_mask: u64,
+    planned_cleanup: @[PlannedCleanupEdge],
+    planned_actions: @[CleanupAction],
+    idx: u64,
+    out_edges: @mutable [EdgeRosterSpan],
+    out_actions: @mutable [CleanupAction],
+    out_cursor: u64,
+    rosters_changed: bool,
+    invoke_owned_changed: bool
+) -> RosterLoopOut
+    requires idx <= edges.length
+    terminates by edges.length - idx
+{
+    match idx == edges.length {
+        true -> RosterLoopOut {
+                out_cursor: out_cursor,
+                rosters_changed: rosters_changed,
+                invoke_owned_changed: invoke_owned_changed
+            },
+        false -> {
+            let edge: EdgeRosterSpan = edges[idx];
+            let edge_start: u64 = out_cursor;
+            let retained: RetainActionsOut = retain_edge_actions_step(
+                in_actions,
+                edge.action_start,
+                edge.action_count,
+                0u64,
+                scheduled_roots_mask,
+                out_actions,
+                out_cursor,
+                false,
+                false
+            );
+            let pos: u64 = binary_search_cleanup_edge_step(planned_cleanup, edge.edge_id, 0u64, planned_cleanup.length, 64u64);
+            let appended: AppendActionsOut = match pos < planned_cleanup.length && planned_cleanup[pos].action_count > 0u64 {
+                true ->
+                    append_planned_actions_step(
+                        planned_actions,
+                        planned_cleanup[pos].action_start,
+                        planned_cleanup[pos].action_count,
+                        0u64,
+                        out_actions,
+                        retained.out_cursor,
+                        false
+                    ),
+                false -> AppendActionsOut { out_cursor: retained.out_cursor, added_invoke_owned: false }
+            };
+            let edge_added: bool = pos < planned_cleanup.length && planned_cleanup[pos].action_count > 0u64;
+            let next_rc: bool = rosters_changed || retained.removed_any || edge_added;
+            let next_io: bool = invoke_owned_changed || retained.removed_invoke_owned || appended.added_invoke_owned;
+            match idx < out_edges.length && appended.out_cursor >= edge_start {
+                true -> {
+                    out_edges[idx] = EdgeRosterSpan {
+                        edge_id: edge.edge_id,
+                        action_start: edge_start,
+                        action_count: appended.out_cursor - edge_start
+                    };
+                },
+                false -> {
+                }
+            };
+            update_rosters_step(
+                edges,
+                in_actions,
+                scheduled_roots_mask,
+                planned_cleanup,
+                planned_actions,
+                idx + 1u64,
+                out_edges,
+                out_actions,
+                appended.out_cursor,
+                next_rc,
+                next_io
+            )
+        }
+    }
+}
+
+public machine install_storage_plan_outcome(
+    ops: @mutable [StoreOpSpec],
+    edges: @[EdgeRosterSpan],
+    in_actions: @[CleanupAction],
+    scheduled_roots_mask: u64,
+    planned_stores: @[PlannedStoreEntry],
+    planned_cleanup: @[PlannedCleanupEdge],
+    planned_actions: @[CleanupAction],
+    out_edges: @mutable [EdgeRosterSpan],
+    out_actions: @mutable [CleanupAction]
+) -> InstallPlanResult {
+    let has_scheduled: bool = scheduled_roots_mask != 0u64;
+    match planned_stores.length == 0u64 && planned_cleanup.length == 0u64 && !has_scheduled {
+        true ->
+            InstallPlanResult {
+                outcome: OUTCOME_UNCHANGED,
+                any_changed: false,
+                rosters_changed: false,
+                invoke_owned_changed: false,
+                out_action_count: in_actions.length
+            },
+        false -> {
+            let stores_changed: bool = match planned_stores.length > 0u64 {
+                true -> update_stores_step(ops, planned_stores, 0u64, false),
+                false -> false
+            };
+            let roster_res: RosterLoopOut = match has_scheduled || planned_cleanup.length > 0u64 {
+                true ->
+                    update_rosters_step(
+                        edges,
+                        in_actions,
+                        scheduled_roots_mask,
+                        planned_cleanup,
+                        planned_actions,
+                        0u64,
+                        out_edges,
+                        out_actions,
+                        0u64,
+                        false,
+                        false
+                    ),
+                false -> RosterLoopOut {
+                        out_cursor: in_actions.length,
+                        rosters_changed: false,
+                        invoke_owned_changed: false
+                    }
+            };
+            let any_changed: bool = stores_changed || roster_res.rosters_changed;
+            let outcome: u8 = match roster_res.invoke_owned_changed {
+                true -> OUTCOME_AFFECTS_CALLERS,
+                false ->
+                    match roster_res.rosters_changed {
+                        true -> OUTCOME_LOCAL_ONLY,
+                        false ->
+                            match any_changed {
+                                true -> OUTCOME_ANALYSIS_INVARIANT,
+                                false -> OUTCOME_UNCHANGED
+                            }
+                    }
+            };
+            InstallPlanResult {
+                outcome: outcome,
+                any_changed: any_changed,
+                rosters_changed: roster_res.rosters_changed,
+                invoke_owned_changed: roster_res.invoke_owned_changed,
+                out_action_count: roster_res.out_cursor
+            }
+        }
+    }
+}
+
+machine any_non_discardable_type_step(
+    types: @[StructuralTypeFlags],
+    idx: u64
+) -> bool
+    requires idx <= types.length
+    terminates by types.length - idx
+{
+    match idx == types.length {
+        true -> false,
+        false -> {
+            let t: StructuralTypeFlags = types[idx];
+            match !t.no_code_affine_cleanup && !t.descriptor_cleanup {
+                true -> true,
+                false -> any_non_discardable_type_step(types, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine find_type_flags_step(
+    types: @[StructuralTypeFlags],
+    type_id: u64,
+    idx: u64
+) -> u64
+    requires idx <= types.length
+    terminates by types.length - idx
+{
+    match idx == types.length {
+        true -> types.length,
+        false ->
+            match types[idx].type_id == type_id {
+                true -> idx,
+                false -> find_type_flags_step(types, type_id, idx + 1u64)
+            }
+    }
+}
+
+machine filter_displaced_ops_step(
+    types: @[StructuralTypeFlags],
+    ops: @[DisplacedStoreCandidateOp],
+    idx: u64,
+    out_op_ids: @mutable [u64],
+    count: u64
+) -> u64
+    requires idx <= ops.length
+    terminates by ops.length - idx
+{
+    match idx == ops.length {
+        true -> count,
+        false -> {
+            let op: DisplacedStoreCandidateOp = ops[idx];
+            let eligible_target: bool = op.is_store && (op.crosses_referent || op.dest_is_mutable_borrow_param) && !op.value_admitted_replace_discardable;
+            let next_count: u64 = match eligible_target {
+                false -> count,
+                true -> {
+                    let tidx: u64 = find_type_flags_step(types, op.value_type_id, 0u64);
+                    match tidx < types.length {
+                        false -> count,
+                        true -> {
+                            let decl: StructuralTypeFlags = types[tidx];
+                            // Un-droppable linear values stay unexpanded so
+                            // `validate_structural_store_values` still rejects them.
+                            let skip_linear: bool = op.value_multiplicity == MULT_LINEAR && !decl.has_nominal_cleanup;
+                            match !skip_linear && count < out_op_ids.length {
+                                true -> {
+                                    out_op_ids[count] = op.op_id;
+                                    count + 1u64
+                                },
+                                false -> count
+                            }
+                        }
+                    }
+                }
+            };
+            filter_displaced_ops_step(types, ops, idx + 1u64, out_op_ids, next_count)
+        }
+    }
+}
+
+public machine filter_displaced_store_candidates(
+    types: @[StructuralTypeFlags],
+    ops: @[DisplacedStoreCandidateOp],
+    out_op_ids: @mutable [u64]
+) -> FilterDisplacedResult {
+    match !any_non_discardable_type_step(types, 0u64) {
+        true -> FilterDisplacedResult { skipped_all_discardable: true, candidate_count: 0u64 },
+        false -> {
+            let count: u64 = filter_displaced_ops_step(types, ops, 0u64, out_op_ids, 0u64);
+            FilterDisplacedResult { skipped_all_discardable: false, candidate_count: count }
+        }
+    }
+}

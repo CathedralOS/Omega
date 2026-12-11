@@ -1,0 +1,745 @@
+// Stage 05 elaboration requirement validation and forwarded callback relation
+// proposition remapping.
+//
+// Ported from `source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/
+// 05_prepared-typed-trees-to-lowered-program/src/elaboration/program.rs`.
+//
+// Uses a zero-copy iterative stack check (`proposition_mentions_remap`) before
+// cloning/remapping callee ensures propositions, plus a fast path for <= 1
+// abstract requirement in `validate_requirements`.
+
+public const REQ_OK: u8 = 0u8;
+public const REQ_ERR_DUPLICATE: u8 = 1u8;
+public const REQ_ERR_MISSING_BODY: u8 = 2u8;
+public const REQ_ERR_NON_EMPTY_BODY: u8 = 3u8;
+
+public data BodySummarySpec [copy] {
+    machine_id: u64;
+    statement_count: u64;
+}
+
+public data ValidateReqsResult [copy] {
+    status: u8;
+    offending_machine: u64;
+}
+
+public const PROP_DECL_IDENTITY: u8 = 1u8;
+public const PROP_CONJUNCTION: u8 = 2u8;
+public const PROP_DISJUNCTION: u8 = 3u8;
+public const PROP_IMPLICATION: u8 = 4u8;
+public const PROP_UNARY_WRAPPER: u8 = 5u8;
+public const PROP_OTHER: u8 = 6u8;
+
+public data PropNode [copy] {
+    kind: u8;
+    // For PROP_DECL_IDENTITY: range into `app_decls`
+    // For PROP_CONJUNCTION/DISJUNCTION: range into `prop_children`
+    start: u64;
+    count: u64;
+    // For PROP_IMPLICATION: left=premise, right=conclusion
+    // For PROP_UNARY_WRAPPER: left=inner
+    left: u64;
+    right: u64;
+}
+
+public data CallbackRelationEntry [copy] {
+    machine_id: u64;
+    decl_id: u64;
+}
+
+public data ForwardArgSpec [copy] {
+    requirement: u64;
+    selected: u64;
+}
+
+public data StaticReachApplicationSpec [copy] {
+    caller: u64;
+    callee: u64;
+    site_id: u64;
+    arg_start: u64;
+    arg_count: u64;
+    ensures_start: u64;
+    ensures_count: u64;
+}
+
+public data DeclRemapPair [copy] {
+    from_decl: u64;
+    to_decl: u64;
+}
+
+public data AppliedOperationOut [copy] {
+    caller: u64;
+    callee: u64;
+    site_id: u64;
+    root_prop_idx: u64;
+    remapped_count: u64;
+}
+
+public data PublishForwardedResult [copy] {
+    applied_count: u64;
+    skipped_unmatched_clauses: u64;
+}
+
+machine find_body_step(
+    bodies: @[BodySummarySpec],
+    machine_id: u64,
+    idx: u64
+) -> u64
+    requires idx <= bodies.length
+    terminates by bodies.length - idx
+{
+    match idx == bodies.length {
+        true -> bodies.length,
+        false ->
+            match bodies[idx].machine_id == machine_id {
+                true -> idx,
+                false -> find_body_step(bodies, machine_id, idx + 1u64)
+            }
+    }
+}
+
+machine shift_u64_step(
+    items: @mutable [u64],
+    pos: u64,
+    val: u64
+) -> u64
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> {
+            match 0u64 < items.length {
+                true -> {
+                    items[0u64] = val;
+                },
+                false -> {
+                }
+            };
+            0u64
+        },
+        false -> {
+            let prev: u64 = pos - 1u64;
+            match prev < items.length && pos < items.length {
+                true ->
+                    match val < items[prev] {
+                        true -> {
+                            items[pos] = items[prev];
+                            shift_u64_step(items, prev, val)
+                        },
+                        false -> {
+                            items[pos] = val;
+                            pos
+                        }
+                    },
+                false -> pos
+            }
+        }
+    }
+}
+
+machine sort_u64_step(
+    items: @mutable [u64],
+    count: u64,
+    idx: u64
+) -> u64
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> count,
+        false -> {
+            match idx < items.length {
+                true -> {
+                    let v: u64 = items[idx];
+                    _ = shift_u64_step(items, idx, v);
+                },
+                false -> {
+                }
+            };
+            sort_u64_step(items, count, idx + 1u64)
+        }
+    }
+}
+
+machine copy_u64s_step(
+    src: @[u64],
+    dst: @mutable [u64],
+    count: u64,
+    idx: u64
+) -> u64
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> count,
+        false -> {
+            match idx < src.length && idx < dst.length {
+                true -> {
+                    dst[idx] = src[idx];
+                },
+                false -> {
+                }
+            };
+            copy_u64s_step(src, dst, count, idx + 1u64)
+        }
+    }
+}
+
+machine has_adjacent_dup_step(
+    items: @[u64],
+    count: u64,
+    idx: u64
+) -> bool
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count || idx + 1u64 >= count {
+        true -> false,
+        false ->
+            match idx < items.length && idx + 1u64 < items.length && items[idx] == items[idx + 1u64] {
+                true -> true,
+                false -> has_adjacent_dup_step(items, count, idx + 1u64)
+            }
+    }
+}
+
+machine check_req_bodies_step(
+    requirements: @[u64],
+    bodies: @[BodySummarySpec],
+    idx: u64
+) -> ValidateReqsResult
+    requires idx <= requirements.length
+    terminates by requirements.length - idx
+{
+    match idx == requirements.length {
+        true -> ValidateReqsResult { status: REQ_OK, offending_machine: 0u64 },
+        false -> {
+            let req_id: u64 = requirements[idx];
+            let bidx: u64 = find_body_step(bodies, req_id, 0u64);
+            match bidx >= bodies.length {
+                true -> ValidateReqsResult { status: REQ_ERR_MISSING_BODY, offending_machine: req_id },
+                false ->
+                    match bodies[bidx].statement_count != 0u64 {
+                        true -> ValidateReqsResult { status: REQ_ERR_NON_EMPTY_BODY, offending_machine: req_id },
+                        false -> check_req_bodies_step(requirements, bodies, idx + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_requirements(
+    requirements: @[u64],
+    bodies: @[BodySummarySpec]
+) -> ValidateReqsResult {
+    let dup_err: bool = match requirements.length > 1u64 && requirements.length <= 64u64 {
+        true -> {
+            mutable sorted: [u64; 64];
+            _ = copy_u64s_step(requirements, @mutable sorted[..], requirements.length, 0u64);
+            _ = sort_u64_step(@mutable sorted[..], requirements.length, 1u64);
+            has_adjacent_dup_step(@sorted[..], requirements.length, 0u64)
+        },
+        false -> false
+    };
+    match dup_err {
+        true -> ValidateReqsResult { status: REQ_ERR_DUPLICATE, offending_machine: 0u64 },
+        false -> check_req_bodies_step(requirements, bodies, 0u64)
+    }
+}
+
+machine find_relation_decl_step(
+    relations: @[CallbackRelationEntry],
+    machine_id: u64,
+    idx: u64
+) -> u64
+    requires idx <= relations.length
+    terminates by relations.length - idx
+{
+    match idx == relations.length {
+        true -> relations.length,
+        false ->
+            match relations[idx].machine_id == machine_id {
+                true -> idx,
+                false -> find_relation_decl_step(relations, machine_id, idx + 1u64)
+            }
+    }
+}
+
+machine find_remap_target_step(
+    remap: @[DeclRemapPair],
+    remap_count: u64,
+    from_decl: u64,
+    idx: u64
+) -> u64
+    requires idx <= remap_count
+    terminates by remap_count - idx
+{
+    match idx == remap_count {
+        true -> remap_count,
+        false ->
+            match idx < remap.length && remap[idx].from_decl == from_decl {
+                true -> idx,
+                false -> find_remap_target_step(remap, remap_count, from_decl, idx + 1u64)
+            }
+    }
+}
+
+machine build_app_remap_step(
+    args: @[ForwardArgSpec],
+    arg_start: u64,
+    arg_count: u64,
+    offset: u64,
+    relations: @[CallbackRelationEntry],
+    out_remap: @mutable [DeclRemapPair],
+    remap_count: u64
+) -> u64
+    requires offset <= arg_count
+    terminates by arg_count - offset
+{
+    match offset == arg_count {
+        true -> remap_count,
+        false -> {
+            let next_rc: u64 = match arg_start <= args.length && offset < args.length - arg_start {
+                true -> {
+                    let arg: ForwardArgSpec = args[arg_start + offset];
+                    let c_idx: u64 = find_relation_decl_step(relations, arg.requirement, 0u64);
+                    let s_idx: u64 = find_relation_decl_step(relations, arg.selected, 0u64);
+                    match c_idx < relations.length && s_idx < relations.length && remap_count < out_remap.length {
+                        true -> {
+                            out_remap[remap_count] = DeclRemapPair {
+                                from_decl: relations[c_idx].decl_id,
+                                to_decl: relations[s_idx].decl_id
+                            };
+                            remap_count + 1u64
+                        },
+                        false -> remap_count
+                    }
+                },
+                false -> remap_count
+            };
+            build_app_remap_step(args, arg_start, arg_count, offset + 1u64, relations, out_remap, next_rc)
+        }
+    }
+}
+
+machine push_children_step(
+    children: @[u64],
+    start: u64,
+    count: u64,
+    offset: u64,
+    stack: @mutable [u64],
+    sp: u64
+) -> u64
+    requires offset <= count
+    terminates by count - offset
+{
+    match offset == count {
+        true -> sp,
+        false -> {
+            let next_sp: u64 = match start <= children.length && offset < children.length - start && sp < stack.length {
+                true -> {
+                    stack[sp] = children[start + offset];
+                    sp + 1u64
+                },
+                false -> sp
+            };
+            push_children_step(children, start, count, offset + 1u64, stack, next_sp)
+        }
+    }
+}
+
+machine any_decl_in_remap_step(
+    app_decls: @[u64],
+    start: u64,
+    count: u64,
+    offset: u64,
+    remap: @[DeclRemapPair],
+    remap_count: u64
+) -> bool
+    requires offset <= count
+    terminates by count - offset
+{
+    match offset == count {
+        true -> false,
+        false ->
+            match start <= app_decls.length && offset < app_decls.length - start {
+                true -> {
+                    let d: u64 = app_decls[start + offset];
+                    let hit: u64 = find_remap_target_step(remap, remap_count, d, 0u64);
+                    match hit < remap_count {
+                        true -> true,
+                        false -> any_decl_in_remap_step(app_decls, start, count, offset + 1u64, remap, remap_count)
+                    }
+                },
+                false -> false
+            }
+    }
+}
+
+machine prop_mentions_remap_loop(
+    nodes: @[PropNode],
+    children: @[u64],
+    app_decls: @[u64],
+    remap: @[DeclRemapPair],
+    remap_count: u64,
+    stack: @mutable [u64],
+    sp: u64,
+    fuel: u64
+) -> bool
+    terminates by fuel
+{
+    match sp == 0u64 || fuel == 0u64 {
+        true -> false,
+        false -> {
+            let top: u64 = sp - 1u64;
+            match top < stack.length {
+                false -> false,
+                true -> {
+                    let n_idx: u64 = stack[top];
+                    match n_idx >= nodes.length {
+                        true -> prop_mentions_remap_loop(nodes, children, app_decls, remap, remap_count, stack, top, fuel - 1u64),
+                        false -> {
+                            let node: PropNode = nodes[n_idx];
+                            match node.kind == PROP_DECL_IDENTITY {
+                                true ->
+                                    match any_decl_in_remap_step(app_decls, node.start, node.count, 0u64, remap, remap_count) {
+                                        true -> true,
+                                        false -> prop_mentions_remap_loop(nodes, children, app_decls, remap, remap_count, stack, top, fuel - 1u64)
+                                    },
+                                false ->
+                                    match node.kind == PROP_CONJUNCTION || node.kind == PROP_DISJUNCTION {
+                                        true -> {
+                                            let next_sp: u64 = push_children_step(children, node.start, node.count, 0u64, stack, top);
+                                            prop_mentions_remap_loop(nodes, children, app_decls, remap, remap_count, stack, next_sp, fuel - 1u64)
+                                        },
+                                        false ->
+                                            match node.kind == PROP_IMPLICATION {
+                                                true -> {
+                                                    stack[top] = node.left;
+                                                    let sp2: u64 = match sp < stack.length {
+                                                        true -> {
+                                                            stack[sp] = node.right;
+                                                            sp + 1u64
+                                                        },
+                                                        false -> sp
+                                                    };
+                                                    prop_mentions_remap_loop(nodes, children, app_decls, remap, remap_count, stack, sp2, fuel - 1u64)
+                                                },
+                                                false ->
+                                                    match node.kind == PROP_UNARY_WRAPPER {
+                                                        true -> {
+                                                            stack[top] = node.left;
+                                                            prop_mentions_remap_loop(nodes, children, app_decls, remap, remap_count, stack, sp, fuel - 1u64)
+                                                        },
+                                                        false ->
+                                                            prop_mentions_remap_loop(nodes, children, app_decls, remap, remap_count, stack, top, fuel - 1u64)
+                                                    }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine proposition_mentions_remap(
+    nodes: @[PropNode],
+    children: @[u64],
+    app_decls: @[u64],
+    root_idx: u64,
+    remap: @[DeclRemapPair],
+    remap_count: u64
+) -> bool {
+    mutable stack: [u64; 64];
+    stack[0u64] = root_idx;
+    prop_mentions_remap_loop(nodes, children, app_decls, remap, remap_count, @mutable stack[..], 1u64, 128u64)
+}
+
+machine remap_decls_slice_step(
+    app_decls: @mutable [u64],
+    start: u64,
+    count: u64,
+    offset: u64,
+    remap: @[DeclRemapPair],
+    remap_count: u64,
+    replaced: u64
+) -> u64
+    requires offset <= count
+    terminates by count - offset
+{
+    match offset == count {
+        true -> replaced,
+        false -> {
+            let next_rep: u64 = match start <= app_decls.length && offset < app_decls.length - start {
+                true -> {
+                    let idx: u64 = start + offset;
+                    let d: u64 = app_decls[idx];
+                    let hit: u64 = find_remap_target_step(remap, remap_count, d, 0u64);
+                    match hit < remap_count && hit < remap.length {
+                        true -> {
+                            app_decls[idx] = remap[hit].to_decl;
+                            match replaced <= 1048576u64 {
+                                true -> replaced + 1u64,
+                                false -> replaced
+                            }
+                        },
+                        false -> replaced
+                    }
+                },
+                false -> replaced
+            };
+            remap_decls_slice_step(app_decls, start, count, offset + 1u64, remap, remap_count, next_rep)
+        }
+    }
+}
+
+machine remap_prop_loop(
+    nodes: @[PropNode],
+    children: @[u64],
+    app_decls: @mutable [u64],
+    remap: @[DeclRemapPair],
+    remap_count: u64,
+    stack: @mutable [u64],
+    sp: u64,
+    replaced: u64,
+    fuel: u64
+) -> u64
+    terminates by fuel
+{
+    match sp == 0u64 || fuel == 0u64 {
+        true -> replaced,
+        false -> {
+            let top: u64 = sp - 1u64;
+            match top < stack.length {
+                false -> replaced,
+                true -> {
+                    let n_idx: u64 = stack[top];
+                    match n_idx >= nodes.length {
+                        true -> remap_prop_loop(nodes, children, app_decls, remap, remap_count, stack, top, replaced, fuel - 1u64),
+                        false -> {
+                            let node: PropNode = nodes[n_idx];
+                            match node.kind == PROP_DECL_IDENTITY {
+                                true -> {
+                                    let next_rep: u64 = remap_decls_slice_step(app_decls, node.start, node.count, 0u64, remap, remap_count, replaced);
+                                    remap_prop_loop(nodes, children, app_decls, remap, remap_count, stack, top, next_rep, fuel - 1u64)
+                                },
+                                false ->
+                                    match node.kind == PROP_CONJUNCTION || node.kind == PROP_DISJUNCTION {
+                                        true -> {
+                                            let next_sp: u64 = push_children_step(children, node.start, node.count, 0u64, stack, top);
+                                            remap_prop_loop(nodes, children, app_decls, remap, remap_count, stack, next_sp, replaced, fuel - 1u64)
+                                        },
+                                        false ->
+                                            match node.kind == PROP_IMPLICATION {
+                                                true -> {
+                                                    stack[top] = node.left;
+                                                    let sp2: u64 = match sp < stack.length {
+                                                        true -> {
+                                                            stack[sp] = node.right;
+                                                            sp + 1u64
+                                                        },
+                                                        false -> sp
+                                                    };
+                                                    remap_prop_loop(nodes, children, app_decls, remap, remap_count, stack, sp2, replaced, fuel - 1u64)
+                                                },
+                                                false ->
+                                                    match node.kind == PROP_UNARY_WRAPPER {
+                                                        true -> {
+                                                            stack[top] = node.left;
+                                                            remap_prop_loop(nodes, children, app_decls, remap, remap_count, stack, sp, replaced, fuel - 1u64)
+                                                        },
+                                                        false ->
+                                                            remap_prop_loop(nodes, children, app_decls, remap, remap_count, stack, top, replaced, fuel - 1u64)
+                                                    }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine remap_proposition_decls(
+    nodes: @[PropNode],
+    children: @[u64],
+    app_decls: @mutable [u64],
+    root_idx: u64,
+    remap: @[DeclRemapPair],
+    remap_count: u64
+) -> u64 {
+    mutable stack: [u64; 64];
+    stack[0u64] = root_idx;
+    remap_prop_loop(nodes, children, app_decls, remap, remap_count, @mutable stack[..], 1u64, 0u64, 128u64)
+}
+
+machine process_app_ensures_step(
+    app: StaticReachApplicationSpec,
+    ensures_roots: @[u64],
+    offset: u64,
+    ensures_count: u64,
+    nodes: @[PropNode],
+    children: @[u64],
+    app_decls: @mutable [u64],
+    remap: @[DeclRemapPair],
+    remap_count: u64,
+    out_applied: @mutable [AppliedOperationOut],
+    applied_count: u64,
+    skipped_count: u64
+) -> PublishForwardedResult
+    requires offset <= ensures_count
+    terminates by ensures_count - offset
+{
+    match offset == ensures_count {
+        true -> PublishForwardedResult {
+                applied_count: applied_count,
+                skipped_unmatched_clauses: skipped_count
+            },
+        false ->
+            match app.ensures_start <= ensures_roots.length && offset < ensures_roots.length - app.ensures_start {
+                true -> {
+                    let root_idx: u64 = ensures_roots[app.ensures_start + offset];
+                    // Zero-copy check before mutating/remapping: skip clauses that
+                    // mention no remapped callback relation declaration.
+                    let mentions: bool = proposition_mentions_remap(nodes, children, app_decls, root_idx, remap, remap_count);
+                    match !mentions {
+                        true ->
+                            process_app_ensures_step(
+                                app,
+                                ensures_roots,
+                                offset + 1u64,
+                                ensures_count,
+                                nodes,
+                                children,
+                                app_decls,
+                                remap,
+                                remap_count,
+                                out_applied,
+                                applied_count,
+                                match skipped_count <= 1048576u64 {
+                                    true -> skipped_count + 1u64,
+                                    false -> skipped_count
+                                }
+                            ),
+                        false -> {
+                            let rep_count: u64 = remap_proposition_decls(nodes, children, app_decls, root_idx, remap, remap_count);
+                            let next_ac: u64 = match rep_count > 0u64 && applied_count < out_applied.length {
+                                true -> {
+                                    out_applied[applied_count] = AppliedOperationOut {
+                                        caller: app.caller,
+                                        callee: app.callee,
+                                        site_id: app.site_id,
+                                        root_prop_idx: root_idx,
+                                        remapped_count: rep_count
+                                    };
+                                    applied_count + 1u64
+                                },
+                                false -> applied_count
+                            };
+                            process_app_ensures_step(
+                                app,
+                                ensures_roots,
+                                offset + 1u64,
+                                ensures_count,
+                                nodes,
+                                children,
+                                app_decls,
+                                remap,
+                                remap_count,
+                                out_applied,
+                                next_ac,
+                                skipped_count
+                            )
+                        }
+                    }
+                },
+                false -> PublishForwardedResult {
+                        applied_count: applied_count,
+                        skipped_unmatched_clauses: skipped_count
+                    }
+            }
+    }
+}
+
+machine publish_forwarded_apps_step(
+    relations: @[CallbackRelationEntry],
+    applications: @[StaticReachApplicationSpec],
+    args: @[ForwardArgSpec],
+    ensures_roots: @[u64],
+    nodes: @[PropNode],
+    children: @[u64],
+    app_decls: @mutable [u64],
+    idx: u64,
+    out_applied: @mutable [AppliedOperationOut],
+    applied_count: u64,
+    skipped_count: u64
+) -> PublishForwardedResult
+    requires idx <= applications.length
+    terminates by applications.length - idx
+{
+    match idx == applications.length {
+        true -> PublishForwardedResult {
+                applied_count: applied_count,
+                skipped_unmatched_clauses: skipped_count
+            },
+        false -> {
+            let app: StaticReachApplicationSpec = applications[idx];
+            mutable remap: [DeclRemapPair; 32];
+            let remap_count: u64 = build_app_remap_step(args, app.arg_start, app.arg_count, 0u64, relations, @mutable remap[..], 0u64);
+            let res: PublishForwardedResult = match remap_count == 0u64 {
+                true -> PublishForwardedResult {
+                        applied_count: applied_count,
+                        skipped_unmatched_clauses: skipped_count
+                    },
+                false ->
+                    process_app_ensures_step(
+                        app,
+                        ensures_roots,
+                        0u64,
+                        app.ensures_count,
+                        nodes,
+                        children,
+                        app_decls,
+                        @remap[..],
+                        remap_count,
+                        out_applied,
+                        applied_count,
+                        skipped_count
+                    )
+            };
+            publish_forwarded_apps_step(
+                relations,
+                applications,
+                args,
+                ensures_roots,
+                nodes,
+                children,
+                app_decls,
+                idx + 1u64,
+                out_applied,
+                res.applied_count,
+                res.skipped_unmatched_clauses
+            )
+        }
+    }
+}
+
+public machine publish_forwarded_callback_relations(
+    relations: @[CallbackRelationEntry],
+    applications: @[StaticReachApplicationSpec],
+    args: @[ForwardArgSpec],
+    ensures_roots: @[u64],
+    nodes: @[PropNode],
+    children: @[u64],
+    app_decls: @mutable [u64],
+    out_applied: @mutable [AppliedOperationOut]
+) -> PublishForwardedResult {
+    match relations.length == 0u64 || applications.length == 0u64 {
+        true -> PublishForwardedResult { applied_count: 0u64, skipped_unmatched_clauses: 0u64 },
+        false -> publish_forwarded_apps_step(relations, applications, args, ensures_roots, nodes, children, app_decls, 0u64, out_applied, 0u64, 0u64)
+    }
+}
