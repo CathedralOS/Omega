@@ -1,0 +1,264 @@
+use bridge_values.omg as bv;
+use native_foreign_bridge.omg as nf;
+
+public trait EntryBridgesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_value_pieces_expansion_sorting_and_gap_rejection()
+    satisfies EntryBridgesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Unsorted 13-byte value: stack tail at offset 8 (5B -> 4B + 1B) and register head at offset 0 (8B).
+    let locs: [|bv|::ValueLocationSpec; 2] = [
+        |bv|::ValueLocationSpec {
+            loc_kind: |bv|::LOC_STACK,
+            reg_id: 0u64,
+            stack_byte_offset: 32u32,
+            value_byte_offset: 8u32,
+            byte_size: 5u32,
+            indirect_ptr_is_reg: false,
+            indirect_has_copy: false
+        },
+        |bv|::ValueLocationSpec {
+            loc_kind: |bv|::LOC_REGISTER,
+            reg_id: 1u64,
+            stack_byte_offset: 0u32,
+            value_byte_offset: 0u32,
+            byte_size: 8u32,
+            indirect_ptr_is_reg: false,
+            indirect_has_copy: false
+        }
+    ];
+    mutable pieces: [|bv|::ValuePiece; 4] = [
+        |bv|::empty_piece(),
+        |bv|::empty_piece(),
+        |bv|::empty_piece(),
+        |bv|::empty_piece()
+    ];
+    let res: |bv|::BuildPiecesResult = |bv|::build_value_pieces(@locs[..], false, 13u32, @mutable pieces[..]);
+    assert_eq_u64(res.status, |bv|::BR_STATUS_OK);
+    assert_eq_u64(res.piece_count, 3u64);
+    assert_true(pieces[0u64].is_register);
+    assert_eq_u64(pieces[0u64].value_byte_offset as u64, 0u64);
+    assert_eq_u64(pieces[0u64].byte_size as u64, 8u64);
+    assert_eq_u64(pieces[1u64].value_byte_offset as u64, 8u64);
+    assert_eq_u64(pieces[1u64].byte_size as u64, 4u64);
+    assert_eq_u64(pieces[2u64].value_byte_offset as u64, 12u64);
+    assert_eq_u64(pieces[2u64].byte_size as u64, 1u64);
+
+    // Mismatched total byte_size (14 instead of 13) refuses.
+    let bad: |bv|::BuildPiecesResult = |bv|::build_value_pieces(@locs[..], false, 14u32, @mutable pieces[..]);
+    assert_eq_u64(bad.status, |bv|::BR_STATUS_UNSUPPORTED_TRANSPORT);
+}
+
+public machine test_overaligned_home_allocation_and_dynamic_mask_lowering()
+    satisfies EntryBridgesTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable homes: [|bv|::AlignedHome; 2] = [|bv|::empty_aligned_home(), |bv|::empty_aligned_home()];
+    // cursor=8, byte_size=32, alignment=32 -> aligned to 16 -> offset=16, slack=16 -> next_cursor=64.
+    let alloc: |bv|::AllocHomeResult = |bv|::allocate_home(8u32, 32u32, 32u16, @mutable homes[..], 0u64);
+    assert_eq_u64(alloc.status, |bv|::BR_STATUS_OK);
+    assert_eq_u64(alloc.offset as u64, 16u64);
+    assert_eq_u64(alloc.next_cursor as u64, 64u64);
+    assert_eq_u64(alloc.next_home_count, 1u64);
+
+    let cfg: |bv|::EncodingConfig = |bv|::EncodingConfig {
+        arch: |bv|::BR_ARCH_X86_64,
+        scratch: |bv|::REG_X86_R10,
+        address_scratch: |bv|::REG_X86_R11
+    };
+    mutable ops: [|bv|::AdapterOpRow; 4] = [
+        |bv|::empty_adapter_op(),
+        |bv|::empty_adapter_op(),
+        |bv|::empty_adapter_op(),
+        |bv|::empty_adapter_op()
+    ];
+    // Access inside aligned home (offset 24 = base 16 + member 8) emits AlignedFrameAddress + PointerMemory.
+    let emitted: |bv|::EmitOpsResult = |bv|::emit_memory(cfg, @homes[..], 1u64, 1u64, 24u32, 8u8, true, @mutable ops[..], 0u64);
+    assert_eq_u64(emitted.status, |bv|::BR_STATUS_OK);
+    assert_eq_u64(emitted.op_count, 2u64);
+    assert_eq_u64(ops[0u64].op_kind, |bv|::OP_ALIGNED_FRAME_ADDRESS);
+    assert_eq_u64(ops[0u64].member as u64, 8u64);
+    assert_eq_u64(ops[1u64].op_kind, |bv|::OP_POINTER_MEMORY);
+}
+
+public machine test_foreign_call_frame_x86_64_sign_extend_and_aligned_copy()
+    satisfies EntryBridgesTests::run
+    crashes? Trap
+    terminates?
+{
+    let pieces: [|bv|::ValuePiece; 1] = [|bv|::ValuePiece { is_register: true, reg_id: 7u64, stack_offset: 0u32, value_byte_offset: 0u32, byte_size: 1u8 }];
+    let args: [|nf|::ForeignArgPlanRow; 1] = [|nf|::ForeignArgPlanRow { is_borrowed: false, byte_size: 1u32, alignment: 1u16, is_indirect: false, has_indirect_copy: false, indirect_copy_offset: 0u32, piece_start: 0u64, piece_count: 1u64, signed_extend_bits: 8u16 }];
+    let req: |nf|::ForeignCallPlanRequest = |nf|::ForeignCallPlanRequest {
+        arch: |bv|::BR_ARCH_X86_64,
+        frame_register: 7u64,
+        shadow_bytes: 32u32,
+        stack_commit_granule: 4096u64,
+        has_inline_job: false,
+        inline_arg_offset: 0u32,
+        inline_result_offset: 0u32,
+        has_result: true,
+        result_is_indirect: false,
+        result_is_borrowed: false,
+        result_byte_size: 8u32,
+        result_alignment: 8u16,
+        result_piece_start: 0u64,
+        result_piece_count: 0u64
+    };
+    mutable homes: [|bv|::AlignedHome; 2] = [|bv|::empty_aligned_home(), |bv|::empty_aligned_home()];
+    mutable snapshots: [u32; 2] = [0u32, 0u32];
+    mutable ops: [|bv|::AdapterOpRow; 12] = [
+        |bv|::empty_adapter_op(),
+        |bv|::empty_adapter_op(),
+        |bv|::empty_adapter_op(),
+        |bv|::empty_adapter_op(),
+        |bv|::empty_adapter_op(),
+        |bv|::empty_adapter_op(),
+        |bv|::empty_adapter_op(),
+        |bv|::empty_adapter_op(),
+        |bv|::empty_adapter_op(),
+        |bv|::empty_adapter_op(),
+        |bv|::empty_adapter_op(),
+        |bv|::empty_adapter_op()
+    ];
+    let plan: |nf|::PlannedForeignCallResult = |nf|::plan_foreign_call_frame(
+        req,
+        @args[..],
+        @pieces[..],
+        @mutable homes[..],
+        @mutable snapshots[..],
+        @mutable ops[..]
+    );
+    assert_eq_u64(plan.status, |nf|::NF_STATUS_OK);
+    // x86_64 frame_bytes is 16n + 8 for ABI call stack alignment.
+    assert_eq_u64((plan.frame_bytes as u64) % 16u64, 8u64);
+    assert_eq_u64(plan.stack_touches as u64, 0u64);
+    // Sequence: FramePrologue, FrameMemory(fp), SignExtend(8), Call, FrameEpilogue, Return.
+    assert_eq_u64(plan.op_count, 6u64);
+    assert_eq_u64(ops[0u64].op_kind, |bv|::OP_FRAME_PROLOGUE);
+    assert_eq_u64(ops[2u64].op_kind, |bv|::OP_SIGN_EXTEND);
+    assert_eq_u64(ops[2u64].size_or_bits as u64, 8u64);
+    assert_eq_u64(ops[3u64].op_kind, |bv|::OP_CALL);
+    assert_eq_u64(ops[5u64].op_kind, |bv|::OP_RETURN);
+}
+
+public machine test_foreign_call_frame_aarch64_lr_save_and_guards()
+    satisfies EntryBridgesTests::run
+    crashes? Trap
+    terminates?
+{
+    let pieces: [|bv|::ValuePiece; 0] = [];
+    let args: [|nf|::ForeignArgPlanRow; 0] = [];
+    mutable homes: [|bv|::AlignedHome; 2] = [|bv|::empty_aligned_home(), |bv|::empty_aligned_home()];
+    mutable snapshots: [u32; 1] = [0u32];
+    mutable ops: [|bv|::AdapterOpRow; 12] = [
+        |bv|::empty_adapter_op(),
+        |bv|::empty_adapter_op(),
+        |bv|::empty_adapter_op(),
+        |bv|::empty_adapter_op(),
+        |bv|::empty_adapter_op(),
+        |bv|::empty_adapter_op(),
+        |bv|::empty_adapter_op(),
+        |bv|::empty_adapter_op(),
+        |bv|::empty_adapter_op(),
+        |bv|::empty_adapter_op(),
+        |bv|::empty_adapter_op(),
+        |bv|::empty_adapter_op()
+    ];
+
+    // AArch64 saves and restores x30 around Call and aligns frame to 16 bytes.
+    let arm_req: |nf|::ForeignCallPlanRequest = |nf|::ForeignCallPlanRequest {
+        arch: |bv|::BR_ARCH_AARCH64,
+        frame_register: 0u64,
+        shadow_bytes: 0u32,
+        stack_commit_granule: 4096u64,
+        has_inline_job: true,
+        inline_arg_offset: 8u32,
+        inline_result_offset: 16u32,
+        has_result: true,
+        result_is_indirect: false,
+        result_is_borrowed: false,
+        result_byte_size: 8u32,
+        result_alignment: 8u16,
+        result_piece_start: 0u64,
+        result_piece_count: 0u64
+    };
+    let arm_plan: |nf|::PlannedForeignCallResult = |nf|::plan_foreign_call_frame(
+        arm_req,
+        @args[..],
+        @pieces[..],
+        @mutable homes[..],
+        @mutable snapshots[..],
+        @mutable ops[..]
+    );
+    assert_eq_u64(arm_plan.status, |nf|::NF_STATUS_OK);
+    assert_eq_u64((arm_plan.frame_bytes as u64) % 16u64, 0u64);
+    // Prologue, save x30, save fp, Call, restore x30, Epilogue, Return = 7 ops.
+    assert_eq_u64(arm_plan.op_count, 7u64);
+    assert_eq_u64(ops[1u64].reg_id, |bv|::REG_AARCH64_X30);
+    assert_true(!ops[1u64].load);
+    assert_eq_u64(ops[4u64].reg_id, |bv|::REG_AARCH64_X30);
+    assert_true(ops[4u64].load);
+
+    // Inline job with indirect result refuses.
+    let bad_ret: |nf|::ForeignCallPlanRequest = |nf|::ForeignCallPlanRequest {
+        arch: |bv|::BR_ARCH_AARCH64,
+        frame_register: 0u64,
+        shadow_bytes: 0u32,
+        stack_commit_granule: 4096u64,
+        has_inline_job: true,
+        inline_arg_offset: 8u32,
+        inline_result_offset: 16u32,
+        has_result: true,
+        result_is_indirect: true,
+        result_is_borrowed: false,
+        result_byte_size: 32u32,
+        result_alignment: 8u16,
+        result_piece_start: 0u64,
+        result_piece_count: 0u64
+    };
+    let bad_res: |nf|::PlannedForeignCallResult = |nf|::plan_foreign_call_frame(
+        bad_ret,
+        @args[..],
+        @pieces[..],
+        @mutable homes[..],
+        @mutable snapshots[..],
+        @mutable ops[..]
+    );
+    assert_eq_u64(bad_res.status, |nf|::NF_STATUS_UNSUPPORTED_TRANSPORT);
+}
