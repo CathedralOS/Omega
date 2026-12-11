@@ -1,0 +1,127 @@
+use native_layouts.omg as nl;
+
+public trait NativeLayoutsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    ensures cond
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_inventory_and_zero_alloc_slot_identity()
+    satisfies NativeLayoutsTests::run
+    crashes? Trap
+{
+    let exp_ok: [u64; 3] = [1u64, 4u64, 9u64];
+    let obs_ok: [u64; 3] = [1u64, 4u64, 9u64];
+    let obs_dup: [u64; 3] = [1u64, 4u64, 4u64];
+    let obs_diff: [u64; 2] = [1u64, 4u64];
+    require_true(|nl|::validate_ordered_record_inventory(@exp_ok[..], @obs_ok[..]) == |nl|::ERR_OK);
+    require_true(|nl|::validate_ordered_record_inventory(@obs_dup[..], @obs_dup[..]) == |nl|::ERR_RECORD_INVENTORY);
+    require_true(|nl|::validate_ordered_record_inventory(@exp_ok[..], @obs_diff[..]) == |nl|::ERR_RECORD_INVENTORY);
+
+    // "ab#0123456789abcdef" -> fingerprint 0x0123456789abcdef
+    let decl: [u8; 2] = [97u8, 98u8];
+    let slot_ok: [u8; 19] = [
+        97u8,
+        98u8,
+        35u8,
+        48u8,
+        49u8,
+        50u8,
+        51u8,
+        52u8,
+        53u8,
+        54u8,
+        55u8,
+        56u8,
+        57u8,
+        97u8,
+        98u8,
+        99u8,
+        100u8,
+        101u8,
+        102u8
+    ];
+    let slot_bad: [u8; 19] = [
+        97u8,
+        98u8,
+        35u8,
+        48u8,
+        49u8,
+        50u8,
+        51u8,
+        52u8,
+        53u8,
+        54u8,
+        55u8,
+        56u8,
+        57u8,
+        97u8,
+        98u8,
+        99u8,
+        100u8,
+        101u8,
+        101u8
+    ];
+    require_true(|nl|::slot_identity_matches(@slot_ok[..], @decl[..], 81985529216486895u64));
+    require_true(!|nl|::slot_identity_matches(@slot_bad[..], @decl[..], 81985529216486895u64));
+}
+
+public machine test_record_target_facts_and_placements()
+    satisfies NativeLayoutsTests::run
+    crashes? Trap
+{
+    let fids: [u64; 2] = [1u64, 2u64];
+    let sem_targets: [|nl|::TargetFacts; 1] = [|nl|::TargetFacts { target_hash: 777u64, pointer_size: 8u64, pointer_alignment: 8u64, case_tag_size: 4u64, case_tag_alignment: 4u64, little_endian: true, byte_size: 16u64, byte_alignment: 8u64 }];
+    let reals_ok: [|nl|::RealizationSpec; 1] = [|nl|::RealizationSpec { has_target: true, target_hash: 777u64, pointer_size: 8u64, pointer_alignment: 8u64, case_tag_size: 4u64, case_tag_alignment: 4u64, little_endian: true, has_report_size: true, report_size: 16u64, report_align: 8u64 }];
+    let reals_bad_facts: [|nl|::RealizationSpec; 1] = [|nl|::RealizationSpec { has_target: true, target_hash: 777u64, pointer_size: 4u64, pointer_alignment: 8u64, case_tag_size: 4u64, case_tag_alignment: 4u64, little_endian: true, has_report_size: true, report_size: 16u64, report_align: 8u64 }];
+    require_true(|nl|::validate_native_layout_record(
+        true,
+        @fids[..],
+        @fids[..],
+        true,
+        false,
+        |nl|::STORAGE_TARGET_LAYOUT,
+        true,
+        0u64,
+        0u64,
+        @sem_targets[..],
+        @reals_ok[..]
+    ) == |nl|::ERR_OK);
+    require_true(|nl|::validate_native_layout_record(
+        true,
+        @fids[..],
+        @fids[..],
+        true,
+        false,
+        |nl|::STORAGE_TARGET_LAYOUT,
+        true,
+        0u64,
+        0u64,
+        @sem_targets[..],
+        @reals_bad_facts[..]
+    ) == |nl|::ERR_TARGET_FACTS);
+
+    let pl_ok: [|nl|::PlacementEntry; 1] = [|nl|::PlacementEntry { sort_key: 0u64, is_whole_at: true, offset: 16u64 }];
+    let pl_oob: [|nl|::PlacementEntry; 1] = [|nl|::PlacementEntry { sort_key: 0u64, is_whole_at: true, offset: 24u64 }];
+    let pl_bits_ok: [|nl|::PlacementEntry; 2] = [
+        |nl|::PlacementEntry { sort_key: 1u64, is_whole_at: false, offset: 0u64 },
+        |nl|::PlacementEntry { sort_key: 2u64, is_whole_at: false, offset: 0u64 }
+    ];
+    require_true(|nl|::validate_slot_placements(@pl_ok[..], 16u64) == |nl|::ERR_OK);
+    require_true(|nl|::validate_slot_placements(@pl_oob[..], 16u64) == |nl|::ERR_WHOLE_PLACEMENT_BOUNDS);
+    require_true(|nl|::validate_slot_placements(@pl_bits_ok[..], 16u64) == |nl|::ERR_OK);
+}

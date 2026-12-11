@@ -1,24 +1,58 @@
 use crate::codec_error::CodecError;
 use terminal_psi::{StructuralRecordStorage, StructuralTypeShape, TerminalModule};
 
+fn slot_identity_matches(
+    slot_identity: &str,
+    declaration_identity: &str,
+    fingerprint: u64,
+) -> bool {
+    let Some(rest) = slot_identity
+        .strip_prefix(declaration_identity)
+        .and_then(|tail| tail.strip_prefix('#'))
+    else {
+        return false;
+    };
+    let bytes = rest.as_bytes();
+    if bytes.len() != 16 {
+        return false;
+    }
+    for (index, &byte) in bytes.iter().enumerate() {
+        let nibble = ((fingerprint >> (60 - index * 4)) & 0xf) as u8;
+        let expected = if nibble < 10 {
+            b'0' + nibble
+        } else {
+            b'a' + (nibble - 10)
+        };
+        if byte != expected {
+            return false;
+        }
+    }
+    true
+}
+
 pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
     let fail = |reason: &str| CodecError::NativeLayout(reason.to_owned());
-    let expected = module
-        .types
-        .structural_types
-        .iter()
-        .filter_map(|row| matches!(row.shape, StructuralTypeShape::Record { .. }).then_some(row.id))
-        .collect::<Vec<_>>();
-    let observed = module
+    let mut expected = module.types.structural_types.iter().filter_map(|row| {
+        matches!(row.shape, StructuralTypeShape::Record { .. }).then_some(row.id)
+    });
+    let mut observed = module
         .layouts
         .native_layouts
         .records()
-        .map(|row| row.record)
-        .collect::<Vec<_>>();
-    if observed != expected || observed.windows(2).any(|pair| pair[0] >= pair[1]) {
-        return Err(fail(
-            "native layout catalog differs from the complete ordered record inventory",
-        ));
+        .map(|row| row.record);
+    let mut prev = None;
+    loop {
+        match (expected.next(), observed.next()) {
+            (None, None) => break,
+            (Some(exp), Some(obs)) if exp == obs && prev.is_none_or(|p| p < obs) => {
+                prev = Some(obs);
+            }
+            _ => {
+                return Err(fail(
+                    "native layout catalog differs from the complete ordered record inventory",
+                ));
+            }
+        }
     }
     for native in module.layouts.native_layouts.records() {
         let record = module
@@ -91,23 +125,22 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
         {
             return Err(fail("native layout changed its selected semantic policy"));
         }
-        let expected_targets = semantic.map(|application| {
-            application
-                .realizations
-                .iter()
-                .map(|row| row.target.as_str())
-                .collect::<Vec<_>>()
-        });
-        let actual_targets = realizations
-            .iter()
-            .filter_map(|row| row.target.as_ref().map(|target| target.target.as_str()))
-            .collect::<Vec<_>>();
-        if match &expected_targets {
-            Some(targets) => {
-                *targets != actual_targets || actual_targets.len() != realizations.len()
+        let roster_matches = match semantic {
+            Some(application) => {
+                application.realizations.len() == realizations.len()
+                    && application
+                        .realizations
+                        .iter()
+                        .zip(realizations)
+                        .all(|(exp, act)| {
+                            act.target
+                                .as_ref()
+                                .is_some_and(|target| target.target == exp.target)
+                        })
             }
-            None => realizations.len() != 1 || realizations[0].target.is_some(),
-        } {
+            None => realizations.len() == 1 && realizations[0].target.is_none(),
+        };
+        if !roster_matches {
             return Err(fail(
                 "native layout alternatives differ from their complete semantic roster",
             ));
@@ -120,7 +153,7 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
             .identities
             .text(native.semantic_identity)
             .ok_or_else(|| fail("native layout lost its semantic argument identity"))?;
-        for realization in realizations {
+        for (realization_index, realization) in realizations.iter().enumerate() {
             let report = &realization.report;
             let physical = match &realization.target {
                 Some(target) => {
@@ -128,8 +161,14 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
                         .and_then(|application| {
                             application
                                 .realizations
-                                .iter()
-                                .find(|row| row.target == target.target)
+                                .get(realization_index)
+                                .filter(|row| row.target == target.target)
+                                .or_else(|| {
+                                    application
+                                        .realizations
+                                        .iter()
+                                        .find(|row| row.target == target.target)
+                                })
                         })
                         .ok_or_else(|| fail("native target member lost its semantic storage"))?;
                     if selected.pointer_size != target.pointer_size
@@ -168,12 +207,11 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
                     .validate_identity_encoding()
                     .map_err(CodecError::NativeLayout)?;
                 if semantic_identity.is_empty()
-                    || slot.slot_identity
-                        != format!(
-                            "{}#{:016x}",
-                            slot.slot_application.declaration_identity,
-                            slot.slot_application.application_report_fingerprint
-                        )
+                    || !slot_identity_matches(
+                        &slot.slot_identity,
+                        &slot.slot_application.declaration_identity,
+                        slot.slot_application.application_report_fingerprint,
+                    )
                     || slot.layout_subject_identity != policy
                     || slot.slot_application.layout_identity != policy
                     || slot.slot_application.semantic_identity != semantic_identity
