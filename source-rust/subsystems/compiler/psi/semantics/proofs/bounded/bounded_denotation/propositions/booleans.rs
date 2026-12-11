@@ -49,8 +49,8 @@ impl Denotation {
                 }
                 ScalarTerm::IeeeFloatLiteral(value) => self.ieee_float_literal_term(*value)?,
                 _ => {
-                    if let Some(rel) = self.integer_relation_term(current_scalar)? {
-                        rel
+                    if let Some(relation) = self.integer_relation_term(current_scalar)? {
+                        relation
                     } else if matches!(
                         current_scalar.scalar_type(),
                         ScalarType::Boolean | ScalarType::IeeeFloat(_)
@@ -65,15 +65,15 @@ impl Denotation {
                     {
                         indexed
                     } else {
-                        let p = match current_scalar.integer_value() {
-                            Some((ity, v)) => {
-                                let key = ScalarTerm::integer(ity, v)
+                        let term_position = match current_scalar.integer_value() {
+                            Some((integer_type, integer_value)) => {
+                                let key = ScalarTerm::integer(integer_type, integer_value)
                                     .unwrap_or_else(|_| current_scalar.clone());
-                                let ty = key.scalar_type();
+                                let scalar_type = key.scalar_type();
                                 self.interned_keyed(
                                     |s| &mut s.tables.terms,
                                     key,
-                                    |s| s.carrier(ty),
+                                    |s| s.carrier(scalar_type),
                                 )?
                             }
                             None => {
@@ -81,48 +81,68 @@ impl Denotation {
                                     existing
                                 } else {
                                     let key = current_scalar.clone();
-                                    let ty = key.scalar_type();
+                                    let scalar_type = key.scalar_type();
                                     self.interned_keyed(
                                         |s| &mut s.tables.terms,
                                         key,
-                                        |s| s.carrier(ty),
+                                        |s| s.carrier(scalar_type),
                                     )?
                                 }
                             }
                         };
-                        self.constant(p)
+                        self.constant(term_position)
                     }
                 }
             };
             loop {
                 match pending.pop() {
                     Some(Pending::Not) => {
-                        let m = self.lam(self.two, self.two);
-                        constructed_term =
-                            self.case_two(m, self.two_one, self.two_zero, constructed_term);
+                        let boolean_motive = self.lam(self.two, self.two);
+                        constructed_term = self.case_two(
+                            boolean_motive,
+                            self.two_one,
+                            self.two_zero,
+                            constructed_term,
+                        );
                     }
-                    Some(Pending::EqualityLeft(r)) => {
+                    Some(Pending::EqualityLeft(right_operand)) => {
                         pending.push(Pending::EqualityRight(constructed_term));
-                        current_scalar = r;
+                        current_scalar = right_operand;
                         continue 'enter;
                     }
-                    Some(Pending::EqualityRight(l)) => {
+                    Some(Pending::EqualityRight(left_term)) => {
                         if !self.boolean_equality.is_valid() {
-                            let (rv, lv, m) =
+                            let (right_variable, left_variable, boolean_motive) =
                                 (self.var(0), self.var(1), self.lam(self.two, self.two));
-                            let opp = self.case_two(m, self.two_one, self.two_zero, rv);
-                            let res = self.case_two(m, opp, rv, lv);
-                            let inner = self.lam(self.two, res);
-                            let body = self.lam(self.two, inner);
-                            let inner_ty = self.pi(self.two, self.two);
-                            let ty = self.pi(self.two, inner_ty);
-                            let pos = self.position()?;
-                            self.declarations.push(Declaration::definition(0, ty, body));
-                            self.boolean_equality = self.constant(pos);
+                            let negated_right = self.case_two(
+                                boolean_motive,
+                                self.two_one,
+                                self.two_zero,
+                                right_variable,
+                            );
+                            let equality_result = self.case_two(
+                                boolean_motive,
+                                negated_right,
+                                right_variable,
+                                left_variable,
+                            );
+                            let inner_lambda = self.lam(self.two, equality_result);
+                            let equality_body = self.lam(self.two, inner_lambda);
+                            let inner_function_type = self.pi(self.two, self.two);
+                            let equality_type = self.pi(self.two, inner_function_type);
+                            let declaration_position = self.position()?;
+                            self.declarations.push(Declaration::definition(
+                                0,
+                                equality_type,
+                                equality_body,
+                            ));
+                            self.boolean_equality = self.constant(declaration_position);
                         }
-                        constructed_term =
-                            self.arena
-                                .apply_binary(self.boolean_equality, l, constructed_term);
+                        constructed_term = self.arena.apply_binary(
+                            self.boolean_equality,
+                            left_term,
+                            constructed_term,
+                        );
                     }
                     None => return Ok(constructed_term),
                 }

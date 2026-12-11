@@ -848,7 +848,10 @@ impl Denotation {
                             continue 'descend;
                         }
                     }
-                    Some(P::One) => inhabitant = inhabitant.map(|p| self.pair(self.two_one, p)),
+                    Some(P::One) => {
+                        inhabitant = inhabitant
+                            .map(|payload_evidence| self.pair(self.two_one, payload_evidence))
+                    }
                     Some(P::Body(d)) => inhabitant = inhabitant.map(|b| self.lam(d, b)),
                     None => return Ok(inhabitant),
                 }
@@ -1288,8 +1291,9 @@ impl Denotation {
                             coerced_evidence = None;
                         }
                     }
-                    Some(P::PairSecond(f)) => {
-                        coerced_evidence = coerced_evidence.map(|s| self.pair(f, s))
+                    Some(P::PairSecond(first_evidence)) => {
+                        coerced_evidence = coerced_evidence
+                            .map(|second_evidence| self.pair(first_evidence, second_evidence))
                     }
                     Some(P::CaseZero(c)) => {
                         if let Some(co) = coerced_evidence {
@@ -1310,9 +1314,9 @@ impl Denotation {
                     }
                     Some(P::ShuffleFirst(x, cod)) => {
                         if coerced_evidence.is_none() {
-                            let p = self.snd(x.e);
+                            let second_evidence = self.snd(x.e);
                             pending.push(P::ShuffleSecond(x));
-                            work = W::Coerce(r(cod, x.g, p));
+                            work = W::Coerce(r(cod, x.g, second_evidence));
                             continue 'drive;
                         }
                     }
@@ -1330,8 +1334,8 @@ impl Denotation {
                         }
                     }
                     Some(P::TagZero(x, o)) => {
-                        if let Some(p) = coerced_evidence {
-                            coerced_evidence = Some(self.pair(self.two_zero, p));
+                        if let Some(payload_evidence) = coerced_evidence {
+                            coerced_evidence = Some(self.pair(self.two_zero, payload_evidence));
                         } else {
                             pending.push(P::TagOne);
                             work = W::Coerce(r(x.p, o, x.e));
