@@ -84,9 +84,7 @@ public data ReadQuotientAdaptationResult {
 
 public machine decode_structural_access_tag(
     tag: u8
-) -> |w|::ReadU8Result
-    terminates?
-{
+) -> |w|::ReadU8Result {
     match tag >= ACCESS_OWNED && tag <= ACCESS_WRITE_ONLY_BORROW {
         true -> |w|::ReadU8Result { status: |err|::CODEC_OK, value: tag },
         _ -> |w|::ReadU8Result { status: |err|::CODEC_ERR_INVALID_TAG, value: 0u8 }
@@ -95,9 +93,7 @@ public machine decode_structural_access_tag(
 
 public machine decode_multiplicity_tag(
     tag: u8
-) -> |w|::ReadU8Result
-    terminates?
-{
+) -> |w|::ReadU8Result {
     match tag >= MULTIPLICITY_UNRESTRICTED && tag <= MULTIPLICITY_LINEAR {
         true -> |w|::ReadU8Result { status: |err|::CODEC_OK, value: tag },
         _ -> |w|::ReadU8Result { status: |err|::CODEC_ERR_INVALID_TAG, value: 0u8 }
@@ -106,9 +102,7 @@ public machine decode_multiplicity_tag(
 
 public machine decode_crash_cause_tag(
     tag: u8
-) -> |w|::ReadU8Result
-    terminates?
-{
+) -> |w|::ReadU8Result {
     match tag == CRASH_CAUSE_TRAP || tag == CRASH_CAUSE_ABORT {
         true -> |w|::ReadU8Result { status: |err|::CODEC_OK, value: tag },
         _ -> |w|::ReadU8Result { status: |err|::CODEC_ERR_INVALID_TAG, value: 0u8 }
@@ -123,7 +117,6 @@ public machine crash_route_guards_canonical(
     predicate_keys: @[u64]
 ) -> bool
     requires guard_tags.length == predicate_keys.length
-    terminates?
 {
     match guard_tags.length == 0u64 {
         true -> false,
@@ -139,20 +132,20 @@ public machine crash_route_guards_canonical(
     machine check_predicates(
         guard_tags: @[u8],
         predicate_keys: @[u64],
-        i: u64
+        guard_index: u64
     ) -> bool
         requires guard_tags.length == predicate_keys.length
-        requires i <= guard_tags.length
-        terminates?
+        requires guard_index <= guard_tags.length
+        terminates by guard_tags.length - guard_index
     {
-        transition i < guard_tags.length {
+        transition guard_index < guard_tags.length {
             true ->
-                match guard_tags[i] != CRASH_GUARD_PREDICATE {
+                match guard_tags[guard_index] != CRASH_GUARD_PREDICATE {
                     true -> false,
                     _ ->
-                        match i > 0u64 && predicate_keys[i - 1u64] >= predicate_keys[i] {
+                        match guard_index > 0u64 && predicate_keys[guard_index - 1u64] >= predicate_keys[guard_index] {
                             true -> false,
-                            _ -> check_predicates(guard_tags, predicate_keys, i + 1u64)
+                            _ -> check_predicates(guard_tags, predicate_keys, guard_index + 1u64)
                         }
                 },
             _ -> true
@@ -164,9 +157,7 @@ machine read_digest_bytes(
     r: @mutable |w|::WireReader,
     bytes: @[u8],
     out: @mutable [u8; 32]
-) -> u8
-    terminates?
-{
+) -> u8 {
     match r.offset <= bytes.length && 32u64 <= bytes.length - r.offset {
         false -> |err|::CODEC_ERR_UNEXPECTED_END,
         true -> {
@@ -181,16 +172,16 @@ machine read_digest_bytes(
     machine copy_32(
         src: @[u8],
         out: @mutable [u8; 32],
-        i: u64
+        byte_index: u64
     )
         requires src.length == 32u64
-        requires i <= 32u64
-        terminates?
+        requires byte_index <= 32u64
+        terminates by 32u64 - byte_index
     {
-        transition i < 32u64 {
+        transition byte_index < 32u64 {
             true -> {
-                out[i] = src[i];
-                copy_32(src, out, i + 1u64)
+                out[byte_index] = src[byte_index];
+                copy_32(src, out, byte_index + 1u64)
             },
             _ -> done()
         }
@@ -203,9 +194,7 @@ public machine encode_access_view_input(
     wr: @mutable |w|::WireWriter,
     buf: @mutable [u8],
     rec: @AccessViewInputRecord
-) -> u8
-    terminates?
-{
+) -> u8 {
     let s0: u8 = |w|::write_id(wr, buf, rec.machine_id);
     let s1: u8 = match s0 == |err|::CODEC_OK {
         true -> |w|::write_u32(wr, buf, rec.position),
@@ -276,9 +265,7 @@ public machine encode_access_view_input(
 public machine decode_access_view_input(
     rd: @mutable |w|::WireReader,
     bytes: @[u8]
-) -> ReadAccessViewInputResult
-    terminates?
-{
+) -> ReadAccessViewInputResult {
     let zero_digest: [u8; 32] = "00000000000000000000000000000000";
     let r_mid: |w|::ReadU64Result = |w|::read_id(rd, bytes);
     let r_pos: |w|::ReadU32Result = match r_mid.status == |err|::CODEC_OK {
@@ -373,9 +360,7 @@ public machine encode_quotient_adaptation(
     wr: @mutable |w|::WireWriter,
     buf: @mutable [u8],
     rec: @QuotientAdaptationRecord
-) -> u8
-    terminates?
-{
+) -> u8 {
     let s0: u8 = |w|::write_id(wr, buf, rec.machine_id);
     let s1: u8 = match s0 == |err|::CODEC_OK {
         true -> |w|::write_id(wr, buf, rec.copy_id),
@@ -438,9 +423,7 @@ public machine encode_quotient_adaptation(
 public machine decode_quotient_adaptation(
     rd: @mutable |w|::WireReader,
     bytes: @[u8]
-) -> ReadQuotientAdaptationResult
-    terminates?
-{
+) -> ReadQuotientAdaptationResult {
     let r0: |w|::ReadU64Result = |w|::read_id(rd, bytes);
     let r1: |w|::ReadU64Result = match r0.status == |err|::CODEC_OK {
         true -> |w|::read_id(rd, bytes),

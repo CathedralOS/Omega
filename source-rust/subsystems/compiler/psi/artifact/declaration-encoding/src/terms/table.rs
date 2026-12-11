@@ -151,6 +151,28 @@ impl SmallU32Stack {
         }
         self.len = base;
     }
+
+    #[inline]
+    fn len(&self) -> usize {
+        self.len
+    }
+
+    #[inline]
+    fn as_slice(&self) -> &[u32] {
+        if self.spill.is_empty() {
+            &self.inline[..self.len]
+        } else {
+            &self.spill[..self.len]
+        }
+    }
+
+    #[inline]
+    fn truncate(&mut self, new_len: usize) {
+        if !self.spill.is_empty() {
+            self.spill.truncate(new_len);
+        }
+        self.len = new_len;
+    }
 }
 
 enum Step<'term, T> {
@@ -243,21 +265,23 @@ pub trait TermEncoding: Sized {
 
 /// The completed entries a row may consume while it is decoded.
 pub struct TableChildren<'stack, T> {
-    pending: &'stack mut Vec<(u32, T)>,
+    pending_rows: &'stack mut SmallU32Stack,
+    pending_terms: &'stack mut Vec<T>,
     row: u32,
     label: &'static str,
 }
 
 impl<T> TableChildren<'_, T> {
     fn validate_handles(&self, reader: &mut Reader<'_>, count: usize) -> Result<usize, CodecError> {
-        let base = self.pending.len().checked_sub(count);
+        let base = self.pending_rows.len().checked_sub(count);
+        let row_slice = self.pending_rows.as_slice();
         for position in 0..count {
             let handle = reader.u32()?;
             if handle >= self.row {
                 return Err(CodecError::TermTableForwardReference(self.label));
             }
-            let expected = base.and_then(|base| self.pending.get(base + position));
-            if expected.map(|(entry, _)| *entry) != Some(handle) {
+            let expected = base.and_then(|base| row_slice.get(base + position).copied());
+            if expected != Some(handle) {
                 return Err(CodecError::NonCanonicalTermTable(self.label));
             }
         }
@@ -266,25 +290,24 @@ impl<T> TableChildren<'_, T> {
 
     /// Reads one handle and pops the completed child without allocating a `Vec`.
     pub fn take_one(&mut self, reader: &mut Reader<'_>) -> Result<T, CodecError> {
-        let _base = self.validate_handles(reader, 1)?;
-        self.pending
+        let base = self.validate_handles(reader, 1)?;
+        self.pending_rows.truncate(base);
+        self.pending_terms
             .pop()
-            .map(|(_, term)| term)
             .ok_or(CodecError::NonCanonicalTermTable(self.label))
     }
 
     /// Reads two handles and pops the two completed children in order without allocating a `Vec`.
     pub fn take_two(&mut self, reader: &mut Reader<'_>) -> Result<(T, T), CodecError> {
-        let _base = self.validate_handles(reader, 2)?;
+        let base = self.validate_handles(reader, 2)?;
+        self.pending_rows.truncate(base);
         let right = self
-            .pending
+            .pending_terms
             .pop()
-            .map(|(_, term)| term)
             .ok_or(CodecError::NonCanonicalTermTable(self.label))?;
         let left = self
-            .pending
+            .pending_terms
             .pop()
-            .map(|(_, term)| term)
             .ok_or(CodecError::NonCanonicalTermTable(self.label))?;
         Ok((left, right))
     }
@@ -295,7 +318,8 @@ impl<T> TableChildren<'_, T> {
             return Ok(Vec::new());
         }
         let base = self.validate_handles(reader, count)?;
-        Ok(self.pending.drain(base..).map(|(_, term)| term).collect())
+        self.pending_rows.truncate(base);
+        Ok(self.pending_terms.drain(base..).collect())
     }
 }
 
@@ -412,18 +436,21 @@ pub fn decode_rows<T>(
     if count == 0 {
         return Ok(Vec::new());
     }
-    let mut pending: Vec<(u32, T)> = Vec::with_capacity(count.min(32));
+    let mut pending_rows = SmallU32Stack::new();
+    let mut pending_terms: Vec<T> = Vec::with_capacity(count.min(32));
     for row in 0..count {
         let row = u32::try_from(row).map_err(|_| CodecError::CollectionTooLong(label))?;
         let mut children = TableChildren {
-            pending: &mut pending,
+            pending_rows: &mut pending_rows,
+            pending_terms: &mut pending_terms,
             row,
             label,
         };
         let term = read_row(reader, &mut children)?;
-        pending.push((row, term));
+        pending_rows.push(row);
+        pending_terms.push(term);
     }
-    Ok(pending.into_iter().map(|(_, term)| term).collect())
+    Ok(pending_terms)
 }
 
 /// Decodes a table that must hold exactly one root.
@@ -433,27 +460,32 @@ pub fn decode_term_table<E: TermEncoding>(reader: &mut Reader<'_>) -> Result<E::
         return Err(CodecError::NonCanonicalTermTable(E::LABEL));
     }
     if count == 1 {
-        let mut pending: Vec<(u32, E::Term)> = Vec::new();
+        let mut pending_rows = SmallU32Stack::new();
+        let mut pending_terms: Vec<E::Term> = Vec::new();
         let mut children = TableChildren {
-            pending: &mut pending,
+            pending_rows: &mut pending_rows,
+            pending_terms: &mut pending_terms,
             row: 0,
             label: E::LABEL,
         };
         return E::read_row(reader, &mut children);
     }
-    let mut pending: Vec<(u32, E::Term)> = Vec::with_capacity(count.min(32));
+    let mut pending_rows = SmallU32Stack::new();
+    let mut pending_terms: Vec<E::Term> = Vec::with_capacity(count.min(32));
     for row in 0..count {
         let row = u32::try_from(row).map_err(|_| CodecError::CollectionTooLong(E::LABEL))?;
         let mut children = TableChildren {
-            pending: &mut pending,
+            pending_rows: &mut pending_rows,
+            pending_terms: &mut pending_terms,
             row,
             label: E::LABEL,
         };
         let term = E::read_row(reader, &mut children)?;
-        pending.push((row, term));
+        pending_rows.push(row);
+        pending_terms.push(term);
     }
-    match (pending.pop(), pending.is_empty()) {
-        (Some((_, root)), true) => Ok(root),
+    match (pending_terms.pop(), pending_terms.is_empty()) {
+        (Some(root), true) => Ok(root),
         _ => Err(CodecError::NonCanonicalTermTable(E::LABEL)),
     }
 }
