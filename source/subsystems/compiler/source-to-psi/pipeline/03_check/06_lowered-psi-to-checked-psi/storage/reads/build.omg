@@ -1,0 +1,11 @@
+// Build plan for Stage 06 storage read selectors, declared array extents,
+// read observation classification, and backward CFG payload invariance walk.
+
+use reads_test.omg as test_mod;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage06_storage_reads" };
+    _ = builder.tests.group::<|test_mod|::StorageReadsTests::run>();
+}

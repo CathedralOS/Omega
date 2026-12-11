@@ -1,0 +1,375 @@
+// Stage 06 storage read selectors, single-activation SSA expansion, index
+// segment binding, entry-value selector recovery, and declared array extents.
+//
+// 1:1 Omega port of:
+// - source-rust/.../06_lowered-program-to-checked-program/src/storage/places/reads/array_extents.rs
+// - source-rust/.../06_lowered-program-to-checked-program/src/storage/places/reads/read_selectors.rs
+
+public const NO_ID: u64 = 18446744073709551615u64;
+
+// ArrayExtent kinds
+public const EXTENT_LITERAL: u64 = 0u64;
+public const EXTENT_PARAMETER: u64 = 1u64;
+public const EXTENT_APPLICATION: u64 = 2u64;
+
+// Scalar type classification for extent widening
+public const SCALAR_NON_INT: u64 = 0u64;
+public const SCALAR_U64: u64 = 1u64;
+public const SCALAR_WIDENABLE_INT: u64 = 2u64;
+public const SCALAR_UNWIDENABLE_INT: u64 = 3u64;
+
+// DeclaredExtentTerm status codes
+public const EXTENT_OK_LITERAL: u64 = 0u64;
+public const EXTENT_OK_DIRECT_VALUE: u64 = 1u64;
+public const EXTENT_OK_WIDENED_VALUE: u64 = 2u64;
+public const EXTENT_OK_DIRECT_APP: u64 = 3u64;
+public const EXTENT_OK_WIDENED_APP: u64 = 4u64;
+public const EXTENT_ERR_FOREIGN_OWNER: u64 = 5u64;
+public const EXTENT_ERR_MISSING_DECL: u64 = 6u64;
+public const EXTENT_ERR_NON_INT: u64 = 7u64;
+public const EXTENT_ERR_CANNOT_WIDEN: u64 = 8u64;
+
+// ValueOrigin kinds
+public const ORIGIN_MACHINE_PARAM: u64 = 0u64;
+public const ORIGIN_BLOCK_PARAM: u64 = 1u64;
+public const ORIGIN_OPERATION: u64 = 2u64;
+public const ORIGIN_OTHER: u64 = 3u64;
+
+// Segment / ReadCoordinate kinds
+public const SEG_FIELD: u64 = 0u64;
+public const SEG_FIXED_INDEX: u64 = 1u64;
+public const SEG_RUNTIME_INDEX: u64 = 2u64;
+public const SEG_CASE: u64 = 3u64;
+public const SEG_REFERENT: u64 = 4u64;
+public const SEG_EXTENT: u64 = 5u64;
+public const COORD_EXPRESSION: u64 = 6u64;
+
+// Parent collection shape kinds for index_segment
+public const PARENT_FIXED_ARRAY: u64 = 0u64;
+public const PARENT_BOUNDED_BYTES: u64 = 1u64;
+public const PARENT_DYNAMIC_VIEW: u64 = 2u64;
+public const PARENT_OTHER: u64 = 3u64;
+
+// index_segment decision status codes
+public const INDEX_SEG_FIXED: u64 = 0u64;
+public const INDEX_SEG_RUNTIME: u64 = 1u64;
+public const INDEX_SEG_ERR_VIEW_REFERENT: u64 = 2u64;
+public const INDEX_SEG_ERR_OUT_OF_RANGE: u64 = 3u64;
+public const INDEX_SEG_ERR_OUT_OF_EXTENT: u64 = 4u64;
+public const INDEX_SEG_ERR_NO_SELECTOR: u64 = 5u64;
+
+// Operation kinds that capture read/write indices
+public const OP_OTHER: u64 = 0u64;
+public const OP_BYTE_SEQ_READ: u64 = 1u64;
+public const OP_BYTE_SEQ_WRITE: u64 = 2u64;
+public const OP_STRUCT_BYTE_FIELD_READ: u64 = 3u64;
+public const OP_ELEM_VIEW_READ: u64 = 4u64;
+public const OP_ELEM_VIEW_WRITE: u64 = 5u64;
+public const OP_PRIMITIVE_SCALAR_READ: u64 = 6u64;
+
+public data ArrayExtentInput [copy] {
+    kind: u64;
+    literal_len: u64;
+    owner_machine: u64;
+    current_machine: u64;
+    ref_id: u64;
+    has_decl: bool;
+    scalar_class: u64;
+}
+
+public data DeclaredExtentResult [copy] {
+    status: u64;
+    value_or_len: u64;
+}
+
+public data ValueOriginInfo [copy] {
+    origin_kind: u64;
+    owner_block: u64;
+    in_cycle: bool;
+    has_expanded_expr: bool;
+    expanded_is_literal: bool;
+    expanded_literal: u64;
+    expanded_is_value: bool;
+    expanded_value_id: u64;
+    expanded_expr_hash: u64;
+    expanded_leaves_single_activation: bool;
+}
+
+public data ReadCoordinate [copy] {
+    kind: u64;
+    payload: u64;
+}
+
+public data IndexSegmentInput [copy] {
+    parent_shape: u64;
+    has_static_extent: bool;
+    static_extent: u64;
+    parent_has_referent: bool;
+    crosses_referent: bool;
+    has_literal: bool;
+    literal_non_negative: bool;
+    literal_value: u64;
+    has_direct_value: bool;
+    direct_value_id: u64;
+    has_captured_selector: bool;
+    captured_selector_id: u64;
+}
+
+public data IndexSegmentResult [copy] {
+    status: u64;
+    payload: u64;
+}
+
+public data CapturedSelectorCandidate [copy] {
+    op_kind: u64;
+    dominates_use: bool;
+    selector_value: u64;
+}
+
+public data EntrySelectorRow [copy] {
+    producer_is_op: bool;
+    is_read_leaf: bool;
+    root_ever_written: bool;
+    has_interned_entry: bool;
+    entry_value_id: u64;
+}
+
+// Mirrors array_extents.rs::declared_extent_term lines 32-84.
+public machine declared_extent_term(
+    input: ArrayExtentInput
+) -> DeclaredExtentResult {
+    match input.kind == EXTENT_LITERAL {
+        true -> DeclaredExtentResult { status: EXTENT_OK_LITERAL, value_or_len: input.literal_len },
+        false ->
+            match input.kind == EXTENT_PARAMETER {
+                true ->
+                    match input.owner_machine != input.current_machine {
+                        true -> DeclaredExtentResult { status: EXTENT_ERR_FOREIGN_OWNER, value_or_len: 0u64 },
+                        false ->
+                            match !input.has_decl {
+                                true -> DeclaredExtentResult { status: EXTENT_ERR_MISSING_DECL, value_or_len: 0u64 },
+                                false ->
+                                    match input.scalar_class == SCALAR_U64 {
+                                        true -> DeclaredExtentResult { status: EXTENT_OK_DIRECT_VALUE, value_or_len: input.ref_id },
+                                        false ->
+                                            match input.scalar_class == SCALAR_WIDENABLE_INT {
+                                                true -> DeclaredExtentResult { status: EXTENT_OK_WIDENED_VALUE, value_or_len: input.ref_id },
+                                                false ->
+                                                    match input.scalar_class == SCALAR_NON_INT {
+                                                        true -> DeclaredExtentResult { status: EXTENT_ERR_NON_INT, value_or_len: 0u64 },
+                                                        false -> DeclaredExtentResult { status: EXTENT_ERR_CANNOT_WIDEN, value_or_len: 0u64 }
+                                                    }
+                                            }
+                                    }
+                            }
+                    },
+                false ->
+                    match !input.has_decl {
+                        true -> DeclaredExtentResult { status: EXTENT_ERR_MISSING_DECL, value_or_len: 0u64 },
+                        false ->
+                            match input.scalar_class == SCALAR_U64 {
+                                true -> DeclaredExtentResult { status: EXTENT_OK_DIRECT_APP, value_or_len: input.ref_id },
+                                false ->
+                                    match input.scalar_class == SCALAR_WIDENABLE_INT {
+                                        true -> DeclaredExtentResult { status: EXTENT_OK_WIDENED_APP, value_or_len: input.ref_id },
+                                        false ->
+                                            match input.scalar_class == SCALAR_NON_INT {
+                                                true -> DeclaredExtentResult { status: EXTENT_ERR_NON_INT, value_or_len: 0u64 },
+                                                false -> DeclaredExtentResult { status: EXTENT_ERR_CANNOT_WIDEN, value_or_len: 0u64 }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors read_selectors.rs::single_activation_leaves lines 44-58 for one leaf.
+public machine is_single_activation_leaf(
+    info: ValueOriginInfo
+) -> bool {
+    match info.origin_kind == ORIGIN_MACHINE_PARAM {
+        true -> true,
+        false ->
+            match info.origin_kind == ORIGIN_BLOCK_PARAM || info.origin_kind == ORIGIN_OPERATION {
+                true -> !info.in_cycle,
+                false -> false
+            }
+    }
+}
+
+public machine read_coordinate_eq(
+    a: ReadCoordinate,
+    b: ReadCoordinate
+) -> bool {
+    a.kind == b.kind && a.payload == b.payload
+}
+
+// Mirrors read_selectors.rs::read_coordinate lines 99-119.
+public machine resolve_read_coordinate(
+    step: ReadCoordinate,
+    values: @[ValueOriginInfo]
+) -> ReadCoordinate {
+    match step.kind == SEG_RUNTIME_INDEX && step.payload < values.length {
+        false -> step,
+        true -> {
+            let info: ValueOriginInfo = values[step.payload];
+            match info.origin_kind == ORIGIN_OPERATION && info.has_expanded_expr && info.expanded_leaves_single_activation {
+                false -> step,
+                true ->
+                    match info.expanded_is_literal {
+                        true -> ReadCoordinate { kind: SEG_FIXED_INDEX, payload: info.expanded_literal },
+                        false ->
+                            match info.expanded_is_value {
+                                true -> ReadCoordinate { kind: SEG_RUNTIME_INDEX, payload: info.expanded_value_id },
+                                false -> ReadCoordinate { kind: COORD_EXPRESSION, payload: info.expanded_expr_hash }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine resolve_observation_key_step(
+    segments: @[ReadCoordinate],
+    values: @[ValueOriginInfo],
+    out_coords: @mutable [ReadCoordinate],
+    count: u64,
+    idx: u64
+) -> u64
+    requires count <= segments.length
+    requires count <= out_coords.length
+    requires idx <= count
+    terminates?
+{
+    match idx < count {
+        false -> count,
+        true -> {
+            out_coords[idx] = resolve_read_coordinate(segments[idx], values);
+            resolve_observation_key_step(segments, values, out_coords, count, idx + 1u64)
+        }
+    }
+}
+
+// Mirrors read_selectors.rs::observation_key lines 166-179.
+public machine build_observation_key(
+    segments: @[ReadCoordinate],
+    values: @[ValueOriginInfo],
+    out_coords: @mutable [ReadCoordinate],
+    count: u64
+) -> u64
+    terminates?
+{
+    match count <= segments.length && count <= out_coords.length {
+        false -> 0u64,
+        true -> resolve_observation_key_step(segments, values, out_coords, count, 0u64)
+    }
+}
+
+machine is_selector_capturing_op(
+    op_kind: u64
+) -> bool {
+    op_kind == OP_BYTE_SEQ_READ || op_kind == OP_BYTE_SEQ_WRITE || op_kind == OP_STRUCT_BYTE_FIELD_READ || op_kind == OP_ELEM_VIEW_READ || op_kind == OP_ELEM_VIEW_WRITE
+        || op_kind == OP_PRIMITIVE_SCALAR_READ
+}
+
+machine captured_read_selector_step(
+    candidates: @[CapturedSelectorCandidate],
+    values: @[ValueOriginInfo],
+    expected: ReadCoordinate,
+    idx: u64
+) -> u64
+    requires idx <= candidates.length
+    terminates?
+{
+    match idx < candidates.length {
+        false -> NO_ID,
+        true -> {
+            let cand: CapturedSelectorCandidate = candidates[idx];
+            match cand.dominates_use && is_selector_capturing_op(cand.op_kind) {
+                false -> captured_read_selector_step(candidates, values, expected, idx + 1u64),
+                true -> {
+                    let actual: ReadCoordinate = resolve_read_coordinate(ReadCoordinate { kind: SEG_RUNTIME_INDEX, payload: cand.selector_value }, values);
+                    match read_coordinate_eq(actual, expected) {
+                        true -> cand.selector_value,
+                        false -> captured_read_selector_step(candidates, values, expected, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors read_selectors.rs::captured_read_selector lines 125-164.
+public machine captured_read_selector(
+    candidates: @[CapturedSelectorCandidate],
+    values: @[ValueOriginInfo],
+    expected: ReadCoordinate
+) -> u64
+    terminates?
+{
+    captured_read_selector_step(candidates, values, expected, 0u64)
+}
+
+// Mirrors read_selectors.rs::index_segment lines 277-354.
+public machine resolve_index_segment(
+    input: IndexSegmentInput
+) -> IndexSegmentResult {
+    let is_view: bool = input.parent_shape == PARENT_DYNAMIC_VIEW;
+    match is_view && input.crosses_referent {
+        true -> IndexSegmentResult { status: INDEX_SEG_ERR_VIEW_REFERENT, payload: 0u64 },
+        false ->
+            match input.has_literal {
+                true ->
+                    match !input.literal_non_negative {
+                        true -> IndexSegmentResult { status: INDEX_SEG_ERR_OUT_OF_RANGE, payload: 0u64 },
+                        false ->
+                            match input.has_static_extent {
+                                true ->
+                                    match input.literal_value < input.static_extent {
+                                        true -> IndexSegmentResult { status: INDEX_SEG_FIXED, payload: input.literal_value },
+                                        false -> IndexSegmentResult { status: INDEX_SEG_ERR_OUT_OF_EXTENT, payload: 0u64 }
+                                    },
+                                false ->
+                                    match is_view && !input.parent_has_referent {
+                                        true -> IndexSegmentResult { status: INDEX_SEG_FIXED, payload: input.literal_value },
+                                        false ->
+                                            match input.has_direct_value {
+                                                true -> IndexSegmentResult { status: INDEX_SEG_RUNTIME, payload: input.direct_value_id },
+                                                false ->
+                                                    match input.has_captured_selector {
+                                                        true -> IndexSegmentResult {
+                                                                status: INDEX_SEG_RUNTIME,
+                                                                payload: input.captured_selector_id
+                                                            },
+                                                        false -> IndexSegmentResult { status: INDEX_SEG_ERR_NO_SELECTOR, payload: 0u64 }
+                                                    }
+                                            }
+                                    }
+                            }
+                    },
+                false ->
+                    match input.has_direct_value {
+                        true -> IndexSegmentResult { status: INDEX_SEG_RUNTIME, payload: input.direct_value_id },
+                        false ->
+                            match input.has_captured_selector {
+                                true -> IndexSegmentResult {
+                                        status: INDEX_SEG_RUNTIME,
+                                        payload: input.captured_selector_id
+                                    },
+                                false -> IndexSegmentResult { status: INDEX_SEG_ERR_NO_SELECTOR, payload: 0u64 }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors read_selectors.rs::entry_value_of_selector lines 362-380.
+public machine entry_value_of_selector(
+    row: EntrySelectorRow
+) -> u64 {
+    match row.producer_is_op && row.is_read_leaf && !row.root_ever_written && row.has_interned_entry {
+        true -> row.entry_value_id,
+        false -> NO_ID
+    }
+}
