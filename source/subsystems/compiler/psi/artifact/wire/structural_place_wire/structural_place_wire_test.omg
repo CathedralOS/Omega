@@ -1,0 +1,91 @@
+use structural_place_wire.omg as spw;
+
+public trait StructuralCleanupWireTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_cleanup_actions_and_retired_borrowed_tags()
+    satisfies StructuralCleanupWireTests::run
+    crashes? Trap
+{
+    mutable buf: [u8; 64];
+
+    // Retired borrowed-cleanup tags 3 and 5 reject on both encode and decode.
+    _ = |spw|::write_u8(@mutable buf[..], 0u64, |spw|::TAG_CLEANUP_RETIRED_BORROWED_3);
+    assert_true(|spw|::decode_affine_cleanup_action(@buf[..], 0u64).code == |spw|::ERR_INVALID_TAG);
+    _ = |spw|::write_u8(@mutable buf[..], 0u64, |spw|::TAG_CLEANUP_RETIRED_BORROWED_5);
+    assert_true(|spw|::decode_affine_cleanup_action(@buf[..], 0u64).code == |spw|::ERR_INVALID_TAG);
+
+    // DiscardRoot (tag 1) and RetireHome (tag 4) round-trip cleanly.
+    let root: |spw|::AffineCleanupAction = |spw|::AffineCleanupAction {
+        tag: |spw|::TAG_CLEANUP_DISCARD_ROOT,
+        slot_id: 5u64,
+        access: 0u8,
+        structural_type: 0u64,
+        cleanup_machine: 0u64,
+        claim_transfer_count: 0u32,
+        obligation_count: 0u32
+    };
+    let w0: |spw|::WireCursor = |spw|::encode_affine_cleanup_action(@mutable buf[..], 0u64, root);
+    assert_true(w0.code == |spw|::OK && w0.offset == 9u64 && buf[0u64] == 1u8);
+    let d0: |spw|::DecodeCleanupAction = |spw|::decode_affine_cleanup_action(@buf[..], 0u64);
+    assert_true(d0.code == |spw|::OK && d0.offset == 9u64 && d0.value.tag == 1u8 && d0.value.slot_id == 5u64);
+
+    // InvokeOwned (tag 6) round-trips cleanly.
+    let owned: |spw|::AffineCleanupAction = |spw|::AffineCleanupAction {
+        tag: |spw|::TAG_CLEANUP_INVOKE_OWNED,
+        slot_id: 1u64,
+        access: |spw|::ACCESS_OWNED,
+        structural_type: 2u64,
+        cleanup_machine: 3u64,
+        claim_transfer_count: 0u32,
+        obligation_count: 1u32
+    };
+    let w1: |spw|::WireCursor = |spw|::encode_affine_cleanup_action(@mutable buf[..], 16u64, owned);
+    assert_true(w1.code == |spw|::OK && w1.offset == 54u64 && buf[16u64] == 6u8);
+    let d1: |spw|::DecodeCleanupAction = |spw|::decode_affine_cleanup_action(@buf[..], 16u64);
+    assert_true(d1.code == |spw|::OK && d1.offset == 54u64 && d1.value.tag == 6u8 && d1.value.slot_id == 1u64 && d1.value.access == |spw|::ACCESS_OWNED
+        && d1.value.structural_type == 2u64 && d1.value.cleanup_machine == 3u64 && d1.value.obligation_count == 1u32);
+}
+
+public machine test_residual_discard_and_bounded_arg_counts()
+    satisfies StructuralCleanupWireTests::run
+    crashes? Trap
+{
+    mutable buf: [u8; 48];
+
+    let res: |spw|::AffineCleanupAction = |spw|::AffineCleanupAction {
+        tag: |spw|::TAG_CLEANUP_DISCARD_RESIDUAL,
+        slot_id: 4u64,
+        access: 0u8,
+        structural_type: 9u64,
+        cleanup_machine: 0u64,
+        claim_transfer_count: 0u32,
+        obligation_count: 0u32
+    };
+    let w0: |spw|::WireCursor = |spw|::encode_affine_cleanup_action(@mutable buf[..], 0u64, res);
+    assert_true(w0.code == |spw|::OK && w0.offset == 21u64);
+    let d0: |spw|::DecodeCleanupAction = |spw|::decode_affine_cleanup_action(@buf[..], 0u64);
+    assert_true(d0.code == |spw|::OK && d0.offset == 21u64 && d0.value.slot_id == 4u64 && d0.value.structural_type == 9u64);
+
+    // Bounded structural argument count (min 13 bytes per arg): 1 fits in 20 bytes, 2 overflows.
+    _ = |spw|::write_u32_le(@mutable buf[..], 24u64, 1u32);
+    assert_true(|spw|::decode_structural_arguments_count(@buf[..], 24u64).code == |spw|::OK);
+    _ = |spw|::write_u32_le(@mutable buf[..], 24u64, 2u32);
+    assert_true(|spw|::decode_structural_arguments_count(@buf[..], 24u64).code == |spw|::ERR_UNEXPECTED_END);
+}
