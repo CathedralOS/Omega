@@ -235,49 +235,6 @@ machine find_producer_by_conformance(
     }
 }
 
-machine find_selection_by_opaque(
-    selections: @[SelectedAvailabilityRow],
-    opaque_identity: u64
-) -> u64
-    ensures result <= selections.length
-{
-    binary_search(selections, opaque_identity, 0u64, selections.length)
-
-    machine binary_search(
-        selections: @[SelectedAvailabilityRow],
-        opaque_identity: u64,
-        low_index: u64,
-        remaining_span: u64
-    ) -> u64
-        requires low_index <= selections.length && remaining_span <= selections.length - low_index
-        ensures result <= selections.length
-        terminates by remaining_span
-    {
-        transition remaining_span > 0u64 {
-            true -> {
-                let half_span: u64 = remaining_span / 2u64;
-                let tail_span: u64 = remaining_span - half_span;
-                match half_span < remaining_span && half_span <= selections.length - low_index && tail_span >= 1u64 {
-                    true -> {
-                        let middle_index: u64 = low_index + half_span;
-                        let current_identity: u64 = selections[middle_index].opaque_identity;
-                        match current_identity == opaque_identity {
-                            true -> middle_index,
-                            _ ->
-                                match current_identity < opaque_identity {
-                                    true -> binary_search(selections, opaque_identity, middle_index + 1u64, tail_span - 1u64),
-                                    _ -> binary_search(selections, opaque_identity, low_index, half_span)
-                                }
-                        }
-                    },
-                    _ -> selections.length
-                }
-            },
-            _ -> selections.length
-        }
-    }
-}
-
 public machine validate_representation_policy(
     package_identity: u64,
     target: RepresentationTarget,
@@ -299,7 +256,7 @@ public machine validate_representation_policy(
                     match producer_status != CHECK_OK {
                         true -> producer_status,
                         _ -> {
-                            let selection_status: u8 = check_selections(package_identity, declarations, producers, selections, 0u64);
+                            let selection_status: u8 = check_selections(package_identity, declarations, producers, selections, 0u64, 0u64);
                             match selection_status != CHECK_OK {
                                 true -> selection_status,
                                 _ -> check_demand_groups(target_digest, selections, demands, 0u64, demands.length)
@@ -385,14 +342,53 @@ public machine validate_representation_policy(
         }
     }
 
+    machine advance_declaration_cursor(
+        declarations: @[RepresentationDeclaration],
+        target_identity: u64,
+        declaration_cursor: u64
+    ) -> u64
+        requires declaration_cursor <= declarations.length
+        ensures result <= declarations.length
+        terminates by declarations.length - declaration_cursor
+    {
+        transition declaration_cursor < declarations.length {
+            true ->
+                match declarations[declaration_cursor].declaration_identity < target_identity {
+                    true -> advance_declaration_cursor(declarations, target_identity, declaration_cursor + 1u64),
+                    _ -> declaration_cursor
+                },
+            _ -> declaration_cursor
+        }
+    }
+
+    machine advance_selection_cursor(
+        selections: @[SelectedAvailabilityRow],
+        target_identity: u64,
+        selection_cursor: u64
+    ) -> u64
+        requires selection_cursor <= selections.length
+        ensures result <= selections.length
+        terminates by selections.length - selection_cursor
+    {
+        transition selection_cursor < selections.length {
+            true ->
+                match selections[selection_cursor].opaque_identity < target_identity {
+                    true -> advance_selection_cursor(selections, target_identity, selection_cursor + 1u64),
+                    _ -> selection_cursor
+                },
+            _ -> selection_cursor
+        }
+    }
+
     machine check_selections(
         package_identity: u64,
         declarations: @[RepresentationDeclaration],
         producers: @[ProducerAvailabilityRow],
         selections: @[SelectedAvailabilityRow],
-        selection_index: u64
+        selection_index: u64,
+        declaration_cursor: u64
     ) -> u8
-        requires selection_index <= selections.length
+        requires selection_index <= selections.length && declaration_cursor <= declarations.length
         terminates by selections.length - selection_index
     {
         transition selection_index < selections.length {
@@ -404,8 +400,17 @@ public machine validate_representation_policy(
                 };
                 match !ordered_ok {
                     true -> CHECK_ERR_UNORDERED_ROWS,
-                    _ ->
-                        match !check_owned_opaque(package_identity, declarations, row.opaque_owner, row.opaque_identity) {
+                    _ -> {
+                        let next_declaration_cursor: u64 = match row.opaque_owner == package_identity {
+                            true -> advance_declaration_cursor(declarations, row.opaque_identity, declaration_cursor),
+                            _ -> declaration_cursor
+                        };
+                        let owned_opaque_ok: bool = match row.opaque_owner == package_identity {
+                            true ->
+                                next_declaration_cursor < declarations.length && declarations[next_declaration_cursor].declaration_identity == row.opaque_identity,
+                            _ -> true
+                        };
+                        match !owned_opaque_ok {
                             true -> CHECK_ERR_OMITTED_OWNED_OPAQUE,
                             _ ->
                                 match row.selection_owner != package_identity || row.lifetime_argument_count != 0u16 || row.trait_lifetime_argument_count != 0u16
@@ -421,13 +426,21 @@ public machine validate_representation_policy(
                                             },
                                             _ -> true
                                         };
+                                        let advanced_cursor: u64 = match row.opaque_owner == package_identity && next_declaration_cursor < declarations.length {
+                                            true -> {
+                                                next_declaration_cursor + 1u64
+                                            },
+                                            _ -> next_declaration_cursor
+                                        };
                                         match !matches_producer {
                                             true -> CHECK_ERR_SELECTION_PRODUCER_MISMATCH,
-                                            _ -> check_selections(package_identity, declarations, producers, selections, selection_index + 1u64)
+                                            _ ->
+                                                check_selections(package_identity, declarations, producers, selections, selection_index + 1u64, advanced_cursor)
                                         }
                                     }
                                 }
                         }
+                    }
                 }
             },
             _ -> CHECK_OK
@@ -462,9 +475,13 @@ public machine validate_representation_policy(
         demands: @[RepresentationDemandRow],
         group_start: u64,
         group_length: u64,
-        offset_index: u64
+        offset_index: u64,
+        selection_cursor: u64
     ) -> u8
-        requires group_start <= demands.length && group_length <= demands.length - group_start && offset_index <= group_length
+        requires group_start <= demands.length
+            && group_length <= demands.length - group_start
+            && offset_index <= group_length
+            && selection_cursor <= selections.length
         terminates by group_length - offset_index
     {
         transition offset_index < group_length {
@@ -481,8 +498,8 @@ public machine validate_representation_policy(
                         match row.opaque_identity != row.use_opaque_identity {
                             true -> CHECK_ERR_DEMAND_COVERAGE_MISMATCH,
                             _ -> {
-                                let selection_slot: u64 = find_selection_by_opaque(selections, row.opaque_identity);
-                                match selection_slot >= selections.length {
+                                let selection_slot: u64 = advance_selection_cursor(selections, row.opaque_identity, selection_cursor);
+                                match selection_slot >= selections.length || selections[selection_slot].opaque_identity != row.opaque_identity {
                                     true -> CHECK_ERR_DEMAND_MISSING_SELECTION,
                                     _ -> {
                                         let selection: SelectedAvailabilityRow = selections[selection_slot];
@@ -490,7 +507,15 @@ public machine validate_representation_policy(
                                             && row.use_application_declaration == selection.application_declaration && row.use_meaning_digest == selection.meaning_digest;
                                         match !meaning_ok {
                                             true -> CHECK_ERR_DEMAND_MEANING_MISMATCH,
-                                            _ -> check_demand_group_rows(selections, demands, group_start, group_length, offset_index + 1u64)
+                                            _ ->
+                                                check_demand_group_rows(
+                                                    selections,
+                                                    demands,
+                                                    group_start,
+                                                    group_length,
+                                                    offset_index + 1u64,
+                                                    selection_slot + 1u64
+                                                )
                                         }
                                     }
                                 }
@@ -522,11 +547,11 @@ public machine validate_representation_policy(
                 match !group_ordered_ok {
                     true -> CHECK_ERR_UNORDERED_ROWS,
                     _ -> {
-                        let group_length: u64 = count_calling_group(demands, group_start, remaining_count, 0u64, first_row.calling_application_key);
+                        let group_length: u64 = count_calling_group(demands, group_start, remaining_count, 1u64, first_row.calling_application_key);
                         match first_row.calling_target_digest != target_digest || group_length != first_row.calling_opaque_use_count {
                             true -> CHECK_ERR_DEMAND_COVERAGE_MISMATCH,
                             _ -> {
-                                let group_status: u8 = check_demand_group_rows(selections, demands, group_start, group_length, 0u64);
+                                let group_status: u8 = check_demand_group_rows(selections, demands, group_start, group_length, 0u64, 0u64);
                                 match group_status != CHECK_OK {
                                     true -> group_status,
                                     _ ->

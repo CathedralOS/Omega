@@ -71,7 +71,8 @@ impl PackagePolicyBoundaryApplications {
         ordered_by(&self.realizations, |a, b| {
             a.application_key().cmp(&b.application_key())
         })?;
-        for realization in &self.realizations {
+        let mut last_matched: Option<(usize, usize)> = None;
+        for (realization_index, realization) in self.realizations.iter().enumerate() {
             realization
                 .operator_coordinate
                 .identity()
@@ -88,27 +89,59 @@ impl PackagePolicyBoundaryApplications {
                 );
             }
             validate_application(&realization.application)?;
-            let plan = usize::try_from(realization.selected_plan_index)
+            let plan_index = usize::try_from(realization.selected_plan_index)
                 .ok()
-                .and_then(|index| providers.plans().get(index))
+                .filter(|&index| index < providers.plans().len())
                 .ok_or("closed application is outside the selected plans")?;
+            let plan = &providers.plans()[plan_index];
             if plan.schema_declaration() != realization.operator_coordinate.identity() {
                 return Err("closed application selects a different operator declaration");
             }
-            let index = plan
-                .rows()
-                .binary_search_by(|row| {
-                    row.requirement()
-                        .owner()
-                        .cmp(&realization.operator_coordinate.identity().owner())
-                        .then_with(|| {
+            let row_index = if let Some((previous_realization_index, previous_row_index)) =
+                last_matched
+                && self.realizations[previous_realization_index].selected_plan_index
+                    == realization.selected_plan_index
+                && self.realizations[previous_realization_index].operator_coordinate
+                    == realization.operator_coordinate
+            {
+                if self.realizations[previous_realization_index].requirement_identity
+                    == realization.requirement_identity
+                {
+                    previous_row_index
+                } else {
+                    let search_start = previous_row_index + 1;
+                    let offset = plan.rows()[search_start..]
+                        .binary_search_by(|row| {
                             row.requirement()
-                                .path()
-                                .cmp(&realization.requirement_identity)
+                                .owner()
+                                .cmp(&realization.operator_coordinate.identity().owner())
+                                .then_with(|| {
+                                    row.requirement()
+                                        .path()
+                                        .cmp(&realization.requirement_identity)
+                                })
                         })
-                })
-                .map_err(|_| "closed application has no unique exact selected requirement")?;
-            let row = &plan.rows()[index];
+                        .map_err(
+                            |_| "closed application has no unique exact selected requirement",
+                        )?;
+                    search_start + offset
+                }
+            } else {
+                plan.rows()
+                    .binary_search_by(|row| {
+                        row.requirement()
+                            .owner()
+                            .cmp(&realization.operator_coordinate.identity().owner())
+                            .then_with(|| {
+                                row.requirement()
+                                    .path()
+                                    .cmp(&realization.requirement_identity)
+                            })
+                    })
+                    .map_err(|_| "closed application has no unique exact selected requirement")?
+            };
+            last_matched = Some((realization_index, row_index));
+            let row = &plan.rows()[row_index];
             match &realization.realization {
                 PackagePolicyBoundaryRealization::NongenericCheckedBody {
                     declaration,

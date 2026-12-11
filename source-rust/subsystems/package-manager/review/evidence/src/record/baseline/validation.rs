@@ -144,15 +144,17 @@ impl PackagePolicyBaseline {
             } else {
                 None
             };
+        let mut audit_cursor = 0usize;
         for authority in &self.dangerous_capabilities {
             authority.service.validate_resolved()?;
             if authority.class == crate::record::PackageReviewDangerousAuthorityClass::ConsumerAudit
-                && self
-                    .service_audits
-                    .binary_search(&authority.service)
-                    .is_err()
             {
-                return Err("consumer audit finding has no retained root policy registration");
+                let Ok(offset) =
+                    self.service_audits[audit_cursor..].binary_search(&authority.service)
+                else {
+                    return Err("consumer audit finding has no retained root policy registration");
+                };
+                audit_cursor += offset + 1;
             }
             let is_exposed = if let Some(services) = &exposed_services {
                 services.binary_search(&&authority.service).is_ok()
@@ -166,11 +168,24 @@ impl PackagePolicyBaseline {
                 return Err("dangerous capability has no retained callable exposure");
             }
         }
+        let mut last_slack_callable: Option<(
+            &PackageReviewNominalIdentity,
+            &PackagePolicyCallable,
+        )> = None;
         for slack in &self.slack_uses {
             slack.service.validate_resolved()?;
-            let callable = self
-                .find_callable(&slack.callable)
-                .ok_or("package policy relation refers to an absent callable")?;
+            let callable = match last_slack_callable {
+                Some((last_identity, last_callable)) if *last_identity == slack.callable => {
+                    last_callable
+                }
+                _ => {
+                    let found = self
+                        .find_callable(&slack.callable)
+                        .ok_or("package policy relation refers to an absent callable")?;
+                    last_slack_callable = Some((&slack.callable, found));
+                    found
+                }
+            };
             if !callable
                 .declared_service_reach()
                 .is_some_and(|ceiling| ceiling.binary_search(&slack.service).is_ok())
