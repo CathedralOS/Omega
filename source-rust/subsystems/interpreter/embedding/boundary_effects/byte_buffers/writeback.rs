@@ -165,12 +165,7 @@ impl BoundaryByteBufferBinding {
                 let start = usize::try_from(*offset).map_err(|_| malformed())?;
                 let end = usize::try_from(offset.checked_add(*length).ok_or(malformed())?)
                     .map_err(|_| malformed())?;
-                if end > execution.stored_byte_array_length(array)? {
-                    return Err(malformed());
-                }
-                for byte_offset in start..end {
-                    execution.stored_byte_array_read(array, byte_offset)?;
-                }
+                let _ = execution.stored_byte_array_read_view(array, start, end)?;
                 *length
             }
             ByteSequenceBinding::MutableField { .. } | ByteSequenceBinding::MutableOwner { .. } => {

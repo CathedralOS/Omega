@@ -1,0 +1,287 @@
+// Ported from:
+//   - source-rust/subsystems/interpreter/embedding/boundary_effects/crash_outcome.rs
+//   - source-rust/subsystems/interpreter/embedding/boundary_effects/scalar_loans.rs
+//   - source-rust/subsystems/interpreter/embedding/boundary_effects/byte_buffers/writeback.rs
+//
+// Single-pass crash-route declaration validation, binary-searched crash-cause
+// dispatch with unconditional Truth fast path, scalar loan replacement checks,
+// and byte-buffer writeback scope/capacity validation.
+
+public const CRASH_GUARD_TRUTH: u8 = 0u8;
+public const CRASH_GUARD_PREDICATE_TRUE: u8 = 1u8;
+public const CRASH_GUARD_PREDICATE_FALSE: u8 = 2u8;
+public const CRASH_GUARD_PREDICATE_UNSUPPORTED: u8 = 3u8;
+public const CRASH_GUARD_PREDICATE_LIMIT_EXCEEDED: u8 = 4u8;
+
+public const CRASH_OUTCOME_OK: u8 = 0u8;
+public const CRASH_OUTCOME_INVALID_DECLARATION: u8 = 1u8;
+public const CRASH_OUTCOME_INVALID_ARGUMENTS: u8 = 2u8;
+public const CRASH_OUTCOME_UNDECLARED_CAUSE: u8 = 3u8;
+public const CRASH_OUTCOME_GUARD_FALSE: u8 = 4u8;
+public const CRASH_OUTCOME_UNSUPPORTED_GUARD: u8 = 5u8;
+public const CRASH_OUTCOME_LIMIT_EXCEEDED: u8 = 6u8;
+
+public const ACCESS_SHARED_BORROW: u8 = 1u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
+
+public const BYTE_WRITE_SCOPE_VIEW: u8 = 0u8;
+public const BYTE_WRITE_SCOPE_OWNER: u8 = 1u8;
+
+public const WRITEBACK_STATUS_OK: u8 = 0u8;
+public const WRITEBACK_STATUS_SCOPE_DENIED: u8 = 1u8;
+public const WRITEBACK_STATUS_CAPACITY_EXCEEDED: u8 = 2u8;
+public const WRITEBACK_STATUS_EXACT_LENGTH_REQUIRED: u8 = 3u8;
+public const WRITEBACK_STATUS_METADATA_MISMATCH: u8 = 4u8;
+
+public data CrashRouteAlternative [copy] {
+    canonical_order_key: u64;
+    guard_outcome_kind: u8;
+    proposition_is_valid: bool;
+}
+
+public data CrashRouteBucket [copy] {
+    cause_id: u32;
+    alternative_start_index: u64;
+    alternative_count: u64;
+}
+
+machine validate_bucket_alternatives_single_pass_loop(
+    alternatives: @[CrashRouteAlternative],
+    alternative_index: u64,
+    alternative_end_index: u64,
+    alternative_count: u64,
+    has_previous_key: bool,
+    previous_key: u64
+) -> bool
+    requires alternative_end_index <= alternatives.length
+    requires alternative_index <= alternative_end_index
+    terminates?
+{
+    match alternative_index < alternative_end_index {
+        false -> true,
+        true -> {
+            let alternative: CrashRouteAlternative = alternatives[alternative_index];
+            let order_ok: bool = !has_previous_key || previous_key < alternative.canonical_order_key;
+            let truth_solo_ok: bool = alternative.guard_outcome_kind != CRASH_GUARD_TRUTH || alternative_count == 1u64;
+            match order_ok && truth_solo_ok && alternative.proposition_is_valid {
+                false -> false,
+                true ->
+                    validate_bucket_alternatives_single_pass_loop(
+                        alternatives,
+                        alternative_index + 1u64,
+                        alternative_end_index,
+                        alternative_count,
+                        true,
+                        alternative.canonical_order_key
+                    )
+            }
+        }
+    }
+}
+
+machine validate_crash_route_buckets_loop(
+    buckets: @[CrashRouteBucket],
+    bucket_count: u64,
+    bucket_index: u64,
+    alternatives: @[CrashRouteAlternative],
+    has_previous_cause: bool,
+    previous_cause_id: u32
+) -> bool
+    requires bucket_count <= buckets.length
+    requires bucket_index <= bucket_count
+    terminates?
+{
+    match bucket_index < bucket_count {
+        false -> true,
+        true -> {
+            let bucket: CrashRouteBucket = buckets[bucket_index];
+            let cause_ok: bool = !has_previous_cause || previous_cause_id < bucket.cause_id;
+            match !cause_ok || bucket.alternative_count == 0u64 || bucket.alternative_start_index > alternatives.length {
+                true -> false,
+                false -> {
+                    let available: u64 = alternatives.length - bucket.alternative_start_index;
+                    match bucket.alternative_count > available {
+                        true -> false,
+                        false -> {
+                            let end_index: u64 = bucket.alternative_start_index + bucket.alternative_count;
+                            match validate_bucket_alternatives_single_pass_loop(
+                                    alternatives,
+                                    bucket.alternative_start_index,
+                                    end_index,
+                                    bucket.alternative_count,
+                                    false,
+                                    0u64
+                                ) {
+                                false -> false,
+                                true -> validate_crash_route_buckets_loop(buckets, bucket_count, bucket_index + 1u64, alternatives, true, bucket.cause_id)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data BucketLookup [copy] {
+    found: bool;
+    bucket_index: u64;
+}
+
+machine binary_search_crash_bucket_loop(
+    sorted_buckets: @[CrashRouteBucket],
+    target_cause_id: u32,
+    low_index: u64,
+    high_index: u64
+) -> BucketLookup
+    requires high_index <= sorted_buckets.length
+    requires low_index <= high_index
+    ensures !result.found || result.bucket_index < high_index
+    terminates?
+{
+    match low_index < high_index {
+        false -> BucketLookup { found: false, bucket_index: 0u64 },
+        true -> {
+            let half_span: u64 = (high_index - low_index) / 2u64;
+            let middle_index: u64 = low_index + half_span;
+            let middle_cause_id: u32 = sorted_buckets[middle_index].cause_id;
+            match middle_cause_id == target_cause_id {
+                true -> BucketLookup { found: true, bucket_index: middle_index },
+                false ->
+                    match middle_cause_id < target_cause_id {
+                        true -> binary_search_crash_bucket_loop(sorted_buckets, target_cause_id, middle_index + 1u64, high_index),
+                        false -> binary_search_crash_bucket_loop(sorted_buckets, target_cause_id, low_index, middle_index)
+                    }
+            }
+        }
+    }
+}
+
+machine evaluate_bucket_alternatives_loop(
+    alternatives: @[CrashRouteAlternative],
+    alternative_index: u64,
+    alternative_end_index: u64,
+    saw_unsupported: bool,
+    saw_limit_exceeded: bool
+) -> u8
+    requires alternative_end_index <= alternatives.length
+    requires alternative_index <= alternative_end_index
+    terminates?
+{
+    match alternative_index < alternative_end_index {
+        false ->
+            match saw_limit_exceeded {
+                true -> CRASH_OUTCOME_LIMIT_EXCEEDED,
+                false ->
+                    match saw_unsupported {
+                        true -> CRASH_OUTCOME_UNSUPPORTED_GUARD,
+                        false -> CRASH_OUTCOME_GUARD_FALSE
+                    }
+            },
+        true -> {
+            let kind: u8 = alternatives[alternative_index].guard_outcome_kind;
+            match kind == CRASH_GUARD_TRUTH || kind == CRASH_GUARD_PREDICATE_TRUE {
+                true -> CRASH_OUTCOME_OK,
+                false -> {
+                    let next_unsupported: bool = saw_unsupported || kind == CRASH_GUARD_PREDICATE_UNSUPPORTED;
+                    let next_limit: bool = saw_limit_exceeded || kind == CRASH_GUARD_PREDICATE_LIMIT_EXCEEDED;
+                    evaluate_bucket_alternatives_loop(alternatives, alternative_index + 1u64, alternative_end_index, next_unsupported, next_limit)
+                }
+            }
+        }
+    }
+}
+
+public machine validate_boundary_crash_outcome(
+    buckets: @[CrashRouteBucket],
+    bucket_count: u64,
+    alternatives: @[CrashRouteAlternative],
+    arguments_valid: bool,
+    target_cause_id: u32
+) -> u8
+    requires bucket_count <= buckets.length
+    terminates?
+{
+    match validate_crash_route_buckets_loop(buckets, bucket_count, 0u64, alternatives, false, 0u32) {
+        false -> CRASH_OUTCOME_INVALID_DECLARATION,
+        true ->
+            match arguments_valid {
+                false -> CRASH_OUTCOME_INVALID_ARGUMENTS,
+                true -> {
+                    let lookup: BucketLookup = binary_search_crash_bucket_loop(buckets, target_cause_id, 0u64, bucket_count);
+                    match lookup.found {
+                        false -> CRASH_OUTCOME_UNDECLARED_CAUSE,
+                        true -> {
+                            let bucket: CrashRouteBucket = buckets[lookup.bucket_index];
+                            match bucket.alternative_start_index <= alternatives.length {
+                                false -> CRASH_OUTCOME_INVALID_DECLARATION,
+                                true -> {
+                                    let available: u64 = alternatives.length - bucket.alternative_start_index;
+                                    match bucket.alternative_count <= available {
+                                        false -> CRASH_OUTCOME_INVALID_DECLARATION,
+                                        true -> {
+                                            let end_index: u64 = bucket.alternative_start_index + bucket.alternative_count;
+                                            evaluate_bucket_alternatives_loop(alternatives, bucket.alternative_start_index, end_index, false, false)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// Scalar loan replacement validation (mirrors `scalar_loans.rs`).
+
+public machine validate_scalar_loan_replacement(
+    access: u8,
+    carrier_matches: bool,
+    belongs_to_type: bool,
+    fits_stored_scalar: bool,
+    satisfies_source_restriction: bool
+) -> bool {
+    access == ACCESS_MUTABLE_BORROW && carrier_matches && belongs_to_type && fits_stored_scalar && satisfies_source_restriction
+}
+
+// Byte-buffer writeback validation (mirrors `byte_buffers/writeback.rs`).
+
+public machine validate_byte_buffer_replace_request(
+    write_scope: u8,
+    capacity: u64,
+    replacement_length: u64
+) -> u8 {
+    match write_scope == BYTE_WRITE_SCOPE_OWNER {
+        false -> WRITEBACK_STATUS_SCOPE_DENIED,
+        true ->
+            match replacement_length <= capacity {
+                true -> WRITEBACK_STATUS_OK,
+                false -> WRITEBACK_STATUS_CAPACITY_EXCEEDED
+            }
+    }
+}
+
+public machine validate_byte_buffer_writeback(
+    expected_argument_index: u64,
+    actual_argument_index: u64,
+    expected_capacity: u64,
+    actual_capacity: u64,
+    current_source_capacity: u64,
+    expected_scope: u8,
+    actual_scope: u8,
+    buffer_byte_length: u64
+) -> u8 {
+    match expected_argument_index != actual_argument_index || expected_capacity != actual_capacity || expected_scope != actual_scope || current_source_capacity != expected_capacity {
+        true -> WRITEBACK_STATUS_METADATA_MISMATCH,
+        false ->
+            match buffer_byte_length > expected_capacity {
+                true -> WRITEBACK_STATUS_CAPACITY_EXCEEDED,
+                false ->
+                    match expected_scope == BYTE_WRITE_SCOPE_VIEW && buffer_byte_length != expected_capacity {
+                        true -> WRITEBACK_STATUS_EXACT_LENGTH_REQUIRED,
+                        false -> WRITEBACK_STATUS_OK
+                    }
+            }
+    }
+}

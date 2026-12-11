@@ -48,11 +48,14 @@ pub fn validate_boundary_crash_outcome(
     {
         return Err(BoundaryCrashOutcomeError::InvalidArguments);
     }
-    let bucket = boundary
+    let bucket_index = boundary
         .crash_routes
-        .iter()
-        .find(|bucket| bucket.cause == cause)
-        .ok_or(BoundaryCrashOutcomeError::UndeclaredCause)?;
+        .binary_search_by_key(&cause, |bucket| bucket.cause)
+        .map_err(|_| BoundaryCrashOutcomeError::UndeclaredCause)?;
+    let bucket = &boundary.crash_routes[bucket_index];
+    if bucket.alternatives == [CrashRouteGuard::Truth] {
+        return Ok(());
+    }
     let parameters = boundary
         .scalar_contract_parameters()
         .ok_or(BoundaryCrashOutcomeError::InvalidArguments)?;
@@ -91,25 +94,33 @@ pub fn validate_boundary_crash_outcome(
 fn validate_boundary_crash_routes(
     boundary: &BoundaryMachineDeclaration,
 ) -> Result<(), BoundaryCrashOutcomeError> {
-    if boundary
-        .crash_routes
-        .windows(2)
-        .any(|pair| pair[0].cause >= pair[1].cause)
-        || boundary.crash_routes.iter().any(|bucket| {
-            bucket.alternatives.is_empty()
-                || bucket
-                    .alternatives
-                    .windows(2)
-                    .any(|pair| pair[0] >= pair[1])
-                || (bucket.alternatives.contains(&CrashRouteGuard::Truth)
-                    && bucket.alternatives != [CrashRouteGuard::Truth])
-                || bucket.alternatives.iter().any(|guard| {
-                    matches!(guard, CrashRouteGuard::Predicate(predicate)
-                    if predicate.proposition().validate().is_err())
-                })
-        })
-    {
-        return Err(BoundaryCrashOutcomeError::InvalidDeclaration);
+    let mut previous_cause = None;
+    for bucket in &boundary.crash_routes {
+        if previous_cause.is_some_and(|previous| previous >= bucket.cause)
+            || bucket.alternatives.is_empty()
+        {
+            return Err(BoundaryCrashOutcomeError::InvalidDeclaration);
+        }
+        previous_cause = Some(bucket.cause);
+        let mut previous_guard = None;
+        for guard in &bucket.alternatives {
+            if previous_guard.is_some_and(|previous| previous >= guard) {
+                return Err(BoundaryCrashOutcomeError::InvalidDeclaration);
+            }
+            match guard {
+                CrashRouteGuard::Truth => {
+                    if bucket.alternatives.len() != 1 {
+                        return Err(BoundaryCrashOutcomeError::InvalidDeclaration);
+                    }
+                }
+                CrashRouteGuard::Predicate(predicate) => {
+                    if predicate.proposition().validate().is_err() {
+                        return Err(BoundaryCrashOutcomeError::InvalidDeclaration);
+                    }
+                }
+            }
+            previous_guard = Some(guard);
+        }
     }
     if boundary.crash_routes.is_empty() {
         return Ok(());
