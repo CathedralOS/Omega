@@ -1,4 +1,4 @@
-//! Matching-host libraries and the Psi embedding executable for foreign storage samples.
+//! Matching-host libraries and the Psi embedding executable for sample fixtures.
 use super::{GateMode, SampleProject, execution, host_target, producer};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -13,6 +13,7 @@ use std::{
 pub(super) enum HostFixture {
     ArrayDivision,
     NestedDivision,
+    LinuxAlsaPlayback,
     NestedRecordBacking,
     RetainedMutableBorrow,
     RetainedSharedBorrow,
@@ -23,6 +24,7 @@ impl HostFixture {
         match self {
             Self::ArrayDivision => "foreign_scalar_record_result/arrays",
             Self::NestedDivision => "foreign_scalar_record_result/nested",
+            Self::LinuxAlsaPlayback => "linux_alsa_playback",
             Self::NestedRecordBacking => "foreign_nested_record_backing",
             Self::RetainedMutableBorrow => "foreign_retained_mutable_borrow",
             Self::RetainedSharedBorrow => "foreign_retained_shared_borrow",
@@ -33,6 +35,7 @@ impl HostFixture {
 pub(super) struct Fixture {
     pub host: PathBuf,
     pub host_digest: String,
+    pub scratch_filesystem: bool,
     pub libraries: Vec<Library>,
 }
 
@@ -62,7 +65,10 @@ pub(super) fn prepare(
     let selected: BTreeSet<_> = projects
         .iter()
         .map(|project| &project.host_fixtures)
-        .filter(|kinds| !kinds.is_empty())
+        .filter(|kinds| {
+            !kinds.is_empty()
+                && (target == "linux_x86_64" || !kinds.contains(&HostFixture::LinuxAlsaPlayback))
+        })
         .collect();
     if selected.is_empty() {
         return Ok(fixtures);
@@ -80,7 +86,10 @@ pub(super) fn prepare(
                 std::collections::btree_map::Entry::Vacant(entry) => {
                     let output = directory.join(kind.family());
                     fs::create_dir_all(&output).map_err(|e| e.to_string())?;
-                    entry.insert(Library::build(root, kind, &output)?)
+                    entry.insert(match kind {
+                        HostFixture::LinuxAlsaPlayback => Library::locate_linux_alsa(&output)?,
+                        _ => Library::build(root, kind, &output)?,
+                    })
                 }
             };
             group.push(library.clone());
@@ -88,6 +97,7 @@ pub(super) fn prepare(
         let fixture = Fixture {
             host: host.clone(),
             host_digest: host_digest.clone(),
+            scratch_filesystem: kinds.contains(&HostFixture::LinuxAlsaPlayback),
             libraries: group,
         };
         fixture.verify()?;
@@ -97,6 +107,36 @@ pub(super) fn prepare(
 }
 
 impl Library {
+    fn locate_linux_alsa(directory: &Path) -> Result<Self, String> {
+        let output = execution::output(
+            Command::new("ldconfig")
+                .arg("-p")
+                .current_dir(directory)
+                .stdin(Stdio::null()),
+            directory,
+            "locate-libasound",
+        )?;
+        if !output.status.success() {
+            return Err(format!("read system library cache: {}", output.status));
+        }
+        let cache = String::from_utf8(output.stdout).map_err(|error| error.to_string())?;
+        let path = cache
+            .lines()
+            .filter_map(|line| line.trim_start().split_once(" => "))
+            .find(|(entry, _)| *entry == "libasound.so.2 (libc6,x86-64)")
+            .map(|(_, path)| PathBuf::from(path))
+            .filter(|path| {
+                path.is_absolute()
+                    && path
+                        .file_name()
+                        .is_some_and(|name| name == "libasound.so.2")
+            })
+            .ok_or("Linux audio sample fixture requires the system x86-64 libasound.so.2")?;
+        // Keep the loader name used by the Build import and verify the file it resolves to.
+        let digest = execution::digest(&path)?;
+        Ok(Self { path, digest })
+    }
+
     fn build(root: &Path, kind: HostFixture, directory: &Path) -> Result<Self, String> {
         let output = execution::output(
             Command::new(if cfg!(windows) { "python" } else { "python3" })

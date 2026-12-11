@@ -449,6 +449,11 @@ pub(super) fn compare(
                 cmd.arg(entry)
                     .arg(&directory)
                     .arg(fixture.library_names()?)
+                    .arg(if fixture.scratch_filesystem {
+                        "scratch-directory"
+                    } else {
+                        "unprovided"
+                    })
                     .arg(
                         project
                             .psi_work_budget
