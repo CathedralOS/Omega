@@ -50,7 +50,11 @@ impl Views {
         {
             return;
         }
-        let mut candidates = Vec::new();
+        let count = |v: &Self| match v {
+            Self::One(_) => 1,
+            Self::Several { windows, .. } => windows.len(),
+        };
+        let mut candidates = Vec::with_capacity(count(self) + count(other));
         for (views, incoming, other) in [(&*self, paths.0, paths.1), (other, paths.1, paths.0)] {
             let mut include = |window: &Window, prior: &[Assumption]| {
                 incoming.extend(prior, other, |when| {
@@ -119,7 +123,7 @@ impl Views {
         if bounds.literal().is_some() || windows.iter().all(|row| row.when.is_empty()) {
             return Stored::Scalar(bounds);
         }
-        let mut values = Vec::new();
+        let mut values = Vec::with_capacity(windows.len());
         for row in windows.iter() {
             let length = row.value.range.end - row.value.range.start;
             let Some(word) =

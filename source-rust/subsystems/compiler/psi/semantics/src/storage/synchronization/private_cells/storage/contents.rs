@@ -319,17 +319,18 @@ impl Stored {
             other => other,
         };
         let (left_facts, right_facts) = paths;
-        match (&*self, other) {
+        match (self, other) {
             (Self::Unknown, _) => {}
-            (Self::Uniform(left), Self::Uniform(right)) => {
-                *self = left.join(*right).contents().clone();
+            (slot @ Self::Uniform(_), Self::Uniform(right)) => {
+                let Self::Uniform(left) = *slot else {
+                    unreachable!()
+                };
+                *slot = left.join(*right).contents().clone();
             }
             (Self::Scalar(a), Self::Scalar(b)) if a == b => {}
             (Self::LiteralBytes(a), Self::LiteralBytes(b)) if Rc::ptr_eq(a, b) || a == b => {}
             (Self::View(left), Self::View(right)) => {
-                let mut views = left.clone();
-                views.join(right, borrow, paths, arrival);
-                *self = Self::View(views);
+                left.join(right, borrow, paths, arrival);
             }
             (Self::Guard(a), Self::Guard(b)) if a == b => {}
             (
@@ -344,45 +345,32 @@ impl Stored {
                     retained: other_stack,
                 },
             ) if worker == right => {
-                let (mut argument, mut retained) = (argument.clone(), retained.clone());
-                borrow(&mut argument, other_arg);
-                borrow(&mut retained, other_stack);
-                *self = Self::Ready {
-                    worker: *worker,
-                    argument,
-                    retained,
-                };
+                borrow(argument, other_arg);
+                borrow(retained, other_stack);
             }
-            (Self::Reference(a), Self::Reference(b)) => {
-                let mut home = a.clone();
-                borrow(&mut home, b);
-                *self = Self::Reference(home);
+            (Self::Reference(home), Self::Reference(b)) => {
+                borrow(home, b);
             }
             (Self::Aggregate(a), Self::Aggregate(b)) if Rc::ptr_eq(a, b) => {}
-            (Self::Aggregate(_), Self::Aggregate(_) | Self::Uniform(_))
-            | (Self::Uniform(_), Self::Aggregate(_)) => {
-                let fields = |value: &Self| match value {
-                    Self::Aggregate(a) => a
-                        .fields
-                        .iter()
-                        .map(|(key, _)| key.clone())
-                        .collect::<Vec<_>>(),
-                    _ => Vec::new(),
-                };
+            (slot @ Self::Aggregate(_), Self::Aggregate(_) | Self::Uniform(_))
+            | (slot @ Self::Uniform(_), Self::Aggregate(_)) => {
                 let mut tags = Vec::new();
-                if !self.tags().is_empty() && !other.tags().is_empty() {
-                    tags.extend_from_slice(self.tags());
+                if !slot.tags().is_empty() && !other.tags().is_empty() {
+                    tags.reserve(slot.tags().len() + other.tags().len());
+                    tags.extend_from_slice(slot.tags());
                     tags.extend_from_slice(other.tags());
-                    tags.sort_unstable();
-                    tags.dedup();
+                    if tags.len() > 1 {
+                        tags.sort_unstable();
+                        tags.dedup();
+                    }
                 }
                 let mut result = Self::Aggregate(Rc::new(Aggregate {
                     tags,
-                    step_alternative: self
+                    step_alternative: slot
                         .step_alternative()
                         .filter(|id| Some(*id) == other.step_alternative()),
-                    fill: self.fill().join(other.fill()),
-                    observation: self
+                    fill: slot.fill().join(other.fill()),
+                    observation: slot
                         .observation()
                         .filter(|left| {
                             other
@@ -392,10 +380,25 @@ impl Stored {
                         .cloned(),
                     fields: Vec::new(),
                 }));
-                let mut keys = fields(self);
-                keys.extend(fields(other));
-                keys.sort_unstable();
-                keys.dedup();
+                let self_len = match &*slot {
+                    Self::Aggregate(a) => a.fields.len(),
+                    _ => 0,
+                };
+                let other_len = match other {
+                    Self::Aggregate(a) => a.fields.len(),
+                    _ => 0,
+                };
+                let mut keys = Vec::with_capacity(self_len + other_len);
+                if let Self::Aggregate(a) = &*slot {
+                    keys.extend(a.fields.iter().map(|(key, _)| key.clone()));
+                }
+                if let Self::Aggregate(a) = other {
+                    keys.extend(a.fields.iter().map(|(key, _)| key.clone()));
+                }
+                if keys.len() > 1 {
+                    keys.sort_unstable();
+                    keys.dedup();
+                }
                 for key in keys {
                     // A payload field is available only in its own case. A
                     // predecessor that constructed another case contributes
@@ -406,28 +409,28 @@ impl Stored {
                         }
                         _ => true,
                     };
-                    let value = match (admits(self), admits(other)) {
+                    let value = match (admits(slot), admits(other)) {
                         (true, true) => {
-                            let mut value = self.field(&key).clone();
+                            let mut value = slot.field(&key).clone();
                             value.join_with(other.field(&key), borrow, paths, arrival);
                             value
                         }
-                        (true, false) => self.field(&key).clone(),
+                        (true, false) => slot.field(&key).clone(),
                         (false, true) => other.field(&key).clone(),
                         (false, false) => continue,
                     };
                     *result.field_mut(&key) = value;
                 }
-                *self = result;
+                *slot = result;
             }
             (
-                Self::Uniform(
+                slot @ (Self::Uniform(
                     FieldDefault::Zero
                     | FieldDefault::PendingProvider
                     | FieldDefault::PendingOrZero,
                 )
                 | Self::Scalar(_)
-                | Self::Alternatives { .. },
+                | Self::Alternatives { .. }),
                 Self::Uniform(
                     FieldDefault::Zero
                     | FieldDefault::PendingProvider
@@ -439,7 +442,7 @@ impl Stored {
                 let mut pending_provider = false;
                 let mut values = Vec::new();
                 for (item, path, other_path) in [
-                    (&*self, left_facts, right_facts),
+                    (&*slot, left_facts, right_facts),
                     (other, right_facts, left_facts),
                 ] {
                     let mut record = |value, prior: &[Assumption]| {
@@ -467,7 +470,7 @@ impl Stored {
                         _ => unreachable!(),
                     }
                 }
-                *self = if values.is_empty() && !pending_provider {
+                *slot = if values.is_empty() && !pending_provider {
                     Self::Unknown
                 } else {
                     Self::Alternatives {
@@ -476,7 +479,7 @@ impl Stored {
                     }
                 };
             }
-            _ => *self = Self::Unknown,
+            (slot, _) => *slot = Self::Unknown,
         }
     }
 

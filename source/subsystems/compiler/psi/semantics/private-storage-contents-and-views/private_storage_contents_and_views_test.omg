@@ -1,0 +1,129 @@
+use sparse_indices_and_views.omg as siv;
+use stored_contents_and_defaults.omg as scd;
+
+public trait PrivateStorageContentsAndViewsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_field_defaults_fills_and_case_admission()
+    satisfies PrivateStorageContentsAndViewsTests::run
+    crashes? Trap
+    terminates?
+{
+    // FieldDefault::join laws.
+    assert_true(|scd|::field_default_join(|scd|::FILL_ZERO, |scd|::FILL_ZERO) == |scd|::FILL_ZERO);
+    assert_true(|scd|::field_default_join(|scd|::FILL_ZERO, |scd|::FILL_PENDING_PROVIDER) == |scd|::FILL_PENDING_OR_ZERO);
+    assert_true(|scd|::field_default_join(|scd|::FILL_PENDING_OR_ZERO, |scd|::FILL_ZERO) == |scd|::FILL_PENDING_OR_ZERO);
+    assert_true(|scd|::field_default_join(|scd|::FILL_INCOMING, |scd|::FILL_ZERO) == |scd|::FILL_UNKNOWN);
+
+    // Stored::fill and includes_pending_provider.
+    let pend_zero_alt: |scd|::StoredFillSpec = |scd|::StoredFillSpec {
+        kind: |scd|::STORED_ALTERNATIVES,
+        fill: |scd|::FILL_UNKNOWN,
+        pending_provider: true,
+        alt_count: 1u64,
+        first_is_zero: true
+    };
+    assert_true(|scd|::stored_fill(pend_zero_alt) == |scd|::FILL_PENDING_OR_ZERO);
+    assert_true(|scd|::stored_includes_pending_provider(pend_zero_alt));
+
+    // Case admission checks.
+    mutable tags: [u64; 2];
+    tags[0u64] = 3u64;
+    tags[1u64] = 7u64;
+    assert_true(|scd|::case_key_admitted(false, 99u64, @tags[..]));
+    assert_true(|scd|::case_key_admitted(true, 7u64, @tags[..]));
+    assert_true(!|scd|::case_key_admitted(true, 5u64, @tags[..]));
+
+    // Uniform scalar & under filtering.
+    mutable same_alts: [|scd|::AltRow; 2];
+    same_alts[0u64] = |scd|::AltRow { is_zero: true, val: 99u64, compatible_with_path: true };
+    same_alts[1u64] = |scd|::AltRow { is_zero: false, val: 0u64, compatible_with_path: false };
+    let r_same: |scd|::ScalarReadRes = |scd|::stored_scalar_uniform(|scd|::STORED_ALTERNATIVES, |scd|::FILL_UNKNOWN, 0u64, false, @same_alts[..]);
+    assert_true(r_same.has_scalar && r_same.val == 0u64);
+
+    let r_pend: |scd|::ScalarReadRes = |scd|::stored_scalar_uniform(|scd|::STORED_ALTERNATIVES, |scd|::FILL_UNKNOWN, 0u64, true, @same_alts[..]);
+    assert_true(!r_pend.has_scalar);
+
+    let u_one: |scd|::UnderRes = |scd|::stored_under_filter(false, false, @same_alts[..]);
+    assert_true(!u_one.became_unknown && u_one.kept_count == 1u64);
+
+    // CAS observation effect classification.
+    assert_true(|scd|::cas_observation_effect(true, true, 5u64, true, true, 5u64, true, 9u64) == |scd|::CAS_REPLACE);
+    assert_true(|scd|::cas_observation_effect(false, false, 0u64, true, true, 5u64, true, 5u64) == |scd|::CAS_UNCHANGED);
+    assert_true(|scd|::cas_observation_effect(true, true, 3u64, true, true, 5u64, false, 0u64) == |scd|::CAS_UNCHANGED);
+    assert_true(|scd|::cas_observation_effect(true, true, 3u64, true, true, 5u64, true, 9u64) == |scd|::CAS_APPLY_UPDATE);
+    assert_true(|scd|::cas_observation_effect(false, false, 0u64, false, false, 0u64, true, 9u64) == |scd|::CAS_UNKNOWN);
+}
+
+public machine test_sparse_array_defaults_and_index_keys()
+    satisfies PrivateStorageContentsAndViewsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Sparse range defaults: [2..inf)=10, [5..inf)=20, explicit index 3=99.
+    mutable entries: [|siv|::SparseEntry; 3];
+    entries[0u64] = |siv|::SparseEntry { is_range: true, index_or_start: 2u64, value: 10u64 };
+    entries[1u64] = |siv|::SparseEntry { is_range: true, index_or_start: 5u64, value: 20u64 };
+    entries[2u64] = |siv|::SparseEntry { is_range: false, index_or_start: 3u64, value: 99u64 };
+
+    assert_true(|siv|::aggregate_default_for(@entries[..], 0u64, 1u64) == 0u64);
+    assert_true(|siv|::aggregate_default_for(@entries[..], 0u64, 2u64) == 10u64);
+    assert_true(|siv|::aggregate_default_for(@entries[..], 0u64, 4u64) == 10u64);
+    assert_true(|siv|::aggregate_default_for(@entries[..], 0u64, 5u64) == 20u64);
+    assert_true(|siv|::aggregate_default_for(@entries[..], 0u64, 99u64) == 20u64);
+
+    // Non-aggregate fast path always reports 0 explicit + unwritten default for non-empty span.
+    let fast: |siv|::IndexKeysSummary = |siv|::sparse_index_keys_summary(false, @entries[..], 0u64, 8u64);
+    assert_true(fast.explicit_count == 0u64 && fast.has_unwritten_default);
+
+    // Window [3, 4) is completely covered by explicit entry at index 3 => no unwritten default!
+    let covered: |siv|::IndexKeysSummary = |siv|::sparse_index_keys_summary(true, @entries[..], 3u64, 4u64);
+    assert_true(covered.explicit_count == 1u64 && !covered.has_unwritten_default);
+
+    // Window [2, 5) has 1 explicit out of 3 slots => unwritten default remains.
+    let partial: |siv|::IndexKeysSummary = |siv|::sparse_index_keys_summary(true, @entries[..], 2u64, 5u64);
+    assert_true(partial.explicit_count == 1u64 && partial.has_unwritten_default);
+}
+
+public machine test_view_windows_subslice_and_fixed_element()
+    satisfies PrivateStorageContentsAndViewsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable wins: [|siv|::ViewWindow; 2];
+    wins[0u64] = |siv|::ViewWindow { backing_id: 1u64, start: 2u64, end: 6u64 };
+    wins[1u64] = |siv|::ViewWindow { backing_id: 2u64, start: 10u64, end: 18u64 };
+
+    let b: |siv|::LengthBounds = |siv|::view_lengths(@wins[..]);
+    assert_true(b.min_len == 4u64 && b.max_len == 8u64);
+    assert_true(!|siv|::view_has_single_length(false, @wins[..]));
+    assert_true(|siv|::view_has_single_length(true, @wins[..]));
+
+    // Subslice [1..3) of [2..6) => [3..5); [1..5) overflows available length 4 => invalid.
+    let sub_ok: |siv|::SubsliceRes = |siv|::window_subslice(wins[0u64], 1u64, 3u64);
+    assert_true(sub_ok.valid && sub_ok.start == 3u64 && sub_ok.end == 5u64);
+    assert_true(!|siv|::window_subslice(wins[0u64], 1u64, 5u64).valid);
+    assert_true(!|siv|::window_subslice(wins[0u64], 3u64, 2u64).valid);
+
+    // Fixed element offset 3 of [2..6) => index 5; offset 4 => out of bounds.
+    let elem_ok: |siv|::FixedElemRes = |siv|::window_fixed_element(wins[0u64], 3u64);
+    assert_true(elem_ok.valid && elem_ok.index == 5u64);
+    assert_true(!|siv|::window_fixed_element(wins[0u64], 4u64).valid);
+}
