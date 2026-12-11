@@ -336,6 +336,7 @@ pub struct TargetRegisterEnvironmentConstraintKeys {
     pub packed_fma_f32x8_reg: Option<RegisterConstraintKey>,
     pub packed_sdot_add_i8x32_to_i32x8_reg: Option<RegisterConstraintKey>,
     pub packed_usdot_add_u8_i8x32_to_i32x8_reg: Option<RegisterConstraintKey>,
+    pub packed_avx_vnni_dot_add_u8_i8x32_reg: Option<RegisterConstraintKey>,
     pub packed_convert_f16x8_to_f32x8_reg: Option<RegisterConstraintKey>,
     pub packed_convert_f32x8_to_f16x8_reg: Option<RegisterConstraintKey>,
     pub packed_hsum_f32x8_to_f32_reg: Option<RegisterConstraintKey>,

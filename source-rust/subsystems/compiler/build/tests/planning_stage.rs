@@ -473,6 +473,7 @@ fn authored_build_returns_its_application_and_target_bindings() {
             application: Default::default(),
             optimizations: &settings,
             behavior_exclusions: &[],
+            x86_features: target::X86FeatureSet::EMPTY,
             x86_scalar_fma_provider: None,
         },
         program: authorized,

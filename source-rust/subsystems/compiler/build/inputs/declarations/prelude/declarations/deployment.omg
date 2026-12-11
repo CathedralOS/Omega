@@ -47,4 +47,6 @@ public data PhysicalAuthorityClass [copy] {
 public data X86DeploymentFeatures {
     case Baseline;
     case AvxFma3;
+    case AvxVnni;
+    case AvxFma3AvxVnni;
 }

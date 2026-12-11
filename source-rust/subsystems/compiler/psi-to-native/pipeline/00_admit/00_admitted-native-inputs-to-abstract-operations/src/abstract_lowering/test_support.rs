@@ -45,6 +45,7 @@ pub fn admit_native_realization<'execution>(
         request.entry,
         request.private_entry_ram,
         &NativeExecutionSelection {
+            x86_features: target::X86FeatureSet::EMPTY,
             scope: None,
             scalar_applications: None,
             providers: request.providers.checked_adapters,

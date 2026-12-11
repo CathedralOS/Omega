@@ -177,6 +177,7 @@ pub(crate) fn prepare(
         application: profile.standalone_application_metadata(),
         optimizations: &Default::default(),
         behavior_exclusions: &[],
+        x86_features: target::X86FeatureSet::EMPTY,
         x86_scalar_fma_provider: None,
     };
     let program = match program {

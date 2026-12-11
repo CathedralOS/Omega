@@ -2120,6 +2120,29 @@ fn packed_i16x8_mul_add_sub_and_widen_add_encode_and_validate() {
 }
 
 #[test]
+fn i32x8_to_f32x8_uses_one_register_conversion() {
+    let physical = crate::validated_x86_64_physical_register_model();
+    let alternative = MachineAlternativeKey {
+        family: Family::PackedConvertI32x8ToF32x8Reg,
+        variant: 0,
+    };
+    for (registers, expected_bytes) in [
+        (["ymm2", "ymm3"], &[0xc5, 0xfc, 0x5b, 0xda][..]),
+        (["ymm10", "ymm15"], &[0xc4, 0x41, 0x7c, 0x5b, 0xfa][..]),
+    ] {
+        let operands = registers.map(|name| physical.model().view_named(name).unwrap().id);
+        let encoded = encode_x86_64_selected_form(
+            physical,
+            Kind::PackedConvertI32x8ToF32x8Reg,
+            alternative,
+            &operands,
+        )
+        .unwrap();
+        assert_eq!(encoded.bytes(), expected_bytes);
+    }
+}
+
+#[test]
 fn avx2_f32x8_min_max_and_converts_encode_validate_and_reject_bit_flips() {
     let physical = crate::validated_x86_64_physical_register_model();
     let v = |name: &str| physical.model().view_named(name).unwrap().id;

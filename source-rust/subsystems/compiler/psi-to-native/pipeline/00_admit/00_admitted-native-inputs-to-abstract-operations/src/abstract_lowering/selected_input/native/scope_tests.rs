@@ -158,6 +158,7 @@ fn prepare_at(
             .expect("fixture declares an entry"),
         &[],
         &NativeExecutionSelection {
+            x86_features: target::X86FeatureSet::EMPTY,
             scope: None,
             scalar_applications: None,
             providers: &[],
@@ -222,6 +223,7 @@ fn unit_identity_binds_admitted_values_and_target_even_when_the_body_is_identica
             artifact.semantic_module().entry.unwrap(),
             &[],
             &NativeExecutionSelection {
+                x86_features: target::X86FeatureSet::EMPTY,
                 scope: None,
                 scalar_applications: Some(crate::abstract_lowering::NativeScalarApplications {
                     completed: &completed,

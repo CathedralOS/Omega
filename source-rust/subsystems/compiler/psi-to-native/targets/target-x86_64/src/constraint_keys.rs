@@ -391,6 +391,9 @@ fn build_x86_64_selected_constraint_keys(
             packed_sdot_add_i8x32_to_i32x8_reg: Some(
                 crate::X86_64_PACKED_SDOT_ADD_I8X32_TO_I32X8_REG,
             ),
+            packed_avx_vnni_dot_add_u8_i8x32_reg: Some(
+                crate::X86_64_PACKED_AVX_VNNI_DOT_ADD_U8_I8X32_REG,
+            ),
             packed_usdot_add_u8_i8x32_to_i32x8_reg: Some(
                 crate::X86_64_PACKED_USDOT_ADD_U8_I8X32_TO_I32X8_REG,
             ),

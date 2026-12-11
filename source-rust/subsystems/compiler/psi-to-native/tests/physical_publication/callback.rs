@@ -490,10 +490,12 @@ fn check_callback_publication(retain_body_source: bool) {
             installed_calling: &fixture.calling,
             terminal_authority_policy: &policy,
             terminal_authority_permission_policy: &None,
+            x86_features: target::X86FeatureSet::EMPTY,
             x86_scalar_fma_provider: None,
         },
     };
     let selection = NativeExecutionSelection {
+        x86_features: target::X86FeatureSet::EMPTY,
         scope: None,
         scalar_applications: None,
         providers: &[],

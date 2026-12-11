@@ -34,6 +34,7 @@ pub struct TerminalNativeProposalRequest<'input> {
     pub package_terminal_authority_permissions:
         Vec<build_providers::acceptance::ServiceTerminalAuthorityPermission>,
     pub package_terminal_authority_permission_identities: terminal_psi::TerminalIdentityTable,
+    pub x86_features: target::X86FeatureSet,
     pub x86_scalar_fma_provider: Option<target::AdmittedX86ScalarFmaProvider>,
 }
 
@@ -429,6 +430,7 @@ fn project_terminal_native_body(
             checked_adapters,
             external_bindings: external_binding_rows,
             intrinsic_executions,
+            x86_features: request.x86_features,
             x86_scalar_fma: request.x86_scalar_fma_provider,
         },
         occurrences: TerminalNativeOccurrences {
