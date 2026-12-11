@@ -1,0 +1,275 @@
+// WASI Preview 2 CABI wire codecs & translation tables: Preview 1 -> Preview 2
+// errno and filetype mapping, 112-byte descriptor-stat encoding, `set-times`
+// flag & saturating timestamp translation, unit/wall-clock/directory-entry
+// return-area packing.
+// Mirrors `source-rust/subsystems/interpreter/host/src/execution/host_imports/wasm/wasi_p2.rs`.
+// WASI Preview 1 error numbers (`wasi_p1.rs`).
+public const WASI_EACCES: i32 = 2i32;
+public const WASI_EAGAIN: i32 = 6i32;
+public const WASI_EBADF: i32 = 8i32;
+public const WASI_EEXIST: i32 = 20i32;
+public const WASI_EINVAL: i32 = 28i32;
+public const WASI_EISDIR: i32 = 31i32;
+public const WASI_ENOENT: i32 = 44i32;
+public const WASI_ENOTSUP: i32 = 58i32;
+public const WASI_EPERM: i32 = 63i32;
+public const WASI_ENOTCAPABLE: i32 = 76i32;
+
+// WASI Preview 1 file types (`wasi_p1.rs`).
+public const WASI_P1_FILETYPE_DIRECTORY: u8 = 3u8;
+public const WASI_P1_FILETYPE_REGULAR_FILE: u8 = 4u8;
+public const WASI_P1_FILETYPE_SYMBOLIC_LINK: u8 = 7u8;
+
+// WASI Preview 2 descriptor types.
+public const WASI_P2_DESCRIPTOR_UNKNOWN: u32 = 0u32;
+public const WASI_P2_DESCRIPTOR_DIRECTORY: u32 = 3u32;
+public const WASI_P2_DESCRIPTOR_SYMBOLIC_LINK: u32 = 5u32;
+public const WASI_P2_DESCRIPTOR_REGULAR_FILE: u32 = 6u32;
+
+const NANOSECONDS_PER_SECOND: u64 = 1000000000u64;
+const U64_MAXIMUM: u64 = 18446744073709551615u64;
+
+public data Preview2TimesTranslation [copy] {
+    fst_flags: u16;
+    atime_ns: u64;
+    mtime_ns: u64;
+}
+
+machine write_little_endian_u32_window(
+    window: @mutable [u8],
+    value: u32
+)
+    requires window.length == 4u64
+    reaches none
+{
+    window[0u64] = (value & 255u32) as u8;
+    window[1u64] = ((value >> 8u32) & 255u32) as u8;
+    window[2u64] = ((value >> 16u32) & 255u32) as u8;
+    window[3u64] = ((value >> 24u32) & 255u32) as u8;
+}
+
+machine write_little_endian_u64_window(
+    window: @mutable [u8],
+    value: u64
+)
+    requires window.length == 8u64
+    reaches none
+{
+    window[0u64] = (value & 255u64) as u8;
+    window[1u64] = ((value >> 8u64) & 255u64) as u8;
+    window[2u64] = ((value >> 16u64) & 255u64) as u8;
+    window[3u64] = ((value >> 24u64) & 255u64) as u8;
+    window[4u64] = ((value >> 32u64) & 255u64) as u8;
+    window[5u64] = ((value >> 40u64) & 255u64) as u8;
+    window[6u64] = ((value >> 48u64) & 255u64) as u8;
+    window[7u64] = ((value >> 56u64) & 255u64) as u8;
+}
+
+machine saturating_seconds_plus_signed_nanos(
+    seconds: u64,
+    nanoseconds: i32
+) -> u64
+    reaches none
+{
+    let clamped_nanos: u64 = match nanoseconds < 0i32 {
+        true -> 0u64,
+        false -> nanoseconds as u64
+    };
+    let max_seconds_without_overflow: u64 = U64_MAXIMUM / NANOSECONDS_PER_SECOND;
+    match seconds > max_seconds_without_overflow {
+        true -> U64_MAXIMUM,
+        false -> {
+            let scaled_seconds: u64 = seconds * NANOSECONDS_PER_SECOND;
+            match clamped_nanos > U64_MAXIMUM - scaled_seconds {
+                true -> U64_MAXIMUM,
+                false -> scaled_seconds + clamped_nanos
+            }
+        }
+    }
+}
+
+// Mirrors `wasi_p2.rs::wasi_to_p2_err`.
+public machine translate_wasi_errno_to_preview2(
+    wasi_errno: i32
+) -> u32
+    reaches none
+{
+    match wasi_errno == WASI_EACCES || wasi_errno == WASI_EPERM || wasi_errno == WASI_ENOTCAPABLE {
+        true -> 0u32,
+        false ->
+            match wasi_errno == WASI_EAGAIN {
+                true -> 1u32,
+                false ->
+                    match wasi_errno == WASI_EEXIST {
+                        true -> 2u32,
+                        false ->
+                            match wasi_errno == WASI_EBADF {
+                                true -> 3u32,
+                                false ->
+                                    match wasi_errno == WASI_EINVAL {
+                                        true -> 12u32,
+                                        false ->
+                                            match wasi_errno == WASI_EISDIR {
+                                                true -> 14u32,
+                                                false ->
+                                                    match wasi_errno == WASI_ENOENT {
+                                                        true -> 20u32,
+                                                        false ->
+                                                            match wasi_errno == WASI_ENOTSUP {
+                                                                true -> 27u32,
+                                                                false -> 22u32
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `wasi_p2.rs::write_p2_stat` and `FsReadDirectoryEntry` descriptor type mapping.
+public machine translate_wasi_filetype_to_preview2(
+    wasi_filetype: u8
+) -> u32
+    reaches none
+{
+    match wasi_filetype == WASI_P1_FILETYPE_DIRECTORY {
+        true -> WASI_P2_DESCRIPTOR_DIRECTORY,
+        false ->
+            match wasi_filetype == WASI_P1_FILETYPE_SYMBOLIC_LINK {
+                true -> WASI_P2_DESCRIPTOR_SYMBOLIC_LINK,
+                false ->
+                    match wasi_filetype == WASI_P1_FILETYPE_REGULAR_FILE {
+                        true -> WASI_P2_DESCRIPTOR_REGULAR_FILE,
+                        false -> WASI_P2_DESCRIPTOR_UNKNOWN
+                    }
+            }
+    }
+}
+
+// Mirrors `wasi_p2.rs::write_p2_stat`: encodes 14 little-endian u64 words (112 bytes).
+public machine encode_preview2_stat(
+    wasi_filetype: u8,
+    link_count: u64,
+    byte_size: u64,
+    atime_ns: u64,
+    mtime_ns: u64,
+    ctime_ns: u64,
+    output_buffer: @mutable [u8]
+)
+    requires output_buffer.length == 112u64
+    reaches none
+{
+    let preview2_filetype: u64 = translate_wasi_filetype_to_preview2(wasi_filetype) as u64;
+    write_little_endian_u64_window(@mutable output_buffer[0u64..8u64], 0u64);
+    write_little_endian_u64_window(@mutable output_buffer[8u64..16u64], preview2_filetype);
+    write_little_endian_u64_window(@mutable output_buffer[16u64..24u64], link_count);
+    write_little_endian_u64_window(@mutable output_buffer[24u64..32u64], byte_size);
+    write_little_endian_u64_window(@mutable output_buffer[32u64..40u64], 1u64);
+    write_little_endian_u64_window(@mutable output_buffer[40u64..48u64], atime_ns / NANOSECONDS_PER_SECOND);
+    write_little_endian_u64_window(@mutable output_buffer[48u64..56u64], atime_ns % NANOSECONDS_PER_SECOND);
+    write_little_endian_u64_window(@mutable output_buffer[56u64..64u64], 1u64);
+    write_little_endian_u64_window(@mutable output_buffer[64u64..72u64], mtime_ns / NANOSECONDS_PER_SECOND);
+    write_little_endian_u64_window(@mutable output_buffer[72u64..80u64], mtime_ns % NANOSECONDS_PER_SECOND);
+    write_little_endian_u64_window(@mutable output_buffer[80u64..88u64], 1u64);
+    write_little_endian_u64_window(@mutable output_buffer[88u64..96u64], ctime_ns / NANOSECONDS_PER_SECOND);
+    write_little_endian_u64_window(@mutable output_buffer[96u64..104u64], ctime_ns % NANOSECONDS_PER_SECOND);
+    write_little_endian_u64_window(@mutable output_buffer[104u64..112u64], 0u64);
+}
+
+// Mirrors `wasi_p2.rs::FsSetTimes`: translates Preview 2 `new-timestamp` tags
+// (`0=no-change`, `1=now`, `2=timestamp`) into Preview 1 `fst_flags` and timestamps.
+public machine translate_preview2_set_times(
+    access_tag: i32,
+    access_seconds: u64,
+    access_nanos: i32,
+    modify_tag: i32,
+    modify_seconds: u64,
+    modify_nanos: i32
+) -> Preview2TimesTranslation
+    reaches none
+{
+    let access_flags: u16 = match access_tag == 1i32 {
+        true -> 2u16,
+        false ->
+            match access_tag == 2i32 {
+                true -> 1u16,
+                false -> 0u16
+            }
+    };
+    let modify_flags: u16 = match modify_tag == 1i32 {
+        true -> 8u16,
+        false ->
+            match modify_tag == 2i32 {
+                true -> 4u16,
+                false -> 0u16
+            }
+    };
+    Preview2TimesTranslation {
+        fst_flags: access_flags | modify_flags,
+        atime_ns: saturating_seconds_plus_signed_nanos(access_seconds, access_nanos),
+        mtime_ns: saturating_seconds_plus_signed_nanos(modify_seconds, modify_nanos)
+    }
+}
+
+// Mirrors `wasi_p2.rs::write_p2_unit_result`: encodes 8-byte CABI `result<_, error-code>`.
+public machine encode_preview2_unit_result(
+    is_error: bool,
+    wasi_errno: i32,
+    output_buffer: @mutable [u8]
+)
+    requires output_buffer.length == 8u64
+    reaches none
+{
+    match is_error {
+        false -> {
+            write_little_endian_u32_window(@mutable output_buffer[0u64..4u64], 0u32);
+            write_little_endian_u32_window(@mutable output_buffer[4u64..8u64], 0u32);
+        },
+        true -> {
+            write_little_endian_u32_window(@mutable output_buffer[0u64..4u64], 1u32);
+            write_little_endian_u32_window(@mutable output_buffer[4u64..8u64], translate_wasi_errno_to_preview2(wasi_errno));
+        }
+    }
+}
+
+// Mirrors `wasi_p2.rs::WallNow`: encodes 16-byte CABI `datetime { seconds, nanoseconds }`.
+public machine encode_preview2_wall_clock(
+    wall_nanoseconds: u64,
+    output_buffer: @mutable [u8]
+)
+    requires output_buffer.length == 16u64
+    reaches none
+{
+    write_little_endian_u64_window(@mutable output_buffer[0u64..8u64], wall_nanoseconds / NANOSECONDS_PER_SECOND);
+    write_little_endian_u64_window(@mutable output_buffer[8u64..16u64], wall_nanoseconds % NANOSECONDS_PER_SECOND);
+}
+
+// Mirrors `wasi_p2.rs::FsReadDirectoryEntry`: encodes 20-byte CABI `result<option<directory-entry>, error-code>`.
+public machine encode_preview2_directory_entry_result(
+    has_entry: bool,
+    wasi_filetype: u8,
+    name_pointer: u32,
+    name_length: u32,
+    output_buffer: @mutable [u8]
+)
+    requires output_buffer.length == 20u64
+    reaches none
+{
+    write_little_endian_u32_window(@mutable output_buffer[0u64..4u64], 0u32);
+    match has_entry {
+        false -> {
+            write_little_endian_u32_window(@mutable output_buffer[4u64..8u64], 0u32);
+            write_little_endian_u32_window(@mutable output_buffer[8u64..12u64], 0u32);
+            write_little_endian_u32_window(@mutable output_buffer[12u64..16u64], 0u32);
+            write_little_endian_u32_window(@mutable output_buffer[16u64..20u64], 0u32);
+        },
+        true -> {
+            write_little_endian_u32_window(@mutable output_buffer[4u64..8u64], 1u32);
+            write_little_endian_u32_window(@mutable output_buffer[8u64..12u64], translate_wasi_filetype_to_preview2(wasi_filetype));
+            write_little_endian_u32_window(@mutable output_buffer[12u64..16u64], name_pointer);
+            write_little_endian_u32_window(@mutable output_buffer[16u64..20u64], name_length);
+        }
+    }
+}

@@ -12,6 +12,7 @@ use windows_filesystem_handles.omg as wfh;
 use linux_static_args_and_owned_provider.omg as lsa;
 use hosted_entry_and_execution.omg as hee;
 use wasi_filesystem_and_preview1.omg as wfp;
+use wasi_preview2_codecs.omg as wp2;
 
 public trait InterpreterHostImportsTests {
     machine run()
@@ -1355,4 +1356,47 @@ public machine test_wasi_filesystem_codecs_and_preview1_packing()
     let arg_lengths: [u64; 2] = [3u64, 5u64];
     let argv_sizes: |wfp|::WasiArgvSizes = |wfp|::compute_wasi_argv_sizes(@arg_lengths[..]);
     require_true(!argv_sizes.overflowed && argv_sizes.argument_count == 3u64 && argv_sizes.total_bytes == 24u64);
+}
+
+public machine test_wasi_preview2_codecs_and_cabi_packing()
+    satisfies InterpreterHostImportsTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Errno & filetype mapping.
+    require_true(|wp2|::translate_wasi_errno_to_preview2(|wp2|::WASI_EACCES) == 0u32);
+    require_true(|wp2|::translate_wasi_errno_to_preview2(|wp2|::WASI_ENOTCAPABLE) == 0u32);
+    require_true(|wp2|::translate_wasi_errno_to_preview2(|wp2|::WASI_EBADF) == 3u32);
+    require_true(|wp2|::translate_wasi_errno_to_preview2(|wp2|::WASI_ENOENT) == 20u32);
+    require_true(|wp2|::translate_wasi_errno_to_preview2(|wp2|::WASI_ENOTSUP) == 27u32);
+    require_true(|wp2|::translate_wasi_errno_to_preview2(999i32) == 22u32);
+
+    require_true(|wp2|::translate_wasi_filetype_to_preview2(|wp2|::WASI_P1_FILETYPE_DIRECTORY) == |wp2|::WASI_P2_DESCRIPTOR_DIRECTORY);
+    require_true(|wp2|::translate_wasi_filetype_to_preview2(|wp2|::WASI_P1_FILETYPE_SYMBOLIC_LINK) == |wp2|::WASI_P2_DESCRIPTOR_SYMBOLIC_LINK);
+    require_true(|wp2|::translate_wasi_filetype_to_preview2(|wp2|::WASI_P1_FILETYPE_REGULAR_FILE) == |wp2|::WASI_P2_DESCRIPTOR_REGULAR_FILE);
+
+    // 2. 112-byte Preview 2 descriptor-stat encoding.
+    mutable stat_wire: [u8; 112];
+    |wp2|::encode_preview2_stat(|wp2|::WASI_P1_FILETYPE_REGULAR_FILE, 2u64, 1024u64, 5000000009u64, 7000000011u64, 9000000013u64, @mutable stat_wire[..]);
+    require_true(stat_wire[0u64] == 0u8 && stat_wire[8u64] == 6u8 && stat_wire[16u64] == 2u8 && stat_wire[25u64] == 4u8);
+    require_true(stat_wire[32u64] == 1u8 && stat_wire[40u64] == 5u8 && stat_wire[48u64] == 9u8);
+    require_true(stat_wire[56u64] == 1u8 && stat_wire[64u64] == 7u8 && stat_wire[72u64] == 11u8);
+    require_true(stat_wire[80u64] == 1u8 && stat_wire[88u64] == 9u8 && stat_wire[96u64] == 13u8);
+
+    // 3. Preview 2 set-times translation.
+    let times: |wp2|::Preview2TimesTranslation = |wp2|::translate_preview2_set_times(1i32, 0u64, 0i32, 2i32, 4u64, 15i32);
+    require_true(times.fst_flags == 6u16 && times.atime_ns == 0u64 && times.mtime_ns == 4000000015u64);
+
+    // 4. Unit result, wall-clock datetime, and directory-entry return areas.
+    mutable unit_wire: [u8; 8];
+    |wp2|::encode_preview2_unit_result(true, |wp2|::WASI_ENOENT, @mutable unit_wire[..]);
+    require_true(unit_wire[0u64] == 1u8 && unit_wire[4u64] == 20u8);
+
+    mutable wall_wire: [u8; 16];
+    |wp2|::encode_preview2_wall_clock(12000000045u64, @mutable wall_wire[..]);
+    require_true(wall_wire[0u64] == 12u8 && wall_wire[8u64] == 45u8);
+
+    mutable dent_wire: [u8; 20];
+    |wp2|::encode_preview2_directory_entry_result(true, |wp2|::WASI_P1_FILETYPE_DIRECTORY, 64u32, 5u32, @mutable dent_wire[..]);
+    require_true(dent_wire[0u64] == 0u8 && dent_wire[4u64] == 1u8 && dent_wire[8u64] == 3u8 && dent_wire[12u64] == 64u8 && dent_wire[16u64] == 5u8);
 }

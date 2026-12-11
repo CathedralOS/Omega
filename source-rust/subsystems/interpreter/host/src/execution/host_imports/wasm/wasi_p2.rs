@@ -158,18 +158,25 @@ impl WasiP2Op {
             Self::CliGetStdin => u32_result(0),
             Self::CliGetArguments => {
                 let retptr = scalar_u32(args, 0)?;
-                let mut argv = Vec::with_capacity(1 + state.guest_arguments.len());
-                argv.push("omega-program".to_owned());
-                argv.extend(state.guest_arguments.iter().cloned());
-                let mut pairs = Vec::with_capacity(argv.len() * 8);
-                for arg in &argv {
-                    let sptr = state.cabi_alloc(arg.as_bytes().to_vec(), 1)?;
-                    pairs.extend_from_slice(&sptr.to_le_bytes());
-                    pairs.extend_from_slice(&(arg.len() as u32).to_le_bytes());
-                }
-                let list_ptr = state.cabi_alloc(pairs, 4)?;
-                state.write_u32(guest_memory, u64::from(retptr), list_ptr)?;
-                state.write_u32(guest_memory, u64::from(retptr) + 4, argv.len() as u32)?;
+                let guest_arguments = std::mem::take(&mut state.guest_arguments);
+                let result: Result<(), TerminalEffectRejection> = (|| {
+                    let argument_count = 1 + guest_arguments.len();
+                    let mut pairs = Vec::with_capacity(argument_count * 8);
+                    for argument in std::iter::once("omega-program")
+                        .chain(guest_arguments.iter().map(String::as_str))
+                    {
+                        let sptr = state.cabi_alloc(argument.as_bytes().to_vec(), 1)?;
+                        pairs.extend_from_slice(&sptr.to_le_bytes());
+                        pairs.extend_from_slice(&(argument.len() as u32).to_le_bytes());
+                    }
+                    let list_ptr = state.cabi_alloc(pairs, 4)?;
+                    let mut return_bytes = [0u8; 8];
+                    return_bytes[0..4].copy_from_slice(&list_ptr.to_le_bytes());
+                    return_bytes[4..8].copy_from_slice(&(argument_count as u32).to_le_bytes());
+                    state.write_guest(guest_memory, u64::from(retptr), &return_bytes)
+                })();
+                state.guest_arguments = guest_arguments;
+                result?;
                 Ok(TerminalEffectResult::Unit)
             }
             Self::StreamBlockingWriteAndFlush => {
@@ -182,43 +189,40 @@ impl WasiP2Op {
                 } else {
                     Vec::new()
                 };
+                let mut return_bytes = [0u8; 12];
                 if stream == 1 || stream == 2 {
                     state.output.append(i128::from(stream), &[&bytes])?;
-                    state.write_u32(guest_memory, u64::from(retptr), 0)?;
-                    state.write_u32(guest_memory, u64::from(retptr) + 4, 0)?;
-                    state.write_u32(guest_memory, u64::from(retptr) + 8, 0)?;
                 } else {
                     let err_h = state.alloc_error_handle();
-                    state.write_u32(guest_memory, u64::from(retptr), 1)?;
-                    state.write_u32(guest_memory, u64::from(retptr) + 4, 0)?;
-                    state.write_u32(guest_memory, u64::from(retptr) + 8, err_h)?;
+                    return_bytes[0..4].copy_from_slice(&1u32.to_le_bytes());
+                    return_bytes[8..12].copy_from_slice(&err_h.to_le_bytes());
                 }
+                state.write_guest(guest_memory, u64::from(retptr), &return_bytes)?;
                 Ok(TerminalEffectResult::Unit)
             }
             Self::StreamBlockingRead => {
                 let stream = scalar_u32(args, 0)?;
                 let len = scalar_u64(args, 1)? as usize;
                 let retptr = scalar_u32(args, 2)?;
+                let mut return_bytes = [0u8; 12];
                 if stream == 0 {
                     let bytes = state.read_stdin_bytes(len)?;
                     if bytes.is_empty() {
                         // `stream-error::closed` -> ret = [1, 1, 0]
-                        state.write_u32(guest_memory, u64::from(retptr), 1)?;
-                        state.write_u32(guest_memory, u64::from(retptr) + 4, 1)?;
-                        state.write_u32(guest_memory, u64::from(retptr) + 8, 0)?;
+                        return_bytes[0..4].copy_from_slice(&1u32.to_le_bytes());
+                        return_bytes[4..8].copy_from_slice(&1u32.to_le_bytes());
                     } else {
                         let got = bytes.len() as u32;
                         let ptr = state.cabi_alloc(bytes, 1)?;
-                        state.write_u32(guest_memory, u64::from(retptr), 0)?;
-                        state.write_u32(guest_memory, u64::from(retptr) + 4, ptr)?;
-                        state.write_u32(guest_memory, u64::from(retptr) + 8, got)?;
+                        return_bytes[4..8].copy_from_slice(&ptr.to_le_bytes());
+                        return_bytes[8..12].copy_from_slice(&got.to_le_bytes());
                     }
                 } else {
                     let err_h = state.alloc_error_handle();
-                    state.write_u32(guest_memory, u64::from(retptr), 1)?;
-                    state.write_u32(guest_memory, u64::from(retptr) + 4, 0)?;
-                    state.write_u32(guest_memory, u64::from(retptr) + 8, err_h)?;
+                    return_bytes[0..4].copy_from_slice(&1u32.to_le_bytes());
+                    return_bytes[8..12].copy_from_slice(&err_h.to_le_bytes());
                 }
+                state.write_guest(guest_memory, u64::from(retptr), &return_bytes)?;
                 Ok(TerminalEffectResult::Unit)
             }
             Self::StreamDropOutput | Self::StreamDropInput | Self::ErrorDrop => {
@@ -236,8 +240,10 @@ impl WasiP2Op {
             Self::WallNow => {
                 let retptr = scalar_u32(args, 0)?;
                 let (_, wall) = wasi_clock_now(state.clock.as_ref(), 0)?;
-                state.write_u64(guest_memory, u64::from(retptr), wall / 1_000_000_000)?;
-                state.write_u64(guest_memory, u64::from(retptr) + 8, wall % 1_000_000_000)?;
+                let mut datetime_bytes = [0u8; 16];
+                datetime_bytes[0..8].copy_from_slice(&(wall / 1_000_000_000).to_le_bytes());
+                datetime_bytes[8..16].copy_from_slice(&(wall % 1_000_000_000).to_le_bytes());
+                state.write_guest(guest_memory, u64::from(retptr), &datetime_bytes)?;
                 Ok(TerminalEffectResult::Unit)
             }
             Self::PollableBlock => {
@@ -485,20 +491,22 @@ impl WasiP2Op {
                 let path_ptr = scalar_u32(args, 1)?;
                 let path_len = scalar_u32(args, 2)?;
                 let retptr = scalar_u32(args, 3)?;
-                let mut tmp = vec![0u8; 4096];
+                let mut readlink_buffer = [0u8; 4096];
                 match read_guest_utf8(state, guest_memory, path_ptr, path_len)
-                    .and_then(|p| fs::path_readlink(state, dir_desc, &p, &mut tmp))
+                    .and_then(|p| fs::path_readlink(state, dir_desc, &p, &mut readlink_buffer))
                 {
                     Ok(n) => {
-                        tmp.truncate(n);
-                        let ptr = state.cabi_alloc(tmp, 1)?;
-                        state.write_u32(guest_memory, u64::from(retptr), 0)?;
-                        state.write_u32(guest_memory, u64::from(retptr) + 4, ptr)?;
-                        state.write_u32(guest_memory, u64::from(retptr) + 8, n as u32)?;
+                        let ptr = state.cabi_alloc(readlink_buffer[..n].to_vec(), 1)?;
+                        let mut return_bytes = [0u8; 12];
+                        return_bytes[4..8].copy_from_slice(&ptr.to_le_bytes());
+                        return_bytes[8..12].copy_from_slice(&(n as u32).to_le_bytes());
+                        state.write_guest(guest_memory, u64::from(retptr), &return_bytes)?;
                     }
                     Err(e) => {
-                        state.write_u32(guest_memory, u64::from(retptr), 1)?;
-                        state.write_u32(guest_memory, u64::from(retptr) + 4, wasi_to_p2_err(e))?;
+                        let mut return_bytes = [0u8; 8];
+                        return_bytes[0..4].copy_from_slice(&1u32.to_le_bytes());
+                        return_bytes[4..8].copy_from_slice(&wasi_to_p2_err(e).to_le_bytes());
+                        state.write_guest(guest_memory, u64::from(retptr), &return_bytes)?;
                     }
                 }
                 Ok(TerminalEffectResult::Unit)
@@ -565,11 +573,12 @@ impl WasiP2Op {
                         };
                         let name_len = name.len() as u32;
                         let name_ptr = state.cabi_alloc(name.into_bytes(), 1)?;
-                        state.write_u32(guest_memory, u64::from(retptr), 0)?;
-                        state.write_u32(guest_memory, u64::from(retptr) + 4, 1)?;
-                        state.write_u32(guest_memory, u64::from(retptr) + 8, p2_dtype)?;
-                        state.write_u32(guest_memory, u64::from(retptr) + 12, name_ptr)?;
-                        state.write_u32(guest_memory, u64::from(retptr) + 16, name_len)?;
+                        let mut return_bytes = [0u8; 20];
+                        return_bytes[4..8].copy_from_slice(&1u32.to_le_bytes());
+                        return_bytes[8..12].copy_from_slice(&p2_dtype.to_le_bytes());
+                        return_bytes[12..16].copy_from_slice(&name_ptr.to_le_bytes());
+                        return_bytes[16..20].copy_from_slice(&name_len.to_le_bytes());
+                        state.write_guest(guest_memory, u64::from(retptr), &return_bytes)?;
                     }
                     Err(e) => {
                         state.write_u32(guest_memory, u64::from(retptr), 1)?;
@@ -602,17 +611,12 @@ fn write_p2_unit_result(
     retptr: u32,
     res: Result<(), i32>,
 ) -> Result<(), TerminalEffectRejection> {
-    match res {
-        Ok(()) => {
-            state.write_u32(guest_memory, u64::from(retptr), 0)?;
-            state.write_u32(guest_memory, u64::from(retptr) + 4, 0)?;
-        }
-        Err(e) => {
-            state.write_u32(guest_memory, u64::from(retptr), 1)?;
-            state.write_u32(guest_memory, u64::from(retptr) + 4, wasi_to_p2_err(e))?;
-        }
+    let mut return_bytes = [0u8; 8];
+    if let Err(e) = res {
+        return_bytes[0..4].copy_from_slice(&1u32.to_le_bytes());
+        return_bytes[4..8].copy_from_slice(&wasi_to_p2_err(e).to_le_bytes());
     }
-    Ok(())
+    state.write_guest(guest_memory, u64::from(retptr), &return_bytes)
 }
 
 fn write_p2_stat(
@@ -627,23 +631,26 @@ fn write_p2_stat(
         WASI_FILETYPE_REGULAR_FILE => 6u64,
         _ => 0u64,
     };
-    let mut words = [0u64; 14];
-    words[0] = 0;
-    words[1] = p2_ft;
-    words[2] = st.nlink;
-    words[3] = st.size;
-    words[4] = 1;
-    words[5] = st.atime_ns / 1_000_000_000;
-    words[6] = st.atime_ns % 1_000_000_000;
-    words[7] = 1;
-    words[8] = st.mtime_ns / 1_000_000_000;
-    words[9] = st.mtime_ns % 1_000_000_000;
-    words[10] = 1;
-    words[11] = st.ctime_ns / 1_000_000_000;
-    words[12] = st.ctime_ns % 1_000_000_000;
-    let mut bytes = Vec::with_capacity(14 * 8);
-    for w in words {
-        bytes.extend_from_slice(&w.to_le_bytes());
+    let words = [
+        0,
+        p2_ft,
+        st.nlink,
+        st.size,
+        1,
+        st.atime_ns / 1_000_000_000,
+        st.atime_ns % 1_000_000_000,
+        1,
+        st.mtime_ns / 1_000_000_000,
+        st.mtime_ns % 1_000_000_000,
+        1,
+        st.ctime_ns / 1_000_000_000,
+        st.ctime_ns % 1_000_000_000,
+        0,
+    ];
+    let mut bytes = [0u8; 14 * 8];
+    for (word_index, word) in words.into_iter().enumerate() {
+        let byte_offset = word_index * 8;
+        bytes[byte_offset..byte_offset + 8].copy_from_slice(&word.to_le_bytes());
     }
     state.write_guest(guest_memory, u64::from(retptr), &bytes)
 }
