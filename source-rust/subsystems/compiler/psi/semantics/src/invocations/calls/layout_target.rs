@@ -25,6 +25,10 @@ pub fn snapshot_fields(
     use application_identity::type_identity::vocabulary::{Label, NameForm, OwnerForm};
     use language_core::bundled_files::core_revision;
 
+    use std::sync::OnceLock;
+
+    static OWNER_FACTS: OnceLock<String> = OnceLock::new();
+    static OWNER_ENTRY: OnceLock<String> = OnceLock::new();
     let owner = |path| {
         compound(
             NameForm::Nominal,
@@ -40,10 +44,7 @@ pub fn snapshot_fields(
         .ok_or("target snapshot has no checked declaration")?;
     let text = |id| module.identities.text(id);
     if checked.execution != CheckedBoundaryExecution::LayoutTargetFacts
-        || text(boundary.owner.identity()) != Some(owner("layout_target_facts").as_str())
         || checked.source.machine != boundary.owner
-        || text(checked.source.state.identity())
-            != Some(owner("layout_target_facts::entry").as_str())
         || checked.source.contract == [0; 32]
         || checked.service_declaration != checked.source.contract
         || boundary.identity != checked.source.callable
@@ -54,6 +55,18 @@ pub fn snapshot_fields(
         || boundary.numeric_intrinsic.is_some()
         || boundary.kind != BoundaryRequirementKind::Machine
         || boundary.completion != BoundaryCompletion::NormalReturn
+        || text(boundary.owner.identity())
+            != Some(
+                OWNER_FACTS
+                    .get_or_init(|| owner("layout_target_facts"))
+                    .as_str(),
+            )
+        || text(checked.source.state.identity())
+            != Some(
+                OWNER_ENTRY
+                    .get_or_init(|| owner("layout_target_facts::entry"))
+                    .as_str(),
+            )
     {
         return Err("layout target snapshot differs from its sealed core declaration");
     }
@@ -111,13 +124,13 @@ pub fn snapshot_fields(
     else {
         return Err("layout target snapshot result has no fields");
     };
-    if text(record.declaration_identity) != Some("toolchain::LayoutTargetFacts")
-        || fields.len() != 4
+    if fields.len() != 4
+        || !record.is_copyable()
+        || !result.qualifications.is_empty()
+        || text(record.declaration_identity) != Some("toolchain::LayoutTargetFacts")
         || fields.iter().any(|field| {
             field.relevance != language_core::BindingRelevance::Relevant || field.storage.is_some()
         })
-        || !record.is_copyable()
-        || !result.qualifications.is_empty()
     {
         return Err("layout target snapshot requires the core LayoutTargetFacts result");
     }

@@ -1,0 +1,123 @@
+// 1:1 port of `invocations/calls/call_composition.rs` and
+// `invocations/calls/layout_target.rs`:
+// Boundary buffer capacity & stored-view presentation rules, and sealed
+// `LayoutTargetFacts` boundary snapshot contract verification.
+
+public const ACCESS_SHARED: u64 = 0u64;
+public const ACCESS_MUTABLE: u64 = 1u64;
+public const ACCESS_OWNED: u64 = 2u64;
+
+public const CARRIER_OTHER: u64 = 0u64;
+public const CARRIER_BOUNDED_OWNED: u64 = 1u64;
+public const CARRIER_BORROWED_SHARED: u64 = 2u64;
+public const CARRIER_BORROWED_MUTABLE: u64 = 3u64;
+
+public const SNAPSHOT_OK: u64 = 0u64;
+public const SNAPSHOT_ERR_DECLARATION: u64 = 1u64;
+public const SNAPSHOT_ERR_CONTRACT: u64 = 2u64;
+public const SNAPSHOT_ERR_PARAMS: u64 = 3u64;
+public const SNAPSHOT_ERR_INPUT: u64 = 4u64;
+public const SNAPSHOT_ERR_RESULT: u64 = 5u64;
+public const SNAPSHOT_ERR_FIELDS: u64 = 6u64;
+
+public data CapacityLookup [copy] {
+    found: bool;
+    capacity: u64;
+}
+
+// 1:1 with `stored_view_field_presentation` in `call_composition.rs`.
+public machine allows_stored_view_field_presentation(
+    arg_access: u64,
+    expected_access: u64,
+    expected_has_projected_quals: bool,
+    path_empty: bool,
+    expected_is_shared_byte_view: bool,
+    field_carrier: u64
+) -> bool {
+    arg_access == ACCESS_SHARED && expected_access == ACCESS_SHARED && !expected_has_projected_quals && !path_empty && expected_is_shared_byte_view
+        && field_carrier == CARRIER_BORROWED_SHARED
+}
+
+// 1:1 with `inline_byte_field_capacity` (`boundary_buffer_capacity` &
+// `shared_boundary_buffer_capacity`) in `call_composition.rs`.
+public machine resolve_inline_byte_field_capacity(
+    requested_access: u64,
+    arg_access: u64,
+    expected_access: u64,
+    expected_has_quals: bool,
+    expected_has_projected_quals: bool,
+    expected_is_borrowed_view: bool,
+    path_empty: bool,
+    root_carrier: u64,
+    root_capacity: u64,
+    field_carrier: u64,
+    field_capacity: u64,
+    field_has_predicates: bool
+) -> CapacityLookup {
+    let header_ok: bool = arg_access == requested_access && expected_access == requested_access && !expected_has_quals && !expected_has_projected_quals
+        && expected_is_borrowed_view;
+    transition !header_ok {
+        true -> CapacityLookup { found: false, capacity: 0u64 },
+        false -> {
+            transition path_empty {
+                true -> {
+                    transition requested_access == ACCESS_SHARED && root_carrier == CARRIER_BOUNDED_OWNED {
+                        true -> CapacityLookup { found: true, capacity: root_capacity },
+                        false -> CapacityLookup { found: false, capacity: 0u64 }
+                    }
+                },
+                false -> {
+                    transition requested_access != ACCESS_SHARED && field_has_predicates {
+                        true -> CapacityLookup { found: false, capacity: 0u64 },
+                        false -> {
+                            transition field_carrier == CARRIER_BOUNDED_OWNED {
+                                true -> CapacityLookup { found: true, capacity: field_capacity },
+                                false -> CapacityLookup { found: false, capacity: 0u64 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with `snapshot_fields` contract & shape gates in `layout_target.rs`.
+public machine validate_layout_target_snapshot(
+    sealed_decl_matches: bool,
+    pure_contract_matches: bool,
+    single_structural_param: bool,
+    input_is_shared_opaque_target: bool,
+    result_is_copyable_packed_4_fields: bool,
+    all_fields_relevant_and_typed: bool
+) -> u64 {
+    transition !sealed_decl_matches {
+        true -> SNAPSHOT_ERR_DECLARATION,
+        false -> {
+            transition !pure_contract_matches {
+                true -> SNAPSHOT_ERR_CONTRACT,
+                false -> {
+                    transition !single_structural_param {
+                        true -> SNAPSHOT_ERR_PARAMS,
+                        false -> {
+                            transition !input_is_shared_opaque_target {
+                                true -> SNAPSHOT_ERR_INPUT,
+                                false -> {
+                                    transition !result_is_copyable_packed_4_fields {
+                                        true -> SNAPSHOT_ERR_RESULT,
+                                        false -> {
+                                            transition !all_fields_relevant_and_typed {
+                                                true -> SNAPSHOT_ERR_FIELDS,
+                                                false -> SNAPSHOT_OK
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
