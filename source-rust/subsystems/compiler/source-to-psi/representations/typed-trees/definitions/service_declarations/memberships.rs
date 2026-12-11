@@ -35,6 +35,9 @@ impl<'program> ServiceMemberships<'program> {
             .signature_contracts
             .span(contracts)
             .ok_or("method membership contract span does not resolve")?;
+        if contracts.is_empty() {
+            return Ok(Vec::new());
+        }
         let (substitutions, starts) = scope.map_or((&[][..], &[][..]), |scope| {
             (
                 scope.substitutions.as_slice(),

@@ -1,0 +1,112 @@
+// Requirement-based tests for `source/subsystems/compiler/source-to-psi/representations/typed-trees/service_memberships_and_projection/`.
+
+use service_memberships_and_projection.omg as smp;
+
+public trait ServiceMembershipsAndProjectionTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_membership_subject_and_relevant_formals()
+    satisfies ServiceMembershipsAndProjectionTests::run
+    crashes? Trap
+    terminates?
+{
+    // Requires + Input -> Input (1); Ensures + NormalResult -> NormalResult (2); Ensures + Input -> NormalInput (3).
+    require_true(|smp|::classify_membership_subject(1u8, 1u8) == 1u8);
+    require_true(|smp|::classify_membership_subject(2u8, 2u8) == 2u8);
+    require_true(|smp|::classify_membership_subject(2u8, 1u8) == 3u8);
+    // Negative cases fail closed (0).
+    require_true(|smp|::classify_membership_subject(1u8, 2u8) == 0u8);
+    require_true(|smp|::classify_membership_subject(0u8, 1u8) == 0u8);
+    require_true(|smp|::classify_membership_subject(2u8, 0u8) == 0u8);
+
+    // Erased formals do not advance relevant formal ordinals and cannot be selected.
+    let formals: [|smp|::FormalRow; 4] = [
+        |smp|::FormalRow { symbol: 10u32, is_erased: true },
+        |smp|::FormalRow { symbol: 20u32, is_erased: false },
+        |smp|::FormalRow { symbol: 30u32, is_erased: true },
+        |smp|::FormalRow { symbol: 40u32, is_erased: false }
+    ];
+    require_true(|smp|::relevant_formal_ordinal(@formals[..], 20u32) == 0u64);
+    require_true(|smp|::relevant_formal_ordinal(@formals[..], 40u32) == 1u64);
+    require_true(|smp|::relevant_formal_ordinal(@formals[..], 10u32) == 4u64);
+    require_true(|smp|::relevant_formal_ordinal(@formals[..], 99u32) == 4u64);
+}
+
+machine test_live_traits_inherited_requirements_and_scope_checks()
+    satisfies ServiceMembershipsAndProjectionTests::run
+    crashes? Trap
+    terminates?
+{
+    // Stale (non-live) arena rows for symbol 10 must not cause ambiguity; duplicate live rows for symbol 20 must.
+    let traits: [|smp|::TraitRosterRow; 5] = [
+        |smp|::TraitRosterRow { symbol: 10u32, is_boundary: true, in_live_roster: false },
+        |smp|::TraitRosterRow { symbol: 10u32, is_boundary: true, in_live_roster: true },
+        |smp|::TraitRosterRow { symbol: 20u32, is_boundary: true, in_live_roster: true },
+        |smp|::TraitRosterRow { symbol: 20u32, is_boundary: true, in_live_roster: true },
+        |smp|::TraitRosterRow { symbol: 30u32, is_boundary: false, in_live_roster: false }
+    ];
+    let u10: |smp|::UniqueTraitOutcome = |smp|::classify_live_trait_by_symbol(@traits[..], 10u32);
+    let u20: |smp|::UniqueTraitOutcome = |smp|::classify_live_trait_by_symbol(@traits[..], 20u32);
+    let u30: |smp|::UniqueTraitOutcome = |smp|::classify_live_trait_by_symbol(@traits[..], 30u32);
+    let u0: |smp|::UniqueTraitOutcome = |smp|::classify_live_trait_by_symbol(@traits[..], 0u32);
+
+    require_true(u10.status == 1u8 && u10.first_index == 1u64);
+    require_true(u20.status == 2u8 && u20.first_index == 2u64);
+    require_true(u30.status == 0u8);
+    require_true(u0.status == 0u8);
+
+    // Inherited requirement correspondence: exact unique match vs ambiguous key vs wrong symbol.
+    let reqs: [|smp|::InheritedRequirementRow; 3] = [
+        |smp|::InheritedRequirementRow {
+            package_id: 1u32,
+            callable_id: 100u32,
+            declaring_trait: 10u32,
+            member_symbol: 101u32
+        },
+        |smp|::InheritedRequirementRow {
+            package_id: 1u32,
+            callable_id: 200u32,
+            declaring_trait: 20u32,
+            member_symbol: 201u32
+        },
+        |smp|::InheritedRequirementRow {
+            package_id: 1u32,
+            callable_id: 200u32,
+            declaring_trait: 21u32,
+            member_symbol: 202u32
+        }
+    ];
+    require_true(|smp|::has_unique_inherited_requirement(@reqs[..], 1u32, 100u32, 101u32));
+    require_true(!|smp|::has_unique_inherited_requirement(@reqs[..], 1u32, 100u32, 999u32));
+    require_true(!|smp|::has_unique_inherited_requirement(@reqs[..], 1u32, 200u32, 201u32));
+    require_true(!|smp|::has_unique_inherited_requirement(@reqs[..], 2u32, 100u32, 101u32));
+
+    // Scope insertion: cycle (3), duplicate same application (1), conflicting application (2), fresh insert (0).
+    let active: [u32; 2] = [10u32, 11u32];
+    let collected: [|smp|::ScopeEntry; 2] = [
+        |smp|::ScopeEntry { trait_symbol: 10u32, application_id: 500u32 },
+        |smp|::ScopeEntry { trait_symbol: 12u32, application_id: 600u32 }
+    ];
+    require_true(|smp|::check_scope_insertion(@active[..], @collected[..], 11u32, 700u32) == 3u8);
+    require_true(|smp|::check_scope_insertion(@active[..], @collected[..], 12u32, 600u32) == 1u8);
+    require_true(|smp|::check_scope_insertion(@active[..], @collected[..], 12u32, 601u32) == 2u8);
+    require_true(|smp|::check_scope_insertion(@active[..], @collected[..], 13u32, 700u32) == 0u8);
+}

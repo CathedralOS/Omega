@@ -1,0 +1,8 @@
+use service_memberships_and_projection_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_service_memberships_and_projection" };
+    _ = builder.tests.group::<|tests|::ServiceMembershipsAndProjectionTests::run>();
+}
