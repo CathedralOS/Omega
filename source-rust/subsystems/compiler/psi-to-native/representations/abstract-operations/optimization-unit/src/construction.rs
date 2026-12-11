@@ -1052,6 +1052,10 @@ pub(super) fn collect_places(operation: &AbstractOperation, places: &mut Vec<Pla
         | O::ByteSequenceRead { source, .. } => {
             places.push(source.place);
         }
+        O::RegisterAccess {
+            event: terminal_psi::RegisterAccessEvent::PrefetchRead { source, .. },
+            ..
+        } => places.push(*source),
         O::ByteSequenceWrite { destination, .. } => {
             places.push(destination.place);
         }

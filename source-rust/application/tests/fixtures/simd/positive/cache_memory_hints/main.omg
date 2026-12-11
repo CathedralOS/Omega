@@ -1,6 +1,7 @@
 use {system}/arch/cache_memory.omg as hints;
 use {system}/simd/f32x8.omg as floats;
 use {system}/simd/u8x16.omg as bytes;
+use {system}/simd/simd.omg;
 use {omega}/language/core/float/float.omg as flt;
 
 public machine main() crashes? Trap {
@@ -18,8 +19,8 @@ public machine main() crashes? Trap {
         0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ];
     mutable float_output: [f32; 8] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
-    let bytes_value = |bytes|::load(@input);
-    let floats_value = |floats|::load(@float_input);
+    let bytes_value: |simd|::Lanes<u8, 16> = |bytes|::load(@input);
+    let floats_value: |simd|::Lanes<f32, 8> = |floats|::load(@float_input);
     |hints|::prefetch_read_t0("temporal");
     |hints|::prefetch_read_nta("streaming");
     |hints|::cpu_pause();

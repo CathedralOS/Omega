@@ -1334,9 +1334,11 @@ pub fn x86_64_register_constraint_catalog(
         crate::X86_64_STREAMING_COPY,
         super::operand_lane(5, 3),
     );
-    streaming_copy
-        .clobbers
-        .extend(view("ymm0").units.iter().copied());
+    for name in ["xmm0", "xmm1"] {
+        streaming_copy
+            .clobbers
+            .extend(view(name).units.iter().copied());
+    }
     constraints.push(streaming_copy);
     constraints.push(condition_clobbering_row(
         RegisterConstraintId(0),

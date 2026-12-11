@@ -5067,7 +5067,8 @@ fn streaming_copy_encodes_non_temporal_pairs() {
     let encoded = encode_aarch64_selected_form(physical, kind, alternative, &operands).unwrap();
     assert_eq!(encoded.bytes().len(), 104);
     let pairs: Vec<_> = encoded.bytes()[16..32]
-        .as_chunks::<4>().0
+        .as_chunks::<4>()
+        .0
         .iter()
         .map(|word| u32::from_le_bytes(*word))
         .collect();

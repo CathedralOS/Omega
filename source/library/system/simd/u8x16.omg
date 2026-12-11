@@ -1,12 +1,17 @@
-use simd/mask.omg as mask;
-use simd/simd.omg as simd;
+use simd/mask.omg;
+use simd/simd.omg;
 use {omega}/language/core/hardware/cache_memory.omg as hints;
 
-public machine load(source: @[u8; 16]) -> |simd|::Lanes<u8, 16> {
+public machine load(
+    source: @[u8; 16]
+) -> |simd|::Lanes<u8, 16> {
     |simd|::Lanes { values: $source }
 }
 
-public machine store(destination: @mutable [u8; 16], value: @|simd|::Lanes<u8, 16>) {
+public machine store(
+    destination: @mutable [u8; 16],
+    value: @|simd|::Lanes<u8, 16>
+) {
     $destination = value.values;
 }
 
@@ -18,45 +23,66 @@ public machine store_stream(
     |hints|::store_stream_u8x16(destination, @value.values);
 }
 
-public machine wrapping_add(left: @|simd|::Lanes<u8, 16>, right: @|simd|::Lanes<u8, 16>) -> |simd|::Lanes<u8, 16> {
+public machine wrapping_add(
+    left: @|simd|::Lanes<u8, 16>,
+    right: @|simd|::Lanes<u8, 16>
+) -> |simd|::Lanes<u8, 16> {
     mutable values: [u8; 16];
     asm { vpaddb values, left.values, right.values }
     |simd|::Lanes { values: values }
 }
 
-public machine bit_xor(left: @|simd|::Lanes<u8, 16>, right: @|simd|::Lanes<u8, 16>) -> |simd|::Lanes<u8, 16> {
+public machine bit_xor(
+    left: @|simd|::Lanes<u8, 16>,
+    right: @|simd|::Lanes<u8, 16>
+) -> |simd|::Lanes<u8, 16> {
     mutable values: [u8; 16];
     asm { vpxor values, left.values, right.values }
     |simd|::Lanes { values: values }
 }
 
-public machine shuffle_bytes(table: @|simd|::Lanes<u8, 16>, indices: @|simd|::Lanes<u8, 16>) -> |simd|::Lanes<u8, 16> {
+public machine shuffle_bytes(
+    table: @|simd|::Lanes<u8, 16>,
+    indices: @|simd|::Lanes<u8, 16>
+) -> |simd|::Lanes<u8, 16> {
     mutable values: [u8; 16];
     asm { vpshufb values, table.values, indices.values }
     |simd|::Lanes { values: values }
 }
 
-public machine bit_or(left: @|simd|::Lanes<u8, 16>, right: @|simd|::Lanes<u8, 16>) -> |simd|::Lanes<u8, 16> {
+public machine bit_or(
+    left: @|simd|::Lanes<u8, 16>,
+    right: @|simd|::Lanes<u8, 16>
+) -> |simd|::Lanes<u8, 16> {
     mutable values: [u8; 16];
     asm { vpor values, left.values, right.values }
     |simd|::Lanes { values: values }
 }
 
-public machine bit_and(left: @|simd|::Lanes<u8, 16>, right: @|simd|::Lanes<u8, 16>) -> |simd|::Lanes<u8, 16> {
+public machine bit_and(
+    left: @|simd|::Lanes<u8, 16>,
+    right: @|simd|::Lanes<u8, 16>
+) -> |simd|::Lanes<u8, 16> {
     mutable values: [u8; 16];
     asm { vpand_u8x16 values, left.values, right.values }
     |simd|::Lanes { values: values }
 }
 
 // Unsigned 8-bit rounding average: (left[i] + right[i] + 1) >> 1.
-public machine avg(left: @|simd|::Lanes<u8, 16>, right: @|simd|::Lanes<u8, 16>) -> |simd|::Lanes<u8, 16> {
+public machine avg(
+    left: @|simd|::Lanes<u8, 16>,
+    right: @|simd|::Lanes<u8, 16>
+) -> |simd|::Lanes<u8, 16> {
     mutable values: [u8; 16];
     asm { vpavgb values, left.values, right.values }
     |simd|::Lanes { values: values }
 }
 
 // 8-lane unsigned 8-bit rounding average: (left[i] + right[i] + 1) >> 1.
-public machine avg_u8x8(left: @[u8; 8], right: @[u8; 8]) -> [u8; 8] {
+public machine avg_u8x8(
+    left: @[u8; 8],
+    right: @[u8; 8]
+) -> [u8; 8] {
     mutable values: [u8; 8];
     asm { vpavgb_u8x8 values, left, right }
     values
@@ -64,17 +90,37 @@ public machine avg_u8x8(left: @[u8; 8], right: @[u8; 8]) -> [u8; 8] {
 
 // --- Portable SIMD operations (std::simd parity + zero-filling shifts) ---
 
-public machine splat(value: u8) -> |simd|::Lanes<u8, 16> {
+public machine splat(
+    value: u8
+) -> |simd|::Lanes<u8, 16> {
     |simd|::Lanes {
         values: [
-            value, value, value, value, value, value, value, value,
-            value, value, value, value, value, value, value, value
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value
         ]
     }
 }
 
-public machine from_slice(source: @[u8], offset: u64) -> |simd|::Lanes<u8, 16>
-requires source.length >= 16u64 && offset <= source.length - 16u64 {
+public machine from_slice(
+    source: @[u8],
+    offset: u64
+) -> |simd|::Lanes<u8, 16>
+    requires source.length >= 16u64 && offset <= source.length - 16u64
+{
     let raw: @[u8; 16] = @source[offset..(offset + 16u64)] as @[u8; 16];
     |simd|::Lanes { values: $raw }
 }
@@ -84,15 +130,32 @@ public machine store_slice(
     offset: u64,
     value: @|simd|::Lanes<u8, 16>
 )
-requires destination.length >= 16u64 && offset <= destination.length - 16u64 {
+    requires destination.length >= 16u64 && offset <= destination.length - 16u64
+{
     let raw: @mutable [u8; 16] = @mutable destination[offset..(offset + 16u64)] as @mutable [u8; 16];
     $raw = value.values;
 }
 
-public machine bit_not(input: @|simd|::Lanes<u8, 16>) -> |simd|::Lanes<u8, 16> {
+public machine bit_not(
+    input: @|simd|::Lanes<u8, 16>
+) -> |simd|::Lanes<u8, 16> {
     let ones: [u8; 16] = [
-        255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
-        255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8
+        255u8,
+        255u8,
+        255u8,
+        255u8,
+        255u8,
+        255u8,
+        255u8,
+        255u8,
+        255u8,
+        255u8,
+        255u8,
+        255u8,
+        255u8,
+        255u8,
+        255u8,
+        255u8
     ];
     mutable values: [u8; 16];
     asm { vpxor values, input.values, ones }
@@ -165,8 +228,22 @@ public machine cmp_gt(
     right: @|simd|::Lanes<u8, 16>
 ) -> |mask|::Mask<u8, 16> {
     let bias: [u8; 16] = [
-        128u8, 128u8, 128u8, 128u8, 128u8, 128u8, 128u8, 128u8,
-        128u8, 128u8, 128u8, 128u8, 128u8, 128u8, 128u8, 128u8
+        128u8,
+        128u8,
+        128u8,
+        128u8,
+        128u8,
+        128u8,
+        128u8,
+        128u8,
+        128u8,
+        128u8,
+        128u8,
+        128u8,
+        128u8,
+        128u8,
+        128u8,
+        128u8
     ];
     mutable biased_left: [u8; 16];
     mutable biased_right: [u8; 16];
@@ -240,15 +317,23 @@ public machine swizzle_dyn(
     shuffle_bytes(table, indices)
 }
 
-machine shift_left_index(lane: u64, count: u64) -> u8
-requires lane < 16u64 {
+machine shift_left_index(
+    lane: u64,
+    count: u64
+) -> u8
+    requires lane < 16u64
+{
     transition count >= 16u64 {
         true -> (128u8),
         false -> check_sum(lane, count)
     }
 
-    machine check_sum(lane: u64, count: u64) -> u8
-    requires lane < 16u64 && count < 16u64 {
+    machine check_sum(
+        lane: u64,
+        count: u64
+    ) -> u8
+        requires lane < 16u64 && count < 16u64
+    {
         let sum: u64 = lane + count;
         transition sum < 16u64 {
             true -> (sum as u8),
@@ -257,15 +342,23 @@ requires lane < 16u64 {
     }
 }
 
-machine shift_right_index(lane: u64, count: u64) -> u8
-requires lane < 16u64 {
+machine shift_right_index(
+    lane: u64,
+    count: u64
+) -> u8
+    requires lane < 16u64
+{
     transition count >= 16u64 {
         true -> (128u8),
         false -> check_diff(lane, count)
     }
 
-    machine check_diff(lane: u64, count: u64) -> u8
-    requires lane < 16u64 && count < 16u64 {
+    machine check_diff(
+        lane: u64,
+        count: u64
+    ) -> u8
+        requires lane < 16u64 && count < 16u64
+    {
         transition lane >= count {
             true -> ((lane - count) as u8),
             false -> (128u8)
@@ -331,7 +424,8 @@ public machine shift_elements_right(
 public machine shift_elements_left_const<const Count: u64>(
     input: @|simd|::Lanes<u8, 16>
 ) -> |simd|::Lanes<u8, 16>
-requires Count < 16u64 {
+    requires Count < 16u64
+{
     mutable out: [u8; 16];
     asm { vpsrldq out, input.values, Count }
     |simd|::Lanes { values: out }
@@ -341,7 +435,8 @@ requires Count < 16u64 {
 public machine shift_elements_right_const<const Count: u64>(
     input: @|simd|::Lanes<u8, 16>
 ) -> |simd|::Lanes<u8, 16>
-requires Count < 16u64 {
+    requires Count < 16u64
+{
     mutable out: [u8; 16];
     asm { vpslldq out, input.values, Count }
     |simd|::Lanes { values: out }
@@ -353,7 +448,8 @@ public machine align_right_const<const Count: u64>(
     high: @|simd|::Lanes<u8, 16>,
     low: @|simd|::Lanes<u8, 16>
 ) -> |simd|::Lanes<u8, 16>
-requires Count < 16u64 {
+    requires Count < 16u64
+{
     mutable out: [u8; 16];
     asm { vpalignr out, high.values, low.values, Count }
     |simd|::Lanes { values: out }
@@ -365,7 +461,8 @@ public machine ext<const Imm: u64>(
     lo: @|simd|::Lanes<u8, 16>,
     hi: @|simd|::Lanes<u8, 16>
 ) -> |simd|::Lanes<u8, 16>
-requires Imm < 16u64 {
+    requires Imm < 16u64
+{
     mutable out: [u8; 16];
     asm { vpalignr out, hi.values, lo.values, Imm }
     |simd|::Lanes { values: out }
@@ -375,7 +472,8 @@ requires Imm < 16u64 {
 public machine rotate_elements_left_const<const Count: u64>(
     input: @|simd|::Lanes<u8, 16>
 ) -> |simd|::Lanes<u8, 16>
-requires Count < 16u64 {
+    requires Count < 16u64
+{
     mutable out: [u8; 16];
     asm { vpalignr out, input.values, input.values, Count }
     |simd|::Lanes { values: out }
@@ -385,7 +483,8 @@ requires Count < 16u64 {
 public machine rotate_elements_right_const<const Count: u64>(
     input: @|simd|::Lanes<u8, 16>
 ) -> |simd|::Lanes<u8, 16>
-requires Count < 16u64 {
+    requires Count < 16u64
+{
     transition Count {
         0u64 -> (|simd|::Lanes { values: input.values }),
         1u64 -> align_right_const::<15u64>(input, input),
@@ -462,25 +561,33 @@ public machine rotate_elements_right(
     |simd|::Lanes { values: out }
 }
 
-public machine reduce_sum(input: @|simd|::Lanes<u8, 16>) -> u8 {
+public machine reduce_sum(
+    input: @|simd|::Lanes<u8, 16>
+) -> u8 {
     mutable out: [u32; 1];
     asm { vaddv_u8x16 out, input.values }
     (out[0] & 255u32) as u8
 }
 
-public machine reduce_min(input: @|simd|::Lanes<u8, 16>) -> u8 {
+public machine reduce_min(
+    input: @|simd|::Lanes<u8, 16>
+) -> u8 {
     mutable out: [u32; 1];
     asm { vuminv_u8x16 out, input.values }
     (out[0] & 255u32) as u8
 }
 
-public machine reduce_max(input: @|simd|::Lanes<u8, 16>) -> u8 {
+public machine reduce_max(
+    input: @|simd|::Lanes<u8, 16>
+) -> u8 {
     mutable out: [u32; 1];
     asm { vumaxv_u8x16 out, input.values }
     (out[0] & 255u32) as u8
 }
 
-public machine reduce_and(input: @|simd|::Lanes<u8, 16>) -> u8 {
+public machine reduce_and(
+    input: @|simd|::Lanes<u8, 16>
+) -> u8 {
     let a0: u8 = input.values[0] & input.values[1];
     let a1: u8 = input.values[2] & input.values[3];
     let a2: u8 = input.values[4] & input.values[5];
@@ -496,7 +603,9 @@ public machine reduce_and(input: @|simd|::Lanes<u8, 16>) -> u8 {
     (b0 & b1) & (b2 & b3)
 }
 
-public machine reduce_or(input: @|simd|::Lanes<u8, 16>) -> u8 {
+public machine reduce_or(
+    input: @|simd|::Lanes<u8, 16>
+) -> u8 {
     let a0: u8 = input.values[0] | input.values[1];
     let a1: u8 = input.values[2] | input.values[3];
     let a2: u8 = input.values[4] | input.values[5];
@@ -512,7 +621,9 @@ public machine reduce_or(input: @|simd|::Lanes<u8, 16>) -> u8 {
     (b0 | b1) | (b2 | b3)
 }
 
-public machine reduce_xor(input: @|simd|::Lanes<u8, 16>) -> u8 {
+public machine reduce_xor(
+    input: @|simd|::Lanes<u8, 16>
+) -> u8 {
     let a0: u8 = input.values[0] ^ input.values[1];
     let a1: u8 = input.values[2] ^ input.values[3];
     let a2: u8 = input.values[4] ^ input.values[5];

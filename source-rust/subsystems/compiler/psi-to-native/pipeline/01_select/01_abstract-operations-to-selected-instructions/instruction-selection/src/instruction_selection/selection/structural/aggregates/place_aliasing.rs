@@ -2019,6 +2019,10 @@ fn instruction_mentions_place(row: &LegalizedScalarInstruction, target: PlaceId)
         Kind::StoreStructuralField {
             destination, value, ..
         } => destination.place() == target || *value == target,
+        Kind::RegisterAccess {
+            event: terminal_psi::RegisterAccessEvent::PrefetchRead { source, .. },
+            ..
+        } => *source == target,
         Kind::PrimitiveScalarRead { source, .. }
         | Kind::StructuralCaseMembership { source, .. } => *source == target,
         Kind::StructuralScalarFieldRead { source, .. }

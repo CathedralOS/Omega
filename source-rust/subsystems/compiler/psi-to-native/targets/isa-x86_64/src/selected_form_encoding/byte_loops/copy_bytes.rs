@@ -102,9 +102,8 @@ fn request(
 
 fn encode_streaming_bytes(regs: [u8; 5]) -> Result<Vec<u8>, Error> {
     use crate::selected_form_encoding::emit::{
-        append_jcc_rel32, append_jmp_rel32, assemble_labeled_stream,
+        append_base_displacement, append_jcc_rel32, append_jmp_rel32, assemble_labeled_stream,
     };
-    use crate::x86_64_encoding::packed_integer::Instruction as Vex;
 
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum Label {
@@ -121,40 +120,27 @@ fn encode_streaming_bytes(regs: [u8; 5]) -> Result<Vec<u8>, Error> {
     let [src, dst, count, _, _] = regs;
     let cmp_count = |value| [rex64(0, 0, count), 0x83, modrm(3, 7, count), value];
     let test_alignment = |mask| [rex(false, 0, 0, dst), 0xf6, modrm(3, 0, dst), mask];
+    // Hosted x86-64 promises SSE2. The 32-byte store uses two XMM lanes
+    // so it can retain the non-temporal hint without an AVX requirement.
+    let memory = |bytes: &mut Vec<u8>, prefix, opcode, register, base, displacement| {
+        if let Some(prefix) = prefix {
+            bytes.push(prefix);
+        }
+        let prefix = rex(false, register, 0, base);
+        if prefix != 0x40 {
+            bytes.push(prefix);
+        }
+        bytes.extend([0x0f, opcode]);
+        append_base_displacement(bytes, register, base, displacement);
+    };
     let mut short = Vec::new();
-    for instruction in [
-        Vex::VmovdquLoad {
-            destination_xmm: 0,
-            base: src,
-            disp: 0,
-        },
-        Vex::VmovntdqStore {
-            base: dst,
-            disp: 0,
-            source_xmm: 0,
-        },
-    ] {
-        instruction
-            .encode(&mut short)
-            .ok_or(Error::EncodedFormMismatch)?;
-    }
+    memory(&mut short, Some(0xf3), 0x6f, 0, src, 0);
+    memory(&mut short, Some(0x66), 0xe7, 0, dst, 0);
     let mut wide = Vec::new();
-    for instruction in [
-        Vex::VmovupsYmmLoad {
-            destination_ymm: 0,
-            base: src,
-            disp: 0,
-        },
-        Vex::VmovntpsYmmStore {
-            base: dst,
-            disp: 0,
-            source_ymm: 0,
-        },
-    ] {
-        instruction
-            .encode(&mut wide)
-            .ok_or(Error::EncodedFormMismatch)?;
-    }
+    memory(&mut wide, None, 0x10, 0, src, 0);
+    memory(&mut wide, None, 0x10, 1, src, 16);
+    memory(&mut wide, None, 0x2b, 0, dst, 0);
+    memory(&mut wide, None, 0x2b, 1, dst, 16);
     // Complete the non-temporal stores before returning to ordinary program memory effects.
     let fence = [0x0f, 0xae, 0xf8];
     short.extend(fence);
@@ -202,15 +188,17 @@ fn finish(
         },
     )?;
     if streaming {
-        let view = physical
-            .model()
-            .view_named("ymm0")
-            .ok_or(Error::NonCanonicalPhysicalModel)?;
-        encoded
-            .footprint
-            .encoded
-            .implicit_unit_clobbers
-            .extend(&view.units);
+        for name in ["xmm0", "xmm1"] {
+            let view = physical
+                .model()
+                .view_named(name)
+                .ok_or(Error::NonCanonicalPhysicalModel)?;
+            encoded
+                .footprint
+                .encoded
+                .implicit_unit_clobbers
+                .extend(&view.units);
+        }
     }
     Ok(encoded)
 }
