@@ -476,7 +476,7 @@ public machine parse_and_validate_ls_tree(
     bytes_per_blob: u64
 ) -> ResolvedGitSource {
     mutable res: ResolvedGitSource;
-    walk(raw, member_prefix, max_entries, max_depth, max_bytes, bytes_per_blob, 0, raw.length, res)
+    walk(raw, member_prefix, max_entries, max_depth, max_bytes, bytes_per_blob, 0, res)
 
     machine walk(
         raw: @[u8],
@@ -486,11 +486,10 @@ public machine parse_and_validate_ls_tree(
         max_bytes: u64,
         bytes_per_blob: u64,
         pos: u64,
-        rem: u64,
         acc: ResolvedGitSource
     ) -> ResolvedGitSource
-        requires pos <= raw.length, rem == raw.length - pos
-        terminates by rem
+        requires pos <= raw.length
+        terminates by raw.length - pos
     {
         transition pos < raw.length {
             true -> {
@@ -537,9 +536,8 @@ public machine parse_and_validate_ls_tree(
                                             _ -> acc.inert_gitlink_count
                                         };
                                         let next_pos: u64 = nul_pos + 1;
-                                        let next_rem: u64 = raw.length - next_pos;
-                                        transition next_rem < rem {
-                                            true -> walk(raw, member_prefix, max_entries, max_depth, max_bytes, bytes_per_blob, next_pos, next_rem, next_acc),
+                                        transition raw.length - next_pos < raw.length - pos {
+                                            true -> walk(raw, member_prefix, max_entries, max_depth, max_bytes, bytes_per_blob, next_pos, next_acc),
                                             _ -> fail_resolved(GIT_ACQ_ERR_PARSE)
                                         }
                                     }

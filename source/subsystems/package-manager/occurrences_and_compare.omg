@@ -474,8 +474,7 @@ public machine merge_acceptance_rows(
                 total_bytes: 0u64
             },
         false -> {
-            let total_steps: u64 = baseline.length + candidate.length;
-            let budget_res: MergeRowsResult = count_pass(baseline, candidate, occurrence_changed, max_changes, max_bytes, 0u64, 0u64, 0u64, 0u64, total_steps);
+            let budget_res: MergeRowsResult = count_pass(baseline, candidate, occurrence_changed, max_changes, max_bytes, 0u64, 0u64, 0u64, 0u64);
             match budget_res.status != MERGE_OK {
                 true -> budget_res,
                 false ->
@@ -486,7 +485,7 @@ public machine merge_acceptance_rows(
                                 total_bytes: 0u64
                             },
                         false -> {
-                            let written: u64 = emit_pass(baseline, candidate, existing_package, occurrence_changed, out, 0u64, 0u64, 0u64, total_steps);
+                            let written: u64 = emit_pass(baseline, candidate, existing_package, occurrence_changed, out, 0u64, 0u64, 0u64);
                             MergeRowsResult {
                                 status: MERGE_OK,
                                 change_count: written,
@@ -532,13 +531,13 @@ public machine merge_acceptance_rows(
         li: u64,
         ri: u64,
         count: u64,
-        bytes: u64,
-        rem: u64
+        bytes: u64
     ) -> MergeRowsResult
+        requires candidate.length <= 18446744073709551615u64 - baseline.length
         requires li <= baseline.length && ri <= candidate.length
-        terminates by rem
+        terminates by baseline.length - li + candidate.length - ri
     {
-        transition (li < baseline.length || ri < candidate.length) && rem > 0u64 {
+        transition li < baseline.length || ri < candidate.length {
             false -> MergeRowsResult { status: MERGE_OK, change_count: count, total_bytes: bytes },
             true -> {
                 let ord: u8 = match li < baseline.length {
@@ -566,8 +565,7 @@ public machine merge_acceptance_rows(
                                             change_count: 0u64,
                                             total_bytes: 0u64
                                         },
-                                    true ->
-                                        count_pass(baseline, candidate, occ_changed, max_changes, max_bytes, li + 1u64, ri, count + 1u64, acc.total, rem - 1u64)
+                                    true -> count_pass(baseline, candidate, occ_changed, max_changes, max_bytes, li + 1u64, ri, count + 1u64, acc.total)
                                 }
                             }
                         }
@@ -590,19 +588,7 @@ public machine merge_acceptance_rows(
                                                     change_count: 0u64,
                                                     total_bytes: 0u64
                                                 },
-                                            true ->
-                                                count_pass(
-                                                    baseline,
-                                                    candidate,
-                                                    occ_changed,
-                                                    max_changes,
-                                                    max_bytes,
-                                                    li,
-                                                    ri + 1u64,
-                                                    count + 1u64,
-                                                    acc.total,
-                                                    rem - 1u64
-                                                )
+                                            true -> count_pass(baseline, candidate, occ_changed, max_changes, max_bytes, li, ri + 1u64, count + 1u64, acc.total)
                                         }
                                     }
                                 }
@@ -612,7 +598,7 @@ public machine merge_acceptance_rows(
                                 let b: AcceptanceRowSummary = candidate[ri];
                                 let same: bool = a.text_hash == b.text_hash && a.byte_cost == b.byte_cost;
                                 match same && !occ_changed {
-                                    true -> count_pass(baseline, candidate, occ_changed, max_changes, max_bytes, li + 1u64, ri + 1u64, count, bytes, rem - 1u64),
+                                    true -> count_pass(baseline, candidate, occ_changed, max_changes, max_bytes, li + 1u64, ri + 1u64, count, bytes),
                                     false ->
                                         match count >= max_changes {
                                             true -> MergeRowsResult {
@@ -646,8 +632,7 @@ public machine merge_acceptance_rows(
                                                                     li + 1u64,
                                                                     ri + 1u64,
                                                                     count + 1u64,
-                                                                    step2.total,
-                                                                    rem - 1u64
+                                                                    step2.total
                                                                 )
                                                         }
                                                     }
@@ -670,13 +655,13 @@ public machine merge_acceptance_rows(
         out: @mutable [PolicyRowChangeSummary],
         li: u64,
         ri: u64,
-        wi: u64,
-        rem: u64
+        wi: u64
     ) -> u64
+        requires candidate.length <= 18446744073709551615u64 - baseline.length
         requires li <= baseline.length && ri <= candidate.length && wi <= out.length
-        terminates by rem
+        terminates by baseline.length - li + candidate.length - ri
     {
-        transition (li < baseline.length || ri < candidate.length) && rem > 0u64 {
+        transition li < baseline.length || ri < candidate.length {
             false -> wi,
             true -> {
                 let ord: u8 = match li < baseline.length {
@@ -705,7 +690,7 @@ public machine merge_acceptance_rows(
                                     requires_decision: req_dec,
                                     audit_recommended: true
                                 };
-                                emit_pass(baseline, candidate, existing_pkg, occ_changed, out, li + 1u64, ri, wi + 1u64, rem - 1u64)
+                                emit_pass(baseline, candidate, existing_pkg, occ_changed, out, li + 1u64, ri, wi + 1u64)
                             }
                         }
                     },
@@ -728,7 +713,7 @@ public machine merge_acceptance_rows(
                                             requires_decision: req_dec,
                                             audit_recommended: true
                                         };
-                                        emit_pass(baseline, candidate, existing_pkg, occ_changed, out, li, ri + 1u64, wi + 1u64, rem - 1u64)
+                                        emit_pass(baseline, candidate, existing_pkg, occ_changed, out, li, ri + 1u64, wi + 1u64)
                                     }
                                 }
                             },
@@ -737,7 +722,7 @@ public machine merge_acceptance_rows(
                                 let b: AcceptanceRowSummary = candidate[ri];
                                 let same: bool = a.text_hash == b.text_hash && a.byte_cost == b.byte_cost;
                                 match same && !occ_changed {
-                                    true -> emit_pass(baseline, candidate, existing_pkg, occ_changed, out, li + 1u64, ri + 1u64, wi, rem - 1u64),
+                                    true -> emit_pass(baseline, candidate, existing_pkg, occ_changed, out, li + 1u64, ri + 1u64, wi),
                                     false -> {
                                         let req_dec: bool = match existing_pkg {
                                             true -> row_requires_decision(a.kind) || row_requires_decision(b.kind),
@@ -757,7 +742,7 @@ public machine merge_acceptance_rows(
                                                     requires_decision: req_dec,
                                                     audit_recommended: true
                                                 };
-                                                emit_pass(baseline, candidate, existing_pkg, occ_changed, out, li + 1u64, ri + 1u64, wi + 1u64, rem - 1u64)
+                                                emit_pass(baseline, candidate, existing_pkg, occ_changed, out, li + 1u64, ri + 1u64, wi + 1u64)
                                             }
                                         }
                                     }
@@ -798,7 +783,7 @@ public machine detect_source_replacements(
     };
     match new_edges_sorted.length > 18446744073709551615u64 - old_edges_sorted.length {
         true -> w0,
-        false -> walk(old_edges_sorted, new_edges_sorted, out, 0u64, 0u64, w0, old_edges_sorted.length + new_edges_sorted.length)
+        false -> walk(old_edges_sorted, new_edges_sorted, out, 0u64, 0u64, w0)
     }
 
     machine cmp_binding(
@@ -825,24 +810,24 @@ public machine detect_source_replacements(
         out: @mutable [SourceReplacementSummary],
         oi: u64,
         ni: u64,
-        wi: u64,
-        rem: u64
+        wi: u64
     ) -> u64
+        requires new.length <= 18446744073709551615u64 - old.length
         requires oi <= old.length && ni <= new.length && wi <= out.length
         ensures result <= out.length
-        terminates by rem
+        terminates by old.length - oi + new.length - ni
     {
-        transition oi < old.length && ni < new.length && rem > 0u64 {
+        transition oi < old.length && ni < new.length {
             false -> wi,
             true -> {
                 let a: DependencyEdge = old[oi];
                 let b: DependencyEdge = new[ni];
                 let ord: u8 = cmp_binding(a, b);
                 match ord == 0u8 {
-                    true -> walk(old, new, out, oi + 1u64, ni, wi, rem - 1u64),
+                    true -> walk(old, new, out, oi + 1u64, ni, wi),
                     false ->
                         match ord == 2u8 {
-                            true -> walk(old, new, out, oi, ni + 1u64, wi, rem - 1u64),
+                            true -> walk(old, new, out, oi, ni + 1u64, wi),
                             false ->
                                 match a.selected_id != b.selected_id && wi < out.length {
                                     true -> {
@@ -854,9 +839,9 @@ public machine detect_source_replacements(
                                             baseline_pkg: a.selected_id,
                                             candidate_pkg: b.selected_id
                                         };
-                                        walk(old, new, out, oi + 1u64, ni + 1u64, wi + 1u64, rem - 1u64)
+                                        walk(old, new, out, oi + 1u64, ni + 1u64, wi + 1u64)
                                     },
-                                    false -> walk(old, new, out, oi + 1u64, ni + 1u64, wi, rem - 1u64)
+                                    false -> walk(old, new, out, oi + 1u64, ni + 1u64, wi)
                                 }
                         }
                 }

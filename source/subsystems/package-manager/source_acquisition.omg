@@ -207,24 +207,26 @@ machine find_sorted_u64_loop(
     count: u64,
     target: u64,
     lo: u64,
-    hi: u64,
-    rem: u64
+    span: u64
 ) -> u64
-    requires count <= items.length && lo <= hi && hi <= count
+    requires count <= items.length && lo <= count && span <= count - lo
     ensures result <= count
-    terminates by rem
+    terminates by span
 {
-    match rem > 0u64 && lo < hi {
+    match span > 0u64 {
         false -> lo,
         true -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            match mid >= lo && mid < hi {
+            let span_minus_one: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_minus_one && half < count - lo {
                 false -> lo,
-                true ->
+                true -> {
+                    let mid: u64 = lo + half;
                     match items[mid] < target {
-                        true -> find_sorted_u64_loop(items, count, target, mid + 1u64, hi, rem - 1u64),
-                        false -> find_sorted_u64_loop(items, count, target, lo, mid, rem - 1u64)
+                        true -> find_sorted_u64_loop(items, count, target, mid + 1u64, span_minus_one - half),
+                        false -> find_sorted_u64_loop(items, count, target, lo, half)
                     }
+                }
             }
         }
     }
@@ -234,24 +236,26 @@ machine find_sorted_leaf_loop(
     leaves: @[GitLeafExpectation],
     target: u64,
     lo: u64,
-    hi: u64,
-    rem: u64
+    span: u64
 ) -> u64
-    requires lo <= hi && hi <= leaves.length
+    requires lo <= leaves.length && span <= leaves.length - lo
     ensures result <= leaves.length
-    terminates by rem
+    terminates by span
 {
-    match rem > 0u64 && lo < hi {
+    match span > 0u64 {
         false -> lo,
         true -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            match mid >= lo && mid < hi {
+            let span_minus_one: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_minus_one && half < leaves.length - lo {
                 false -> lo,
-                true ->
+                true -> {
+                    let mid: u64 = lo + half;
                     match leaves[mid].path_hash < target {
-                        true -> find_sorted_leaf_loop(leaves, target, mid + 1u64, hi, rem - 1u64),
-                        false -> find_sorted_leaf_loop(leaves, target, lo, mid, rem - 1u64)
+                        true -> find_sorted_leaf_loop(leaves, target, mid + 1u64, span_minus_one - half),
+                        false -> find_sorted_leaf_loop(leaves, target, lo, half)
                     }
+                }
             }
         }
     }
@@ -300,7 +304,7 @@ machine verify_snapshot_rows_loop(
             let row: CapturedSnapshotRow = captured[idx];
             match row.kind == SNAP_KIND_DIR {
                 true -> {
-                    let pos: u64 = find_sorted_u64_loop(expected_dirs, expected_dirs.length, row.path_hash, 0u64, expected_dirs.length, expected_dirs.length);
+                    let pos: u64 = find_sorted_u64_loop(expected_dirs, expected_dirs.length, row.path_hash, 0u64, expected_dirs.length);
                     match pos < expected_dirs.length {
                         false -> ACQ_ERR_UNDECLARED_DIR,
                         true ->
@@ -323,7 +327,7 @@ machine verify_snapshot_rows_loop(
                     }
                 },
                 false -> {
-                    let pos: u64 = find_sorted_leaf_loop(expected_leaves, row.path_hash, 0u64, expected_leaves.length, expected_leaves.length);
+                    let pos: u64 = find_sorted_leaf_loop(expected_leaves, row.path_hash, 0u64, expected_leaves.length);
                     match row.kind == SNAP_KIND_FILE {
                         true ->
                             match pos < expected_leaves.length {
@@ -431,7 +435,7 @@ machine validate_unique_members_loop(
         false -> ACQ_OK,
         true -> {
             let m: u64 = members[idx];
-            let pos: u64 = find_sorted_u64_loop(unique_buf, count, m, 0u64, count, count);
+            let pos: u64 = find_sorted_u64_loop(unique_buf, count, m, 0u64, count);
             let dup: bool = match pos < count {
                 true -> unique_buf[pos] == m,
                 false -> false

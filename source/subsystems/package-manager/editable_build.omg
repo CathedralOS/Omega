@@ -255,7 +255,7 @@ public machine editable_build_project(
         transition mpos < lim && rbrace < lim && rbrace > mpos {
             true -> {
                 v.insert_pos = rbrace as u16;
-                scan_deps(buf, lim, mpos, lim - mpos, v)
+                scan_deps(buf, lim, mpos, v)
             },
             _ -> fail(v)
         }
@@ -264,11 +264,10 @@ public machine editable_build_project(
         buf: @[u8],
         lim: u64,
         pos: u64,
-        rem: u64,
         v: @mutable EditableBuildView
     ) -> u8
-        requires lim <= buf.length, lim <= 4096, pos <= lim, rem == lim - pos
-        terminates by rem
+        requires lim <= buf.length, lim <= 4096, pos <= lim
+        terminates by lim - pos
     {
         let lp: u64 = eb_find_from(buf, lim, pos, "let ");
         transition lp >= lim {
@@ -333,9 +332,8 @@ public machine editable_build_project(
                                                                 v.src_len[idx] = (rp - src_s) as u16;
                                                                 v.dep_count = (idx + 1) as u8;
                                                                 let next_pos: u64 = rp + 1;
-                                                                let next_rem: u64 = lim - next_pos;
-                                                                transition next_rem < rem {
-                                                                    true -> scan_deps(buf, lim, next_pos, next_rem, v),
+                                                                transition lim - next_pos < lim - pos {
+                                                                    true -> scan_deps(buf, lim, next_pos, v),
                                                                     _ -> fail(v)
                                                                 }
                                                             },
@@ -350,9 +348,8 @@ public machine editable_build_project(
                                     },
                                     _ -> {
                                         let next_pos: u64 = ns + 1;
-                                        let next_rem: u64 = lim - next_pos;
-                                        transition next_rem < rem {
-                                            true -> scan_deps(buf, lim, next_pos, next_rem, v),
+                                        transition lim - next_pos < lim - pos {
+                                            true -> scan_deps(buf, lim, next_pos, v),
                                             _ -> fail(v)
                                         }
                                     }
