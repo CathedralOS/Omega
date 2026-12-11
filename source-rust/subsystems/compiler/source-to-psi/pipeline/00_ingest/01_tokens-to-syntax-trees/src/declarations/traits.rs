@@ -153,16 +153,18 @@ pub(crate) fn parse_trait_definition<'tokens, 'source>(
             ));
         }
         if !input.at_keyword(KeywordKind::Machine) && input.at_name_like() {
-            let (field_name, next) = input.take_identifier()?;
-            let (relevance, next) = parse_binding_relevance_brackets(next, "trait-field")?;
-            if !next.at_punctuation(PunctuationKind::Colon) {
+            let (field_name, after_field_name) = input.take_identifier()?;
+            let (relevance, after_relevance) =
+                parse_binding_relevance_brackets(after_field_name, "trait-field")?;
+            if !after_relevance.at_punctuation(PunctuationKind::Colon) {
                 return Err(input.error_here(
                     "expected `machine`, `requires`, or a field declaration (`name: Type;`) in trait body",
                 ));
             }
-            let next = next.take_punctuation(PunctuationKind::Colon, ":")?;
-            let ((type_reference, mathematical_type), next) = parse_field_type(syntax_trees, next)?;
-            let next = next.take_punctuation(PunctuationKind::Semicolon, ";")?;
+            let field_type_start = after_relevance.take_punctuation(PunctuationKind::Colon, ":")?;
+            let ((type_reference, mathematical_type), after_field_type) =
+                parse_field_type(syntax_trees, field_type_start)?;
+            let after_field = after_field_type.take_punctuation(PunctuationKind::Semicolon, ";")?;
             let handle = syntax_trees.items.append_trait_field(DataField {
                 identity: None,
                 name: field_name,
@@ -171,7 +173,7 @@ pub(crate) fn parse_trait_definition<'tokens, 'source>(
                 mathematical_type,
             });
             fields.push_contiguous(handle);
-            input = next;
+            input = after_field;
             continue;
         }
         input = input.take_keyword(KeywordKind::Machine, "machine")?;
