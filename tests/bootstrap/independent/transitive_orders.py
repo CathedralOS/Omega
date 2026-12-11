@@ -6336,6 +6336,287 @@ machine main() -> u8 { let _: u64 = bad(5u64); 0 }
     )
 
 
+def slice_read_bitand_midpoint_joined_match_and_transitive_length_cases():
+    pos_src = rb"""
+machine check_le(a: u64, b: u64) -> u64 requires a <= b { b - a }
+
+machine slice_refl(s: @[u64], i: u64) -> u64 requires i < s.length {
+    check_le(s[i], s[i])
+}
+
+machine bitand_probe(words: @[u64], pos: u64, mask: u64) -> u64
+    requires mask < words.length
+{
+    let cur: u64 = pos & mask;
+    let next: u64 = (cur + 1u64) & mask;
+    let a: u64 = words[cur];
+    let b: u64 = words[next];
+    a ^ b ^ b
+}
+
+machine bsearch_step(arr: @[u64], lo: u64, hi: u64) -> u64
+    requires hi <= arr.length
+{
+    match lo < hi {
+        false -> lo,
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            let v: u64 = arr[mid];
+            match v == 3u64 { true -> mid + 1u64, _ -> 0u64 }
+        }
+    }
+}
+
+machine joined_diff(flag: bool, a: u64, b: u64) -> u64 {
+    let m: u64 = match flag {
+        true -> 0u64,
+        false -> {
+            let cap: u64 = a;
+            match cap < b { true -> cap, false -> b }
+        }
+    };
+    b - m
+}
+
+machine need_le(s: @[u64], n: u64) -> u64 requires n <= s.length { n }
+
+machine transitive_compound(s: @[u64], a: u64, b: u64) -> u64 {
+    match (a <= b) && (b <= s.length) {
+        true -> need_le(s, a),
+        false -> 0u64
+    }
+}
+
+machine transitive_nested(s: @[u64], a: u64, b: u64) -> u64 {
+    match b <= s.length {
+        false -> 0u64,
+        true -> match a <= b {
+            true -> need_le(s, a),
+            false -> 0u64
+        }
+    }
+}
+
+machine main() -> u8 {
+    let arr: [u64; 4] = [1u64, 2u64, 3u64, 4u64];
+    let w: [u64; 4] = [10u64, 42u64, 30u64, 40u64];
+    let r1: u64 = slice_refl(@arr[..], 2u64);
+    let r2: u64 = bitand_probe(@w[..], 5u64, 3u64);
+    let r3: u64 = bsearch_step(@arr[..], 0u64, 4u64);
+    let r4: u64 = joined_diff(false, 10u64, 52u64);
+    let r5: u64 = transitive_compound(@arr[..], 3u64, 4u64);
+    let r6: u64 = transitive_nested(@arr[..], 3u64, 4u64);
+    match (r1 == 0u64) && (r2 == 42u64) && (r3 == 3u64) && (r4 == 42u64) && (r5 == 3u64) && (r6 == 3u64) {
+        true -> 42,
+        _ -> 1
+    }
+}
+"""
+
+    neg_slice_mut = rb"""
+machine check(a: u64, b: u64) -> u64 requires a <= b { b - a }
+machine bump(s: @mutable [u64]) -> u64 requires s.length > 0u64 { s[0u64] = 1u64; s[0u64] }
+machine run(s: @mutable [u64]) -> u64 requires s.length > 0u64 {
+    let a: u64 = s[0u64];
+    _ = bump(s);
+    check(a, s[0u64])
+}
+machine main() -> u8 {
+    mutable arr: [u64; 1] = [9u64];
+    _ = run(@mutable arr[..]);
+    0
+}
+"""
+
+    neg_slice_mut_idx = rb"""
+machine check(a: u64, b: u64) -> u64 requires a <= b { b - a }
+machine run(s: @[u64]) -> u64 requires s.length >= 2u64 {
+    mutable i: u64 = 1u64;
+    let first: u64 = match i < 2u64 { true -> s[i], _ -> 0u64 };
+    i = 0u64;
+    match i < 2u64 { true -> check(first, s[i]), _ -> 0u64 }
+}
+machine main() -> u8 {
+    let arr: [u64; 2] = [5u64, 10u64];
+    _ = run(@arr[..]);
+    0
+}
+"""
+
+    neg_bitand_non_strict = rb"""
+machine probe(words: @[u64], pos: u64, mask: u64) -> u64
+    requires mask <= words.length
+{
+    let cur: u64 = pos & mask;
+    words[cur]
+}
+machine main() -> u8 {
+    let w: [u64; 4] = [1u64, 2u64, 3u64, 4u64];
+    _ = probe(@w[..], 4u64, 4u64);
+    0
+}
+"""
+
+    neg_bitand_mut_mask = rb"""
+machine probe(words: @[u64], pos: u64) -> u64
+    requires words.length >= 4u64
+{
+    mutable mask: u64 = 100u64;
+    let cur: u64 = pos & mask;
+    mask = 1u64;
+    match mask < words.length {
+        true -> words[cur],
+        _ -> 0u64
+    }
+}
+machine main() -> u8 {
+    let w: [u64; 4] = [1u64, 2u64, 3u64, 4u64];
+    _ = probe(@w[..], 99u64);
+    0
+}
+"""
+
+    neg_bitand_succ_unbounded = rb"""
+machine probe(pos: u64, mask: u64) -> u64 {
+    let cur: u64 = pos & mask;
+    cur + 1u64
+}
+machine main() -> u8 { _ = probe(1u64, 1u64); 0 }
+"""
+
+    neg_midpoint_index_non_strict = rb"""
+machine bsearch(arr: @[u64], lo: u64, hi: u64) -> u64
+    requires hi <= arr.length
+{
+    match lo <= hi {
+        false -> lo,
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            arr[mid]
+        }
+    }
+}
+machine main() -> u8 {
+    let a: [u64; 4] = [1u64, 2u64, 3u64, 4u64];
+    _ = bsearch(@a[..], 4u64, 4u64);
+    0
+}
+"""
+
+    neg_midpoint_succ_non_strict = rb"""
+machine bsearch(lo: u64, hi: u64) -> u64 {
+    match lo <= hi {
+        false -> lo,
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            mid + 1u64
+        }
+    }
+}
+machine main() -> u8 { _ = bsearch(0u64, 1u64); 0 }
+"""
+
+    neg_joined_bad_arm = rb"""
+machine diff(flag: bool, a: u64, b: u64, c: u64) -> u64 {
+    let m: u64 = match flag {
+        true -> { let t: u64 = c; t },
+        false -> { match a < b { true -> a, false -> b } }
+    };
+    b - m
+}
+machine main() -> u8 { _ = diff(true, 1u64, 5u64, 99u64); 0 }
+"""
+
+    neg_joined_mut_right = rb"""
+machine diff(a: u64, b0: u64) -> u64 {
+    mutable b: u64 = b0;
+    let m: u64 = match a <= b { true -> { let t: u64 = a; t }, false -> { let t: u64 = b; t } };
+    b = 0u64;
+    b - m
+}
+machine main() -> u8 { _ = diff(10u64, 20u64); 0 }
+"""
+
+    neg_match_expr_mut_right = rb"""
+machine diff(a: u64, b0: u64) -> u64 {
+    mutable b: u64 = b0;
+    let m: u64 = match a <= b { true -> a, false -> b };
+    b = 0u64;
+    b - m
+}
+machine main() -> u8 { _ = diff(10u64, 20u64); 0 }
+"""
+
+    neg_transitive_cycle = rb"""
+machine need(s: @[u64], n: u64) -> u64 requires n <= s.length { n }
+machine run(s: @[u64], a: u64, b: u64) -> u64 {
+    match b <= a {
+        false -> 0u64,
+        true -> match a <= b {
+            true -> need(s, a),
+            false -> 0u64
+        }
+    }
+}
+machine main() -> u8 {
+    let arr: [u64; 4] = [1u64, 2u64, 3u64, 4u64];
+    _ = run(@arr[..], 3u64, 4u64);
+    0
+}
+"""
+
+    neg_transitive_strict_needed = rb"""
+machine need(s: @[u64], n: u64) -> u64 requires n < s.length { s[n] }
+machine run(s: @[u64], a: u64, b: u64) -> u64 {
+    match b <= s.length {
+        false -> 0u64,
+        true -> match a <= b {
+            true -> need(s, a),
+            false -> 0u64
+        }
+    }
+}
+machine main() -> u8 {
+    let arr: [u64; 4] = [1u64, 2u64, 3u64, 4u64];
+    _ = run(@arr[..], 4u64, 4u64);
+    0
+}
+"""
+
+    return (
+        [
+            ("slice-read-bitand-midpoint-joined-match-and-transitive-length",
+             encode([("app", 0)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("slice-read-reflexive-mut-slice-refused",
+             encode([("app", 0)], [], [(0, neg_slice_mut)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("slice-read-reflexive-mut-index-refused",
+             encode([("app", 0)], [], [(0, neg_slice_mut_idx)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("bitand-index-non-strict-mask-refused",
+             encode([("app", 0)], [], [(0, neg_bitand_non_strict)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("bitand-index-mut-mask-refused",
+             encode([("app", 0)], [], [(0, neg_bitand_mut_mask)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("bitand-succ-unbounded-refused",
+             encode([("app", 0)], [], [(0, neg_bitand_succ_unbounded)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("midpoint-index-non-strict-lo-le-hi-refused",
+             encode([("app", 0)], [], [(0, neg_midpoint_index_non_strict)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("midpoint-succ-non-strict-lo-le-hi-refused",
+             encode([("app", 0)], [], [(0, neg_midpoint_succ_non_strict)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("joined-match-scalar-upper-bad-arm-refused",
+             encode([("app", 0)], [], [(0, neg_joined_bad_arm)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("joined-match-scalar-upper-mut-right-refused",
+             encode([("app", 0)], [], [(0, neg_joined_mut_right)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("match-expr-scalar-upper-mut-right-refused",
+             encode([("app", 0)], [], [(0, neg_match_expr_mut_right)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("transitive-index-at-length-nested-cycle-refused",
+             encode([("app", 0)], [], [(0, neg_transitive_cycle)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("transitive-index-at-length-nested-strict-needed-refused",
+             encode([("app", 0)], [], [(0, neg_transitive_strict_needed)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -6489,4 +6770,7 @@ if __name__ == "__main__":
     ca_pos, ca_neg = case_arm_rewind_transition_row_stmt_places_and_param_exit_cases()
     programs.extend(ca_pos)
     refusals.extend(ca_neg)
+    sr_pos, sr_neg = slice_read_bitand_midpoint_joined_match_and_transitive_length_cases()
+    programs.extend(sr_pos)
+    refusals.extend(sr_neg)
     run_cases(__doc__, programs, refusals)

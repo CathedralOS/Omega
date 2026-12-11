@@ -844,6 +844,9 @@ machine OmegaScalarCompiler::prove_actual_scalar_order(
         return (((a != left) || (b != right)) &&
             (self.parameter_order(source, state_index, before,
                 lcell, loff, rcell, roff, guard, truth, need_strict) == 1)) ||
+            ((strict == 0) && (self.stable_predicate(state_index, left) == 1) &&
+                (self.stable_predicate(state_index, right) == 1) &&
+                (self.same_unsigned_value(left, right) == 1)) ||
             (self.checked_field_upper(source, state_index, before, left, right, guard, truth, strict) == 1) ||
             (self.checked_place_order(state_index, before, a, b, guard, truth, need_strict) == 1) ||
             (self.sum_implies_scalar_order(state_index, left, right, strict, guard, truth) == 1) ||
@@ -858,15 +861,28 @@ machine OmegaScalarCompiler::derived_scalar_order(
 ) -> i32 {
     let origin: i32 = self.immutable_value_source(left);
     transition self.value_kinds[origin] {
-        OmegaCheckedValueKind::MatchExpr ->
-            return self.match_meets_bound(source, state_index, before,
-                self.parser.expressions[origin], OmegaMatchBound::ScalarUpper(right, strict))
+        OmegaCheckedValueKind::MatchExpr -> left_match(origin)
+        OmegaCheckedValueKind::JoinedMatchValue ->
+            return self.joined_match_scalar_upper(source, state_index, self.value_payloads[origin], right, strict)
         OmegaCheckedValueKind::ExactSubtraction -> sub(self.parser.binary_expressions[self.value_payloads[origin]])
         OmegaCheckedValueKind::WordOperation -> word_op(origin, self.parser.binary_expressions[self.parser.expressions[origin].payload0])
         OmegaCheckedValueKind::ExactAddition -> midpoint_left(origin, self.parser.binary_expressions[self.value_payloads[origin]])
         OmegaCheckedValueKind::ExactWordArithmetic -> midpoint_word(origin, self.parser.binary_expressions[self.parser.expressions[origin].payload0])
         OmegaCheckedValueKind::WidthBoundArithmetic -> midpoint_word(origin, self.parser.binary_expressions[self.parser.expressions[origin].payload0])
         _ -> right_sum(self.immutable_value_source(right))
+    }
+    machine left_match(origin: i32) {
+        transition (origin == left) || (self.stable_predicate(state_index, right) == 1) {
+            true -> left_match_check(origin, self.value_befores[origin])
+            _ -> right_sum(self.immutable_value_source(right))
+        }
+    }
+    machine left_match_check(origin: i32, origin_before: i32) {
+        transition self.match_meets_bound(source, state_index, origin_before,
+            self.parser.expressions[origin], OmegaMatchBound::ScalarUpper(right, strict)) {
+            1 -> return 1
+            _ -> right_sum(self.immutable_value_source(right))
+        }
     }
     machine midpoint_word(origin: i32, row: OmegaBinaryExpressionSyntax) {
         transition row.operator {
@@ -934,8 +950,9 @@ machine OmegaScalarCompiler::derived_scalar_order(
         }
     }
     // Checked unsigned `a % b` already proved `b > 0`, so `a % b < b` and `a % b <= a`.
-    // When `left` is an immutable snapshot of `a % b`, require the referenced
-    // operand to be immutable or a literal so intervening writes cannot invalidate it.
+    // Unsigned `a & b` never exceeds either operand (`a & b <= a` and `a & b <= b`).
+    // When `left` is an immutable snapshot, require the referenced operand to be
+    // immutable or a literal so intervening writes cannot invalidate it.
     machine word_op(origin: i32, row: OmegaBinaryExpressionSyntax) {
         transition omega_unsigned_width(self.cell_types[49152 + origin]) > 0 {
             true -> word_op_kind(origin, row)
@@ -945,6 +962,25 @@ machine OmegaScalarCompiler::derived_scalar_order(
     machine word_op_kind(origin: i32, row: OmegaBinaryExpressionSyntax) {
         transition row.operator {
             OmegaBinaryOperatorKind::Modulo -> modulo_divisor(origin, row)
+            OmegaBinaryOperatorKind::BitwiseAnd -> bit_and_right(origin, row)
+            _ -> right_sum(self.immutable_value_source(right))
+        }
+    }
+    machine bit_and_right(origin: i32, row: OmegaBinaryExpressionSyntax) {
+        transition ((origin == left) || (self.immutable_integer_place(state_index, row.right) == 1) ||
+            (self.interval_literal(row.right) >= 0)) &&
+            (((strict == 0) && (self.same_unsigned_value(row.right, right) == 1)) ||
+             (self.prove_actual_scalar_order(source, state_index, before, row.right, right, guard, truth, strict) == 1)) {
+            true -> return 1
+            _ -> bit_and_left(origin, row)
+        }
+    }
+    machine bit_and_left(origin: i32, row: OmegaBinaryExpressionSyntax) {
+        transition ((origin == left) || (self.immutable_integer_place(state_index, row.left) == 1) ||
+            (self.interval_literal(row.left) >= 0)) &&
+            (((strict == 0) && (self.same_unsigned_value(row.left, right) == 1)) ||
+             (self.prove_actual_scalar_order(source, state_index, before, row.left, right, guard, truth, strict) == 1)) {
+            true -> return 1
             _ -> right_sum(self.immutable_value_source(right))
         }
     }
@@ -1048,6 +1084,85 @@ machine OmegaScalarCompiler::derived_scalar_order(
     machine shifted_left_base(base: i32) {
         transition (base != left) && (self.order_shift(left, base) == 1) {
             true -> return self.derived_scalar_order(source, state_index, before, base, right, guard, truth, 1)
+            _ -> return 0
+        }
+    }
+}
+
+// Check whether an ArmResult statement belongs to the block-armed match rooted
+// at target_test (skipping ArmResults from inner let-match initializers whose
+// own MatchEnd closes before target_test).
+machine OmegaScalarCompiler::arm_belongs_to_match(@mutable self, statement: i32, target_test: i32) -> i32 {
+    transition true { true -> step(self.enclosing_match_edges[statement]) }
+    machine step(edge: i32) {
+        transition edge > 0 {
+            true -> check_test(edge - 1)
+            _ -> neg_edge(edge)
+        }
+    }
+    machine neg_edge(edge: i32) {
+        transition edge < 0 {
+            true -> check_test(-1 - edge)
+            _ -> return 0
+        }
+    }
+    machine check_test(test: i32) {
+        transition test == target_test {
+            true -> return 1
+            _ -> check_join(test)
+        }
+    }
+    machine check_join(test: i32) {
+        let end: i32 = self.parser.match_ends[test];
+        transition end > test {
+            true -> check_join_kind(test, self.parser.statements[end].kind)
+            _ -> return 0
+        }
+    }
+    machine check_join_kind(test: i32, kind: OmegaStatementKind) {
+        transition kind {
+            OmegaStatementKind::ArmJoin -> step(self.enclosing_match_edges[test])
+            _ -> return 0
+        }
+    }
+}
+
+// Prove `JoinedMatchValue(test) <= right` (or `<` when strict == 1) by proving
+// the bound on every ArmResult owned by `test`. Requires `right` to be immutable
+// or a literal so intervening writes between arms and use cannot invalidate it.
+machine OmegaScalarCompiler::joined_match_scalar_upper(
+    @mutable self, source: @[u8], state_index: i32, test: i32, right: i32, strict: i32
+) -> i32 {
+    let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
+    let end: i32 = self.parser.match_ends[test];
+    transition (test >= body.first_statement) && (end > test) &&
+        (end < body.first_statement + body.statement_count) &&
+        ((self.immutable_integer_place(state_index, right) == 1) || (self.interval_literal(right) >= 0)) {
+        true -> walk(body.first_statement, test + 1, end, 0)
+        _ -> return 0
+    }
+    machine walk(first_stmt: i32, cursor: i32, limit: i32, found: i32) {
+        transition cursor < limit {
+            true -> inspect(first_stmt, cursor, limit, found, self.parser.statements[cursor])
+            _ -> return found
+        }
+    }
+    machine inspect(first_stmt: i32, cursor: i32, limit: i32, found: i32, row: OmegaStatementSyntax) {
+        transition row.kind {
+            OmegaStatementKind::ArmResult -> check_arm(first_stmt, cursor, limit, found, row.item_index)
+            _ -> walk(first_stmt, cursor + 1, limit, found)
+        }
+    }
+    machine check_arm(first_stmt: i32, cursor: i32, limit: i32, found: i32, expr: i32) {
+        transition self.arm_belongs_to_match(cursor, test) {
+            1 -> prove_arm(first_stmt, cursor, limit, expr)
+            _ -> walk(first_stmt, cursor + 1, limit, found)
+        }
+    }
+    machine prove_arm(first_stmt: i32, cursor: i32, limit: i32, expr: i32) {
+        transition (expr >= 0) &&
+            (self.prove_actual_scalar_order(source, state_index, cursor - first_stmt, expr, right, -1, 0, strict) == 1) {
+            true -> walk(first_stmt, cursor + 1, limit, 1)
             _ -> return 0
         }
     }
@@ -1382,10 +1497,111 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
     }
     // A checked unsigned subtraction from slot.length stays at or below
     // slot.length, and strictly below it when the subtrahend is at least one.
+    // Unsigned BitAnd (`a & b`), Modulo (`a % b`), and midpoints (`lo + (hi - lo)/2`)
+    // similarly inherit slice-length bounds from their bounding operands.
     machine subtraction(expr: i32) {
         transition self.value_kinds[expr] {
             OmegaCheckedValueKind::ExactSubtraction -> difference(self.parser.binary_expressions[self.value_payloads[expr]])
             OmegaCheckedValueKind::MatchExpr -> match_length(expr)
+            OmegaCheckedValueKind::WordOperation -> word_op_length(expr, self.parser.binary_expressions[self.parser.expressions[expr].payload0])
+            OmegaCheckedValueKind::ExactAddition -> midpoint_len_add(expr, self.parser.binary_expressions[self.value_payloads[expr]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> midpoint_len_word(expr, self.parser.binary_expressions[self.parser.expressions[expr].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> midpoint_len_word(expr, self.parser.binary_expressions[self.parser.expressions[expr].payload0])
+            _ -> entry_minimum()
+        }
+    }
+    machine word_op_length(expr: i32, row: OmegaBinaryExpressionSyntax) {
+        transition omega_unsigned_width(self.cell_types[49152 + expr]) > 0 {
+            true -> word_op_length_kind(expr, row)
+            _ -> entry_minimum()
+        }
+    }
+    machine word_op_length_kind(expr: i32, row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::BitwiseAnd -> bit_and_len_right(expr, row)
+            OmegaBinaryOperatorKind::Modulo -> modulo_len_divisor(expr, row)
+            _ -> entry_minimum()
+        }
+    }
+    machine bit_and_len_right(expr: i32, row: OmegaBinaryExpressionSyntax) {
+        transition ((expr == index) || (self.immutable_integer_place(state_index, row.right) == 1) ||
+            (self.interval_literal(row.right) >= 0)) &&
+            (self.prove_index_at_length(source, state_index, before, row.right, slot, guard, truth, strict) == 1) {
+            true -> return 1
+            _ -> bit_and_len_left(expr, row)
+        }
+    }
+    machine bit_and_len_left(expr: i32, row: OmegaBinaryExpressionSyntax) {
+        transition ((expr == index) || (self.immutable_integer_place(state_index, row.left) == 1) ||
+            (self.interval_literal(row.left) >= 0)) &&
+            (self.prove_index_at_length(source, state_index, before, row.left, slot, guard, truth, strict) == 1) {
+            true -> return 1
+            _ -> entry_minimum()
+        }
+    }
+    machine modulo_len_divisor(expr: i32, row: OmegaBinaryExpressionSyntax) {
+        transition ((expr == index) || (self.immutable_integer_place(state_index, row.right) == 1) ||
+            (self.interval_literal(row.right) >= 0)) &&
+            (self.prove_index_at_length(source, state_index, before, row.right, slot, guard, truth, 0) == 1) {
+            true -> return 1
+            _ -> entry_minimum()
+        }
+    }
+    machine midpoint_len_word(expr: i32, row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> midpoint_len_add(expr, row)
+            _ -> entry_minimum()
+        }
+    }
+    machine midpoint_len_add(expr: i32, row: OmegaBinaryExpressionSyntax) {
+        transition omega_unsigned_width(self.cell_types[49152 + expr]) > 0 {
+            true -> midpoint_len_here(expr, row, self.midpoint_upper_operand(source, state_index, before,
+                row.left, row.right, guard, truth, strict, expr != index))
+            _ -> entry_minimum()
+        }
+    }
+    machine midpoint_len_here(expr: i32, row: OmegaBinaryExpressionSyntax, hi: i32) {
+        transition hi >= 0 {
+            true -> midpoint_len_check(expr, row, hi, 1)
+            _ -> midpoint_len_local(expr, row)
+        }
+    }
+    machine midpoint_len_local(expr: i32, row: OmegaBinaryExpressionSyntax) {
+        transition expr != index {
+            true -> midpoint_len_local_kind(expr, row)
+            _ -> entry_minimum()
+        }
+    }
+    machine midpoint_len_local_kind(expr: i32, row: OmegaBinaryExpressionSyntax) {
+        transition self.value_kinds[index] {
+            OmegaCheckedValueKind::Place -> midpoint_len_local_slot(expr, row, self.place_roots[index])
+            _ -> entry_minimum()
+        }
+    }
+    machine midpoint_len_local_slot(expr: i32, row: OmegaBinaryExpressionSyntax, root: i32) {
+        transition (root >= 16384) && (root < 32768) && (self.place_fields[index] < 0) &&
+            (self.place_offsets[index] == 0) && (self.place_indirect[index] == 0) {
+            true -> midpoint_len_local_eval(expr, row, root - 16384)
+            _ -> entry_minimum()
+        }
+    }
+    machine midpoint_len_local_eval(expr: i32, row: OmegaBinaryExpressionSyntax, lslot: i32) {
+        let hi: i32 = self.midpoint_upper_operand(source, state_index, self.local_befores[lslot],
+            row.left, row.right, self.local_guard_conditions[lslot] - 1, self.local_guard_truths[lslot], strict, 1);
+        transition hi >= 0 {
+            true -> midpoint_len_check(expr, row, hi, 0)
+            _ -> entry_minimum()
+        }
+    }
+    machine midpoint_len_check(expr: i32, row: OmegaBinaryExpressionSyntax, hi: i32, try_local: i32) {
+        transition self.prove_index_at_length(source, state_index, before, hi, slot, guard, truth, 0) {
+            1 -> return 1
+            _ -> midpoint_len_retry(expr, row, try_local)
+        }
+    }
+    machine midpoint_len_retry(expr: i32, row: OmegaBinaryExpressionSyntax, try_local: i32) {
+        transition try_local {
+            1 -> midpoint_len_local(expr, row)
             _ -> entry_minimum()
         }
     }
