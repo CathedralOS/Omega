@@ -84,21 +84,32 @@ impl RecordFileRoot {
         })
     }
 
+    fn verify_regular_with_metadata(
+        &self,
+        file_name: &OsStr,
+        file: &CapabilityFile,
+        display_path: &Path,
+    ) -> Result<Metadata, RecordFileError> {
+        let metadata = io_at(file.metadata(), display_path)?;
+        verify_regular_identity(&self.directory, file_name, &metadata, display_path)?;
+        Ok(metadata)
+    }
+
     fn verify_regular(
         &self,
         file_name: &OsStr,
         file: &CapabilityFile,
     ) -> Result<(), RecordFileError> {
         let display_path = self.display_path.join(file_name);
-        let metadata = io_at(file.metadata(), &display_path)?;
-        verify_regular_identity(&self.directory, file_name, &metadata, &display_path)
+        self.verify_regular_with_metadata(file_name, file, &display_path)?;
+        Ok(())
     }
 
     fn open_regular_optional(
         &self,
         file_name: &OsStr,
         display_path: &Path,
-    ) -> Result<Option<CapabilityFile>, RecordFileError> {
+    ) -> Result<Option<(CapabilityFile, Metadata)>, RecordFileError> {
         let path_metadata = match self.directory.symlink_metadata(file_name) {
             Ok(metadata) => metadata,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -112,8 +123,8 @@ impl RecordFileRoot {
         let mut options = CapabilityOpenOptions::new();
         options.read(true).follow(FollowSymlinks::No);
         let file = io_at(self.directory.open_with(file_name, &options), display_path)?;
-        self.verify_regular(file_name, &file)?;
-        Ok(Some(file))
+        let metadata = self.verify_regular_with_metadata(file_name, &file, display_path)?;
+        Ok(Some((file, metadata)))
     }
 
     pub fn read(
@@ -136,10 +147,9 @@ impl RecordFileRoot {
     ) -> Result<Option<RootRecordRead<'_>>, RecordFileError> {
         let file_name = single_file_name(relative_path)?;
         let display_path = self.display_path.join(file_name);
-        let Some(file) = self.open_regular_optional(file_name, &display_path)? else {
+        let Some((file, metadata)) = self.open_regular_optional(file_name, &display_path)? else {
             return Ok(None);
         };
-        let metadata = io_at(file.metadata(), &display_path)?;
         if metadata.len() > u64::try_from(limits.maximum_bytes).unwrap_or(u64::MAX) {
             return Err(RecordFileError::ByteLimitExceeded {
                 actual: metadata.len(),
@@ -194,11 +204,14 @@ impl RecordFileRoot {
             Err(error) => return Err(io_error(&display_path, error)),
         }
 
+        let same_staging_directory = std::ptr::eq(self, staging);
         let confirmation = (|| {
             self.verify_regular(file_name, &stage.file)?;
             stage.remove()?;
             synchronize_directory(&self.directory, &self.display_path)?;
-            synchronize_directory(&staging.directory, &staging.display_path)?;
+            if !same_staging_directory {
+                synchronize_directory(&staging.directory, &staging.display_path)?;
+            }
             self.verify_regular(file_name, &stage.file)
         })();
 
@@ -221,7 +234,7 @@ impl RecordFileRoot {
         }
 
         let stage = stage::prepare(self, bytes, limits, None)?;
-        stage::replace(self, stage, file_name, &display_path, bytes, limits)
+        stage::replace(self, stage, file_name, &display_path, bytes, limits, true)
     }
 }
 
@@ -277,6 +290,7 @@ impl RootRecordRead<'_> {
     ) -> Result<(), RecordFileError> {
         let stage = stage::prepare(staging, proposed, limits, Some(self.permissions.clone()))?;
         self.verify_current(limits)?;
+        let same_staging_directory = std::ptr::eq(self.root, staging);
         stage::replace(
             self.root,
             stage,
@@ -284,6 +298,7 @@ impl RootRecordRead<'_> {
             &self.display_path,
             proposed,
             limits,
+            same_staging_directory,
         )
     }
 
@@ -423,8 +438,8 @@ fn verify_exact_file_bytes(
     expected_bytes: &[u8],
     limits: RecordFileLimits,
 ) -> Result<(), RecordFileError> {
-    io_at(file.seek(SeekFrom::Start(0)), path)?;
     enforce_byte_limit(expected_bytes.len(), limits)?;
+    io_at(file.seek(SeekFrom::Start(0)), path)?;
     let contents_changed = || RecordFileError::ContentsChanged {
         path: path.to_owned(),
     };
@@ -441,7 +456,13 @@ fn verify_exact_file_bytes(
     let mut read_buffer = [0; 8192];
     for expected_chunk in expected_bytes.chunks(read_buffer.len()) {
         let read_chunk = &mut read_buffer[..expected_chunk.len()];
-        io_at(file.read_exact(read_chunk), path)?;
+        match file.read_exact(read_chunk) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => {
+                return Err(contents_changed());
+            }
+            Err(error) => return Err(io_error(path, error)),
+        }
         if read_chunk != expected_chunk {
             return Err(contents_changed());
         }
@@ -460,5 +481,44 @@ fn io_error(path: &Path, error: std::io::Error) -> RecordFileError {
     RecordFileError::Io {
         path: path.to_path_buf(),
         message: error.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::temporary_directory::TemporaryDirectory;
+
+    #[test]
+    fn write_read_replace_and_remove_preserve_exact_bytes_and_detect_change() {
+        let dir = TemporaryDirectory::create("record-file-roundtrip", false).unwrap();
+        let root = RecordFileRoot::open_directory(dir.path()).unwrap();
+        let limits = RecordFileLimits { maximum_bytes: 64 };
+        let name = Path::new("state.rec");
+
+        assert!(root.read_optional(name, limits).unwrap().is_none());
+        root.write_new(name, b"v1-bytes", limits).unwrap();
+        assert!(matches!(
+            root.write_new(name, b"dup", limits),
+            Err(RecordFileError::DestinationExists { .. })
+        ));
+
+        let observed = root.read(name, limits).unwrap();
+        assert_eq!(observed.bytes(), b"v1-bytes");
+        observed.replace(b"v2-bytes", limits).unwrap();
+        assert_eq!(root.read(name, limits).unwrap().bytes(), b"v2-bytes");
+
+        let mut stale = root.read(name, limits).unwrap();
+        root.replace_existing(name, b"v3-concurrent", limits)
+            .unwrap();
+        assert!(matches!(
+            stale.verify_current(limits),
+            Err(RecordFileError::NotRegularFile { .. } | RecordFileError::ContentsChanged { .. })
+        ));
+
+        let current = root.read(name, limits).unwrap();
+        assert_eq!(current.bytes(), b"v3-concurrent");
+        current.remove(limits).unwrap();
+        assert!(root.read_optional(name, limits).unwrap().is_none());
     }
 }

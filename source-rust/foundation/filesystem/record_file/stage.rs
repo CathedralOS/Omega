@@ -83,6 +83,7 @@ pub(super) fn replace(
     display_path: &Path,
     bytes: &[u8],
     limits: RecordFileLimits,
+    same_staging_directory: bool,
 ) -> Result<(), RecordFileError> {
     staged_record
         .directory
@@ -97,13 +98,15 @@ pub(super) fn replace(
     let replacement_verification = (|| {
         root.verify_regular(destination_file_name, &staged_record.file)?;
         synchronize_directory(&root.directory, &root.display_path)?;
-        synchronize_directory(
-            &staged_record.directory,
-            staged_record
-                .display_path
-                .parent()
-                .expect("stage has a parent directory"),
-        )?;
+        if !same_staging_directory {
+            synchronize_directory(
+                &staged_record.directory,
+                staged_record
+                    .display_path
+                    .parent()
+                    .expect("stage has a parent directory"),
+            )?;
+        }
         verify_exact_file_bytes(&mut staged_record.file, display_path, bytes, limits)?;
         root.verify_regular(destination_file_name, &staged_record.file)
     })();
