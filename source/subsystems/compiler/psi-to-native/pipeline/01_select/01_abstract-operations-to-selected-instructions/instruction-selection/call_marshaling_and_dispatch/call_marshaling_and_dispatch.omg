@@ -1,0 +1,263 @@
+// 1:1 port of instruction-selection `selection/scalar_graph/calls/`:
+//   - `call_arguments.rs`: invocation argument slot classification, ABI
+//     register-ordered operand marshaling, and borrowed byte-carrier transport
+//     validation.
+//   - `cleanup_call.rs`: owned cleanup call admission checks.
+//   - `scalar_call.rs`: scalar call result transfer routing (vec-only bridge,
+//     float64 copy, direct internal machine CopyI64 vs integer carrier transfer).
+//   - `unit_call.rs`: CallAggregate vs CallUnit selection, callable dispatch
+//     insertion before result registers, and direct fragment retention policy.
+
+public const SITE_OPERATION: u64 = 0u64;
+public const SITE_EXTERNAL_COMPLETION: u64 = 1u64;
+public const SITE_INVOKE_NO_NORMAL: u64 = 2u64;
+public const SITE_CLEANUP: u64 = 3u64;
+
+public const SLOT_NONE: u64 = 0u64;
+public const SLOT_STRUCTURAL_CALL_ARG: u64 = 1u64;
+public const SLOT_INVOCATION_ARG: u64 = 2u64;
+
+public const RESULT_BRIDGE_VEC128: u64 = 0u64;
+public const RESULT_COPY_FLOAT64: u64 = 1u64;
+public const RESULT_INCOMING_FLOAT: u64 = 2u64;
+public const RESULT_COPY_I64: u64 = 3u64;
+public const RESULT_INTEGER_CARRIER: u64 = 4u64;
+
+public const CALL_KIND_UNIT: u64 = 0u64;
+public const CALL_KIND_AGGREGATE: u64 = 1u64;
+
+public data ArgRegPair [copy] {
+    arg_index: u64;
+    vreg: u64;
+}
+
+public data OrderedOperandsResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
+public machine classify_invocation_argument_slot(
+    site_kind: u64
+) -> u64 {
+    match site_kind == SITE_OPERATION {
+        true -> SLOT_STRUCTURAL_CALL_ARG,
+        false ->
+            match site_kind == SITE_EXTERNAL_COMPLETION || site_kind == SITE_INVOKE_NO_NORMAL {
+                true -> SLOT_INVOCATION_ARG,
+                false -> SLOT_NONE
+            }
+    }
+}
+
+machine order_contains_loop(
+    order: @[u64],
+    idx: u64,
+    needle: u64
+) -> bool
+    requires idx <= order.length
+    terminates by order.length - idx
+{
+    match idx >= order.length {
+        true -> false,
+        false ->
+            match order[idx] == needle {
+                true -> true,
+                false -> order_contains_loop(order, idx + 1u64, needle)
+            }
+    }
+}
+
+machine all_operands_in_order_loop(
+    operands: @[ArgRegPair],
+    idx: u64,
+    order: @[u64]
+) -> bool
+    requires idx <= operands.length
+    terminates by operands.length - idx
+{
+    match idx >= operands.length {
+        true -> true,
+        false ->
+            match order_contains_loop(order, 0u64, operands[idx].arg_index) {
+                false -> false,
+                true -> all_operands_in_order_loop(operands, idx + 1u64, order)
+            }
+    }
+}
+
+machine emit_matching_arg_regs_loop(
+    operands: @[ArgRegPair],
+    idx: u64,
+    target_arg: u64,
+    out_regs: @mutable [u64],
+    out_len: u64
+) -> u64
+    requires idx <= operands.length && out_len <= out_regs.length
+    terminates by operands.length - idx
+{
+    match idx >= operands.length {
+        true -> out_len,
+        false -> {
+            let p: ArgRegPair = operands[idx];
+            let next_len: u64 = match p.arg_index == target_arg && out_len < out_regs.length {
+                true -> {
+                    out_regs[out_len] = p.vreg;
+                    out_len + 1u64
+                },
+                false -> out_len
+            };
+            emit_matching_arg_regs_loop(operands, idx + 1u64, target_arg, out_regs, next_len)
+        }
+    }
+}
+
+machine emit_order_loop(
+    order: @[u64],
+    ord_idx: u64,
+    operands: @[ArgRegPair],
+    out_regs: @mutable [u64],
+    out_len: u64
+) -> u64
+    requires ord_idx <= order.length && out_len <= out_regs.length
+    terminates by order.length - ord_idx
+{
+    match ord_idx >= order.length {
+        true -> out_len,
+        false -> {
+            let next_len: u64 = emit_matching_arg_regs_loop(operands, 0u64, order[ord_idx], out_regs, out_len);
+            match next_len <= out_regs.length {
+                true -> emit_order_loop(order, ord_idx + 1u64, operands, out_regs, next_len),
+                false -> out_regs.length
+            }
+        }
+    }
+}
+
+public machine register_ordered_operands(
+    order: @[u64],
+    operands: @[ArgRegPair],
+    out_regs: @mutable [u64]
+) -> OrderedOperandsResult {
+    match all_operands_in_order_loop(operands, 0u64, order) && operands.length <= out_regs.length {
+        false -> OrderedOperandsResult { ok: false, count: 0u64 },
+        true -> {
+            let written: u64 = emit_order_loop(order, 0u64, operands, out_regs, 0u64);
+            OrderedOperandsResult { ok: true, count: written }
+        }
+    }
+}
+
+public machine valid_borrowed_byte_carrier_transport(
+    dest_is_borrowed_ref: bool,
+    is_borrowed_byte_carrier: bool,
+    shape_bytes: u64,
+    shape_align: u64,
+    dest_bytes: u64,
+    dest_align: u64
+) -> bool {
+    !dest_is_borrowed_ref && is_borrowed_byte_carrier && (shape_bytes == 8u64 || shape_bytes == 16u64) && shape_align == 8u64 && dest_bytes == shape_bytes
+        && dest_align == 8u64
+}
+
+public machine validate_cleanup_call(
+    owner_is_cleanup: bool,
+    arg_count: u64,
+    arg_is_owned_structural: bool,
+    origin_is_authored: bool,
+    has_result_placement: bool,
+    has_structural_result: bool,
+    has_nonzero_claim_arg: bool,
+    has_crash_continuations: bool,
+    matches_site_call: bool
+) -> bool {
+    owner_is_cleanup && arg_count == 1u64 && arg_is_owned_structural && origin_is_authored && !has_result_placement && !has_structural_result
+        && !has_nonzero_claim_arg && !has_crash_continuations && matches_site_call
+}
+
+public machine plan_scalar_call_result_transfer(
+    has_float_plan: bool,
+    is_vec_only: bool,
+    has_copy_float64: bool,
+    is_float64_plan: bool,
+    short_result_is_float64_class: bool,
+    has_incoming_float_transfer: bool,
+    is_direct_machine_target: bool
+) -> u64 {
+    match has_float_plan && is_vec_only && short_result_is_float64_class {
+        true -> RESULT_BRIDGE_VEC128,
+        false ->
+            match has_float_plan && has_copy_float64 && is_float64_plan && short_result_is_float64_class {
+                true -> RESULT_COPY_FLOAT64,
+                false ->
+                    match has_incoming_float_transfer {
+                        true -> RESULT_INCOMING_FLOAT,
+                        false ->
+                            match is_direct_machine_target {
+                                true -> RESULT_COPY_I64,
+                                false -> RESULT_INTEGER_CARRIER
+                            }
+                    }
+            }
+    }
+}
+
+public machine classify_unit_or_aggregate_call(
+    has_structural_result: bool,
+    empty_aggregate_placement: bool
+) -> u64 {
+    match has_structural_result && !empty_aggregate_placement {
+        true -> CALL_KIND_AGGREGATE,
+        false -> CALL_KIND_UNIT
+    }
+}
+
+public machine can_retain_direct_fragments(
+    has_scalar_reference: bool,
+    location_count: u64,
+    result_reg_count: u64,
+    is_vector128: bool,
+    direct_fragments: bool,
+    has_claims: bool,
+    has_qualifications: bool,
+    is_unrestricted_or_affine: bool,
+    is_view_descriptor: bool,
+    is_fragment_eligible: bool
+) -> bool {
+    !has_scalar_reference && location_count > 0u64 && location_count == result_reg_count && !is_vector128 && direct_fragments && !has_claims && !has_qualifications
+        && is_unrestricted_or_affine && !is_view_descriptor && is_fragment_eligible
+}
+
+machine shift_right_loop(
+    operands: @mutable [u64],
+    insert_pos: u64,
+    cur: u64
+)
+    requires insert_pos <= cur && cur < operands.length
+    terminates by cur - insert_pos
+{
+    match cur <= insert_pos {
+        true -> {
+        },
+        false -> {
+            operands[cur] = operands[cur - 1u64];
+            shift_right_loop(operands, insert_pos, cur - 1u64)
+        }
+    }
+}
+
+public machine insert_dispatch_before_results(
+    operands: @mutable [u64],
+    len: u64,
+    result_count: u64,
+    dispatch_reg: u64
+) -> u64 {
+    match len < operands.length && result_count <= len {
+        false -> len,
+        true -> {
+            let insert_pos: u64 = len - result_count;
+            shift_right_loop(operands, insert_pos, len);
+            operands[insert_pos] = dispatch_reg;
+            len + 1u64
+        }
+    }
+}
