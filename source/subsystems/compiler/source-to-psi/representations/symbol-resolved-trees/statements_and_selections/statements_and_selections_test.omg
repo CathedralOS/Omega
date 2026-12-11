@@ -1,0 +1,156 @@
+use statements_and_selections.omg as ss;
+
+public trait StatementsAndSelectionsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    ensures cond
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_suffix_rebase_and_cow_change_detection()
+    satisfies StatementsAndSelectionsTests::run
+    crashes? Trap
+{
+    let shifted: |ss|::SuffixRebase = |ss|::SuffixRebase {
+        source_frontier: 4u64,
+        source_end: 7u64,
+        destination_frontier: 10u64
+    };
+    let base_out: |ss|::RebaseOutcome = |ss|::rebase_appended(shifted, 3u64);
+    assert_true(base_out.valid && base_out.occurrence == 3u64);
+    assert_true(!|ss|::occurrence_changes_on_appended_rebase(shifted, 3u64));
+
+    let ext_out: |ss|::RebaseOutcome = |ss|::rebase_appended(shifted, 6u64);
+    assert_true(ext_out.valid && ext_out.occurrence == 12u64);
+    assert_true(|ss|::occurrence_changes_on_appended_rebase(shifted, 6u64));
+
+    let bad_out: |ss|::RebaseOutcome = |ss|::rebase_appended(shifted, 8u64);
+    assert_true(!bad_out.valid);
+    assert_true(!|ss|::occurrence_changes_on_appended_rebase(shifted, |ss|::NO_OCCURRENCE));
+
+    let identity: |ss|::SuffixRebase = |ss|::SuffixRebase {
+        source_frontier: 4u64,
+        source_end: 7u64,
+        destination_frontier: 4u64
+    };
+    assert_true(!|ss|::occurrence_changes_on_appended_rebase(identity, 6u64));
+}
+
+public machine test_tree_statement_frontier_validation_and_cow_guards()
+    satisfies StatementsAndSelectionsTests::run
+    crashes? Trap
+{
+    let rebase: |ss|::SuffixRebase = |ss|::SuffixRebase {
+        source_frontier: 2u64,
+        source_end: 5u64,
+        destination_frontier: 8u64
+    };
+    let valid_records: [|ss|::TreeStatementRecord; 3] = [
+        |ss|::TreeStatementRecord {
+            kind: |ss|::StatementKind::Call,
+            call_selection: 1u64,
+            target_selection: 0u64,
+            continuation_selection: 0u64,
+            machine_argument_count: 0u64
+        },
+        |ss|::TreeStatementRecord {
+            kind: |ss|::StatementKind::Call,
+            call_selection: 2u64,
+            target_selection: 0u64,
+            continuation_selection: 0u64,
+            machine_argument_count: 2u64
+        },
+        |ss|::TreeStatementRecord {
+            kind: |ss|::StatementKind::Transition,
+            call_selection: 0u64,
+            target_selection: 1u64,
+            continuation_selection: 4u64,
+            machine_argument_count: 0u64
+        }
+    ];
+
+    assert_true(
+        match |ss|::validate_tree_statement_frontier(@valid_records[..], 1u64, rebase) {
+            |ss|::RebaseValidation::Valid -> true,
+            _ -> false
+        }
+    );
+    assert_true(
+        match |ss|::validate_tree_statement_frontier(@valid_records[..], 4u64, rebase) {
+            |ss|::RebaseValidation::FrontierOutOfRange -> true,
+            _ -> false
+        }
+    );
+
+    assert_true(!|ss|::tree_statement_needs_cow_write(valid_records[0], 0u64, 1u64, rebase));
+    assert_true(!|ss|::tree_statement_needs_cow_write(valid_records[1], 1u64, 1u64, rebase));
+    assert_true(|ss|::tree_statement_needs_cow_write(valid_records[2], 2u64, 1u64, rebase));
+
+    let invalid_base_records: [|ss|::TreeStatementRecord; 1] = [|ss|::TreeStatementRecord { kind: |ss|::StatementKind::Call, call_selection: 4u64, target_selection: 0u64, continuation_selection: 0u64, machine_argument_count: 0u64, }];
+    assert_true(
+        match |ss|::validate_tree_statement_frontier(@invalid_base_records[..], 1u64, rebase) {
+            |ss|::RebaseValidation::OccurrenceOutsideOwnerFrontier -> true,
+            _ -> false
+        }
+    );
+
+    let fact_base: |ss|::ProofFactRecord = |ss|::ProofFactRecord { is_membership: true, domain_selection: 2u64 };
+    let fact_ext: |ss|::ProofFactRecord = |ss|::ProofFactRecord { is_membership: true, domain_selection: 4u64 };
+    assert_true(!|ss|::proof_fact_needs_cow_write(fact_base, 1u64, 1u64, rebase));
+    assert_true(|ss|::proof_fact_needs_cow_write(fact_ext, 1u64, 1u64, rebase));
+    assert_true(!|ss|::proof_fact_needs_cow_write(fact_ext, 0u64, 1u64, rebase));
+}
+
+public machine test_static_arg_skip_and_span_transplant_modes()
+    satisfies StatementsAndSelectionsTests::run
+    crashes? Trap
+{
+    let empty_call: |ss|::TreeStatementRecord = |ss|::TreeStatementRecord {
+        kind: |ss|::StatementKind::Call,
+        call_selection: 0u64,
+        target_selection: 0u64,
+        continuation_selection: 0u64,
+        machine_argument_count: 0u64
+    };
+    let static_call: |ss|::TreeStatementRecord = |ss|::TreeStatementRecord {
+        kind: |ss|::StatementKind::Call,
+        call_selection: 0u64,
+        target_selection: 0u64,
+        continuation_selection: 0u64,
+        machine_argument_count: 3u64
+    };
+    assert_true(!|ss|::folded_call_needs_static_arg_remap(empty_call));
+    assert_true(|ss|::folded_call_needs_static_arg_remap(static_call));
+
+    assert_true(
+        match |ss|::span_transplant_mode(0u64, true) {
+            |ss|::SpanTransplantMode::SkipEmpty -> true,
+            _ -> false
+        }
+    );
+    assert_true(
+        match |ss|::span_transplant_mode(4u64, false) {
+            |ss|::SpanTransplantMode::DirectHandleCopy -> true,
+            _ -> false
+        }
+    );
+    assert_true(
+        match |ss|::span_transplant_mode(4u64, true) {
+            |ss|::SpanTransplantMode::CopyExpressions -> true,
+            _ -> false
+        }
+    );
+}

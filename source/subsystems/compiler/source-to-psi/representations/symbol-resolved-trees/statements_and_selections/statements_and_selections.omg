@@ -1,0 +1,227 @@
+public const NO_OCCURRENCE: u64 = 0u64;
+
+public data StatementKind [copy] {
+    case Assembly;
+    case RootBinding;
+    case AssemblyFact;
+    case Assignment;
+    case Call;
+    case ProofOutputBinding;
+    case Expression;
+    case Evaluate;
+    case LocalData;
+    case Transition;
+}
+
+public data SpanTransplantMode [copy] {
+    case SkipEmpty;
+    case DirectHandleCopy;
+    case CopyExpressions;
+}
+
+public data RebaseValidation [copy] {
+    case Valid;
+    case FrontierOutOfRange;
+    case OccurrenceOutsideOwnerFrontier;
+}
+
+public data SuffixRebase [copy] {
+    source_frontier: u64;
+    source_end: u64;
+    destination_frontier: u64;
+}
+
+public data RebaseOutcome [copy] {
+    valid: bool;
+    occurrence: u64;
+}
+
+public data TreeStatementRecord [copy] {
+    kind: StatementKind;
+    call_selection: u64;
+    target_selection: u64;
+    continuation_selection: u64;
+    machine_argument_count: u64;
+}
+
+public data ProofFactRecord [copy] {
+    is_membership: bool;
+    domain_selection: u64;
+}
+
+public machine retain_base(
+    rebase: SuffixRebase,
+    occurrence: u64
+) -> RebaseOutcome {
+    match occurrence > NO_OCCURRENCE && occurrence <= rebase.source_frontier {
+        true -> RebaseOutcome { valid: true, occurrence: occurrence },
+        false -> RebaseOutcome { valid: false, occurrence: NO_OCCURRENCE }
+    }
+}
+
+public machine rebase_extension(
+    rebase: SuffixRebase,
+    occurrence: u64
+) -> RebaseOutcome {
+    match occurrence > rebase.source_frontier && occurrence <= rebase.source_end {
+        false -> RebaseOutcome { valid: false, occurrence: NO_OCCURRENCE },
+        true -> {
+            let offset: u64 = occurrence - rebase.source_frontier;
+            match rebase.destination_frontier <= 18446744073709551615u64 - offset {
+                false -> RebaseOutcome { valid: false, occurrence: NO_OCCURRENCE },
+                true -> RebaseOutcome {
+                        valid: true,
+                        occurrence: rebase.destination_frontier + offset
+                    }
+            }
+        }
+    }
+}
+
+public machine rebase_appended(
+    rebase: SuffixRebase,
+    occurrence: u64
+) -> RebaseOutcome {
+    let base: RebaseOutcome = retain_base(rebase, occurrence);
+    match base.valid {
+        true -> base,
+        false -> rebase_extension(rebase, occurrence)
+    }
+}
+
+public machine occurrence_changes_on_appended_rebase(
+    rebase: SuffixRebase,
+    occurrence: u64
+) -> bool {
+    match occurrence == NO_OCCURRENCE {
+        true -> false,
+        false -> {
+            let outcome: RebaseOutcome = rebase_appended(rebase, occurrence);
+            outcome.valid && outcome.occurrence != occurrence
+        }
+    }
+}
+
+public machine folded_call_needs_static_arg_remap(
+    record: TreeStatementRecord
+) -> bool {
+    match record.kind {
+        StatementKind::Call -> record.machine_argument_count > 0u64,
+        _ -> false
+    }
+}
+
+public machine span_transplant_mode(
+    count: u64,
+    copy_expression_handles: bool
+) -> SpanTransplantMode {
+    match count == 0u64 {
+        true -> SpanTransplantMode::SkipEmpty,
+        false -> {
+            match copy_expression_handles {
+                true -> SpanTransplantMode::CopyExpressions,
+                false -> SpanTransplantMode::DirectHandleCopy
+            }
+        }
+    }
+}
+
+machine validate_single_occurrence(
+    rebase: SuffixRebase,
+    index: u64,
+    frontier: u64,
+    occurrence: u64
+) -> bool {
+    match occurrence == NO_OCCURRENCE {
+        true -> true,
+        false -> {
+            match index < frontier {
+                true -> retain_base(rebase, occurrence).valid,
+                false -> rebase_appended(rebase, occurrence).valid
+            }
+        }
+    }
+}
+
+machine validate_tree_statements_step(
+    records: @[TreeStatementRecord],
+    frontier: u64,
+    rebase: SuffixRebase,
+    index: u64
+) -> RebaseValidation
+    requires index <= records.length
+    terminates by records.length - index
+{
+    match index >= records.length {
+        true -> RebaseValidation::Valid,
+        false -> {
+            let rec: TreeStatementRecord = records[index];
+            let ok: bool = match rec.kind {
+                StatementKind::Call -> {
+                    validate_single_occurrence(rebase, index, frontier, rec.call_selection)
+                },
+                StatementKind::Transition -> {
+                    validate_single_occurrence(rebase, index, frontier, rec.target_selection) && validate_single_occurrence(
+                        rebase,
+                        index,
+                        frontier,
+                        rec.continuation_selection
+                    )
+                },
+                _ -> true
+            };
+            match ok {
+                false -> RebaseValidation::OccurrenceOutsideOwnerFrontier,
+                true -> validate_tree_statements_step(records, frontier, rebase, index + 1u64)
+            }
+        }
+    }
+}
+
+public machine validate_tree_statement_frontier(
+    records: @[TreeStatementRecord],
+    frontier: u64,
+    rebase: SuffixRebase
+) -> RebaseValidation {
+    match frontier > records.length {
+        true -> RebaseValidation::FrontierOutOfRange,
+        false -> validate_tree_statements_step(records, frontier, rebase, 0u64)
+    }
+}
+
+public machine tree_statement_needs_cow_write(
+    record: TreeStatementRecord,
+    index: u64,
+    frontier: u64,
+    rebase: SuffixRebase
+) -> bool {
+    match index < frontier {
+        true -> false,
+        false -> {
+            match record.kind {
+                StatementKind::Call -> {
+                    occurrence_changes_on_appended_rebase(rebase, record.call_selection)
+                },
+                StatementKind::Transition -> {
+                    occurrence_changes_on_appended_rebase(rebase, record.target_selection) || occurrence_changes_on_appended_rebase(
+                        rebase,
+                        record.continuation_selection
+                    )
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+public machine proof_fact_needs_cow_write(
+    record: ProofFactRecord,
+    index: u64,
+    frontier: u64,
+    rebase: SuffixRebase
+) -> bool {
+    match index < frontier || !record.is_membership {
+        true -> false,
+        false -> occurrence_changes_on_appended_rebase(rebase, record.domain_selection)
+    }
+}

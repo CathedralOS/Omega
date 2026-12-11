@@ -1,0 +1,8 @@
+use statements_and_selections_test.omg as sstest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "symbol_resolved_trees_statements_and_selections" };
+    _ = builder.tests.group::<|sstest|::StatementsAndSelectionsTests::run>();
+}
