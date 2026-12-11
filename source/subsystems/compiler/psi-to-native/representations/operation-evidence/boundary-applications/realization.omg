@@ -54,9 +54,7 @@ public data TerminalBoundaryApplicationRealizations {
 
 public machine digest32_is_nonzero(
     d: @[u8; 32]
-) -> bool
-    terminates?
-{
+) -> bool {
     scan(d, 0u64)
 
     machine scan(
@@ -64,7 +62,7 @@ public machine digest32_is_nonzero(
         i: u64
     ) -> bool
         requires i <= 32u64
-        terminates?
+        terminates by 32u64 - i
     {
         transition i < 32u64 {
             true ->
@@ -80,9 +78,7 @@ public machine digest32_is_nonzero(
 public machine digest32_eq(
     a: @[u8; 32],
     b: @[u8; 32]
-) -> bool
-    terminates?
-{
+) -> bool {
     scan(a, b, 0u64)
 
     machine scan(
@@ -91,7 +87,7 @@ public machine digest32_eq(
         i: u64
     ) -> bool
         requires i <= 32u64
-        terminates?
+        terminates by 32u64 - i
     {
         transition i < 32u64 {
             true ->
@@ -107,17 +103,13 @@ public machine digest32_eq(
 public machine psi_identity_eq(
     a: @TerminalPsiIdentity,
     b: @TerminalPsiIdentity
-) -> bool
-    terminates?
-{
+) -> bool {
     a.vocabulary_marker == b.vocabulary_marker && digest32_eq(@a.program_fingerprint, @b.program_fingerprint)
 }
 
 machine has_strong_commitments(
     r: @BoundaryApplicationRealization
-) -> bool
-    terminates?
-{
+) -> bool {
     match r.role {
         0u8 -> digest32_is_nonzero(@r.commitment_a),
         1u8 -> digest32_is_nonzero(@r.commitment_a) && digest32_is_nonzero(@r.commitment_b),
@@ -137,9 +129,7 @@ public machine companion_new(
     terminal_operation: u64,
     selected_plan_digest: [u8; 32],
     realization: BoundaryApplicationRealization
-) -> CompanionResult
-    terminates?
-{
+) -> CompanionResult {
     match realization.role == ROLE_NATIVE_BINDING {
         true -> CompanionResult { status: REAL_ERR_NATIVE_PLAN, companion: empty_companion() },
         _ ->
@@ -200,7 +190,6 @@ public machine realization_intrinsic(
     execution_bytes: @[u8]
 ) -> BoundaryApplicationRealization
     requires execution_bytes.length <= INTRINSIC_MAX_BYTES
-    terminates?
 {
     mutable r: BoundaryApplicationRealization;
     r.role = ROLE_EXACT_COMPILER_INTRINSIC;
@@ -214,7 +203,7 @@ public machine realization_intrinsic(
         i: u64
     )
         requires i <= src.length && src.length <= INTRINSIC_MAX_BYTES
-        terminates?
+        terminates by src.length - i
     {
         transition i < src.length {
             true -> {
@@ -232,9 +221,7 @@ public machine companion_native_binding(
     receipt: [u8; 32],
     contract: [u8; 32],
     calling: [u8; 32]
-) -> CompanionResult
-    terminates?
-{
+) -> CompanionResult {
     mutable z32: [u8; 32];
     mutable r: BoundaryApplicationRealization;
     r.role = ROLE_NATIVE_BINDING;
@@ -265,9 +252,7 @@ public machine realizations_new(
     demand_ops: @[u64],
     input: @[BoundaryApplicationRealizationCompanion],
     out: @mutable TerminalBoundaryApplicationRealizations
-) -> u8
-    terminates?
-{
+) -> u8 {
     out.terminal_psi = terminal_psi;
     out.count = 0u64;
     match input.length != demand_ops.length {
@@ -300,7 +285,7 @@ public machine realizations_new(
         i: u64
     )
         requires i <= input.length && input.length <= REAL_MAX_ROWS
-        terminates?
+        terminates by input.length - i
     {
         transition i < input.length {
             true -> {
@@ -318,7 +303,7 @@ public machine realizations_new(
         i: u64
     )
         requires i <= n && n <= REAL_MAX_ROWS
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {
@@ -337,7 +322,7 @@ public machine realizations_new(
         key: BoundaryApplicationRealizationCompanion
     )
         requires j < REAL_MAX_ROWS
-        terminates?
+        terminates by j
     {
         transition j > 0u64 && out.rows[j - 1u64].terminal_operation > key.terminal_operation {
             true -> {
@@ -356,7 +341,7 @@ public machine realizations_new(
         i: u64
     ) -> bool
         requires i <= demand_ops.length && demand_ops.length <= REAL_MAX_ROWS
-        terminates?
+        terminates by demand_ops.length - i
     {
         transition i < demand_ops.length {
             true ->
@@ -373,9 +358,7 @@ public machine realizations_validate_for_demands(
     reals: @TerminalBoundaryApplicationRealizations,
     demand_terminal: @TerminalPsiIdentity,
     demand_ops: @[u64]
-) -> u8
-    terminates?
-{
+) -> u8 {
     match !psi_identity_eq(@reals.terminal_psi, demand_terminal) || reals.count != demand_ops.length || demand_ops.length > REAL_MAX_ROWS {
         true -> REAL_ERR_DEMAND_MISMATCH,
         _ ->
@@ -391,7 +374,7 @@ public machine realizations_validate_for_demands(
         i: u64
     ) -> bool
         requires i <= demand_ops.length && demand_ops.length <= REAL_MAX_ROWS
-        terminates?
+        terminates by demand_ops.length - i
     {
         transition i < demand_ops.length {
             true ->

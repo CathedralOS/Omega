@@ -17,15 +17,13 @@ public trait OperationEvidenceTests {
     machine run(
         bufs: @mutable EvidenceTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data EvidenceTestFn = machine(bufs: @mutable EvidenceTestBufs) crashes? Trap terminates?;
+public data EvidenceTestFn = machine(bufs: @mutable EvidenceTestBufs) crashes? Trap;
 
 public machine with_evidence_bufs<const Test: EvidenceTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: EvidenceTestBufs;
     Test(@mutable bufs);
@@ -54,7 +52,6 @@ public machine test_provenance_and_completion_claims(
 )
     satisfies OperationEvidenceTests::run
     crashes? Trap
-    terminates?
 {
     // FunctionParameter -> 5 bytes [0, pos_le4]; BlockParameter -> 13 bytes [1, blk_le8, pos_le4]; Node -> 13 bytes [2, blk_le8, node_le4].
     let e0: |prov|::EncodedSiteIdentity = |prov|::encode_value_definition_site_identity(|prov|::site_function_parameter(0x0102u32));
@@ -92,7 +89,6 @@ public machine test_value_range_bit_widths_and_scalar_types(
 )
     satisfies OperationEvidenceTests::run
     crashes? Trap
-    terminates?
 {
     let r0: |vr|::OptValueRange = |vr|::value_range_new(|vr|::i128_from_i64(0i64), |vr|::i128_from_i64(0i64));
     require_true(r0.some);
@@ -139,7 +135,6 @@ public machine test_proposition_tightening_and_contradiction(
 )
     satisfies OperationEvidenceTests::run
     crashes? Trap
-    terminates?
 {
     let full_u64: |vr|::ValueRange = |vr|::value_range_from_scalar_type(|vr|::SCALAR_UINT, 64u8).value;
     let full_i64: |vr|::ValueRange = |vr|::value_range_from_scalar_type(|vr|::SCALAR_SINT, 64u8).value;

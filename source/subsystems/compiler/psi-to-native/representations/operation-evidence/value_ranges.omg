@@ -526,9 +526,7 @@ machine u128_sub(
 machine u128_div(
     num: U128,
     den: U128
-) -> U128
-    terminates?
-{
+) -> U128 {
     match num.hi == 0u64 && den.hi == 0u64 && den.lo > 0u64 {
         true -> U128 { hi: 0u64, lo: num.lo / den.lo },
         _ -> div_loop(num, den, U128 { hi: 0u64, lo: 0u64 }, U128 { hi: 0u64, lo: 0u64 }, 0u8)
@@ -542,7 +540,7 @@ machine u128_div(
         step: u8
     ) -> U128
         requires step <= 128u8
-        terminates?
+        terminates by 128u8 - step
     {
         transition step < 128u8 {
             true -> {
@@ -566,9 +564,7 @@ machine u128_div(
 machine i128_div_by_pos(
     a: I128,
     d: I128
-) -> I128
-    terminates?
-{
+) -> I128 {
     let ma: U128 = i128_abs_u128(a);
     let md: U128 = i128_abs_u128(d);
     let qm: U128 = u128_div(ma, md);
@@ -618,9 +614,7 @@ machine i128_shl_nonneg(
 
 machine next_pow2_minus_1_nonneg(
     v: I128
-) -> I128
-    terminates?
-{
+) -> I128 {
     let zero: I128 = i128_from_u64(0u64);
     let umax: I128 = i128_from_u64(18446744073709551615u64);
     match i128_le(v, zero) {
@@ -812,9 +806,7 @@ public machine value_range_div_by_positive(
     a: ValueRange,
     b: ValueRange,
     carrier: ValueRange
-) -> OptValueRange
-    terminates?
-{
+) -> OptValueRange {
     let zero: I128 = i128_from_u64(0u64);
     match i128_le(b.min, zero) {
         true -> vr_none(),
@@ -913,9 +905,7 @@ public machine value_range_bitwise_or(
     a: ValueRange,
     b: ValueRange,
     carrier: ValueRange
-) -> ValueRange
-    terminates?
-{
+) -> ValueRange {
     let zero: I128 = i128_from_u64(0u64);
     match !i128_lt(a.min, zero) && !i128_lt(b.min, zero) {
         true -> {
@@ -937,9 +927,7 @@ public machine value_range_bitwise_xor(
     a: ValueRange,
     b: ValueRange,
     carrier: ValueRange
-) -> ValueRange
-    terminates?
-{
+) -> ValueRange {
     let zero: I128 = i128_from_u64(0u64);
     match !i128_lt(a.min, zero) && !i128_lt(b.min, zero) {
         true -> {
@@ -1161,9 +1149,7 @@ public machine value_range_refine_less_or_equal(
 
 machine u64_bit_width(
     v: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     count(v, 0u8)
 
     machine count(
@@ -1171,7 +1157,7 @@ machine u64_bit_width(
         bits: u8
     ) -> u8
         requires bits <= 64u8
-        terminates?
+        terminates by 64u8 - bits
     {
         transition rem != 0u64 && bits < 64u8 {
             true -> count(rem >> 1u64, bits + 1u8),
@@ -1183,9 +1169,7 @@ machine u64_bit_width(
 // Minimum unsigned bit width k in 0..=64 such that 0 <= min <= max < 2^k (k = 0 for [0, 0]).
 public machine value_range_unsigned_bit_width(
     r: ValueRange
-) -> OptWidth
-    terminates?
-{
+) -> OptWidth {
     let zero: I128 = i128_from_u64(0u64);
     let umax: I128 = i128_from_u64(18446744073709551615u64);
     match i128_lt(r.min, zero) || i128_gt(r.max, umax) {
@@ -1196,9 +1180,7 @@ public machine value_range_unsigned_bit_width(
 
 machine signed_bits_of_i128(
     x: I128
-) -> u8
-    terminates?
-{
+) -> u8 {
     match x.hi < 0i64 {
         true -> {
             let inv: u64 = x.lo ^ 18446744073709551615u64;
@@ -1225,9 +1207,7 @@ machine signed_bits_of_i128(
 // Minimum signed two's-complement bit width sb in 1..=64 such that [min, max] fits in i{sb}.
 public machine value_range_signed_bit_width(
     r: ValueRange
-) -> OptWidth
-    terminates?
-{
+) -> OptWidth {
     let imin: I128 = i128_from_i64(-9223372036854775807i64 -% 1i64);
     let imax: I128 = i128_from_i64(9223372036854775807i64);
     match i128_lt(r.min, imin) || i128_gt(r.max, imax) {
@@ -1276,9 +1256,7 @@ public machine machine_ranges_push_param(
 
 public machine machine_ranges_sort_params(
     m: @mutable MachineValueRanges
-)
-    terminates?
-{
+) {
     let n: u64 = m.param_count;
     match n > 1u64 && n <= VR_MAX_PARAMS {
         true -> sort_p(m, n, 1u64),
@@ -1292,7 +1270,7 @@ public machine machine_ranges_sort_params(
         i: u64
     )
         requires i <= n && n <= VR_MAX_PARAMS
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {
@@ -1311,7 +1289,7 @@ public machine machine_ranges_sort_params(
         key: ParamRangeEntry
     )
         requires j < VR_MAX_PARAMS
-        terminates?
+        terminates by j
     {
         transition j > 0u64 && m.params[j - 1u64].value_id > key.value_id {
             true -> {
@@ -1328,12 +1306,10 @@ public machine machine_ranges_sort_params(
 public machine machine_ranges_parameter(
     m: @MachineValueRanges,
     value_id: u64
-) -> OptValueRange
-    terminates?
-{
+) -> OptValueRange {
     let n: u64 = m.param_count;
     match n <= VR_MAX_PARAMS {
-        true -> search(m, value_id, 0u64, n),
+        true -> search(m, value_id, 0u64, n, n),
         _ -> vr_none()
     }
 
@@ -1341,12 +1317,13 @@ public machine machine_ranges_parameter(
         m: @MachineValueRanges,
         target: u64,
         lo: u64,
-        hi: u64
+        hi: u64,
+        remaining: u64
     ) -> OptValueRange
         requires lo <= hi && hi <= VR_MAX_PARAMS
-        terminates?
+        terminates by remaining
     {
-        transition lo < hi {
+        transition lo < hi && remaining > 0u64 {
             true -> {
                 let mid: u64 = lo + (hi - lo) / 2u64;
                 let row: ParamRangeEntry = m.params[mid];
@@ -1358,8 +1335,8 @@ public machine machine_ranges_parameter(
                         },
                     _ ->
                         match row.value_id < target {
-                            true -> search(m, target, mid + 1u64, hi),
-                            _ -> search(m, target, lo, mid)
+                            true -> search(m, target, mid + 1u64, hi, remaining - 1u64),
+                            _ -> search(m, target, lo, mid, remaining - 1u64)
                         }
                 }
             },
@@ -1372,12 +1349,10 @@ machine tighten_param(
     m: @mutable MachineValueRanges,
     value_id: u64,
     bound: ValueRange
-)
-    terminates?
-{
+) {
     let n: u64 = m.param_count;
     match n <= VR_MAX_PARAMS {
-        true -> find_and_tighten(m, value_id, bound, 0u64, n),
+        true -> find_and_tighten(m, value_id, bound, 0u64, n, n),
         _ -> {
         }
     };
@@ -1387,12 +1362,13 @@ machine tighten_param(
         target: u64,
         bound: ValueRange,
         lo: u64,
-        hi: u64
+        hi: u64,
+        remaining: u64
     )
         requires lo <= hi && hi <= VR_MAX_PARAMS
-        terminates?
+        terminates by remaining
     {
-        transition lo < hi {
+        transition lo < hi && remaining > 0u64 {
             true -> {
                 let mid: u64 = lo + (hi - lo) / 2u64;
                 let vid: u64 = m.params[mid].value_id;
@@ -1409,8 +1385,8 @@ machine tighten_param(
                         },
                     _ ->
                         match vid < target {
-                            true -> find_and_tighten(m, target, bound, mid + 1u64, hi),
-                            _ -> find_and_tighten(m, target, bound, lo, mid)
+                            true -> find_and_tighten(m, target, bound, mid + 1u64, hi, remaining - 1u64),
+                            _ -> find_and_tighten(m, target, bound, lo, mid, remaining - 1u64)
                         }
                 }
             },
@@ -1425,17 +1401,13 @@ machine tighten_param(
 public machine apply_constraints(
     m: @mutable MachineValueRanges,
     constraints: @[RangeConstraint]
-)
-    terminates?
-{
+) {
     loop_c(m, constraints, 0u64)
 
     machine apply_one(
         m: @mutable MachineValueRanges,
         c: RangeConstraint
-    )
-        terminates?
-    {
+    ) {
         let eff_op: u8 = match c.negated {
             true ->
                 match c.op {
@@ -1482,7 +1454,7 @@ public machine apply_constraints(
         i: u64
     )
         requires i <= constraints.length
-        terminates?
+        terminates by constraints.length - i
     {
         transition i < constraints.length {
             true -> {
@@ -1498,9 +1470,7 @@ public machine apply_constraints(
 public machine proved_ranges_from_entries(
     entries: @[MachineRangesRow],
     out: @mutable ProvedValueRanges
-)
-    terminates?
-{
+) {
     out.count = 0u64;
     retain_nonempty(entries, out, 0u64);
     let n: u64 = out.count;
@@ -1516,7 +1486,7 @@ public machine proved_ranges_from_entries(
         i: u64
     )
         requires i <= entries.length
-        terminates?
+        terminates by entries.length - i
     {
         transition i < entries.length {
             true -> {
@@ -1543,7 +1513,7 @@ public machine proved_ranges_from_entries(
         i: u64
     )
         requires i <= n && n <= VR_MAX_MACHINES
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {
@@ -1562,7 +1532,7 @@ public machine proved_ranges_from_entries(
         key: MachineRangesRow
     )
         requires j < VR_MAX_MACHINES
-        terminates?
+        terminates by j
     {
         transition j > 0u64 && out.rows[j - 1u64].machine_id > key.machine_id {
             true -> {
@@ -1579,12 +1549,10 @@ public machine proved_ranges_from_entries(
 public machine proved_ranges_find_machine_idx(
     p: @ProvedValueRanges,
     machine_id: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let n: u64 = p.count;
     match n <= VR_MAX_MACHINES {
-        true -> search(p, machine_id, 0u64, n),
+        true -> search(p, machine_id, 0u64, n, n),
         _ -> VR_MAX_MACHINES
     }
 
@@ -1592,12 +1560,13 @@ public machine proved_ranges_find_machine_idx(
         p: @ProvedValueRanges,
         target: u64,
         lo: u64,
-        hi: u64
+        hi: u64,
+        remaining: u64
     ) -> u64
         requires lo <= hi && hi <= VR_MAX_MACHINES
-        terminates?
+        terminates by remaining
     {
-        transition lo < hi {
+        transition lo < hi && remaining > 0u64 {
             true -> {
                 let mid: u64 = lo + (hi - lo) / 2u64;
                 let mid_id: u64 = p.rows[mid].machine_id;
@@ -1605,8 +1574,8 @@ public machine proved_ranges_find_machine_idx(
                     true -> mid,
                     _ ->
                         match mid_id < target {
-                            true -> search(p, target, mid + 1u64, hi),
-                            _ -> search(p, target, lo, mid)
+                            true -> search(p, target, mid + 1u64, hi, remaining - 1u64),
+                            _ -> search(p, target, lo, mid, remaining - 1u64)
                         }
                 }
             },
