@@ -11,7 +11,9 @@ use crate::image_elf::dynamic_layout::{
     DynamicLayoutPlan, DynamicSectionIndex, checked_product, checked_sum, checked_sum_u64,
     checked_u32, checked_u64, require,
 };
-use crate::image_elf::dynamic_tables::{DynamicTableAddresses, ElfDynamicImportBinding, encode_dynamic_table};
+use crate::image_elf::dynamic_tables::{
+    DynamicTableAddresses, ElfDynamicImportBinding, encode_dynamic_table,
+};
 use crate::image_elf::imports::{ElfImportLocator, ElfImportRequest};
 use diagnostics::Diagnostic;
 use image::{

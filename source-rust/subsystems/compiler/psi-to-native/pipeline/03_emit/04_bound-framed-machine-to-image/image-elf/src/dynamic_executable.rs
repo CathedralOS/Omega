@@ -11,7 +11,9 @@ use crate::image_elf::dynamic_layout::{
     COMPLETE_SECTION_NAME_TABLE, DYNAMIC_PROGRAM_HEADER_COUNT, DynamicLayoutPlan,
     DynamicSectionIndex, SECTION_NAME_TABLE_INDEX, plan_dynamic_layout, require,
 };
-use crate::image_elf::dynamic_relocation::{ResolvedDynamicRelocations, resolve_dynamic_relocations};
+use crate::image_elf::dynamic_relocation::{
+    ResolvedDynamicRelocations, resolve_dynamic_relocations,
+};
 use diagnostics::Diagnostic;
 use image::{ExecutableImageOutput, FinalImage, place_data_extent, place_executable_extent};
 use target::{NormalizedElfInterpreterPlan, TargetProfile};
