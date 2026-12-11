@@ -249,10 +249,32 @@ impl<Payload> OptimizationCatalogDescriptor<Payload> {
     }
 }
 
-#[derive(Debug, Clone, Default, Eq)]
+#[derive(Clone, Eq)]
 pub struct OptimizationSelections {
     pub(crate) mask: u64, // Bit `1 << (opt as u8)` for each selected optimization.
-    selected: Vec<Optimization>, // Sorted in declaration order and duplicate-free.
+    len: u8,              // Active prefix length in `selected` (`0..=Optimization::ALL.len()`).
+    selected: [Optimization; Optimization::ALL.len()], // Sorted in declaration order and duplicate-free.
+}
+
+impl Default for OptimizationSelections {
+    #[inline]
+    fn default() -> Self {
+        Self {
+            mask: 0,
+            len: 0,
+            selected: [Optimization::ControlFlowCleanup; Optimization::ALL.len()],
+        }
+    }
+}
+
+impl fmt::Debug for OptimizationSelections {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("OptimizationSelections")
+            .field("mask", &self.mask)
+            .field("selected", &self.as_slice())
+            .finish()
+    }
 }
 
 impl PartialEq for OptimizationSelections {
@@ -324,17 +346,21 @@ impl OptimizationPhaseSelections {
 
 impl OptimizationSelections {
     pub(crate) fn from_mask(mask: u64) -> Self {
-        let mut selected = Vec::with_capacity(mask.count_ones() as usize);
+        let mut result = Self {
+            mask,
+            ..Self::default()
+        };
         let mut bits = mask;
+        let mut count = 0usize;
         while bits != 0 {
             let tag = bits.trailing_zeros() as u8;
-            selected.push(
-                Optimization::from_tag(tag)
-                    .expect("set bits in OptimizationSelections mask are valid tags"),
-            );
+            result.selected[count] = Optimization::from_tag(tag)
+                .expect("set bits in OptimizationSelections mask are valid tags");
+            count += 1;
             bits &= bits - 1;
         }
-        Self { mask, selected }
+        result.len = count as u8;
+        result
     }
 
     pub fn new(
@@ -364,8 +390,9 @@ impl OptimizationSelections {
         self.mask == 0
     }
 
+    #[inline]
     pub fn as_slice(&self) -> &[Optimization] {
-        &self.selected
+        &self.selected[..usize::from(self.len)]
     }
 
     #[inline]
@@ -394,12 +421,17 @@ impl OptimizationSelections {
     }
 
     pub fn project_psi(&self) -> PsiOptimizationSelectionProjection {
-        let selected = optimization::PsiOptimizationSelections::new(
-            self.selected
-                .iter()
-                .filter_map(|optimization| optimization.optimization()),
-        )
-        .expect("the unified-to-Psi optimization map is injective");
+        let selected =
+            if (self.mask & Optimization::phase_mask(OptimizationExecutionPhase::Psi)) == 0 {
+                optimization::PsiOptimizationSelections::default()
+            } else {
+                optimization::PsiOptimizationSelections::new(
+                    self.as_slice()
+                        .iter()
+                        .filter_map(|optimization| optimization.optimization()),
+                )
+                .expect("the unified-to-Psi optimization map is injective")
+            };
         PsiOptimizationSelectionProjection {
             complete_selection: self.identity(),
             selected,
@@ -419,7 +451,7 @@ impl OptimizationSelections {
     pub fn identity(&self) -> OptimizationSelectionIdentity {
         let mut digest =
             ::wire::digest_encoder::DomainDigestEncoder::new(SELECTION_IDENTITY_DOMAIN);
-        for optimization in &self.selected {
+        for optimization in self.as_slice() {
             digest.string(optimization.build_case_name());
         }
         OptimizationSelectionIdentity(digest.finish())

@@ -421,7 +421,6 @@ public machine opt_name_copy(
     out: @mutable [u8]
 ) -> u64
     requires tag >= 1u8 && tag <= 60u8
-    terminates?
 {
     let start: u64 = OPT_NAME_START[tag as u64] as u64;
     let len: u64 = OPT_NAME_LEN[tag as u64] as u64;
@@ -433,17 +432,17 @@ public machine opt_name_copy(
     machine copy_loop(
         start: u64,
         len: u64,
-        i: u64,
+        byte_index: u64,
         out: @mutable [u8]
     ) -> u64
         requires start <= OPT_NAME_POOL_LEN && len <= OPT_NAME_POOL_LEN
-        requires i <= len && start + len <= OPT_NAME_POOL_LEN && len <= out.length
-        terminates?
+        requires byte_index <= len && start + len <= OPT_NAME_POOL_LEN && len <= out.length
+        terminates by len - byte_index
     {
-        transition i < len {
+        transition byte_index < len {
             true -> {
-                out[i] = OPT_NAME_POOL[start + i];
-                copy_loop(start, len, i + 1u64, out)
+                out[byte_index] = OPT_NAME_POOL[start + byte_index];
+                copy_loop(start, len, byte_index + 1u64, out)
             },
             _ -> len
         }
@@ -455,7 +454,6 @@ public machine opt_name_matches(
     name: @[u8]
 ) -> bool
     requires tag >= 1u8 && tag <= 60u8
-    terminates?
 {
     let start: u64 = OPT_NAME_START[tag as u64] as u64;
     let len: u64 = OPT_NAME_LEN[tag as u64] as u64;
@@ -467,17 +465,17 @@ public machine opt_name_matches(
     machine cmp_loop(
         start: u64,
         len: u64,
-        i: u64,
+        byte_index: u64,
         name: @[u8]
     ) -> bool
         requires start <= OPT_NAME_POOL_LEN && len <= OPT_NAME_POOL_LEN
-        requires i <= len && len == name.length && start + len <= OPT_NAME_POOL_LEN
-        terminates?
+        requires byte_index <= len && len == name.length && start + len <= OPT_NAME_POOL_LEN
+        terminates by len - byte_index
     {
-        transition i < len {
+        transition byte_index < len {
             true ->
-                match OPT_NAME_POOL[start + i] == name[i] {
-                    true -> cmp_loop(start, len, i + 1u64, name),
+                match OPT_NAME_POOL[start + byte_index] == name[byte_index] {
+                    true -> cmp_loop(start, len, byte_index + 1u64, name),
                     _ -> false
                 },
             _ -> true
@@ -487,9 +485,7 @@ public machine opt_name_matches(
 
 public machine opt_from_build_case_name(
     name: @[u8]
-) -> u8
-    terminates?
-{
+) -> u8 {
     find_loop(name, 1u8)
 
     machine find_loop(
@@ -497,7 +493,7 @@ public machine opt_from_build_case_name(
         tag: u8
     ) -> u8
         requires tag >= 1u8 && tag <= 61u8
-        terminates?
+        terminates by 61u8 - tag
     {
         transition tag <= 60u8 {
             true ->
@@ -515,7 +511,6 @@ public machine opt_feed_name_to_digest(
     tag: u8
 )
     requires tag >= 1u8 && tag <= 60u8
-    terminates?
 {
     let start: u64 = OPT_NAME_START[tag as u64] as u64;
     let len: u64 = OPT_NAME_LEN[tag as u64] as u64;

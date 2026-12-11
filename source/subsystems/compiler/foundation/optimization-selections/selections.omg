@@ -90,7 +90,6 @@ public machine opt_selections_count(
     sel: OptimizationSelections
 ) -> u64
     ensures result <= 60u64
-    terminates?
 {
     count_loop(sel.mask, 1u8, 0u64)
 
@@ -102,7 +101,7 @@ public machine opt_selections_count(
         requires tag >= 1u8 && tag <= 61u8
         requires acc <= (tag - 1u8) as u64
         ensures result <= 60u64
-        terminates?
+        terminates by 61u8 - tag
     {
         transition tag <= 60u8 {
             true -> {
@@ -122,7 +121,7 @@ machine first_set_opt_tag(
     tag: u8
 ) -> u8
     requires tag >= 1u8 && tag <= 61u8
-    terminates?
+    terminates by 61u8 - tag
 {
     transition tag <= 60u8 {
         true ->
@@ -136,23 +135,21 @@ machine first_set_opt_tag(
 
 public machine opt_selections_from_tags(
     tags: @[u8]
-) -> OptimizationSelectionsBuildResult
-    terminates?
-{
+) -> OptimizationSelectionsBuildResult {
     scan(tags, 0u64, 0u64, 0u64)
 
     machine scan(
         tags: @[u8],
-        i: u64,
+        tag_index: u64,
         mask: u64,
         dups: u64
     ) -> OptimizationSelectionsBuildResult
-        requires i <= tags.length
-        terminates?
+        requires tag_index <= tags.length
+        terminates by tags.length - tag_index
     {
-        transition i < tags.length {
+        transition tag_index < tags.length {
             true -> {
-                let tag: u8 = tags[i];
+                let tag: u8 = tags[tag_index];
                 match tag >= 1u8 && tag <= 60u8 {
                     true -> {
                         let bit: u64 = |cat|::opt_bit(tag);
@@ -160,7 +157,7 @@ public machine opt_selections_from_tags(
                             true -> dups | bit,
                             _ -> dups
                         };
-                        scan(tags, i + 1u64, mask | bit, next_dups)
+                        scan(tags, tag_index + 1u64, mask | bit, next_dups)
                     },
                     _ -> OptimizationSelectionsBuildResult {
                             status: OPT_SEL_ERR_UNKNOWN_TAG,
@@ -193,7 +190,6 @@ public machine opt_selections_to_tags(
 ) -> u64
     requires out.length >= 60u64
     ensures result <= 60u64
-    terminates?
 {
     emit(sel.mask, 1u8, out, 0u64)
 
@@ -207,7 +203,7 @@ public machine opt_selections_to_tags(
         requires pos <= (tag - 1u8) as u64
         requires out.length >= 60u64
         ensures result <= 60u64
-        terminates?
+        terminates by 61u8 - tag
     {
         transition tag <= 60u8 {
             true ->
@@ -233,9 +229,7 @@ public machine opt_selections_for_phase(
 public machine opt_selections_identity(
     enc: @mutable |dde|::DomainDigestEncoder,
     sel: OptimizationSelections
-) -> [u8; 32]
-    terminates?
-{
+) -> [u8; 32] {
     |dde|::dde_init(enc, @SELECTION_IDENTITY_DOMAIN[..]);
     feed_loop(enc, sel.mask, 1u8);
     |dde|::dde_finish(enc)
@@ -246,7 +240,7 @@ public machine opt_selections_identity(
         tag: u8
     )
         requires tag >= 1u8 && tag <= 61u8
-        terminates?
+        terminates by 61u8 - tag
     {
         transition tag <= 60u8 {
             true -> {
@@ -267,9 +261,7 @@ public machine opt_selections_project_phase(
     enc: @mutable |dde|::DomainDigestEncoder,
     sel: OptimizationSelections,
     phase: u8
-) -> OptimizationPhaseSelections
-    terminates?
-{
+) -> OptimizationPhaseSelections {
     let complete: [u8; 32] = opt_selections_identity(enc, sel);
     OptimizationPhaseSelections {
         phase: phase,
@@ -301,9 +293,7 @@ public machine opt_phase_require_phase(
 public machine opt_selections_project_psi(
     enc: @mutable |dde|::DomainDigestEncoder,
     sel: OptimizationSelections
-) -> PsiOptimizationSelectionProjection
-    terminates?
-{
+) -> PsiOptimizationSelectionProjection {
     let complete: [u8; 32] = opt_selections_identity(enc, sel);
     let psi_mask: u16 = collect_psi_mask(sel.mask & |cat|::OPT_PHASE_MASK_PSI, 1u8, 0u16);
     PsiOptimizationSelectionProjection {
@@ -317,7 +307,7 @@ public machine opt_selections_project_psi(
         acc: u16
     ) -> u16
         requires tag >= 1u8 && tag <= 61u8
-        terminates?
+        terminates by 61u8 - tag
     {
         transition tag <= 60u8 {
             true -> {
@@ -340,9 +330,7 @@ public machine opt_selections_project_psi(
 
 public machine post_terminal_selections_new(
     sel: OptimizationSelections
-) -> PostTerminalBuildResult
-    terminates?
-{
+) -> PostTerminalBuildResult {
     let pre: u64 = sel.mask & |cat|::OPT_PHASE_MASK_PSI;
     match pre != 0u64 {
         true ->
@@ -362,9 +350,7 @@ public machine post_terminal_selections_new(
 public machine opt_selections_project_post_terminal(
     enc: @mutable |dde|::DomainDigestEncoder,
     sel: OptimizationSelections
-) -> PostTerminalOptimizationSelectionProjection
-    terminates?
-{
+) -> PostTerminalOptimizationSelectionProjection {
     let complete: [u8; 32] = opt_selections_identity(enc, sel);
     PostTerminalOptimizationSelectionProjection {
         complete_selection: complete,
