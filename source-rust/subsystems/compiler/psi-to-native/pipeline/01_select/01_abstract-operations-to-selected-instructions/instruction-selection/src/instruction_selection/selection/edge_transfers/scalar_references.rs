@@ -56,28 +56,27 @@ pub(crate) fn snapshot(
                     SelectedMemoryAccessRole::AddressLocal { slot },
                 )),
             )?,
-            SelectedAddressBase::Register(register) => emission.emit(
-                if byte_offset == 0 {
-                    SelectedInstructionKind::CopyI64
+            SelectedAddressBase::Register(register) => {
+                let (kind, key) = if byte_offset == 0 {
+                    (
+                        SelectedInstructionKind::CopyI64,
+                        emission.constraints.keys.copy_i64,
+                    )
                 } else {
-                    SelectedInstructionKind::AddressOffset { byte_offset }
-                },
-                if byte_offset == 0 {
-                    emission.constraints.keys.copy_i64
-                } else {
-                    emission.constraints.keys.address_offset.ok_or_else(error)?
-                },
-                &[register],
-                place,
-                byte_offset,
-                None,
-            )?,
+                    (
+                        SelectedInstructionKind::AddressOffset { byte_offset },
+                        emission.constraints.keys.address_offset.ok_or_else(error)?,
+                    )
+                };
+                emission.emit(kind, key, &[register], place, byte_offset, None)?
+            }
         };
         let (address, codec) = match source {
             SelectedScalarReferenceSource::Descriptor => {
+                let load64 = emission.constraints.keys.load64.ok_or_else(error)?;
                 let address = emission.emit(
                     SelectedInstructionKind::Load64 { byte_offset: 0 },
-                    emission.constraints.keys.load64.ok_or_else(error)?,
+                    load64,
                     &[pointer],
                     place,
                     byte_offset,
@@ -87,7 +86,7 @@ pub(crate) fn snapshot(
                 let codec_offset = byte_offset.checked_add(8).ok_or_else(error)?;
                 let codec = emission.emit(
                     SelectedInstructionKind::Load64 { byte_offset: 8 },
-                    emission.constraints.keys.load64.ok_or_else(error)?,
+                    load64,
                     &[pointer],
                     place,
                     codec_offset,

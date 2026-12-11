@@ -43,10 +43,11 @@ pub(crate) fn local<'input>(
         || !result.projected_qualifications.is_empty()
         || !result.claims.is_empty()
         || !declares_operation_result(signature, place, row.operation, result.structural_type)
-        || !signature.structural_types.iter().any(|declaration| {
-            declaration.id == result.structural_type
-                && declaration.shape == StructuralTypeShape::PrimitiveScalar(value.scalar_type)
-        })
+        || !signature
+            .structural_type(result.structural_type)
+            .is_some_and(|declaration| {
+                declaration.shape == StructuralTypeShape::PrimitiveScalar(value.scalar_type)
+            })
         || calling_conventions::terminal_layout::register_storage_shape(value.scalar_type)
             != Some(*shape)
     {
@@ -235,15 +236,12 @@ pub(crate) fn read_geometry(
                 source,
                 argument.place,
             )?;
-            let geometry = element_view_length_geometry(
-                root,
-                super::super::arrival_parameter_input::parameter(source, argument.place),
-                &argument.path,
-                source.geometry(),
-            )?;
+            let formal = super::super::arrival_parameter_input::parameter(source, argument.place);
+            let geometry =
+                element_view_length_geometry(root, formal, &argument.path, source.geometry())?;
             if calling_conventions::terminal_layout::element_view_length_at(
                 &source.geometry().declaration(geometry.selected).ok()?.shape,
-                super::super::arrival_parameter_input::parameter(source, argument.place)
+                formal
                     .filter(|_| argument.path.is_empty())
                     .map(|formal| formal.access),
             ) != Some(*length_byte_offset)
