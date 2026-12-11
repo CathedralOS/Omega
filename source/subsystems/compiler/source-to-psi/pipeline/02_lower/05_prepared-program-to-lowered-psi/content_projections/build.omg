@@ -1,0 +1,8 @@
+use content_projections_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage05_content_projections" };
+    _ = builder.tests.group::<|tests|::Stage05ContentProjectionsTests::run>();
+}

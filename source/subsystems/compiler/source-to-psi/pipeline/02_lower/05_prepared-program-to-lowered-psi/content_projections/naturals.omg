@@ -1,0 +1,639 @@
+// Stage 05 Proof-natural and nonnegative content projection term lowering
+// (ported 1:1 from `read/storage/content_projections/naturals.rs`).
+
+use content_projections.omg as cp;
+
+public const EXPR_NAME_ZERO: u64 = 1u64;
+public const EXPR_NAME_BAD_VARIANT: u64 = 2u64;
+public const EXPR_NAME_NON_NAT: u64 = 3u64;
+public const EXPR_STRUCT_ZERO: u64 = 4u64;
+public const EXPR_STRUCT_SUCC: u64 = 5u64;
+public const EXPR_CAST_NAT: u64 = 6u64;
+public const EXPR_BINARY: u64 = 7u64;
+public const EXPR_INTEGER: u64 = 8u64;
+public const EXPR_CALL_EMBED: u64 = 9u64;
+public const EXPR_CALL_OTHER: u64 = 10u64;
+public const EXPR_MEMBER: u64 = 11u64;
+public const EXPR_NAME_SUBJECT: u64 = 12u64;
+public const EXPR_OTHER: u64 = 13u64;
+
+public const NAT_KIND_LITERAL: u64 = 1u64;
+public const NAT_KIND_SUCCESSOR: u64 = 2u64;
+public const NAT_KIND_ADD: u64 = 3u64;
+public const NAT_KIND_MULTIPLY: u64 = 4u64;
+public const NAT_KIND_EMBED_FIELD: u64 = 5u64;
+
+public const MATH_LITERAL: u64 = 1u64;
+public const MATH_ADD: u64 = 2u64;
+public const MATH_MULTIPLY: u64 = 3u64;
+public const MATH_EMBED_FIELD: u64 = 4u64;
+public const MATH_EMBED_STRUCTURAL_READ: u64 = 5u64;
+public const MATH_EMBED_OTHER: u64 = 6u64;
+public const MATH_SUBTRACT: u64 = 7u64;
+
+public const SEG_FIELD: u64 = 1u64;
+public const SEG_REFERENT: u64 = 2u64;
+public const SEG_FIXED_INDEX: u64 = 3u64;
+
+public const INT_CARRIER_U8: u64 = 1u64;
+public const INT_CARRIER_U16: u64 = 2u64;
+public const INT_CARRIER_U32: u64 = 3u64;
+public const INT_CARRIER_U64: u64 = 4u64;
+public const INT_CARRIER_ADDRESS: u64 = 5u64;
+public const INT_CARRIER_I64: u64 = 6u64;
+public const INT_CARRIER_U128: u64 = 7u64;
+
+public data NatExprNode [copy] {
+    kind: u64;
+    a: u64;
+    b: u64;
+    flag: bool;
+    extra_flag: bool;
+}
+
+public data CastHeaderFlags [copy] {
+    is_value_cast: bool;
+    is_exact_domain: bool;
+    target_is_nat: bool;
+    result_is_nat: bool;
+    has_semantic_domain: bool;
+    value_expr: u64;
+}
+
+public data ContentNaturalResult [copy] {
+    status: u64;
+    kind: u64;
+    value: u64;
+    succ_depth: u64;
+}
+
+public data MathTermNode [copy] {
+    kind: u64;
+    a: u64;
+    b: u64;
+    negative: bool;
+    root_place: u64;
+    int_carrier: u64;
+    path_start: u64;
+    path_len: u64;
+}
+
+public data PathStep [copy] {
+    seg_kind: u64;
+    field_id: u64;
+}
+
+public data CarrierFieldRow [copy] {
+    record_id: u64;
+    field_id: u64;
+    field_identity: u64;
+    is_scalar: bool;
+    next_record_or_carrier: u64;
+}
+
+public data NonnegTermResult [copy] {
+    status: u64;
+    kind: u64;
+    magnitude_or_field_hash: u64;
+}
+
+public machine is_supported_embed_integer(
+    carrier: u64
+) -> bool {
+    carrier == INT_CARRIER_U8 || carrier == INT_CARRIER_U16 || carrier == INT_CARRIER_U32 || carrier == INT_CARRIER_U64 || carrier == INT_CARRIER_ADDRESS
+}
+
+// Peels `Member` chain in place to verify `embed(self.f1.f2...)` roots at
+// `subject` with no static application.
+machine peel_embed_member_loop(
+    exprs: @[NatExprNode],
+    subject_symbol: u64,
+    expr_id: u64,
+    steps: u64
+) -> u64
+    requires steps <= 64u64
+    terminates?
+{
+    match steps == 64u64 || expr_id >= exprs.length {
+        true -> |cp|::CP_ERR_FOREIGN_IDENTITY,
+        false -> {
+            let node: NatExprNode = exprs[expr_id];
+            match node.kind == EXPR_MEMBER {
+                true -> peel_embed_member_loop(exprs, subject_symbol, node.a, steps + 1u64),
+                false ->
+                    match node.kind == EXPR_NAME_SUBJECT {
+                        false -> |cp|::CP_ERR_VIOLATION,
+                        true ->
+                            match node.a == subject_symbol && !node.flag {
+                                true -> |cp|::CP_OK,
+                                false -> |cp|::CP_ERR_VIOLATION
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Zero-allocation current-node traversal for `Cast` operands: only touches
+// `pending` when descending into `Binary` expressions.
+machine validate_cast_expr_loop(
+    exprs: @[NatExprNode],
+    subject_symbol: u64,
+    current: u64,
+    pending: @mutable [u64],
+    pending_len: u64,
+    steps: u64
+) -> u64
+    requires pending_len <= pending.length
+    requires steps <= 128u64
+    terminates?
+{
+    match steps == 128u64 || current >= exprs.length {
+        true -> |cp|::CP_ERR_FOREIGN_IDENTITY,
+        false -> {
+            let node: NatExprNode = exprs[current];
+            match node.kind == EXPR_BINARY {
+                true ->
+                    match pending_len < pending.length {
+                        false -> |cp|::CP_ERR_FOREIGN_IDENTITY,
+                        true -> {
+                            pending[pending_len] = node.b;
+                            validate_cast_expr_loop(exprs, subject_symbol, node.a, pending, pending_len + 1u64, steps + 1u64)
+                        }
+                    },
+                false -> {
+                    let leaf_status: u64 = match node.kind == EXPR_INTEGER {
+                        true -> |cp|::CP_OK,
+                        false ->
+                            match node.kind == EXPR_CALL_EMBED {
+                                true ->
+                                    match node.b != 1u64 {
+                                        true -> |cp|::CP_ERR_VIOLATION,
+                                        false -> peel_embed_member_loop(exprs, subject_symbol, node.a, 0u64)
+                                    },
+                                false ->
+                                    match node.kind == EXPR_CALL_OTHER {
+                                        true -> |cp|::CP_ERR_VIOLATION,
+                                        false -> |cp|::CP_ERR_UNSUPPORTED
+                                    }
+                            }
+                    };
+                    match leaf_status != |cp|::CP_OK {
+                        true -> leaf_status,
+                        false ->
+                            match pending_len == 0u64 {
+                                true -> |cp|::CP_OK,
+                                false -> {
+                                    let next_len: u64 = pending_len - 1u64;
+                                    let next_expr: u64 = pending[next_len];
+                                    validate_cast_expr_loop(exprs, subject_symbol, next_expr, pending, next_len, steps + 1u64)
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_cast_value_expr(
+    exprs: @[NatExprNode],
+    subject_symbol: u64,
+    root_expr: u64
+) -> u64
+    terminates?
+{
+    mutable pending: [u64; 32];
+    validate_cast_expr_loop(exprs, subject_symbol, root_expr, @mutable pending[..], 0u64, 0u64)
+}
+
+machine peel_peano_nat_loop(
+    exprs: @[NatExprNode],
+    cast_flags: CastHeaderFlags,
+    subject_symbol: u64,
+    expr_id: u64,
+    succ_depth: u64
+) -> ContentNaturalResult
+    requires succ_depth <= 64u64
+    terminates?
+{
+    match succ_depth == 64u64 || expr_id >= exprs.length {
+        true -> ContentNaturalResult {
+                status: |cp|::CP_ERR_FOREIGN_IDENTITY,
+                kind: 0u64,
+                value: 0u64,
+                succ_depth: succ_depth
+            },
+        false -> {
+            let node: NatExprNode = exprs[expr_id];
+            match node.kind == EXPR_NAME_ZERO {
+                true ->
+                    match node.flag {
+                        // Has invalid symbol -> foreign identity.
+                        true -> ContentNaturalResult {
+                                status: |cp|::CP_ERR_FOREIGN_IDENTITY,
+                                kind: 0u64,
+                                value: 0u64,
+                                succ_depth: succ_depth
+                            },
+                        false ->
+                            ContentNaturalResult {
+                                status: |cp|::CP_OK,
+                                kind: match succ_depth == 0u64 {
+                                    true -> NAT_KIND_LITERAL,
+                                    false -> NAT_KIND_SUCCESSOR
+                                },
+                                value: 0u64,
+                                succ_depth: succ_depth
+                            }
+                    },
+                false ->
+                    match node.kind == EXPR_NAME_BAD_VARIANT {
+                        true -> ContentNaturalResult {
+                                status: |cp|::CP_ERR_VIOLATION,
+                                kind: 0u64,
+                                value: 0u64,
+                                succ_depth: succ_depth
+                            },
+                        false ->
+                            match node.kind == EXPR_NAME_NON_NAT {
+                                true -> ContentNaturalResult {
+                                        status: |cp|::CP_ERR_UNSUPPORTED,
+                                        kind: 0u64,
+                                        value: 0u64,
+                                        succ_depth: succ_depth
+                                    },
+                                false ->
+                                    match node.kind == EXPR_STRUCT_ZERO {
+                                        true ->
+                                            match node.flag {
+                                                // zero_omitted_fields -> violation
+                                                true -> ContentNaturalResult {
+                                                        status: |cp|::CP_ERR_VIOLATION,
+                                                        kind: 0u64,
+                                                        value: 0u64,
+                                                        succ_depth: succ_depth
+                                                    },
+                                                false ->
+                                                    match node.extra_flag {
+                                                        // mismatched app type or non-empty fields -> foreign
+                                                        true ->
+                                                            ContentNaturalResult {
+                                                                status: |cp|::CP_ERR_FOREIGN_IDENTITY,
+                                                                kind: 0u64,
+                                                                value: 0u64,
+                                                                succ_depth: succ_depth
+                                                            },
+                                                        false ->
+                                                            ContentNaturalResult {
+                                                                status: |cp|::CP_OK,
+                                                                kind: match succ_depth == 0u64 {
+                                                                    true -> NAT_KIND_LITERAL,
+                                                                    false -> NAT_KIND_SUCCESSOR
+                                                                },
+                                                                value: 0u64,
+                                                                succ_depth: succ_depth
+                                                            }
+                                                    }
+                                            },
+                                        false ->
+                                            match node.kind == EXPR_STRUCT_SUCC {
+                                                true ->
+                                                    match node.flag {
+                                                        true ->
+                                                            ContentNaturalResult {
+                                                                status: |cp|::CP_ERR_VIOLATION,
+                                                                kind: 0u64,
+                                                                value: 0u64,
+                                                                succ_depth: succ_depth
+                                                            },
+                                                        false ->
+                                                            match node.extra_flag {
+                                                                true ->
+                                                                    ContentNaturalResult {
+                                                                        status: |cp|::CP_ERR_FOREIGN_IDENTITY,
+                                                                        kind: 0u64,
+                                                                        value: 0u64,
+                                                                        succ_depth: succ_depth
+                                                                    },
+                                                                false -> peel_peano_nat_loop(exprs, cast_flags, subject_symbol, node.a, succ_depth + 1u64)
+                                                            }
+                                                    },
+                                                false ->
+                                                    match node.kind == EXPR_CAST_NAT {
+                                                        true -> {
+                                                            let cast_ok: bool = cast_flags.is_value_cast && cast_flags.is_exact_domain && cast_flags.target_is_nat
+                                                                && cast_flags.result_is_nat && !cast_flags.has_semantic_domain;
+                                                            match !cast_ok {
+                                                                true ->
+                                                                    ContentNaturalResult {
+                                                                        status: |cp|::CP_ERR_VIOLATION,
+                                                                        kind: 0u64,
+                                                                        value: 0u64,
+                                                                        succ_depth: succ_depth
+                                                                    },
+                                                                false -> {
+                                                                    let val_status: u64 = validate_cast_value_expr(exprs, subject_symbol, cast_flags.value_expr);
+                                                                    match val_status != |cp|::CP_OK {
+                                                                        true ->
+                                                                            ContentNaturalResult {
+                                                                                status: val_status,
+                                                                                kind: 0u64,
+                                                                                value: 0u64,
+                                                                                succ_depth: succ_depth
+                                                                            },
+                                                                        false ->
+                                                                            ContentNaturalResult {
+                                                                                status: |cp|::CP_OK,
+                                                                                kind: match succ_depth == 0u64 {
+                                                                                    true -> NAT_KIND_EMBED_FIELD,
+                                                                                    false -> NAT_KIND_SUCCESSOR
+                                                                                },
+                                                                                value: cast_flags.value_expr,
+                                                                                succ_depth: succ_depth
+                                                                            }
+                                                                    }
+                                                                }
+                                                            }
+                                                        },
+                                                        false ->
+                                                            ContentNaturalResult {
+                                                                status: |cp|::CP_ERR_UNSUPPORTED,
+                                                                kind: 0u64,
+                                                                value: 0u64,
+                                                                succ_depth: succ_depth
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine lower_content_natural(
+    exprs: @[NatExprNode],
+    cast_flags: CastHeaderFlags,
+    subject_symbol: u64,
+    root_expr: u64
+) -> ContentNaturalResult
+    terminates?
+{
+    peel_peano_nat_loop(exprs, cast_flags, subject_symbol, root_expr, 0u64)
+}
+
+machine find_carrier_field_loop(
+    carrier_fields: @[CarrierFieldRow],
+    record_id: u64,
+    field_id: u64,
+    idx: u64
+) -> u64
+    requires idx <= carrier_fields.length
+    terminates?
+{
+    match idx < carrier_fields.length {
+        false -> carrier_fields.length,
+        true -> {
+            let row: CarrierFieldRow = carrier_fields[idx];
+            match row.record_id == record_id && row.field_id == field_id {
+                true -> idx,
+                false -> find_carrier_field_loop(carrier_fields, record_id, field_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine walk_embed_path_loop(
+    path_steps: @[PathStep],
+    carrier_fields: @[CarrierFieldRow],
+    start: u64,
+    len: u64,
+    idx: u64,
+    current_is_scalar: bool,
+    current_id: u64,
+    expected_int_carrier: u64,
+    name_hash: u64
+) -> NonnegTermResult
+    requires idx <= len
+    terminates?
+{
+    match idx < len {
+        false ->
+            match current_is_scalar && current_id == expected_int_carrier {
+                true -> NonnegTermResult {
+                        status: |cp|::CP_OK,
+                        kind: NAT_KIND_EMBED_FIELD,
+                        magnitude_or_field_hash: name_hash
+                    },
+                false -> NonnegTermResult {
+                        status: |cp|::CP_ERR_FOREIGN_IDENTITY,
+                        kind: 0u64,
+                        magnitude_or_field_hash: 0u64
+                    }
+            },
+        true ->
+            match start <= path_steps.length {
+                false -> NonnegTermResult {
+                        status: |cp|::CP_ERR_FOREIGN_IDENTITY,
+                        kind: 0u64,
+                        magnitude_or_field_hash: 0u64
+                    },
+                true ->
+                    match idx < path_steps.length - start {
+                        false -> NonnegTermResult {
+                                status: |cp|::CP_ERR_FOREIGN_IDENTITY,
+                                kind: 0u64,
+                                magnitude_or_field_hash: 0u64
+                            },
+                        true -> {
+                            let step: PathStep = path_steps[start + idx];
+                            match current_is_scalar || step.seg_kind != SEG_FIELD {
+                                true -> NonnegTermResult {
+                                        status: |cp|::CP_ERR_UNSUPPORTED,
+                                        kind: 0u64,
+                                        magnitude_or_field_hash: 0u64
+                                    },
+                                false -> {
+                                    let row_idx: u64 = find_carrier_field_loop(carrier_fields, current_id, step.field_id, 0u64);
+                                    match row_idx < carrier_fields.length {
+                                        false -> NonnegTermResult {
+                                                status: |cp|::CP_ERR_FOREIGN_IDENTITY,
+                                                kind: 0u64,
+                                                magnitude_or_field_hash: 0u64
+                                            },
+                                        true -> {
+                                            let row: CarrierFieldRow = carrier_fields[row_idx];
+                                            let next_hash: u64 = name_hash ^ row.field_identity;
+                                            walk_embed_path_loop(
+                                                path_steps,
+                                                carrier_fields,
+                                                start,
+                                                len,
+                                                idx + 1u64,
+                                                row.is_scalar,
+                                                row.next_record_or_carrier,
+                                                expected_int_carrier,
+                                                next_hash
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+// Flat bottom-up O(N) lowering over post-order `MathTermNode` array.
+machine lower_math_arena_loop(
+    terms: @[MathTermNode],
+    limit: u64,
+    path_steps: @[PathStep],
+    carrier_fields: @[CarrierFieldRow],
+    carrier_record_id: u64,
+    subject_place: u64,
+    results: @mutable [NonnegTermResult],
+    idx: u64
+) -> NonnegTermResult
+    requires limit <= terms.length
+    requires limit <= results.length
+    requires idx <= limit
+    terminates?
+{
+    match idx < limit {
+        false ->
+            match limit > 0u64 {
+                true -> results[limit - 1u64],
+                false -> NonnegTermResult {
+                        status: |cp|::CP_ERR_FOREIGN_IDENTITY,
+                        kind: 0u64,
+                        magnitude_or_field_hash: 0u64
+                    }
+            },
+        true -> {
+            let node: MathTermNode = terms[idx];
+            let res: NonnegTermResult = match node.kind == MATH_LITERAL {
+                true ->
+                    match node.negative {
+                        true -> NonnegTermResult {
+                                status: |cp|::CP_ERR_VIOLATION,
+                                kind: 0u64,
+                                magnitude_or_field_hash: 0u64
+                            },
+                        false -> NonnegTermResult {
+                                status: |cp|::CP_OK,
+                                kind: NAT_KIND_LITERAL,
+                                magnitude_or_field_hash: node.a
+                            }
+                    },
+                false ->
+                    match node.kind == MATH_ADD || node.kind == MATH_MULTIPLY {
+                        true ->
+                            match node.a < idx && node.b < idx && node.a < results.length && node.b < results.length {
+                                false -> NonnegTermResult {
+                                        status: |cp|::CP_ERR_FOREIGN_IDENTITY,
+                                        kind: 0u64,
+                                        magnitude_or_field_hash: 0u64
+                                    },
+                                true -> {
+                                    let left: NonnegTermResult = results[node.a];
+                                    let right: NonnegTermResult = results[node.b];
+                                    match left.status != |cp|::CP_OK {
+                                        true -> left,
+                                        false ->
+                                            match right.status != |cp|::CP_OK {
+                                                true -> right,
+                                                false ->
+                                                    NonnegTermResult {
+                                                        status: |cp|::CP_OK,
+                                                        kind: match node.kind == MATH_ADD {
+                                                            true -> NAT_KIND_ADD,
+                                                            false -> NAT_KIND_MULTIPLY
+                                                        },
+                                                        magnitude_or_field_hash: left.magnitude_or_field_hash ^ right.magnitude_or_field_hash
+                                                    }
+                                            }
+                                    }
+                                }
+                            },
+                        false ->
+                            match node.kind == MATH_EMBED_FIELD || node.kind == MATH_EMBED_STRUCTURAL_READ {
+                                true ->
+                                    match node.kind == MATH_EMBED_STRUCTURAL_READ && node.negative {
+                                        // `negative` marks dynamic/fixed-index read where static_read_path returns None.
+                                        true -> NonnegTermResult {
+                                                status: |cp|::CP_ERR_UNSUPPORTED,
+                                                kind: 0u64,
+                                                magnitude_or_field_hash: 0u64
+                                            },
+                                        false ->
+                                            match node.root_place != subject_place || node.path_len == 0u64 {
+                                                true -> NonnegTermResult {
+                                                        status: |cp|::CP_ERR_VIOLATION,
+                                                        kind: 0u64,
+                                                        magnitude_or_field_hash: 0u64
+                                                    },
+                                                false ->
+                                                    match !is_supported_embed_integer(node.int_carrier) {
+                                                        true -> NonnegTermResult {
+                                                                status: |cp|::CP_ERR_VIOLATION,
+                                                                kind: 0u64,
+                                                                magnitude_or_field_hash: 0u64
+                                                            },
+                                                        false ->
+                                                            walk_embed_path_loop(
+                                                                path_steps,
+                                                                carrier_fields,
+                                                                node.path_start,
+                                                                node.path_len,
+                                                                0u64,
+                                                                false,
+                                                                carrier_record_id,
+                                                                node.int_carrier,
+                                                                0u64
+                                                            )
+                                                    }
+                                            }
+                                    },
+                                false -> NonnegTermResult {
+                                        status: |cp|::CP_ERR_UNSUPPORTED,
+                                        kind: 0u64,
+                                        magnitude_or_field_hash: 0u64
+                                    }
+                            }
+                    }
+            };
+            match res.status != |cp|::CP_OK {
+                true -> res,
+                false -> {
+                    results[idx] = res;
+                    lower_math_arena_loop(terms, limit, path_steps, carrier_fields, carrier_record_id, subject_place, results, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine lower_nonnegative_content_term(
+    terms: @[MathTermNode],
+    term_count: u64,
+    path_steps: @[PathStep],
+    carrier_fields: @[CarrierFieldRow],
+    carrier_record_id: u64,
+    subject_place: u64
+) -> NonnegTermResult
+    terminates?
+{
+    mutable results: [NonnegTermResult; 64];
+    match term_count > 0u64 && term_count <= terms.length && term_count <= results.length {
+        false -> NonnegTermResult {
+                status: |cp|::CP_ERR_FOREIGN_IDENTITY,
+                kind: 0u64,
+                magnitude_or_field_hash: 0u64
+            },
+        true -> lower_math_arena_loop(terms, term_count, path_steps, carrier_fields, carrier_record_id, subject_place, @mutable results[..], 0u64)
+    }
+}
