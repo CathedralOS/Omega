@@ -10,7 +10,7 @@ pub(crate) fn parse_integer_literal(
         return Err("invalid integer literal");
     }
 
-    let (radix, body) = match kind.base {
+    let (radix, digits_with_suffix) = match kind.base {
         NumericBase::Binary => (
             IntegerRadix::Binary,
             text.strip_prefix("0b").or_else(|| text.strip_prefix("0B")),
@@ -26,14 +26,14 @@ pub(crate) fn parse_integer_literal(
         ),
     };
 
-    let body = body.ok_or("invalid integer literal")?;
-    let (body, landed_type) = if kind.has_suffix {
-        let (digits, carrier) = strip_integer_suffix(body)?;
+    let digits_with_suffix = digits_with_suffix.ok_or("invalid integer literal")?;
+    let (digits, landed_type) = if kind.has_suffix {
+        let (digits, carrier) = strip_integer_suffix(digits_with_suffix)?;
         (digits, Some(carrier))
     } else {
-        (body, None)
+        (digits_with_suffix, None)
     };
-    let literal = IntegerLiteral::from_parts(false, radix, body)?;
+    let literal = IntegerLiteral::from_parts(false, radix, digits)?;
     Ok(match landed_type {
         Some(landed_type) => literal.with_landing(IntegerLanding {
             landed_type,
@@ -69,13 +69,13 @@ fn strip_integer_suffix(text: &str) -> Result<(&str, LandedIntegerType), &'stati
         A carrier suffix is the carrier's own spelling: its sign
         letter, which no digit of any radix can be, and the width if finite.
     */
-    if let Some(start) = text
+    if let Some(suffix_start_offset) = text
         .as_bytes()
         .iter()
-        .rposition(|&b| b == b'i' || b == b'u')
-        && let Some(carrier) = LandedIntegerType::from_name(&text[start..])
+        .rposition(|&byte| byte == b'i' || byte == b'u')
+        && let Some(carrier) = LandedIntegerType::from_name(&text[suffix_start_offset..])
     {
-        return Ok((&text[..start], carrier));
+        return Ok((&text[..suffix_start_offset], carrier));
     }
 
     Err("unknown integer literal suffix")

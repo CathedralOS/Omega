@@ -11,9 +11,9 @@ fn an_integer_suffix_lands_the_literal_in_the_carrier_it_spells() {
         IntegerLiteralKind, LandedIntegerType, NumericBase, parse_integer_literal,
     };
     use numerics::integer_carrier::{FixedInteger, IntegerSign};
-    let suffixed = |text: &str, base| {
+    let parse_suffixed_integer = |literal_text: &str, base| {
         parse_integer_literal(
-            text,
+            literal_text,
             IntegerLiteralKind {
                 base,
                 empty_digits: false,
@@ -21,7 +21,7 @@ fn an_integer_suffix_lands_the_literal_in_the_carrier_it_spells() {
             },
         )
     };
-    for (text, base, value, carrier) in [
+    for (literal_text, base, expected_value, expected_carrier) in [
         ("7u8", NumericBase::Decimal, 7, FixedInteger::unsigned(8)),
         (
             "300i16",
@@ -46,16 +46,16 @@ fn an_integer_suffix_lands_the_literal_in_the_carrier_it_spells() {
             FixedInteger::unsigned(257),
         ),
     ] {
-        let literal = suffixed(text, base).unwrap();
-        assert_eq!(literal.value_i64(), Some(value), "{text}");
+        let literal = parse_suffixed_integer(literal_text, base).unwrap();
+        assert_eq!(literal.value_i64(), Some(expected_value), "{literal_text}");
         assert_eq!(
             literal.landing().map(|landing| landing.landed_type),
-            Some(LandedIntegerType::Fixed(carrier)),
-            "{text}"
+            Some(LandedIntegerType::Fixed(expected_carrier)),
+            "{literal_text}"
         );
     }
-    for (text, sign) in [("7u", IntegerSign::Unsigned), ("7i", IntegerSign::Signed)] {
-        let literal = suffixed(text, NumericBase::Decimal).unwrap();
+    for (literal_text, sign) in [("7u", IntegerSign::Unsigned), ("7i", IntegerSign::Signed)] {
+        let literal = parse_suffixed_integer(literal_text, NumericBase::Decimal).unwrap();
         assert_eq!(
             literal.landing().unwrap().landed_type,
             LandedIntegerType::Unbounded(sign)
@@ -66,13 +66,13 @@ fn an_integer_suffix_lands_the_literal_in_the_carrier_it_spells() {
         spellings, so their suffixes are refused rather than
         read as an unsuffixed literal.
     */
-    for text in [
+    for literal_text in [
         "7u0", "7i0", "7q8", "7u08", "7usize", "7isize", "7nat", "7Nat",
     ] {
         assert_eq!(
-            suffixed(text, NumericBase::Decimal).unwrap_err(),
+            parse_suffixed_integer(literal_text, NumericBase::Decimal).unwrap_err(),
             "unknown integer literal suffix",
-            "{text}"
+            "{literal_text}"
         );
     }
 }

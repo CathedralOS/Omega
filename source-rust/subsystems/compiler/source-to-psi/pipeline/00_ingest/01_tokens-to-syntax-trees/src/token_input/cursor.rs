@@ -736,7 +736,7 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         if self.start >= self.end {
             return Err(diagnostics::unexpected_eof(self, "token"));
         }
-        let kind = match self.stream {
+        let integer_kind = match self.stream {
             TokenSource::Compact(compact) => {
                 decode_integer_literal_kind(compact.kinds[self.start as usize])
             }
@@ -744,12 +744,12 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
                 stream.as_slice()[self.start as usize].integer_literal_kind()
             }
         };
-        let Some(kind) = kind else {
+        let Some(integer_kind) = integer_kind else {
             let token = self.stream.token_at(self.start);
             return Err(diagnostics::expected(self, token, expected));
         };
-        let spelling = self.stream.spelling_at(self.start);
-        let literal = parse_integer_literal(spelling, kind).map_err(|message| {
+        let integer_spelling = self.stream.spelling_at(self.start);
+        let literal = parse_integer_literal(integer_spelling, integer_kind).map_err(|message| {
             ParseError::with_kind(
                 crate::ParseRefusalKind::InvalidIntegerLiteral,
                 message,
@@ -821,7 +821,7 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         if self.start >= self.end {
             return Err(diagnostics::unexpected_eof(self, "token"));
         }
-        let kind = match self.stream {
+        let float_kind = match self.stream {
             TokenSource::Compact(compact) => {
                 decode_float_literal_kind(compact.kinds[self.start as usize])
             }
@@ -829,19 +829,20 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
                 stream.as_slice()[self.start as usize].float_literal_kind()
             }
         };
-        if let Some(kind) = kind {
-            let span = SourceSpan::new(self.source_id, self.stream.span_at(self.start));
-            validate_float_literal(self.stream.spelling_at(self.start), kind).map_err(
+        if let Some(float_kind) = float_kind {
+            let float_source_span =
+                SourceSpan::new(self.source_id, self.stream.span_at(self.start));
+            validate_float_literal(self.stream.spelling_at(self.start), float_kind).map_err(
                 |message| {
                     ParseError::with_kind(
                         crate::ParseRefusalKind::InvalidFloatLiteral,
                         message,
-                        span,
+                        float_source_span,
                     )
                 },
             )?;
             Ok((
-                FloatSpelling::source_backed(self.source_owner, span),
+                FloatSpelling::source_backed(self.source_owner, float_source_span),
                 self.advanced_range(self.start + 1, self.end),
             ))
         } else {
