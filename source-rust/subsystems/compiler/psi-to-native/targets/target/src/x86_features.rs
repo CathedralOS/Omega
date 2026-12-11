@@ -108,13 +108,13 @@ impl X86FeatureSet {
     }
 
     pub const fn from_slice(features: &[X86TargetFeature]) -> Self {
-        let mut bits = 0u32;
-        let mut i = 0;
-        while i < features.len() {
-            bits |= features[i].bit();
-            i += 1;
+        let mut feature_bits = 0u32;
+        let mut feature_index = 0;
+        while feature_index < features.len() {
+            feature_bits |= features[feature_index].bit();
+            feature_index += 1;
         }
-        Self(bits)
+        Self(feature_bits)
     }
 
     pub const fn is_empty(self) -> bool {
@@ -176,22 +176,22 @@ impl X86FeatureSet {
     /// Returns true if this feature set (after implication closure) covers every
     /// feature required by `required`.
     pub const fn satisfies(self, required: Self) -> bool {
-        let have = self.with_implied().0;
-        let need = required.with_implied().0;
-        (need & !have) == 0
+        let available_feature_bits = self.with_implied().0;
+        let required_feature_bits = required.with_implied().0;
+        (required_feature_bits & !available_feature_bits) == 0
     }
 
     /// Returns the required features not satisfied by this set.
     pub const fn missing_for(self, required: Self) -> Self {
-        let have = self.with_implied().0;
-        let need = required.with_implied().0;
-        Self(need & !have)
+        let available_feature_bits = self.with_implied().0;
+        let required_feature_bits = required.with_implied().0;
+        Self(required_feature_bits & !available_feature_bits)
     }
 
     pub fn iter(self) -> impl Iterator<Item = X86TargetFeature> {
         X86TargetFeature::ALL
             .into_iter()
-            .filter(move |&f| self.contains(f))
+            .filter(move |&feature| self.contains(feature))
     }
 }
 
