@@ -90,6 +90,28 @@ impl VerifiedGitRepository {
         execution_transport: GitExecutionTransport,
         limits: LocalSourceLimits,
     ) -> Result<Self, SourceResolveError> {
+        Self::open_with_config(
+            cache_parent,
+            entry_name,
+            entry_root,
+            url,
+            requested_rev,
+            execution_transport,
+            limits,
+        )
+        .map(|(verified, _)| verified)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn open_with_config(
+        cache_parent: &CapabilityDirectory,
+        entry_name: &OsStr,
+        entry_root: &Path,
+        url: &str,
+        requested_rev: &str,
+        execution_transport: GitExecutionTransport,
+        limits: LocalSourceLimits,
+    ) -> Result<(Self, &'static [u8]), SourceResolveError> {
         let (entry, entry_identity) = open_retained_git_directory(
             cache_parent,
             entry_name,
@@ -124,8 +146,8 @@ impl VerifiedGitRepository {
             repository_identity,
             objects_identity,
         };
-        verified.verify_current(limits)?;
-        Ok(verified)
+        let canonical_config = verified.verify_current_config(limits)?;
+        Ok((verified, canonical_config))
     }
 
     pub(crate) fn path(&self) -> &Path {
@@ -167,6 +189,13 @@ impl VerifiedGitRepository {
         &self,
         limits: LocalSourceLimits,
     ) -> Result<(), SourceResolveError> {
+        self.verify_current_config(limits).map(|_| ())
+    }
+
+    pub(crate) fn verify_current_config(
+        &self,
+        limits: LocalSourceLimits,
+    ) -> Result<&'static [u8], SourceResolveError> {
         self.verify_identity()?;
         verify_cache_custody_from_open_root(
             &self.entry_root,
@@ -195,11 +224,12 @@ impl VerifiedGitRepository {
             &["info", "http-alternates"],
         )?;
         reject_retained_git_path(&self.repository, &self.repository_path, &["commondir"])?;
-        self.read_canonical_config()?;
-        self.verify_identity()
+        let canonical_config = self.read_canonical_config()?;
+        self.verify_identity()?;
+        Ok(canonical_config)
     }
 
-    pub(crate) fn read_canonical_config(&self) -> Result<Vec<u8>, SourceResolveError> {
+    pub(crate) fn read_canonical_config(&self) -> Result<&'static [u8], SourceResolveError> {
         let config = read_bounded_cache_record_from_open_directory(
             StorageCustodyKind::Git,
             &self.repository,
@@ -207,13 +237,16 @@ impl VerifiedGitRepository {
             Path::new("config"),
             GIT_CONFIG_SHA256.len(),
         )?;
-        if config.as_slice() != GIT_CONFIG_SHA1 && config.as_slice() != GIT_CONFIG_SHA256 {
-            return Err(cache_invalid(
+        if config.as_slice() == GIT_CONFIG_SHA1 {
+            Ok(GIT_CONFIG_SHA1)
+        } else if config.as_slice() == GIT_CONFIG_SHA256 {
+            Ok(GIT_CONFIG_SHA256)
+        } else {
+            Err(cache_invalid(
                 &self.repository_path.join("config"),
                 "local Git configuration is not the exact resolver-owned canonical file",
-            ));
+            ))
         }
-        Ok(config)
     }
 
     pub(crate) fn restore_canonical_config(

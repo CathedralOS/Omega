@@ -16,15 +16,15 @@ use super::selection::ExactGitRevision;
 pub(super) fn exact_revision_needs_fetch(
     executor: &GitExecutor,
     repository: &VerifiedGitRepository,
+    canonical_config: &'static [u8],
     revision: &ExactGitRevision,
     limits: LocalSourceLimits,
 ) -> Result<bool, SourceResolveError> {
-    repository.verify_current(limits)?;
     let expected_config = match revision.algorithm {
         GitObjectIdAlgorithm::Sha1 => GIT_CONFIG_SHA1,
         GitObjectIdAlgorithm::Sha256 => GIT_CONFIG_SHA256,
     };
-    if repository.read_canonical_config()? != expected_config {
+    if canonical_config != expected_config {
         return Err(SourceResolveError::GitObjectInvalid {
             oid: revision.commit.clone(),
             message: "recorded object format differs from the retained repository".to_owned(),
