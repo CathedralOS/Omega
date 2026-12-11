@@ -843,18 +843,19 @@ impl TerminalExecution<'_> {
                     "original packed scalar requires its exact whole-cell codec",
                 ));
             }
-            let path = terminal_semantics::scalar_array_leaf_path(
-                self.structural_types().values(),
-                structural_type,
-                u64::try_from(index).map_err(|_| malformed())?,
-            )
-            .ok_or(malformed())?
-            .into_iter()
-            .map(|step| match step {
-                StructuralPathSegment::FixedIndex(index) => Ok(Path::FixedIndex(index)),
-                _ => Err(malformed()),
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+            let path = self
+                .structural_types()
+                .scalar_array_leaf_path(
+                    structural_type,
+                    u64::try_from(index).map_err(|_| malformed())?,
+                )
+                .ok_or(malformed())?
+                .into_iter()
+                .map(|step| match step {
+                    StructuralPathSegment::FixedIndex(index) => Ok(Path::FixedIndex(index)),
+                    _ => Err(malformed()),
+                })
+                .collect::<Result<Vec<_>, _>>()?;
             return Ok(TerminalOriginalScalarValue {
                 path,
                 value: cell.read()?,

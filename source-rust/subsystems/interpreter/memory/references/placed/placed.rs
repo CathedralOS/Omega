@@ -456,12 +456,9 @@ impl TerminalExecution<'_> {
                 for ordinal in 0..count {
                     path.truncate(prefix_length);
                     path.extend(
-                        terminal_semantics::scalar_array_leaf_path(
-                            self.structural_types().values(),
-                            root,
-                            ordinal,
-                        )
-                        .ok_or(malformed())?,
+                        self.structural_types()
+                            .scalar_array_leaf_path(root, ordinal)
+                            .ok_or(malformed())?,
                     );
                     let value = self.read_primitive_home(home, &path, scalar)?;
                     if !crate::engine::scalar_operations::terminal_scalar_belongs_to_type(&value) {

@@ -1,0 +1,504 @@
+// Byte-carrier scalar leaf layout validation, O(log T) sorted FixedArray leaf
+// path resolution, and structural domain membership presentation.
+// Mirrors:
+//   - source-rust/subsystems/compiler/psi/semantics/src/scalars/bytes/byte_carriers.rs
+//   - source-rust/subsystems/compiler/psi/semantics/src/scalars/scalar_array.rs
+//   - source-rust/subsystems/compiler/psi/semantics/src/descriptors/membership_presentations.rs
+
+public const FIELD_CARRIER_BOOLEAN: u8 = 0u8;
+public const FIELD_CARRIER_INTEGER: u8 = 1u8;
+public const FIELD_CARRIER_BOUNDED_INTEGER: u8 = 2u8;
+public const FIELD_CARRIER_OTHER: u8 = 3u8;
+
+public const SHAPE_FIXED_ARRAY: u8 = 0u8;
+public const SHAPE_PRIMITIVE_SCALAR: u8 = 1u8;
+public const SHAPE_OTHER: u8 = 2u8;
+
+public const PRESENT_OK: u8 = 0u8;
+public const PRESENT_MISSING_SOURCE: u8 = 1u8;
+public const PRESENT_CHANGED_CARRIER: u8 = 2u8;
+public const PRESENT_MISSING_DESTINATION: u8 = 3u8;
+public const PRESENT_AMBIGUOUS_DESTINATION: u8 = 4u8;
+
+const TYPE_INDEX_ABSENT: u64 = 18446744073709551615u64;
+const U64_MAX_VALUE: u64 = 18446744073709551615u64;
+
+public data ByteCarrierFieldSpec [copy] {
+    is_erased: bool;
+    carrier_kind: u8;
+    has_known_bit_width: bool;
+    bit_width: u64;
+    logical_matches_stored: bool;
+    byte_offset: u64;
+}
+
+public data SortedArrayTypeRow [copy] {
+    type_id: u64;
+    shape_kind: u8;
+    element_type_id: u64;
+    has_literal_length: bool;
+    literal_length: u64;
+}
+
+public data DomainTheoryRow [copy] {
+    domain_id: u64;
+    carrier_type_id: u64;
+    semantic_domain_id: u64;
+    theory_fingerprint: u64;
+}
+
+public data MembershipPresentationResult [copy] {
+    status: u8;
+    destination_domain_id: u64;
+}
+
+public data ArrayLeafPathResult [copy] {
+    is_valid: bool;
+    dimension_count: u64;
+    total_leaf_count: u64;
+}
+
+// Mirrors `ByteCarrierLayout::fits_at`.
+public machine fits_byte_carrier_layout_at(
+    byte_offset: u64,
+    layout_size: u64,
+    byte_extent: u64
+) -> bool
+    reaches none
+{
+    (byte_offset <= byte_extent) && (layout_size <= (byte_extent - byte_offset))
+}
+
+// Mirrors `byte_carriers::leaf_scalar_carriers`: returns byte size (> 0) or 0 if invalid.
+public machine leaf_scalar_carrier_byte_size(
+    field_spec: ByteCarrierFieldSpec
+) -> u64
+    reaches none
+{
+    match field_spec.is_erased {
+        true -> 0u64,
+        false ->
+            match field_spec.carrier_kind == FIELD_CARRIER_BOOLEAN {
+                true -> 1u64,
+                false ->
+                    match (field_spec.carrier_kind == FIELD_CARRIER_INTEGER || field_spec.carrier_kind == FIELD_CARRIER_BOUNDED_INTEGER) && field_spec.has_known_bit_width
+                            && field_spec.bit_width > 0u64 && ((field_spec.bit_width % 8u64) == 0u64) {
+                        true -> field_spec.bit_width / 8u64,
+                        false -> 0u64
+                    }
+            }
+    }
+}
+
+machine validate_byte_carrier_fields_loop(
+    fields: @[ByteCarrierFieldSpec],
+    field_index: u64,
+    field_count: u64,
+    layout_size: u64
+) -> bool
+    requires field_count <= fields.length
+    requires field_index <= field_count
+    reaches none
+    terminates by field_count - field_index
+{
+    match field_index == field_count {
+        true -> true,
+        false -> {
+            let field_spec: ByteCarrierFieldSpec = fields[field_index];
+            let byte_size: u64 = leaf_scalar_carrier_byte_size(field_spec);
+            let field_ok: bool = (byte_size > 0u64) && field_spec.logical_matches_stored && fits_byte_carrier_layout_at(
+                field_spec.byte_offset,
+                byte_size,
+                layout_size
+            );
+            match field_ok {
+                false -> false,
+                true -> validate_byte_carrier_fields_loop(fields, field_index + 1u64, field_count, layout_size)
+            }
+        }
+    }
+}
+
+// Mirrors `byte_carriers::byte_carrier_scalar_layout` field validation loop.
+public machine validate_byte_carrier_fields(
+    fields: @[ByteCarrierFieldSpec],
+    field_count: u64,
+    layout_size: u64
+) -> bool
+    reaches none
+{
+    match field_count > fields.length {
+        true -> false,
+        false -> validate_byte_carrier_fields_loop(fields, 0u64, field_count, layout_size)
+    }
+}
+
+// O(log T) binary search over canonically sorted `SortedArrayTypeRow` entries.
+machine binary_search_sorted_type(
+    rows: @[SortedArrayTypeRow],
+    low_index: u64,
+    high_index: u64,
+    target_type_id: u64,
+    remaining_steps: u64
+) -> u64
+    requires high_index <= rows.length
+    requires low_index <= high_index
+    reaches none
+    terminates by remaining_steps
+{
+    match remaining_steps == 0u64 || low_index >= high_index {
+        true -> TYPE_INDEX_ABSENT,
+        false -> {
+            let span: u64 = high_index - low_index;
+            let middle_index: u64 = low_index + (span / 2u64);
+            let middle_id: u64 = rows[middle_index].type_id;
+            match middle_id == target_type_id {
+                true -> middle_index,
+                false ->
+                    match middle_id < target_type_id {
+                        true -> binary_search_sorted_type(rows, middle_index + 1u64, high_index, target_type_id, remaining_steps - 1u64),
+                        false -> binary_search_sorted_type(rows, low_index, middle_index, target_type_id, remaining_steps - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+data CheckedMulResult [copy] {
+    overflowed: bool;
+    value: u64;
+}
+
+machine checked_mul_loop(
+    left: u64,
+    right: u64,
+    accumulator: u64
+) -> CheckedMulResult
+    reaches none
+    terminates by right
+{
+    match right == 0u64 {
+        true -> CheckedMulResult { overflowed: false, value: accumulator },
+        false -> {
+            let is_odd: bool = (right % 2u64) == 1u64;
+            match is_odd && left >(U64_MAX_VALUE - accumulator) {
+                true -> CheckedMulResult { overflowed: true, value: 0u64 },
+                false -> {
+                    let next_acc: u64 = match is_odd {
+                        true -> accumulator + left,
+                        false -> accumulator
+                    };
+                    let next_right: u64 = right / 2u64;
+                    match next_right == 0u64 {
+                        true -> CheckedMulResult { overflowed: false, value: next_acc },
+                        false ->
+                            match left >(U64_MAX_VALUE - left) {
+                                true -> CheckedMulResult { overflowed: true, value: 0u64 },
+                                false -> checked_mul_loop(left + left, next_right, next_acc)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `scalar_array::scalar_array_leaf_path_with` dimension collection using
+// O(log T) declaration lookup.
+machine walk_array_dimensions_loop(
+    rows: @[SortedArrayTypeRow],
+    row_count: u64,
+    current_type_id: u64,
+    remaining_steps: u64,
+    dimension_count: u64,
+    is_empty: bool,
+    leaf_product: u64,
+    product_overflowed: bool,
+    dimensions_out: @mutable [u64]
+) -> ArrayLeafPathResult
+    requires row_count <= rows.length
+    requires dimension_count <= dimensions_out.length
+    reaches none
+    terminates by remaining_steps
+{
+    match remaining_steps == 0u64 {
+        true -> ArrayLeafPathResult {
+                is_valid: false,
+                dimension_count: 0u64,
+                total_leaf_count: 0u64
+            },
+        false -> {
+            let found_index: u64 = binary_search_sorted_type(rows, 0u64, row_count, current_type_id, row_count);
+            match found_index == TYPE_INDEX_ABSENT || found_index >= row_count {
+                true -> ArrayLeafPathResult {
+                        is_valid: false,
+                        dimension_count: 0u64,
+                        total_leaf_count: 0u64
+                    },
+                false -> {
+                    let row: SortedArrayTypeRow = rows[found_index];
+                    match row.shape_kind == SHAPE_FIXED_ARRAY && row.has_literal_length {
+                        true ->
+                            match dimension_count == dimensions_out.length {
+                                true -> ArrayLeafPathResult {
+                                        is_valid: false,
+                                        dimension_count: 0u64,
+                                        total_leaf_count: 0u64
+                                    },
+                                false -> {
+                                    dimensions_out[dimension_count] = row.literal_length;
+                                    let next_empty: bool = is_empty || (row.literal_length == 0u64);
+                                    let mul_res: CheckedMulResult = match product_overflowed {
+                                        true -> CheckedMulResult { overflowed: true, value: 0u64 },
+                                        false -> checked_mul_loop(leaf_product, row.literal_length, 0u64)
+                                    };
+                                    walk_array_dimensions_loop(
+                                        rows,
+                                        row_count,
+                                        row.element_type_id,
+                                        remaining_steps - 1u64,
+                                        dimension_count + 1u64,
+                                        next_empty,
+                                        mul_res.value,
+                                        mul_res.overflowed,
+                                        dimensions_out
+                                    )
+                                }
+                            },
+                        false ->
+                            match row.shape_kind == SHAPE_PRIMITIVE_SCALAR && dimension_count > 0u64 {
+                                true ->
+                                    match is_empty {
+                                        true -> ArrayLeafPathResult {
+                                                is_valid: true,
+                                                dimension_count: dimension_count,
+                                                total_leaf_count: 0u64
+                                            },
+                                        false ->
+                                            match product_overflowed {
+                                                true -> ArrayLeafPathResult {
+                                                        is_valid: false,
+                                                        dimension_count: 0u64,
+                                                        total_leaf_count: 0u64
+                                                    },
+                                                false ->
+                                                    ArrayLeafPathResult {
+                                                        is_valid: true,
+                                                        dimension_count: dimension_count,
+                                                        total_leaf_count: leaf_product
+                                                    }
+                                            }
+                                    },
+                                false -> ArrayLeafPathResult {
+                                        is_valid: false,
+                                        dimension_count: 0u64,
+                                        total_leaf_count: 0u64
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine decompose_ordinal_reverse_loop(
+    dimensions: @[u64],
+    remaining_count: u64,
+    remaining_ordinal: u64,
+    coordinates_out: @mutable [u64]
+) -> bool
+    requires remaining_count <= dimensions.length
+    requires remaining_count <= coordinates_out.length
+    reaches none
+    terminates by remaining_count
+{
+    match remaining_count == 0u64 {
+        true -> true,
+        false -> {
+            let dim_index: u64 = remaining_count - 1u64;
+            let dim_len: u64 = dimensions[dim_index];
+            match dim_len == 0u64 {
+                true -> false,
+                false -> {
+                    coordinates_out[dim_index] = remaining_ordinal % dim_len;
+                    decompose_ordinal_reverse_loop(dimensions, dim_index, remaining_ordinal / dim_len, coordinates_out)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `scalar_array::scalar_array_leaf_path_with`: walks sorted array types
+// in O(depth * log T) and decomposes `ordinal` into row-major coordinates.
+public machine resolve_scalar_array_leaf_coordinates(
+    sorted_rows: @[SortedArrayTypeRow],
+    row_count: u64,
+    root_type_id: u64,
+    ordinal: u64,
+    dimensions_scratch: @mutable [u64],
+    coordinates_out: @mutable [u64]
+) -> ArrayLeafPathResult
+    reaches none
+{
+    match row_count > sorted_rows.length {
+        true -> ArrayLeafPathResult {
+                is_valid: false,
+                dimension_count: 0u64,
+                total_leaf_count: 0u64
+            },
+        false -> {
+            let walked: ArrayLeafPathResult = walk_array_dimensions_loop(
+                sorted_rows,
+                row_count,
+                root_type_id,
+                row_count,
+                0u64,
+                false,
+                1u64,
+                false,
+                dimensions_scratch
+            );
+            match (!walked.is_valid) || ordinal >= walked.total_leaf_count || walked.dimension_count > dimensions_scratch.length || walked.dimension_count > coordinates_out.length {
+                true -> ArrayLeafPathResult {
+                        is_valid: false,
+                        dimension_count: 0u64,
+                        total_leaf_count: walked.total_leaf_count
+                    },
+                false -> {
+                    let decomposed: bool = decompose_ordinal_reverse_loop(@dimensions_scratch[..], walked.dimension_count, ordinal, coordinates_out);
+                    ArrayLeafPathResult {
+                        is_valid: decomposed,
+                        dimension_count: walked.dimension_count,
+                        total_leaf_count: walked.total_leaf_count
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_source_domain_index(
+    domains: @[DomainTheoryRow],
+    domain_index: u64,
+    domain_count: u64,
+    source_domain_id: u64
+) -> u64
+    requires domain_count <= domains.length
+    requires domain_index <= domain_count
+    reaches none
+    terminates by domain_count - domain_index
+{
+    match domain_index == domain_count {
+        true -> TYPE_INDEX_ABSENT,
+        false ->
+            match domains[domain_index].domain_id == source_domain_id {
+                true -> domain_index,
+                false -> find_source_domain_index(domains, domain_index + 1u64, domain_count, source_domain_id)
+            }
+    }
+}
+
+machine find_unique_destination_domain(
+    domains: @[DomainTheoryRow],
+    domain_index: u64,
+    domain_count: u64,
+    destination_carrier_id: u64,
+    semantic_domain_id: u64,
+    theory_fingerprint: u64,
+    matched_count: u64,
+    matched_domain_id: u64
+) -> MembershipPresentationResult
+    requires domain_count <= domains.length
+    requires domain_index <= domain_count
+    reaches none
+    terminates by domain_count - domain_index
+{
+    match domain_index == domain_count {
+        true ->
+            match matched_count == 1u64 {
+                true -> MembershipPresentationResult { status: PRESENT_OK, destination_domain_id: matched_domain_id },
+                false -> MembershipPresentationResult {
+                        status: PRESENT_MISSING_DESTINATION,
+                        destination_domain_id: 0u64
+                    }
+            },
+        false -> {
+            let row: DomainTheoryRow = domains[domain_index];
+            let matches_row: bool = (row.carrier_type_id == destination_carrier_id) && (row.semantic_domain_id == semantic_domain_id) && (row.theory_fingerprint == theory_fingerprint);
+            match matches_row {
+                false ->
+                    find_unique_destination_domain(
+                        domains,
+                        domain_index + 1u64,
+                        domain_count,
+                        destination_carrier_id,
+                        semantic_domain_id,
+                        theory_fingerprint,
+                        matched_count,
+                        matched_domain_id
+                    ),
+                true ->
+                    match matched_count >= 1u64 {
+                        true -> MembershipPresentationResult {
+                                status: PRESENT_AMBIGUOUS_DESTINATION,
+                                destination_domain_id: 0u64
+                            },
+                        false ->
+                            find_unique_destination_domain(
+                                domains,
+                                domain_index + 1u64,
+                                domain_count,
+                                destination_carrier_id,
+                                semantic_domain_id,
+                                theory_fingerprint,
+                                1u64,
+                                row.domain_id
+                            )
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `membership_presentations::present_structural_membership_contract`.
+public machine present_structural_domain_membership(
+    domains: @[DomainTheoryRow],
+    domain_count: u64,
+    source_domain_id: u64,
+    destination_carrier_id: u64,
+    presentation_unchanged: bool
+) -> MembershipPresentationResult
+    reaches none
+{
+    match domain_count > domains.length {
+        true -> MembershipPresentationResult { status: PRESENT_MISSING_SOURCE, destination_domain_id: 0u64 },
+        false -> {
+            let source_index: u64 = find_source_domain_index(domains, 0u64, domain_count, source_domain_id);
+            match source_index == TYPE_INDEX_ABSENT || source_index >= domain_count {
+                true -> MembershipPresentationResult { status: PRESENT_MISSING_SOURCE, destination_domain_id: 0u64 },
+                false -> {
+                    let source: DomainTheoryRow = domains[source_index];
+                    match source.carrier_type_id == destination_carrier_id {
+                        true -> MembershipPresentationResult { status: PRESENT_OK, destination_domain_id: source_domain_id },
+                        false ->
+                            match presentation_unchanged {
+                                false -> MembershipPresentationResult { status: PRESENT_CHANGED_CARRIER, destination_domain_id: 0u64 },
+                                true ->
+                                    find_unique_destination_domain(
+                                        domains,
+                                        0u64,
+                                        domain_count,
+                                        destination_carrier_id,
+                                        source.semantic_domain_id,
+                                        source.theory_fingerprint,
+                                        0u64,
+                                        0u64
+                                    )
+                            }
+                    }
+                }
+            }
+        }
+    }
+}

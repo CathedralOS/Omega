@@ -36,9 +36,8 @@ impl TerminalExecution<'_> {
             path: parent_path.to_vec(),
         };
         let bytes = self.structural_byte_storage.require(&array)?;
-        let layout =
-            byte_carrier_scalar_layout(self.structural_types().values(), result.structural_type)
-                .ok_or(malformed())?;
+        let layout = byte_carrier_scalar_layout(self.structural_types(), result.structural_type)
+            .ok_or(malformed())?;
         if !layout.fits_at(*index, u64::try_from(bytes.len()).map_err(|_| malformed())?) {
             return Err(TerminalInterpretError::StructuralContentsResultInvalid {
                 reason: "the byte array does not contain the complete record footprint",
