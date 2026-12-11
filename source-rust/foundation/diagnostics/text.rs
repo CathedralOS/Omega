@@ -112,14 +112,14 @@ fn write_diagnostic(
         DiagnosticSeverity::Note => "note",
     };
     write!(formatter, "\n  {severity}: ")?;
-    let bytes = diagnostic.message.as_bytes();
-    let shown_byte_count = bytes.len().min(message_byte_limit);
-    write_escaped_literal_bytes(formatter, &bytes[..shown_byte_count])?;
-    if shown_byte_count != bytes.len() {
+    let message_bytes = diagnostic.message.as_bytes();
+    let displayed_byte_count = message_bytes.len().min(message_byte_limit);
+    write_escaped_literal_bytes(formatter, &message_bytes[..displayed_byte_count])?;
+    if displayed_byte_count != message_bytes.len() {
         write!(
             formatter,
             " [truncated; {} message bytes omitted]",
-            bytes.len() - shown_byte_count
+            message_bytes.len() - displayed_byte_count
         )?;
     }
     write_location(formatter, diagnostic)
@@ -174,8 +174,8 @@ pub(crate) fn write_location(writer: &mut impl fmt::Write, diagnostic: &Diagnost
 }
 
 pub fn write_diagnostics(writer: &mut impl fmt::Write, diagnostics: &[Diagnostic]) -> fmt::Result {
-    for (index, diagnostic) in diagnostics.iter().enumerate() {
-        if index > 0 {
+    for (diagnostic_index, diagnostic) in diagnostics.iter().enumerate() {
+        if diagnostic_index > 0 {
             writer.write_char('\n')?;
         }
         write!(writer, "{diagnostic}")?;
