@@ -1,0 +1,156 @@
+// Bound directory relative-path decomposition, borrowed-root traversal plan,
+// regular-file open/write custody checks, host containment verification, and
+// staged entry classification.
+// Mirrors `source-rust/foundation/filesystem/bound_directory.rs` 1:1.
+
+use directory_mappings.omg as dm;
+
+public const BOUND_OK: u8 = 0u8;
+public const BOUND_ERR_INVALID_INPUT: u8 = 1u8;
+public const BOUND_ERR_NOT_REGULAR_FILE: u8 = 2u8;
+public const BOUND_ERR_PERMISSION_DENIED: u8 = 3u8;
+public const BOUND_ERR_SYMLINK: u8 = 4u8;
+public const BOUND_ERR_SPECIAL_NODE: u8 = 5u8;
+
+public const ENTRY_KIND_FILE: u8 = 1u8;
+public const ENTRY_KIND_DIR: u8 = 2u8;
+
+public data ParentSplitResult [copy] {
+    status: u8;
+    uses_borrowed_root: bool;
+    parent_hops: u64;
+    dup_syscalls: u64;
+    leaf_start: u64;
+    leaf_len: u64;
+}
+
+public data StagedEntryDecision [copy] {
+    status: u8;
+    entry_kind: u8;
+}
+
+// Mirrors `BoundDirectory::parent` with `BoundParentDir`:
+// validates canonical relative components (no empty/`.`/`..`/`\`/NUL, optional `:`),
+// splits into parent hops + leaf span, and requires 0 `dup()` syscalls for both
+// single-component (`uses_borrowed_root = true`) and multi-component traversals.
+public machine plan_bound_parent(
+    relative: @[u8],
+    reject_colon: bool
+) -> ParentSplitResult
+    reaches none
+{
+    let invalid: ParentSplitResult = ParentSplitResult {
+        status: BOUND_ERR_INVALID_INPUT,
+        uses_borrowed_root: false,
+        parent_hops: 0u64,
+        dup_syscalls: 0u64,
+        leaf_start: 0u64,
+        leaf_len: 0u64
+    };
+    match !|dm|::valid_components(relative, reject_colon) {
+        true -> invalid,
+        false -> scan_slashes(relative, 0u64, 0u64, 0u64)
+    }
+
+    machine scan_slashes(
+        s: @[u8],
+        i: u64,
+        slash_count: u64,
+        leaf_start: u64
+    ) -> ParentSplitResult
+        requires i <= s.length && leaf_start <= i && slash_count <= i
+        terminates by s.length - i
+    {
+        transition i < s.length {
+            false ->
+                ParentSplitResult {
+                    status: BOUND_OK,
+                    uses_borrowed_root: slash_count == 0u64,
+                    parent_hops: slash_count,
+                    dup_syscalls: 0u64,
+                    leaf_start: leaf_start,
+                    leaf_len: s.length - leaf_start
+                },
+            true ->
+                match s[i] == 47u8 {
+                    true -> scan_slashes(s, i + 1u64, slash_count + 1u64, i + 1u64),
+                    false -> scan_slashes(s, i + 1u64, slash_count, leaf_start)
+                }
+        }
+    }
+}
+
+// Mirrors `BoundDirectory::open_read`: requires regular file both on pre-open
+// `symlink_metadata` and on opened handle `metadata`.
+public machine verify_bound_open_read(
+    pre_metadata_is_file: bool,
+    opened_handle_is_file: bool
+) -> u8
+    reaches none
+{
+    match pre_metadata_is_file && opened_handle_is_file {
+        true -> BOUND_OK,
+        false -> BOUND_ERR_NOT_REGULAR_FILE
+    }
+}
+
+// Mirrors `BoundDirectory::open_write`: rejects existing non-regular objects
+// before opening, and rejects non-regular opened handles before truncating.
+public machine verify_bound_open_write(
+    pre_entry_exists: bool,
+    pre_metadata_is_file: bool,
+    opened_handle_is_file: bool
+) -> u8
+    reaches none
+{
+    match pre_entry_exists && !pre_metadata_is_file {
+        true -> BOUND_ERR_NOT_REGULAR_FILE,
+        false ->
+            match opened_handle_is_file {
+                true -> BOUND_OK,
+                false -> BOUND_ERR_NOT_REGULAR_FILE
+            }
+    }
+}
+
+// Mirrors `BoundDirectory::resolve_regular_file_path`: requires canonical host
+// path containment inside `host_root` and matching OS file handle identity.
+public machine verify_resolved_regular_file(
+    canonical_within_host_root: bool,
+    same_os_handle_identity: bool
+) -> u8
+    reaches none
+{
+    match canonical_within_host_root && same_os_handle_identity {
+        true -> BOUND_OK,
+        false -> BOUND_ERR_PERMISSION_DENIED
+    }
+}
+
+// Mirrors `BoundDirectory::list_entries`: accepts only UTF-8 regular files and
+// concrete directories; refuses symlinks and special/device nodes.
+public machine classify_bound_directory_entry(
+    is_utf8_name: bool,
+    is_symlink: bool,
+    is_dir: bool,
+    is_file: bool
+) -> StagedEntryDecision
+    reaches none
+{
+    match !is_utf8_name {
+        true -> StagedEntryDecision { status: BOUND_ERR_INVALID_INPUT, entry_kind: 0u8 },
+        false ->
+            match is_symlink {
+                true -> StagedEntryDecision { status: BOUND_ERR_SYMLINK, entry_kind: 0u8 },
+                false ->
+                    match is_dir {
+                        true -> StagedEntryDecision { status: BOUND_OK, entry_kind: ENTRY_KIND_DIR },
+                        false ->
+                            match is_file {
+                                true -> StagedEntryDecision { status: BOUND_OK, entry_kind: ENTRY_KIND_FILE },
+                                false -> StagedEntryDecision { status: BOUND_ERR_SPECIAL_NODE, entry_kind: 0u8 }
+                            }
+                    }
+            }
+    }
+}

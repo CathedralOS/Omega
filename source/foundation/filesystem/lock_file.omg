@@ -1,0 +1,65 @@
+// Two-phase APFS-safe lock file opening protocol beneath a retained capability
+// directory without following symlinks or truncating existing contents.
+// Mirrors `source-rust/foundation/filesystem/lock_file.rs` 1:1.
+
+public const CREATE_OUTCOME_OK: u8 = 0u8;
+public const CREATE_OUTCOME_ALREADY_EXISTS: u8 = 1u8;
+public const CREATE_OUTCOME_OTHER_ERROR: u8 = 2u8;
+
+public const LOCK_OPEN_CREATED: u8 = 0u8;
+public const LOCK_OPEN_EXISTING: u8 = 1u8;
+public const LOCK_ERR_CREATE_FAILED: u8 = 2u8;
+public const LOCK_ERR_EXISTING_OPEN_FAILED: u8 = 3u8;
+
+public data LockOpenDecision [copy] {
+    status: u8;
+    open_calls: u8;
+    used_nofollow: bool;
+    mode_private_0600: bool;
+}
+
+// Mirrors `open_or_create_lock_file`:
+// 1. Attempts exclusive create (`O_CREAT | O_EXCL`, `FollowSymlinks::No`, mode 0600).
+//    - On `Ok`: returns immediately in 1 open call.
+//    - On non-`AlreadyExists` error: returns failure immediately without fallback.
+// 2. On `AlreadyExists`: falls back to non-creating `open_with(FollowSymlinks::No)`
+//    to open the race winner's regular file (or reject a symlink at that name).
+public machine evaluate_open_or_create_lock_file(
+    create_new_outcome: u8,
+    existing_open_ok: bool
+) -> LockOpenDecision
+    reaches none
+{
+    match create_new_outcome == CREATE_OUTCOME_OK {
+        true -> LockOpenDecision {
+                status: LOCK_OPEN_CREATED,
+                open_calls: 1u8,
+                used_nofollow: true,
+                mode_private_0600: true
+            },
+        false ->
+            match create_new_outcome == CREATE_OUTCOME_ALREADY_EXISTS {
+                false -> LockOpenDecision {
+                        status: LOCK_ERR_CREATE_FAILED,
+                        open_calls: 1u8,
+                        used_nofollow: true,
+                        mode_private_0600: true
+                    },
+                true ->
+                    match existing_open_ok {
+                        true -> LockOpenDecision {
+                                status: LOCK_OPEN_EXISTING,
+                                open_calls: 2u8,
+                                used_nofollow: true,
+                                mode_private_0600: true
+                            },
+                        false -> LockOpenDecision {
+                                status: LOCK_ERR_EXISTING_OPEN_FAILED,
+                                open_calls: 2u8,
+                                used_nofollow: true,
+                                mode_private_0600: true
+                            }
+                    }
+            }
+    }
+}

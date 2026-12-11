@@ -1,11 +1,13 @@
 // Unit tests for `platform_custody` (`directory_mappings.omg`, `record_file.omg`,
-// `file_publication.omg`, `temporary_directory.omg`) mirroring
-// `source-rust/foundation/filesystem/` tests.
+// `file_publication.omg`, `temporary_directory.omg`, `bound_directory.omg`,
+// `lock_file.omg`) mirroring `source-rust/foundation/filesystem/` tests.
 
 use directory_mappings.omg as dm;
 use record_file.omg as rf;
 use file_publication.omg as fp;
 use temporary_directory.omg as td;
+use bound_directory.omg as bd;
+use lock_file.omg as lf;
 
 public trait FilesystemTests {
     machine run()
@@ -171,4 +173,60 @@ public machine test_temporary_directory_name_formatting()
     mutable small_buffer: [u8; 10];
     let too_small: |rf|::FormatNameResult = |td|::format_temporary_directory_name("private", 420u64, 9u64, @mutable small_buffer[..]);
     require_true(too_small.status == |td|::TEMP_DIR_ERR_CAPACITY);
+}
+
+public machine test_bound_directory_and_lock_file_policies()
+    satisfies FilesystemTests::run
+    crashes? Trap
+{
+    // Single-component path borrows root directly with 0 parent hops and 0 dup() syscalls.
+    let single: |bd|::ParentSplitResult = |bd|::plan_bound_parent("build.omg", true);
+    require_true(single.status == |bd|::BOUND_OK && single.uses_borrowed_root && single.parent_hops == 0u64 && single.dup_syscalls == 0u64 && single.leaf_start == 0u64
+        && single.leaf_len == 9u64);
+
+    // Multi-component path opens children from borrowed root with 0 dup() syscalls.
+    let nested: |bd|::ParentSplitResult = |bd|::plan_bound_parent("a/b/leaf.txt", true);
+    require_true(nested.status == |bd|::BOUND_OK && !nested.uses_borrowed_root && nested.parent_hops == 2u64 && nested.dup_syscalls == 0u64 && nested.leaf_start == 4u64
+        && nested.leaf_len == 8u64);
+
+    // Non-canonical and traversal paths rejected.
+    require_true(|bd|::plan_bound_parent("", false).status == |bd|::BOUND_ERR_INVALID_INPUT);
+    require_true(|bd|::plan_bound_parent("a/../b", false).status == |bd|::BOUND_ERR_INVALID_INPUT);
+    require_true(|bd|::plan_bound_parent("a/C:leaf", true).status == |bd|::BOUND_ERR_INVALID_INPUT);
+
+    // Pre/post open regular-file and host-containment verification.
+    require_true(|bd|::verify_bound_open_read(true, true) == |bd|::BOUND_OK);
+    require_true(|bd|::verify_bound_open_read(false, true) == |bd|::BOUND_ERR_NOT_REGULAR_FILE);
+    require_true(|bd|::verify_bound_open_read(true, false) == |bd|::BOUND_ERR_NOT_REGULAR_FILE);
+
+    require_true(|bd|::verify_bound_open_write(false, false, true) == |bd|::BOUND_OK);
+    require_true(|bd|::verify_bound_open_write(true, true, true) == |bd|::BOUND_OK);
+    require_true(|bd|::verify_bound_open_write(true, false, true) == |bd|::BOUND_ERR_NOT_REGULAR_FILE);
+    require_true(|bd|::verify_bound_open_write(false, false, false) == |bd|::BOUND_ERR_NOT_REGULAR_FILE);
+
+    require_true(|bd|::verify_resolved_regular_file(true, true) == |bd|::BOUND_OK);
+    require_true(|bd|::verify_resolved_regular_file(false, true) == |bd|::BOUND_ERR_PERMISSION_DENIED);
+    require_true(|bd|::verify_resolved_regular_file(true, false) == |bd|::BOUND_ERR_PERMISSION_DENIED);
+
+    // Staged directory entry classification rejects non-UTF-8, symlinks, and device nodes.
+    let e_file: |bd|::StagedEntryDecision = |bd|::classify_bound_directory_entry(true, false, false, true);
+    require_true(e_file.status == |bd|::BOUND_OK && e_file.entry_kind == |bd|::ENTRY_KIND_FILE);
+    let e_dir: |bd|::StagedEntryDecision = |bd|::classify_bound_directory_entry(true, false, true, false);
+    require_true(e_dir.status == |bd|::BOUND_OK && e_dir.entry_kind == |bd|::ENTRY_KIND_DIR);
+    require_true(|bd|::classify_bound_directory_entry(false, false, false, true).status == |bd|::BOUND_ERR_INVALID_INPUT);
+    require_true(|bd|::classify_bound_directory_entry(true, true, false, false).status == |bd|::BOUND_ERR_SYMLINK);
+    require_true(|bd|::classify_bound_directory_entry(true, false, false, false).status == |bd|::BOUND_ERR_SPECIAL_NODE);
+
+    // Two-phase APFS-safe lock file protocol.
+    let created: |lf|::LockOpenDecision = |lf|::evaluate_open_or_create_lock_file(|lf|::CREATE_OUTCOME_OK, false);
+    require_true(created.status == |lf|::LOCK_OPEN_CREATED && created.open_calls == 1u8 && created.used_nofollow && created.mode_private_0600);
+
+    let existing: |lf|::LockOpenDecision = |lf|::evaluate_open_or_create_lock_file(|lf|::CREATE_OUTCOME_ALREADY_EXISTS, true);
+    require_true(existing.status == |lf|::LOCK_OPEN_EXISTING && existing.open_calls == 2u8 && existing.used_nofollow);
+
+    let symlink_loser: |lf|::LockOpenDecision = |lf|::evaluate_open_or_create_lock_file(|lf|::CREATE_OUTCOME_ALREADY_EXISTS, false);
+    require_true(symlink_loser.status == |lf|::LOCK_ERR_EXISTING_OPEN_FAILED && symlink_loser.open_calls == 2u8);
+
+    let create_err: |lf|::LockOpenDecision = |lf|::evaluate_open_or_create_lock_file(|lf|::CREATE_OUTCOME_OTHER_ERROR, true);
+    require_true(create_err.status == |lf|::LOCK_ERR_CREATE_FAILED && create_err.open_calls == 1u8);
 }
