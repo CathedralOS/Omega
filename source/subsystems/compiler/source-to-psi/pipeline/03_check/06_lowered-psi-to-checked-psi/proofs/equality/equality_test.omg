@@ -1,0 +1,286 @@
+// Verification suite for Stage 06 mathematical equality abstraction,
+// pre-expansion summand counting, expansion attempts, and AC canonicalization.
+
+use abstraction.omg as abs;
+use rearrangement.omg as rear;
+
+public trait EqualityTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_const(
+    id: u64
+) -> |abs|::TermNode {
+    |abs|::TermNode {
+        kind: |abs|::TERM_CONST,
+        payload: id,
+        left: |abs|::NO_TERM,
+        right: |abs|::NO_TERM
+    }
+}
+
+machine make_var(
+    idx: u64
+) -> |abs|::TermNode {
+    |abs|::TermNode {
+        kind: |abs|::TERM_VAR,
+        payload: idx,
+        left: |abs|::NO_TERM,
+        right: |abs|::NO_TERM
+    }
+}
+
+machine make_app(
+    fun: u64,
+    arg: u64
+) -> |abs|::TermNode {
+    |abs|::TermNode {
+        kind: |abs|::TERM_APPLY,
+        payload: 0u64,
+        left: fun,
+        right: arg
+    }
+}
+
+machine make_lam(
+    dom: u64,
+    body: u64
+) -> |abs|::TermNode {
+    |abs|::TermNode {
+        kind: |abs|::TERM_LAMBDA,
+        payload: 0u64,
+        left: dom,
+        right: body
+    }
+}
+
+public machine test_single_pass_abstraction_under_binders()
+    satisfies EqualityTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable nodes: [|abs|::TermNode; 64];
+    // 0: f, 1: a, 2: b, 3: Two, 4: f(a) [target]
+    // 5: Var(0), 6: f(f(a)), 7: f(f(a))(Var(0)), 8: lam(Two, 7), 9: (lam)(f(a))
+    nodes[0u64] = make_const(1u64);
+    nodes[1u64] = make_const(2u64);
+    nodes[2u64] = make_const(3u64);
+    nodes[3u64] = |abs|::TermNode {
+        kind: |abs|::TERM_TWO,
+        payload: 0u64,
+        left: |abs|::NO_TERM,
+        right: |abs|::NO_TERM
+    };
+    nodes[4u64] = make_app(0u64, 1u64);
+    nodes[5u64] = make_var(0u64);
+    nodes[6u64] = make_app(0u64, 4u64);
+    nodes[7u64] = make_app(6u64, 5u64);
+    nodes[8u64] = make_lam(3u64, 7u64);
+    nodes[9u64] = make_app(8u64, 4u64);
+    // 10: f(b) [no occurrence of target]
+    nodes[10u64] = make_app(0u64, 2u64);
+
+    assert_true(|abs|::spine_head(@nodes[..], 11u64, 7u64) == 0u64);
+    assert_true(|abs|::term_size(@nodes[..], 11u64, 4u64) == 3u64);
+    assert_true(|abs|::mentions(@nodes[..], 11u64, 4u64, 9u64));
+    assert_true(!|abs|::mentions(@nodes[..], 11u64, 4u64, 10u64));
+
+    let res: |abs|::ArenaWriteResult = |abs|::abstracted(@mutable nodes[..], 11u64, 9u64, 4u64);
+    assert_true(res.ok);
+    let b0: u64 = res.next_len;
+    match b0 <= 56u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            // Build expected: (lam Two. f(Var(1))(Var(0)))(Var(0))
+            nodes[b0] = make_var(1u64);
+            nodes[b0 + 1u64] = make_app(0u64, b0);
+            nodes[b0 + 2u64] = make_app(b0 + 1u64, 5u64);
+            nodes[b0 + 3u64] = make_lam(3u64, b0 + 2u64);
+            nodes[b0 + 4u64] = make_app(b0 + 3u64, 5u64);
+            let total_len: u64 = b0 + 5u64;
+            assert_true(|abs|::structurally_equal_shifted(@nodes[..], total_len, res.handle, b0 + 4u64, 0u64));
+
+            // Unchanged term fast path: f(b) has no free variables and no occurrence of f(a).
+            let unch: |abs|::ArenaWriteResult = |abs|::abstracted(@mutable nodes[..], total_len, 10u64, 4u64);
+            assert_true(unch.ok);
+            assert_true(unch.handle == 10u64);
+            assert_true(unch.next_len == total_len);
+        }
+    }
+}
+
+public machine test_summands_counting_and_budget_guard()
+    satisfies EqualityTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable nodes: [|abs|::TermNode; 32];
+    // 0: add, 1: mul, 2: a, 3: b, 4: c, 5: d, 6: e
+    nodes[0u64] = make_const(10u64);
+    nodes[1u64] = make_const(20u64);
+    nodes[2u64] = make_const(1u64);
+    nodes[3u64] = make_const(2u64);
+    nodes[4u64] = make_const(3u64);
+    nodes[5u64] = make_const(4u64);
+    nodes[6u64] = make_const(5u64);
+    // sum1 = add(a, b) -> 7: add(a), 8: add(a)(b)
+    nodes[7u64] = make_app(0u64, 2u64);
+    nodes[8u64] = make_app(7u64, 3u64);
+    // sum2 = add(c, add(d, e)) -> 9: add(d), 10: add(d)(e), 11: add(c), 12: add(c)(10)
+    nodes[9u64] = make_app(0u64, 5u64);
+    nodes[10u64] = make_app(9u64, 6u64);
+    nodes[11u64] = make_app(0u64, 4u64);
+    nodes[12u64] = make_app(11u64, 10u64);
+    // prod = mul(sum1, sum2) -> 13: mul(8), 14: mul(8)(12)
+    nodes[13u64] = make_app(1u64, 8u64);
+    nodes[14u64] = make_app(13u64, 12u64);
+
+    let r_right: |rear|::SummandCountResult = |rear|::count_summands(@nodes[..], 15u64, 1u64, 0u64, |rear|::EXPAND_RIGHT, 14u64);
+    assert_true(r_right.ok && r_right.count == 3u64);
+
+    let r_left: |rear|::SummandCountResult = |rear|::count_summands(@nodes[..], 15u64, 1u64, 0u64, |rear|::EXPAND_LEFT, 14u64);
+    assert_true(r_left.ok && r_left.count == 2u64);
+
+    let r_both: |rear|::SummandCountResult = |rear|::count_summands(@nodes[..], 15u64, 1u64, 0u64, |rear|::EXPAND_BOTH, 14u64);
+    assert_true(r_both.ok && r_both.count == 6u64);
+    assert_true(|rear|::summands_within_budget(r_both, |rear|::MAX_SUMMANDS));
+    assert_true(!|rear|::summands_within_budget(r_both, 5u64));
+}
+
+public machine test_expansion_attempts_one_way_and_mutual()
+    satisfies EqualityTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable offsets: [u64; 8];
+    mutable entries: [u64; 16];
+
+    // Case 1: one-way laws only (left + right mul over add) -> 2 attempts: [], [0, 1]
+    let one_way_dists: [|rear|::DistributionLaw; 2] = [
+        |rear|::DistributionLaw {
+            outer_op: 2u64,
+            inner_op: 1u64,
+            from_left: true,
+            product_first: true
+        },
+        |rear|::DistributionLaw {
+            outer_op: 2u64,
+            inner_op: 1u64,
+            from_left: false,
+            product_first: true
+        }
+    ];
+    let res1: |rear|::ExpansionAttemptsResult = |rear|::build_expansion_attempts(@one_way_dists[..], @mutable offsets[..], @mutable entries[..]);
+    assert_true(res1.ok);
+    assert_true(res1.attempt_count == 2u64);
+    assert_true(offsets[0u64] == 0u64 && offsets[1u64] == 0u64 && offsets[2u64] == 2u64);
+    assert_true(entries[0u64] == 0u64 && entries[1u64] == 1u64);
+
+    // Case 2: mutual distributivity (AND=10 over OR=11, OR=11 over AND=10) + one-way MUL=2 over ADD=1
+    // -> 3 attempts: [], [0 (one-way), 1 (AND/OR), 3 (AND/OR)], [0 (one-way), 2 (OR/AND)]
+    let mutual_dists: [|rear|::DistributionLaw; 4] = [
+        |rear|::DistributionLaw {
+            outer_op: 2u64,
+            inner_op: 1u64,
+            from_left: true,
+            product_first: true
+        },
+        |rear|::DistributionLaw {
+            outer_op: 10u64,
+            inner_op: 11u64,
+            from_left: true,
+            product_first: true
+        },
+        |rear|::DistributionLaw {
+            outer_op: 11u64,
+            inner_op: 10u64,
+            from_left: true,
+            product_first: true
+        },
+        |rear|::DistributionLaw {
+            outer_op: 10u64,
+            inner_op: 11u64,
+            from_left: false,
+            product_first: true
+        }
+    ];
+    let res2: |rear|::ExpansionAttemptsResult = |rear|::build_expansion_attempts(@mutual_dists[..], @mutable offsets[..], @mutable entries[..]);
+    assert_true(res2.ok);
+    assert_true(res2.attempt_count == 3u64);
+    assert_true(offsets[0u64] == 0u64 && offsets[1u64] == 0u64);
+    assert_true(offsets[2u64] == 3u64 && offsets[3u64] == 5u64);
+    // Attempt 1: [0, 1, 3]
+    assert_true(entries[0u64] == 0u64 && entries[1u64] == 1u64 && entries[2u64] == 3u64);
+    // Attempt 2: [0, 2]
+    assert_true(entries[3u64] == 0u64 && entries[4u64] == 2u64);
+}
+
+public machine test_ac_flatten_commute_and_canonicalize()
+    satisfies EqualityTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable nodes: [|abs|::TermNode; 64];
+    // 0: op(+), 1: a(key=10), 2: b(key=20), 3: c(key=30), 4: d(key=40)
+    nodes[0u64] = make_const(100u64);
+    nodes[1u64] = make_const(10u64);
+    nodes[2u64] = make_const(20u64);
+    nodes[3u64] = make_const(30u64);
+    nodes[4u64] = make_const(40u64);
+    // Build ((c + a) + (d + b)) -> operands in order [c(30), a(10), d(40), b(20)]
+    // 5: op(c), 6: op(c)(a), 7: op(d), 8: op(d)(b), 9: op(6), 10: op(6)(8)
+    nodes[5u64] = make_app(0u64, 3u64);
+    nodes[6u64] = make_app(5u64, 1u64);
+    nodes[7u64] = make_app(0u64, 4u64);
+    nodes[8u64] = make_app(7u64, 2u64);
+    nodes[9u64] = make_app(0u64, 6u64);
+    nodes[10u64] = make_app(9u64, 8u64);
+
+    mutable ops_buf: [u64; 8];
+    // With commutativity: [30, 10, 40, 20] -> [10, 20, 30, 40] (inversions: (30,10), (40,20), (30,20) = 3 swaps)
+    let ac: |rear|::AcCanonicalResult = |rear|::canonicalize_ac_operands(@mutable nodes[..], 11u64, 0u64, true, 10u64, @mutable ops_buf[..]);
+    assert_true(ac.ok);
+    assert_true(ac.operand_count == 4u64);
+    assert_true(ac.commute_swaps == 3u64);
+    assert_true(ops_buf[0u64] == 1u64 && ops_buf[1u64] == 2u64 && ops_buf[2u64] == 3u64 && ops_buf[3u64] == 4u64);
+    let ac_len: u64 = ac.next_len;
+    match ac_len <= 64u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            // Verify rebuilt root is right-nested op(a, op(b, op(c, d)))
+            let top_pair: |abs|::BinaryOperands = |abs|::operands_of(@nodes[..], ac_len, 0u64, ac.root);
+            assert_true(top_pair.found && top_pair.first == 1u64);
+            let mid_pair: |abs|::BinaryOperands = |abs|::operands_of(@nodes[..], ac_len, 0u64, top_pair.second);
+            assert_true(mid_pair.found && mid_pair.first == 2u64);
+            let bot_pair: |abs|::BinaryOperands = |abs|::operands_of(@nodes[..], ac_len, 0u64, mid_pair.second);
+            assert_true(bot_pair.found && bot_pair.first == 3u64 && bot_pair.second == 4u64);
+
+            // Without commutativity: preserves [c, a, d, b] with 0 swaps.
+            let assoc_only: |rear|::AcCanonicalResult = |rear|::canonicalize_ac_operands(@mutable nodes[..], ac_len, 0u64, false, 10u64, @mutable ops_buf[..]);
+            assert_true(assoc_only.ok);
+            assert_true(assoc_only.commute_swaps == 0u64);
+            assert_true(ops_buf[0u64] == 3u64 && ops_buf[1u64] == 1u64 && ops_buf[2u64] == 4u64 && ops_buf[3u64] == 2u64);
+        }
+    }
+}

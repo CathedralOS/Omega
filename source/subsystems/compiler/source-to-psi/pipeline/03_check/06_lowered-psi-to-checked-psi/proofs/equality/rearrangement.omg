@@ -1,0 +1,766 @@
+// Stage 06 distributivity expansion planning, pre-expansion summand counting,
+// and associative-commutative operand canonicalization.
+//
+// 1:1 Omega port of:
+// - source-rust/.../06_lowered-program-to-checked-program/src/proofs/equality/rearrangement.rs
+// - source-rust/.../06_lowered-program-to-checked-program/src/proofs/equality/search.rs::expansion_attempts
+
+use abstraction.omg as abs;
+
+public const MAX_SUMMANDS: u64 = 64u64;
+
+public const EXPAND_RIGHT: u8 = 0u8;
+public const EXPAND_LEFT: u8 = 1u8;
+public const EXPAND_BOTH: u8 = 2u8;
+
+public data DistributionLaw [copy] {
+    outer_op: u64;
+    inner_op: u64;
+    from_left: bool;
+    product_first: bool;
+}
+
+public data SummandCountResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
+public data ExpansionAttemptsResult [copy] {
+    ok: bool;
+    attempt_count: u64;
+    total_entries: u64;
+}
+
+public data AcCanonicalResult [copy] {
+    ok: bool;
+    operand_count: u64;
+    commute_swaps: u64;
+    root: u64;
+    next_len: u64;
+}
+
+data SummandFrame [copy] {
+    term: u64;
+    combine_kind: u8;
+    state: u8;
+    left_count: u64;
+}
+
+const COMBINE_LEAF: u8 = 0u8;
+const COMBINE_ADD: u8 = 1u8;
+const COMBINE_MUL: u8 = 2u8;
+
+// Overflow-checked pre-expansion summand counter (1:1 with `rearrangement.rs::summands`).
+// Counts summands without allocating any expanded terms.
+machine count_summands_step(
+    nodes: @[|abs|::TermNode],
+    len: u64,
+    outer_op: u64,
+    inner_op: u64,
+    expands_mode: u8,
+    stack: @mutable [SummandFrame],
+    sp: u64,
+    results: @mutable [u64],
+    rp: u64,
+    fuel: u64
+) -> SummandCountResult
+    requires len <= nodes.length
+    requires sp <= stack.length
+    requires rp <= results.length
+    terminates?
+{
+    match sp == 0u64 {
+        true ->
+            match rp > 0u64 {
+                true -> SummandCountResult { ok: true, count: results[rp - 1u64] },
+                false -> SummandCountResult { ok: false, count: 0u64 }
+            },
+        false ->
+            match fuel == 0u64 {
+                true -> SummandCountResult { ok: false, count: 0u64 },
+                false -> {
+                    let top_idx: u64 = sp - 1u64;
+                    let frame: SummandFrame = stack[top_idx];
+                    match frame.state == 0u8 {
+                        true -> {
+                            let inner: |abs|::BinaryOperands = |abs|::operands_of(nodes, len, inner_op, frame.term);
+                            match inner.found {
+                                true ->
+                                    match top_idx + 1u64 < stack.length {
+                                        false -> SummandCountResult { ok: false, count: 0u64 },
+                                        true -> {
+                                            stack[top_idx] = SummandFrame {
+                                                term: inner.second,
+                                                combine_kind: COMBINE_ADD,
+                                                state: 1u8,
+                                                left_count: 0u64
+                                            };
+                                            stack[top_idx + 1u64] = SummandFrame {
+                                                term: inner.first,
+                                                combine_kind: COMBINE_LEAF,
+                                                state: 0u8,
+                                                left_count: 0u64
+                                            };
+                                            count_summands_step(nodes, len, outer_op, inner_op, expands_mode, stack, top_idx + 2u64, results, rp, fuel - 1u64)
+                                        }
+                                    },
+                                false -> {
+                                    let outer: |abs|::BinaryOperands = |abs|::operands_of(nodes, len, outer_op, frame.term);
+                                    match outer.found {
+                                        true ->
+                                            match expands_mode == EXPAND_RIGHT {
+                                                true -> {
+                                                    stack[top_idx] = SummandFrame {
+                                                        term: outer.second,
+                                                        combine_kind: COMBINE_LEAF,
+                                                        state: 0u8,
+                                                        left_count: 0u64
+                                                    };
+                                                    count_summands_step(nodes, len, outer_op, inner_op, expands_mode, stack, sp, results, rp, fuel - 1u64)
+                                                },
+                                                false ->
+                                                    match expands_mode == EXPAND_LEFT {
+                                                        true -> {
+                                                            stack[top_idx] = SummandFrame {
+                                                                term: outer.first,
+                                                                combine_kind: COMBINE_LEAF,
+                                                                state: 0u8,
+                                                                left_count: 0u64
+                                                            };
+                                                            count_summands_step(
+                                                                nodes,
+                                                                len,
+                                                                outer_op,
+                                                                inner_op,
+                                                                expands_mode,
+                                                                stack,
+                                                                sp,
+                                                                results,
+                                                                rp,
+                                                                fuel - 1u64
+                                                            )
+                                                        },
+                                                        false ->
+                                                            match top_idx + 1u64 < stack.length {
+                                                                false -> SummandCountResult { ok: false, count: 0u64 },
+                                                                true -> {
+                                                                    stack[top_idx] = SummandFrame {
+                                                                        term: outer.second,
+                                                                        combine_kind: COMBINE_MUL,
+                                                                        state: 1u8,
+                                                                        left_count: 0u64
+                                                                    };
+                                                                    stack[top_idx + 1u64] = SummandFrame {
+                                                                        term: outer.first,
+                                                                        combine_kind: COMBINE_LEAF,
+                                                                        state: 0u8,
+                                                                        left_count: 0u64
+                                                                    };
+                                                                    count_summands_step(
+                                                                        nodes,
+                                                                        len,
+                                                                        outer_op,
+                                                                        inner_op,
+                                                                        expands_mode,
+                                                                        stack,
+                                                                        top_idx + 2u64,
+                                                                        results,
+                                                                        rp,
+                                                                        fuel - 1u64
+                                                                    )
+                                                                }
+                                                            }
+                                                    }
+                                            },
+                                        false ->
+                                            match rp < results.length {
+                                                false -> SummandCountResult { ok: false, count: 0u64 },
+                                                true -> {
+                                                    results[rp] = 1u64;
+                                                    count_summands_step(
+                                                        nodes,
+                                                        len,
+                                                        outer_op,
+                                                        inner_op,
+                                                        expands_mode,
+                                                        stack,
+                                                        top_idx,
+                                                        results,
+                                                        rp + 1u64,
+                                                        fuel - 1u64
+                                                    )
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        },
+                        false ->
+                            match frame.state == 1u8 {
+                                true ->
+                                    match rp > 0u64 && top_idx + 1u64 < stack.length {
+                                        false -> SummandCountResult { ok: false, count: 0u64 },
+                                        true -> {
+                                            let left_val: u64 = results[rp - 1u64];
+                                            stack[top_idx] = SummandFrame {
+                                                term: frame.term,
+                                                combine_kind: frame.combine_kind,
+                                                state: 2u8,
+                                                left_count: left_val
+                                            };
+                                            stack[top_idx + 1u64] = SummandFrame {
+                                                term: frame.term,
+                                                combine_kind: COMBINE_LEAF,
+                                                state: 0u8,
+                                                left_count: 0u64
+                                            };
+                                            count_summands_step(
+                                                nodes,
+                                                len,
+                                                outer_op,
+                                                inner_op,
+                                                expands_mode,
+                                                stack,
+                                                top_idx + 2u64,
+                                                results,
+                                                rp - 1u64,
+                                                fuel - 1u64
+                                            )
+                                        }
+                                    },
+                                false ->
+                                    match rp > 0u64 {
+                                        false -> SummandCountResult { ok: false, count: 0u64 },
+                                        true -> {
+                                            let right_val: u64 = results[rp - 1u64];
+                                            match frame.combine_kind == COMBINE_ADD {
+                                                true ->
+                                                    match frame.left_count <= 4611686018427387903u64 && right_val <= 4611686018427387903u64 {
+                                                        false -> SummandCountResult { ok: false, count: 0u64 },
+                                                        true -> {
+                                                            results[rp - 1u64] = frame.left_count + right_val;
+                                                            count_summands_step(
+                                                                nodes,
+                                                                len,
+                                                                outer_op,
+                                                                inner_op,
+                                                                expands_mode,
+                                                                stack,
+                                                                top_idx,
+                                                                results,
+                                                                rp,
+                                                                fuel - 1u64
+                                                            )
+                                                        }
+                                                    },
+                                                false ->
+                                                    match frame.left_count <= 4294967295u64 && right_val <= 4294967295u64 {
+                                                        false -> SummandCountResult { ok: false, count: 0u64 },
+                                                        true -> {
+                                                            results[rp - 1u64] = frame.left_count * right_val;
+                                                            count_summands_step(
+                                                                nodes,
+                                                                len,
+                                                                outer_op,
+                                                                inner_op,
+                                                                expands_mode,
+                                                                stack,
+                                                                top_idx,
+                                                                results,
+                                                                rp,
+                                                                fuel - 1u64
+                                                            )
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine count_summands(
+    nodes: @[|abs|::TermNode],
+    len: u64,
+    outer_op: u64,
+    inner_op: u64,
+    expands_mode: u8,
+    root: u64
+) -> SummandCountResult
+    requires len <= nodes.length
+    terminates?
+{
+    mutable stack: [SummandFrame; 64];
+    mutable results: [u64; 64];
+    stack[0u64] = SummandFrame {
+        term: root,
+        combine_kind: COMBINE_LEAF,
+        state: 0u8,
+        left_count: 0u64
+    };
+    count_summands_step(nodes, len, outer_op, inner_op, expands_mode, @mutable stack[..], 1u64, @mutable results[..], 0u64, 512u64)
+}
+
+public machine summands_within_budget(
+    res: SummandCountResult,
+    limit: u64
+) -> bool {
+    res.ok && res.count <= limit
+}
+
+// Checks if `law` has a mutual inverse `(other.outer == law.inner && other.inner == law.outer)`.
+machine is_mutual_dist_step(
+    dists: @[DistributionLaw],
+    law: DistributionLaw,
+    pos: u64
+) -> bool
+    requires pos <= dists.length
+    terminates?
+{
+    match pos < dists.length {
+        false -> false,
+        true -> {
+            let other: DistributionLaw = dists[pos];
+            match other.outer_op == law.inner_op && other.inner_op == law.outer_op {
+                true -> true,
+                false -> is_mutual_dist_step(dists, law, pos + 1u64)
+            }
+        }
+    }
+}
+
+machine dir_seen_step(
+    dists: @[DistributionLaw],
+    dirs: @[u64],
+    dir_len: u64,
+    pos: u64,
+    outer_op: u64,
+    inner_op: u64
+) -> bool
+    requires dir_len <= dirs.length
+    requires pos <= dir_len
+    terminates?
+{
+    match pos < dir_len {
+        false -> false,
+        true -> {
+            let idx: u64 = dirs[pos];
+            match idx < dists.length {
+                true ->
+                    match dists[idx].outer_op == outer_op && dists[idx].inner_op == inner_op {
+                        true -> true,
+                        false -> dir_seen_step(dists, dirs, dir_len, pos + 1u64, outer_op, inner_op)
+                    },
+                false -> dir_seen_step(dists, dirs, dir_len, pos + 1u64, outer_op, inner_op)
+            }
+        }
+    }
+}
+
+data PartitionDistsResult [copy] {
+    one_way_len: u64;
+    dir_len: u64;
+}
+
+machine partition_dists_step(
+    dists: @[DistributionLaw],
+    pos: u64,
+    one_way: @mutable [u64],
+    one_way_len: u64,
+    dirs: @mutable [u64],
+    dir_len: u64
+) -> PartitionDistsResult
+    requires pos <= dists.length
+    requires one_way_len <= one_way.length
+    requires dir_len <= dirs.length
+    terminates?
+{
+    match pos < dists.length {
+        false -> PartitionDistsResult { one_way_len: one_way_len, dir_len: dir_len },
+        true -> {
+            let law: DistributionLaw = dists[pos];
+            match is_mutual_dist_step(dists, law, 0u64) {
+                false ->
+                    match one_way_len < one_way.length {
+                        true -> {
+                            one_way[one_way_len] = pos;
+                            partition_dists_step(dists, pos + 1u64, one_way, one_way_len + 1u64, dirs, dir_len)
+                        },
+                        false -> partition_dists_step(dists, pos + 1u64, one_way, one_way_len, dirs, dir_len)
+                    },
+                true -> {
+                    let seen: bool = dir_seen_step(dists, @dirs[..], dir_len, 0u64, law.outer_op, law.inner_op);
+                    match !seen && dir_len < dirs.length {
+                        true -> {
+                            dirs[dir_len] = pos;
+                            partition_dists_step(dists, pos + 1u64, one_way, one_way_len, dirs, dir_len + 1u64)
+                        },
+                        false -> partition_dists_step(dists, pos + 1u64, one_way, one_way_len, dirs, dir_len)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine copy_u64_slice_step(
+    src: @[u64],
+    count: u64,
+    pos: u64,
+    dst: @mutable [u64],
+    dst_at: u64
+) -> u64
+    requires count <= src.length
+    requires pos <= count
+    requires dst_at <= dst.length
+    ensures result >= dst_at && result <= dst.length
+    terminates?
+{
+    match pos < count && dst_at < dst.length {
+        false -> dst_at,
+        true -> {
+            dst[dst_at] = src[pos];
+            copy_u64_slice_step(src, count, pos + 1u64, dst, dst_at + 1u64)
+        }
+    }
+}
+
+machine append_matching_dir_step(
+    dists: @[DistributionLaw],
+    outer_op: u64,
+    inner_op: u64,
+    pos: u64,
+    dst: @mutable [u64],
+    dst_at: u64
+) -> u64
+    requires pos <= dists.length
+    requires dst_at <= dst.length
+    ensures result >= dst_at && result <= dst.length
+    terminates?
+{
+    match pos < dists.length && dst_at < dst.length {
+        false -> dst_at,
+        true -> {
+            let cur: DistributionLaw = dists[pos];
+            match cur.outer_op == outer_op && cur.inner_op == inner_op {
+                true -> {
+                    dst[dst_at] = pos;
+                    append_matching_dir_step(dists, outer_op, inner_op, pos + 1u64, dst, dst_at + 1u64)
+                },
+                false -> append_matching_dir_step(dists, outer_op, inner_op, pos + 1u64, dst, dst_at)
+            }
+        }
+    }
+}
+
+machine emit_mutual_attempts_step(
+    dists: @[DistributionLaw],
+    one_way: @[u64],
+    one_way_len: u64,
+    dirs: @[u64],
+    dir_len: u64,
+    dir_pos: u64,
+    offsets_out: @mutable [u64],
+    attempt_idx: u64,
+    entries_out: @mutable [u64],
+    entry_cursor: u64
+) -> ExpansionAttemptsResult
+    requires one_way_len <= one_way.length
+    requires dir_len <= dirs.length
+    requires dir_pos <= dir_len
+    requires attempt_idx < offsets_out.length
+    requires entry_cursor <= entries_out.length
+    terminates?
+{
+    match dir_pos < dir_len {
+        false -> ExpansionAttemptsResult {
+                ok: true,
+                attempt_count: attempt_idx,
+                total_entries: entry_cursor
+            },
+        true ->
+            match attempt_idx + 1u64 < offsets_out.length {
+                false -> ExpansionAttemptsResult {
+                        ok: false,
+                        attempt_count: attempt_idx,
+                        total_entries: entry_cursor
+                    },
+                true -> {
+                    let d_idx: u64 = dirs[dir_pos];
+                    match d_idx < dists.length {
+                        false -> ExpansionAttemptsResult {
+                                ok: false,
+                                attempt_count: attempt_idx,
+                                total_entries: entry_cursor
+                            },
+                        true -> {
+                            let dir_law: DistributionLaw = dists[d_idx];
+                            let after_one_way: u64 = copy_u64_slice_step(one_way, one_way_len, 0u64, entries_out, entry_cursor);
+                            let after_dir: u64 = append_matching_dir_step(dists, dir_law.outer_op, dir_law.inner_op, 0u64, entries_out, after_one_way);
+                            offsets_out[attempt_idx + 1u64] = after_dir;
+                            emit_mutual_attempts_step(
+                                dists,
+                                one_way,
+                                one_way_len,
+                                dirs,
+                                dir_len,
+                                dir_pos + 1u64,
+                                offsets_out,
+                                attempt_idx + 1u64,
+                                entries_out,
+                                after_dir
+                            )
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// Flat CSR port of `search.rs::expansion_attempts`:
+// Attempt `k` occupies `entries_out[offsets_out[k] .. offsets_out[k + 1]]`.
+// Attempt 0 is always empty (`[0..0)`).
+public machine build_expansion_attempts(
+    dists: @[DistributionLaw],
+    offsets_out: @mutable [u64],
+    entries_out: @mutable [u64]
+) -> ExpansionAttemptsResult
+    requires offsets_out.length >= 2u64
+    terminates?
+{
+    offsets_out[0u64] = 0u64;
+    offsets_out[1u64] = 0u64;
+    match dists.length == 0u64 {
+        true -> ExpansionAttemptsResult { ok: true, attempt_count: 1u64, total_entries: 0u64 },
+        false -> {
+            mutable one_way: [u64; 32];
+            mutable dirs: [u64; 32];
+            let part: PartitionDistsResult = partition_dists_step(dists, 0u64, @mutable one_way[..], 0u64, @mutable dirs[..], 0u64);
+            match part.one_way_len <= 32u64 && part.dir_len <= 32u64 {
+                false -> ExpansionAttemptsResult { ok: false, attempt_count: 1u64, total_entries: 0u64 },
+                true ->
+                    match part.dir_len == 0u64 {
+                        true ->
+                            match offsets_out.length >= 3u64 {
+                                false -> ExpansionAttemptsResult { ok: false, attempt_count: 1u64, total_entries: 0u64 },
+                                true -> {
+                                    let end1: u64 = copy_u64_slice_step(@one_way[..], part.one_way_len, 0u64, entries_out, 0u64);
+                                    offsets_out[2u64] = end1;
+                                    ExpansionAttemptsResult { ok: true, attempt_count: 2u64, total_entries: end1 }
+                                }
+                            },
+                        false ->
+                            emit_mutual_attempts_step(
+                                dists,
+                                @one_way[..],
+                                part.one_way_len,
+                                @dirs[..],
+                                part.dir_len,
+                                0u64,
+                                offsets_out,
+                                1u64,
+                                entries_out,
+                                0u64
+                            )
+                    }
+            }
+        }
+    }
+}
+
+// Flattens an associative chain of `op` in left-to-right operand order.
+machine flatten_assoc_step(
+    nodes: @[|abs|::TermNode],
+    len: u64,
+    op: u64,
+    stack: @mutable [u64],
+    sp: u64,
+    out: @mutable [u64],
+    out_len: u64,
+    fuel: u64
+) -> u64
+    requires len <= nodes.length
+    requires sp <= stack.length
+    requires out_len <= out.length
+    ensures result <= out.length
+    terminates?
+{
+    match sp == 0u64 || fuel == 0u64 {
+        true -> out_len,
+        false -> {
+            let top_idx: u64 = sp - 1u64;
+            let cur: u64 = stack[top_idx];
+            let pair: |abs|::BinaryOperands = |abs|::operands_of(nodes, len, op, cur);
+            match pair.found {
+                true ->
+                    match top_idx + 1u64 < stack.length {
+                        true -> {
+                            // Push right first so left is popped first (left-to-right order).
+                            stack[top_idx] = pair.second;
+                            stack[top_idx + 1u64] = pair.first;
+                            flatten_assoc_step(nodes, len, op, stack, top_idx + 2u64, out, out_len, fuel - 1u64)
+                        },
+                        false -> out_len
+                    },
+                false ->
+                    match out_len < out.length {
+                        true -> {
+                            out[out_len] = cur;
+                            flatten_assoc_step(nodes, len, op, stack, top_idx, out, out_len + 1u64, fuel - 1u64)
+                        },
+                        false -> out_len
+                    }
+            }
+        }
+    }
+}
+
+// Adjacent insertion sort counting exact commutation swaps for canonical AC ordering.
+machine sort_insert_step(
+    nodes: @[|abs|::TermNode],
+    len: u64,
+    ops: @mutable [u64],
+    j: u64,
+    swaps: u64
+) -> u64
+    requires len <= nodes.length
+    requires j < ops.length
+    requires swaps <= 4611686018427387903u64
+    ensures result <= 4611686018427387903u64
+    terminates?
+{
+    match j == 0u64 {
+        true -> swaps,
+        false -> {
+            let prev: u64 = ops[j - 1u64];
+            let cur: u64 = ops[j];
+            let prev_key: u64 = match prev < len {
+                true -> nodes[prev].payload,
+                false -> prev
+            };
+            let cur_key: u64 = match cur < len {
+                true -> nodes[cur].payload,
+                false -> cur
+            };
+            match cur_key < prev_key && swaps < 4611686018427387903u64 {
+                true -> {
+                    ops[j - 1u64] = cur;
+                    ops[j] = prev;
+                    sort_insert_step(nodes, len, ops, j - 1u64, swaps + 1u64)
+                },
+                false -> swaps
+            }
+        }
+    }
+}
+
+machine sort_operands_step(
+    nodes: @[|abs|::TermNode],
+    len: u64,
+    ops: @mutable [u64],
+    count: u64,
+    i: u64,
+    swaps: u64
+) -> u64
+    requires len <= nodes.length
+    requires count <= ops.length
+    requires i <= count
+    requires swaps <= 4611686018427387903u64
+    ensures result <= 4611686018427387903u64
+    terminates?
+{
+    match i < count {
+        false -> swaps,
+        true -> {
+            let next_swaps: u64 = sort_insert_step(nodes, len, ops, i, swaps);
+            sort_operands_step(nodes, len, ops, count, i + 1u64, next_swaps)
+        }
+    }
+}
+
+// Rebuilds canonical right-nested application `op(a, op(b, c))`.
+machine rebuild_right_nested_step(
+    nodes: @mutable [|abs|::TermNode],
+    len: u64,
+    op: u64,
+    ops: @[u64],
+    idx: u64,
+    acc: u64
+) -> |abs|::ArenaWriteResult
+    requires len <= nodes.length
+    requires idx <= ops.length
+    terminates?
+{
+    match idx == 0u64 {
+        true -> |abs|::ArenaWriteResult { ok: true, handle: acc, next_len: len },
+        false -> {
+            let prev_idx: u64 = idx - 1u64;
+            match len < nodes.length {
+                false -> |abs|::ArenaWriteResult { ok: false, handle: |abs|::NO_TERM, next_len: len },
+                true -> {
+                    let next_len: u64 = len + 1u64;
+                    match next_len < nodes.length {
+                        false -> |abs|::ArenaWriteResult { ok: false, handle: |abs|::NO_TERM, next_len: len },
+                        true -> {
+                            nodes[len] = |abs|::TermNode {
+                                kind: |abs|::TERM_APPLY,
+                                payload: 0u64,
+                                left: op,
+                                right: ops[prev_idx]
+                            };
+                            nodes[next_len] = |abs|::TermNode {
+                                kind: |abs|::TERM_APPLY,
+                                payload: 0u64,
+                                left: len,
+                                right: acc
+                            };
+                            rebuild_right_nested_step(nodes, next_len + 1u64, op, ops, prev_idx, next_len)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine canonicalize_ac_operands(
+    nodes: @mutable [|abs|::TermNode],
+    len: u64,
+    op: u64,
+    has_commutes: bool,
+    root: u64,
+    operands_out: @mutable [u64]
+) -> AcCanonicalResult
+    requires len <= nodes.length
+    terminates?
+{
+    mutable stack: [u64; 64];
+    stack[0u64] = root;
+    let count: u64 = flatten_assoc_step(@nodes[..], len, op, @mutable stack[..], 1u64, operands_out, 0u64, 256u64);
+    match count == 0u64 {
+        true -> AcCanonicalResult {
+                ok: false,
+                operand_count: 0u64,
+                commute_swaps: 0u64,
+                root: |abs|::NO_TERM,
+                next_len: len
+            },
+        false -> {
+            let swaps: u64 = match has_commutes && count > 1u64 {
+                true -> sort_operands_step(@nodes[..], len, operands_out, count, 1u64, 0u64),
+                false -> 0u64
+            };
+            let built: |abs|::ArenaWriteResult = rebuild_right_nested_step(nodes, len, op, @operands_out[..], count - 1u64, operands_out[count - 1u64]);
+            AcCanonicalResult {
+                ok: built.ok,
+                operand_count: count,
+                commute_swaps: swaps,
+                root: built.handle,
+                next_len: built.next_len
+            }
+        }
+    }
+}
