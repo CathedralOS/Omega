@@ -1610,6 +1610,11 @@ public machine os_handle_check_loaded(
             _ -> {
                 |lr_hlp|::report_err_compiler_fail("--check", path, "check", ts, prog, @ir, @cs);
                 |lr_hlp|::report_err_source_context(src, prog, @ir, @cs);
+                match pol.dump_psi {
+                    true -> |lr_hlp|::report_err_psi_dump(@ir, @cs),
+                    _ -> {
+                    }
+                };
                 false
             }
         }

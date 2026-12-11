@@ -3768,6 +3768,7 @@ machine batch_check_one_project(
         pol.allow_program_launch = false;
         pol.is_build_entry = pool.is_build;
         pol.floor_only = false;
+        pol.dump_psi = false;
         let pol_ok0: bool = blocks? |lr_pol|::load_build_policies_leaf(
             path,
             pool,

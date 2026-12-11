@@ -694,6 +694,118 @@ public machine report_err_source_context(
     }
 }
 
+public machine report_err_psi_dump(
+    ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState
+)
+    reaches |process_authority|::StandardError
+    terminates?
+{
+    |stderr_svc|::ErrorConsole::write("psi-dump: places=");
+    write_err_u64(ir.place_count);
+    |stderr_svc|::ErrorConsole::write(" insts=");
+    write_err_u64(ir.inst_count);
+    |stderr_svc|::ErrorConsole::write(" loans=");
+    write_err_u64(cs.loan_count);
+    |stderr_svc|::ErrorConsole::write_line("");
+    dump_places(ir, cs, 1);
+    dump_insts(ir, 1);
+    dump_loans(cs, 1);
+    machine dump_places(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        place_index: u64
+    )
+        reaches |process_authority|::StandardError
+        terminates?
+    {
+        transition place_index <= ir.place_count && place_index < |psi|::MAX_PLACES {
+            true -> {
+                let place: |psi|::Place = ir.places[place_index];
+                |stderr_svc|::ErrorConsole::write("  p");
+                write_err_u64(place_index);
+                |stderr_svc|::ErrorConsole::write(": kind=");
+                write_err_u64(place.kind as u64);
+                |stderr_svc|::ErrorConsole::write(" ty=");
+                write_err_u64(place.type_id as u64);
+                |stderr_svc|::ErrorConsole::write(" elem=");
+                write_err_u64(place.elem_type as u64);
+                |stderr_svc|::ErrorConsole::write(" st=");
+                write_err_u64(cs.place_state[place_index] as u64);
+                |stderr_svc|::ErrorConsole::write(" loan=");
+                write_err_u64(cs.place_loan_id[place_index] as u64);
+                |stderr_svc|::ErrorConsole::write_line("");
+                dump_places(ir, cs, place_index + 1)
+            },
+            _ -> {
+            }
+        }
+    }
+    machine dump_insts(
+        ir: @|psi|::TerminalMachine,
+        inst_index: u64
+    )
+        reaches |process_authority|::StandardError
+        terminates?
+    {
+        transition inst_index <= ir.inst_count && inst_index < |psi|::MAX_INSTS && inst_index <= 120 {
+            true -> {
+                let inst: |psi|::Inst = ir.insts[inst_index];
+                |stderr_svc|::ErrorConsole::write("  i");
+                write_err_u64(inst_index);
+                |stderr_svc|::ErrorConsole::write(": op=");
+                write_err_u64(inst.op as u64);
+                |stderr_svc|::ErrorConsole::write(" ty=");
+                write_err_u64(inst.type_id as u64);
+                |stderr_svc|::ErrorConsole::write(" dst=");
+                write_err_u64(inst.dst);
+                |stderr_svc|::ErrorConsole::write(" a0=");
+                write_err_u64(inst.arg0);
+                |stderr_svc|::ErrorConsole::write(" a1=");
+                write_err_u64(inst.arg1);
+                |stderr_svc|::ErrorConsole::write(" imm=");
+                write_err_u64(inst.imm);
+                |stderr_svc|::ErrorConsole::write(" fl=");
+                write_err_u64(ir.inst_flags[inst_index] as u64);
+                |stderr_svc|::ErrorConsole::write_line("");
+                dump_insts(ir, inst_index + 1)
+            },
+            _ -> {
+            }
+        }
+    }
+    machine dump_loans(
+        cs: @|cst|::CheckState,
+        loan_index: u64
+    )
+        reaches |process_authority|::StandardError
+        terminates?
+    {
+        transition loan_index <= cs.loan_count && loan_index < 32 {
+            true -> {
+                |stderr_svc|::ErrorConsole::write("  l");
+                write_err_u64(loan_index);
+                |stderr_svc|::ErrorConsole::write(": act=");
+                write_err_u64(cs.loan_active[loan_index] as u64);
+                |stderr_svc|::ErrorConsole::write(" root=");
+                write_err_u64(cs.loan_root[loan_index] as u64);
+                |stderr_svc|::ErrorConsole::write(" car=");
+                write_err_u64(cs.loan_carrier[loan_index] as u64);
+                |stderr_svc|::ErrorConsole::write(" val=");
+                write_err_u64(cs.loan_val[loan_index] as u64);
+                |stderr_svc|::ErrorConsole::write(" par=");
+                write_err_u64(cs.loan_parent[loan_index] as u64);
+                |stderr_svc|::ErrorConsole::write(" ch=");
+                write_err_u64(cs.loan_child_cnt[loan_index] as u64);
+                |stderr_svc|::ErrorConsole::write_line("");
+                dump_loans(cs, loan_index + 1)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
 public machine report_err_compiler_fail(
     cmd_name: @[u8],
     path: @[u8],
@@ -1136,6 +1248,7 @@ public data BuildPolicyState {
     allow_program_launch: bool;
     is_build_entry: bool;
     floor_only: bool;
+    dump_psi: bool;
     bad_opt_name: [u8; 64];
     bad_opt_name_len: u64;
     elf_imports: |elf64|::ElfImportBindings;

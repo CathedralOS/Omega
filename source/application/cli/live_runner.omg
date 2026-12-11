@@ -408,6 +408,7 @@ machine os_exec_with_file(
             pol.allow_program_launch = (plan.grants & |cli_spec|::GRANT_PROGRAM_LAUNCH) != 0;
             pol.is_build_entry = pool.is_build && plan.cmd == |cli_spec|::SCMD_CHECK;
             pol.floor_only = plan.floor_only;
+            pol.dump_psi = (plan.dump_mask & |pir|::DUMP_PSI) != 0;
             let pol_ok0: bool = blocks? |lr_pol|::load_build_policies_leaf(
                 path,
                 pool,

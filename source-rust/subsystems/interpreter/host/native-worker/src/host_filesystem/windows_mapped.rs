@@ -1073,7 +1073,7 @@ impl WindowsFilesystem {
         child_guest.extend_from_slice(base);
         child_guest.push(b'/');
         child_guest.extend_from_slice(child_name.as_bytes());
-        let entry = match self.resolve_guest_path(child_guest) {
+        let entry = match self.resolve_guest_path(child_guest.clone()) {
             Ok(entry) => entry,
             Err(code) => return nt_open_error(win32_to_nt_status(code)),
         };

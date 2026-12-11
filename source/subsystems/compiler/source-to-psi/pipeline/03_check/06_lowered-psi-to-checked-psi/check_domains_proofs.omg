@@ -4340,16 +4340,35 @@ public machine check_assert_inst(
                     },
                     _ -> false
                 };
+                let goal_is_le: bool = cmp_inst.op == |psi|::OP_CMP_LE;
                 transition {
                     direct_eq -> true,
-                    left.status == |polynomial|::POLY_OK && right.status == |polynomial|::POLY_OK && ir.block_count >= 1 ->
-                        matches_entry_poly_eq(prog, ir, left.form, right.form, ir.blocks[1].first_inst, ir.blocks[1].inst_count, 0),
+                    left.status == |polynomial|::POLY_OK && right.status == |polynomial|::POLY_OK && ir.block_count >= 1 -> {
+                        let one_hop: bool = matches_entry_poly_eq(
+                            prog,
+                            ir,
+                            goal_is_le,
+                            left.form,
+                            right.form,
+                            ir.blocks[1].first_inst,
+                            ir.blocks[1].inst_count,
+                            0
+                        );
+                        transition one_hop {
+                            true -> true,
+                            _ ->
+                                match goal_is_le {
+                                    true -> false,
+                                    _ -> matches_entry_poly_eq_trans(prog, ir, left.form, right.form, ir.blocks[1].first_inst, ir.blocks[1].inst_count, 0)
+                                }
+                        }
+                    },
                     _ -> false
                 }
             },
             _ -> false
         }
-        machine matches_entry_poly_eq(
+        machine matches_entry_poly_eq_trans(
             prog: @|pops|::ProgramArena,
             ir: @|psi|::TerminalMachine,
             goal_left: |polynomial|::PolyNormalForm,
@@ -4377,13 +4396,15 @@ public machine check_assert_inst(
                                     };
                                     match p_left.status == |polynomial|::POLY_OK && p_right.status == |polynomial|::POLY_OK {
                                         true -> {
-                                            let d_lr: |polynomial|::PolyResult = |polynomial|::poly_merge(goal_left, p_left.form, true, 0i64);
-                                            let d_rr: |polynomial|::PolyResult = |polynomial|::poly_merge(goal_right, p_right.form, true, 0i64);
-                                            let d_ls: |polynomial|::PolyResult = |polynomial|::poly_merge(goal_left, p_right.form, true, 0i64);
-                                            let d_rs: |polynomial|::PolyResult = |polynomial|::poly_merge(goal_right, p_left.form, true, 0i64);
-                                            (d_lr.status == |polynomial|::POLY_OK && d_lr.form.len == 0 && d_rr.status == |polynomial|::POLY_OK
-                                                && d_rr.form.len == 0) || (d_ls.status == |polynomial|::POLY_OK && d_ls.form.len == 0 && d_rs.status == |polynomial|::POLY_OK
-                                                && d_rs.form.len == 0)
+                                            let dl: |polynomial|::PolyResult = |polynomial|::poly_merge(goal_left, p_left.form, true, 0i64);
+                                            let dr: |polynomial|::PolyResult = |polynomial|::poly_merge(goal_left, p_right.form, true, 0i64);
+                                            match {
+                                                dl.status == |polynomial|::POLY_OK && dl.form.len == 0 ->
+                                                    matches_entry_poly_eq(prog, ir, false, p_right.form, goal_right, first_inst, inst_count, 0),
+                                                dr.status == |polynomial|::POLY_OK && dr.form.len == 0 ->
+                                                    matches_entry_poly_eq(prog, ir, false, p_left.form, goal_right, first_inst, inst_count, 0),
+                                                _ -> false
+                                            }
                                         },
                                         _ -> false
                                     }
@@ -4395,7 +4416,65 @@ public machine check_assert_inst(
                     };
                     transition matched {
                         true -> true,
-                        _ -> matches_entry_poly_eq(prog, ir, goal_left, goal_right, first_inst, inst_count, offset + 1)
+                        _ -> matches_entry_poly_eq_trans(prog, ir, goal_left, goal_right, first_inst, inst_count, offset + 1)
+                    }
+                },
+                _ -> false
+            }
+        }
+        machine matches_entry_poly_eq(
+            prog: @|pops|::ProgramArena,
+            ir: @|psi|::TerminalMachine,
+            goal_is_le: bool,
+            goal_left: |polynomial|::PolyNormalForm,
+            goal_right: |polynomial|::PolyNormalForm,
+            first_inst: u64,
+            inst_count: u64,
+            offset: u64
+        ) -> bool
+            terminates?
+        {
+            transition offset < inst_count && first_inst > 0 && first_inst < |psi|::MAX_INSTS && offset < |psi|::MAX_INSTS - first_inst {
+                true -> {
+                    let inst_idx: u64 = first_inst + offset;
+                    let inst: |psi|::Inst = ir.insts[inst_idx];
+                    let matched: bool = match inst.op == |psi|::OP_ASSUME && inst.arg0 > 0 && inst.arg0 < 1024 {
+                        true -> {
+                            let assume_def: u64 = |psi|::defining_inst(ir, inst.arg0, inst_idx);
+                            let assume_op: u8 = match assume_def > 0 && assume_def < |psi|::MAX_INSTS {
+                                true -> ir.insts[assume_def].op,
+                                _ -> 0
+                            };
+                            let op_ok: bool = assume_op == |psi|::OP_CMP_EQ || (goal_is_le && assume_op == |psi|::OP_CMP_LE);
+                            match op_ok && assume_def > 0 && assume_def < |psi|::MAX_INSTS {
+                                true -> {
+                                    let eq_inst: |psi|::Inst = ir.insts[assume_def];
+                                    let p_left: |polynomial|::PolyResult = eval_poly_0(prog, ir, eq_inst.arg0, assume_def);
+                                    let p_right: |polynomial|::PolyResult = match p_left.status == |polynomial|::POLY_OK {
+                                        true -> eval_poly_0(prog, ir, eq_inst.arg1, assume_def),
+                                        _ -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
+                                    };
+                                    match p_left.status == |polynomial|::POLY_OK && p_right.status == |polynomial|::POLY_OK {
+                                        true -> {
+                                            let d_lr: |polynomial|::PolyResult = |polynomial|::poly_merge(goal_left, p_left.form, true, 0i64);
+                                            let d_rr: |polynomial|::PolyResult = |polynomial|::poly_merge(goal_right, p_right.form, true, 0i64);
+                                            let d_ls: |polynomial|::PolyResult = |polynomial|::poly_merge(goal_left, p_right.form, true, 0i64);
+                                            let d_rs: |polynomial|::PolyResult = |polynomial|::poly_merge(goal_right, p_left.form, true, 0i64);
+                                            (d_lr.status == |polynomial|::POLY_OK && d_lr.form.len == 0 && d_rr.status == |polynomial|::POLY_OK
+                                                && d_rr.form.len == 0) || (assume_op == |psi|::OP_CMP_EQ && d_ls.status == |polynomial|::POLY_OK
+                                                && d_ls.form.len == 0 && d_rs.status == |polynomial|::POLY_OK && d_rs.form.len == 0)
+                                        },
+                                        _ -> false
+                                    }
+                                },
+                                _ -> false
+                            }
+                        },
+                        _ -> false
+                    };
+                    transition matched {
+                        true -> true,
+                        _ -> matches_entry_poly_eq(prog, ir, goal_is_le, goal_left, goal_right, first_inst, inst_count, offset + 1)
                     }
                 },
                 _ -> false
@@ -4425,7 +4504,7 @@ public machine check_assert_inst(
                             transition {
                                 is_store && src_place > 0 && src_place < |psi|::MAX_PLACES ->
                                     resolve_value_target(prog, ir, true, src_place, leaf_slot, write_idx, steps + 1),
-                                is_store && leaf_slot == 0 -> resolve_value_target(prog, ir, false, write_inst.arg0, 0, write_idx, steps + 1),
+                                is_store -> resolve_value_target(prog, ir, false, write_inst.arg0, leaf_slot, write_idx, steps + 1),
                                 is_data_fw && src_place > 0 && src_place < |psi|::MAX_PLACES && write_inst.arg1 <= leaf_slot ->
                                     resolve_value_target(prog, ir, true, src_place, leaf_slot - write_inst.arg1, write_idx, steps + 1),
                                 write_inst.op == |psi|::OP_FIELD_WRITE && !is_data_fw && write_inst.arg1 == leaf_slot ->
@@ -4443,11 +4522,11 @@ public machine check_assert_inst(
                             let inst: |psi|::Inst = ir.insts[def_index];
                             transition {
                                 inst.op == |psi|::OP_EMBED || inst.op == |psi|::OP_ADMIT_DOMAIN || inst.op == |psi|::OP_STRIP_DOMAIN ->
-                                    resolve_value_target(prog, ir, false, inst.arg0, 0, def_index, steps + 1),
+                                    resolve_value_target(prog, ir, false, inst.arg0, leaf_slot, def_index, steps + 1),
                                 inst.op == |psi|::OP_READ || inst.op == |psi|::OP_MOVE ->
-                                    resolve_value_target(prog, ir, true, inst.arg0, 0, def_index, steps + 1),
+                                    resolve_value_target(prog, ir, true, inst.arg0, leaf_slot, def_index, steps + 1),
                                 inst.op == |psi|::OP_FIELD_READ -> resolve_value_target(prog, ir, true, inst.arg0, inst.arg1, def_index, steps + 1),
-                                _ -> PolyTarget { kind: 2, first: def_index, second: 0 }
+                                _ -> PolyTarget { kind: 2, first: def_index, second: leaf_slot }
                             }
                         },
                         _ -> PolyTarget { kind: 0, first: 0, second: 0 }
@@ -4516,7 +4595,12 @@ public machine check_assert_inst(
         ) -> |polynomial|::PolyResult
             terminates?
         {
-            let target: PolyTarget = resolve_value_target(prog, ir, false, value_id, 0, before, 0);
+            let raw_target: PolyTarget = resolve_value_target(prog, ir, false, value_id, 0, before, 0);
+            let target: PolyTarget = match raw_target.kind == 2 && raw_target.first > 0 && raw_target.first < |psi|::MAX_INSTS && ir.insts[raw_target.first].op == |psi|::OP_CALL
+                    && ir.block_count >= 1 {
+                true -> canonicalize_call_target(prog, ir, raw_target, before, ir.blocks[1].first_inst, ir.blocks[1].inst_count, 0),
+                _ -> raw_target
+            };
             transition {
                 target.kind == 1 && target.first < |psi|::MAX_PLACES && target.second < 256 ->
                     |polynomial|::PolyResult {
@@ -4528,7 +4612,59 @@ public machine check_assert_inst(
                         status: |polynomial|::POLY_OK,
                         form: |polynomial|::poly_constant(ir.insts[target.first].imm as i64, 0i64)
                     },
+                target.kind == 2 && target.first > 0 && target.first < |psi|::MAX_INSTS && ir.insts[target.first].op == |psi|::OP_CALL && ir.insts[target.first].imm == 0 && ir.insts[target.first].arg0 < |arena|::MAX_DECLS ->
+                    |polynomial|::PolyResult {
+                        status: |polynomial|::POLY_OK,
+                        form: |polynomial|::poly_atom((65536 + ir.insts[target.first].arg0) as u32, 0i64)
+                    },
+                target.kind == 2 && target.first > 0 && target.first < |psi|::MAX_INSTS && ir.insts[target.first].op == |psi|::OP_CALL && target.second < 16 ->
+                    |polynomial|::PolyResult {
+                        status: |polynomial|::POLY_OK,
+                        form: |polynomial|::poly_atom((32768 + target.first * 16 + target.second) as u32, 0i64)
+                    },
                 _ -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
+            }
+            machine canonicalize_call_target(
+                prog: @|pops|::ProgramArena,
+                ir: @|psi|::TerminalMachine,
+                call_target: PolyTarget,
+                limit: u64,
+                first_inst: u64,
+                inst_count: u64,
+                offset: u64
+            ) -> PolyTarget
+                terminates?
+            {
+                transition offset < inst_count && first_inst > 0 && first_inst < |psi|::MAX_INSTS && offset < |psi|::MAX_INSTS - first_inst {
+                    true -> {
+                        let inst_idx: u64 = first_inst + offset;
+                        let inst: |psi|::Inst = ir.insts[inst_idx];
+                        let alias_target: PolyTarget = match inst_idx < limit && inst.op == |psi|::OP_ASSUME && inst.arg0 > 0 && inst.arg0 < 1024 {
+                            true -> {
+                                let assume_def: u64 = |psi|::defining_inst(ir, inst.arg0, inst_idx);
+                                match assume_def > 0 && assume_def < |psi|::MAX_INSTS && ir.insts[assume_def].op == |psi|::OP_CMP_EQ {
+                                    true -> {
+                                        let eq_inst: |psi|::Inst = ir.insts[assume_def];
+                                        let tl: PolyTarget = resolve_value_target(prog, ir, false, eq_inst.arg0, 0, assume_def, 0);
+                                        let tr: PolyTarget = resolve_value_target(prog, ir, false, eq_inst.arg1, 0, assume_def, 0);
+                                        match {
+                                            tl.kind == 2 && tl.first == call_target.first && tl.second == call_target.second && tr.kind == 1 -> tr,
+                                            tr.kind == 2 && tr.first == call_target.first && tr.second == call_target.second && tl.kind == 1 -> tl,
+                                            _ -> PolyTarget { kind: 0, first: 0, second: 0 }
+                                        }
+                                    },
+                                    _ -> PolyTarget { kind: 0, first: 0, second: 0 }
+                                }
+                            },
+                            _ -> PolyTarget { kind: 0, first: 0, second: 0 }
+                        };
+                        transition alias_target.kind == 1 {
+                            true -> alias_target,
+                            _ -> canonicalize_call_target(prog, ir, call_target, limit, first_inst, inst_count, offset + 1)
+                        }
+                    },
+                    _ -> call_target
+                }
             }
         }
         machine combine_poly(

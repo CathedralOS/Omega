@@ -587,7 +587,7 @@ machine release_one_call_loan(
         terminates?
     {
         let di: u64 = argument_def(prog, ir, vid, |psi|::MAX_INSTS);
-        let consumed_record: bool = di > 0 && di < |psi|::MAX_INSTS && ir.insts[di].op == |psi|::OP_MOVE && ir.insts[di].imm == |psi|::FIELD_WHOLE
+        let consumed_record: bool = di > 0 && di < |psi|::MAX_INSTS && ir.insts[di].op == |psi|::OP_MOVE && ir.insts[di].arg1 == |psi|::FIELD_WHOLE
             && |psi|::is_data_type(|psi|::strip_domains(prog, ir.insts[di].type_id));
         let lid: u64 = match {
             cs.val_loan_id[vid] != 0 -> cs.val_loan_id[vid] as u64,
