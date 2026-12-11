@@ -350,19 +350,42 @@ public machine test_id_table_id_set_and_index_hasher(
     let g_dup: [u64; 2] = [7u64, 7u64];
     require_true(|idt|::id_table_validate_with_gaps(@g_dup[..], 4u64).status == |idt|::IDTABLE_ERR_REPEATED_OR_UNORDERED);
 
-    // IdSet across word boundaries (0, 1, 64, 65, 70) and union_with.
+    // IdTable push/pop range parity.
+    let pushed0: |idt|::IdTablePushResult = |idt|::id_table_push(|idt|::id_table_empty());
+    require_true(pushed0.ok && pushed0.id == 1u64 && pushed0.range.len == 1u64);
+    let pushed1: |idt|::IdTablePushResult = |idt|::id_table_push(pushed0.range);
+    require_true(pushed1.ok && pushed1.id == 2u64 && pushed1.range.len == 2u64);
+    let popped: |idt|::IdTableRange = |idt|::id_table_pop(pushed1.range);
+    require_true(popped.first == 1u64 && popped.len == 1u64);
+    let pushed2: |idt|::IdTablePushResult = |idt|::id_table_push(popped);
+    require_true(pushed2.ok && pushed2.id == 2u64);
+
+    // IdSet across word boundaries (0, 1, 64, 65, 70), union_with, len, eq, and bit-scan iteration.
     |idt|::idset_clear(@mutable bufs.idset_a);
     |idt|::idset_clear(@mutable bufs.idset_b);
+    require_true(|idt|::idset_is_empty(@bufs.idset_a) && |idt|::idset_len(@bufs.idset_a) == 0u64);
+    require_true(|idt|::idset_eq(@bufs.idset_a, @bufs.idset_b));
     require_true(|idt|::idset_insert(@mutable bufs.idset_a, 0u64));
     require_true(|idt|::idset_insert(@mutable bufs.idset_a, 2u64));
     require_true(!|idt|::idset_insert(@mutable bufs.idset_a, 0u64));
     require_true(|idt|::idset_insert(@mutable bufs.idset_b, 65u64));
+    require_true(!|idt|::idset_eq(@bufs.idset_a, @bufs.idset_b));
     |idt|::idset_union_with(@mutable bufs.idset_a, @bufs.idset_b);
+    require_true(|idt|::idset_len(@bufs.idset_a) == 3u64 && !|idt|::idset_is_empty(@bufs.idset_a));
     require_true(|idt|::idset_contains(@bufs.idset_a, 0u64));
     require_true(|idt|::idset_contains(@bufs.idset_a, 2u64));
     require_true(|idt|::idset_contains(@bufs.idset_a, 65u64));
     require_true(!|idt|::idset_contains(@bufs.idset_a, 64u64));
+    let n0: |idt|::OptU64 = |idt|::idset_next_from(@bufs.idset_a, 0u64);
+    let n1: |idt|::OptU64 = |idt|::idset_next_from(@bufs.idset_a, 1u64);
+    let n2: |idt|::OptU64 = |idt|::idset_next_from(@bufs.idset_a, 3u64);
+    let n3: |idt|::OptU64 = |idt|::idset_next_from(@bufs.idset_a, 66u64);
+    require_true(n0.some && n0.value == 0u64);
+    require_true(n1.some && n1.value == 2u64);
+    require_true(n2.some && n2.value == 65u64);
+    require_true(!n3.some);
     require_true(|idt|::idset_remove(@mutable bufs.idset_a, 0u64));
+    require_true(|idt|::idset_len(@bufs.idset_a) == 2u64);
     require_true(!|idt|::idset_contains(@bufs.idset_a, 0u64));
     require_true(!|idt|::idset_remove(@mutable bufs.idset_a, 900u64));
 

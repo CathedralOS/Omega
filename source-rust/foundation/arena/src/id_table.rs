@@ -35,10 +35,10 @@ impl<Id: NumericId, T> IdTable<Id, T> {
             return Ok(Self::default());
         };
         let first = first.get();
-        let mut values = Vec::with_capacity(rows.size_hint().0 + 1);
+        let mut values = Vec::with_capacity(rows.size_hint().0.saturating_add(1));
         values.push(value);
+        let mut expected = first.checked_add(1);
         for (identity, value) in rows {
-            let expected = first.checked_add(values.len() as u64);
             if expected != Some(identity.get()) {
                 return Err(NonDenseIdentities {
                     expected: expected.unwrap_or(u64::MAX),
@@ -46,6 +46,7 @@ impl<Id: NumericId, T> IdTable<Id, T> {
                 });
             }
             values.push(value);
+            expected = expected.and_then(|next| next.checked_add(1));
         }
         Ok(Self {
             first,
@@ -87,9 +88,9 @@ impl<Id: NumericId, T> IdTable<Id, T> {
                     found: raw,
                 });
             }
-            let span = raw
-                .checked_sub(first)
-                .and_then(|offset| offset.checked_add(1))
+            let offset_u64 = raw - first;
+            let span = offset_u64
+                .checked_add(1)
                 .ok_or(IdTableBuildError::SpanOverflow)?;
             if span > maximum_span as u64 {
                 return Err(IdTableBuildError::SpanLimit {
@@ -97,17 +98,19 @@ impl<Id: NumericId, T> IdTable<Id, T> {
                     maximum: maximum_span,
                 });
             }
-            let offset = raw
-                .checked_sub(first)
-                .and_then(|offset| usize::try_from(offset).ok())
-                .ok_or(IdTableBuildError::SpanOverflow)?;
+            let offset =
+                usize::try_from(offset_u64).map_err(|_| IdTableBuildError::SpanOverflow)?;
             let target_len = offset
                 .checked_add(1)
                 .ok_or(IdTableBuildError::SpanOverflow)?;
-            values
-                .try_reserve(target_len - values.len())
-                .map_err(|_| IdTableBuildError::AllocationFailed)?;
-            values.resize_with(offset, T::default);
+            if target_len > values.capacity() {
+                values
+                    .try_reserve(target_len - values.len())
+                    .map_err(|_| IdTableBuildError::AllocationFailed)?;
+            }
+            if offset > values.len() {
+                values.resize_with(offset, T::default);
+            }
             values.push(value);
             previous = raw;
         }
@@ -170,10 +173,12 @@ impl<Id: NumericId, T> IdTable<Id, T> {
         self.values.shrink_to_fit();
     }
 
+    #[inline]
     pub fn is_empty(&self) -> bool {
         self.values.is_empty()
     }
 
+    #[inline]
     pub fn values(&self) -> std::slice::Iter<'_, T> {
         self.values.iter()
     }
@@ -246,15 +251,92 @@ impl<Id, T> Default for IdTable<Id, T> {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct IdSet<Id> {
     words: Vec<u64>,
     identity: PhantomData<Id>,
 }
 
+impl<Id> PartialEq for IdSet<Id> {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.trimmed_words() == other.trimmed_words()
+    }
+}
+
+impl<Id> Eq for IdSet<Id> {}
+
+impl<Id> IdSet<Id> {
+    #[inline]
+    fn trimmed_words(&self) -> &[u64] {
+        let len = self
+            .words
+            .iter()
+            .rposition(|&word| word != 0)
+            .map_or(0, |index| index + 1);
+        &self.words[..len]
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.words.iter().all(|&word| word == 0)
+    }
+
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.words
+            .iter()
+            .map(|&word| word.count_ones() as usize)
+            .sum()
+    }
+
+    #[inline]
+    pub fn clear(&mut self) {
+        self.words.clear();
+    }
+}
+
+pub struct IdSetIter<'a, Id> {
+    words: &'a [u64],
+    word_index: usize,
+    current_word: u64,
+    identity: PhantomData<Id>,
+}
+
+impl<Id: NumericId> Iterator for IdSetIter<'_, Id> {
+    type Item = Id;
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        while self.current_word == 0 {
+            if self.word_index >= self.words.len() {
+                return None;
+            }
+            self.current_word = self.words[self.word_index];
+            self.word_index += 1;
+        }
+        let bit = u64::from(self.current_word.trailing_zeros());
+        self.current_word &= self.current_word - 1;
+        let base = ((self.word_index - 1) as u64) * 64;
+        Some(Id::new(base + bit).expect("set member identity is valid"))
+    }
+}
+
+impl<Id: NumericId> std::iter::FusedIterator for IdSetIter<'_, Id> {}
+
 impl<Id: NumericId> IdSet<Id> {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    #[inline]
+    pub fn iter(&self) -> IdSetIter<'_, Id> {
+        IdSetIter {
+            words: &self.words,
+            word_index: 0,
+            current_word: 0,
+            identity: PhantomData,
+        }
     }
 
     #[inline]
@@ -285,19 +367,16 @@ impl<Id: NumericId> IdSet<Id> {
 
     /// Adds every member of `other` using the existing dense bit storage.
     pub fn union_with(&mut self, other: &Self) {
-        let other_len = other
-            .words
-            .iter()
-            .rposition(|&word| word != 0)
-            .map_or(0, |index| index + 1);
-        if other_len == 0 {
+        let other_words = other.trimmed_words();
+        if other_words.is_empty() {
             return;
         }
-        if self.words.len() < other_len {
-            self.words.resize(other_len, 0);
-        }
-        for (word, &incoming) in self.words.iter_mut().zip(&other.words[..other_len]) {
+        let common = self.words.len().min(other_words.len());
+        for (word, &incoming) in self.words[..common].iter_mut().zip(&other_words[..common]) {
             *word |= incoming;
+        }
+        if other_words.len() > common {
+            self.words.extend_from_slice(&other_words[common..]);
         }
     }
 
@@ -461,9 +540,37 @@ mod tests {
     #[test]
     fn set_tracks_membership_across_words() {
         let mut set = IdSet::new();
+        assert!(set.is_empty());
+        assert_eq!(set.len(), 0);
         assert!(set.insert(id(70)));
         assert!(set.insert(id(1)));
         assert!(!set.insert(id(70)));
+        assert_eq!(set.len(), 2);
+        assert!(!set.is_empty());
+        assert_eq!(set.iter().collect::<Vec<_>>(), vec![id(1), id(70)]);
         assert!(set.remove(id(70)) && !set.remove(id(70)) && !set.remove(id(900)));
+        assert_eq!(set.len(), 1);
+
+        // Removing the highest word member still compares equal to a set that never grew.
+        let mut compact = IdSet::new();
+        compact.insert(id(1));
+        assert_eq!(set, compact);
+
+        // Union extends directly into high words and skips empty trailing words.
+        let mut high = IdSet::new();
+        high.insert(id(257));
+        high.insert(id(260));
+        set.union_with(&high);
+        assert_eq!(
+            set.iter().collect::<Vec<_>>(),
+            vec![id(1), id(257), id(260)]
+        );
+        assert_eq!(set.len(), 3);
+
+        set.clear();
+        assert!(set.is_empty());
+        assert_eq!(set.len(), 0);
+        assert_eq!(set, IdSet::new());
+        assert_eq!(set.iter().next(), None);
     }
 }
