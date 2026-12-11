@@ -651,6 +651,12 @@ public machine test_native_bindings_v1_hex_decode_and_absent_contract()
     mutable tight_bud: |ct|::CompBudget = |ct|::CompBudget { remaining_owned_bytes: 0u64, remaining_elements: 0u64 };
     assert_true(|ct|::decode_lower_hex_bytes(@upper_hex, 2u64, @mutable out_bytes, @mutable tight_bud).status == |ct|::ERR_INVALID_FRAMING);
     assert_true(|ct|::decode_lower_hex_bytes(@valid_hex, 5u64, @mutable out_bytes, @mutable tight_bud).status == |ct|::ERR_INVALID_FRAMING);
+    // Valid lowercase hex with exhausted budget returns ERR_ALLOC_LIMIT.
+    assert_true(|ct|::decode_lower_hex_bytes(@valid_hex, 6u64, @mutable out_bytes, @mutable tight_bud).status == |ct|::ERR_ALLOC_LIMIT);
+
+    // Invalid mid-buffer hex within budget is rejected in the single-pass decoder.
+    mutable ok_bud: |ct|::CompBudget = |ct|::CompBudget { remaining_owned_bytes: 64u64, remaining_elements: 16u64 };
+    assert_true(|ct|::decode_lower_hex_bytes(@upper_hex, 2u64, @mutable out_bytes, @mutable ok_bud).status == |ct|::ERR_INVALID_FRAMING);
 
     mutable bud: |ct|::CompBudget = |ct|::CompBudget { remaining_owned_bytes: 1024u64, remaining_elements: 16u64 };
     let b0: |ct|::SemanticBindingRow = empty_binding();
