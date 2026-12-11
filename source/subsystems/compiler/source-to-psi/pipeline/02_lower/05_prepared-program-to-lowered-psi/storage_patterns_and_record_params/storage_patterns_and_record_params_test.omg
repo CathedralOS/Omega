@@ -1,0 +1,254 @@
+use patterns.omg as pat;
+use record_parameters.omg as rp;
+
+public trait Stage05StoragePatternsAndRecordParamsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    ensures cond
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_record_and_case_pattern_lowering()
+    satisfies Stage05StoragePatternsAndRecordParamsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable f_syms: [u64; 4];
+    f_syms[0] = 10u64;
+    f_syms[1] = 11u64;
+    mutable e_syms: [u64; 4];
+    mutable roster: [|pat|::RosterFieldSpec; 4];
+    roster[0] = |pat|::RosterFieldSpec {
+        component_is_fields: true,
+        symbol_valid: true,
+        symbol_id: 10u64,
+        is_waive: false
+    };
+    roster[1] = |pat|::RosterFieldSpec {
+        component_is_fields: true,
+        symbol_valid: true,
+        symbol_id: 11u64,
+        is_waive: true
+    };
+    let rec_in: |pat|::RecordPatternInput = |pat|::RecordPatternInput {
+        subject_valid: true,
+        subject_is_place: true,
+        is_record: true,
+        is_owned: true,
+        is_nominal_cleanup: false,
+        is_copyable: false,
+        declaration_symbol: 1u64,
+        pattern_subject: 1u64,
+        is_sum: false,
+        matching_case_found: false,
+        field_count: 2u64,
+        field_symbols: f_syms,
+        erased_count: 0u64,
+        erased_symbols: e_syms,
+        roster_count: 2u64,
+        roster: roster
+    };
+    let rec_res: |pat|::RecordPatternResult = |pat|::lower_record_pattern(@rec_in);
+    assert_true(rec_res.status == |pat|::pat_ok());
+    assert_true(!rec_res.emits_prove_case);
+    assert_true(rec_res.emits_decompose);
+    assert_true(rec_res.skipped_erased_scan);
+
+    // Case pattern emits ProveCase with decompose.
+    mutable case_in: |pat|::RecordPatternInput = rec_in;
+    case_in.pattern_subject = 2u64;
+    case_in.is_sum = true;
+    case_in.matching_case_found = true;
+    let case_res: |pat|::RecordPatternResult = |pat|::lower_record_pattern(@case_in);
+    assert_true(case_res.status == |pat|::pat_ok() && case_res.emits_prove_case && case_res.emits_decompose);
+
+    // Duplicate field in roster is refused.
+    mutable dup_in: |pat|::RecordPatternInput = rec_in;
+    dup_in.roster[1].symbol_id = 10u64;
+    let dup_res: |pat|::RecordPatternResult = |pat|::lower_record_pattern(@dup_in);
+    assert_true(dup_res.status == |pat|::pat_err_duplicate_field());
+
+    // Missing field is refused.
+    mutable miss_in: |pat|::RecordPatternInput = rec_in;
+    miss_in.roster_count = 1u64;
+    let miss_res: |pat|::RecordPatternResult = |pat|::lower_record_pattern(@miss_in);
+    assert_true(miss_res.status == |pat|::pat_err_missing_field());
+}
+
+public machine test_record_literal_fast_paths_and_omissions()
+    satisfies Stage05StoragePatternsAndRecordParamsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable f_syms: [u64; 4];
+    f_syms[0] = 10u64;
+    f_syms[1] = 11u64;
+    mutable f_zero: [bool; 4];
+    f_zero[0] = true;
+    f_zero[1] = false;
+    mutable e_syms: [u64; 4];
+    mutable e_det: [bool; 4];
+    mutable a_val: [bool; 4];
+    a_val[0] = true;
+    a_val[1] = true;
+    mutable a_syms: [u64; 4];
+    a_syms[0] = 10u64;
+    a_syms[1] = 11u64;
+
+    let full_in: |pat|::RecordLiteralInput = |pat|::RecordLiteralInput {
+        type_symbol_valid: true,
+        has_case_symbol: false,
+        case_symbol_valid: false,
+        case_name_present: false,
+        is_sum: false,
+        zero_omitted_fields: false,
+        mutable_destination: false,
+        substitution_count: 0u64,
+        field_count: 2u64,
+        field_symbols: f_syms,
+        field_has_zero: f_zero,
+        erased_count: 0u64,
+        erased_symbols: e_syms,
+        erased_determined: e_det,
+        authored_count: 2u64,
+        authored_symbol_valid: a_val,
+        authored_symbols: a_syms
+    };
+    let full_res: |pat|::RecordLiteralResult = |pat|::validate_record_literal(@full_in);
+    assert_true(full_res.status == |pat|::pat_ok());
+    assert_true(full_res.runtime_fields_written == 2u64);
+    assert_true(full_res.skipped_name_clone);
+    assert_true(full_res.skipped_sibling_scan);
+    assert_true(full_res.skipped_sub_alloc);
+
+    // Omitting a field without `..` is refused; with `..` + mutable_destination skips non-zero field.
+    mutable omit_in: |pat|::RecordLiteralInput = full_in;
+    omit_in.authored_count = 0u64;
+    let omit_err: |pat|::RecordLiteralResult = |pat|::validate_record_literal(@omit_in);
+    assert_true(omit_err.status == |pat|::pat_err_missing_field());
+
+    omit_in.zero_omitted_fields = true;
+    omit_in.mutable_destination = true;
+    let omit_ok: |pat|::RecordLiteralResult = |pat|::validate_record_literal(@omit_in);
+    assert_true(omit_ok.status == |pat|::pat_ok() && omit_ok.omitted_zero_fields == 1u64);
+
+    // Determined erased field passes when omitted; undetermined erased field is refused.
+    mutable er_in: |pat|::RecordLiteralInput = full_in;
+    er_in.erased_count = 1u64;
+    er_in.erased_symbols[0] = 99u64;
+    er_in.erased_determined[0] = true;
+    let er_ok: |pat|::RecordLiteralResult = |pat|::validate_record_literal(@er_in);
+    assert_true(er_ok.status == |pat|::pat_ok() && !er_ok.skipped_sibling_scan);
+
+    er_in.erased_determined[0] = false;
+    let er_bad: |pat|::RecordLiteralResult = |pat|::validate_record_literal(@er_in);
+    assert_true(er_bad.status == |pat|::pat_err_erased_omitted());
+}
+
+public machine test_scalar_domain_arm_validation()
+    satisfies Stage05StoragePatternsAndRecordParamsTests::run
+    crashes? Trap
+    terminates?
+{
+    let ok_in: |pat|::ScalarDomainArmInput = |pat|::ScalarDomainArmInput {
+        has_proof_selectors: false,
+        has_destructure_fields: false,
+        has_condition: true,
+        condition_is_bool: true
+    };
+    assert_true(|pat|::validate_scalar_domain_arm(@ok_in) == |pat|::pat_ok());
+
+    mutable bad_fields: |pat|::ScalarDomainArmInput = ok_in;
+    bad_fields.has_destructure_fields = true;
+    assert_true(|pat|::validate_scalar_domain_arm(@bad_fields) == |pat|::pat_err_destructure_on_scalar());
+
+    mutable bad_bool: |pat|::ScalarDomainArmInput = ok_in;
+    bad_bool.condition_is_bool = false;
+    assert_true(|pat|::validate_scalar_domain_arm(@bad_bool) == |pat|::pat_err_non_bool_condition());
+}
+
+public machine test_static_record_parameters_and_dedup()
+    satisfies Stage05StoragePatternsAndRecordParamsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Lexical parent chain: 3 -> 2 -> 1 (owner). 4 -> 5 (unrelated).
+    mutable nodes: [|rp|::ScopeParentNode; 8];
+    nodes[1] = |rp|::ScopeParentNode { valid: true, parent: 0u64 };
+    nodes[2] = |rp|::ScopeParentNode { valid: true, parent: 1u64 };
+    nodes[3] = |rp|::ScopeParentNode { valid: true, parent: 2u64 };
+    nodes[4] = |rp|::ScopeParentNode { valid: true, parent: 5u64 };
+    nodes[5] = |rp|::ScopeParentNode { valid: false, parent: 0u64 };
+    assert_true(|rp|::verify_lexical_visibility(@nodes, 3u64, 1u64) == |rp|::rp_ok());
+    assert_true(|rp|::verify_lexical_visibility(@nodes, 4u64, 1u64) == |rp|::rp_err_lexical_outside());
+
+    // Schema merge deduplicates matching inherited requirements and rejects competing ones.
+    mutable reqs: [|rp|::TraitReqEntry; 4];
+    reqs[0] = |rp|::TraitReqEntry {
+        has_value_fields: false,
+        declaring_trait: 10u64,
+        requirement_symbol: 100u64,
+        application_id: 5u64
+    };
+    reqs[1] = |rp|::TraitReqEntry {
+        has_value_fields: false,
+        declaring_trait: 10u64,
+        requirement_symbol: 100u64,
+        application_id: 5u64
+    };
+    let ok_merge: |rp|::SchemaMergeResult = |rp|::merge_trait_requirement_members(@reqs, 2u64, false);
+    assert_true(ok_merge.status == |rp|::rp_ok() && ok_merge.merged_count == 1u64);
+
+    reqs[1].application_id = 6u64;
+    let bad_merge: |rp|::SchemaMergeResult = |rp|::merge_trait_requirement_members(@reqs, 2u64, false);
+    assert_true(bad_merge.status == |rp|::rp_err_competing_requirement());
+
+    // Requirement lookup: single binding lookup, scope hit, header dedup across scopes, and fresh creation.
+    mutable insts: [|rp|::ReqInstanceRow; 4];
+    insts[0] = |rp|::ReqInstanceRow {
+        machine_id: 77u64,
+        signature_symbol: 100u64,
+        arguments_hash: 9u64,
+        scope_id: 1u64,
+        header_hash: 42u64
+    };
+    let scope_q: |rp|::ReqLookupInput = |rp|::ReqLookupInput {
+        has_binding: true,
+        owner_symbol: 1u64,
+        target_signature: 100u64,
+        target_arguments_hash: 9u64,
+        target_scope_id: 1u64,
+        target_header_hash: 42u64,
+        instance_count: 1u64,
+        instances: insts,
+        enclosing_param_count: 3u64,
+        receiver_type_ref_valid: true,
+        next_machine_id: 88u64
+    };
+    let s_res: |rp|::ReqLookupResult = |rp|::lookup_or_reuse_requirement_instance(@scope_q);
+    assert_true(s_res.status == |rp|::rp_ok() && s_res.reused_by_scope && s_res.machine_id == 77u64 && s_res.binding_lookups == 1u64);
+
+    mutable hdr_q: |rp|::ReqLookupInput = scope_q;
+    hdr_q.target_scope_id = 2u64;
+    let h_res: |rp|::ReqLookupResult = |rp|::lookup_or_reuse_requirement_instance(@hdr_q);
+    assert_true(h_res.status == |rp|::rp_ok() && h_res.reused_by_header && h_res.machine_id == 77u64 && h_res.receiver_ref_lookups == 1u64);
+
+    mutable new_q: |rp|::ReqLookupInput = hdr_q;
+    new_q.target_header_hash = 99u64;
+    let n_res: |rp|::ReqLookupResult = |rp|::lookup_or_reuse_requirement_instance(@new_q);
+    assert_true(n_res.status == |rp|::rp_ok() && !n_res.reused_by_scope && !n_res.reused_by_header && n_res.machine_id == 88u64);
+}
