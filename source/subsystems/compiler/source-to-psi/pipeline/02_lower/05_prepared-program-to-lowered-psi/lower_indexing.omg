@@ -4483,84 +4483,7 @@ public machine lower_slice_arg(
         terminates?
     {
         let hi_res: |lcor|::ExprResult = lower_idx_expr(src, prog, ts, hi_i, base, ir);
-        let p: |psi|::Place = ir.places[arr_pid];
-        let mflag: u8 = match want_mut {
-            true -> 1,
-            _ -> 0
-        };
-        let sck: u8 = match want_mut {
-            true -> |arena|::COPY_AFFINE,
-            _ -> |arena|::COPY_COPY
-        };
-        let mut_ok: bool = !want_mut || p.mutable_flag == 1;
-        let eff_elem: u16 = match want_elem != |psi|::TY_NONE {
-            true -> want_elem,
-            _ -> p.elem_type
-        };
-        let elem_ok: bool = eff_elem != |psi|::TY_NONE && (want_elem == |psi|::TY_NONE || p.elem_type == want_elem);
-        let ok_hdr: bool = hi_res.val_id > 0 && hi_res.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, hi_res.next_tok) == |lex|::TOK_RBRACKET
-            && mut_ok && (p.type_id == |psi|::TY_ARRAY || p.type_id == |psi|::TY_SLICE || |psi|::is_borrow_type(p.type_id)) && elem_ok && lo_v < 1024
-            && hi_res.val_id < 1024;
-        let hdr_pid: u64 = match ok_hdr {
-            true ->
-                |psi|::push_place(
-                    ir,
-                    |psi|::Place {
-                        kind: |psi|::PLACE_LOCAL,
-                        mutable_flag: mflag,
-                        copy_kind: sck,
-                        lifetime_origin: 0,
-                        type_id: |psi|::TY_SLICE,
-                        elem_type: eff_elem,
-                        name_start: 0,
-                        name_len: 0,
-                        byte_offset: 0,
-                        check_slot: 0,
-                        field_count: 2
-                    },
-                    pos
-                ),
-            _ -> 0
-        };
-        let cur_ic: u64 = ir.inst_count;
-        transition hdr_pid > 0 && cur_ic < 1023 && lo_v < 1024 && hi_res.val_id < 1024 && hi_res.next_tok < |lex|::TOK_LAST {
-            true -> emit_sub(hi_res.next_tok + 1, arr_pid, hdr_pid, (lo_v << 16) | hi_res.val_id, cur_ic + 1, pos, ir),
-            _ -> |lcor|::err_expr_d(ir, 127, pos)
-        }
-    }
-    machine emit_sub(
-        next_i: u64,
-        arr_pid: u64,
-        hdr_pid: u64,
-        packed: u64,
-        next_inst_id: u64,
-        pos: u64,
-        ir: @mutable |psi|::TerminalMachine
-    ) -> |lcor|::ExprResult
-        terminates?
-    {
-        let vid: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_SLICE, def_inst: next_inst_id, src_tok: pos }, pos);
-        let iid: u64 = match vid > 0 {
-            true ->
-                |psi|::push_inst(
-                    ir,
-                    |psi|::Inst {
-                        op: |psi|::OP_MAKE_SUBSLICE,
-                        type_id: |psi|::TY_SLICE,
-                        dst: vid,
-                        arg0: arr_pid,
-                        arg1: hdr_pid,
-                        imm: packed,
-                        src_tok: pos
-                    },
-                    pos
-                ),
-            _ -> 0
-        };
-        transition iid > 0 {
-            true -> |lcor|::ExprResult { val_id: vid, type_id: |psi|::TY_SLICE, next_tok: next_i },
-            _ -> |lcor|::ExprResult { val_id: 0, type_id: |psi|::TY_NONE, next_tok: 0 }
-        }
+        finish_checked_subslice(ts, hi_res, lo_v, arr_pid, want_elem, want_mut, pos, ir)
     }
     machine emit_ms(
         next_i: u64,
@@ -7543,5 +7466,129 @@ public machine lower_let_rec_destructure(
             true -> next_i,
             _ -> |lcor|::fail_zero_d(ir, 192, pos)
         }
+    }
+}
+
+public machine finish_checked_subslice(
+    tokens: @|lex|::TokenStream,
+    upper_bound: |lcor|::ExprResult,
+    lower_value: u64,
+    backing_place: u64,
+    expected_element: u16,
+    mutable_view: bool,
+    position: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::ExprResult
+    requires backing_place < |psi|::MAX_PLACES
+    terminates?
+{
+    let backing: |psi|::Place = ir.places[backing_place];
+    let mutable_flag: u8 = match mutable_view {
+        true -> 1,
+        _ -> 0
+    };
+    let copy_kind: u8 = match mutable_view {
+        true -> |arena|::COPY_AFFINE,
+        _ -> |arena|::COPY_COPY
+    };
+    let access_ok: bool = !mutable_view || backing.mutable_flag == 1;
+    let element_type: u16 = match expected_element != |psi|::TY_NONE {
+        true -> expected_element,
+        _ -> backing.elem_type
+    };
+    let element_ok: bool = element_type != |psi|::TY_NONE && (expected_element == |psi|::TY_NONE || backing.elem_type == expected_element);
+    let header_ok: bool = upper_bound.val_id > 0 && lower_value > 0 && upper_bound.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(tokens, upper_bound.next_tok) == |lex|::TOK_RBRACKET
+        && access_ok && (backing.type_id == |psi|::TY_ARRAY || backing.type_id == |psi|::TY_SLICE || |psi|::is_borrow_type(backing.type_id)) && element_ok
+        && lower_value < 1024 && upper_bound.val_id < 1024;
+    let header_place: u64 = match header_ok {
+        true ->
+            |psi|::push_place(
+                ir,
+                |psi|::Place {
+                    kind: |psi|::PLACE_LOCAL,
+                    mutable_flag: mutable_flag,
+                    copy_kind: copy_kind,
+                    lifetime_origin: 0,
+                    type_id: |psi|::TY_SLICE,
+                    elem_type: element_type,
+                    name_start: 0,
+                    name_len: 0,
+                    byte_offset: 0,
+                    check_slot: 0,
+                    field_count: 2
+                },
+                position
+            ),
+        _ -> 0
+    };
+    let instruction_count: u64 = ir.inst_count;
+    transition header_place > 0 && instruction_count < 1023 && lower_value < 1024 && upper_bound.val_id < 1024 && upper_bound.next_tok < |lex|::TOK_LAST {
+        true -> {
+            let result: |lcor|::ExprResult = emit_checked_subslice(
+                upper_bound.next_tok + 1,
+                backing_place,
+                header_place,
+                (lower_value << 16) | upper_bound.val_id,
+                instruction_count + 1,
+                position,
+                ir
+            );
+            match result.val_id > 0 && result.val_id < |psi|::MAX_VALS {
+                true -> {
+                    ir.val_elem_types[result.val_id] = element_type;
+                },
+                _ -> {
+                }
+            };
+            result
+        },
+        _ -> |lcor|::err_expr_d(ir, 127, position)
+    }
+}
+machine emit_checked_subslice(
+    next_token: u64,
+    backing_place: u64,
+    header_place: u64,
+    packed_bounds: u64,
+    next_instruction: u64,
+    position: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::ExprResult
+    terminates?
+{
+    let value_id: u64 = |psi|::push_val(
+        ir,
+        |psi|::Val {
+            kind: |psi|::VAL_OP_RESULT,
+            type_id: |psi|::TY_SLICE,
+            def_inst: next_instruction,
+            src_tok: position
+        },
+        position
+    );
+    let instruction_id: u64 = match value_id > 0 {
+        true ->
+            |psi|::push_inst(
+                ir,
+                |psi|::Inst {
+                    op: |psi|::OP_MAKE_SUBSLICE,
+                    type_id: |psi|::TY_SLICE,
+                    dst: value_id,
+                    arg0: backing_place,
+                    arg1: header_place,
+                    imm: packed_bounds,
+                    src_tok: position
+                },
+                position
+            ),
+        _ -> 0
+    };
+    transition instruction_id > 0 {
+        true -> |lcor|::ExprResult {
+                val_id: value_id,
+                type_id: |psi|::TY_SLICE,
+                next_tok: next_token
+            },
+        _ -> |lcor|::ExprResult { val_id: 0, type_id: |psi|::TY_NONE, next_tok: 0 }
     }
 }
