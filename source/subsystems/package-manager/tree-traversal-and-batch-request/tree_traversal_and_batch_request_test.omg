@@ -1,0 +1,124 @@
+use tree_traversal_and_batch_request.omg as ttbr;
+
+public trait TreeTraversalAndBatchRequestTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+    terminates?
+{
+    transition (actual == expected) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_eq_bool(
+    actual: bool,
+    expected: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (actual == expected) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_worker_sizing_and_work_queue_lifecycle()
+    satisfies TreeTraversalAndBatchRequestTests::run
+    crashes? Trap
+    terminates?
+{
+    // Below 32 total work items -> single-threaded local stack path
+    assert_eq_u64(|ttbr|::verify_sweep_workers(31u64, 16u64, false), 1u64);
+    // Unix caps at 8 workers, Windows caps at 4 workers
+    assert_eq_u64(|ttbr|::verify_sweep_workers(64u64, 16u64, false), 8u64);
+    assert_eq_u64(|ttbr|::verify_sweep_workers(64u64, 16u64, true), 4u64);
+    // Small item count caps workers at work_items
+    assert_eq_u64(|ttbr|::capture_worker_count(3u64, 10u64, false), 3u64);
+    assert_eq_u64(|ttbr|::capture_worker_count(1u64, 10u64, false), 1u64);
+
+    // Normal drain closes queue when active and pending both reach 0
+    let s1: |ttbr|::WorkQueueState = |ttbr|::work_queue_finish_one(|ttbr|::WorkQueueState { pending: 0u64, active: 1u64, closed: false }, false);
+    assert_eq_u64(s1.active, 0u64);
+    assert_eq_bool(s1.closed, true);
+
+    // Panic clears pending items and closes queue so waiting siblings unblock
+    let s2: |ttbr|::WorkQueueState = |ttbr|::work_queue_finish_one(|ttbr|::WorkQueueState { pending: 5u64, active: 2u64, closed: false }, true);
+    assert_eq_u64(s2.pending, 0u64);
+    assert_eq_u64(s2.active, 1u64);
+    assert_eq_bool(s2.closed, true);
+}
+
+public machine test_directory_handle_eviction_and_closing_sweep_names()
+    satisfies TreeTraversalAndBatchRequestTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_eq_u64(|ttbr|::directory_cache_size_after_insert(10u64, true), 10u64);
+    assert_eq_u64(|ttbr|::directory_cache_size_after_insert(10u64, false), 11u64);
+    assert_eq_u64(|ttbr|::directory_cache_size_after_insert(|ttbr|::MAX_OPEN_DIRECTORIES, false), 1u64);
+
+    let listed: [u64; 8] = [10u64, 20u64, 30u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let closed_same: [u64; 8] = [10u64, 20u64, 30u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let closed_diff: [u64; 8] = [10u64, 25u64, 30u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    assert_eq_u64(|ttbr|::verify_directory_member_names(@listed, 3u64, @closed_same, 3u64), |ttbr|::STATUS_OK);
+    assert_eq_u64(|ttbr|::verify_directory_member_names(@listed, 3u64, @closed_same, 2u64), |ttbr|::ERR_SOURCE_CHANGED);
+    assert_eq_u64(|ttbr|::verify_directory_member_names(@listed, 3u64, @closed_diff, 3u64), |ttbr|::ERR_SOURCE_CHANGED);
+}
+
+public machine test_batch_request_identity_and_retry_budget()
+    satisfies TreeTraversalAndBatchRequestTests::run
+    crashes? Trap
+    terminates?
+{
+    let good: |ttbr|::BatchRequestIdentity = |ttbr|::BatchRequestIdentity {
+        named_is_symlink: false,
+        named_is_file: true,
+        opened_is_file: true,
+        same_expected_named: true,
+        same_opened_expected: true,
+        mode_bits: |ttbr|::PRIVATE_FILE_MODE_0600,
+        has_macos_allow_acl: false
+    };
+    assert_eq_u64(|ttbr|::verify_batch_request_identity(good), |ttbr|::STATUS_OK);
+
+    let bad_mode: |ttbr|::BatchRequestIdentity = |ttbr|::BatchRequestIdentity {
+        named_is_symlink: false,
+        named_is_file: true,
+        opened_is_file: true,
+        same_expected_named: true,
+        same_opened_expected: true,
+        mode_bits: 420u64,
+        has_macos_allow_acl: false
+    };
+    assert_eq_u64(|ttbr|::verify_batch_request_identity(bad_mode), |ttbr|::ERR_REQUEST_MODE_INVALID);
+
+    let symlink_swap: |ttbr|::BatchRequestIdentity = |ttbr|::BatchRequestIdentity {
+        named_is_symlink: true,
+        named_is_file: true,
+        opened_is_file: true,
+        same_expected_named: true,
+        same_opened_expected: true,
+        mode_bits: |ttbr|::PRIVATE_FILE_MODE_0600,
+        has_macos_allow_acl: false
+    };
+    assert_eq_u64(|ttbr|::verify_batch_request_identity(symlink_swap), |ttbr|::ERR_REQUEST_IDENTITY_MISMATCH);
+
+    assert_eq_u64(|ttbr|::verify_batch_request_attempt_budget(127u64), |ttbr|::STATUS_OK);
+    assert_eq_u64(|ttbr|::verify_batch_request_attempt_budget(128u64), |ttbr|::ERR_REQUEST_ALLOC_EXHAUSTED);
+}

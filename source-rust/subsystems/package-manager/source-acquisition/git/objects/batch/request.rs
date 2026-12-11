@@ -38,27 +38,24 @@ impl PendingGitBatchRequest {
         entry_root: &Path,
     ) -> Result<Self, SourceResolveError> {
         let parent = entry.try_clone().at(entry_root)?;
+        let pid = std::process::id();
+        let mut options = CapabilityOpenOptions::new();
+        options
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .follow(FollowSymlinks::No);
+        #[cfg(unix)]
+        options.mode(0o600);
         for _ in 0..128 {
             let sequence = STAGING_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-            let name = OsString::from(format!(
-                ".omega-cat-file-batch.{}.{}",
-                std::process::id(),
-                sequence
-            ));
-            let display_path = entry_root.join(&name);
-            let mut options = CapabilityOpenOptions::new();
-            options
-                .read(true)
-                .write(true)
-                .create_new(true)
-                .follow(FollowSymlinks::No);
-            #[cfg(unix)]
-            options.mode(0o600);
+            let name = OsString::from(format!(".omega-cat-file-batch.{pid}.{sequence}"));
             let capability_file = match parent.open_with(&name, &options) {
                 Ok(file) => file,
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-                Err(error) => return Err(io_error(&display_path, error)),
+                Err(error) => return Err(io_error(&entry_root.join(&name), error)),
             };
+            let display_path = entry_root.join(&name);
             let file = capability_file.into_std();
             let mut pending = Self {
                 parent,

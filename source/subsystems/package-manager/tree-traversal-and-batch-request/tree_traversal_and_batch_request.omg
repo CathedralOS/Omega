@@ -1,0 +1,210 @@
+// Parallel tree traversal worker sizing, work-queue lifecycle, bounded
+// directory-handle eviction, closing-sweep name/identity verification, and
+// private Git batch-request file identity/mode custody, ported 1:1 from
+// `source-rust/subsystems/package-manager/source-acquisition/{tree/capture/traversal.rs,git/objects/batch/request.rs}`.
+
+public const STATUS_OK: u64 = 0u64;
+public const ERR_SOURCE_CHANGED: u64 = 1u64;
+public const ERR_REQUEST_IDENTITY_MISMATCH: u64 = 2u64;
+public const ERR_REQUEST_MODE_INVALID: u64 = 3u64;
+public const ERR_REQUEST_ALLOC_EXHAUSTED: u64 = 4u64;
+
+public const MAX_OPEN_DIRECTORIES: u64 = 256u64;
+public const MAX_WORKERS_UNIX: u64 = 8u64;
+public const MAX_WORKERS_WINDOWS: u64 = 4u64;
+public const PARALLEL_SWEEP_THRESHOLD: u64 = 32u64;
+public const BATCH_REQUEST_MAX_ATTEMPTS: u64 = 128u64;
+public const PRIVATE_FILE_MODE_0600: u64 = 384u64;
+
+public data WorkQueueState [copy] {
+    pending: u64;
+    active: u64;
+    closed: bool;
+}
+
+public data BatchRequestIdentity [copy] {
+    named_is_symlink: bool;
+    named_is_file: bool;
+    opened_is_file: bool;
+    same_expected_named: bool;
+    same_opened_expected: bool;
+    mode_bits: u64;
+    has_macos_allow_acl: bool;
+}
+
+machine min_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (a <= b) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine max_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (a >= b) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine clamp_u64(
+    v: u64,
+    lo: u64,
+    hi: u64
+) -> u64 {
+    min_u64(max_u64(v, lo), hi)
+}
+
+machine platform_worker_cap(
+    is_windows: bool
+) -> u64 {
+    transition (is_windows) {
+        true -> MAX_WORKERS_WINDOWS,
+        false -> MAX_WORKERS_UNIX
+    }
+}
+
+machine dec_u64(
+    v: u64
+) -> u64 {
+    transition (v > 0u64) {
+        true -> {
+            v - 1u64
+        },
+        false -> 0u64
+    }
+}
+
+// Mirrors `traversal.rs::capture_worker_count`.
+public machine capture_worker_count(
+    work_items: u64,
+    available_cpus: u64,
+    is_windows: bool
+) -> u64 {
+    transition (work_items < 2u64) {
+        true -> 1u64,
+        false -> {
+            let cap: u64 = platform_worker_cap(is_windows);
+            let cpus: u64 = max_u64(available_cpus, 1u64);
+            min_u64(clamp_u64(cpus, 1u64, cap), work_items)
+        }
+    }
+}
+
+// Mirrors `traversal.rs::verify_captured_tree` single-thread vs parallel cutoff.
+public machine verify_sweep_workers(
+    total_work: u64,
+    available_cpus: u64,
+    is_windows: bool
+) -> u64 {
+    transition (total_work < PARALLEL_SWEEP_THRESHOLD) {
+        true -> 1u64,
+        false -> capture_worker_count(total_work, available_cpus, is_windows)
+    }
+}
+
+// Mirrors `traversal.rs::WorkQueue::finish_one`.
+public machine work_queue_finish_one(
+    state: WorkQueueState,
+    panicked: bool
+) -> WorkQueueState {
+    let next_active: u64 = dec_u64(state.active);
+    transition (panicked) {
+        true -> WorkQueueState { pending: 0u64, active: next_active, closed: true },
+        false -> {
+            let done: bool = next_active == 0u64 && state.pending == 0u64;
+            WorkQueueState {
+                pending: state.pending,
+                active: next_active,
+                closed: state.closed || done
+            }
+        }
+    }
+}
+
+// Mirrors `traversal.rs::OpenDirectoryHandles::open` eviction ceiling.
+public machine directory_cache_size_after_insert(
+    current_len: u64,
+    already_cached: bool
+) -> u64 {
+    transition (already_cached) {
+        true -> current_len,
+        false -> {
+            transition (current_len >= MAX_OPEN_DIRECTORIES) {
+                true -> 1u64,
+                false -> {
+                    (current_len & 1023u64) + 1u64
+                }
+            }
+        }
+    }
+}
+
+machine verify_sorted_names_loop(
+    listed: @[u64; 8],
+    closed: @[u64; 8],
+    count: u64,
+    idx: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= count || idx >= 8u64) {
+        true -> STATUS_OK,
+        false -> {
+            transition (listed[idx] != closed[idx]) {
+                true -> ERR_SOURCE_CHANGED,
+                false -> verify_sorted_names_loop(listed, closed, count, idx + 1u64, rem - 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `traversal.rs::process_verify_task` directory membership comparison
+// (length mismatch short-circuits before sorting/comparing names).
+public machine verify_directory_member_names(
+    listed: @[u64; 8],
+    listed_len: u64,
+    closed: @[u64; 8],
+    closed_len: u64
+) -> u64 {
+    transition (listed_len != closed_len) {
+        true -> ERR_SOURCE_CHANGED,
+        false -> {
+            let capped: u64 = min_u64(listed_len, 8u64);
+            verify_sorted_names_loop(listed, closed, capped, 0u64, capped)
+        }
+    }
+}
+
+// Mirrors `git/objects/batch/request.rs::verify_git_batch_request_identity`.
+public machine verify_batch_request_identity(
+    info: BatchRequestIdentity
+) -> u64 {
+    let bad_identity: bool = info.named_is_symlink || !info.named_is_file || !info.opened_is_file || !info.same_expected_named || !info.same_opened_expected;
+    transition (bad_identity) {
+        true -> ERR_REQUEST_IDENTITY_MISMATCH,
+        false -> {
+            let mode_ok: bool = (info.mode_bits & 511u64) == PRIVATE_FILE_MODE_0600;
+            transition (!mode_ok || info.has_macos_allow_acl) {
+                true -> ERR_REQUEST_MODE_INVALID,
+                false -> STATUS_OK
+            }
+        }
+    }
+}
+
+// Mirrors `git/objects/batch/request.rs::PendingGitBatchRequest::create` retry budget.
+public machine verify_batch_request_attempt_budget(
+    attempts_used: u64
+) -> u64 {
+    transition (attempts_used >= BATCH_REQUEST_MAX_ATTEMPTS) {
+        true -> ERR_REQUEST_ALLOC_EXHAUSTED,
+        false -> STATUS_OK
+    }
+}
