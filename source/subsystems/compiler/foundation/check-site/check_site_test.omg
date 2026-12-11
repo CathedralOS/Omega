@@ -13,15 +13,13 @@ public trait CheckSiteTests {
     machine run(
         bufs: @mutable CheckSiteTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data CheckSiteTestFn = machine(bufs: @mutable CheckSiteTestBufs) crashes? Trap terminates?;
+public data CheckSiteTestFn = machine(bufs: @mutable CheckSiteTestBufs) crashes? Trap;
 
 public machine with_check_site_bufs<const Test: CheckSiteTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: CheckSiteTestBufs;
     Test(@mutable bufs);
@@ -63,7 +61,6 @@ public machine test_withheld_and_revealed_formatting_and_equality(
 )
     satisfies CheckSiteTests::run
     crashes? Trap
-    terminates?
 {
     write_sample_path(@mutable bufs.path_buf);
     |cs|::check_site_init(@mutable bufs.a, @bufs.path_buf, 7u64, 42u32, 9u32);
