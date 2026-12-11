@@ -1,0 +1,369 @@
+// Locate the machine row for a single isolated scalar callable. Declarations
+// carrying effects, dependencies, structural types, proofs or specialized
+// callables belong to other module shapes.
+use {wire}/cursor.omg;
+use {psi_declaration_encoding}/wire.omg as record;
+use {psi_declaration_encoding}/error.omg;
+use {psi_callable_encoding}/machine_declarations.omg as declaration;
+
+public data ScalarDeclarationLayout [copy] {
+    machine: u64;
+    result_type: u32;
+    parameter_count: u64;
+    declaration_start: u64;
+    declaration_end: u64;
+    machine_start: u64;
+}
+public data ScalarDeclarationResult {
+    case Located(layout: ScalarDeclarationLayout);
+    case OtherShape;
+}
+
+public machine read(
+    bytes: @[u8],
+    first_table: u64,
+    identities: u64,
+    machine: u64,
+    parameters: @mutable [u32]
+) -> ScalarDeclarationResult
+    terminates?
+{
+    mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: first_table };
+    transition {
+        machine == 0 || first_table > bytes.length -> ScalarDeclarationResult::OtherShape,
+        // Proof, identity formation, scalar qualification, and quotient catalogs.
+        !empty_lists(bytes, @mutable pos, 5) || !empty_lists(bytes, @mutable pos, 2) || !empty_lists(bytes, @mutable pos, 8) || !empty_lists(bytes, @mutable pos, 3) ->
+            ScalarDeclarationResult::OtherShape,
+        // Folded-constant target and dependencies, scalar applications, and their conditions.
+        !byte_is(bytes, @mutable pos, 0) || !empty_lists(bytes, @mutable pos, 1) || !empty_lists(bytes, @mutable pos, 4) -> ScalarDeclarationResult::OtherShape,
+        !count_is(bytes, @mutable pos, 1) || !byte_is(bytes, @mutable pos, 2) -> ScalarDeclarationResult::OtherShape,
+        _ -> {
+            let start: u64 = pos.offset;
+            let decl: |declaration|::DecodeMachineDeclResult = |declaration|::decode_machine_declaration(bytes, start, parameters);
+            let header: @|declaration|::CheckedMachineDeclaration = @decl.declaration;
+            pos.offset = decl.next_offset;
+            transition {
+                decl.status != |declaration|::CALLABLE_OK || header.has_specialization -> ScalarDeclarationResult::OtherShape,
+                header.published_may_suspend || header.published_may_block -> ScalarDeclarationResult::OtherShape,
+                !known(header.machine, identities) || !known(header.state, identities) || !known(header.semantic_declaration, identities) || !known(header.callable, identities) || !known(header.result_type, identities) ->
+                    ScalarDeclarationResult::OtherShape,
+                header.parameter_count > parameters.length || !known_parameters(parameters, identities, header.parameter_count, 0) ->
+                    ScalarDeclarationResult::OtherShape,
+                !callable_header(bytes, @mutable pos, header.callable) -> ScalarDeclarationResult::OtherShape,
+                !scope_plan(bytes, @mutable pos, machine) || !isolated_catalogs(bytes, @mutable pos, machine) -> ScalarDeclarationResult::OtherShape,
+                _ ->
+                    ScalarDeclarationResult::Located {
+                        layout: ScalarDeclarationLayout {
+                            machine: machine,
+                            result_type: header.result_type,
+                            parameter_count: header.parameter_count,
+                            declaration_start: start,
+                            declaration_end: decl.next_offset,
+                            machine_start: pos.offset
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine known(
+    index: u32,
+    count: u64
+) -> bool {
+    index != 0 && (index as u64) < count
+}
+
+machine known_parameters(
+    indices: @[u32],
+    count: u64,
+    used: u64,
+    i: u64
+) -> bool
+    terminates?
+{
+    transition {
+        i == used -> true,
+        i >= indices.length || !known(indices[i], count) -> false,
+        _ -> known_parameters(indices, count, used, i + 1)
+    }
+}
+
+machine byte_is(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    value: u8
+) -> bool {
+    let b: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
+    b.ok && b.value == value
+}
+
+machine count_is(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    value: u32
+) -> bool {
+    let b: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
+    b.ok && b.value == value
+}
+
+machine id_is(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    value: u64
+) -> bool {
+    let b: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+    b.ok && b.value == value
+}
+
+machine empty_lists(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    count: u64
+) -> bool
+    terminates?
+{
+    transition {
+        count == 0 -> true,
+        !count_is(bytes, pos, 0) -> false,
+        _ -> empty_lists(bytes, pos, count - 1)
+    }
+}
+
+machine callable_header(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    callable: u32
+) -> bool
+    terminates?
+{
+    transition {
+        // One header for proof declaration 1, with the checked callable's identity.
+        !count_is(bytes, pos, 1) || !count_is(bytes, pos, 1) || !byte_is(bytes, pos, 1) || !count_is(bytes, pos, callable) -> false,
+        !byte_is(bytes, pos, 1) -> false,
+        _ -> {
+            let package: |cursor|::TakeRangeResult = |cursor|::cursor_take(bytes, pos, 32);
+            transition {
+                !package.ok || !nonzero(bytes, package.start, package.end) -> false,
+                // Product eligible, carries checked body, no type parameters.
+                !byte_is(bytes, pos, 1) || !byte_is(bytes, pos, 1) || !count_is(bytes, pos, 0) -> false,
+                !byte_is(bytes, pos, 1) -> false,
+                _ -> evaluation(bytes, pos, callable, package)
+            }
+        }
+    }
+}
+
+machine evaluation(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    callable: u32,
+    package: |cursor|::TakeRangeResult
+) -> bool
+    terminates?
+{
+    mutable rr: |record|::WireReader = |record|::WireReader { offset: pos.offset };
+    let name: |record|::ReadSpanResult = |record|::read_string_span(@mutable rr, bytes);
+    pos.offset = rr.offset;
+    transition {
+        name.status != |error|::CODEC_OK || !matches_identity(bytes, callable, name) -> false,
+        // Compiler-evaluation declaration custody is Package(Some(key)).
+        !byte_is(bytes, pos, 1) || !byte_is(bytes, pos, 1) -> false,
+        _ -> {
+            let owner: |cursor|::TakeRangeResult = |cursor|::cursor_take(bytes, pos, 32);
+            owner.ok && same(bytes, package.start, owner.start, 32) && count_is(bytes, pos, 0) && byte_is(bytes, pos, 0) && byte_is(bytes, pos, 0)
+                && byte_is(bytes, pos, 1) && byte_is(bytes, pos, 0) && byte_is(bytes, pos, 0) && byte_is(bytes, pos, 0) && byte_is(bytes, pos, 1)
+                && count_is(bytes, pos, 0) && byte_is(bytes, pos, 1) && count_is(bytes, pos, 0)
+        }
+    }
+}
+
+machine matches_identity(
+    bytes: @[u8],
+    index: u32,
+    name: |record|::ReadSpanResult
+) -> bool
+    terminates?
+{
+    // PSITERM header (12), present tagged machine (10), identity count (4).
+    mutable rr: |record|::WireReader = |record|::WireReader { offset: 26 };
+    find_text(bytes, @mutable rr, index, name)
+}
+machine find_text(
+    bytes: @[u8],
+    rr: @mutable |record|::WireReader,
+    index: u32,
+    expected: |record|::ReadSpanResult
+) -> bool
+    terminates?
+{
+    let name: |record|::ReadSpanResult = |record|::read_string_span(rr, bytes);
+    transition {
+        name.status != |error|::CODEC_OK -> false,
+        index == 0 -> (name.len == expected.len && same(bytes, name.start, expected.start, name.len)),
+        _ -> find_text(bytes, rr, index - 1, expected)
+    }
+}
+machine same(
+    bytes: @[u8],
+    a: u64,
+    b: u64,
+    left: u64
+) -> bool
+    terminates?
+{
+    transition {
+        left == 0 -> true,
+        a >= bytes.length || b >= bytes.length || bytes[a] != bytes[b] -> false,
+        _ -> same(bytes, a + 1, b + 1, left - 1)
+    }
+}
+machine nonzero(
+    bytes: @[u8],
+    at: u64,
+    end: u64
+) -> bool
+    terminates?
+{
+    transition {
+        at >= end || at >= bytes.length -> false,
+        bytes[at] != 0 -> true,
+        _ -> nonzero(bytes, at + 1, end)
+    }
+}
+
+machine scope_plan(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    machine: u64
+) -> bool
+    terminates?
+{
+    // Association, obligation/recipe flags, and a selected machine with no
+    // state, binder, or dynamic-realization dependencies.
+    count_is(bytes, pos, 1) && count_is(bytes, pos, 1) && byte_is(bytes, pos, 1) && id_is(bytes, pos, machine) && byte_is(bytes, pos, 0) && byte_is(
+        bytes,
+        pos,
+        0
+    ) && count_is(bytes, pos, 1) && count_is(bytes, pos, 1) && empty_lists(bytes, pos, 3) && byte_is(bytes, pos, 1)
+        // No declaration dependencies. Its sole selected declaration is 1.
+        && count_is(bytes, pos, 0) && count_is(bytes, pos, 1) && count_is(bytes, pos, 1) && empty_lists(bytes, pos, 2)
+        // One call summary with no calls or cleanup, recursion or pending evaluations.
+        && count_is(bytes, pos, 1) && count_is(bytes, pos, 1) && empty_lists(bytes, pos, 4)
+}
+
+machine isolated_catalogs(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    machine: u64
+) -> bool
+    terminates?
+{
+    // Structural declarations, services and root reach, access declarations,
+    // boundary contracts/providers and opaque representations.
+    empty_lists(bytes, pos, 4) && empty_lists(bytes, pos, 3) && empty_lists(bytes, pos, 4) && empty_lists(bytes, pos, 9)
+        // One unoptimized behavior row with no observable effect.
+        && count_is(bytes, pos, 1) && id_is(bytes, pos, machine) && count_is(bytes, pos, 0) && empty_lists(bytes, pos, 3)
+        // One machine envelope, empty reach and invocation lists, terminating
+        // without premises. No boundary or declaration envelopes.
+        && empty_lists(bytes, pos, 2) && count_is(bytes, pos, 1) && byte_is(bytes, pos, 1) && id_is(bytes, pos, machine) && empty_lists(bytes, pos, 2)
+        && byte_is(bytes, pos, 0) && byte_is(bytes, pos, 0) && byte_is(bytes, pos, 1) && count_is(bytes, pos, 0) && empty_lists(bytes, pos, 2)
+        // Float facts, proposition and proof rows, suspension and crash rows,
+        // declaration contracts, then the sole machine.
+        && empty_lists(bytes, pos, 16) && count_is(bytes, pos, 1)
+}
+
+// Consume the eleven counted catalogs that follow the machines in the supported
+// scalar shape. The absence of all rows and an exact EOF are significant.
+public machine complete_tail(
+    bytes: @[u8],
+    first: u64
+) -> bool
+    terminates?
+{
+    mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: first };
+    // Target applications and native nominal layouts, boundary demands,
+    // callbacks, interrupts, provider applications, task activations, package
+    // schemas/openings/sites, and assembly linear disposals, in wire order.
+    empty_lists(bytes, @mutable pos, 2) && empty_lists(bytes, @mutable pos, 5) && empty_lists(bytes, @mutable pos, 3) && empty_lists(bytes, @mutable pos, 1)
+        && pos.offset == bytes.length
+}
+
+// Resolve the saved declaration's canonical type identities once. Non-scalar
+// names can occur anywhere in the intern table and receive width zero.
+public machine fixed_unsigned_widths(
+    bytes: @[u8],
+    count: u64,
+    out: @mutable [u16]
+) -> bool
+    terminates?
+{
+    mutable rr: |record|::WireReader = |record|::WireReader { offset: 26 };
+    transition count <= out.length {
+        true -> widths(bytes, @mutable rr, count, out, 0),
+        _ -> false
+    }
+}
+
+machine widths(
+    bytes: @[u8],
+    rr: @mutable |record|::WireReader,
+    count: u64,
+    out: @mutable [u16],
+    i: u64
+) -> bool
+    terminates?
+{
+    transition {
+        i == count -> true,
+        i >= out.length -> false,
+        _ -> {
+            let row: |record|::ReadSpanResult = |record|::read_string_span(rr, bytes);
+            transition {
+                row.status != |error|::CODEC_OK || row.start > bytes.length || row.len > bytes.length - row.start -> false,
+                _ -> {
+                    out[i] = unsigned_width(@bytes[row.start..row.start + row.len]);
+                    widths(bytes, rr, count, out, i + 1)
+                }
+            }
+        }
+    }
+}
+
+machine unsigned_width(
+    text: @[u8]
+) -> u16
+    terminates?
+{
+    let prefix: [u8; 33] = "named(name(compiler-type\\(atom\\(u";
+    let suffix: [u8; 6] = "\\)\\)))";
+    transition {
+        text.length != 40 && text.length != 41 -> 0,
+        !piece(text, 0, @prefix[..], 0) || !piece(text, text.length - 6, @suffix[..], 0) -> 0,
+        text[33] < 49 || text[33] > 57 -> 0,
+        text.length == 40 -> ((text[33] - 48) as u16),
+        text[34] < 48 || text[34] > 57 -> 0,
+        _ -> {
+            let value: u16 = ((text[33] - 48) as u16) * 10 + ((text[34] - 48) as u16);
+            match value <= 64 {
+                true -> value,
+                _ -> 0
+            }
+        }
+    }
+}
+
+machine piece(
+    text: @[u8],
+    at: u64,
+    pattern: @[u8],
+    i: u64
+) -> bool
+    terminates?
+{
+    transition {
+        i == pattern.length -> true,
+        at >= text.length || i >= pattern.length || text[at] != pattern[i] -> false,
+        _ -> piece(text, at + 1, pattern, i + 1)
+    }
+}

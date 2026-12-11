@@ -3,6 +3,7 @@ use {wire}/digest_encoder.omg as de;
 use {psi_optimization_selections}/optimization_selections.omg as optsel;
 use loading_and_sections.omg as wire;
 use semantic_prefix.omg as prefix;
+use scalar_module_declarations.omg as scalar_scope;
 use observation_profile.omg as obs;
 use verification.omg as ver;
 
@@ -494,4 +495,30 @@ public machine test_semantic_prefix()
             _ -> false
         }
     );
+}
+
+public machine test_scalar_type_identity_and_trailing_catalogs()
+    satisfies PsiArtifactWireTests::run
+    crashes? Trap
+    terminates?
+{
+    // Present machine, two identities, empty sentinel, then canonical u32.
+    mutable encoded: [u8; 75] = "PSITERM\0A\x01\x8F\0\x01\x01\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x29\0\0\0named(name(compiler-type\\(atom\\(u32\\)\\)))";
+    mutable widths: [u16; 2];
+    require_true(|scalar_scope|::fixed_unsigned_widths(@encoded[..], 2, @mutable widths[..]));
+    require_true(widths[0] == 0 && widths[1] == 32);
+    encoded[67] = 54;
+    encoded[68] = 53;
+    require_true(|scalar_scope|::fixed_unsigned_widths(@encoded[..], 2, @mutable widths[..]));
+    require_true(widths[1] == 0);
+    require_true(!|scalar_scope|::fixed_unsigned_widths(@encoded[0..74], 2, @mutable widths[..]));
+    require_true(!|scalar_scope|::fixed_unsigned_widths(@encoded[..], 2, @mutable widths[0..1]));
+
+    mutable trailer: [u8; 45];
+    require_true(|scalar_scope|::complete_tail(@trailer[0..44], 0));
+    require_true(|scalar_scope|::complete_tail(@trailer[..], 1));
+    require_true(!|scalar_scope|::complete_tail(@trailer[..], 0));
+    require_true(!|scalar_scope|::complete_tail(@trailer[0..43], 0));
+    trailer[40] = 1;
+    require_true(!|scalar_scope|::complete_tail(@trailer[0..44], 0));
 }

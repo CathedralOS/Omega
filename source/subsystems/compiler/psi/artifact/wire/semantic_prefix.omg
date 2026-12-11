@@ -8,7 +8,7 @@ use {wire}/cursor.omg;
 use {wire}/fnv1a.omg as fnv;
 use loading_and_sections.omg as loading;
 
-public data CallableEntry {
+public data CallableEntry [copy] {
     case None;
     case Machine(id: u64);
     case Boundary(id: u64);

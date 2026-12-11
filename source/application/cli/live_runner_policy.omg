@@ -43,6 +43,12 @@ use {system}/filesystem_host.omg as fshost;
 use {system}/stderr.omg as stderr_svc;
 use {system}/time_host.omg;
 use cli/live_runner_helpers.omg as lr_hlp;
+use cli/saved_psi_inspection.omg as saved;
+use cli/scalar_psi_report.omg as report;
+use {psi_artifact_codec}/scalar_inspection.omg as inspect;
+use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
+use {psi_artifact_codec}/inspection_records.omg as records;
+use {system}/virtual_memory.omg as vm;
 
 public machine handle_check(
     path: @[u8],
@@ -2432,59 +2438,84 @@ public machine os_handle_psi_inspect_artifact(
     plan: @|cli_spec|::SpecCliPlan
 ) -> i32
     blocks?
-    reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    reaches |vm|::OsPageMemory + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::FilesystemMetadataQuery
     terminates?
+    crashes? Trap
+    crashes? Abort
 {
-    mutable psi_buf: |pw_cod|::PsiBuffer;
-    mutable pm: |pw_cod|::PsiModule;
     transition |bytes|::no_nul(art_path) {
-        true -> blocks? read_art(art_path, plan, @mutable psi_buf, @mutable pm),
-        _ -> {
-            |lr_hlp|::report_err_simple("psi inspect", art_path, "artifact path contains NUL");
-            1
-        }
+        true -> blocks? read_art(art_path, plan),
+        _ -> reject(art_path, "artifact path contains NUL")
     }
+
     machine read_art(
         art_path: @[u8],
-        plan: @|cli_spec|::SpecCliPlan,
-        psi_buf: @mutable |pw_cod|::PsiBuffer,
-        pm: @mutable |pw_cod|::PsiModule
+        plan: @|cli_spec|::SpecCliPlan
     ) -> i32
         requires |bytes|::no_nul(art_path)
         blocks?
-        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        reaches |vm|::OsPageMemory + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::FilesystemMetadataQuery
         terminates?
+        crashes? Trap
+        crashes? Abort
     {
-        let io_res: |fs|::IoResult = blocks? |cli|::cli_host_read_file(art_path as + |fshost|::Path, @mutable psi_buf.bytes[..], |psi|::PSI_MAX_BYTES);
-        transition io_res {
-            |fs|::IoResult::Ok { count } -> check_len(art_path, plan, count, psi_buf, pm),
-            _ -> {
-                |lr_hlp|::report_err_simple("psi inspect", art_path, "cannot read .psi artifact");
-                1
-            }
+        mutable psi_buf: |pw_cod|::PsiBuffer;
+        mutable parameters: [|scalar|::ScalarValue; 1024];
+        mutable operations: [|scalar|::ScalarOperation; 2048];
+        let input: |saved|::SavedInput = blocks? |saved|::read(
+            art_path as + |fshost|::Path,
+            plan.has_max_psi_in,
+            plan.max_psi_input_bytes,
+            @mutable psi_buf.bytes[..],
+            @mutable parameters[..],
+            @mutable operations[..]
+        );
+        match input {
+            |saved|::SavedInput::InterpreterModule { used } -> {
+                mutable pm: |pw_cod|::PsiModule;
+                match used <= |psi|::PSI_MAX_BYTES {
+                    true -> decode_and_print(art_path, plan, used, @mutable psi_buf, @mutable pm),
+                    _ -> reject(art_path, "invalid interpreter module")
+                }
+            },
+            |saved|::SavedInput::Saved { inspection } ->
+                match inspection {
+                    |inspect|::Inspection::Scalar { machine as id, body, fingerprint as fp } -> {
+                        transition {
+                            plan.emit_obs_profile || plan.verify_obs_profile -> reject(art_path, "observation profile unavailable for saved scalar Psi"),
+                            body.parameter_count <= parameters.length && body.operation_count <= operations.length -> {
+                                |report|::write(id, body, @parameters[..], @operations[..], @fp);
+                                0
+                            },
+                            _ -> reject(art_path, "saved Psi exceeds inspector resources")
+                        }
+                    },
+                    |inspect|::Inspection::UnsupportedShape -> reject(art_path, "unsupported or invalid saved Psi module"),
+                    |inspect|::Inspection::RecordRefusal { reason } ->
+                        match reason {
+                            |records|::InspectionRecords::InvalidEnvelope -> reject(art_path, "invalid saved Psi envelope"),
+                            |records|::InspectionRecords::InvalidSemanticPrefix -> reject(art_path, "invalid semantic module header or identities"),
+                            |records|::InspectionRecords::InvalidOptimization -> reject(art_path, "invalid Psi optimization record"),
+                            |records|::InspectionRecords::InvalidDeclarations -> reject(art_path, "invalid Psi publication declarations"),
+                            |records|::InspectionRecords::InvalidEvidence -> reject(art_path, "invalid Psi operation evidence"),
+                            |records|::InspectionRecords::ResourceLimit -> reject(art_path, "saved Psi exceeds inspector resources"),
+                            |records|::InspectionRecords::PendingModuleValidation { layout as _ } -> reject(art_path, "incomplete saved Psi validation")
+                        }
+                },
+            |saved|::SavedInput::TooLarge -> reject(art_path, ".psi artifact exceeds --max-psi-input-bytes"),
+            |saved|::SavedInput::NoMemory -> reject(art_path, "cannot allocate saved Psi input"),
+            _ -> reject(art_path, "cannot read .psi artifact")
         }
     }
-    machine check_len(
-        art_path: @[u8],
-        plan: @|cli_spec|::SpecCliPlan,
-        count: u64,
-        psi_buf: @mutable |pw_cod|::PsiBuffer,
-        pm: @mutable |pw_cod|::PsiModule
+    machine reject(
+        path: @[u8],
+        message: @[u8]
     ) -> i32
-        reaches |process_authority|::StandardOutput + |process_authority|::StandardError
+        reaches |process_authority|::StandardError
         terminates?
     {
-        transition {
-            count > |psi|::PSI_MAX_BYTES -> {
-                |lr_hlp|::report_err_simple("psi inspect", art_path, ".psi artifact exceeds buffer capacity");
-                1
-            },
-            plan.has_max_psi_in && count > plan.max_psi_input_bytes -> {
-                |lr_hlp|::report_err_simple("psi inspect", art_path, ".psi artifact exceeds --max-psi-input-bytes");
-                1
-            },
-            _ -> decode_and_print(art_path, plan, count, psi_buf, pm)
-        }
+        |lr_hlp|::report_err_simple("psi inspect", path, message);
+        1
     }
     machine decode_and_print(
         art_path: @[u8],

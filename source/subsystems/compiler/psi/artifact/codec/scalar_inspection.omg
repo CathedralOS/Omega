@@ -1,0 +1,153 @@
+// Close the single-machine, unqualified unsigned scalar subset for inspection.
+use {psi_artifact_wire}/scalar_module_declarations.omg as scope;
+use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
+use {psi_artifact_wire}/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/loading_and_sections.omg as loading;
+use {psi_publication_records}/published_entry.omg as publication;
+use inspection_records.omg as records;
+use closed_module.omg as closed;
+
+public data Inspection {
+    case Scalar(machine: u64, body: |scalar|::ScalarBodyResult, fingerprint: [u8; 32]);
+    case RecordRefusal(reason: |records|::InspectionRecords);
+    case UnsupportedShape;
+}
+
+public machine read(
+    bytes: @[u8],
+    limits: |closed|::PsiLoadLimits,
+    parameters: @mutable [|scalar|::ScalarValue],
+    operations: @mutable [|scalar|::ScalarOperation]
+) -> Inspection
+    terminates?
+{
+    mutable ids: [|prefix|::IdentitySlot; 8192];
+    mutable declaration_scratch: [u8; 65536];
+    mutable metadata: |publication|::PublishedEntryMetadata;
+    match |records|::read_with_metadata(bytes, limits, @mutable ids[..], @mutable declaration_scratch[..], @mutable metadata) {
+        |records|::InspectionRecords::PendingModuleValidation { layout } -> {
+            let start: u64 = layout.sections.semantic_start;
+            let len: u64 = layout.sections.semantic_len;
+            transition {
+                start > bytes.length || len > bytes.length - start -> Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidEnvelope },
+                layout.sections.has_debug || layout.seal_count != 0 -> Inspection::UnsupportedShape,
+                _ ->
+                    match layout.entry {
+                        |prefix|::CallableEntry::Machine { id } -> close_scalar(@bytes[start..start + len], layout, @metadata, id, parameters, operations),
+                        _ -> Inspection::UnsupportedShape
+                    }
+            }
+        },
+        reason -> Inspection::RecordRefusal { reason: reason }
+    }
+}
+
+machine close_scalar(
+    bytes: @[u8],
+    layout: |records|::RecordLayout,
+    metadata: @|publication|::PublishedEntryMetadata,
+    machine: u64,
+    parameters: @mutable [|scalar|::ScalarValue],
+    operations: @mutable [|scalar|::ScalarOperation]
+) -> Inspection
+    terminates?
+{
+    mutable types: [u32; 1024];
+    mutable widths: [u16; 4096];
+    let known: [u64; 1] = [machine];
+    let empty: [u32; 1] = [0u32];
+    transition {
+        bytes.length == 0 -> Inspection::UnsupportedShape,
+        !within_work(layout.work, bytes.length, parameters.length, operations.length) ->
+            Inspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+        layout.identity_count > widths.length -> Inspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+        _ ->
+            match |scope|::read(bytes, layout.next_semantic_table, layout.identity_count, machine, @mutable types[..]) {
+                |scope|::ScalarDeclarationResult::Located { layout as decl } -> {
+                    let body: |scalar|::ScalarBodyResult = |scalar|::read(
+                        bytes,
+                        decl.machine_start,
+                        machine,
+                        decl.declaration_start,
+                        decl.declaration_end,
+                        @mutable types[..],
+                        parameters,
+                        operations
+                    );
+                    let result_index: u64 = decl.result_type as u64;
+                    transition {
+                        !body.ok || !|scope|::complete_tail(bytes, body.next_offset) -> Inspection::UnsupportedShape,
+                        body.parameter_count != decl.parameter_count || body.parameter_count > parameters.length || body.operation_count > operations.length ->
+                            Inspection::UnsupportedShape,
+                        !|scope|::fixed_unsigned_widths(bytes, layout.identity_count, @mutable widths[..]) -> Inspection::UnsupportedShape,
+                        result_index >= widths.length || widths[result_index] != body.result.width -> Inspection::UnsupportedShape,
+                        !matching_parameters(@types[..], @widths[..], parameters, body.parameter_count, 0) -> Inspection::UnsupportedShape,
+                        layout.sections.has_publication && !|publication|::pub_validate_declarations(metadata, @empty[0..0], @empty[0..0], @known[..]) ->
+                            Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidDeclarations },
+                        _ -> Inspection::Scalar {
+                                machine: machine,
+                                body: body,
+                                fingerprint: layout.semantic_identity.program_fingerprint
+                            }
+                    }
+                },
+                _ -> Inspection::UnsupportedShape
+            }
+    }
+}
+
+// Four linear scans cover identity resolution, declarations and contract
+// comparison. Each parameter or operation carries a 20-byte value declaration.
+// Only their rows take part in pairwise comparisons for duplicate definitions,
+// operation identities and pairs of operands.
+machine within_work(
+    work: |loading|::LoadAccount,
+    bytes: u64,
+    parameters: u64,
+    operations: u64
+) -> bool {
+    transition work.used <= work.limit {
+        true -> {
+            let remaining: u64 = work.limit - work.used;
+            let max_in_payload: u64 = bytes / 20;
+            let max_capacity: u64 = match parameters > operations {
+                true -> parameters,
+                _ -> operations
+            };
+            let side: u64 = match max_in_payload < max_capacity {
+                true -> max_in_payload,
+                _ -> max_capacity
+            };
+            // Half the remaining work covers four scans. At most twice 'side'
+            // rows can participate in four pairwise lookups apiece.
+            transition {
+                bytes > remaining / 8 -> false,
+                side == 0 -> true,
+                _ -> (side <= (remaining / 32) / side)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine matching_parameters(
+    types: @[u32],
+    widths: @[u16],
+    values: @[|scalar|::ScalarValue],
+    count: u64,
+    i: u64
+) -> bool
+    terminates?
+{
+    transition {
+        i == count -> true,
+        i >= types.length || i >= values.length -> false,
+        _ -> {
+            let index: u64 = types[i] as u64;
+            transition {
+                index >= widths.length || widths[index] != values[i].width -> false,
+                _ -> matching_parameters(types, widths, values, count, i + 1)
+            }
+        }
+    }
+}

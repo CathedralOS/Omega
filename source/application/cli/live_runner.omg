@@ -18,7 +18,8 @@ use {system}/console.omg;
 use {system}/filesystem.omg as fs;
 use {system}/filesystem_host.omg as fshost;
 use {system}/stderr.omg as stderr_svc;
-use {system}/time_host.omg as time_host;
+use {system}/time_host.omg;
+use {system}/virtual_memory.omg as vm;
 use cli/live_runner_helpers.omg as lr_hlp;
 use cli/live_runner_policy.omg as lr_pol;
 use cli/live_runner_stream.omg as lr_stm;
@@ -28,18 +29,12 @@ public machine run_cli_loop(
     first_line: @[u8],
     first_len: u64,
     first_eof: bool
-) requires first_len <= first_line.length
-blocks?
-terminates?
-reaches |process_exit|::ProcessExit
-      + |process_authority|::StandardInput
-      + |process_authority|::StandardOutput
-      + |fsauth|::FilesystemContentRead
-      + |fsauth|::FilesystemContentWrite
-      + |fsauth|::FilesystemMetadataQuery
-      + |fsauth|::FilesystemMetadataMutation
-      + |fsauth|::FilesystemNamespaceMutation
-      + |fsauth|::DirectoryEnumeration {
+)
+    requires first_len <= first_line.length
+    blocks?
+    terminates?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+{
     mutable ts: |lex|::TokenStream;
     mutable prog: |pops|::ProgramArena;
     mutable ir: |fir|::FlatIR;
@@ -60,17 +55,11 @@ reaches |process_exit|::ProcessExit
         prog: @mutable |pops|::ProgramArena,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState
-    ) blocks?
-    terminates?
-    reaches |process_exit|::ProcessExit
-          + |process_authority|::StandardInput
-          + |process_authority|::StandardOutput
-          + |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataQuery
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation
-          + |fsauth|::DirectoryEnumeration {
+    )
+        blocks?
+        terminates?
+        reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    {
         let rr: |console|::LineReadResult = blocks? |console|::Console::read_line(@mutable line_buf[..]);
         transition rr {
             |console|::LineReadResult::LineComplete { count } -> blocks? handle_more(line_buf, count, false, src_buf, ts, prog, ir, cs),
@@ -89,18 +78,15 @@ reaches |process_exit|::ProcessExit
         prog: @mutable |pops|::ProgramArena,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState
-    ) blocks?
-    terminates?
-    reaches |process_exit|::ProcessExit
-          + |process_authority|::StandardInput
-          + |process_authority|::StandardOutput
-          + |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataQuery
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation
-          + |fsauth|::DirectoryEnumeration {
-        let len: u64 = match count <= 512 { true -> count, _ -> 512 };
+    )
+        blocks?
+        terminates?
+        reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    {
+        let len: u64 = match count <= 512 {
+            true -> count,
+            _ -> 512
+        };
         blocks? |lr_stm|::process_line(@line_buf[..], len, src_buf, ts, prog, ir, cs);
         transition is_eof {
             true -> done(),
@@ -116,24 +102,21 @@ reaches |process_exit|::ProcessExit
         prog: @mutable |pops|::ProgramArena,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState
-    ) blocks?
-    terminates?
-    reaches |process_exit|::ProcessExit
-          + |process_authority|::StandardInput
-          + |process_authority|::StandardOutput
-          + |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataQuery
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation
-          + |fsauth|::DirectoryEnumeration {
+    )
+        blocks?
+        terminates?
+        reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    {
         transition count > 0 {
             true -> blocks? handle_more(line_buf, count, true, src_buf, ts, prog, ir, cs),
             _ -> done()
         }
     }
 
-    machine done() reaches |process_exit|::ProcessExit terminates? {
+    machine done()
+        reaches |process_exit|::ProcessExit
+        terminates?
+    {
         |process_exit|::ProcessExit::exit_process(0);
     }
 }
@@ -142,15 +125,24 @@ reaches |process_exit|::ProcessExit
 
 // Slot zero names the executable. Each subsequent slot is one argument,
 // including an empty argument or a path containing whitespace.
-public machine read_os_argv(out_av: @mutable |cli_spec|::CliArgv) -> bool
-reaches |process_authority|::ProcessArguments
-terminates? {
+public machine read_os_argv(
+    out_av: @mutable |cli_spec|::CliArgv
+) -> bool
+    reaches |process_authority|::ProcessArguments
+    terminates?
+{
     |cli_spec|::argv_reset(out_av);
     mutable bytes: [u8; 2048];
     read_next(out_av, @mutable bytes, 1)
 
-    machine read_next(av: @mutable |cli_spec|::CliArgv, bytes: @mutable [u8; 2048], index: u64) -> bool
-    reaches |process_authority|::ProcessArguments terminates? {
+    machine read_next(
+        av: @mutable |cli_spec|::CliArgv,
+        bytes: @mutable [u8; 2048],
+        index: u64
+    ) -> bool
+        reaches |process_authority|::ProcessArguments
+        terminates?
+    {
         let item: |args_svc|::ArgumentRead = |args_svc|::ProcessArgumentReader::read_argument(index, @mutable bytes[..]);
         transition item {
             |args_svc|::ArgumentRead::End -> true,
@@ -159,17 +151,31 @@ terminates? {
         }
     }
 
-    machine store(av: @mutable |cli_spec|::CliArgv, bytes: @mutable [u8; 2048], index: u64, length: u64) -> bool
-    reaches |process_authority|::ProcessArguments terminates? {
+    machine store(
+        av: @mutable |cli_spec|::CliArgv,
+        bytes: @mutable [u8; 2048],
+        index: u64,
+        length: u64
+    ) -> bool
+        reaches |process_authority|::ProcessArguments
+        terminates?
+    {
         transition index <= 32 && length <= bytes.length {
             true -> append(av, bytes, index, length),
             _ -> false
         }
     }
 
-    machine append(av: @mutable |cli_spec|::CliArgv, bytes: @mutable [u8; 2048], index: u64, length: u64) -> bool
-    requires index <= 32, length <= bytes.length
-    reaches |process_authority|::ProcessArguments terminates? {
+    machine append(
+        av: @mutable |cli_spec|::CliArgv,
+        bytes: @mutable [u8; 2048],
+        index: u64,
+        length: u64
+    ) -> bool
+        requires index <= 32, length <= bytes.length
+        reaches |process_authority|::ProcessArguments
+        terminates?
+    {
         let stored: bool = |cli_spec|::argv_push(av, @bytes[0..length]);
         transition stored {
             true -> read_next(av, bytes, index + 1),
@@ -187,17 +193,11 @@ machine os_exec_with_file(
     out_path: @[u8],
     budget: u64
 ) -> i32
-requires true
-blocks?
-reaches |process_authority|::StandardOutput
-      + |process_authority|::StandardError
-      + |fsauth|::FilesystemContentRead
-      + |fsauth|::FilesystemContentWrite
-      + |fsauth|::FilesystemMetadataQuery
-      + |fsauth|::FilesystemMetadataMutation
-      + |fsauth|::FilesystemNamespaceMutation
-      + |fsauth|::DirectoryEnumeration
-      + |time_host|::TimeHost terminates? {
+    requires true
+    blocks?
+    reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost
+    terminates?
+{
     mutable pool: |pl_pool|::ProjectPool;
     mutable ts: |lex|::TokenStream;
     mutable prog: |pops|::ProgramArena;
@@ -216,14 +216,16 @@ reaches |process_authority|::StandardOutput
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> i32
-    requires |bytes|::no_nul(path)
-    blocks?
-    reaches |process_authority|::StandardError
-          + |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation terminates? {
-        let io_res: |fs|::IoResult = blocks? |cli|::cli_host_read_file(path as + |fshost|::Path, @mutable pool.buf[0..|lr_hlp|::CLI_SRC_CAP], |lr_hlp|::CLI_SRC_CAP);
+        requires |bytes|::no_nul(path)
+        blocks?
+        reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        terminates?
+    {
+        let io_res: |fs|::IoResult = blocks? |cli|::cli_host_read_file(
+            path as + |fshost|::Path,
+            @mutable pool.buf[0..|lr_hlp|::CLI_SRC_CAP],
+            |lr_hlp|::CLI_SRC_CAP
+        );
         transition io_res {
             |fs|::IoResult::Ok { count } -> parse_len(path, pool, count, ts, prog),
             _ -> {
@@ -240,7 +242,9 @@ reaches |process_authority|::StandardOutput
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> i32
-    reaches |process_authority|::StandardError terminates? {
+        reaches |process_authority|::StandardError
+        terminates?
+    {
         transition count <= |lr_hlp|::CLI_SRC_CAP {
             true -> |lr_stm|::os_handle_source_parse_leaf(path, @pool.buf[0..count], ts, prog),
             _ -> {
@@ -260,37 +264,40 @@ reaches |process_authority|::StandardOutput
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> i32
-    blocks?
-    reaches |process_authority|::StandardOutput
-          + |process_authority|::StandardError
-          + |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataQuery
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation
-          + |fsauth|::DirectoryEnumeration
-          + |time_host|::TimeHost terminates? {
+        blocks?
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost
+        terminates?
+    {
         let t_start: u64 = |time_host|::TimeHost::monotonic_ticks();
         mutable sidx: |pops|::StreamDeclIndex;
         let multi_tgt_req: bool = |cli_spec|::count_target_mask(plan.target_mask) > 1;
-        let load_tgt: u8 = match multi_tgt_req || plan.cmd == |cli_spec|::SCMD_CHECK { true -> |cli|::TGT_NONE, _ -> plan.target };
-        let loaded: bool = blocks? |loader|::load_project_from_disk_for_target(
-            path, load_tgt, false, pool, ts, prog, @mutable sidx
-        );
+        let load_tgt: u8 = match multi_tgt_req || plan.cmd == |cli_spec|::SCMD_CHECK {
+            true -> |cli|::TGT_NONE,
+            _ -> plan.target
+        };
+        let loaded: bool = blocks? |loader|::load_project_from_disk_for_target(path, load_tgt, false, pool, ts, prog, @mutable sidx);
         let load_us: u64 = |lr_hlp|::elapsed_us_since(t_start);
-        let use_stream_p2: bool = loaded && pool.streaming_mode
-            && (plan.cmd == |cli_spec|::SCMD_CHECK
-                || plan.cmd == |lr_hlp|::SCMD_LOCAL_SCAN
-                || (plan.cmd == |cli_spec|::SCMD_BUILD && !plan.emit_psi && !plan.compare_tests));
+        let use_stream_p2: bool = loaded && pool.streaming_mode && (plan.cmd == |cli_spec|::SCMD_CHECK || plan.cmd == |lr_hlp|::SCMD_LOCAL_SCAN
+            || (plan.cmd == |cli_spec|::SCMD_BUILD && !plan.emit_psi && !plan.compare_tests));
         let admitted: bool = loaded && (plan.cmd == |lr_hlp|::SCMD_LOCAL_SCAN || |loader|::admit_declarations(pool, prog));
         let rc: i32 = match admitted && pool.len <= |loader|::POOL_CAP {
             true -> blocks? run_loaded_project(av, plan, path, out_path, budget, use_stream_p2, t_start, load_us, pool, @mutable sidx, ts, prog),
             _ -> {
                 match pool.streaming_mode {
                     true -> report_stream_summary(pool, true),
-                    _ -> {}
+                    _ -> {
+                    }
                 };
-                |lr_pol|::report_load_fail_pool(path, pool, match loaded && !admitted { true -> |loader|::LOAD_ERR_MATHEMATICAL_DECLARATION, false -> pool.err_stage }, ts, prog);
+                |lr_pol|::report_load_fail_pool(
+                    path,
+                    pool,
+                    match loaded && !admitted {
+                        true -> |loader|::LOAD_ERR_MATHEMATICAL_DECLARATION,
+                        false -> pool.err_stage
+                    },
+                    ts,
+                    prog
+                );
                 1
             }
         };
@@ -313,27 +320,25 @@ reaches |process_authority|::StandardOutput
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> i32
-    requires pool.len <= |loader|::POOL_CAP
-    blocks?
-    reaches |process_authority|::StandardOutput
-          + |process_authority|::StandardError
-          + |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataQuery
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation
-          + |time_host|::TimeHost terminates? {
+        requires pool.len <= |loader|::POOL_CAP
+        blocks?
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost
+        terminates?
+    {
         match pool.streaming_mode {
             true -> report_stream_summary(pool, false),
-            _ -> {}
+            _ -> {
+            }
         };
         match plan.verbose {
             true -> report_verbose_info(plan, path, out_path, pool),
-            _ -> {}
+            _ -> {
+            }
         };
         match plan.timings {
             true -> report_timings_load(pool, load_us),
-            _ -> {}
+            _ -> {
+            }
         };
         let t_cmd: u64 = |time_host|::TimeHost::monotonic_ticks();
         mutable pol: |lr_hlp|::BuildPolicyState;
@@ -347,15 +352,18 @@ reaches |process_authority|::StandardOutput
         let total_us: u64 = |lr_hlp|::elapsed_us_since(t_start);
         match plan.timings {
             true -> report_timings_done(plan, ver_rc, cmd_us, total_us),
-            _ -> {}
+            _ -> {
+            }
         };
         match plan.stats {
             true -> report_pipeline_stats(plan, pool, sidx, prog, ver_rc, load_us, cmd_us, total_us),
-            _ -> {}
+            _ -> {
+            }
         };
         match plan.dump_mask != 0 && ver_rc == 0 {
             true -> report_pipeline_dumps(plan, pool, sidx, prog),
-            _ -> {}
+            _ -> {
+            }
         };
         ver_rc
 
@@ -373,25 +381,24 @@ reaches |process_authority|::StandardOutput
             prog: @mutable |pops|::ProgramArena,
             pol: @mutable |lr_hlp|::BuildPolicyState
         ) -> i32
-        requires plen <= |loader|::POOL_CAP, pool.len <= |loader|::POOL_CAP
-        blocks?
-        reaches |process_authority|::StandardOutput
-              + |process_authority|::StandardError
-              + |fsauth|::FilesystemContentRead
-              + |fsauth|::FilesystemContentWrite
-              + |fsauth|::FilesystemMetadataQuery
-              + |fsauth|::FilesystemMetadataMutation
-              + |fsauth|::FilesystemNamespaceMutation
-              + |time_host|::TimeHost terminates? {
+            requires plen <= |loader|::POOL_CAP, pool.len <= |loader|::POOL_CAP
+            blocks?
+            reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost
+            terminates?
+        {
             match pool.streaming_mode {
                 true -> |loader|::materialize_stream_stubs(pool, @pool.buf[0..plen], prog, sidx, ts),
-                _ -> {}
+                _ -> {
+                }
             };
             let base_tgt: u8 = match plan.target == |cli|::TGT_NONE {
                 true -> |cli|::TGT_WINDOWS_X86_64,
                 _ -> plan.target
             };
-            let eff_tgt: u8 = match plan.cmd == |cli_spec|::SCMD_CHECK && pool.is_build && pool.bound_targets != 0 && !|loader|::project_pool_has_target_entry(pool, base_tgt) {
+            let eff_tgt: u8 = match plan.cmd == |cli_spec|::SCMD_CHECK && pool.is_build && pool.bound_targets != 0 && !|loader|::project_pool_has_target_entry(
+                    pool,
+                    base_tgt
+                ) {
                 true -> first_bound_target(pool.bound_targets, base_tgt),
                 _ -> base_tgt
             };
@@ -401,7 +408,16 @@ reaches |process_authority|::StandardOutput
             pol.is_build_entry = pool.is_build && plan.cmd == |cli_spec|::SCMD_CHECK;
             pol.floor_only = plan.floor_only;
             let pol_ok0: bool = blocks? |lr_pol|::load_build_policies_leaf(
-                path, pool, @pool.buf[0..plen], prog, sidx, pool.is_build, allow_sib, eff_tgt, ts, pol
+                path,
+                pool,
+                @pool.buf[0..plen],
+                prog,
+                sidx,
+                pool.is_build,
+                allow_sib,
+                eff_tgt,
+                ts,
+                pol
             );
             let pol_ok: bool = pol_ok0 && (!pool.streaming_mode || |lr_hlp|::check_stream_sidx_lookalikes(sidx, pol));
             transition {
@@ -417,7 +433,12 @@ reaches |process_authority|::StandardOutput
                 _ -> blocks? dispatch_loaded(av, plan, path, out_path, budget, pool, pol, ts, prog)
             }
         }
-        machine first_bound_target(mask: u8, fallback: u8) -> u8 terminates? {
+        machine first_bound_target(
+            mask: u8,
+            fallback: u8
+        ) -> u8
+            terminates?
+        {
             transition {
                 (mask & 2) != 0 -> |cli|::TGT_LINUX_X86_64,
                 (mask & 4) != 0 -> |cli|::TGT_LINUX_ARM64,
@@ -437,20 +458,26 @@ reaches |process_authority|::StandardOutput
         pool: @|pl_pool|::ProjectPool,
         rc: i32
     )
-    blocks?
-    reaches |process_authority|::StandardError
-          + |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        blocks?
+        reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        terminates?
+    {
         transition plan.report_len > 0 {
             true -> blocks? write_report_file_leaf(av, plan, path, pool, rc),
-            _ -> {}
+            _ -> {
+            }
         }
     }
 
-    machine report_verbose_info(plan: @|cli_spec|::SpecCliPlan, path: @[u8], out_path: @[u8], pool: @|pl_pool|::ProjectPool)
-    reaches |process_authority|::StandardError terminates? {
+    machine report_verbose_info(
+        plan: @|cli_spec|::SpecCliPlan,
+        path: @[u8],
+        out_path: @[u8],
+        pool: @|pl_pool|::ProjectPool
+    )
+        reaches |process_authority|::StandardError
+        terminates?
+    {
         |stderr_svc|::ErrorConsole::write("verbose: input=");
         |stderr_svc|::ErrorConsole::write(path);
         |stderr_svc|::ErrorConsole::write(" out=");
@@ -461,22 +488,47 @@ reaches |process_authority|::StandardOutput
         |lr_hlp|::write_err_u64(pool.total_source_bytes);
         |stderr_svc|::ErrorConsole::write(" pkgs=");
         |lr_hlp|::write_err_u64(pool.pkg_count);
-        match plan.floor_only { true -> |stderr_svc|::ErrorConsole::write(" floor_only=true"), _ -> {} };
-        match plan.verify { true -> |stderr_svc|::ErrorConsole::write(" verify=true"), _ -> {} };
-        match plan.disable_optimization { true -> |stderr_svc|::ErrorConsole::write(" opt=off"), _ -> {} };
+        match plan.floor_only {
+            true -> |stderr_svc|::ErrorConsole::write(" floor_only=true"),
+            _ -> {
+            }
+        };
+        match plan.verify {
+            true -> |stderr_svc|::ErrorConsole::write(" verify=true"),
+            _ -> {
+            }
+        };
+        match plan.disable_optimization {
+            true -> |stderr_svc|::ErrorConsole::write(" opt=off"),
+            _ -> {
+            }
+        };
         match plan.disable_opt_mask != 0 {
-            true -> { |stderr_svc|::ErrorConsole::write(" disable_opt_mask="); |lr_hlp|::write_err_u64(plan.disable_opt_mask); },
-            _ -> {}
+            true -> {
+                |stderr_svc|::ErrorConsole::write(" disable_opt_mask=");
+                |lr_hlp|::write_err_u64(plan.disable_opt_mask);
+            },
+            _ -> {
+            }
         };
         match plan.validator_mask != 0 {
-            true -> { |stderr_svc|::ErrorConsole::write(" validator_mask="); |lr_hlp|::write_err_u64(plan.validator_mask); },
-            _ -> {}
+            true -> {
+                |stderr_svc|::ErrorConsole::write(" validator_mask=");
+                |lr_hlp|::write_err_u64(plan.validator_mask);
+            },
+            _ -> {
+            }
         };
         |stderr_svc|::ErrorConsole::write_line("");
     }
 
-    machine report_timings_load(pool: @|pl_pool|::ProjectPool, load_us: u64)
-    reaches |process_authority|::StandardError terminates? {
+    machine report_timings_load(
+        pool: @|pl_pool|::ProjectPool,
+        load_us: u64
+    )
+        reaches |process_authority|::StandardError
+        terminates?
+    {
         |stderr_svc|::ErrorConsole::write("timings: stage=load files=");
         |lr_hlp|::write_err_u64(pool.file_count);
         |stderr_svc|::ErrorConsole::write(" bytes=");
@@ -492,8 +544,15 @@ reaches |process_authority|::StandardOutput
         |stderr_svc|::ErrorConsole::write_line("");
     }
 
-    machine report_timings_done(plan: @|cli_spec|::SpecCliPlan, rc: i32, cmd_us: u64, total_us: u64)
-    reaches |process_authority|::StandardError terminates? {
+    machine report_timings_done(
+        plan: @|cli_spec|::SpecCliPlan,
+        rc: i32,
+        cmd_us: u64,
+        total_us: u64
+    )
+        reaches |process_authority|::StandardError
+        terminates?
+    {
         |stderr_svc|::ErrorConsole::write("timings: stage=finish cmd=");
         |lr_hlp|::write_err_u64(plan.cmd as u64);
         |stderr_svc|::ErrorConsole::write(" status=");
@@ -517,8 +576,13 @@ reaches |process_authority|::StandardOutput
         cmd_us: u64,
         total_us: u64
     )
-    reaches |process_authority|::StandardError terminates? {
-        let decls: u64 = match pool.streaming_mode { true -> sidx.count, _ -> prog.decl_count };
+        reaches |process_authority|::StandardError
+        terminates?
+    {
+        let decls: u64 = match pool.streaming_mode {
+            true -> sidx.count,
+            _ -> prog.decl_count
+        };
         let kib_s: u64 = |pir|::pipeline_stats_throughput_kib_s(pool.total_source_bytes, total_us);
         let opt_off: bool = plan.disable_optimization || plan.floor_only;
         |stderr_svc|::ErrorConsole::write("stats: files=");
@@ -560,14 +624,26 @@ reaches |process_authority|::StandardOutput
         sidx: @|pops|::StreamDeclIndex,
         prog: @|pops|::ProgramArena
     )
-    reaches |process_authority|::StandardError terminates? {
-        let decls: u64 = match pool.streaming_mode { true -> sidx.count, _ -> prog.decl_count };
+        reaches |process_authority|::StandardError
+        terminates?
+    {
+        let decls: u64 = match pool.streaming_mode {
+            true -> sidx.count,
+            _ -> prog.decl_count
+        };
         let opt_off: bool = plan.disable_optimization || plan.floor_only;
         dump_fe(plan.dump_mask, pool.file_count, decls, prog);
         dump_be(plan.dump_mask, decls, opt_off);
 
-        machine dump_fe(mask: u32, files: u64, decls: u64, prog: @|pops|::ProgramArena)
-        reaches |process_authority|::StandardError terminates? {
+        machine dump_fe(
+            mask: u32,
+            files: u64,
+            decls: u64,
+            prog: @|pops|::ProgramArena
+        )
+            reaches |process_authority|::StandardError
+            terminates?
+        {
             match (mask & |pir|::DUMP_AST) != 0 {
                 true -> {
                     |stderr_svc|::ErrorConsole::write("dump[ast]: files=");
@@ -576,7 +652,8 @@ reaches |process_authority|::StandardOutput
                     |lr_hlp|::write_err_u64(decls);
                     |stderr_svc|::ErrorConsole::write_line("");
                 },
-                _ -> {}
+                _ -> {
+                }
             };
             match (mask & |pir|::DUMP_SYMBOLS) != 0 {
                 true -> {
@@ -586,7 +663,8 @@ reaches |process_authority|::StandardOutput
                     |lr_hlp|::write_err_u64(decls);
                     |stderr_svc|::ErrorConsole::write_line("");
                 },
-                _ -> {}
+                _ -> {
+                }
             };
             match (mask & |pir|::DUMP_TYPES) != 0 {
                 true -> {
@@ -596,7 +674,8 @@ reaches |process_authority|::StandardOutput
                     |lr_hlp|::write_err_u64(prog.param_count);
                     |stderr_svc|::ErrorConsole::write_line("");
                 },
-                _ -> {}
+                _ -> {
+                }
             };
             match (mask & |pir|::DUMP_SPECS) != 0 {
                 true -> {
@@ -606,19 +685,27 @@ reaches |process_authority|::StandardOutput
                     |lr_hlp|::write_err_u64(decls);
                     |stderr_svc|::ErrorConsole::write_line("");
                 },
-                _ -> {}
+                _ -> {
+                }
             };
         }
 
-        machine dump_be(mask: u32, decls: u64, opt_off: bool)
-        reaches |process_authority|::StandardError terminates? {
+        machine dump_be(
+            mask: u32,
+            decls: u64,
+            opt_off: bool
+        )
+            reaches |process_authority|::StandardError
+            terminates?
+        {
             match (mask & |pir|::DUMP_PSI) != 0 {
                 true -> {
                     |stderr_svc|::ErrorConsole::write("dump[psi]: decls=");
                     |lr_hlp|::write_err_u64(decls);
                     |stderr_svc|::ErrorConsole::write_line("");
                 },
-                _ -> {}
+                _ -> {
+                }
             };
             match (mask & |pir|::DUMP_CHECKED) != 0 {
                 true -> {
@@ -626,7 +713,8 @@ reaches |process_authority|::StandardOutput
                     |lr_hlp|::write_err_u64(decls);
                     |stderr_svc|::ErrorConsole::write_line(" verdict=ok");
                 },
-                _ -> {}
+                _ -> {
+                }
             };
             match (mask & |pir|::DUMP_PSI_OPT) != 0 {
                 true -> {
@@ -636,7 +724,8 @@ reaches |process_authority|::StandardOutput
                         _ -> |stderr_svc|::ErrorConsole::write_line("enabled")
                     };
                 },
-                _ -> {}
+                _ -> {
+                }
             };
             match (mask & |pir|::DUMP_PUBLISHED) != 0 {
                 true -> {
@@ -644,7 +733,8 @@ reaches |process_authority|::StandardOutput
                     |lr_hlp|::write_err_u64(decls);
                     |stderr_svc|::ErrorConsole::write_line("");
                 },
-                _ -> {}
+                _ -> {
+                }
             };
         }
     }
@@ -660,11 +750,14 @@ reaches |process_authority|::StandardOutput
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> i32
-    reaches |process_authority|::StandardError terminates? {
+        reaches |process_authority|::StandardError
+        terminates?
+    {
         let vrc: i32 = |lr_pol|::os_handle_check_loaded(path, src, entry_fid, entry_name_s, entry_name_l, pol, ts, prog);
         match (plan.verbose || plan.timings) && vrc == 0 {
             true -> |stderr_svc|::ErrorConsole::write_line("verify: ok"),
-            _ -> {}
+            _ -> {
+            }
         };
         vrc
     }
@@ -676,18 +769,20 @@ reaches |process_authority|::StandardOutput
         pool: @|pl_pool|::ProjectPool,
         rc: i32
     )
-    blocks?
-    reaches |process_authority|::StandardError
-          + |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        blocks?
+        reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        terminates?
+    {
         let rs: u64 = plan.report_start as u64;
         let rl: u64 = plan.report_len as u64;
-        let re: u64 = match rs <= 2048 && rl <= 2048 - rs { true -> rs + rl, _ -> 0 };
+        let re: u64 = match rs <= 2048 && rl <= 2048 - rs {
+            true -> rs + rl,
+            _ -> 0
+        };
         transition rl > 0 && rs <= re && re <= 2048 {
             true -> blocks? do_write_rep(@av.buf[rs..re], plan, path, pool, rc),
-            _ -> {}
+            _ -> {
+            }
         }
         machine do_write_rep(
             rpath: @[u8],
@@ -696,12 +791,10 @@ reaches |process_authority|::StandardOutput
             pool: @|pl_pool|::ProjectPool,
             rc: i32
         )
-        blocks?
-        reaches |process_authority|::StandardError
-              + |fsauth|::FilesystemContentRead
-              + |fsauth|::FilesystemContentWrite
-              + |fsauth|::FilesystemMetadataMutation
-              + |fsauth|::FilesystemNamespaceMutation terminates? {
+            blocks?
+            reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+            terminates?
+        {
             mutable rbuf: [u8; 512];
             mutable rlen: u64 = 0;
             rep_app(@mutable rbuf, @mutable rlen, "{\"status\":\"");
@@ -728,77 +821,163 @@ reaches |process_authority|::StandardOutput
             rep_app(@mutable rbuf, @mutable rlen, "}\n");
             transition |bytes|::no_nul(rpath) && rlen <= 512 {
                 true -> blocks? emit_rep(rpath, @rbuf[0..rlen]),
-                _ -> {}
+                _ -> {
+                }
             }
         }
-        machine emit_rep(rpath: @[u8], data: @[u8])
-        requires |bytes|::no_nul(rpath)
-        blocks?
-        reaches |process_authority|::StandardError
-              + |fsauth|::FilesystemContentRead
-              + |fsauth|::FilesystemContentWrite
-              + |fsauth|::FilesystemMetadataMutation
-              + |fsauth|::FilesystemNamespaceMutation terminates? {
+        machine emit_rep(
+            rpath: @[u8],
+            data: @[u8]
+        )
+            requires |bytes|::no_nul(rpath)
+            blocks?
+            reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+            terminates?
+        {
             let wr: |fs|::UnitResult = blocks? |cli|::cli_host_write_file(rpath as + |fshost|::Path, data);
             match wr {
-                |fs|::UnitResult::Ok -> {},
+                |fs|::UnitResult::Ok -> {
+                },
                 _ -> |lr_hlp|::report_err_simple("--report-file", rpath, "cannot write report file")
             }
         }
-        machine rep_app(dst: @mutable [u8; 512], pos: @mutable u64, s: @[u8]) terminates? {
+        machine rep_app(
+            dst: @mutable [u8; 512],
+            pos: @mutable u64,
+            s: @[u8]
+        )
+            terminates?
+        {
             let base: u64 = $pos;
             transition base <= 512 && s.length <= 512 - base {
                 true -> walk(dst, base, s, 0, pos),
-                _ -> {}
-            }
-            machine walk(dst: @mutable [u8; 512], base: u64, s: @[u8], i: u64, pos: @mutable u64)
-            requires base <= 512, s.length <= 512 - base terminates? {
-                transition i < s.length {
-                    true -> step(dst, base, s, i, pos),
-                    _ -> { $pos = base + s.length; }
+                _ -> {
                 }
             }
-            machine step(dst: @mutable [u8; 512], base: u64, s: @[u8], i: u64, pos: @mutable u64)
-            requires base <= 512, s.length <= 512 - base, i < s.length terminates? {
+            machine walk(
+                dst: @mutable [u8; 512],
+                base: u64,
+                s: @[u8],
+                i: u64,
+                pos: @mutable u64
+            )
+                requires base <= 512, s.length <= 512 - base
+                terminates?
+            {
+                transition i < s.length {
+                    true -> step(dst, base, s, i, pos),
+                    _ -> {
+                        $pos = base + s.length;
+                    }
+                }
+            }
+            machine step(
+                dst: @mutable [u8; 512],
+                base: u64,
+                s: @[u8],
+                i: u64,
+                pos: @mutable u64
+            )
+                requires base <= 512, s.length <= 512 - base, i < s.length
+                terminates?
+            {
                 dst[base + i] = s[i];
-                transition { _ -> walk(dst, base, s, i + 1, pos) }
+                transition {
+                    _ -> walk(dst, base, s, i + 1, pos)
+                }
             }
         }
-        machine rep_u64(dst: @mutable [u8; 512], pos: @mutable u64, val: u64) terminates? {
+        machine rep_u64(
+            dst: @mutable [u8; 512],
+            pos: @mutable u64,
+            val: u64
+        )
+            terminates?
+        {
             mutable tmp: [u8; 20];
             let cnt: u64 = fill_r(@mutable tmp, val, 0);
             emit_r(dst, pos, @tmp, cnt);
-            machine fill_r(tmp: @mutable [u8; 20], v: u64, k: u64) -> u64
-            requires k <= 20
-            ensures result <= 20 terminates? {
+            machine fill_r(
+                tmp: @mutable [u8; 20],
+                v: u64,
+                k: u64
+            ) -> u64
+                requires k <= 20
+                ensures result <= 20
+                terminates?
+            {
                 transition k == 0 && v == 0 {
-                    true -> { tmp[0] = 48; 1 },
+                    true -> {
+                        tmp[0] = 48;
+                        1
+                    },
                     _ -> loop_r(tmp, v, k)
                 }
             }
-            machine loop_r(tmp: @mutable [u8; 20], v: u64, k: u64) -> u64
-            requires k <= 20
-            ensures result <= 20 terminates? {
+            machine loop_r(
+                tmp: @mutable [u8; 20],
+                v: u64,
+                k: u64
+            ) -> u64
+                requires k <= 20
+                ensures result <= 20
+                terminates?
+            {
                 transition v > 0 && k < 20 {
-                    true -> { tmp[k] = (48 + (v % 10)) as u8; loop_r(tmp, v / 10, k + 1) },
+                    true -> {
+                        tmp[k] = (48 + (v % 10)) as u8;
+                        loop_r(tmp, v / 10, k + 1)
+                    },
                     _ -> k
                 }
             }
-            machine emit_r(dst: @mutable [u8; 512], pos: @mutable u64, tmp: @[u8; 20], k: u64)
-            requires k <= 20 terminates? {
-                transition k == 0 { true -> {}, _ -> step_r(dst, pos, tmp, k - 1) }
+            machine emit_r(
+                dst: @mutable [u8; 512],
+                pos: @mutable u64,
+                tmp: @[u8; 20],
+                k: u64
+            )
+                requires k <= 20
+                terminates?
+            {
+                transition k == 0 {
+                    true -> {
+                    },
+                    _ -> step_r(dst, pos, tmp, k - 1)
+                }
             }
-            machine step_r(dst: @mutable [u8; 512], pos: @mutable u64, tmp: @[u8; 20], idx: u64)
-            requires idx < 20 terminates? {
+            machine step_r(
+                dst: @mutable [u8; 512],
+                pos: @mutable u64,
+                tmp: @[u8; 20],
+                idx: u64
+            )
+                requires idx < 20
+                terminates?
+            {
                 let p: u64 = $pos;
-                match p < 512 { true -> { dst[p] = tmp[idx]; $pos = p + 1; }, _ -> {} };
-                transition { _ -> emit_r(dst, pos, tmp, idx) }
+                match p < 512 {
+                    true -> {
+                        dst[p] = tmp[idx];
+                        $pos = p + 1;
+                    },
+                    _ -> {
+                    }
+                };
+                transition {
+                    _ -> emit_r(dst, pos, tmp, idx)
+                }
             }
         }
     }
 
-    machine report_stream_summary(pool: @|pl_pool|::ProjectPool, show_blocker: bool)
-    reaches |process_authority|::StandardError terminates? {
+    machine report_stream_summary(
+        pool: @|pl_pool|::ProjectPool,
+        show_blocker: bool
+    )
+        reaches |process_authority|::StandardError
+        terminates?
+    {
         |stderr_svc|::ErrorConsole::write("note: loaded ");
         |lr_hlp|::write_err_u64(pool.file_count);
         |stderr_svc|::ErrorConsole::write(" files (");
@@ -815,15 +994,20 @@ reaches |process_authority|::StandardOutput
             true -> write_err_file(pool, fi),
             _ -> |stderr_svc|::ErrorConsole::write_line("")
         }
-        machine write_err_file(pool: @|pl_pool|::ProjectPool, fi: u64)
-        requires fi < |loader|::MAX_LOADED_FILES
-        reaches |process_authority|::StandardError terminates? {
+        machine write_err_file(
+            pool: @|pl_pool|::ProjectPool,
+            fi: u64
+        )
+            requires fi < |loader|::MAX_LOADED_FILES
+            reaches |process_authority|::StandardError
+            terminates?
+        {
             let ps: u64 = pool.file_path_start[fi];
             let pl: u64 = pool.file_path_len[fi];
             transition ps <= |loader|::POOL_CAP && pl <= |loader|::POOL_CAP - ps {
                 true -> {
                     |stderr_svc|::ErrorConsole::write(" first blocker: ");
-                    |stderr_svc|::ErrorConsole::write_line(@pool.buf[ps .. ps + pl]);
+                    |stderr_svc|::ErrorConsole::write_line(@pool.buf[ps..ps + pl]);
                 },
                 _ -> |stderr_svc|::ErrorConsole::write_line("")
             }
@@ -841,57 +1025,99 @@ reaches |process_authority|::StandardOutput
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
     ) -> i32
-    requires pool.len <= |loader|::POOL_CAP
-    blocks?
-    reaches |process_authority|::StandardOutput
-          + |process_authority|::StandardError
-          + |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataQuery
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation
-          + |time_host|::TimeHost terminates? {
+        requires pool.len <= |loader|::POOL_CAP
+        blocks?
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost
+        terminates?
+    {
         let src: @[u8] = @pool.buf[0..pool.len];
         let ms: u64 = plan.inspect_machine_start as u64;
         let ml: u64 = plan.inspect_machine_len as u64;
-        let me: u64 = match ms <= 2048 && ml <= 2048 - ms { true -> ms + ml, _ -> 0 };
+        let me: u64 = match ms <= 2048 && ml <= 2048 - ms {
+            true -> ms + ml,
+            _ -> 0
+        };
         let eff_dmask: u64 = |lr_hlp|::eff_disable_opt_mask(plan);
         let multi_tgt: bool = |cli_spec|::count_target_mask(plan.target_mask) > 1;
-        let eff_tgt: u8 = match plan.target == |cli|::TGT_NONE { true -> |cli|::TGT_WINDOWS_X86_64, _ -> plan.target };
+        let eff_tgt: u8 = match plan.target == |cli|::TGT_NONE {
+            true -> |cli|::TGT_WINDOWS_X86_64,
+            _ -> plan.target
+        };
         let req_efid: u64 = |lr_hlp|::target_entry_fid_for(pool, eff_tgt);
-        let req_ens: u64  = |lr_hlp|::target_entry_name_start_for(pool, eff_tgt);
-        let req_enl: u64  = |lr_hlp|::target_entry_name_len_for(pool, eff_tgt);
+        let req_ens: u64 = |lr_hlp|::target_entry_name_start_for(pool, eff_tgt);
+        let req_enl: u64 = |lr_hlp|::target_entry_name_len_for(pool, eff_tgt);
         let bld_efid: u64 = |lr_hlp|::target_entry_fid_for(pool, eff_tgt);
-        let bld_ens: u64  = |lr_hlp|::target_entry_name_start_for(pool, eff_tgt);
-        let bld_enl: u64  = |lr_hlp|::target_entry_name_len_for(pool, eff_tgt);
+        let bld_ens: u64 = |lr_hlp|::target_entry_name_start_for(pool, eff_tgt);
+        let bld_enl: u64 = |lr_hlp|::target_entry_name_len_for(pool, eff_tgt);
         let bld_unbound: bool = pool.is_build && pool.bound_targets != 0 && !|loader|::project_pool_has_target_entry(pool, eff_tgt);
         transition {
-            plan.emit_psi -> blocks? |lr_pol|::os_handle_emit_psi_loaded(
-                path, out_path, src, req_efid, req_ens, req_enl,
-                eff_dmask, plan.has_max_psi_out, plan.max_psi_output_bytes, pol, ts, prog
-            ),
-            plan.cmd == |cli_spec|::SCMD_CHECK -> |lr_pol|::os_handle_check_loaded(
-                path, src, bld_efid, bld_ens, bld_enl, pol, ts, prog
-            ),
-            plan.cmd == |cli_spec|::SCMD_RUN -> blocks? |lr_stm|::os_handle_run_loaded(
-                path, av, plan, src, req_efid, req_ens, req_enl, budget, pol, ts, prog
-            ),
+            plan.emit_psi ->
+                blocks? |lr_pol|::os_handle_emit_psi_loaded(
+                    path,
+                    out_path,
+                    src,
+                    req_efid,
+                    req_ens,
+                    req_enl,
+                    eff_dmask,
+                    plan.has_max_psi_out,
+                    plan.max_psi_output_bytes,
+                    pol,
+                    ts,
+                    prog
+                ),
+            plan.cmd == |cli_spec|::SCMD_CHECK -> |lr_pol|::os_handle_check_loaded(path, src, bld_efid, bld_ens, bld_enl, pol, ts, prog),
+            plan.cmd == |cli_spec|::SCMD_RUN -> blocks? |lr_stm|::os_handle_run_loaded(path, av, plan, src, req_efid, req_ens, req_enl, budget, pol, ts, prog),
             plan.cmd == |cli_spec|::SCMD_BUILD && !multi_tgt && bld_unbound -> {
                 |lr_hlp|::report_err_simple("build", path, "build.omg does not bind ProgramEntry for requested target");
                 1
             },
-            plan.cmd == |cli_spec|::SCMD_BUILD && plan.compare_tests -> blocks? |lr_stm|::os_handle_build_compare_tests(
-                path, out_path, plan, src, bld_efid, bld_ens, bld_enl,
-                plan.target, eff_dmask, budget, pol, ts, prog
-            ),
-            plan.cmd == |cli_spec|::SCMD_BUILD && multi_tgt -> blocks? |lr_stm|::os_handle_build_multi_target(
-                av, plan, path, src, pool, pool.entry_fid, pool.entry_name_start, pool.entry_name_len,
-                eff_dmask, pol, ts, prog
-            ),
-            plan.cmd == |cli_spec|::SCMD_BUILD -> blocks? |lr_pol|::os_handle_build_loaded(
-                path, out_path, src, bld_efid, bld_ens, bld_enl,
-                plan.target, eff_dmask, plan.validator_mask, pol, ts, prog
-            ),
+            plan.cmd == |cli_spec|::SCMD_BUILD && plan.compare_tests ->
+                blocks? |lr_stm|::os_handle_build_compare_tests(
+                    path,
+                    out_path,
+                    plan,
+                    src,
+                    bld_efid,
+                    bld_ens,
+                    bld_enl,
+                    plan.target,
+                    eff_dmask,
+                    budget,
+                    pol,
+                    ts,
+                    prog
+                ),
+            plan.cmd == |cli_spec|::SCMD_BUILD && multi_tgt ->
+                blocks? |lr_stm|::os_handle_build_multi_target(
+                    av,
+                    plan,
+                    path,
+                    src,
+                    pool,
+                    pool.entry_fid,
+                    pool.entry_name_start,
+                    pool.entry_name_len,
+                    eff_dmask,
+                    pol,
+                    ts,
+                    prog
+                ),
+            plan.cmd == |cli_spec|::SCMD_BUILD ->
+                blocks? |lr_pol|::os_handle_build_loaded(
+                    path,
+                    out_path,
+                    src,
+                    bld_efid,
+                    bld_ens,
+                    bld_enl,
+                    plan.target,
+                    eff_dmask,
+                    plan.validator_mask,
+                    pol,
+                    ts,
+                    prog
+                ),
             plan.cmd == |cli_spec|::SCMD_PSI_INSPECT && ml > 0 && ms <= me && me <= 2048 ->
                 |lr_pol|::os_handle_psi_inspect_machine_loaded(path, plan, src, @av.buf[ms..me], ts, prog),
             _ -> 64
@@ -901,19 +1127,15 @@ reaches |process_authority|::StandardOutput
 
 // --- Multi-Project Batch `samples/` Scanner (`batch-check` / `scan-list` / `check-project`) ---
 
-public machine run_os_argv(av: @|cli_spec|::CliArgv)
-blocks?
-terminates?
-reaches |process_exit|::ProcessExit
-      + |process_authority|::StandardOutput
-      + |process_authority|::StandardError
-      + |fsauth|::FilesystemContentRead
-      + |fsauth|::FilesystemContentWrite
-      + |fsauth|::FilesystemMetadataQuery
-      + |fsauth|::FilesystemMetadataMutation
-      + |fsauth|::FilesystemNamespaceMutation
-      + |fsauth|::DirectoryEnumeration
-      + |time_host|::TimeHost {
+public machine run_os_argv(
+    av: @|cli_spec|::CliArgv
+)
+    blocks?
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |vm|::OsPageMemory + |process_exit|::ProcessExit + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost
+{
     mutable plan: |cli_spec|::SpecCliPlan;
     let is_sc: bool = is_scan_argv(av);
     match is_sc {
@@ -923,49 +1145,60 @@ reaches |process_exit|::ProcessExit
             plan.input_len = av.arg_len[1];
             plan.verbose = av.argc >= 3;
         },
-        _ -> {}
+        _ -> {
+        }
     };
     let parse_rc: u8 = match is_sc {
         true -> |cli_spec|::EXIT_COMPLETE,
         _ -> |cli_spec|::parse_spec_cli(av, @mutable plan)
     };
     transition parse_rc != |cli_spec|::EXIT_COMPLETE {
-        true -> match plan.cmd == |cli_spec|::SCMD_SOURCE_FORMAT {
-            true -> fail_usage(parse_rc as i32, "usage: omega source format [--check] [--] <path>..."),
-            _ -> fail_usage(parse_rc as i32, "usage: omega [--check | --emit-psi <out.psi> | build | scan | run | psi inspect | packages | source parse | source format] ...")
-        },
+        true ->
+            match plan.cmd == |cli_spec|::SCMD_SOURCE_FORMAT {
+                true -> fail_usage(parse_rc as i32, "usage: omega source format [--check] [--] <path>..."),
+                _ ->
+                    fail_usage(
+                        parse_rc as i32,
+                        "usage: omega [--check | --emit-psi <out.psi> | build | scan | run | psi inspect | packages | source parse | source format] ..."
+                    )
+            },
         _ -> blocks? dispatch_plan(av, @plan)
     }
 
-    machine is_scan_argv(av: @|cli_spec|::CliArgv) -> bool terminates? {
+    machine is_scan_argv(
+        av: @|cli_spec|::CliArgv
+    ) -> bool
+        terminates?
+    {
         transition av.argc >= 2 {
             true -> chk_sc(av, av.arg_start[0] as u64, av.arg_len[0] as u64),
             _ -> false
         }
-        machine chk_sc(av: @|cli_spec|::CliArgv, s: u64, l: u64) -> bool terminates? {
+        machine chk_sc(
+            av: @|cli_spec|::CliArgv,
+            s: u64,
+            l: u64
+        ) -> bool
+            terminates?
+        {
             transition s <= 2048 && l <= 2048 - s {
-                true -> |lr_hlp|::slice_eq(@av.buf[s .. s + l], "scan"),
+                true -> |lr_hlp|::slice_eq(@av.buf[s..s + l], "scan"),
                 _ -> false
             }
         }
     }
 
-    machine dispatch_plan(av: @|cli_spec|::CliArgv, plan: @|cli_spec|::SpecCliPlan)
-    blocks?
-    terminates?
-    reaches |process_exit|::ProcessExit
-          + |process_authority|::StandardOutput
-          + |process_authority|::StandardError
-          + |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataQuery
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation
-          + |fsauth|::DirectoryEnumeration
-          + |time_host|::TimeHost {
-        let is_pkg_cmd: bool = plan.cmd == |cli_spec|::SCMD_PKG_AUDIT
-            || plan.cmd == |cli_spec|::SCMD_PKG_INSTALL
-            || plan.cmd == |cli_spec|::SCMD_PKG_UPDATE
+    machine dispatch_plan(
+        av: @|cli_spec|::CliArgv,
+        plan: @|cli_spec|::SpecCliPlan
+    )
+        blocks?
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |vm|::OsPageMemory + |process_exit|::ProcessExit + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost
+    {
+        let is_pkg_cmd: bool = plan.cmd == |cli_spec|::SCMD_PKG_AUDIT || plan.cmd == |cli_spec|::SCMD_PKG_INSTALL || plan.cmd == |cli_spec|::SCMD_PKG_UPDATE
             || plan.cmd == |cli_spec|::SCMD_PKG_HELP;
         transition {
             plan.cmd == |cli_spec|::SCMD_HELP -> show_help(),
@@ -976,63 +1209,58 @@ reaches |process_exit|::ProcessExit
         }
     }
 
-    machine dispatch_plan_ext(av: @|cli_spec|::CliArgv, plan: @|cli_spec|::SpecCliPlan)
-    blocks?
-    terminates?
-    reaches |process_exit|::ProcessExit
-          + |process_authority|::StandardOutput
-          + |process_authority|::StandardError
-          + |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataQuery
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation
-          + |fsauth|::DirectoryEnumeration
-          + |time_host|::TimeHost {
+    machine dispatch_plan_ext(
+        av: @|cli_spec|::CliArgv,
+        plan: @|cli_spec|::SpecCliPlan
+    )
+        blocks?
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |vm|::OsPageMemory + |process_exit|::ProcessExit + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost
+    {
         transition plan.cmd == |cli_spec|::SCMD_BATCH_CHECK {
             true -> blocks? dispatch_batch_check(av, plan),
             _ -> blocks? dispatch_psi_or_file(av, plan)
         }
     }
 
-    machine dispatch_batch_check(av: @|cli_spec|::CliArgv, plan: @|cli_spec|::SpecCliPlan)
-    blocks?
-    terminates?
-    reaches |process_exit|::ProcessExit
-          + |process_authority|::StandardOutput
-          + |process_authority|::StandardError
-          + |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataQuery
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation
-          + |fsauth|::DirectoryEnumeration
-          + |time_host|::TimeHost {
+    machine dispatch_batch_check(
+        av: @|cli_spec|::CliArgv,
+        plan: @|cli_spec|::SpecCliPlan
+    )
+        blocks?
+        terminates?
+        reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost
+    {
         let in_s: u64 = plan.input_start as u64;
         let in_l: u64 = plan.input_len as u64;
-        let in_e: u64 = match in_s <= 2048 && in_l <= 2048 - in_s { true -> in_s + in_l, _ -> 0 };
+        let in_e: u64 = match in_s <= 2048 && in_l <= 2048 - in_s {
+            true -> in_s + in_l,
+            _ -> 0
+        };
         transition in_l > 0 && in_s <= in_e && in_e <= 2048 {
             true -> blocks? finish(blocks? |lr_stm|::os_handle_batch_check_manifest(@av.buf[in_s..in_e], plan)),
             _ -> fail_usage(64, "usage: omega batch-check <manifest.txt> | omega scan-list <manifest.txt>")
         }
     }
 
-    machine dispatch_psi_or_file(av: @|cli_spec|::CliArgv, plan: @|cli_spec|::SpecCliPlan)
-    blocks?
-    terminates?
-    reaches |process_exit|::ProcessExit
-          + |process_authority|::StandardOutput
-          + |process_authority|::StandardError
-          + |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataQuery
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation
-          + |fsauth|::DirectoryEnumeration
-          + |time_host|::TimeHost {
+    machine dispatch_psi_or_file(
+        av: @|cli_spec|::CliArgv,
+        plan: @|cli_spec|::SpecCliPlan
+    )
+        blocks?
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |vm|::OsPageMemory + |process_exit|::ProcessExit + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost
+    {
         let art_s: u64 = plan.inspect_artifact_start as u64;
         let art_l: u64 = plan.inspect_artifact_len as u64;
-        let art_e: u64 = match art_s <= 2048 && art_l <= 2048 - art_s { true -> art_s + art_l, _ -> 0 };
+        let art_e: u64 = match art_s <= 2048 && art_l <= 2048 - art_s {
+            true -> art_s + art_l,
+            _ -> 0
+        };
         transition {
             plan.cmd == |cli_spec|::SCMD_PSI_INSPECT && art_l > 0 && art_s <= art_e && art_e <= 2048 ->
                 blocks? finish(blocks? |lr_pol|::os_handle_psi_inspect_artifact(@av.buf[art_s..art_e], plan)),
@@ -1043,7 +1271,9 @@ reaches |process_exit|::ProcessExit
     }
 
     machine show_help()
-    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput terminates? {
+        reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
+        terminates?
+    {
         |console|::Console::write_line("Omega compiler (MARK III)");
         |console|::Console::write_line("");
         |console|::Console::write_line("Usage:");
@@ -1079,35 +1309,31 @@ reaches |process_exit|::ProcessExit
     }
 
     machine show_version()
-    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput terminates? {
+        reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
+        terminates?
+    {
         |console|::Console::write_line("omega 0.1.0 (mark3)");
         |process_exit|::ProcessExit::exit_process(0);
     }
 
-    machine dispatch_file_cmd(av: @|cli_spec|::CliArgv, plan: @|cli_spec|::SpecCliPlan)
-    blocks?
-    terminates?
-    reaches |process_exit|::ProcessExit
-          + |process_authority|::StandardOutput
-          + |process_authority|::StandardError
-          + |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataQuery
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation
-          + |fsauth|::DirectoryEnumeration
-          + |time_host|::TimeHost {
-        let is_file_cmd: bool = plan.cmd == |cli_spec|::SCMD_CHECK
-            || plan.cmd == |cli_spec|::SCMD_BUILD
-            || plan.cmd == |lr_hlp|::SCMD_LOCAL_SCAN
-            || plan.cmd == |cli_spec|::SCMD_RUN
-            || plan.cmd == |cli_spec|::SCMD_SOURCE_PARSE
-            || plan.cmd == |cli_spec|::SCMD_PSI_INSPECT;
+    machine dispatch_file_cmd(
+        av: @|cli_spec|::CliArgv,
+        plan: @|cli_spec|::SpecCliPlan
+    )
+        blocks?
+        terminates?
+        reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost
+    {
+        let is_file_cmd: bool = plan.cmd == |cli_spec|::SCMD_CHECK || plan.cmd == |cli_spec|::SCMD_BUILD || plan.cmd == |lr_hlp|::SCMD_LOCAL_SCAN
+            || plan.cmd == |cli_spec|::SCMD_RUN || plan.cmd == |cli_spec|::SCMD_SOURCE_PARSE || plan.cmd == |cli_spec|::SCMD_PSI_INSPECT;
         let in_s: u64 = plan.input_start as u64;
         let in_l: u64 = plan.input_len as u64;
         let out_s: u64 = plan.output_start as u64;
         let out_l: u64 = plan.output_len as u64;
-        let budget: u64 = match plan.has_psi_work_budget { true -> plan.psi_work_budget, _ -> 10000000 };
+        let budget: u64 = match plan.has_psi_work_budget {
+            true -> plan.psi_work_budget,
+            _ -> 10000000
+        };
         transition {
             !is_file_cmd -> fail_usage(64, "error: unsupported or retired command"),
             in_l == 0 && plan.cmd == |cli_spec|::SCMD_SOURCE_PARSE -> fail_usage(2, "usage: omega source parse [--] <file.omg>"),
@@ -1125,38 +1351,30 @@ reaches |process_exit|::ProcessExit
         out_s: u64,
         out_l: u64,
         budget: u64
-    ) blocks?
-    terminates?
-    reaches |process_exit|::ProcessExit
-          + |process_authority|::StandardOutput
-          + |process_authority|::StandardError
-          + |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataQuery
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation
-          + |fsauth|::DirectoryEnumeration
-          + |time_host|::TimeHost {
-        let in_e: u64 = match in_s <= 2048 && in_l <= 2048 - in_s { true -> in_s + in_l, _ -> 0 };
+    )
+        blocks?
+        terminates?
+        reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost
+    {
+        let in_e: u64 = match in_s <= 2048 && in_l <= 2048 - in_s {
+            true -> in_s + in_l,
+            _ -> 0
+        };
         transition in_s <= in_e && in_e <= 2048 {
             true -> blocks? dispatch_with_in(av, plan, @av.buf[in_s..in_e], out_s, out_l, budget),
             _ -> fail_usage(64, "error: invalid input path span")
         }
     }
 
-    machine check_enclosing_build(av: @|cli_spec|::CliArgv, plan: @|cli_spec|::SpecCliPlan, budget: u64)
-    blocks?
-    terminates?
-    reaches |process_exit|::ProcessExit
-          + |process_authority|::StandardOutput
-          + |process_authority|::StandardError
-          + |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataQuery
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation
-          + |fsauth|::DirectoryEnumeration
-          + |time_host|::TimeHost {
+    machine check_enclosing_build(
+        av: @|cli_spec|::CliArgv,
+        plan: @|cli_spec|::SpecCliPlan,
+        budget: u64
+    )
+        blocks?
+        terminates?
+        reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost
+    {
         mutable found: [u8; 512];
         let flen: u64 = blocks? |loader|::find_enclosing_build(@mutable found);
         transition flen > 0 && flen <= 512 {
@@ -1172,31 +1390,27 @@ reaches |process_exit|::ProcessExit
         out_s: u64,
         out_l: u64,
         budget: u64
-    ) blocks?
-    terminates?
-    reaches |process_exit|::ProcessExit
-          + |process_authority|::StandardOutput
-          + |process_authority|::StandardError
-          + |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataQuery
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation
-          + |fsauth|::DirectoryEnumeration
-          + |time_host|::TimeHost {
-        let out_e: u64 = match out_s <= 2048 && out_l <= 2048 - out_s { true -> out_s + out_l, _ -> 0 };
+    )
+        blocks?
+        terminates?
+        reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost
+    {
+        let out_e: u64 = match out_s <= 2048 && out_l <= 2048 - out_s {
+            true -> out_s + out_l,
+            _ -> 0
+        };
         let bd_s: u64 = plan.build_dir_start as u64;
         let bd_l: u64 = plan.build_dir_len as u64;
-        let bd_e: u64 = match bd_s <= 2048 && bd_l <= 2048 - bd_s { true -> bd_s + bd_l, _ -> 0 };
+        let bd_e: u64 = match bd_s <= 2048 && bd_l <= 2048 - bd_s {
+            true -> bd_s + bd_l,
+            _ -> 0
+        };
         transition {
             plan.cmd == |cli_spec|::SCMD_RUN && |lr_hlp|::ends_with_psi_path(in_path) ->
                 blocks? finish(blocks? |lr_stm|::os_handle_run_psi_file(in_path, av, plan, budget)),
-            out_l > 0 && out_s <= out_e && out_e <= 2048 ->
-                blocks? finish(blocks? os_exec_with_file(av, plan, in_path, @av.buf[out_s..out_e], budget)),
-            bd_l > 0 && bd_s <= bd_e && bd_e <= 2048 ->
-                blocks? dispatch_with_build_dir(av, plan, in_path, @av.buf[bd_s..bd_e], budget),
-            _ ->
-                blocks? finish(blocks? os_exec_with_file(av, plan, in_path, "omega-out.exe", budget))
+            out_l > 0 && out_s <= out_e && out_e <= 2048 -> blocks? finish(blocks? os_exec_with_file(av, plan, in_path, @av.buf[out_s..out_e], budget)),
+            bd_l > 0 && bd_s <= bd_e && bd_e <= 2048 -> blocks? dispatch_with_build_dir(av, plan, in_path, @av.buf[bd_s..bd_e], budget),
+            _ -> blocks? finish(blocks? os_exec_with_file(av, plan, in_path, "omega-out.exe", budget))
         }
     }
 
@@ -1206,23 +1420,17 @@ reaches |process_exit|::ProcessExit
         in_path: @[u8],
         build_dir: @[u8],
         budget: u64
-    ) blocks?
-    terminates?
-    reaches |process_exit|::ProcessExit
-          + |process_authority|::StandardOutput
-          + |process_authority|::StandardError
-          + |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataQuery
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation
-          + |fsauth|::DirectoryEnumeration
-          + |time_host|::TimeHost {
+    )
+        blocks?
+        terminates?
+        reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost
+    {
         mutable out_buf: [u8; 512];
-        let is_win: bool = plan.target == |cli|::TGT_NONE
-            || plan.target == |cli|::TGT_WINDOWS_X86_64
-            || plan.target == |cli|::TGT_WINDOWS_ARM64;
-        let fname: @[u8] = match is_win { true -> "omega-out.exe", _ -> "omega-out" };
+        let is_win: bool = plan.target == |cli|::TGT_NONE || plan.target == |cli|::TGT_WINDOWS_X86_64 || plan.target == |cli|::TGT_WINDOWS_ARM64;
+        let fname: @[u8] = match is_win {
+            true -> "omega-out.exe",
+            _ -> "omega-out"
+        };
         let olen: u64 = |lr_hlp|::join_dir_file(build_dir, fname, @mutable out_buf[..]);
         transition olen > 0 && olen <= 512 {
             true -> blocks? finish(blocks? os_exec_with_file(av, plan, in_path, @out_buf[0..olen], budget)),
@@ -1230,13 +1438,23 @@ reaches |process_exit|::ProcessExit
         }
     }
 
-    machine fail_usage(code: i32, msg: @[u8])
-    reaches |process_exit|::ProcessExit + |process_authority|::StandardError terminates? {
+    machine fail_usage(
+        code: i32,
+        msg: @[u8]
+    )
+        reaches |process_exit|::ProcessExit + |process_authority|::StandardError
+        terminates?
+    {
         |stderr_svc|::ErrorConsole::write_line(msg);
         |process_exit|::ProcessExit::exit_process(code);
     }
 
-    machine finish(code: i32) reaches |process_exit|::ProcessExit terminates? {
+    machine finish(
+        code: i32
+    )
+        reaches |process_exit|::ProcessExit
+        terminates?
+    {
         |process_exit|::ProcessExit::exit_process(code);
     }
 }
