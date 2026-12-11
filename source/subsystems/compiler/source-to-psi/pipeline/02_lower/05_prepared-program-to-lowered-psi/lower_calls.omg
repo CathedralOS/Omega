@@ -4544,8 +4544,11 @@ public machine lower_nested_arg_call(
                 ),
             _ -> |lcor|::lookup_machine_decl(src, prog, cur_did, pos, |lcor|::tok_len(ts, i))
         };
-        let callee_id: u64 = match raw_callee_id > 0 {
-            true -> |lcac|::resolve_overload_by_args(src, prog, mono, ts, raw_callee_id, arg_start, cur_fid, is_q, base, ir),
+        let caller_subst: |mcor|::TypeSubst = mono.cur_subst;
+        let local: u64 = |lcor|::lookup_place(src, ir, pos, |lcor|::tok_len(ts, i));
+        let callee_id: u64 = match {
+            raw_callee_id > 0 -> |lcac|::resolve_overload_by_args(src, prog, mono, ts, raw_callee_id, arg_start, cur_fid, is_q, base, ir),
+            !is_q && local == 0 -> |mono|::bound_callable_target(src, prog, @caller_subst, pos, |lcor|::tok_len(ts, i)),
             _ -> 0
         };
         transition {
