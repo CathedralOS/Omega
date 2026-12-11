@@ -1152,7 +1152,6 @@ impl<'a> Analysis<'a> {
         region: &Region,
         max_residuals: usize,
     ) -> Result<Vec<TerminalAffineCleanupAction>, Error> {
-        use std::collections::BTreeSet;
         let info = self
             .root(place)?
             .cloned()
@@ -1297,26 +1296,25 @@ impl<'a> Analysis<'a> {
         if paths.iter().any(Vec::is_empty) {
             return Ok(vec![TerminalAffineCleanupAction::RetireHome(place)]);
         }
-        let mut static_paths = Vec::with_capacity(paths.len());
+        let mut moved = Vec::with_capacity(paths.len());
         for path in paths {
-            let Some(path) = to_static_path(&path) else {
+            let Some(static_path) = to_static_path(&path) else {
                 return Err(Error::unsupported(
                     "runtime-indexed partial disposal has no static residual schedule",
                 ));
             };
-            static_paths.push(path);
-        }
-        let moved = static_paths
-            .into_iter()
-            .map(|path| {
-                crate::canonical_structural_storage_path(
-                    self.type_index,
-                    info.structural_type,
-                    &path,
-                )
-            })
-            .collect::<Option<BTreeSet<_>>>()
+            let storage = crate::canonical_structural_storage_path(
+                self.type_index,
+                info.structural_type,
+                &static_path,
+            )
             .ok_or(Error::malformed("moved region has no typed storage path"))?;
+            moved.push(storage);
+        }
+        if moved.len() > 1 {
+            moved.sort_unstable();
+            moved.dedup();
+        }
         let residuals = crate::partial_affine_residuals(
             self.types,
             info.structural_type,
@@ -1353,7 +1351,6 @@ impl<'a> Analysis<'a> {
         joined: &Region,
         max_residuals: usize,
     ) -> Result<Vec<TerminalAffineCleanupAction>, Error> {
-        use std::collections::BTreeSet;
         let info = self
             .root(place)?
             .cloned()
@@ -1387,26 +1384,26 @@ impl<'a> Analysis<'a> {
         let missing = |region: &Region| {
             let mut paths = Vec::new();
             region.vacancies(&mut Vec::new(), &mut paths);
-            let mut static_paths = Vec::with_capacity(paths.len());
+            let mut storage_paths = Vec::with_capacity(paths.len());
             for path in paths {
-                let Some(path) = to_static_path(&path) else {
+                let Some(static_path) = to_static_path(&path) else {
                     return Err(Error::unsupported(
                         "runtime-indexed partial reconvergence has no static residual schedule",
                     ));
                 };
-                static_paths.push(path);
+                let storage = crate::canonical_structural_storage_path(
+                    self.type_index,
+                    info.structural_type,
+                    &static_path,
+                )
+                .ok_or(Error::malformed("moved region has no typed storage path"))?;
+                storage_paths.push(storage);
             }
-            static_paths
-                .into_iter()
-                .map(|path| {
-                    crate::canonical_structural_storage_path(
-                        self.type_index,
-                        info.structural_type,
-                        &path,
-                    )
-                })
-                .collect::<Option<BTreeSet<_>>>()
-                .ok_or(Error::malformed("moved region has no typed storage path"))
+            if storage_paths.len() > 1 {
+                storage_paths.sort_unstable();
+                storage_paths.dedup();
+            }
+            Ok(storage_paths)
         };
         let declaration = &self.types[index(info.structural_type.get())?];
         if held.contains_partition(&[])

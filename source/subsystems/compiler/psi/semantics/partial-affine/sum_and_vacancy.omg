@@ -1,0 +1,638 @@
+/*
+Semantics/partial-affine/sum_and_vacancy.omg:
+1:1 Omega port of strict sortedness + prefix-free validation,
+`structural_region_is_vacant` preflight (overlap check + binary-search exact
+match), and `Sum`/`Mixed` active-case selection and common/payload residual
+partitioning from `source-rust/subsystems/compiler/psi/semantics/src/structural/partial_affine.rs`.
+*/
+
+use partial_affine.omg as core;
+
+public const MAX_SEGMENT_BUFFER: u64 = 256u64;
+public const MAX_SUM_CASES: u64 = 64u64;
+
+public const VACANCY_REFUSED_OVERLAP: u32 = 0u32;
+public const VACANCY_EXACT_MATCH: u32 = 1u32;
+public const VACANCY_CHECK_CHILDREN: u32 = 2u32;
+
+public const CASE_SELECT_OK: u32 = 0u32;
+public const CASE_SELECT_INVALID_MOVE: u32 = 1u32;
+public const CASE_SELECT_CONFLICTING_CASES: u32 = 2u32;
+public const CASE_SELECT_AMBIGUOUS_OR_NONE: u32 = 3u32;
+
+public data CaseSelectionResult [copy] {
+    status: u32;
+    selected_case_id: u64;
+    selected_case_index: u64;
+}
+
+public data SumCaseDescriptor [copy] {
+    case_id: u64;
+    field_start: u64;
+    field_count: u64;
+}
+
+public data SumResidualItem [copy] {
+    is_payload_field: bool;
+    case_id: u64;
+    field_id: u64;
+    child_type: u64;
+}
+
+machine compare_u32(
+    left: u32,
+    right: u32
+) -> i8
+    reaches none
+{
+    transition left < right {
+        true -> -1i8,
+        _ -> {
+            transition left > right {
+                true -> 1i8,
+                _ -> 0i8
+            }
+        }
+    }
+}
+
+machine compare_u64(
+    left: u64,
+    right: u64
+) -> i8
+    reaches none
+{
+    transition left < right {
+        true -> -1i8,
+        _ -> {
+            transition left > right {
+                true -> 1i8,
+                _ -> 0i8
+            }
+        }
+    }
+}
+
+/// Lexicographic comparison over flat `PathSlice` entries backed by `segments`.
+public machine compare_path_slices(
+    segments: @[|core|::PathSeg],
+    left: |core|::PathSlice,
+    right: |core|::PathSlice
+) -> i8
+    requires segments.length <= MAX_SEGMENT_BUFFER
+    reaches none
+{
+    let left_start: u64 = left.start;
+    let left_length: u64 = left.len;
+    let right_start: u64 = right.start;
+    let right_length: u64 = right.len;
+    let shared_length: u64 = match left_length <= right_length {
+        true -> left_length,
+        false -> right_length
+    };
+    transition left_start <= MAX_SEGMENT_BUFFER && right_start <= MAX_SEGMENT_BUFFER && shared_length <= MAX_SEGMENT_BUFFER && left_start + shared_length <= segments.length
+            && right_start + shared_length <= segments.length {
+        false -> 0i8,
+        _ -> compare_segments(segments, left_start, right_start, left_length, right_length, shared_length, 0u64)
+    }
+
+    machine compare_segments(
+        segments: @[|core|::PathSeg],
+        left_start: u64,
+        right_start: u64,
+        left_length: u64,
+        right_length: u64,
+        shared_length: u64,
+        segment_index: u64
+    ) -> i8
+        requires segments.length <= MAX_SEGMENT_BUFFER
+            && left_start <= MAX_SEGMENT_BUFFER
+            && right_start <= MAX_SEGMENT_BUFFER
+            && shared_length <= MAX_SEGMENT_BUFFER
+            && left_start + shared_length <= segments.length
+            && right_start + shared_length <= segments.length
+            && segment_index <= shared_length
+        reaches none
+        terminates by shared_length - segment_index
+    {
+        transition segment_index < shared_length {
+            true -> {
+                let left_segment: |core|::PathSeg = segments[left_start + segment_index];
+                let right_segment: |core|::PathSeg = segments[right_start + segment_index];
+                let kind_order: i8 = compare_u32(left_segment.kind, right_segment.kind);
+                transition kind_order != 0i8 {
+                    true -> kind_order,
+                    _ -> {
+                        let identity_order: i8 = compare_u64(left_segment.id, right_segment.id);
+                        transition identity_order != 0i8 {
+                            true -> identity_order,
+                            _ -> compare_segments(segments, left_start, right_start, left_length, right_length, shared_length, segment_index + 1u64)
+                        }
+                    }
+                }
+            },
+            _ -> compare_u64(left_length, right_length)
+        }
+    }
+}
+
+/// 1:1 port of `partition_slices`'s O(N) strict-order and prefix-free check:
+/// `paths.windows(2).all(|pair| pair[0] < pair[1] && !pair[1].starts_with(pair[0]))`.
+public machine is_strictly_sorted_prefix_free(
+    segments: @[|core|::PathSeg],
+    paths: @[|core|::PathSlice]
+) -> bool
+    requires segments.length <= MAX_SEGMENT_BUFFER
+    reaches none
+{
+    transition paths.length <= 1u64 {
+        true -> true,
+        _ -> check_adjacent_pairs(segments, paths, 1u64)
+    }
+
+    machine check_adjacent_pairs(
+        segments: @[|core|::PathSeg],
+        paths: @[|core|::PathSlice],
+        pair_index: u64
+    ) -> bool
+        requires segments.length <= MAX_SEGMENT_BUFFER && pair_index >= 1u64 && pair_index <= paths.length
+        reaches none
+        terminates by paths.length - pair_index
+    {
+        transition pair_index < paths.length {
+            true -> {
+                let previous_path: |core|::PathSlice = paths[pair_index - 1u64];
+                let current_path: |core|::PathSlice = paths[pair_index];
+                let strictly_increasing: bool = compare_path_slices(segments, previous_path, current_path) < 0i8;
+                let overlaps_prefix: bool = |core|::path_starts_with(segments, current_path, previous_path);
+                transition strictly_increasing && (!overlaps_prefix) {
+                    true -> check_adjacent_pairs(segments, paths, pair_index + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+/// Returns true when either path is a prefix of the other (static path overlap).
+public machine static_paths_overlap(
+    segments: @[|core|::PathSeg],
+    left: |core|::PathSlice,
+    right: |core|::PathSlice
+) -> bool
+    requires segments.length <= MAX_SEGMENT_BUFFER
+    reaches none
+{
+    |core|::path_starts_with(segments, left, right) || |core|::path_starts_with(segments, right, left)
+}
+
+machine binary_search_path_slices(
+    segments: @[|core|::PathSeg],
+    sorted_paths: @[|core|::PathSlice],
+    target: |core|::PathSlice,
+    low_index: u64,
+    remaining_span: u64
+) -> bool
+    requires segments.length <= MAX_SEGMENT_BUFFER && low_index <= sorted_paths.length && remaining_span <= sorted_paths.length - low_index
+    reaches none
+    terminates by remaining_span
+{
+    match remaining_span == 0u64 {
+        true -> false,
+        false -> {
+            let remaining_minus_one: u64 = remaining_span - 1u64;
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span <= remaining_minus_one && half_span < sorted_paths.length - low_index {
+                true -> {
+                    let middle_index: u64 = low_index + half_span;
+                    let order: i8 = compare_path_slices(segments, sorted_paths[middle_index], target);
+                    transition order == 0i8 {
+                        true -> true,
+                        _ -> {
+                            transition order < 0i8 {
+                                true -> binary_search_path_slices(segments, sorted_paths, target, middle_index + 1u64, remaining_minus_one - half_span),
+                                _ -> binary_search_path_slices(segments, sorted_paths, target, low_index, half_span)
+                            }
+                        }
+                    }
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+/// 1:1 port of `structural_region_is_vacant`'s preflight over flat sorted `missing_paths`:
+/// - refuses (`VACANCY_REFUSED_OVERLAP`) if any missing path overlaps `region` without being a descendant;
+/// - returns `VACANCY_EXACT_MATCH` via binary search if `region` itself is listed in `missing_paths`;
+/// - otherwise returns `VACANCY_CHECK_CHILDREN` to check the typed complement of descendants.
+public machine check_region_vacancy_preflight(
+    segments: @[|core|::PathSeg],
+    missing_paths: @[|core|::PathSlice],
+    region: |core|::PathSlice
+) -> u32
+    requires segments.length <= MAX_SEGMENT_BUFFER
+    reaches none
+{
+    transition has_non_descendant_overlap(segments, missing_paths, region, 0u64) {
+        true -> VACANCY_REFUSED_OVERLAP,
+        _ -> {
+            transition binary_search_path_slices(segments, missing_paths, region, 0u64, missing_paths.length) {
+                true -> VACANCY_EXACT_MATCH,
+                _ -> VACANCY_CHECK_CHILDREN
+            }
+        }
+    }
+
+    machine has_non_descendant_overlap(
+        segments: @[|core|::PathSeg],
+        missing_paths: @[|core|::PathSlice],
+        region: |core|::PathSlice,
+        path_index: u64
+    ) -> bool
+        requires segments.length <= MAX_SEGMENT_BUFFER && path_index <= missing_paths.length
+        reaches none
+        terminates by missing_paths.length - path_index
+    {
+        transition path_index < missing_paths.length {
+            true -> {
+                let absent_path: |core|::PathSlice = missing_paths[path_index];
+                let overlaps: bool = static_paths_overlap(segments, absent_path, region);
+                let is_descendant: bool = |core|::path_starts_with(segments, absent_path, region);
+                transition overlaps && (!is_descendant) {
+                    true -> true,
+                    _ -> has_non_descendant_overlap(segments, missing_paths, region, path_index + 1u64)
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+machine find_case_index_by_id(
+    cases: @[SumCaseDescriptor],
+    target_case_id: u64,
+    case_index: u64
+) -> u64
+    requires case_index <= cases.length
+    reaches none
+    ensures result <= cases.length
+    terminates by cases.length - case_index
+{
+    transition case_index < cases.length {
+        true -> {
+            transition cases[case_index].case_id == target_case_id {
+                true -> case_index,
+                _ -> find_case_index_by_id(cases, target_case_id, case_index + 1u64)
+            }
+        },
+        _ -> cases.length
+    }
+}
+
+/// 1:1 port of active-case selection for `Sum` / `Mixed` types in `partial_affine::visit`.
+/// - `has_direct_fields` is true for `Mixed` and false for pure `Sum`.
+/// - `admitted_case_mask` sets bit `case_index` when `admitted_case(prefix, cases[case_index].case_id)` holds.
+public machine select_active_sum_case(
+    segments: @[|core|::PathSeg],
+    moved_paths: @[|core|::PathSlice],
+    cases: @[SumCaseDescriptor],
+    has_direct_fields: bool,
+    admitted_case_mask: u64
+) -> CaseSelectionResult
+    requires segments.length <= MAX_SEGMENT_BUFFER && cases.length <= MAX_SUM_CASES
+    reaches none
+{
+    let moved_case: CaseSelectionResult = scan_moved_cases(segments, moved_paths, cases, has_direct_fields, 0u64, false, 0u64, 0u64);
+    transition moved_case.status != CASE_SELECT_OK {
+        true -> moved_case,
+        _ -> {
+            transition moved_case.selected_case_index < cases.length {
+                true -> moved_case,
+                _ -> select_unique_admitted_case(cases, admitted_case_mask, 0u64, 0u64, 0u64, 0u64)
+            }
+        }
+    }
+
+    machine scan_moved_cases(
+        segments: @[|core|::PathSeg],
+        moved_paths: @[|core|::PathSlice],
+        cases: @[SumCaseDescriptor],
+        has_direct_fields: bool,
+        path_index: u64,
+        found_case: bool,
+        found_case_id: u64,
+        found_case_index: u64
+    ) -> CaseSelectionResult
+        requires segments.length <= MAX_SEGMENT_BUFFER && cases.length <= MAX_SUM_CASES && path_index <= moved_paths.length
+        reaches none
+        terminates by moved_paths.length - path_index
+    {
+        transition path_index < moved_paths.length {
+            true -> {
+                let moved_path: |core|::PathSlice = moved_paths[path_index];
+                let moved_start: u64 = moved_path.start;
+                let moved_length: u64 = moved_path.len;
+                transition moved_length == 0u64 || moved_start > MAX_SEGMENT_BUFFER || moved_length > MAX_SEGMENT_BUFFER || moved_start >= segments.length
+                        || moved_start + moved_length > segments.length {
+                    true -> CaseSelectionResult {
+                            status: CASE_SELECT_INVALID_MOVE,
+                            selected_case_id: 0u64,
+                            selected_case_index: cases.length
+                        },
+                    _ -> {
+                        let first_segment: |core|::PathSeg = segments[moved_start];
+                        transition first_segment.kind == |core|::SEG_CASE {
+                            true -> {
+                                transition found_case && found_case_id != first_segment.id {
+                                    true ->
+                                        CaseSelectionResult {
+                                            status: CASE_SELECT_CONFLICTING_CASES,
+                                            selected_case_id: 0u64,
+                                            selected_case_index: cases.length
+                                        },
+                                    _ -> {
+                                        let matched_index: u64 = find_case_index_by_id(cases, first_segment.id, 0u64);
+                                        transition matched_index < cases.length {
+                                            false ->
+                                                CaseSelectionResult {
+                                                    status: CASE_SELECT_INVALID_MOVE,
+                                                    selected_case_id: 0u64,
+                                                    selected_case_index: cases.length
+                                                },
+                                            _ ->
+                                                scan_moved_cases(
+                                                    segments,
+                                                    moved_paths,
+                                                    cases,
+                                                    has_direct_fields,
+                                                    path_index + 1u64,
+                                                    true,
+                                                    first_segment.id,
+                                                    matched_index
+                                                )
+                                        }
+                                    }
+                                }
+                            },
+                            _ -> {
+                                transition first_segment.kind == |core|::SEG_FIELD && has_direct_fields {
+                                    true ->
+                                        scan_moved_cases(
+                                            segments,
+                                            moved_paths,
+                                            cases,
+                                            has_direct_fields,
+                                            path_index + 1u64,
+                                            found_case,
+                                            found_case_id,
+                                            found_case_index
+                                        ),
+                                    _ -> CaseSelectionResult {
+                                            status: CASE_SELECT_INVALID_MOVE,
+                                            selected_case_id: 0u64,
+                                            selected_case_index: cases.length
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> {
+                transition found_case {
+                    true -> CaseSelectionResult {
+                            status: CASE_SELECT_OK,
+                            selected_case_id: found_case_id,
+                            selected_case_index: found_case_index
+                        },
+                    _ -> CaseSelectionResult {
+                            status: CASE_SELECT_OK,
+                            selected_case_id: 0u64,
+                            selected_case_index: cases.length
+                        }
+                }
+            }
+        }
+    }
+
+    machine select_unique_admitted_case(
+        cases: @[SumCaseDescriptor],
+        admitted_case_mask: u64,
+        case_index: u64,
+        match_count: u64,
+        matched_case_id: u64,
+        matched_case_index: u64
+    ) -> CaseSelectionResult
+        requires cases.length <= MAX_SUM_CASES && case_index <= cases.length
+        reaches none
+        terminates by cases.length - case_index
+    {
+        transition case_index < cases.length {
+            true -> {
+                let is_admitted: bool = (admitted_case_mask & |core|::bit_u64(case_index)) != 0u64;
+                transition is_admitted {
+                    true -> {
+                        transition match_count >= 1u64 {
+                            true -> CaseSelectionResult {
+                                    status: CASE_SELECT_AMBIGUOUS_OR_NONE,
+                                    selected_case_id: 0u64,
+                                    selected_case_index: cases.length
+                                },
+                            _ -> select_unique_admitted_case(cases, admitted_case_mask, case_index + 1u64, 1u64, cases[case_index].case_id, case_index)
+                        }
+                    },
+                    _ -> select_unique_admitted_case(cases, admitted_case_mask, case_index + 1u64, match_count, matched_case_id, matched_case_index)
+                }
+            },
+            _ -> {
+                transition match_count == 1u64 {
+                    true -> CaseSelectionResult {
+                            status: CASE_SELECT_OK,
+                            selected_case_id: matched_case_id,
+                            selected_case_index: matched_case_index
+                        },
+                    _ -> CaseSelectionResult {
+                            status: CASE_SELECT_AMBIGUOUS_OR_NONE,
+                            selected_case_id: 0u64,
+                            selected_case_index: cases.length
+                        }
+                }
+            }
+        }
+    }
+}
+
+/// 1:1 port of `Sum` / `Mixed` residual emission in `partial_affine::visit`.
+/// When `has_regions` is true and `requests_payload_region` is false, payload
+/// membership is not required or invented (common-field-only cleanup).
+public machine sum_and_mixed_residuals(
+    segments: @[|core|::PathSeg],
+    moved_paths: @[|core|::PathSlice],
+    cases: @[SumCaseDescriptor],
+    payload_fields: @[|core|::RecordFieldDesc],
+    common_fields: @[|core|::RecordFieldDesc],
+    has_direct_fields: bool,
+    admitted_case_mask: u64,
+    payload_moved_mask: u64,
+    common_moved_mask: u64,
+    has_regions: bool,
+    requests_payload_region: bool,
+    payload_region_mask: u64,
+    common_region_mask: u64,
+    max_residuals: u64,
+    output_residuals: @mutable [SumResidualItem]
+) -> |core|::ResidualResult
+    requires segments.length <= MAX_SEGMENT_BUFFER && cases.length <= MAX_SUM_CASES && common_fields.length <= 64u64 && max_residuals <= output_residuals.length
+    reaches none
+{
+    let needs_payload: bool = (!has_regions) || requests_payload_region;
+    let payload_result: |core|::ResidualResult = match needs_payload {
+        false -> |core|::ResidualResult { status: |core|::PART_OK, count: 0u64 },
+        true -> {
+            let selection: CaseSelectionResult = select_active_sum_case(segments, moved_paths, cases, has_direct_fields, admitted_case_mask);
+            match selection.status != CASE_SELECT_OK || selection.selected_case_index >= cases.length {
+                true -> |core|::ResidualResult { status: |core|::PART_ERR_INVALID, count: 0u64 },
+                false -> {
+                    let chosen_case: SumCaseDescriptor = cases[selection.selected_case_index];
+                    let field_start: u64 = chosen_case.field_start;
+                    let field_count: u64 = chosen_case.field_count;
+                    match field_count <= 64u64 && field_start <= payload_fields.length && field_count <= payload_fields.length - field_start {
+                        false -> |core|::ResidualResult { status: |core|::PART_ERR_INVALID, count: 0u64 },
+                        true -> {
+                            let field_end: u64 = field_start + field_count;
+                            emit_fields_reverse(
+                                @payload_fields[field_start..field_end],
+                                true,
+                                chosen_case.case_id,
+                                payload_moved_mask,
+                                has_regions,
+                                payload_region_mask,
+                                max_residuals,
+                                output_residuals,
+                                field_count,
+                                0u64
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    };
+    transition payload_result.status != |core|::PART_OK {
+        true -> payload_result,
+        _ -> {
+            transition has_direct_fields {
+                false -> payload_result,
+                true -> {
+                    transition payload_result.count <= max_residuals {
+                        false -> |core|::ResidualResult { status: |core|::PART_ERR_LIMIT, count: payload_result.count },
+                        _ ->
+                            emit_fields_reverse(
+                                common_fields,
+                                false,
+                                0u64,
+                                common_moved_mask,
+                                has_regions,
+                                common_region_mask,
+                                max_residuals,
+                                output_residuals,
+                                common_fields.length,
+                                payload_result.count
+                            )
+                    }
+                }
+            }
+        }
+    }
+
+    machine emit_fields_reverse(
+        fields: @[|core|::RecordFieldDesc],
+        is_payload_field: bool,
+        case_id: u64,
+        moved_mask: u64,
+        has_regions: bool,
+        region_mask: u64,
+        max_residuals: u64,
+        output_residuals: @mutable [SumResidualItem],
+        remaining_fields: u64,
+        emitted_count: u64
+    ) -> |core|::ResidualResult
+        requires remaining_fields <= 64u64 && remaining_fields <= fields.length && max_residuals <= output_residuals.length && emitted_count <= max_residuals
+        reaches none
+        terminates by remaining_fields
+    {
+        transition remaining_fields > 0u64 {
+            true -> {
+                let field_index: u64 = remaining_fields - 1u64;
+                let field_bit: u64 = |core|::bit_u64(field_index);
+                let in_scope: bool = (!has_regions) || ((region_mask & field_bit) != 0u64);
+                transition !in_scope {
+                    true ->
+                        emit_fields_reverse(
+                            fields,
+                            is_payload_field,
+                            case_id,
+                            moved_mask,
+                            has_regions,
+                            region_mask,
+                            max_residuals,
+                            output_residuals,
+                            field_index,
+                            emitted_count
+                        ),
+                    _ -> {
+                        let descriptor: |core|::RecordFieldDesc = fields[field_index];
+                        transition descriptor.is_erased {
+                            true -> |core|::ResidualResult { status: |core|::PART_ERR_INVALID, count: 0u64 },
+                            _ -> {
+                                transition (!descriptor.has_structural_child) || ((moved_mask & field_bit) != 0u64) {
+                                    true ->
+                                        emit_fields_reverse(
+                                            fields,
+                                            is_payload_field,
+                                            case_id,
+                                            moved_mask,
+                                            has_regions,
+                                            region_mask,
+                                            max_residuals,
+                                            output_residuals,
+                                            field_index,
+                                            emitted_count
+                                        ),
+                                    _ -> {
+                                        transition emitted_count < max_residuals {
+                                            false -> |core|::ResidualResult { status: |core|::PART_ERR_LIMIT, count: emitted_count },
+                                            _ -> {
+                                                output_residuals[emitted_count] = SumResidualItem {
+                                                    is_payload_field: is_payload_field,
+                                                    case_id: case_id,
+                                                    field_id: descriptor.field_id,
+                                                    child_type: descriptor.child_type
+                                                };
+                                                emit_fields_reverse(
+                                                    fields,
+                                                    is_payload_field,
+                                                    case_id,
+                                                    moved_mask,
+                                                    has_regions,
+                                                    region_mask,
+                                                    max_residuals,
+                                                    output_residuals,
+                                                    field_index,
+                                                    emitted_count + 1u64
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> |core|::ResidualResult { status: |core|::PART_OK, count: emitted_count }
+        }
+    }
+}

@@ -1,4 +1,5 @@
 use partial_affine.omg as pa;
+use sum_and_vacancy.omg as sum_vacancy;
 
 public trait PartialAffineTests {
     machine run()
@@ -145,4 +146,223 @@ public machine test_record_and_array_residuals()
         @mutable out[..]
     );
     require_true(vacant.status == |pa|::PART_OK && vacant.count == 0u64);
+}
+
+public machine test_vacancy_preflight_and_sum_mixed_residuals()
+    satisfies PartialAffineTests::run
+    crashes? Trap
+{
+    // Segments:
+    //   ancestor = [Field(1)]                 (0..1)
+    //   child_a  = [Field(1), Field(3)]       (1..3)
+    //   child_b  = [Field(1), Field(4)]       (3..5)
+    //   sibling  = [Field(2)]                 (5..6)
+    //   case1_f2 = [Case(10), Field(2)]       (6..8)
+    //   case2_f5 = [Case(20), Field(5)]       (8..10)
+    let segments: [|pa|::PathSeg; 10] = [
+        |pa|::PathSeg { kind: |pa|::SEG_FIELD, id: 1u64 },
+        |pa|::PathSeg { kind: |pa|::SEG_FIELD, id: 1u64 },
+        |pa|::PathSeg { kind: |pa|::SEG_FIELD, id: 3u64 },
+        |pa|::PathSeg { kind: |pa|::SEG_FIELD, id: 1u64 },
+        |pa|::PathSeg { kind: |pa|::SEG_FIELD, id: 4u64 },
+        |pa|::PathSeg { kind: |pa|::SEG_FIELD, id: 2u64 },
+        |pa|::PathSeg { kind: |pa|::SEG_CASE, id: 10u64 },
+        |pa|::PathSeg { kind: |pa|::SEG_FIELD, id: 2u64 },
+        |pa|::PathSeg { kind: |pa|::SEG_CASE, id: 20u64 },
+        |pa|::PathSeg { kind: |pa|::SEG_FIELD, id: 5u64 }
+    ];
+    let ancestor: |pa|::PathSlice = |pa|::PathSlice { start: 0u64, len: 1u64 };
+    let child_a: |pa|::PathSlice = |pa|::PathSlice { start: 1u64, len: 2u64 };
+    let child_b: |pa|::PathSlice = |pa|::PathSlice { start: 3u64, len: 2u64 };
+    let sibling: |pa|::PathSlice = |pa|::PathSlice { start: 5u64, len: 1u64 };
+    let case1_move: |pa|::PathSlice = |pa|::PathSlice { start: 6u64, len: 2u64 };
+    let case2_move: |pa|::PathSlice = |pa|::PathSlice { start: 8u64, len: 2u64 };
+
+    // Strict sortedness and prefix-free validation (positive and negative twins).
+    let sorted_disjoint: [|pa|::PathSlice; 3] = [child_a, child_b, sibling];
+    let unsorted_disjoint: [|pa|::PathSlice; 2] = [sibling, child_a];
+    let duplicate_paths: [|pa|::PathSlice; 2] = [child_a, child_a];
+    let overlapping_paths: [|pa|::PathSlice; 2] = [ancestor, child_a];
+    require_true(|sum_vacancy|::is_strictly_sorted_prefix_free(@segments[..], @sorted_disjoint[..]));
+    require_true(!|sum_vacancy|::is_strictly_sorted_prefix_free(@segments[..], @unsorted_disjoint[..]));
+    require_true(!|sum_vacancy|::is_strictly_sorted_prefix_free(@segments[..], @duplicate_paths[..]));
+    require_true(!|sum_vacancy|::is_strictly_sorted_prefix_free(@segments[..], @overlapping_paths[..]));
+
+    // Vacancy preflight: exact match, child complement check, and missing-ancestor overlap refusal.
+    require_true(|sum_vacancy|::check_region_vacancy_preflight(@segments[..], @sorted_disjoint[..], sibling) == |sum_vacancy|::VACANCY_EXACT_MATCH);
+    require_true(|sum_vacancy|::check_region_vacancy_preflight(@segments[..], @sorted_disjoint[..], ancestor) == |sum_vacancy|::VACANCY_CHECK_CHILDREN);
+    let missing_ancestor: [|pa|::PathSlice; 1] = [ancestor];
+    require_true(|sum_vacancy|::check_region_vacancy_preflight(@segments[..], @missing_ancestor[..], child_a) == |sum_vacancy|::VACANCY_REFUSED_OVERLAP);
+
+    // Sum/Mixed active case selection and residual partitioning.
+    let cases: [|sum_vacancy|::SumCaseDescriptor; 2] = [
+        |sum_vacancy|::SumCaseDescriptor { case_id: 10u64, field_start: 0u64, field_count: 2u64 },
+        |sum_vacancy|::SumCaseDescriptor { case_id: 20u64, field_start: 2u64, field_count: 1u64 }
+    ];
+    let payload_fields: [|pa|::RecordFieldDesc; 3] = [
+        |pa|::RecordFieldDesc {
+            field_id: 101u64,
+            is_erased: false,
+            has_structural_child: true,
+            child_type: 1001u64
+        },
+        |pa|::RecordFieldDesc {
+            field_id: 102u64,
+            is_erased: false,
+            has_structural_child: true,
+            child_type: 1002u64
+        },
+        |pa|::RecordFieldDesc {
+            field_id: 201u64,
+            is_erased: false,
+            has_structural_child: true,
+            child_type: 2001u64
+        }
+    ];
+    let common_fields: [|pa|::RecordFieldDesc; 2] = [
+        |pa|::RecordFieldDesc {
+            field_id: 1u64,
+            is_erased: false,
+            has_structural_child: true,
+            child_type: 501u64
+        },
+        |pa|::RecordFieldDesc {
+            field_id: 2u64,
+            is_erased: false,
+            has_structural_child: true,
+            child_type: 502u64
+        }
+    ];
+
+    let empty_moves: [|pa|::PathSlice; 0] = [];
+    let only_case1: [|pa|::PathSlice; 1] = [case1_move];
+    let conflicting_cases: [|pa|::PathSlice; 2] = [case1_move, case2_move];
+    let direct_field_move: [|pa|::PathSlice; 1] = [ancestor];
+
+    // Moved case selects case 10; conflicting cases refuse; field move refused on pure Sum, allowed on Mixed.
+    let from_move: |sum_vacancy|::CaseSelectionResult = |sum_vacancy|::select_active_sum_case(@segments[..], @only_case1[..], @cases[..], false, 0u64);
+    require_true(from_move.status == |sum_vacancy|::CASE_SELECT_OK && from_move.selected_case_id == 10u64 && from_move.selected_case_index == 0u64);
+
+    let conflict: |sum_vacancy|::CaseSelectionResult = |sum_vacancy|::select_active_sum_case(@segments[..], @conflicting_cases[..], @cases[..], true, 0u64);
+    require_true(conflict.status == |sum_vacancy|::CASE_SELECT_CONFLICTING_CASES);
+
+    let pure_sum_field: |sum_vacancy|::CaseSelectionResult = |sum_vacancy|::select_active_sum_case(
+        @segments[..],
+        @direct_field_move[..],
+        @cases[..],
+        false,
+        |pa|::bit_u64(0u64)
+    );
+    require_true(pure_sum_field.status == |sum_vacancy|::CASE_SELECT_INVALID_MOVE);
+
+    let mixed_admitted: |sum_vacancy|::CaseSelectionResult = |sum_vacancy|::select_active_sum_case(
+        @segments[..],
+        @direct_field_move[..],
+        @cases[..],
+        true,
+        |pa|::bit_u64(1u64)
+    );
+    require_true(mixed_admitted.status == |sum_vacancy|::CASE_SELECT_OK && mixed_admitted.selected_case_id == 20u64 && mixed_admitted.selected_case_index == 1u64);
+
+    // Ambiguous (both admitted) or absent (none admitted) refuses.
+    let both_admitted: |sum_vacancy|::CaseSelectionResult = |sum_vacancy|::select_active_sum_case(
+        @segments[..],
+        @empty_moves[..],
+        @cases[..],
+        true,
+        |pa|::bit_u64(0u64) | |pa|::bit_u64(1u64)
+    );
+    require_true(both_admitted.status == |sum_vacancy|::CASE_SELECT_AMBIGUOUS_OR_NONE);
+
+    let zero_residual: |sum_vacancy|::SumResidualItem = |sum_vacancy|::SumResidualItem {
+        is_payload_field: false,
+        case_id: 0u64,
+        field_id: 0u64,
+        child_type: 0u64
+    };
+    mutable residuals: [|sum_vacancy|::SumResidualItem; 4] = [zero_residual, zero_residual, zero_residual, zero_residual];
+
+    // Common-field-only scoped cleanup on Mixed succeeds without establishing any active case.
+    let common_only: |pa|::ResidualResult = |sum_vacancy|::sum_and_mixed_residuals(
+        @segments[..],
+        @empty_moves[..],
+        @cases[..],
+        @payload_fields[..],
+        @common_fields[..],
+        true,
+        0u64,
+        0u64,
+        0u64,
+        true,
+        false,
+        0u64,
+        |pa|::bit_u64(0u64),
+        4u64,
+        @mutable residuals[..]
+    );
+    require_true(common_only.status == |pa|::PART_OK && common_only.count == 1u64);
+    require_true((!residuals[0u64].is_payload_field) && residuals[0u64].field_id == 1u64 && residuals[0u64].child_type == 501u64);
+
+    // Payload-scoped cleanup without an established case fails closed.
+    let unproved_payload: |pa|::ResidualResult = |sum_vacancy|::sum_and_mixed_residuals(
+        @segments[..],
+        @empty_moves[..],
+        @cases[..],
+        @payload_fields[..],
+        @common_fields[..],
+        true,
+        0u64,
+        0u64,
+        0u64,
+        true,
+        true,
+        |pa|::bit_u64(0u64),
+        0u64,
+        4u64,
+        @mutable residuals[..]
+    );
+    require_true(unproved_payload.status == |pa|::PART_ERR_INVALID);
+
+    // Unscoped Mixed partition with case 10 selected and payload field 0 + common field 1 moved
+    // emits payload field 1 (102) then common field 0 (1).
+    let mixed_full: |pa|::ResidualResult = |sum_vacancy|::sum_and_mixed_residuals(
+        @segments[..],
+        @only_case1[..],
+        @cases[..],
+        @payload_fields[..],
+        @common_fields[..],
+        true,
+        0u64,
+        |pa|::bit_u64(0u64),
+        |pa|::bit_u64(1u64),
+        false,
+        false,
+        0u64,
+        0u64,
+        4u64,
+        @mutable residuals[..]
+    );
+    require_true(mixed_full.status == |pa|::PART_OK && mixed_full.count == 2u64);
+    require_true(residuals[0u64].is_payload_field && residuals[0u64].case_id == 10u64 && residuals[0u64].field_id == 102u64);
+    require_true((!residuals[1u64].is_payload_field) && residuals[1u64].field_id == 1u64);
+
+    // Tight max_residuals budget fails closed with PART_ERR_LIMIT.
+    let over_budget: |pa|::ResidualResult = |sum_vacancy|::sum_and_mixed_residuals(
+        @segments[..],
+        @only_case1[..],
+        @cases[..],
+        @payload_fields[..],
+        @common_fields[..],
+        true,
+        0u64,
+        |pa|::bit_u64(0u64),
+        |pa|::bit_u64(1u64),
+        false,
+        false,
+        0u64,
+        0u64,
+        1u64,
+        @mutable residuals[..]
+    );
+    require_true(over_budget.status == |pa|::PART_ERR_LIMIT);
 }
