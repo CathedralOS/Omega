@@ -1,0 +1,190 @@
+// Stage 01 generic parameter introducer dispatch, syntax-context rules, and duplicate/order checks.
+// Mirrors source-rust/.../01_tokens-to-syntax-trees/src/parameters/generics.rs.
+
+use {omega}/language/core/math/nat.omg;
+
+public const GENERIC_SYNTAX_TYPE_AND_CONST: u32 = 0u32;
+public const GENERIC_SYNTAX_STATIC_BINDERS: u32 = 1u32;
+public const GENERIC_SYNTAX_PROPOSITION_DECLARATION: u32 = 2u32;
+public const GENERIC_SYNTAX_CALLABLE_SIGNATURE: u32 = 3u32;
+public const GENERIC_SYNTAX_TRAIT_REQUIREMENTS: u32 = 4u32;
+public const GENERIC_SYNTAX_REQUIREMENT_SIGNATURE: u32 = 5u32;
+public const GENERIC_SYNTAX_MACHINE_DECLARATION: u32 = 6u32;
+public const GENERIC_SYNTAX_DATA_DECLARATION: u32 = 7u32;
+public const GENERIC_SYNTAX_MATHEMATICAL_DEFINITION: u32 = 8u32;
+
+public const GENERIC_INTRODUCER_TYPE: u32 = 0u32;
+public const GENERIC_INTRODUCER_SOME: u32 = 1u32;
+public const GENERIC_INTRODUCER_CONST: u32 = 2u32;
+public const GENERIC_INTRODUCER_MACHINE: u32 = 3u32;
+public const GENERIC_INTRODUCER_PROPOSITION: u32 = 4u32;
+
+public const GENERIC_CHECK_OK: u32 = 0u32;
+public const GENERIC_CHECK_LIFETIME_AFTER_RUNTIME: u32 = 1u32;
+public const GENERIC_CHECK_DUPLICATE_NAME: u32 = 2u32;
+public const GENERIC_CHECK_SOME_OUTSIDE_DATA: u32 = 3u32;
+public const GENERIC_CHECK_INFERRED_MACHINE_FORBIDDEN: u32 = 4u32;
+public const GENERIC_CHECK_RETIRED_MACHINE_BINDER: u32 = 5u32;
+public const GENERIC_CHECK_RETIRED_PROPOSITION_BINDER: u32 = 6u32;
+public const GENERIC_CHECK_BRACKETS_ON_MACHINE: u32 = 7u32;
+public const GENERIC_CHECK_BRACKETS_ON_PROPOSITION: u32 = 8u32;
+
+// Single-lookup classification of generic parameter introducer words.
+public machine classify_generic_introducer(
+    word_bytes: @[u8],
+    followed_by_name: bool
+) -> u32 {
+    transition word_bytes.length == 4u64 {
+        true -> {
+            let is_some: bool = followed_by_name && word_bytes[0u64] == 115u8 && word_bytes[1u64] == 111u8 && word_bytes[2u64] == 109u8 && word_bytes[3u64] == 101u8;
+            match is_some {
+                true -> GENERIC_INTRODUCER_SOME,
+                false -> GENERIC_INTRODUCER_TYPE
+            }
+        },
+        false -> {
+            transition word_bytes.length == 5u64 {
+                true -> {
+                    let is_const: bool = word_bytes[0u64] == 99u8 && word_bytes[1u64] == 111u8 && word_bytes[2u64] == 110u8 && word_bytes[3u64] == 115u8
+                        && word_bytes[4u64] == 116u8;
+                    match is_const {
+                        true -> GENERIC_INTRODUCER_CONST,
+                        false -> GENERIC_INTRODUCER_TYPE
+                    }
+                },
+                false -> {
+                    transition word_bytes.length == 7u64 {
+                        true -> {
+                            let is_machine: bool = word_bytes[0u64] == 109u8 && word_bytes[1u64] == 97u8 && word_bytes[2u64] == 99u8 && word_bytes[3u64] == 104u8
+                                && word_bytes[4u64] == 105u8 && word_bytes[5u64] == 110u8 && word_bytes[6u64] == 101u8;
+                            match is_machine {
+                                true -> GENERIC_INTRODUCER_MACHINE,
+                                false -> GENERIC_INTRODUCER_TYPE
+                            }
+                        },
+                        false -> {
+                            transition word_bytes.length == 11u64 {
+                                true -> {
+                                    let is_proposition: bool = word_bytes[0u64] == 112u8 && word_bytes[1u64] == 114u8 && word_bytes[2u64] == 111u8
+                                        && word_bytes[3u64] == 112u8 && word_bytes[4u64] == 111u8 && word_bytes[5u64] == 115u8 && word_bytes[6u64] == 105u8
+                                        && word_bytes[7u64] == 116u8 && word_bytes[8u64] == 105u8 && word_bytes[9u64] == 111u8 && word_bytes[10u64] == 110u8;
+                                    match is_proposition {
+                                        true -> GENERIC_INTRODUCER_PROPOSITION,
+                                        false -> GENERIC_INTRODUCER_TYPE
+                                    }
+                                },
+                                false -> GENERIC_INTRODUCER_TYPE
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine syntax_allows_inferred_machine_parameters(
+    syntax_kind: u32
+) -> bool {
+    syntax_kind != GENERIC_SYNTAX_TYPE_AND_CONST && syntax_kind != GENERIC_SYNTAX_MATHEMATICAL_DEFINITION
+}
+
+public machine syntax_allows_value_parameters(
+    syntax_kind: u32
+) -> bool {
+    syntax_kind == GENERIC_SYNTAX_REQUIREMENT_SIGNATURE || syntax_kind == GENERIC_SYNTAX_CALLABLE_SIGNATURE || syntax_kind == GENERIC_SYNTAX_MACHINE_DECLARATION
+        || syntax_kind == GENERIC_SYNTAX_MATHEMATICAL_DEFINITION || syntax_kind == GENERIC_SYNTAX_DATA_DECLARATION
+}
+
+// Validate generic parameter placement, context eligibility, and duplicate-name absence.
+public machine validate_generic_parameter(
+    syntax_kind: u32,
+    introducer_kind: u32,
+    is_lifetime_parameter: bool,
+    saw_runtime_parameter: bool,
+    is_const_machine: bool,
+    is_relation_family: bool,
+    has_property_brackets: bool,
+    is_duplicate_name: bool
+) -> u32 {
+    transition is_lifetime_parameter && saw_runtime_parameter {
+        true -> GENERIC_CHECK_LIFETIME_AFTER_RUNTIME,
+        false -> {
+            transition is_duplicate_name {
+                true -> GENERIC_CHECK_DUPLICATE_NAME,
+                false -> {
+                    transition introducer_kind == GENERIC_INTRODUCER_SOME && syntax_kind != GENERIC_SYNTAX_DATA_DECLARATION {
+                        true -> GENERIC_CHECK_SOME_OUTSIDE_DATA,
+                        false -> {
+                            transition introducer_kind == GENERIC_INTRODUCER_CONST && is_const_machine && !syntax_allows_inferred_machine_parameters(syntax_kind) {
+                                true -> GENERIC_CHECK_INFERRED_MACHINE_FORBIDDEN,
+                                false -> {
+                                    transition introducer_kind == GENERIC_INTRODUCER_MACHINE && syntax_kind != GENERIC_SYNTAX_PROPOSITION_DECLARATION {
+                                        true -> GENERIC_CHECK_RETIRED_MACHINE_BINDER,
+                                        false -> {
+                                            transition introducer_kind == GENERIC_INTRODUCER_PROPOSITION {
+                                                true -> GENERIC_CHECK_RETIRED_PROPOSITION_BINDER,
+                                                false -> {
+                                                    transition has_property_brackets && (introducer_kind == GENERIC_INTRODUCER_MACHINE || is_const_machine) {
+                                                        true -> GENERIC_CHECK_BRACKETS_ON_MACHINE,
+                                                        false -> {
+                                                            transition has_property_brackets && is_relation_family {
+                                                                true -> GENERIC_CHECK_BRACKETS_ON_PROPOSITION,
+                                                                false -> GENERIC_CHECK_OK
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Zero-allocation duplicate identifier-id scan over existing lifetime and type parameter tables.
+public machine has_duplicate_parameter_id(
+    lifetime_ids: @[u32],
+    type_parameter_ids: @[u32],
+    candidate_id: u32
+) -> bool {
+    transition contains_u32(lifetime_ids, candidate_id) {
+        true -> true,
+        false -> contains_u32(type_parameter_ids, candidate_id)
+    }
+
+    machine contains_u32(
+        items: @[u32],
+        target_id: u32
+    ) -> bool {
+        let item_count: u64 = items.length;
+        scan_item(items, item_count, 0u64, target_id)
+
+        machine scan_item(
+            items: @[u32],
+            item_count: u64,
+            item_index: u64,
+            target_id: u32
+        ) -> bool
+            requires item_count == items.length
+            requires item_index <= item_count
+            terminates by (item_count - item_index) -> |nat|::Nat::Descending
+        {
+            transition item_index >= item_count {
+                true -> false,
+                false -> {
+                    transition items[item_index] == target_id {
+                        true -> true,
+                        false -> scan_item(items, item_count, item_index + 1u64, target_id)
+                    }
+                }
+            }
+        }
+    }
+}

@@ -75,9 +75,8 @@ pub(crate) fn parse_generic_parameters<'tokens, 'source>(
 
     input = input.take_punctuation(PunctuationKind::Less, "<")?;
     let mut type_parameters = arena::HandleSpan::empty();
-    let mut lifetime_parameters = Vec::new();
+    let mut lifetime_parameters: Vec<Identifier> = Vec::new();
     let conformance_bounds = Vec::new();
-    let mut declared_names = Vec::<String>::new();
     let mut saw_runtime_parameter = false;
 
     loop {
@@ -95,16 +94,15 @@ pub(crate) fn parse_generic_parameters<'tokens, 'source>(
             }
             let after_tick = input.take_punctuation(PunctuationKind::Apostrophe, "'")?;
             let (lifetime_name, next) = after_tick.take_identifier()?;
-            if declared_names
+            let lifetime_spelling = lifetime_name.as_str(syntax_trees);
+            if lifetime_parameters
                 .iter()
-                .any(|declared| declared == lifetime_name.as_str(syntax_trees))
+                .any(|declared| declared.as_str(syntax_trees) == lifetime_spelling)
             {
-                return Err(next.error_here(format!(
-                    "duplicate generic parameter `{}`",
-                    lifetime_name.as_str(syntax_trees)
-                )));
+                return Err(
+                    next.error_here(format!("duplicate generic parameter `{lifetime_spelling}`"))
+                );
             }
-            declared_names.push(lifetime_name.as_str(syntax_trees).to_owned());
             lifetime_parameters.push(lifetime_name);
             input = next;
 
@@ -115,86 +113,96 @@ pub(crate) fn parse_generic_parameters<'tokens, 'source>(
             break;
         }
 
-        let (name, mut kind, next) = if input.at_contextual_then_name("some") {
-            if !matches!(syntax, GenericParameterSyntax::DataDeclaration) {
-                return Err(input.error_here("a `some` type binder belongs to a data declaration"));
-            }
-            let input = input.take_contextual("some")?;
-            let (name, input) = input.take_identifier()?;
-            (name, TypeParameterKind::SomeType, input)
-        } else if input.at_contextual("const") {
-            let input = input.take_contextual("const")?;
-            let (name, input) = input.take_identifier()?;
-            let input = input.take_punctuation(PunctuationKind::Colon, ":")?;
-            if input.at_keyword(tokens::KeywordKind::Machine) {
-                if !allow_inferred_machine_parameters {
-                    return Err(input.error_here(
-                        "static callable parameter is not allowed in this parameter list",
-                    ));
-                }
-                let input = input.take_keyword(tokens::KeywordKind::Machine, "machine")?;
-                if input.at_punctuation(PunctuationKind::LeftParen)
-                    || input.at_punctuation(PunctuationKind::Less)
-                {
+        let (name, mut kind, next) = match input.current_word_spelling() {
+            Some("some") if input.restarted_after_first().at_name_like() => {
+                if !matches!(syntax, GenericParameterSyntax::DataDeclaration) {
                     return Err(
-                        input.error_here(crate::types::references::INLINE_CALLABLE_TYPE_ERROR)
+                        input.error_here("a `some` type binder belongs to a data declaration")
                     );
                 }
-                (
-                    name,
-                    TypeParameterKind::Machine {
-                        contract: Some(MachineParameterContract::Inferred),
-                    },
-                    input,
-                )
-            } else {
-                let (type_reference, input) = parse_type_reference_handle(syntax_trees, input)?;
-                (name, TypeParameterKind::Const { type_reference }, input)
+                let input = input.take_contextual("some")?;
+                let (name, input) = input.take_identifier()?;
+                (name, TypeParameterKind::SomeType, input)
             }
-        } else if input.at_keyword(tokens::KeywordKind::Machine) {
-            let machine_span = input.current_source_span();
-            let after_machine = input.take_keyword(tokens::KeywordKind::Machine, "machine")?;
-            let (name, rest) = after_machine.take_identifier()?;
-            if matches!(syntax, GenericParameterSyntax::PropositionDeclaration) {
-                (name, TypeParameterKind::Machine { contract: None }, rest)
-            } else {
-                let rendered = name.as_str(syntax_trees);
-                let message = if matches!(syntax, GenericParameterSyntax::TraitRequirements) {
-                    format!(
-                        "`<machine {rendered}>` is retired; write a typed static parameter instead: `const {rendered}: Callback`, `const {rendered}: Trait::member`, or `const {rendered}: |reflect|::CallableInfo`"
+            Some("const") => {
+                let input = input.take_contextual("const")?;
+                let (name, input) = input.take_identifier()?;
+                let input = input.take_punctuation(PunctuationKind::Colon, ":")?;
+                if input.at_keyword(tokens::KeywordKind::Machine) {
+                    if !allow_inferred_machine_parameters {
+                        return Err(input.error_here(
+                            "static callable parameter is not allowed in this parameter list",
+                        ));
+                    }
+                    let input = input.take_keyword(tokens::KeywordKind::Machine, "machine")?;
+                    if input.at_punctuation(PunctuationKind::LeftParen)
+                        || input.at_punctuation(PunctuationKind::Less)
+                    {
+                        return Err(
+                            input.error_here(crate::types::references::INLINE_CALLABLE_TYPE_ERROR)
+                        );
+                    }
+                    (
+                        name,
+                        TypeParameterKind::Machine {
+                            contract: Some(MachineParameterContract::Inferred),
+                        },
+                        input,
                     )
                 } else {
-                    format!(
-                        "`<machine {rendered}>` is retired; write a typed static parameter instead: `const {rendered}: Callback`, `const {rendered}: Trait::member`, `const {rendered}: |reflect|::CallableInfo`, or `const {rendered}: machine`"
-                    )
-                };
-                return Err(crate::errors::parse_error::ParseError::with_kind(
-                    diagnostics::ParseRefusalKind::RetiredSyntax,
-                    message,
-                    machine_span,
+                    let (type_reference, input) = parse_type_reference_handle(syntax_trees, input)?;
+                    (name, TypeParameterKind::Const { type_reference }, input)
+                }
+            }
+            Some("machine") => {
+                let machine_span = input.current_source_span();
+                let after_machine = input.take_keyword(tokens::KeywordKind::Machine, "machine")?;
+                let (name, rest) = after_machine.take_identifier()?;
+                if matches!(syntax, GenericParameterSyntax::PropositionDeclaration) {
+                    (name, TypeParameterKind::Machine { contract: None }, rest)
+                } else {
+                    let rendered = name.as_str(syntax_trees);
+                    let message = if matches!(syntax, GenericParameterSyntax::TraitRequirements) {
+                        format!(
+                            "`<machine {rendered}>` is retired; write a typed static parameter instead: `const {rendered}: Callback`, `const {rendered}: Trait::member`, or `const {rendered}: |reflect|::CallableInfo`"
+                        )
+                    } else {
+                        format!(
+                            "`<machine {rendered}>` is retired; write a typed static parameter instead: `const {rendered}: Callback`, `const {rendered}: Trait::member`, `const {rendered}: |reflect|::CallableInfo`, or `const {rendered}: machine`"
+                        )
+                    };
+                    return Err(crate::errors::parse_error::ParseError::with_kind(
+                        diagnostics::ParseRefusalKind::RetiredSyntax,
+                        message,
+                        machine_span,
+                    ));
+                }
+            }
+            Some("proposition") => {
+                return Err(input.error_here(
+                    "`<proposition Relation>` is retired; declare a relation family with its \
+                     mathematical type, like `<C, R: C -> C -> |proof|::Type>`",
                 ));
             }
-        } else if input.at_contextual("proposition") {
-            return Err(input.error_here(
-                "`<proposition Relation>` is retired; declare a relation family with its \
-                 mathematical type, like `<C, R: C -> C -> |proof|::Type>`",
-            ));
-        } else {
-            let (name, input) = input.take_identifier()?;
-            (name, TypeParameterKind::Type, input)
+            _ => {
+                let (name, input) = input.take_identifier()?;
+                (name, TypeParameterKind::Type, input)
+            }
         };
         saw_runtime_parameter = true;
         input = next;
-        if declared_names
+        let name_spelling = name.as_str(syntax_trees);
+        if lifetime_parameters
             .iter()
-            .any(|declared| declared == name.as_str(syntax_trees))
+            .any(|declared| declared.as_str(syntax_trees) == name_spelling)
+            || syntax_trees
+                .items
+                .type_parameters(type_parameters)
+                .iter()
+                .any(|declared| declared.name.as_str(syntax_trees) == name_spelling)
         {
-            return Err(input.error_here(format!(
-                "duplicate generic parameter `{}`",
-                name.as_str(syntax_trees)
-            )));
+            return Err(input.error_here(format!("duplicate generic parameter `{name_spelling}`")));
         }
-        declared_names.push(name.as_str(syntax_trees).to_owned());
 
         if matches!(kind, TypeParameterKind::Type) && input.at_contextual("satisfies") {
             let satisfies_span = input.current_source_span();
@@ -331,46 +339,54 @@ fn relation_family_signature(
     family: syntax_trees::item::MathematicalTypeHandle,
 ) -> Result<syntax_trees::item::PropositionParameterSignature, String> {
     use syntax_trees::item::{MathematicalTypeNode, StateParameterNode};
-    let family_name = name.as_str(syntax_trees).to_owned();
     let mut domains = Vec::new();
     let mut at = family;
     let result = loop {
-        match syntax_trees.items.mathematical_type(at).clone() {
+        match syntax_trees.items.mathematical_type(at) {
             MathematicalTypeNode::Arrow {
                 binder,
                 domain,
                 codomain,
             } => {
+                let binder = binder.clone();
+                let domain_handle = *domain;
+                let codomain = *codomain;
                 let MathematicalTypeNode::Ordinary(domain) =
-                    syntax_trees.items.mathematical_type(domain).clone()
+                    syntax_trees.items.mathematical_type(domain_handle)
                 else {
                     return Err(format!(
-                        "relation family `{family_name}` takes ordinary types as its domains, \
-                         not functions or applied families"
+                        "relation family `{}` takes ordinary types as its domains, \
+                         not functions or applied families",
+                        name.as_str(syntax_trees),
                     ));
                 };
-                domains.push((binder, domain));
+                domains.push((binder, *domain));
                 at = codomain;
             }
-            MathematicalTypeNode::Ordinary(result) => break result,
+            MathematicalTypeNode::Ordinary(result) => break *result,
             MathematicalTypeNode::Application { .. } => {
                 return Err(format!(
-                    "relation family `{family_name}` must end in its result sort, \
-                     like `C -> C -> |proof|::Type`"
+                    "relation family `{}` must end in its result sort, \
+                     like `C -> C -> |proof|::Type`",
+                    name.as_str(syntax_trees),
                 ));
             }
         }
     };
     if domains.is_empty() {
         return Err(format!(
-            "`{family_name}: ...` in a trait declares a relation family, which needs at least \
-             one domain, like `{family_name}: C -> C -> |proof|::Type`"
+            "`{0}: ...` in a trait declares a relation family, which needs at least \
+             one domain, like `{0}: C -> C -> |proof|::Type`",
+            name.as_str(syntax_trees),
         ));
     }
     let mut parameters = HandleSpan::empty();
     for (position, (binder, type_reference)) in domains.into_iter().enumerate() {
         let parameter_name = binder.unwrap_or_else(|| {
-            Identifier::new(format!("{family_name}#{position}"), name.source_span())
+            Identifier::new(
+                format!("{}#{position}", name.as_str(syntax_trees)),
+                name.source_span(),
+            )
         });
         let handle = syntax_trees
             .items

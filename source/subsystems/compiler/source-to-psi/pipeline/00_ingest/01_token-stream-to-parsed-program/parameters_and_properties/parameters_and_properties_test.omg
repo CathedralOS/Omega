@@ -1,0 +1,185 @@
+use generic_parameters.omg;
+use type_and_binding_properties.omg;
+
+public trait Stage01ParametersAndPropertiesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_generic_introducer_dispatch()
+    satisfies Stage01ParametersAndPropertiesTests::run
+    crashes? Trap
+{
+    let some_word: [u8; 4] = [115u8, 111u8, 109u8, 101u8];
+    let const_word: [u8; 5] = [99u8, 111u8, 110u8, 115u8, 116u8];
+    let machine_word: [u8; 7] = [109u8, 97u8, 99u8, 104u8, 105u8, 110u8, 101u8];
+    let proposition_word: [u8; 11] = [
+        112u8,
+        114u8,
+        111u8,
+        112u8,
+        111u8,
+        115u8,
+        105u8,
+        116u8,
+        105u8,
+        111u8,
+        110u8
+    ];
+    let type_name: [u8; 1] = [84u8];
+
+    assert_true(|generic_parameters|::classify_generic_introducer(@some_word[0u64..4u64], true) == |generic_parameters|::GENERIC_INTRODUCER_SOME);
+    assert_true(|generic_parameters|::classify_generic_introducer(@some_word[0u64..4u64], false) == |generic_parameters|::GENERIC_INTRODUCER_TYPE);
+    assert_true(|generic_parameters|::classify_generic_introducer(@const_word[0u64..5u64], true) == |generic_parameters|::GENERIC_INTRODUCER_CONST);
+    assert_true(|generic_parameters|::classify_generic_introducer(@machine_word[0u64..7u64], true) == |generic_parameters|::GENERIC_INTRODUCER_MACHINE);
+    assert_true(|generic_parameters|::classify_generic_introducer(@proposition_word[0u64..11u64], true) == |generic_parameters|::GENERIC_INTRODUCER_PROPOSITION);
+    assert_true(|generic_parameters|::classify_generic_introducer(@type_name[0u64..1u64], false) == |generic_parameters|::GENERIC_INTRODUCER_TYPE);
+}
+
+public machine test_generic_validation_and_duplicate_scan()
+    satisfies Stage01ParametersAndPropertiesTests::run
+    crashes? Trap
+{
+    let lifetimes: [u32; 2] = [10u32, 20u32];
+    let type_parameter_ids: [u32; 2] = [30u32, 40u32];
+
+    assert_true(|generic_parameters|::has_duplicate_parameter_id(@lifetimes[0u64..2u64], @type_parameter_ids[0u64..2u64], 20u32));
+    assert_true(|generic_parameters|::has_duplicate_parameter_id(@lifetimes[0u64..2u64], @type_parameter_ids[0u64..2u64], 40u32));
+    assert_true(!|generic_parameters|::has_duplicate_parameter_id(@lifetimes[0u64..2u64], @type_parameter_ids[0u64..2u64], 50u32));
+
+    assert_true(|generic_parameters|::validate_generic_parameter(
+        |generic_parameters|::GENERIC_SYNTAX_MACHINE_DECLARATION,
+        |generic_parameters|::GENERIC_INTRODUCER_TYPE,
+        true,
+        true,
+        false,
+        false,
+        false,
+        false
+    ) == |generic_parameters|::GENERIC_CHECK_LIFETIME_AFTER_RUNTIME);
+    assert_true(|generic_parameters|::validate_generic_parameter(
+        |generic_parameters|::GENERIC_SYNTAX_MACHINE_DECLARATION,
+        |generic_parameters|::GENERIC_INTRODUCER_SOME,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+    ) == |generic_parameters|::GENERIC_CHECK_SOME_OUTSIDE_DATA);
+    assert_true(|generic_parameters|::validate_generic_parameter(
+        |generic_parameters|::GENERIC_SYNTAX_DATA_DECLARATION,
+        |generic_parameters|::GENERIC_INTRODUCER_SOME,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+    ) == |generic_parameters|::GENERIC_CHECK_OK);
+    assert_true(|generic_parameters|::validate_generic_parameter(
+        |generic_parameters|::GENERIC_SYNTAX_TYPE_AND_CONST,
+        |generic_parameters|::GENERIC_INTRODUCER_CONST,
+        false,
+        false,
+        true,
+        false,
+        false,
+        false
+    ) == |generic_parameters|::GENERIC_CHECK_INFERRED_MACHINE_FORBIDDEN);
+    assert_true(|generic_parameters|::validate_generic_parameter(
+        |generic_parameters|::GENERIC_SYNTAX_PROPOSITION_DECLARATION,
+        |generic_parameters|::GENERIC_INTRODUCER_MACHINE,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+    ) == |generic_parameters|::GENERIC_CHECK_OK);
+    assert_true(|generic_parameters|::validate_generic_parameter(
+        |generic_parameters|::GENERIC_SYNTAX_MACHINE_DECLARATION,
+        |generic_parameters|::GENERIC_INTRODUCER_MACHINE,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+    ) == |generic_parameters|::GENERIC_CHECK_RETIRED_MACHINE_BINDER);
+    assert_true(|generic_parameters|::validate_generic_parameter(
+        |generic_parameters|::GENERIC_SYNTAX_MACHINE_DECLARATION,
+        |generic_parameters|::GENERIC_INTRODUCER_CONST,
+        false,
+        false,
+        true,
+        false,
+        true,
+        false
+    ) == |generic_parameters|::GENERIC_CHECK_BRACKETS_ON_MACHINE);
+    assert_true(|generic_parameters|::validate_generic_parameter(
+        |generic_parameters|::GENERIC_SYNTAX_TRAIT_REQUIREMENTS,
+        |generic_parameters|::GENERIC_INTRODUCER_TYPE,
+        false,
+        false,
+        false,
+        true,
+        true,
+        false
+    ) == |generic_parameters|::GENERIC_CHECK_BRACKETS_ON_PROPOSITION);
+}
+
+public machine test_type_property_brackets_and_multiplicity()
+    satisfies Stage01ParametersAndPropertiesTests::run
+    crashes? Trap
+{
+    let copy_word: [u8; 4] = [99u8, 111u8, 112u8, 121u8];
+    let linear_word: [u8; 6] = [108u8, 105u8, 110u8, 101u8, 97u8, 114u8];
+    let zero_init_word: [u8; 9] = [122u8, 101u8, 114u8, 111u8, 95u8, 105u8, 110u8, 105u8, 116u8];
+    let carry_word: [u8; 5] = [99u8, 97u8, 114u8, 114u8, 121u8];
+    let send_word: [u8; 4] = [115u8, 101u8, 110u8, 100u8];
+    let sized_word: [u8; 5] = [115u8, 105u8, 122u8, 101u8, 100u8];
+
+    assert_true(|type_and_binding_properties|::classify_type_property_word(@copy_word[0u64..4u64]) == |type_and_binding_properties|::TYPE_PROPERTY_COPY);
+    assert_true(|type_and_binding_properties|::classify_type_property_word(@linear_word[0u64..6u64]) == |type_and_binding_properties|::TYPE_PROPERTY_LINEAR);
+    assert_true(|type_and_binding_properties|::classify_type_property_word(@zero_init_word[0u64..9u64]) == |type_and_binding_properties|::TYPE_PROPERTY_RETIRED_ZERO_INIT);
+    assert_true(|type_and_binding_properties|::classify_type_property_word(@carry_word[0u64..5u64]) == |type_and_binding_properties|::TYPE_PROPERTY_RETIRED_CARRY);
+    assert_true(|type_and_binding_properties|::classify_type_property_word(@send_word[0u64..4u64]) == |type_and_binding_properties|::TYPE_PROPERTY_RETIRED_SEND);
+    assert_true(|type_and_binding_properties|::classify_type_property_word(@sized_word[0u64..5u64]) == |type_and_binding_properties|::TYPE_PROPERTY_COMPUTED_SIZED);
+
+    let after_copy: u32 = |type_and_binding_properties|::apply_multiplicity_property(
+        |type_and_binding_properties|::MULTIPLICITY_UNSET,
+        |type_and_binding_properties|::TYPE_PROPERTY_COPY
+    );
+    assert_true(after_copy == |type_and_binding_properties|::MULTIPLICITY_COPY);
+    assert_true(|type_and_binding_properties|::apply_multiplicity_property(after_copy, |type_and_binding_properties|::TYPE_PROPERTY_COPY) == |type_and_binding_properties|::MULTIPLICITY_DUPLICATE);
+    assert_true(|type_and_binding_properties|::apply_multiplicity_property(after_copy, |type_and_binding_properties|::TYPE_PROPERTY_LINEAR) == |type_and_binding_properties|::MULTIPLICITY_CONFLICT);
+}
+
+public machine test_relevance_and_structural_contracts()
+    satisfies Stage01ParametersAndPropertiesTests::run
+    crashes? Trap
+{
+    let erased_word: [u8; 6] = [101u8, 114u8, 97u8, 115u8, 101u8, 100u8];
+    let other_word: [u8; 6] = [112u8, 117u8, 98u8, 108u8, 105u8, 99u8];
+
+    assert_true(|type_and_binding_properties|::classify_binding_relevance_word(@erased_word[0u64..6u64]) == |type_and_binding_properties|::RELEVANCE_PROPERTY_ERASED);
+    assert_true(|type_and_binding_properties|::classify_binding_relevance_word(@other_word[0u64..6u64]) == |type_and_binding_properties|::RELEVANCE_PROPERTY_UNKNOWN);
+    assert_true(|type_and_binding_properties|::validate_structural_machine_contract(64u64, false) == |type_and_binding_properties|::STRUCTURAL_CONTRACT_STACK_FORBIDDEN);
+    assert_true(|type_and_binding_properties|::validate_structural_machine_contract(0u64, true) == |type_and_binding_properties|::STRUCTURAL_CONTRACT_INSTALLATION_BOUND_FORBIDDEN);
+    assert_true(|type_and_binding_properties|::validate_structural_machine_contract(0u64, false) == |type_and_binding_properties|::STRUCTURAL_CONTRACT_OK);
+}

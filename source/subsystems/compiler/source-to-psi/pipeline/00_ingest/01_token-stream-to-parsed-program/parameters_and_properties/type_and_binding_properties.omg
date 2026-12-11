@@ -1,0 +1,151 @@
+// Stage 01 type property brackets, binding relevance brackets, and structural machine contract rules.
+// Mirrors source-rust/.../01_tokens-to-syntax-trees/src/{types/properties.rs,parameters/relevance.rs,parameters/requirements.rs}.
+
+public const TYPE_PROPERTY_UNKNOWN: u32 = 0u32;
+public const TYPE_PROPERTY_COPY: u32 = 1u32;
+public const TYPE_PROPERTY_LINEAR: u32 = 2u32;
+public const TYPE_PROPERTY_RETIRED_ZERO_INIT: u32 = 3u32;
+public const TYPE_PROPERTY_RETIRED_CARRY: u32 = 4u32;
+public const TYPE_PROPERTY_RETIRED_SEND: u32 = 5u32;
+public const TYPE_PROPERTY_COMPUTED_SIZED: u32 = 6u32;
+
+public const MULTIPLICITY_UNSET: u32 = 0u32;
+public const MULTIPLICITY_COPY: u32 = 1u32;
+public const MULTIPLICITY_LINEAR: u32 = 2u32;
+public const MULTIPLICITY_DUPLICATE: u32 = 3u32;
+public const MULTIPLICITY_CONFLICT: u32 = 4u32;
+
+public const RELEVANCE_PROPERTY_UNKNOWN: u32 = 0u32;
+public const RELEVANCE_PROPERTY_ERASED: u32 = 1u32;
+
+public const STRUCTURAL_CONTRACT_OK: u32 = 0u32;
+public const STRUCTURAL_CONTRACT_STACK_FORBIDDEN: u32 = 1u32;
+public const STRUCTURAL_CONTRACT_INSTALLATION_BOUND_FORBIDDEN: u32 = 2u32;
+
+// Classify a single identifier inside `[...]` type property brackets.
+public machine classify_type_property_word(
+    word_bytes: @[u8]
+) -> u32 {
+    transition word_bytes.length == 4u64 {
+        true -> {
+            transition word_bytes[0u64] == 99u8 {
+                true -> {
+                    let is_copy: bool = word_bytes[1u64] == 111u8 && word_bytes[2u64] == 112u8 && word_bytes[3u64] == 121u8;
+                    match is_copy {
+                        true -> TYPE_PROPERTY_COPY,
+                        false -> TYPE_PROPERTY_UNKNOWN
+                    }
+                },
+                false -> {
+                    let is_send: bool = word_bytes[0u64] == 115u8 && word_bytes[1u64] == 101u8 && word_bytes[2u64] == 110u8 && word_bytes[3u64] == 100u8;
+                    match is_send {
+                        true -> TYPE_PROPERTY_RETIRED_SEND,
+                        false -> TYPE_PROPERTY_UNKNOWN
+                    }
+                }
+            }
+        },
+        false -> {
+            transition word_bytes.length == 5u64 {
+                true -> {
+                    transition word_bytes[0u64] == 99u8 {
+                        true -> {
+                            let is_carry: bool = word_bytes[1u64] == 97u8 && word_bytes[2u64] == 114u8 && word_bytes[3u64] == 114u8 && word_bytes[4u64] == 121u8;
+                            match is_carry {
+                                true -> TYPE_PROPERTY_RETIRED_CARRY,
+                                false -> TYPE_PROPERTY_UNKNOWN
+                            }
+                        },
+                        false -> {
+                            let is_sized: bool = word_bytes[0u64] == 115u8 && word_bytes[1u64] == 105u8 && word_bytes[2u64] == 122u8 && word_bytes[3u64] == 101u8
+                                && word_bytes[4u64] == 100u8;
+                            match is_sized {
+                                true -> TYPE_PROPERTY_COMPUTED_SIZED,
+                                false -> TYPE_PROPERTY_UNKNOWN
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition word_bytes.length == 6u64 {
+                        true -> {
+                            let is_linear: bool = word_bytes[0u64] == 108u8 && word_bytes[1u64] == 105u8 && word_bytes[2u64] == 110u8 && word_bytes[3u64] == 101u8
+                                && word_bytes[4u64] == 97u8 && word_bytes[5u64] == 114u8;
+                            match is_linear {
+                                true -> TYPE_PROPERTY_LINEAR,
+                                false -> TYPE_PROPERTY_UNKNOWN
+                            }
+                        },
+                        false -> {
+                            transition word_bytes.length == 9u64 {
+                                true -> {
+                                    let is_zero_init: bool = word_bytes[0u64] == 122u8 && word_bytes[1u64] == 101u8 && word_bytes[2u64] == 114u8
+                                        && word_bytes[3u64] == 111u8 && word_bytes[4u64] == 95u8 && word_bytes[5u64] == 105u8 && word_bytes[6u64] == 110u8
+                                        && word_bytes[7u64] == 105u8 && word_bytes[8u64] == 116u8;
+                                    match is_zero_init {
+                                        true -> TYPE_PROPERTY_RETIRED_ZERO_INIT,
+                                        false -> TYPE_PROPERTY_UNKNOWN
+                                    }
+                                },
+                                false -> TYPE_PROPERTY_UNKNOWN
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Step the `[copy]` / `[linear]` multiplicity property state machine.
+public machine apply_multiplicity_property(
+    current_state: u32,
+    property_kind: u32
+) -> u32 {
+    let incoming_state: u32 = match property_kind == TYPE_PROPERTY_COPY {
+        true -> MULTIPLICITY_COPY,
+        false -> MULTIPLICITY_LINEAR
+    };
+    transition current_state == MULTIPLICITY_UNSET {
+        true -> incoming_state,
+        false -> {
+            transition current_state == incoming_state {
+                true -> MULTIPLICITY_DUPLICATE,
+                false -> MULTIPLICITY_CONFLICT
+            }
+        }
+    }
+}
+
+// Classify a binding relevance bracket word (`erased`).
+public machine classify_binding_relevance_word(
+    word_bytes: @[u8]
+) -> u32 {
+    transition word_bytes.length == 6u64 {
+        true -> {
+            let is_erased: bool = word_bytes[0u64] == 101u8 && word_bytes[1u64] == 114u8 && word_bytes[2u64] == 97u8 && word_bytes[3u64] == 115u8
+                && word_bytes[4u64] == 101u8 && word_bytes[5u64] == 100u8;
+            match is_erased {
+                true -> RELEVANCE_PROPERTY_ERASED,
+                false -> RELEVANCE_PROPERTY_UNKNOWN
+            }
+        },
+        false -> RELEVANCE_PROPERTY_UNKNOWN
+    }
+}
+
+// Validate clauses on a structural machine parameter contract.
+public machine validate_structural_machine_contract(
+    admitted_same_stack_bytes: u64,
+    service_reach_is_installation_bound: bool
+) -> u32 {
+    transition admitted_same_stack_bytes != 0u64 {
+        true -> STRUCTURAL_CONTRACT_STACK_FORBIDDEN,
+        false -> {
+            transition service_reach_is_installation_bound {
+                true -> STRUCTURAL_CONTRACT_INSTALLATION_BOUND_FORBIDDEN,
+                false -> STRUCTURAL_CONTRACT_OK
+            }
+        }
+    }
+}
