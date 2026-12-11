@@ -1,0 +1,737 @@
+use rankings.omg as rk;
+use theorems.omg as thm;
+
+public trait Stage05RankingsAndTheoremsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    ensures cond
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_ranking_view_selection_and_carriers()
+    satisfies Stage05RankingsAndTheoremsTests::run
+    crashes? Trap
+    terminates?
+{
+    let u32_c: |rk|::CarrierDesc = |rk|::CarrierDesc {
+        kind: |rk|::CARRIER_SCALAR_INT,
+        is_unsigned: true,
+        width_kind: |rk|::WIDTH_BITS,
+        bits: 32u64,
+        is_address: false,
+        record_id: 0u64,
+        qual_id: 0u64
+    };
+    let i32_c: |rk|::CarrierDesc = |rk|::CarrierDesc {
+        kind: |rk|::CARRIER_SCALAR_INT,
+        is_unsigned: false,
+        width_kind: |rk|::WIDTH_BITS,
+        bits: 32u64,
+        is_address: false,
+        record_id: 0u64,
+        qual_id: 0u64
+    };
+    let u128_c: |rk|::CarrierDesc = |rk|::CarrierDesc {
+        kind: |rk|::CARRIER_SCALAR_INT,
+        is_unsigned: true,
+        width_kind: |rk|::WIDTH_BITS,
+        bits: 128u64,
+        is_address: false,
+        record_id: 0u64,
+        qual_id: 0u64
+    };
+    let bool_c: |rk|::CarrierDesc = |rk|::CarrierDesc {
+        kind: |rk|::CARRIER_SCALAR_OTHER,
+        is_unsigned: false,
+        width_kind: |rk|::WIDTH_BITS,
+        bits: 1u64,
+        is_address: false,
+        record_id: 0u64,
+        qual_id: 0u64
+    };
+    let unbounded_c: |rk|::CarrierDesc = |rk|::CarrierDesc {
+        kind: |rk|::CARRIER_SCALAR_INT,
+        is_unsigned: false,
+        width_kind: |rk|::WIDTH_UNBOUNDED,
+        bits: 0u64,
+        is_address: false,
+        record_id: 0u64,
+        qual_id: 0u64
+    };
+
+    // Embeddable unsigned succeeds; signed, bool, and wide u128 reject (non-default).
+    assert_true(|rk|::check_natural_subject(u32_c, false) == |rk|::RANK_OK);
+    assert_true(|rk|::check_natural_subject(i32_c, false) == |rk|::RANK_REJECT);
+    assert_true(|rk|::check_natural_subject(bool_c, false) == |rk|::RANK_REJECT);
+    assert_true(|rk|::check_natural_subject(u128_c, false) == |rk|::RANK_REJECT);
+    assert_true(|rk|::check_natural_subject(u128_c, true) == |rk|::RANK_OK);
+
+    // BoundedRange carrier classification: bool -> Reject, unbounded Int -> Unserved.
+    assert_true(|rk|::classify_rank_carrier(u32_c) == |rk|::RANK_OK);
+    assert_true(|rk|::classify_rank_carrier(bool_c) == |rk|::RANK_REJECT);
+    assert_true(|rk|::classify_rank_carrier(unbounded_c) == |rk|::RANK_UNSERVED);
+
+    let measures: [|rk|::MeasureDecl; 1] = [|rk|::MeasureDecl { symbol: 50u64, package_id: 7u64, lexicographic: false, body_len: 1u64 }];
+    let catalog: [|rk|::CatalogRankingMachine; 2] = [
+        |rk|::CatalogRankingMachine {
+            symbol: 60u64,
+            is_sealed_natural_ranking: true,
+            catalog_view: |rk|::VIEW_NAT_DESCENDING,
+            catalog_subject_count: 1u64,
+            is_compiler_provided: true,
+            body_is_present: false,
+            has_extra_header_items: false,
+            has_published_plain_terminates: true,
+            entry_count: 1u64,
+            param_count: 1u64,
+            all_params_plain_u64: true,
+            return_is_plain_u64: true,
+            entry_is_empty: true
+        },
+        |rk|::CatalogRankingMachine {
+            symbol: 61u64,
+            is_sealed_natural_ranking: true,
+            catalog_view: |rk|::VIEW_NAT_DESCENDING,
+            catalog_subject_count: 1u64,
+            is_compiler_provided: false,
+            body_is_present: true,
+            has_extra_header_items: false,
+            has_published_plain_terminates: true,
+            entry_count: 1u64,
+            param_count: 1u64,
+            all_params_plain_u64: true,
+            return_is_plain_u64: true,
+            entry_is_empty: true
+        }
+    ];
+
+    // Unresolved -> Reject; witness tag mismatch -> ForeignIdentity.
+    let unres: |rk|::ResolvedViewResult = |rk|::resolve_selected_view(|rk|::SEL_UNRESOLVED, 0u64, 7u64, false, false, 0u64, @measures[..], @catalog[..]);
+    assert_true(unres.status == |rk|::RANK_REJECT);
+
+    let tag_mismatch: |rk|::ResolvedViewResult = |rk|::resolve_selected_view(
+        |rk|::SEL_BUILTIN,
+        |rk|::VIEW_SLICE_LENGTH,
+        7u64,
+        true,
+        false,
+        0u64,
+        @measures[..],
+        @catalog[..]
+    );
+    assert_true(tag_mismatch.status == |rk|::RANK_FOREIGN);
+
+    // Same-package measure succeeds; foreign-package measure rejects.
+    let meas_ok: |rk|::ResolvedViewResult = |rk|::resolve_selected_view(|rk|::SEL_DECLARATION, 50u64, 7u64, true, false, 0u64, @measures[..], @catalog[..]);
+    assert_true(meas_ok.status == |rk|::RANK_OK && meas_ok.kind == |rk|::RESOLVED_MEASURE);
+
+    let meas_priv: |rk|::ResolvedViewResult = |rk|::resolve_selected_view(|rk|::SEL_DECLARATION, 50u64, 9u64, true, false, 0u64, @measures[..], @catalog[..]);
+    assert_true(meas_priv.status == |rk|::RANK_REJECT);
+
+    // Valid vs forged catalog ranking machine.
+    let cat_ok: |rk|::ResolvedViewResult = |rk|::resolve_selected_view(
+        |rk|::SEL_DECLARATION,
+        60u64,
+        7u64,
+        true,
+        true,
+        |rk|::VIEW_NAT_DESCENDING,
+        @measures[..],
+        @catalog[..]
+    );
+    assert_true(cat_ok.status == |rk|::RANK_OK && cat_ok.view == |rk|::VIEW_NAT_DESCENDING);
+
+    let cat_forged: |rk|::ResolvedViewResult = |rk|::resolve_selected_view(|rk|::SEL_DECLARATION, 61u64, 7u64, false, false, 0u64, @measures[..], @catalog[..]);
+    assert_true(cat_forged.status == |rk|::RANK_FOREIGN);
+
+    // Custody arg-count mismatch & builtin arity checks.
+    assert_true(|rk|::check_custody_and_arity(1u64, 0u64, |rk|::RESOLVED_BUILTIN, |rk|::VIEW_NAT_DESCENDING, 1u64) == |rk|::RANK_FOREIGN);
+    assert_true(|rk|::check_custody_and_arity(0u64, 0u64, |rk|::RESOLVED_BUILTIN, |rk|::VIEW_NAT_BOUNDED_DISTANCE, 2u64) == |rk|::RANK_OK);
+    assert_true(|rk|::check_custody_and_arity(0u64, 0u64, |rk|::RESOLVED_BUILTIN, |rk|::VIEW_NAT_BOUNDED_DISTANCE, 1u64) == |rk|::RANK_REJECT);
+    assert_true(|rk|::check_custody_and_arity(1u64, 1u64, |rk|::RESOLVED_BUILTIN, |rk|::VIEW_NAT_INCREASING_TO, 1u64) == |rk|::RANK_OK);
+    assert_true(|rk|::check_custody_and_arity(0u64, 0u64, |rk|::RESOLVED_BUILTIN, 99u64, 1u64) == |rk|::RANK_FOREIGN);
+}
+
+public machine test_ranking_substitution_and_lexicographic()
+    satisfies Stage05RankingsAndTheoremsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Distance operand evaluation order & context selection.
+    let plan1: |rk|::DistanceOrderPlan = |rk|::plan_distance_operands(true, false);
+    assert_true(plan1.eval_upper_first && plan1.lower_context == |rk|::CTX_FROM_UPPER && plan1.upper_context == |rk|::CTX_NONE);
+
+    let plan2: |rk|::DistanceOrderPlan = |rk|::plan_distance_operands(false, true);
+    assert_true(!plan2.eval_upper_first && plan2.lower_context == |rk|::CTX_NONE && plan2.upper_context == |rk|::CTX_FROM_LOWER);
+
+    let plan3: |rk|::DistanceOrderPlan = |rk|::plan_distance_operands(true, true);
+    assert_true(!plan3.eval_upper_first && plan3.lower_context == |rk|::CTX_CATALOG_U64 && plan3.upper_context == |rk|::CTX_FROM_LOWER);
+
+    // Zero-alloc lexicographic owner prefix and Slice::Length path matching.
+    let measure_path: [u64; 3] = [10u64, 20u64, 30u64];
+    let owner_ok: [u64; 2] = [10u64, 20u64];
+    let owner_bad: [u64; 2] = [10u64, 99u64];
+    assert_true(|rk|::measure_owner_prefix_matches(@measure_path[..], @owner_ok[..]));
+    assert_true(!|rk|::measure_owner_prefix_matches(@measure_path[..], @owner_bad[..]));
+
+    let slice_len: [u64; 2] = [1u64, 2u64];
+    let other_path: [u64; 2] = [1u64, 3u64];
+    assert_true(|rk|::is_slice_length_path(@slice_len[..], 1u64, 2u64));
+    assert_true(!|rk|::is_slice_length_path(@other_path[..], 1u64, 2u64));
+
+    // O(N) iterative measure slot substitution:
+    // Node 0: Slot(0)
+    // Node 1: Int(10)
+    // Node 2: Field(base=0, field=3)
+    // Node 3: Strict(left=1, right=2)
+    // Node 4: Bool(true) -> unsupported
+    // Node 5: Slot(1) -> outside subject
+    let src: [|rk|::RankExprNode; 6] = [
+        |rk|::RankExprNode {
+            kind: |rk|::EXPR_SLOT,
+            value: 0u64,
+            child0: 0u64,
+            child1: 0u64,
+            call_is_plain_machine: false
+        },
+        |rk|::RankExprNode {
+            kind: |rk|::EXPR_INT,
+            value: 10u64,
+            child0: 0u64,
+            child1: 0u64,
+            call_is_plain_machine: false
+        },
+        |rk|::RankExprNode {
+            kind: |rk|::EXPR_FIELD,
+            value: 3u64,
+            child0: 0u64,
+            child1: 0u64,
+            call_is_plain_machine: false
+        },
+        |rk|::RankExprNode {
+            kind: |rk|::EXPR_STRICT,
+            value: 1u64,
+            child0: 1u64,
+            child1: 2u64,
+            call_is_plain_machine: false
+        },
+        |rk|::RankExprNode {
+            kind: |rk|::EXPR_BOOL,
+            value: 1u64,
+            child0: 0u64,
+            child1: 0u64,
+            call_is_plain_machine: false
+        },
+        |rk|::RankExprNode {
+            kind: |rk|::EXPR_SLOT,
+            value: 1u64,
+            child0: 0u64,
+            child1: 0u64,
+            call_is_plain_machine: false
+        }
+    ];
+    mutable out: [|rk|::RankExprNode; 16];
+    mutable f_node: [u64; 16];
+    mutable f_phase: [u64; 16];
+    mutable f_c0: [u64; 16];
+    mutable vals: [u64; 16];
+
+    let ok_res: |rk|::SubstResult = |rk|::substitute_measure_slot(
+        @src[..],
+        3u64,
+        777u64,
+        @mutable out[..],
+        @mutable f_node[..],
+        @mutable f_phase[..],
+        @mutable f_c0[..],
+        @mutable vals[..]
+    );
+    assert_true(ok_res.ok && ok_res.node_count == 3u64 && ok_res.root_id < 16u64);
+    assert_true(out[ok_res.root_id].kind == |rk|::EXPR_STRICT);
+    let field_id: u64 = out[ok_res.root_id].child1;
+    match field_id < 16u64 {
+        true -> {
+            assert_true(out[field_id].kind == |rk|::EXPR_FIELD && out[field_id].child0 == 777u64);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    let bad_bool: |rk|::SubstResult = |rk|::substitute_measure_slot(
+        @src[..],
+        4u64,
+        777u64,
+        @mutable out[..],
+        @mutable f_node[..],
+        @mutable f_phase[..],
+        @mutable f_c0[..],
+        @mutable vals[..]
+    );
+    assert_true(!bad_bool.ok);
+
+    let bad_slot: |rk|::SubstResult = |rk|::substitute_measure_slot(
+        @src[..],
+        5u64,
+        777u64,
+        @mutable out[..],
+        @mutable f_node[..],
+        @mutable f_phase[..],
+        @mutable f_c0[..],
+        @mutable vals[..]
+    );
+    assert_true(!bad_slot.ok);
+}
+
+public machine test_theorem_contracts_and_citations()
+    satisfies Stage05RankingsAndTheoremsTests::run
+    crashes? Trap
+    terminates?
+{
+    let clean_hdr: |thm|::ContractHeaderCheck = |thm|::ContractHeaderCheck {
+        has_return_type: false,
+        has_operational_flags: false,
+        termination_is_no_guarantee: false,
+        is_default: false,
+        has_non_scalar_header: false,
+        has_mutable_param: false,
+        has_const_or_erased_param: false,
+        has_forbidden_contract_clause: false,
+        has_non_expr_proof_fact: false,
+        has_exclusive_borrow: false,
+        has_unserved_signature_items: false
+    };
+    assert_true(|thm|::validate_theorem_contract_header(clean_hdr) == |thm|::THM_OK);
+
+    let mut_hdr: |thm|::ContractHeaderCheck = |thm|::ContractHeaderCheck {
+        has_return_type: false,
+        has_operational_flags: false,
+        termination_is_no_guarantee: false,
+        is_default: false,
+        has_non_scalar_header: false,
+        has_mutable_param: true,
+        has_const_or_erased_param: false,
+        has_forbidden_contract_clause: false,
+        has_non_expr_proof_fact: false,
+        has_exclusive_borrow: false,
+        has_unserved_signature_items: false
+    };
+    assert_true(|thm|::validate_theorem_contract_header(mut_hdr) == |thm|::THM_REJECT);
+
+    let default_hdr: |thm|::ContractHeaderCheck = |thm|::ContractHeaderCheck {
+        has_return_type: false,
+        has_operational_flags: false,
+        termination_is_no_guarantee: false,
+        is_default: true,
+        has_non_scalar_header: false,
+        has_mutable_param: false,
+        has_const_or_erased_param: false,
+        has_forbidden_contract_clause: false,
+        has_non_expr_proof_fact: false,
+        has_exclusive_borrow: false,
+        has_unserved_signature_items: false
+    };
+    assert_true(|thm|::validate_theorem_contract_header(default_hdr) == |thm|::THM_REJECT);
+
+    let lifetime_hdr: |thm|::ContractHeaderCheck = |thm|::ContractHeaderCheck {
+        has_return_type: false,
+        has_operational_flags: false,
+        termination_is_no_guarantee: false,
+        is_default: false,
+        has_non_scalar_header: true,
+        has_mutable_param: false,
+        has_const_or_erased_param: false,
+        has_forbidden_contract_clause: false,
+        has_non_expr_proof_fact: false,
+        has_exclusive_borrow: false,
+        has_unserved_signature_items: false
+    };
+    assert_true(|thm|::validate_theorem_contract_header(lifetime_hdr) == |thm|::THM_UNSERVED);
+
+    let formals: [|thm|::FormalParamRow; 1] = [|thm|::FormalParamRow { machine_id: 1u64, binder: 42u64, proof_position: 0u64 }];
+
+    // Formal proof parameter forwarding succeeds.
+    let formal_arg: |thm|::TheoremCitationInput = |thm|::TheoremCitationInput {
+        has_authored_app: false,
+        has_app: false,
+        has_evidence_projection: false,
+        has_const_literal: false,
+        symbol_valid: true,
+        symbol: 42u64,
+        retained_operand_matches: true,
+        is_proof_formal: true,
+        has_authored_selection: false,
+        selection_is_static_arg: false,
+        selection_matches_symbol: false,
+        is_entered_machine: false,
+        target_has_only_proof_params: true
+    };
+    let formal_res: |thm|::TheoremSourceResult = |thm|::classify_theorem_source(1u64, formal_arg, @formals[..]);
+    assert_true(formal_res.status == |thm|::THM_OK && formal_res.source_kind == |thm|::SRC_FORMAL && formal_res.id_or_position == 0u64);
+
+    // Const literal -> Reject; half-application -> ForeignIdentity; nested app -> Unserved.
+    let lit_arg: |thm|::TheoremCitationInput = |thm|::TheoremCitationInput {
+        has_authored_app: false,
+        has_app: false,
+        has_evidence_projection: false,
+        has_const_literal: true,
+        symbol_valid: true,
+        symbol: 10u64,
+        retained_operand_matches: true,
+        is_proof_formal: false,
+        has_authored_selection: false,
+        selection_is_static_arg: false,
+        selection_matches_symbol: false,
+        is_entered_machine: true,
+        target_has_only_proof_params: true
+    };
+    assert_true(|thm|::classify_theorem_source(1u64, lit_arg, @formals[..]).status == |thm|::THM_REJECT);
+
+    let half_arg: |thm|::TheoremCitationInput = |thm|::TheoremCitationInput {
+        has_authored_app: true,
+        has_app: false,
+        has_evidence_projection: false,
+        has_const_literal: false,
+        symbol_valid: true,
+        symbol: 10u64,
+        retained_operand_matches: true,
+        is_proof_formal: false,
+        has_authored_selection: true,
+        selection_is_static_arg: true,
+        selection_matches_symbol: true,
+        is_entered_machine: true,
+        target_has_only_proof_params: true
+    };
+    assert_true(|thm|::classify_theorem_source(1u64, half_arg, @formals[..]).status == |thm|::THM_FOREIGN);
+
+    let nested_arg: |thm|::TheoremCitationInput = |thm|::TheoremCitationInput {
+        has_authored_app: true,
+        has_app: true,
+        has_evidence_projection: false,
+        has_const_literal: false,
+        symbol_valid: true,
+        symbol: 10u64,
+        retained_operand_matches: true,
+        is_proof_formal: false,
+        has_authored_selection: true,
+        selection_is_static_arg: true,
+        selection_matches_symbol: true,
+        is_entered_machine: true,
+        target_has_only_proof_params: true
+    };
+    assert_true(|thm|::classify_theorem_source(1u64, nested_arg, @formals[..]).status == |thm|::THM_UNSERVED);
+}
+
+public machine test_stored_theorems_record_flattening_and_evidence_arrows()
+    satisfies Stage05RankingsAndTheoremsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Stored theorem: `inner_local.step` where `inner_local = OUTER.inner`,
+    // `OUTER = { inner: { step: step_thm } }`, plus `cycle_local = cycle_local`.
+    let bindings: [|thm|::StoredBinding; 3] = [
+        |thm|::StoredBinding {
+            symbol: 100u64,
+            is_const_with_value: true,
+            is_immutable_local: false,
+            init_expr: 2u64
+        },
+        |thm|::StoredBinding {
+            symbol: 200u64,
+            is_const_with_value: false,
+            is_immutable_local: true,
+            init_expr: 4u64
+        },
+        |thm|::StoredBinding {
+            symbol: 300u64,
+            is_const_with_value: false,
+            is_immutable_local: true,
+            init_expr: 5u64
+        }
+    ];
+    let fields: [|thm|::StoredField; 2] = [
+        |thm|::StoredField { name_atom: 2u64, value_expr: 0u64 },
+        |thm|::StoredField { name_atom: 1u64, value_expr: 1u64 }
+    ];
+    let exprs: [|thm|::StoredExpr; 6] = [
+        |thm|::StoredExpr {
+            kind: |thm|::EXPR_MACHINE_VAL,
+            is_case_literal: false,
+            target_symbol: 999u64,
+            receiver_expr: 0u64,
+            member_atom: 0u64,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            machine_val_plain: true,
+            target_has_params: false
+        },
+        |thm|::StoredExpr {
+            kind: |thm|::EXPR_STRUCT_LIT,
+            is_case_literal: false,
+            target_symbol: 0u64,
+            receiver_expr: 0u64,
+            member_atom: 0u64,
+            fields_start: 0u64,
+            fields_len: 1u64,
+            machine_val_plain: false,
+            target_has_params: false
+        },
+        |thm|::StoredExpr {
+            kind: |thm|::EXPR_STRUCT_LIT,
+            is_case_literal: false,
+            target_symbol: 0u64,
+            receiver_expr: 0u64,
+            member_atom: 0u64,
+            fields_start: 1u64,
+            fields_len: 1u64,
+            machine_val_plain: false,
+            target_has_params: false
+        },
+        |thm|::StoredExpr {
+            kind: |thm|::EXPR_NAME,
+            is_case_literal: false,
+            target_symbol: 100u64,
+            receiver_expr: 0u64,
+            member_atom: 0u64,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            machine_val_plain: false,
+            target_has_params: false
+        },
+        |thm|::StoredExpr {
+            kind: |thm|::EXPR_MEMBER,
+            is_case_literal: false,
+            target_symbol: 0u64,
+            receiver_expr: 3u64,
+            member_atom: 1u64,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            machine_val_plain: false,
+            target_has_params: false
+        },
+        |thm|::StoredExpr {
+            kind: |thm|::EXPR_NAME,
+            is_case_literal: false,
+            target_symbol: 300u64,
+            receiver_expr: 0u64,
+            member_atom: 0u64,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            machine_val_plain: false,
+            target_has_params: false
+        }
+    ];
+    mutable visited: [u64; 8];
+    mutable mstack: [u64; 8];
+
+    let ok_stored: |thm|::TheoremSourceResult = |thm|::resolve_stored_theorem(
+        @bindings[..],
+        @exprs[..],
+        @fields[..],
+        200u64,
+        2u64,
+        @mutable visited[..],
+        @mutable mstack[..]
+    );
+    assert_true(ok_stored.status == |thm|::THM_OK && ok_stored.source_kind == |thm|::SRC_NAMED && ok_stored.id_or_position == 999u64);
+
+    let cyc_stored: |thm|::TheoremSourceResult = |thm|::resolve_stored_theorem(
+        @bindings[..],
+        @exprs[..],
+        @fields[..],
+        300u64,
+        2u64,
+        @mutable visited[..],
+        @mutable mstack[..]
+    );
+    assert_true(cyc_stored.status == |thm|::THM_FOREIGN);
+
+    let missing_stored: |thm|::TheoremSourceResult = |thm|::resolve_stored_theorem(
+        @bindings[..],
+        @exprs[..],
+        @fields[..],
+        404u64,
+        2u64,
+        @mutable visited[..],
+        @mutable mstack[..]
+    );
+    assert_true(missing_stored.status == |thm|::THM_REJECT);
+
+    // O(N) theorem input numbering across scalar, record, sum.
+    let shapes: [u64; 3] = [|thm|::SHAPE_SCALAR, |thm|::SHAPE_RECORD, |thm|::SHAPE_SUM];
+    let types: [u64; 3] = [32u64, 10u64, 20u64];
+    mutable subjects: [|thm|::InputSubjectRow; 3];
+    let fl_in: |thm|::FlattenInputsResult = |thm|::flatten_theorem_inputs(@shapes[..], @types[..], @mutable subjects[..]);
+    assert_true(fl_in.status == |thm|::THM_OK && fl_in.subject_count == 3u64 && fl_in.structural_count == 2u64);
+    assert_true(subjects[0u64].value_or_place_id == 1u64 && subjects[1u64].value_or_place_id == 1u64 && subjects[2u64].value_or_place_id == 2u64);
+
+    // Iterative nested record flattening: Outer { inner: Inner { x: u32, y: u32 }, z: u64 }
+    // with invariant 500 on Outer and invariant 600 on Inner.
+    let recs: [|thm|::FlatRecordDesc; 3] = [
+        |thm|::FlatRecordDesc {
+            type_id: 1u64,
+            shape: |thm|::SHAPE_RECORD,
+            fields_start: 0u64,
+            fields_len: 2u64,
+            invariants_start: 0u64,
+            invariants_len: 1u64,
+            has_erased_payload: false
+        },
+        |thm|::FlatRecordDesc {
+            type_id: 2u64,
+            shape: |thm|::SHAPE_RECORD,
+            fields_start: 2u64,
+            fields_len: 2u64,
+            invariants_start: 1u64,
+            invariants_len: 1u64,
+            has_erased_payload: false
+        },
+        |thm|::FlatRecordDesc {
+            type_id: 3u64,
+            shape: |thm|::SHAPE_SUM,
+            fields_start: 4u64,
+            fields_len: 2u64,
+            invariants_start: 0u64,
+            invariants_len: 0u64,
+            has_erased_payload: false
+        }
+    ];
+    let rec_fields: [|thm|::FlatFieldDesc; 6] = [
+        |thm|::FlatFieldDesc {
+            field_id: 10u64,
+            kind: |thm|::SHAPE_RECORD,
+            scalar_or_type_id: 1u64
+        },
+        |thm|::FlatFieldDesc {
+            field_id: 11u64,
+            kind: |thm|::SHAPE_SCALAR,
+            scalar_or_type_id: 64u64
+        },
+        |thm|::FlatFieldDesc {
+            field_id: 20u64,
+            kind: |thm|::SHAPE_SCALAR,
+            scalar_or_type_id: 32u64
+        },
+        |thm|::FlatFieldDesc {
+            field_id: 21u64,
+            kind: |thm|::SHAPE_SCALAR,
+            scalar_or_type_id: 32u64
+        },
+        |thm|::FlatFieldDesc {
+            field_id: 30u64,
+            kind: |thm|::SHAPE_SCALAR,
+            scalar_or_type_id: 32u64
+        },
+        |thm|::FlatFieldDesc {
+            field_id: 31u64,
+            kind: |thm|::SHAPE_SUM,
+            scalar_or_type_id: 3u64
+        }
+    ];
+    let invs: [u64; 2] = [500u64, 600u64];
+    mutable fr_rec: [u64; 8];
+    mutable fr_nf: [u64; 8];
+    mutable fr_done: [bool; 8];
+    mutable pref: [u64; 8];
+    mutable parena: [u64; 32];
+    mutable out_leaves: [|thm|::FlattenedLeaf; 8];
+    mutable out_invs: [|thm|::FlattenedInvariant; 8];
+
+    let fl_rec: |thm|::FlattenRecordResult = |thm|::flatten_record_subject(
+        @recs[..],
+        @rec_fields[..],
+        @invs[..],
+        0u64,
+        @mutable fr_rec[..],
+        @mutable fr_nf[..],
+        @mutable fr_done[..],
+        @mutable pref[..],
+        @mutable parena[..],
+        @mutable out_leaves[..],
+        @mutable out_invs[..]
+    );
+    assert_true(fl_rec.status == |thm|::THM_OK && fl_rec.leaf_count == 3u64 && fl_rec.invariant_count == 2u64);
+    // Leaf 0: [10, 20], Leaf 1: [10, 21], Leaf 2: [11]
+    assert_true(out_leaves[0u64].path_len == 2u64 && out_leaves[1u64].path_len == 2u64 && out_leaves[2u64].path_len == 1u64);
+    assert_true(out_invs[0u64].clause_id == 500u64 && out_invs[0u64].path_len == 0u64);
+    assert_true(out_invs[1u64].clause_id == 600u64 && out_invs[1u64].path_len == 1u64);
+    assert_true(|thm|::validate_sum_shape(@recs[..], @rec_fields[..], 2u64) == |thm|::THM_OK);
+
+    // Evidence arrow peeling: `(p: Pair) -> same(p.x, p.y) -> same(p.y, p.x)` vs higher-order arrow.
+    let math_nodes: [|thm|::MathTypeNode; 6] = [
+        |thm|::MathTypeNode {
+            kind: |thm|::MATH_ORDINARY,
+            binder_valid: false,
+            domain_node: 0u64,
+            codomain_node: 0u64,
+            ordinary_shape: |thm|::SHAPE_RECORD,
+            ordinary_type_id: 1u64
+        },
+        |thm|::MathTypeNode {
+            kind: |thm|::MATH_APPLICATION,
+            binder_valid: false,
+            domain_node: 0u64,
+            codomain_node: 0u64,
+            ordinary_shape: 0u64,
+            ordinary_type_id: 0u64
+        },
+        |thm|::MathTypeNode {
+            kind: |thm|::MATH_APPLICATION,
+            binder_valid: false,
+            domain_node: 0u64,
+            codomain_node: 0u64,
+            ordinary_shape: 0u64,
+            ordinary_type_id: 0u64
+        },
+        |thm|::MathTypeNode {
+            kind: |thm|::MATH_ARROW,
+            binder_valid: false,
+            domain_node: 1u64,
+            codomain_node: 2u64,
+            ordinary_shape: 0u64,
+            ordinary_type_id: 0u64
+        },
+        |thm|::MathTypeNode {
+            kind: |thm|::MATH_ARROW,
+            binder_valid: true,
+            domain_node: 0u64,
+            codomain_node: 3u64,
+            ordinary_shape: 0u64,
+            ordinary_type_id: 0u64
+        },
+        |thm|::MathTypeNode {
+            kind: |thm|::MATH_ARROW,
+            binder_valid: false,
+            domain_node: 3u64,
+            codomain_node: 2u64,
+            ordinary_shape: 0u64,
+            ordinary_type_id: 0u64
+        }
+    ];
+    mutable out_prems: [u64; 4];
+    let peel_ok: |thm|::EvidencePeelResult = |thm|::peel_evidence_field_arrows(@math_nodes[..], 4u64, @mutable out_prems[..]);
+    assert_true(peel_ok.status == |thm|::THM_OK && peel_ok.structural_count == 1u64 && peel_ok.premise_count == 1u64 && peel_ok.codomain_node == 2u64);
+
+    let peel_ho: |thm|::EvidencePeelResult = |thm|::peel_evidence_field_arrows(@math_nodes[..], 5u64, @mutable out_prems[..]);
+    assert_true(peel_ho.status == |thm|::THM_UNSERVED);
+
+    // Reused-buffer hex carrier key encoding: [0x0a, 0xfe] -> "0afe".
+    let key_bytes: [u8; 2] = [10u8, 254u8];
+    mutable hex_buf: [u8; 8];
+    let end_pos: u64 = |thm|::encode_carrier_key_hex(@key_bytes[..], @mutable hex_buf[..], 0u64);
+    assert_true(end_pos == 4u64 && hex_buf[0u64] == 48u8 && hex_buf[1u64] == 97u8 && hex_buf[2u64] == 102u8 && hex_buf[3u64] == 101u8);
+}

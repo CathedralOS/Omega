@@ -1,0 +1,1215 @@
+// Stage 05 logical theorem citations, stored-theorem projection resolution,
+// theorem contract admission, iterative record/sum subject flattening,
+// dependent evidence arrow peeling, and hex carrier identity encoding
+// (ported 1:1 from `read/clauses/theorems.rs`).
+
+public const THM_OK: u64 = 0u64;
+public const THM_REJECT: u64 = 1u64;
+public const THM_FOREIGN: u64 = 2u64;
+public const THM_UNSERVED: u64 = 3u64;
+
+public const SRC_NONE: u64 = 0u64;
+public const SRC_FORMAL: u64 = 1u64;
+public const SRC_NAMED: u64 = 2u64;
+public const SRC_STORED: u64 = 3u64;
+
+public const EXPR_STRUCT_LIT: u64 = 0u64;
+public const EXPR_NAME: u64 = 1u64;
+public const EXPR_MEMBER: u64 = 2u64;
+public const EXPR_MACHINE_VAL: u64 = 3u64;
+public const EXPR_OTHER: u64 = 4u64;
+
+public const SHAPE_SCALAR: u64 = 0u64;
+public const SHAPE_RECORD: u64 = 1u64;
+public const SHAPE_SUM: u64 = 2u64;
+public const SHAPE_OTHER: u64 = 3u64;
+
+public const MATH_ORDINARY: u64 = 0u64;
+public const MATH_APPLICATION: u64 = 1u64;
+public const MATH_ARROW: u64 = 2u64;
+
+public data TheoremCitationInput [copy] {
+    has_authored_app: bool;
+    has_app: bool;
+    has_evidence_projection: bool;
+    has_const_literal: bool;
+    symbol_valid: bool;
+    symbol: u64;
+    retained_operand_matches: bool;
+    is_proof_formal: bool;
+    has_authored_selection: bool;
+    selection_is_static_arg: bool;
+    selection_matches_symbol: bool;
+    is_entered_machine: bool;
+    target_has_only_proof_params: bool;
+}
+
+public data FormalParamRow [copy] {
+    machine_id: u64;
+    binder: u64;
+    proof_position: u64;
+}
+
+public data TheoremSourceResult [copy] {
+    status: u64;
+    source_kind: u64;
+    id_or_position: u64;
+}
+
+public data StoredBinding [copy] {
+    symbol: u64;
+    is_const_with_value: bool;
+    is_immutable_local: bool;
+    init_expr: u64;
+}
+
+public data StoredExpr [copy] {
+    kind: u64;
+    is_case_literal: bool;
+    target_symbol: u64;
+    receiver_expr: u64;
+    member_atom: u64;
+    fields_start: u64;
+    fields_len: u64;
+    machine_val_plain: bool;
+    target_has_params: bool;
+}
+
+public data StoredField [copy] {
+    name_atom: u64;
+    value_expr: u64;
+}
+
+public data ContractHeaderCheck [copy] {
+    has_return_type: bool;
+    has_operational_flags: bool;
+    termination_is_no_guarantee: bool;
+    is_default: bool;
+    has_non_scalar_header: bool;
+    has_mutable_param: bool;
+    has_const_or_erased_param: bool;
+    has_forbidden_contract_clause: bool;
+    has_non_expr_proof_fact: bool;
+    has_exclusive_borrow: bool;
+    has_unserved_signature_items: bool;
+}
+
+public data FlatFieldDesc [copy] {
+    field_id: u64;
+    kind: u64;
+    scalar_or_type_id: u64;
+}
+
+public data FlatRecordDesc [copy] {
+    type_id: u64;
+    shape: u64;
+    fields_start: u64;
+    fields_len: u64;
+    invariants_start: u64;
+    invariants_len: u64;
+    has_erased_payload: bool;
+}
+
+public data FlattenedLeaf [copy] {
+    path_start: u64;
+    path_len: u64;
+    scalar_type: u64;
+}
+
+public data FlattenedInvariant [copy] {
+    path_start: u64;
+    path_len: u64;
+    clause_id: u64;
+}
+
+public data FlattenRecordResult [copy] {
+    status: u64;
+    leaf_count: u64;
+    invariant_count: u64;
+    path_arena_len: u64;
+}
+
+public data InputSubjectRow [copy] {
+    kind: u64;
+    value_or_place_id: u64;
+    type_id: u64;
+}
+
+public data FlattenInputsResult [copy] {
+    status: u64;
+    subject_count: u64;
+    structural_count: u64;
+}
+
+public data MathTypeNode [copy] {
+    kind: u64;
+    binder_valid: bool;
+    domain_node: u64;
+    codomain_node: u64;
+    ordinary_shape: u64;
+    ordinary_type_id: u64;
+}
+
+public data EvidencePeelResult [copy] {
+    status: u64;
+    scalar_count: u64;
+    structural_count: u64;
+    premise_count: u64;
+    codomain_node: u64;
+}
+
+data UniqueFieldMatch [copy] {
+    status: u64;
+    value_expr: u64;
+}
+
+machine thm_err(
+    status: u64
+) -> TheoremSourceResult {
+    TheoremSourceResult { status: status, source_kind: SRC_NONE, id_or_position: 0u64 }
+}
+
+machine find_formal_count_loop(
+    formals: @[FormalParamRow],
+    machine_id: u64,
+    binder: u64,
+    idx: u64,
+    hits: u64,
+    first_pos: u64
+) -> TheoremSourceResult
+    requires idx <= formals.length
+    requires hits <= idx
+    terminates?
+{
+    match idx < formals.length {
+        false ->
+            match hits == 1u64 {
+                true -> TheoremSourceResult {
+                        status: THM_OK,
+                        source_kind: SRC_FORMAL,
+                        id_or_position: first_pos
+                    },
+                false -> thm_err(THM_FOREIGN)
+            },
+        true -> {
+            let row: FormalParamRow = formals[idx];
+            match row.machine_id == machine_id && row.binder == binder {
+                true -> {
+                    let next_pos: u64 = match hits == 0u64 {
+                        true -> row.proof_position,
+                        false -> first_pos
+                    };
+                    find_formal_count_loop(formals, machine_id, binder, idx + 1u64, hits + 1u64, next_pos)
+                },
+                false -> find_formal_count_loop(formals, machine_id, binder, idx + 1u64, hits, first_pos)
+            }
+        }
+    }
+}
+
+public machine classify_theorem_source(
+    machine_id: u64,
+    arg: TheoremCitationInput,
+    formals: @[FormalParamRow]
+) -> TheoremSourceResult
+    terminates?
+{
+    match arg.has_authored_app && arg.has_app {
+        true -> thm_err(THM_UNSERVED),
+        false ->
+            match arg.has_evidence_projection && !arg.has_app && !arg.has_authored_app && !arg.has_const_literal {
+                true -> TheoremSourceResult {
+                        status: THM_OK,
+                        source_kind: SRC_STORED,
+                        id_or_position: arg.symbol
+                    },
+                false ->
+                    match !arg.symbol_valid {
+                        true -> thm_err(THM_FOREIGN),
+                        false ->
+                            match arg.has_const_literal {
+                                true -> thm_err(THM_REJECT),
+                                false ->
+                                    match arg.has_app != arg.has_authored_app || !arg.retained_operand_matches {
+                                        true -> thm_err(THM_FOREIGN),
+                                        false ->
+                                            match arg.is_proof_formal {
+                                                true ->
+                                                    match arg.has_authored_selection && (!arg.selection_is_static_arg || !arg.selection_matches_symbol) {
+                                                        true -> thm_err(THM_FOREIGN),
+                                                        false -> find_formal_count_loop(formals, machine_id, arg.symbol, 0u64, 0u64, 0u64)
+                                                    },
+                                                false ->
+                                                    match !arg.has_authored_selection || !arg.selection_is_static_arg {
+                                                        true -> thm_err(THM_FOREIGN),
+                                                        false ->
+                                                            match !arg.is_entered_machine {
+                                                                true -> thm_err(THM_REJECT),
+                                                                false ->
+                                                                    match !arg.target_has_only_proof_params {
+                                                                        true -> thm_err(THM_UNSERVED),
+                                                                        false ->
+                                                                            TheoremSourceResult {
+                                                                                status: THM_OK,
+                                                                                source_kind: SRC_NAMED,
+                                                                                id_or_position: arg.symbol
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine validate_theorem_contract_header(
+    hdr: ContractHeaderCheck
+) -> u64 {
+    match hdr.has_return_type || hdr.has_operational_flags || hdr.termination_is_no_guarantee || hdr.is_default {
+        true -> THM_REJECT,
+        false ->
+            match hdr.has_non_scalar_header {
+                true -> THM_UNSERVED,
+                false ->
+                    match hdr.has_mutable_param {
+                        true -> THM_REJECT,
+                        false ->
+                            match hdr.has_const_or_erased_param {
+                                true -> THM_UNSERVED,
+                                false ->
+                                    match hdr.has_forbidden_contract_clause {
+                                        true -> THM_REJECT,
+                                        false ->
+                                            match hdr.has_non_expr_proof_fact {
+                                                true -> THM_UNSERVED,
+                                                false ->
+                                                    match hdr.has_exclusive_borrow {
+                                                        true -> THM_REJECT,
+                                                        false ->
+                                                            match hdr.has_unserved_signature_items {
+                                                                true -> THM_UNSERVED,
+                                                                false -> THM_OK
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine visited_contains_loop(
+    visited: @[u64],
+    count: u64,
+    sym: u64,
+    idx: u64
+) -> bool
+    requires count <= visited.length
+    requires idx <= count
+    terminates?
+{
+    match idx < count {
+        false -> false,
+        true ->
+            match visited[idx] == sym {
+                true -> true,
+                false -> visited_contains_loop(visited, count, sym, idx + 1u64)
+            }
+    }
+}
+
+machine find_binding_loop(
+    bindings: @[StoredBinding],
+    sym: u64,
+    idx: u64
+) -> u64
+    requires idx <= bindings.length
+    ensures result <= bindings.length
+    terminates?
+{
+    match idx < bindings.length {
+        false -> bindings.length,
+        true ->
+            match bindings[idx].symbol == sym {
+                true -> idx,
+                false -> find_binding_loop(bindings, sym, idx + 1u64)
+            }
+    }
+}
+
+machine find_unique_field_loop(
+    fields: @[StoredField],
+    end_idx: u64,
+    atom: u64,
+    idx: u64,
+    hits: u64,
+    val_expr: u64
+) -> UniqueFieldMatch
+    requires end_idx <= fields.length
+    requires idx <= end_idx
+    requires hits <= idx
+    terminates?
+{
+    match idx < end_idx {
+        false ->
+            match hits == 1u64 {
+                true -> UniqueFieldMatch { status: THM_OK, value_expr: val_expr },
+                false -> UniqueFieldMatch { status: THM_FOREIGN, value_expr: 0u64 }
+            },
+        true ->
+            match fields[idx].name_atom == atom {
+                true -> find_unique_field_loop(fields, end_idx, atom, idx + 1u64, hits + 1u64, fields[idx].value_expr),
+                false -> find_unique_field_loop(fields, end_idx, atom, idx + 1u64, hits, val_expr)
+            }
+    }
+}
+
+// Iterative stored-theorem resolver: follows constants, immutable locals, and
+// nested member chains `(a.b).c` using an explicit member-atom stack and a
+// visited-symbol cycle buffer.
+machine resolve_stored_loop(
+    bindings: @[StoredBinding],
+    exprs: @[StoredExpr],
+    fields: @[StoredField],
+    cur_is_sym: bool,
+    cur_id: u64,
+    visited: @mutable [u64],
+    visited_len: u64,
+    member_stack: @mutable [u64],
+    msp: u64,
+    fuel: u64
+) -> TheoremSourceResult
+    requires visited_len <= visited.length
+    requires msp <= member_stack.length
+    terminates?
+{
+    match fuel == 0u64 {
+        true -> thm_err(THM_FOREIGN),
+        false ->
+            match cur_is_sym {
+                true ->
+                    match visited_contains_loop(@visited[..], visited_len, cur_id, 0u64) {
+                        true -> thm_err(THM_FOREIGN),
+                        false -> {
+                            let b_idx: u64 = find_binding_loop(bindings, cur_id, 0u64);
+                            match b_idx < bindings.length {
+                                false -> thm_err(THM_REJECT),
+                                true -> {
+                                    let b: StoredBinding = bindings[b_idx];
+                                    match !b.is_const_with_value && !b.is_immutable_local {
+                                        true -> thm_err(THM_REJECT),
+                                        false ->
+                                            match visited_len < visited.length {
+                                                false -> thm_err(THM_FOREIGN),
+                                                true -> {
+                                                    visited[visited_len] = cur_id;
+                                                    resolve_stored_loop(
+                                                        bindings,
+                                                        exprs,
+                                                        fields,
+                                                        false,
+                                                        b.init_expr,
+                                                        visited,
+                                                        visited_len + 1u64,
+                                                        member_stack,
+                                                        msp,
+                                                        fuel - 1u64
+                                                    )
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                false ->
+                    match cur_id < exprs.length {
+                        false -> thm_err(THM_FOREIGN),
+                        true -> {
+                            let ex: StoredExpr = exprs[cur_id];
+                            match ex.kind == EXPR_NAME {
+                                true ->
+                                    resolve_stored_loop(bindings, exprs, fields, true, ex.target_symbol, visited, visited_len, member_stack, msp, fuel - 1u64),
+                                false ->
+                                    match ex.kind == EXPR_MEMBER {
+                                        true ->
+                                            match msp < member_stack.length {
+                                                false -> thm_err(THM_FOREIGN),
+                                                true -> {
+                                                    member_stack[msp] = ex.member_atom;
+                                                    resolve_stored_loop(
+                                                        bindings,
+                                                        exprs,
+                                                        fields,
+                                                        false,
+                                                        ex.receiver_expr,
+                                                        visited,
+                                                        visited_len,
+                                                        member_stack,
+                                                        msp + 1u64,
+                                                        fuel - 1u64
+                                                    )
+                                                }
+                                            },
+                                        false ->
+                                            match ex.kind == EXPR_STRUCT_LIT {
+                                                true ->
+                                                    match ex.is_case_literal || msp == 0u64 {
+                                                        true -> thm_err(THM_REJECT),
+                                                        false -> {
+                                                            let want_atom: u64 = member_stack[msp - 1u64];
+                                                            match ex.fields_start <= fields.length && ex.fields_len <= fields.length - ex.fields_start {
+                                                                false -> thm_err(THM_FOREIGN),
+                                                                true -> {
+                                                                    let found: UniqueFieldMatch = find_unique_field_loop(
+                                                                        fields,
+                                                                        ex.fields_start + ex.fields_len,
+                                                                        want_atom,
+                                                                        ex.fields_start,
+                                                                        0u64,
+                                                                        0u64
+                                                                    );
+                                                                    match found.status != THM_OK {
+                                                                        true -> thm_err(found.status),
+                                                                        false ->
+                                                                            resolve_stored_loop(
+                                                                                bindings,
+                                                                                exprs,
+                                                                                fields,
+                                                                                false,
+                                                                                found.value_expr,
+                                                                                visited,
+                                                                                visited_len,
+                                                                                member_stack,
+                                                                                msp - 1u64,
+                                                                                fuel - 1u64
+                                                                            )
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    },
+                                                false ->
+                                                    match ex.kind == EXPR_MACHINE_VAL && msp == 0u64 {
+                                                        true ->
+                                                            match !ex.machine_val_plain || ex.target_has_params {
+                                                                true -> thm_err(THM_UNSERVED),
+                                                                false ->
+                                                                    TheoremSourceResult {
+                                                                        status: THM_OK,
+                                                                        source_kind: SRC_NAMED,
+                                                                        id_or_position: ex.target_symbol
+                                                                    }
+                                                            },
+                                                        false -> thm_err(THM_REJECT)
+                                                    }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+public machine resolve_stored_theorem(
+    bindings: @[StoredBinding],
+    exprs: @[StoredExpr],
+    fields: @[StoredField],
+    root_symbol: u64,
+    member_atom: u64,
+    visited: @mutable [u64],
+    member_stack: @mutable [u64]
+) -> TheoremSourceResult
+    requires visited.length > 0u64
+    requires member_stack.length > 0u64
+    terminates?
+{
+    member_stack[0u64] = member_atom;
+    resolve_stored_loop(bindings, exprs, fields, true, root_symbol, visited, 0u64, member_stack, 1u64, 64u64)
+}
+
+// Validate a sum subject shape: no invariants/erased payloads, every payload
+// field is either a plain scalar or the sum itself.
+machine validate_sum_fields_loop(
+    fields: @[FlatFieldDesc],
+    end_idx: u64,
+    sum_type_id: u64,
+    idx: u64
+) -> u64
+    requires end_idx <= fields.length
+    requires idx <= end_idx
+    terminates?
+{
+    match idx < end_idx {
+        false -> THM_OK,
+        true -> {
+            let f: FlatFieldDesc = fields[idx];
+            let valid: bool = f.kind == SHAPE_SCALAR || (f.kind == SHAPE_SUM && f.scalar_or_type_id == sum_type_id);
+            match valid {
+                false -> THM_UNSERVED,
+                true -> validate_sum_fields_loop(fields, end_idx, sum_type_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine validate_sum_shape(
+    records: @[FlatRecordDesc],
+    fields: @[FlatFieldDesc],
+    rec_idx: u64
+) -> u64
+    terminates?
+{
+    match rec_idx < records.length {
+        false -> THM_FOREIGN,
+        true -> {
+            let rec: FlatRecordDesc = records[rec_idx];
+            match rec.shape != SHAPE_SUM {
+                true -> THM_FOREIGN,
+                false ->
+                    match rec.invariants_len > 0u64 || rec.has_erased_payload {
+                        true -> THM_UNSERVED,
+                        false ->
+                            match rec.fields_start <= fields.length && rec.fields_len <= fields.length - rec.fields_start {
+                                false -> THM_FOREIGN,
+                                true -> validate_sum_fields_loop(fields, rec.fields_start + rec.fields_len, rec.type_id, rec.fields_start)
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// O(N) theorem input numbering with a running `structural_count` counter
+// (eliminating the O(N^2) filter-count scan over `inputs`).
+machine flatten_inputs_loop(
+    param_shapes: @[u64],
+    param_types: @[u64],
+    out_subjects: @mutable [InputSubjectRow],
+    idx: u64,
+    structural_count: u64
+) -> FlattenInputsResult
+    requires param_shapes.length == param_types.length
+    requires param_shapes.length <= out_subjects.length
+    requires idx <= param_shapes.length
+    requires structural_count <= idx
+    terminates?
+{
+    match idx < param_shapes.length {
+        false -> FlattenInputsResult {
+                status: THM_OK,
+                subject_count: idx,
+                structural_count: structural_count
+            },
+        true -> {
+            let sh: u64 = param_shapes[idx];
+            let tid: u64 = param_types[idx];
+            match sh == SHAPE_SCALAR {
+                true -> {
+                    out_subjects[idx] = InputSubjectRow {
+                        kind: SHAPE_SCALAR,
+                        value_or_place_id: idx + 1u64,
+                        type_id: tid
+                    };
+                    flatten_inputs_loop(param_shapes, param_types, out_subjects, idx + 1u64, structural_count)
+                },
+                false ->
+                    match sh == SHAPE_SUM || sh == SHAPE_RECORD {
+                        true -> {
+                            let next_place: u64 = structural_count + 1u64;
+                            out_subjects[idx] = InputSubjectRow { kind: sh, value_or_place_id: next_place, type_id: tid };
+                            flatten_inputs_loop(param_shapes, param_types, out_subjects, idx + 1u64, next_place)
+                        },
+                        false -> FlattenInputsResult {
+                                status: THM_UNSERVED,
+                                subject_count: idx,
+                                structural_count: structural_count
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine flatten_theorem_inputs(
+    param_shapes: @[u64],
+    param_types: @[u64],
+    out_subjects: @mutable [InputSubjectRow]
+) -> FlattenInputsResult
+    requires param_shapes.length == param_types.length
+    requires param_shapes.length <= out_subjects.length
+    terminates?
+{
+    flatten_inputs_loop(param_shapes, param_types, out_subjects, 0u64, 0u64)
+}
+
+// Copy `prefix[0..prefix_len]` into `path_arena` at `dst`.
+machine copy_prefix_loop(
+    prefix: @[u64],
+    prefix_len: u64,
+    arena: @mutable [u64],
+    dst: u64,
+    idx: u64
+) -> bool
+    requires prefix_len <= prefix.length
+    requires idx <= prefix_len
+    requires dst <= arena.length
+    terminates?
+{
+    match idx < prefix_len {
+        false -> true,
+        true ->
+            match dst < arena.length {
+                false -> false,
+                true -> {
+                    arena[dst] = prefix[idx];
+                    copy_prefix_loop(prefix, prefix_len, arena, dst + 1u64, idx + 1u64)
+                }
+            }
+    }
+}
+
+machine emit_record_invariants_loop(
+    invariants: @[u64],
+    end_idx: u64,
+    idx: u64,
+    prefix: @[u64],
+    prefix_len: u64,
+    path_arena: @mutable [u64],
+    arena_len: u64,
+    out_invariants: @mutable [FlattenedInvariant],
+    inv_len: u64
+) -> FlattenRecordResult
+    requires end_idx <= invariants.length
+    requires idx <= end_idx
+    requires prefix_len <= prefix.length
+    requires arena_len <= path_arena.length
+    requires inv_len <= out_invariants.length
+    terminates?
+{
+    match idx < end_idx {
+        false -> FlattenRecordResult {
+                status: THM_OK,
+                leaf_count: 0u64,
+                invariant_count: inv_len,
+                path_arena_len: arena_len
+            },
+        true ->
+            match inv_len < out_invariants.length && prefix_len <= path_arena.length - arena_len {
+                false -> FlattenRecordResult {
+                        status: THM_FOREIGN,
+                        leaf_count: 0u64,
+                        invariant_count: inv_len,
+                        path_arena_len: arena_len
+                    },
+                true -> {
+                    let ok: bool = copy_prefix_loop(prefix, prefix_len, path_arena, arena_len, 0u64);
+                    match ok {
+                        false -> FlattenRecordResult {
+                                status: THM_FOREIGN,
+                                leaf_count: 0u64,
+                                invariant_count: inv_len,
+                                path_arena_len: arena_len
+                            },
+                        true -> {
+                            out_invariants[inv_len] = FlattenedInvariant {
+                                path_start: arena_len,
+                                path_len: prefix_len,
+                                clause_id: invariants[idx]
+                            };
+                            emit_record_invariants_loop(
+                                invariants,
+                                end_idx,
+                                idx + 1u64,
+                                prefix,
+                                prefix_len,
+                                path_arena,
+                                arena_len + prefix_len,
+                                out_invariants,
+                                inv_len + 1u64
+                            )
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// Iterative record subject flattening with a shared mutable prefix buffer:
+// emits leaves and nested invariants in exact declared order without O(depth^2)
+// `insert(0)` vector shifts or per-level temporary allocations.
+machine flatten_record_loop(
+    records: @[FlatRecordDesc],
+    fields: @[FlatFieldDesc],
+    invariants: @[u64],
+    frame_rec: @mutable [u64],
+    frame_next_field: @mutable [u64],
+    frame_inv_done: @mutable [bool],
+    sp: u64,
+    prefix: @mutable [u64],
+    prefix_len: u64,
+    path_arena: @mutable [u64],
+    arena_len: u64,
+    out_leaves: @mutable [FlattenedLeaf],
+    leaf_len: u64,
+    out_invariants: @mutable [FlattenedInvariant],
+    inv_len: u64
+) -> FlattenRecordResult
+    requires frame_rec.length == frame_next_field.length
+    requires frame_rec.length == frame_inv_done.length
+    requires sp <= frame_rec.length
+    requires prefix_len <= prefix.length
+    requires arena_len <= path_arena.length
+    requires leaf_len <= out_leaves.length
+    requires inv_len <= out_invariants.length
+    terminates?
+{
+    match sp == 0u64 {
+        true -> FlattenRecordResult {
+                status: THM_OK,
+                leaf_count: leaf_len,
+                invariant_count: inv_len,
+                path_arena_len: arena_len
+            },
+        false -> {
+            let top: u64 = sp - 1u64;
+            let rec_idx: u64 = frame_rec[top];
+            match rec_idx < records.length {
+                false -> FlattenRecordResult {
+                        status: THM_FOREIGN,
+                        leaf_count: leaf_len,
+                        invariant_count: inv_len,
+                        path_arena_len: arena_len
+                    },
+                true -> {
+                    let rec: FlatRecordDesc = records[rec_idx];
+                    match rec.shape != SHAPE_RECORD {
+                        true -> FlattenRecordResult {
+                                status: THM_UNSERVED,
+                                leaf_count: leaf_len,
+                                invariant_count: inv_len,
+                                path_arena_len: arena_len
+                            },
+                        false ->
+                            match !frame_inv_done[top] {
+                                true -> {
+                                    frame_inv_done[top] = true;
+                                    match rec.invariants_start <= invariants.length && rec.invariants_len <= invariants.length - rec.invariants_start {
+                                        false ->
+                                            FlattenRecordResult {
+                                                status: THM_FOREIGN,
+                                                leaf_count: leaf_len,
+                                                invariant_count: inv_len,
+                                                path_arena_len: arena_len
+                                            },
+                                        true -> {
+                                            let emitted: FlattenRecordResult = emit_record_invariants_loop(
+                                                invariants,
+                                                rec.invariants_start + rec.invariants_len,
+                                                rec.invariants_start,
+                                                @prefix[..],
+                                                prefix_len,
+                                                path_arena,
+                                                arena_len,
+                                                out_invariants,
+                                                inv_len
+                                            );
+                                            match emitted.status != THM_OK || emitted.path_arena_len > path_arena.length || emitted.invariant_count > out_invariants.length {
+                                                true ->
+                                                    FlattenRecordResult {
+                                                        status: THM_FOREIGN,
+                                                        leaf_count: leaf_len,
+                                                        invariant_count: inv_len,
+                                                        path_arena_len: arena_len
+                                                    },
+                                                false ->
+                                                    flatten_record_loop(
+                                                        records,
+                                                        fields,
+                                                        invariants,
+                                                        frame_rec,
+                                                        frame_next_field,
+                                                        frame_inv_done,
+                                                        sp,
+                                                        prefix,
+                                                        prefix_len,
+                                                        path_arena,
+                                                        emitted.path_arena_len,
+                                                        out_leaves,
+                                                        leaf_len,
+                                                        out_invariants,
+                                                        emitted.invariant_count
+                                                    )
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    let f_off: u64 = frame_next_field[top];
+                                    match f_off < rec.fields_len {
+                                        false -> {
+                                            let next_prefix: u64 = match prefix_len > 0u64 {
+                                                true -> prefix_len - 1u64,
+                                                false -> 0u64
+                                            };
+                                            flatten_record_loop(
+                                                records,
+                                                fields,
+                                                invariants,
+                                                frame_rec,
+                                                frame_next_field,
+                                                frame_inv_done,
+                                                top,
+                                                prefix,
+                                                next_prefix,
+                                                path_arena,
+                                                arena_len,
+                                                out_leaves,
+                                                leaf_len,
+                                                out_invariants,
+                                                inv_len
+                                            )
+                                        },
+                                        true ->
+                                            match rec.fields_start <= fields.length && f_off < fields.length - rec.fields_start {
+                                                false ->
+                                                    FlattenRecordResult {
+                                                        status: THM_FOREIGN,
+                                                        leaf_count: leaf_len,
+                                                        invariant_count: inv_len,
+                                                        path_arena_len: arena_len
+                                                    },
+                                                true -> {
+                                                    frame_next_field[top] = f_off + 1u64;
+                                                    let f: FlatFieldDesc = fields[rec.fields_start + f_off];
+                                                    match f.kind == SHAPE_SCALAR {
+                                                        true ->
+                                                            match leaf_len < out_leaves.length && prefix_len < path_arena.length - arena_len {
+                                                                false ->
+                                                                    FlattenRecordResult {
+                                                                        status: THM_FOREIGN,
+                                                                        leaf_count: leaf_len,
+                                                                        invariant_count: inv_len,
+                                                                        path_arena_len: arena_len
+                                                                    },
+                                                                true -> {
+                                                                    let full_len: u64 = prefix_len + 1u64;
+                                                                    let ok: bool = copy_prefix_loop(@prefix[..], prefix_len, path_arena, arena_len, 0u64);
+                                                                    match ok {
+                                                                        false ->
+                                                                            FlattenRecordResult {
+                                                                                status: THM_FOREIGN,
+                                                                                leaf_count: leaf_len,
+                                                                                invariant_count: inv_len,
+                                                                                path_arena_len: arena_len
+                                                                            },
+                                                                        true -> {
+                                                                            let next_arena: u64 = arena_len + prefix_len;
+                                                                            path_arena[next_arena] = f.field_id;
+                                                                            out_leaves[leaf_len] = FlattenedLeaf {
+                                                                                path_start: arena_len,
+                                                                                path_len: full_len,
+                                                                                scalar_type: f.scalar_or_type_id
+                                                                            };
+                                                                            flatten_record_loop(
+                                                                                records,
+                                                                                fields,
+                                                                                invariants,
+                                                                                frame_rec,
+                                                                                frame_next_field,
+                                                                                frame_inv_done,
+                                                                                sp,
+                                                                                prefix,
+                                                                                prefix_len,
+                                                                                path_arena,
+                                                                                next_arena + 1u64,
+                                                                                out_leaves,
+                                                                                leaf_len + 1u64,
+                                                                                out_invariants,
+                                                                                inv_len
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                }
+                                                            },
+                                                        false ->
+                                                            match f.kind == SHAPE_RECORD && sp < frame_rec.length && prefix_len < prefix.length {
+                                                                true -> {
+                                                                    prefix[prefix_len] = f.field_id;
+                                                                    frame_rec[sp] = f.scalar_or_type_id;
+                                                                    frame_next_field[sp] = 0u64;
+                                                                    frame_inv_done[sp] = false;
+                                                                    flatten_record_loop(
+                                                                        records,
+                                                                        fields,
+                                                                        invariants,
+                                                                        frame_rec,
+                                                                        frame_next_field,
+                                                                        frame_inv_done,
+                                                                        sp + 1u64,
+                                                                        prefix,
+                                                                        prefix_len + 1u64,
+                                                                        path_arena,
+                                                                        arena_len,
+                                                                        out_leaves,
+                                                                        leaf_len,
+                                                                        out_invariants,
+                                                                        inv_len
+                                                                    )
+                                                                },
+                                                                false ->
+                                                                    FlattenRecordResult {
+                                                                        status: THM_UNSERVED,
+                                                                        leaf_count: leaf_len,
+                                                                        invariant_count: inv_len,
+                                                                        path_arena_len: arena_len
+                                                                    }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine flatten_record_subject(
+    records: @[FlatRecordDesc],
+    fields: @[FlatFieldDesc],
+    invariants: @[u64],
+    root_rec_idx: u64,
+    frame_rec: @mutable [u64],
+    frame_next_field: @mutable [u64],
+    frame_inv_done: @mutable [bool],
+    prefix: @mutable [u64],
+    path_arena: @mutable [u64],
+    out_leaves: @mutable [FlattenedLeaf],
+    out_invariants: @mutable [FlattenedInvariant]
+) -> FlattenRecordResult
+    requires frame_rec.length > 0u64
+    requires frame_rec.length == frame_next_field.length
+    requires frame_rec.length == frame_inv_done.length
+    terminates?
+{
+    frame_rec[0u64] = root_rec_idx;
+    frame_next_field[0u64] = 0u64;
+    frame_inv_done[0u64] = false;
+    flatten_record_loop(
+        records,
+        fields,
+        invariants,
+        frame_rec,
+        frame_next_field,
+        frame_inv_done,
+        1u64,
+        prefix,
+        0u64,
+        path_arena,
+        0u64,
+        out_leaves,
+        0u64,
+        out_invariants,
+        0u64
+    )
+}
+
+// Peels dependent evidence arrows `(x: T) -> P(x) -> codomain` by handle index
+// without cloning `MathTypeNode` records.
+machine peel_arrows_loop(
+    nodes: @[MathTypeNode],
+    current: u64,
+    scalar_count: u64,
+    structural_count: u64,
+    premise_count: u64,
+    out_premises: @mutable [u64],
+    step: u64
+) -> EvidencePeelResult
+    requires premise_count <= out_premises.length
+    requires step <= 64u64
+    requires scalar_count <= step
+    requires structural_count <= step
+    terminates?
+{
+    match step == 64u64 || current >= nodes.length {
+        true ->
+            EvidencePeelResult {
+                status: THM_OK,
+                scalar_count: scalar_count,
+                structural_count: structural_count,
+                premise_count: premise_count,
+                codomain_node: current
+            },
+        false -> {
+            let cur: MathTypeNode = nodes[current];
+            match cur.kind != MATH_ARROW {
+                true ->
+                    EvidencePeelResult {
+                        status: THM_OK,
+                        scalar_count: scalar_count,
+                        structural_count: structural_count,
+                        premise_count: premise_count,
+                        codomain_node: current
+                    },
+                false ->
+                    match cur.domain_node < nodes.length {
+                        false ->
+                            EvidencePeelResult {
+                                status: THM_FOREIGN,
+                                scalar_count: scalar_count,
+                                structural_count: structural_count,
+                                premise_count: premise_count,
+                                codomain_node: current
+                            },
+                        true -> {
+                            let dom: MathTypeNode = nodes[cur.domain_node];
+                            match dom.kind == MATH_ORDINARY {
+                                true ->
+                                    match dom.ordinary_shape == SHAPE_SCALAR {
+                                        true ->
+                                            peel_arrows_loop(
+                                                nodes,
+                                                cur.codomain_node,
+                                                scalar_count + 1u64,
+                                                structural_count,
+                                                premise_count,
+                                                out_premises,
+                                                step + 1u64
+                                            ),
+                                        false ->
+                                            match dom.ordinary_shape == SHAPE_RECORD || dom.ordinary_shape == SHAPE_SUM {
+                                                true ->
+                                                    peel_arrows_loop(
+                                                        nodes,
+                                                        cur.codomain_node,
+                                                        scalar_count,
+                                                        structural_count + 1u64,
+                                                        premise_count,
+                                                        out_premises,
+                                                        step + 1u64
+                                                    ),
+                                                false ->
+                                                    EvidencePeelResult {
+                                                        status: THM_UNSERVED,
+                                                        scalar_count: scalar_count,
+                                                        structural_count: structural_count,
+                                                        premise_count: premise_count,
+                                                        codomain_node: current
+                                                    }
+                                            }
+                                    },
+                                false ->
+                                    match dom.kind == MATH_APPLICATION {
+                                        true ->
+                                            match premise_count < out_premises.length {
+                                                false ->
+                                                    EvidencePeelResult {
+                                                        status: THM_FOREIGN,
+                                                        scalar_count: scalar_count,
+                                                        structural_count: structural_count,
+                                                        premise_count: premise_count,
+                                                        codomain_node: current
+                                                    },
+                                                true -> {
+                                                    out_premises[premise_count] = cur.domain_node;
+                                                    peel_arrows_loop(
+                                                        nodes,
+                                                        cur.codomain_node,
+                                                        scalar_count,
+                                                        structural_count,
+                                                        premise_count + 1u64,
+                                                        out_premises,
+                                                        step + 1u64
+                                                    )
+                                                }
+                                            },
+                                        false ->
+                                            EvidencePeelResult {
+                                                status: THM_UNSERVED,
+                                                scalar_count: scalar_count,
+                                                structural_count: structural_count,
+                                                premise_count: premise_count,
+                                                codomain_node: current
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine peel_evidence_field_arrows(
+    nodes: @[MathTypeNode],
+    root: u64,
+    out_premises: @mutable [u64]
+) -> EvidencePeelResult
+    terminates?
+{
+    peel_arrows_loop(nodes, root, 0u64, 0u64, 0u64, out_premises, 0u64)
+}
+
+// Reused-buffer hex carrier identity encoding: writes lowercase hex nibble
+// bytes for `carrier_key` directly after a caller-provided prefix offset.
+machine nibble_to_hex(
+    nibble: u8
+) -> u8
+    requires nibble < 16u8
+{
+    match nibble < 10u8 {
+        true -> 48u8 + nibble,
+        false -> 87u8 + nibble
+    }
+}
+
+machine encode_hex_loop(
+    key: @[u8],
+    idx: u64,
+    out: @mutable [u8],
+    pos: u64
+) -> u64
+    requires idx <= key.length
+    requires pos <= out.length
+    terminates?
+{
+    match idx < key.length {
+        false -> pos,
+        true ->
+            match pos < out.length {
+                false -> pos,
+                true ->
+                    match pos + 1u64 < out.length {
+                        false -> pos,
+                        true -> {
+                            let b: u8 = key[idx];
+                            let hi: u8 = b / 16u8;
+                            let lo: u8 = b % 16u8;
+                            out[pos] = nibble_to_hex(hi);
+                            out[pos + 1u64] = nibble_to_hex(lo);
+                            encode_hex_loop(key, idx + 1u64, out, pos + 2u64)
+                        }
+                    }
+            }
+    }
+}
+
+public machine encode_carrier_key_hex(
+    key: @[u8],
+    out: @mutable [u8],
+    prefix_len: u64
+) -> u64
+    requires prefix_len <= out.length
+    terminates?
+{
+    encode_hex_loop(key, 0u64, out, prefix_len)
+}
