@@ -7728,11 +7728,21 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
     machine named_body_capacity(arm: i32, expression: i32) {
         transition self.expression_count < 16384 {
-            true -> retain_named_body(arm, expression, self.expression_count)
+            true -> named_tail_capacity(arm, expression)
             _ -> resource_failure(OmegaParserResource::Expressions, 16384, self.expression_count + 1)
         }
     }
+    machine named_tail_capacity(arm: i32, expression: i32) {
+        transition self.statement_count < 16384 {
+            true -> retain_named_body(arm, expression, self.expression_count)
+            _ -> resource_failure(OmegaParserResource::Statements, 16384, self.statement_count + 1)
+        }
+    }
     machine retain_named_body(arm: i32, expression: i32, index: i32) {
+        // The final operand sees each preceding local and is still inside this arm.
+        self.statements[self.statement_count].kind = OmegaStatementKind::ArmResult;
+        self.statements[self.statement_count].item_index = expression;
+        self.statement_count = self.statement_count + 1;
         let node: OmegaExpressionSyntax = self.expressions[index];
         node.kind = OmegaExpressionKind::CaseArmBody;
         node.path_kind = OmegaPathExpressionKind::Name;

@@ -15,6 +15,7 @@ machine OmegaScalarCompiler::emit_transition_body(@mutable self, first: i32, end
     }
     machine item(index: i32, base: i32, row: OmegaStatementSyntax) {
         transition row.kind {
+            OmegaStatementKind::CaseArmBody -> statement(self.parser.arm_scope_ends[index], base)
             OmegaStatementKind::Call -> advance(index, base, self.emit_checked_statement_call(index))
             OmegaStatementKind::Discard -> advance(index, base, self.emit_value(row.item_index))
             OmegaStatementKind::LocalData -> local(index, base, row.item_index)

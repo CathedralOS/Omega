@@ -35,3 +35,20 @@ machine OmegaScalarCompiler::emit_case_match(@mutable self, expression: i32) -> 
         return (value >= 0) && (self.emit_value(value) == 1) && (self.tape.define_label(done) == 1);
     }
 }
+
+machine OmegaScalarCompiler::emit_case_arm_body(@mutable self, row: OmegaExpressionSyntax) -> i32 {
+    let base: i32 = self.parser.machine_states[self.local_state_row(self.emit_current_state)].first_statement;
+    transition true { true -> next(base, row.payload0 + 1) }
+    machine next(base: i32, index: i32) {
+        transition index < row.payload1 - 1 {
+            true -> local(base, index)
+            _ -> return self.emit_value(row.payload2)
+        }
+    }
+    machine local(base: i32, index: i32) {
+        transition self.emit_declared_local(self.parser.statements[index].item_index, index - base) {
+            1 -> next(base, index + 1)
+            _ -> return 0
+        }
+    }
+}

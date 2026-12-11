@@ -3789,7 +3789,7 @@ machine Main::check_named_arm_blocks(@mutable self) {
     self.parser.parse_view(source);
     self.check_complete();
     assert self.parser.match_depth == 0;
-    assert self.parser.statement_count == 3;
+    assert self.parser.statement_count == 4;
     let marker: OmegaStatementSyntax = self.parser.statements[0];
     transition marker.kind {
         OmegaStatementKind::CaseArmBody -> body(source, self.parser.expressions[marker.item_index])
@@ -3800,11 +3800,12 @@ machine Main::check_named_arm_blocks(@mutable self) {
     }
     machine bound(source: @[u8], row: OmegaExpressionSyntax) {
         assert row.payload0 == 0;
-        assert row.payload1 == 2;
-        assert self.parser.arm_scope_ends[0] == 2;
+        assert row.payload1 == 3;
+        assert self.parser.arm_scope_ends[0] == 3;
         assert row.payload2 >= 0;
+        assert self.parser.statements[2].item_index == row.payload2;
         self.check_span_bounds(source, row.payload3, row.payload4, "{let chosen:u8=code; chosen}");
-        let tail: OmegaExpressionSyntax = self.parser.expressions[self.parser.statements[2].item_index];
+        let tail: OmegaExpressionSyntax = self.parser.expressions[self.parser.statements[3].item_index];
         let last: OmegaValueMatchArm = self.parser.match_arms[self.parser.match_arms[tail.payload0].next_arm];
         assert last.value == self.parser.statements[0].item_index;
         self.check_span_bounds(source, last.pattern.start, last.pattern.end, "N::Item { code }");

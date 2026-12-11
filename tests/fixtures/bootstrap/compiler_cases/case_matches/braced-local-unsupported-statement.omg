@@ -1,0 +1,10 @@
+data Choice [copy] { case Empty; case Item(code:u8); }
+machine read(input:Choice)->u8 {
+    match input {
+        Choice::Empty -> 7,
+        Choice::Item { code } -> { /* mutable arm */
+            mutable output:u8; output=code; output
+        },
+    }
+}
+machine main()->u8 {read(Choice::Item { code:42 })}

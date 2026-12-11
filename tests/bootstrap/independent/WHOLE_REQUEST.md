@@ -76,7 +76,16 @@ The braced payload and fallback result control produced 1,414 bytes of Alpha tap
 which exited 42 on the Linux seed and the Alpha reference. An unselected boolean
 result in a `u8` match was rejected. A reached named arm containing a local
 statement reported Incomplete at its opening brace.
-Only another complete constructor invocation can establish generation one.
+
+A later scalar constructor executed the field-to-local-to-local return and two
+payload arms using the same local name independently. Their 419- and 785-byte
+tapes each exited 42 under the Linux seed and the Alpha reference. The ordinary
+compiler agreed. An unselected wrong-carrier initializer, a local name used
+in its sibling arm, and a field-binder redeclaration were rejected by both
+compilers. The construction diagnostics identified the offending names or
+values at source-arena bytes 216, 201, and 258 respectively.
+These cases exercise named-arm execution on small programs. The complete
+357-unit deployment has a separate compiler identity and generation record.
 
 The hosted CLI selects `source/application/main.omg` through
 `source/application/build.omg` and its interpreted Build, `product.omg`.

@@ -5,7 +5,8 @@ machine main()->u8 {
         Choice::Empty -> 7,
         Choice::Item { code } -> { /* arm-local statements */
             let retained:u8 = code;
-            retained
+            let copied:u8 = retained;
+            copied
         },
     }
 }

@@ -135,6 +135,7 @@ machine OmegaScalarCompiler::check_transition_statements(@mutable self, source: 
     }
     machine item(index: i32, stable: i32, row: OmegaStatementSyntax) {
         transition row.kind {
+            OmegaStatementKind::CaseArmBody -> statement(self.parser.arm_scope_ends[index], stable)
             OmegaStatementKind::Call -> call(index, stable)
             OmegaStatementKind::Discard -> discard(index, stable, row.item_index)
             OmegaStatementKind::LocalData -> local(index, stable, row.item_index, self.parser.local_data_statements[row.item_index])

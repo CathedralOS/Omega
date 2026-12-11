@@ -80,3 +80,58 @@ machine OmegaScalarCompiler::check_case_match(@mutable self, source: @[u8], owne
     machine missing() { self.record_reject(-1, 4, row.payload3); return 0; }
     machine unsupported() { self.record_incomplete(4, row.payload3); return 0; }
 }
+
+// Only the selected arm initializes its storage at runtime. At check time every
+// arm uses its own pattern and statement offsets, including the terminal operand.
+machine OmegaScalarCompiler::check_case_arm_body(@mutable self, source: @[u8], owner: i32, state: i32,
+    expression: i32, expected: i32, row: OmegaExpressionSyntax) -> i32 {
+    let base: i32 = self.parser.machine_states[self.local_state_row(state)].first_statement;
+    transition row.payload2 >= 0 {
+        true -> next(base, row.payload0 + 1)
+        _ -> unsupported()
+    }
+    machine next(base: i32, index: i32) {
+        transition index < row.payload1 - 1 {
+            true -> statement(base, index, self.parser.statements[index])
+            _ -> result(base)
+        }
+    }
+    machine statement(base: i32, index: i32, item: OmegaStatementSyntax) {
+        transition item.kind {
+            OmegaStatementKind::LocalData -> local(base, index, item.item_index, self.parser.local_data_statements[item.item_index])
+            _ -> unsupported()
+        }
+    }
+    machine local(base: i32, index: i32, slot: i32, local: OmegaLocalDataStatementSyntax) {
+        transition local.role {
+            OmegaLocalBindingRole::Declared -> declared(base, index, slot, local)
+            _ -> unsupported()
+        }
+    }
+    machine declared(base: i32, index: i32, slot: i32, local: OmegaLocalDataStatementSyntax) {
+        transition (local.is_mutable == 0) && (local.has_initial_value == 1) &&
+            (omega_plain_zero_scalar(self.scalar_type(source, local.type_reference)) == 1) &&
+            (self.pure_value(local.initial_value) == 1) {
+            true -> binding(base, index, slot, local.name)
+            _ -> unsupported()
+        }
+    }
+    machine binding(base: i32, index: i32, slot: i32, name: OmegaRelativeSpan) {
+        transition self.pattern_binding(source, name) >= 0 {
+            true -> duplicate(name.start)
+            _ -> checked(base, index, self.check_declared_local(source, owner, state, index - base, slot))
+        }
+    }
+    machine checked(base: i32, index: i32, ok: i32) {
+        transition ok { 1 -> next(base, index + 1) _ -> return 0 }
+    }
+    machine result(base: i32) {
+        transition self.check_value(source, owner, state, row.payload1 - 1 - base, row.payload2, expected) {
+            1 -> done()
+            _ -> return 0
+        }
+    }
+    machine done() { self.value_kinds[expression] = OmegaCheckedValueKind::CaseArmBody; return 1; }
+    machine duplicate(at: i32) { self.record_reject(10, 4, at); return 0; }
+    machine unsupported() { self.record_incomplete(4, row.payload3); return 0; }
+}
