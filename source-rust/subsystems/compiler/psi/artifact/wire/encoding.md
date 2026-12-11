@@ -1402,6 +1402,10 @@ per-128-bit-lane low 16-bit byte-pair interleave over `u8x32` (129), or
 per-128-bit-lane high 16-bit byte-pair interleave over `u8x32` (130), or a byte shuffle within each 128-bit half of a `u8x32` (131).
 For selector 131, bit 7 clears the byte and the low nibble selects a byte
 from the corresponding half.
+Selector 133 computes bitwise AND over eight 32-bit lanes. For selector 135,
+each right-hand lane selects a left-hand lane using its low three bits. SIMD
+mask compress and expand compose these selectors with decoded shuffle and
+zero-fill controls.
 A shuffle encodes eight index bytes in result order. Indices 0 through 7
 select from the left input and indices 8 through 15 select from the right.
 Tag 143 selects arithmetic right shift of `i16x8` (0, followed by a count byte

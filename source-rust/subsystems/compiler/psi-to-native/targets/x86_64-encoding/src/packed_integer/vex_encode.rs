@@ -87,6 +87,40 @@ const fn mem_256(pp: u8, opcode: u8, reg: u8, base: u8, disp: i32) -> Option<Vex
 }
 
 impl Instruction {
+    pub(super) const fn encode_gather(
+        opcode: u8,
+        destination: u8,
+        base: u8,
+        indices: u8,
+        mask: u8,
+    ) -> Option<([u8; 15], u8)> {
+        if destination >= 16
+            || base >= 16
+            || indices >= 16
+            || mask >= 16
+            || destination == indices
+            || destination == mask
+            || indices == mask
+        {
+            return None;
+        }
+        let mut bytes = [0; 15];
+        bytes[0] = 0xc4;
+        bytes[1] = (((destination >> 3) ^ 1) << 7)
+            | (((indices >> 3) ^ 1) << 6)
+            | (((base >> 3) ^ 1) << 5)
+            | 2;
+        bytes[2] = (((!mask) & 15) << 3) | 0b101;
+        bytes[3] = opcode;
+        let base_low = base & 7;
+        // ModRM mode zero with base 5 means no base, so use a zero disp8.
+        let needs_displacement = base_low == 5;
+        bytes[4] = ((needs_displacement as u8) << 6) | ((destination & 7) << 3) | 4;
+        // VSIB uses scale four and treats index value 4 as a vector register.
+        bytes[5] = (2 << 6) | ((indices & 7) << 3) | base_low;
+        Some((bytes, 6 + needs_displacement as u8))
+    }
+
     pub(super) const fn vex_spec(self) -> Option<VexSpec> {
         match self {
             Self::VmovdquLoad {

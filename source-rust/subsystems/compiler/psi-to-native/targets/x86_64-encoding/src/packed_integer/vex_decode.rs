@@ -5,6 +5,43 @@ impl Instruction {
         if bytes.starts_with(&[0xc5, 0xf8, 0x77]) {
             return Some((Self::Vzeroupper, &bytes[3..]));
         }
+        if let [
+            0xc4,
+            prefix_registers,
+            prefix_operands,
+            opcode @ (0x90 | 0x92),
+            ..,
+        ] = bytes
+            && prefix_registers & 0x1f == 2
+            && prefix_operands & 0x87 == 0x05
+        {
+            let [modrm, sib, ..] = &bytes[4..] else {
+                return None;
+            };
+            let destination_ymm = (((prefix_registers >> 7) ^ 1) << 3) | ((modrm >> 3) & 7);
+            let base_gpr = ((((prefix_registers >> 5) & 1) ^ 1) << 3) | (sib & 7);
+            let indices_ymm = ((((prefix_registers >> 6) & 1) ^ 1) << 3) | ((sib >> 3) & 7);
+            let mask_ymm = (!(prefix_operands >> 3)) & 15;
+            let (encoded, length) =
+                Self::encode_gather(*opcode, destination_ymm, base_gpr, indices_ymm, mask_ymm)?;
+            let tail = bytes.strip_prefix(&encoded[..usize::from(length)])?;
+            let instruction = if *opcode == 0x90 {
+                Self::VpgatherddYmm {
+                    destination_ymm,
+                    base_gpr,
+                    indices_ymm,
+                    mask_ymm,
+                }
+            } else {
+                Self::VgatherdpsYmm {
+                    destination_ymm,
+                    base_gpr,
+                    indices_ymm,
+                    mask_ymm,
+                }
+            };
+            return Some((instruction, tail));
+        }
         let (&leading_prefix_byte, bytes_after_prefix_lead) = bytes.split_first()?;
         let (map, r_high, b_high, w, is_256, vvvv, pp, bytes_after_prefix) =
             match leading_prefix_byte {

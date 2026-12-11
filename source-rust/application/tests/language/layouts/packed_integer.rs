@@ -8492,3 +8492,37 @@ public machine main() crashes? Trap terminates? {
         }
     }
 }
+
+#[test]
+fn columnar_lane_operations_agree_in_psi_and_native() {
+    let source = include_str!("../../fixtures/simd/positive/columnar_lane_operations/main.omg");
+    assert_silent_return_under_each_selection(source);
+
+    if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        let scratch = project_source(source);
+        let (output, report) = observations::run(
+            &scratch,
+            &["build", "--target", "linux_x86_64"],
+            &["build.omg"],
+        );
+        assert!(output.status.success(), "{report}");
+        let disassembly = disassemble_linux_x86_64(&scratch.path().join("build/omega-program"));
+        assert!(disassembly.contains("vpermd"), "{disassembly}");
+    }
+
+    let scratch = project_source(source);
+    let build_path = scratch.path().join("build.omg");
+    let build_source = fs::read_to_string(&build_path).unwrap();
+    let arm_build = build_source
+        .lines()
+        .filter(|line| !line.contains("Build::bind(") || line.contains("linux_arm64"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(build_path, arm_build).unwrap();
+    let (output, report) = observations::run(
+        &scratch,
+        &["build", "--every-validator", "--target", "linux_arm64"],
+        &["build.omg"],
+    );
+    assert!(output.status.success(), "{report}");
+}

@@ -1786,3 +1786,45 @@ fn vex_encodes_f16c_and_mixed_dot_operands() {
         }
     }
 }
+
+#[test]
+fn avx2_gather_round_trips_vsib_operands() {
+    for (instruction, expected) in [
+        (
+            VpgatherddYmm {
+                destination_ymm: 9,
+                base_gpr: 13,
+                indices_ymm: 12,
+                mask_ymm: 10,
+            },
+            &[0xc4, 0x02, 0x2d, 0x90, 0x4c, 0xa5, 0x00][..],
+        ),
+        (
+            VgatherdpsYmm {
+                destination_ymm: 1,
+                base_gpr: 4,
+                indices_ymm: 4,
+                mask_ymm: 3,
+            },
+            &[0xc4, 0xe2, 0x65, 0x92, 0x0c, 0xa4][..],
+        ),
+    ] {
+        let mut encoded = Vec::new();
+        instruction.encode(&mut encoded).unwrap();
+        assert_eq!(encoded, expected);
+        assert_eq!(Instruction::decode(expected), Some((instruction, &[][..])));
+        for length in 0..expected.len() {
+            assert!(Instruction::decode(&expected[..length]).is_none());
+        }
+    }
+    assert!(
+        VpgatherddYmm {
+            destination_ymm: 9,
+            base_gpr: 13,
+            indices_ymm: 12,
+            mask_ymm: 9,
+        }
+        .encode_fixed()
+        .is_none()
+    );
+}

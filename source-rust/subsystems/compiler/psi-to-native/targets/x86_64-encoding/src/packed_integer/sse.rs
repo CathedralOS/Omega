@@ -45,6 +45,25 @@ impl Instruction {
             ];
             return Some((instruction_bytes, 10));
         }
+        match self {
+            Self::VpgatherddYmm {
+                destination_ymm,
+                base_gpr,
+                indices_ymm,
+                mask_ymm,
+            } => {
+                return Self::encode_gather(0x90, destination_ymm, base_gpr, indices_ymm, mask_ymm);
+            }
+            Self::VgatherdpsYmm {
+                destination_ymm,
+                base_gpr,
+                indices_ymm,
+                mask_ymm,
+            } => {
+                return Self::encode_gather(0x92, destination_ymm, base_gpr, indices_ymm, mask_ymm);
+            }
+            _ => {}
+        }
         if let Some(vex) = self.vex_spec() {
             return Self::encode_vex_fixed(vex);
         }
