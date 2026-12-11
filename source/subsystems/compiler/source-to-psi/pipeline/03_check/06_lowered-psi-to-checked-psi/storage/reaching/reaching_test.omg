@@ -1,0 +1,426 @@
+// Verification tests for Stage 06 storage reaching lattice, CSR equation solver,
+// entry fallbacks, Asked::ended_by, and provenance helpers.
+
+use lattice_and_solver.omg as lat;
+use provenance.omg as prov;
+
+public trait StorageReachingTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_reached_and_boundary_lattices_and_case_selection()
+    satisfies StorageReachingTests::run
+    crashes? Trap
+    terminates?
+{
+    let cyc: |lat|::Reached = |lat|::reached_cycle();
+    let v7: |lat|::Reached = |lat|::reached_value(7u64);
+    let v9: |lat|::Reached = |lat|::reached_value(9u64);
+    let est4: |lat|::Reached = |lat|::reached_established(4u64);
+    let est2: |lat|::Reached = |lat|::reached_established(2u64);
+    let open_r: |lat|::Reached = |lat|::reached_simple(|lat|::REACHED_OPEN, 0u64);
+    let closed_r: |lat|::Reached = |lat|::reached_simple(|lat|::REACHED_CLOSED, 0u64);
+
+    assert_true(|lat|::reached_eq(|lat|::reached_merge(cyc, v7), v7));
+    assert_true(|lat|::reached_eq(|lat|::reached_merge(v7, cyc), v7));
+    assert_true(|lat|::reached_eq(|lat|::reached_merge(v7, v7), v7));
+    assert_true(|lat|::reached_merge(v7, v9).kind == |lat|::REACHED_UNKNOWN);
+    assert_true(|lat|::reached_merge(open_r, open_r).kind == |lat|::REACHED_OPEN);
+    assert_true(|lat|::reached_merge(open_r, closed_r).kind == |lat|::REACHED_POSSIBLY_OPEN);
+    assert_true(|lat|::reached_merge(v7, |lat|::reached_unestablished()).kind == |lat|::REACHED_UNESTABLISHED);
+    assert_true(|lat|::reached_merge(|lat|::reached_unestablished(), est4).kind == |lat|::REACHED_UNESTABLISHED);
+    assert_true(|lat|::reached_eq(|lat|::reached_merge(est4, est2), est2));
+    assert_true(|lat|::reached_eq(|lat|::reached_within(est4, 1u64), |lat|::reached_established(1u64)));
+    assert_true(|lat|::reached_without_identity(v7).kind == |lat|::REACHED_UNKNOWN);
+    assert_true(|lat|::reached_without_identity(cyc).kind == |lat|::REACHED_CYCLE);
+    assert_true(|lat|::reached_without_identity(|lat|::reached_unestablished()).kind == |lat|::REACHED_UNESTABLISHED);
+
+    assert_true(|lat|::reached_eq(|lat|::case_selection(3u64, false, 0u64), |lat|::reached_simple(|lat|::REACHED_CASE, 3u64)));
+    assert_true(|lat|::case_selection(3u64, true, 5u64).kind == |lat|::REACHED_EXCLUDED_CASE);
+    assert_true(|lat|::case_selection(3u64, true, 3u64).kind == |lat|::REACHED_UNKNOWN);
+
+    let b_est3: |lat|::BoundaryDepth = |lat|::boundary_established(3u64);
+    let b_est1: |lat|::BoundaryDepth = |lat|::boundary_established(1u64);
+    assert_true(|lat|::boundary_eq(|lat|::boundary_merge(|lat|::boundary_cycle(), b_est3), b_est3));
+    assert_true(|lat|::boundary_eq(|lat|::boundary_merge(b_est3, b_est1), b_est1));
+    assert_true(|lat|::boundary_merge(b_est3, |lat|::boundary_local()).kind == |lat|::BOUNDARY_LOCAL);
+    assert_true(|lat|::boundary_eq(|lat|::boundary_within(b_est3, 2u64), |lat|::boundary_established(2u64)));
+
+    let s_tr: |lat|::Supply = |lat|::supply_within(|lat|::supply_without_identity(|lat|::supply_transfer(2u64)), 5u64);
+    assert_true(s_tr.kind == |lat|::SUPPLY_TRANSFER && s_tr.source_eq == 2u64 && s_tr.depth == 5u64 && s_tr.loses_identity);
+    assert_true(|lat|::supply_without_identity(|lat|::supply_boundary(11u64, 2u64)).reached.kind == |lat|::REACHED_UNKNOWN);
+}
+
+public machine test_reaching_equation_fixed_point_cycles_and_entry_fallbacks()
+    satisfies StorageReachingTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable eqs: [|lat|::ReachingEquation; 4] = [
+        |lat|::empty_equation(),
+        |lat|::empty_equation(),
+        |lat|::empty_equation(),
+        |lat|::empty_equation()
+    ];
+    _ = |lat|::add_seed_supply(@mutable eqs[..], 0u64, |lat|::supply_boundary(1u64, 4u64), |lat|::INIT_NOT_ASKED);
+    _ = |lat|::add_seed_supply(@mutable eqs[..], 1u64, |lat|::supply_direct(|lat|::reached_simple(|lat|::REACHED_EXTENT, 0u64)), |lat|::INIT_NOT_ASKED);
+
+    let raw_edges: [|lat|::TransferEdge; 2] = [
+        |lat|::TransferEdge {
+            source: 0u64,
+            destination: 2u64,
+            depth: 2u64,
+            loses_identity: false
+        },
+        |lat|::TransferEdge {
+            source: 2u64,
+            destination: 3u64,
+            depth: 5u64,
+            loses_identity: false
+        }
+    ];
+    mutable offsets: [u64; 5];
+    mutable cursors: [u64; 4];
+    mutable csr_edges: [|lat|::TransferEdge; 2] = [
+        |lat|::TransferEdge {
+            source: 0u64,
+            destination: 0u64,
+            depth: 0u64,
+            loses_identity: false
+        },
+        |lat|::TransferEdge {
+            source: 0u64,
+            destination: 0u64,
+            depth: 0u64,
+            loses_identity: false
+        }
+    ];
+    let total_edges: u64 = |lat|::build_transfer_csr(@raw_edges[..], 2u64, 4u64, @mutable offsets[..], @mutable cursors[..], @mutable csr_edges[..]);
+    assert_true(total_edges == 2u64);
+
+    mutable queued: [bool; 4];
+    mutable pending: [u64; 4];
+    let value_owners: [u64; 2] = [0u64, 0u64];
+    let extent_owners: [u64; 1] = [1u64];
+    let crossed: [bool; 2] = [false, true];
+    let dummy_sel: [u64; 1] = [0u64];
+    let fallbacks: [|lat|::EntryFallback; 1] = [|lat|::EntryFallback { upstream: 1u64, destination: 3u64, value_id: 77u64 }];
+    let out1: |lat|::SolveOutcome = |lat|::finalize_reaching_equations(
+        @mutable eqs[..],
+        4u64,
+        @offsets[..],
+        @csr_edges[..],
+        @mutable queued[..],
+        @mutable pending[..],
+        @fallbacks[..],
+        @value_owners[..],
+        @extent_owners[..],
+        @crossed[..],
+        @dummy_sel[0u64..0u64],
+        3u64,
+        3u64,
+        |lat|::ASKED_CONTENTS,
+        64u64
+    );
+    assert_true(out1.reached.kind == |lat|::REACHED_UNKNOWN);
+    assert_true(out1.boundary.kind == |lat|::BOUNDARY_LOCAL);
+
+    // Part 2: Pure cycle eq0 <-> eq1 with no real seed -> Unestablished for Contents, Unknown for Window.
+    mutable cyc_eqs: [|lat|::ReachingEquation; 2] = [|lat|::empty_equation(), |lat|::empty_equation()];
+    let cyc_raw: [|lat|::TransferEdge; 2] = [
+        |lat|::TransferEdge {
+            source: 0u64,
+            destination: 1u64,
+            depth: 4u64,
+            loses_identity: false
+        },
+        |lat|::TransferEdge {
+            source: 1u64,
+            destination: 0u64,
+            depth: 4u64,
+            loses_identity: false
+        }
+    ];
+    mutable cyc_off: [u64; 3];
+    mutable cyc_cur: [u64; 2];
+    mutable cyc_csr: [|lat|::TransferEdge; 2] = [
+        |lat|::TransferEdge {
+            source: 0u64,
+            destination: 0u64,
+            depth: 0u64,
+            loses_identity: false
+        },
+        |lat|::TransferEdge {
+            source: 0u64,
+            destination: 0u64,
+            depth: 0u64,
+            loses_identity: false
+        }
+    ];
+    _ = |lat|::build_transfer_csr(@cyc_raw[..], 2u64, 2u64, @mutable cyc_off[..], @mutable cyc_cur[..], @mutable cyc_csr[..]);
+    mutable cyc_q: [bool; 2];
+    mutable cyc_p: [u64; 2];
+    let out_contents: |lat|::SolveOutcome = |lat|::finalize_reaching_equations(
+        @mutable cyc_eqs[..],
+        2u64,
+        @cyc_off[..],
+        @cyc_csr[..],
+        @mutable cyc_q[..],
+        @mutable cyc_p[..],
+        @fallbacks[0u64..0u64],
+        @value_owners[..],
+        @extent_owners[..],
+        @crossed[..],
+        @dummy_sel[0u64..0u64],
+        0u64,
+        4u64,
+        |lat|::ASKED_CONTENTS,
+        32u64
+    );
+    let out_window: |lat|::SolveOutcome = |lat|::finalize_reaching_equations(
+        @mutable cyc_eqs[..],
+        2u64,
+        @cyc_off[..],
+        @cyc_csr[..],
+        @mutable cyc_q[..],
+        @mutable cyc_p[..],
+        @fallbacks[0u64..0u64],
+        @value_owners[..],
+        @extent_owners[..],
+        @crossed[..],
+        @dummy_sel[0u64..0u64],
+        0u64,
+        4u64,
+        |lat|::ASKED_WINDOW,
+        32u64
+    );
+    assert_true(out_contents.reached.kind == |lat|::REACHED_UNESTABLISHED);
+    assert_true(out_window.reached.kind == |lat|::REACHED_UNKNOWN);
+
+    // Part 3: Crossed selector entry retires identity and resets boundary to Local.
+    mutable sel_eqs: [|lat|::ReachingEquation; 1] = [|lat|::empty_equation()];
+    _ = |lat|::add_seed_supply(@mutable sel_eqs[..], 0u64, |lat|::supply_boundary(0u64, 3u64), |lat|::INIT_NOT_ASKED);
+    let sel_off: [u64; 2] = [0u64, 0u64];
+    mutable sel_q: [bool; 1];
+    mutable sel_p: [u64; 1];
+    let crossed_sel: [u64; 1] = [1u64];
+    let out_sel: |lat|::SolveOutcome = |lat|::finalize_reaching_equations(
+        @mutable sel_eqs[..],
+        1u64,
+        @sel_off[..],
+        @cyc_csr[0u64..0u64],
+        @mutable sel_q[..],
+        @mutable sel_p[..],
+        @fallbacks[0u64..0u64],
+        @value_owners[..],
+        @extent_owners[..],
+        @crossed[..],
+        @crossed_sel[..],
+        0u64,
+        2u64,
+        |lat|::ASKED_CONTENTS,
+        16u64
+    );
+    assert_true(out_sel.reached.kind == |lat|::REACHED_UNKNOWN);
+    assert_true(out_sel.boundary.kind == |lat|::BOUNDARY_LOCAL);
+}
+
+public machine test_asked_ended_by_storage_effects_and_window_restoration()
+    satisfies StorageReachingTests::run
+    crashes? Trap
+    terminates?
+{
+    let q_contents: |lat|::AskedQuery = |lat|::AskedQuery {
+        kind: |lat|::ASKED_CONTENTS,
+        has_excluded_case: false,
+        excluded_case_id: 0u64,
+        window_by_op: 0u64
+    };
+    let q_disc: |lat|::AskedQuery = |lat|::asked_observed_storage(q_contents, |lat|::INIT_DISCRIMINANT);
+    let q_window: |lat|::AskedQuery = |lat|::AskedQuery {
+        kind: |lat|::ASKED_WINDOW,
+        has_excluded_case: false,
+        excluded_case_id: 0u64,
+        window_by_op: 50u64
+    };
+
+    let sub_write: |lat|::LoggedEffectContext = |lat|::LoggedEffectContext {
+        operation_id: 60u64,
+        stored_kind: |lat|::STORED_NORMAL,
+        overlaps_watched: true,
+        view_payload_overlaps_indexed_watched: false,
+        receiving_contains_watched: false,
+        only_carrier_above_referent: false,
+        watched_strictly_contains_row: true,
+        row_contains_watched: false,
+        watched_contains_row: true,
+        is_restored_op: false
+    };
+    let restoring_write: |lat|::LoggedEffectContext = |lat|::LoggedEffectContext {
+        operation_id: 61u64,
+        stored_kind: |lat|::STORED_NORMAL,
+        overlaps_watched: true,
+        view_payload_overlaps_indexed_watched: false,
+        receiving_contains_watched: false,
+        only_carrier_above_referent: false,
+        watched_strictly_contains_row: true,
+        row_contains_watched: false,
+        watched_contains_row: true,
+        is_restored_op: true
+    };
+    let vacate_carrier: |lat|::LoggedEffectContext = |lat|::LoggedEffectContext {
+        operation_id: 62u64,
+        stored_kind: |lat|::STORED_VACATED,
+        overlaps_watched: true,
+        view_payload_overlaps_indexed_watched: false,
+        receiving_contains_watched: false,
+        only_carrier_above_referent: true,
+        watched_strictly_contains_row: false,
+        row_contains_watched: true,
+        watched_contains_row: false,
+        is_restored_op: false
+    };
+    let unk_recv: |lat|::LoggedEffectContext = |lat|::LoggedEffectContext {
+        operation_id: 63u64,
+        stored_kind: |lat|::STORED_UNKNOWN_PAYLOAD_WRITE,
+        overlaps_watched: true,
+        view_payload_overlaps_indexed_watched: false,
+        receiving_contains_watched: true,
+        only_carrier_above_referent: false,
+        watched_strictly_contains_row: false,
+        row_contains_watched: false,
+        watched_contains_row: false,
+        is_restored_op: false
+    };
+    let unk_alias: |lat|::LoggedEffectContext = |lat|::LoggedEffectContext {
+        operation_id: 64u64,
+        stored_kind: |lat|::STORED_UNKNOWN_PAYLOAD_WRITE,
+        overlaps_watched: true,
+        view_payload_overlaps_indexed_watched: false,
+        receiving_contains_watched: false,
+        only_carrier_above_referent: false,
+        watched_strictly_contains_row: false,
+        row_contains_watched: false,
+        watched_contains_row: false,
+        is_restored_op: false
+    };
+
+    assert_true(q_disc.kind == |lat|::ASKED_CASE);
+    assert_true(|lat|::asked_ended_by(q_contents, sub_write));
+    assert_true(!|lat|::asked_ended_by(q_disc, sub_write));
+    assert_true(!|lat|::asked_ended_by(q_window, sub_write));
+    assert_true(|lat|::asked_ended_by(q_window, restoring_write));
+    assert_true(!|lat|::asked_ended_by(q_contents, vacate_carrier));
+    assert_true(!|lat|::asked_ended_by(q_contents, unk_recv));
+    assert_true(|lat|::asked_ended_by(q_contents, unk_alias));
+}
+
+public machine test_provenance_named_case_index_disjointness_suffix_and_window_cover()
+    satisfies StorageReachingTests::run
+    crashes? Trap
+    terminates?
+{
+    let names: [|prov|::CaseNameEntry; 3] = [
+        |prov|::CaseNameEntry { place_id: 10u64, case_id: 1u64 },
+        |prov|::CaseNameEntry { place_id: 25u64, case_id: 2u64 },
+        |prov|::CaseNameEntry { place_id: 40u64, case_id: 3u64 }
+    ];
+    let hit: |lat|::Reached = |prov|::named_case_lookup(@names[..], 25u64, 99u64);
+    let miss: |lat|::Reached = |prov|::named_case_lookup(@names[..], 20u64, 99u64);
+    assert_true(hit.kind == |lat|::REACHED_NAMED_CASE && hit.primary == 25u64 && hit.secondary == 99u64);
+    assert_true(miss.kind == |lat|::REACHED_UNKNOWN);
+
+    let segs: [|prov|::BackingSegment; 8] = [
+        |prov|::BackingSegment { kind: |prov|::SEG_FIELD, value: 2u64 },
+        |prov|::BackingSegment { kind: |prov|::SEG_RUNTIME_INDEX, value: 10u64 },
+        |prov|::BackingSegment { kind: |prov|::SEG_FIELD, value: 2u64 },
+        |prov|::BackingSegment { kind: |prov|::SEG_RUNTIME_INDEX, value: 11u64 },
+        |prov|::BackingSegment { kind: |prov|::SEG_FIELD, value: 5u64 },
+        |prov|::BackingSegment { kind: |prov|::SEG_FIELD, value: 2u64 },
+        |prov|::BackingSegment { kind: |prov|::SEG_RUNTIME_INDEX, value: 12u64 },
+        |prov|::BackingSegment { kind: |prov|::SEG_FIELD, value: 5u64 }
+    ];
+    let p_row: |prov|::BackingPath = |prov|::BackingPath { root_id: 1u64, seg_offset: 0u64, seg_len: 2u64 };
+    let p_ne: |prov|::BackingPath = |prov|::BackingPath { root_id: 1u64, seg_offset: 2u64, seg_len: 3u64 };
+    let p_eq: |prov|::BackingPath = |prov|::BackingPath { root_id: 1u64, seg_offset: 5u64, seg_len: 3u64 };
+
+    let stabs: [|prov|::SelectorStability; 5] = [
+        |prov|::SelectorStability {
+            selector: 10u64,
+            from_block: 1u64,
+            to_block: 3u64,
+            same_eval: true
+        },
+        |prov|::SelectorStability {
+            selector: 11u64,
+            from_block: 3u64,
+            to_block: 3u64,
+            same_eval: true
+        },
+        |prov|::SelectorStability {
+            selector: 12u64,
+            from_block: 3u64,
+            to_block: 3u64,
+            same_eval: true
+        },
+        |prov|::SelectorStability {
+            selector: 12u64,
+            from_block: 3u64,
+            to_block: 1u64,
+            same_eval: true
+        },
+        |prov|::SelectorStability {
+            selector: 10u64,
+            from_block: 1u64,
+            to_block: 1u64,
+            same_eval: true
+        }
+    ];
+    let rels: [|prov|::IndexRelationFact; 3] = [
+        |prov|::IndexRelationFact {
+            block_id: 3u64,
+            left_selector: 10u64,
+            right_selector: 11u64,
+            relation: |prov|::INDEX_REL_NOT_EQUAL
+        },
+        |prov|::IndexRelationFact {
+            block_id: 3u64,
+            left_selector: 10u64,
+            right_selector: 12u64,
+            relation: |prov|::INDEX_REL_EQUAL
+        },
+        |prov|::IndexRelationFact {
+            block_id: 1u64,
+            left_selector: 10u64,
+            right_selector: 12u64,
+            relation: |prov|::INDEX_REL_EQUAL
+        }
+    ];
+
+    assert_true(|prov|::row_disjoint_from_watched(@segs[..], p_row, 1u64, p_ne, 3u64, @stabs[..], @rels[..]));
+    assert_true(!|prov|::row_disjoint_from_watched(@segs[..], p_row, 1u64, p_eq, 3u64, @stabs[..], @rels[..]));
+    let suf: |prov|::IndexSuffixResult = |prov|::proved_index_suffix(@segs[..], p_row, 1u64, p_eq, 3u64, @stabs[..], @rels[..]);
+    assert_true(suf.matched && suf.suffix_offset == 7u64 && suf.suffix_len == 1u64);
+    assert_true(|prov|::row_covers_window_at(@segs[..], p_row, 1u64, p_eq, 3u64, @stabs[..], @rels[..]));
+    assert_true(!|prov|::row_covers_window_at(@segs[..], p_row, 1u64, p_ne, 3u64, @stabs[..], @rels[..]));
+    let crossed: [bool; 3] = [false, true, false];
+    assert_true(|prov|::current_extent(0u64, @crossed[..]));
+    assert_true(!|prov|::current_extent(1u64, @crossed[..]));
+}
