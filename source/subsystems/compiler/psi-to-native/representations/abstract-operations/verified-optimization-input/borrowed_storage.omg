@@ -67,7 +67,7 @@ machine shift_u64_right(
     target: u64
 )
     requires pos < arr.length && target <= pos
-    terminates?
+    terminates by pos - target
 {
     transition pos > target {
         true -> {
@@ -85,7 +85,8 @@ machine insert_sorted_unique_u64(
     val: u64,
     i: u64
 ) -> u8
-    terminates?
+    requires i <= arr.length
+    terminates by arr.length - i
 {
     let n: u64 = $count;
     transition n > arr.length || i > n {
@@ -136,7 +137,7 @@ machine u64_in_prefix_loop(
     i: u64
 ) -> bool
     requires len <= arr.length && i <= len
-    terminates?
+    terminates by len - i
 {
     transition i < len {
         true -> {
@@ -156,7 +157,7 @@ machine collect_boundary_results_loop(
     out_count: @mutable u64
 ) -> u8
     requires i <= boundaries.length
-    terminates?
+    terminates by boundaries.length - i
 {
     transition i < boundaries.length {
         true -> {
@@ -185,7 +186,7 @@ machine collect_result_referents_loop(
     out_root_count: @mutable u64
 ) -> u8
     requires result_count <= results.length && i <= types.length
-    terminates?
+    terminates by types.length - i
 {
     transition i < types.length {
         true -> {
@@ -220,7 +221,7 @@ machine insert_u64_slice_into_roots_loop(
     out_root_count: @mutable u64
 ) -> u8
     requires start <= src.length && len <= src.length - start && i <= len
-    terminates?
+    terminates by len - i
 {
     transition i < len {
         true -> {
@@ -244,7 +245,7 @@ machine collect_boundary_param_slice_loop(
     out_root_count: @mutable u64
 ) -> u8
     requires start <= params.length && len <= params.length - start && i <= len
-    terminates?
+    terminates by len - i
 {
     transition i < len {
         true -> {
@@ -270,7 +271,7 @@ machine collect_all_boundary_params_loop(
     out_root_count: @mutable u64
 ) -> u8
     requires bi <= boundaries.length
-    terminates?
+    terminates by boundaries.length - bi
 {
     transition bi < boundaries.length {
         true -> {
@@ -306,7 +307,7 @@ machine collect_backing_functions_loop(
     out_root_count: @mutable u64
 ) -> u8
     requires fi <= functions.length
-    terminates?
+    terminates by functions.length - fi
 {
     transition fi < functions.length {
         true -> {
@@ -348,7 +349,7 @@ machine find_type_entry_loop(
     i: u64
 ) -> u64
     requires i <= types.length
-    terminates?
+    terminates by types.length - i
 {
     transition i < types.length {
         true -> {
@@ -374,7 +375,7 @@ machine check_dense_ids_loop(
     i: u64
 ) -> bool
     requires i <= types.length
-    terminates?
+    terminates by types.length - i
 {
     transition i < types.length {
         true -> {
@@ -396,7 +397,7 @@ machine seal_roots_loop(
     digest_acc: u64
 ) -> AdmittedBorrowedStorageSummary
     requires root_count <= roots.length && i <= root_count && layout_count <= i
-    terminates?
+    terminates by root_count - i
 {
     transition i < root_count {
         true -> {
@@ -423,7 +424,6 @@ public machine resolve_borrowed_storage(
     root_count: u64
 ) -> AdmittedBorrowedStorageSummary
     requires root_count <= roots.length
-    terminates?
 {
     transition root_count == 0u64 {
         true -> AdmittedBorrowedStorageSummary {
@@ -455,9 +455,7 @@ public machine admit_borrowed_storage_from_plan(
     owned_param_types: @[u64],
     mat_result_types: @[u64],
     scratch: @mutable BorrowedStorageScratch
-) -> AdmittedBorrowedStorageSummary
-    terminates?
-{
+) -> AdmittedBorrowedStorageSummary {
     mutable result_count: u64 = 0u64;
     let st_res: u8 = collect_boundary_results_loop(boundaries, 0u64, @mutable scratch.result_types[..], @mutable result_count);
     transition st_res != BS_OK || result_count > scratch.result_types.length {
@@ -535,7 +533,6 @@ machine maybe_collect_result_referents_and_results(
     out_root_count: @mutable u64
 ) -> u8
     requires result_count <= results.length
-    terminates?
 {
     transition result_count == 0u64 {
         true -> BS_OK,
@@ -556,9 +553,7 @@ machine maybe_collect_backing(
     mat_result_types: @[u64],
     out_roots: @mutable [u64],
     out_root_count: @mutable u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition needs_backing {
         true -> collect_backing_functions_loop(functions, owned_param_types, mat_result_types, 0u64, out_roots, out_root_count),
         _ -> BS_OK

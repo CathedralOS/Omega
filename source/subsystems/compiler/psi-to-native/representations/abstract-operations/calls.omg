@@ -139,9 +139,7 @@ public machine sig_scalar_result(
 public machine find_structural_param_position(
     params: @[StructuralParamRow],
     place: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     scan(params, place, 0u64)
 
     machine scan(
@@ -150,7 +148,7 @@ public machine find_structural_param_position(
         i: u64
     ) -> u64
         requires i <= params.length
-        terminates?
+        terminates by params.length - i
     {
         transition i < params.length {
             true -> {
@@ -173,9 +171,7 @@ public machine call_source(
     formal: StructuralArgSpan,
     formal_path_pool: @[u64],
     out_path: @mutable [u64]
-) -> CallSourceResult
-    terminates?
-{
+) -> CallSourceResult {
     let pos: u64 = find_structural_param_position(structural_parameters, formal.place);
     transition pos < arguments.length {
         true -> {
@@ -225,7 +221,7 @@ public machine call_source(
         i: u64
     )
         requires i <= src.length && dst_off <= dst.length && src.length <= dst.length - dst_off
-        terminates?
+        terminates by src.length - i
     {
         transition i < src.length {
             true -> {

@@ -18,15 +18,13 @@ public trait VerifiedOptInputTests {
     machine run(
         bufs: @mutable VerifiedOptInputTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data VerifiedOptInputTestFn = machine(bufs: @mutable VerifiedOptInputTestBufs) crashes? Trap terminates?;
+public data VerifiedOptInputTestFn = machine(bufs: @mutable VerifiedOptInputTestBufs) crashes? Trap;
 
 public machine with_verified_opt_input_bufs<const Test: VerifiedOptInputTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: VerifiedOptInputTestBufs;
     Test(@mutable bufs);
@@ -52,7 +50,6 @@ machine test_root_machine_selection_and_private_entry_roots(
 )
     satisfies VerifiedOptInputTests::run
     crashes? Trap
-    terminates?
 {
     let machines: [|pe|::ModuleMachineEntry; 3] = [
         |pe|::ModuleMachineEntry {
@@ -151,7 +148,6 @@ machine test_borrowed_storage_roots_and_replay(
 )
     satisfies VerifiedOptInputTests::run
     crashes? Trap
-    terminates?
 {
     let types: [|bs|::StructuralTypeEntry; 4] = [
         |bs|::StructuralTypeEntry {
@@ -222,7 +218,6 @@ machine test_cleanup_custody_lowered_input_and_emission_ownership(
 )
     satisfies VerifiedOptInputTests::run
     crashes? Trap
-    terminates?
 {
     let src_machines: [|voi|::SourceCleanupMachineSpec; 1] = [|voi|::SourceCleanupMachineSpec { machine_id: 1u64, source_cleanups_start: 0u64, source_cleanups_len: 2u64 }];
     let plan_fns: [|voi|::PlanCleanupFunctionSpec; 1] = [|voi|::PlanCleanupFunctionSpec { machine_id: 1u64, lowered_cleanups_start: 0u64, lowered_cleanups_len: 2u64 }];

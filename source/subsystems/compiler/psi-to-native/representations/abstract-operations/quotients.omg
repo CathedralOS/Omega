@@ -71,9 +71,7 @@ public machine licensed_copy(
     result: QuotientResultSummary,
     ops: @[CallOpRow],
     arg_pool: @[CallArgRow]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition result.multiplicity != MULT_UNRESTRICTED || result.claim_count != 0u32 || result.qualification_count != 0u32 || result.projected_qualification_count != 0u32
             || result.qualification_establishment_count != 0u32 {
         true -> false,
@@ -111,7 +109,7 @@ public machine licensed_copy(
         match_idx: u64
     ) -> bool
         requires i <= adaptations.length && (!has_match || match_idx < adaptations.length)
-        terminates?
+        terminates by adaptations.length - i
     {
         transition i < adaptations.length {
             true -> {
@@ -175,9 +173,7 @@ public machine licensed_copy(
         result: QuotientResultSummary,
         ops: @[CallOpRow],
         arg_pool: @[CallArgRow]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition row.source != source || row.source_type != source_type || row.result != result.place || row.result_type != result.structural_type {
             true -> false,
             _ -> {
@@ -243,7 +239,7 @@ public machine licensed_copy(
         call_idx: u64
     ) -> bool
         requires i <= ops.length && (!has_call || call_idx < ops.length)
-        terminates?
+        terminates by ops.length - i
     {
         transition i < ops.length {
             true -> {

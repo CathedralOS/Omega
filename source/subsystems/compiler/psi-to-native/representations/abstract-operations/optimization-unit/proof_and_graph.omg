@@ -158,7 +158,6 @@ public machine accepted_obligation_fact_identity(
     receiving_bytes: @[u8]
 ) -> [u8; 32]
     requires proposition.length <= 1048576u64 && receiving_bytes.length <= 1048576u64
-    terminates?
 {
     // Outer `AcceptedObligationFactIdentity` domain:
     // "omega.accepted-obligation-fact-identity.v1\0" (43 bytes)
@@ -355,7 +354,7 @@ machine validate_and_copy_facts(
     out_sorted: @mutable [AcceptedObligationFactRecord; 64]
 ) -> u8
     requires n <= MAX_FACTS && n == facts.length && i <= n
-    terminates?
+    terminates by n - i
 {
     transition i < n {
         true -> {
@@ -470,9 +469,7 @@ public machine attach_accepted_obligation_facts(
     prop_arena: @[u8],
     recv_arena: @[u8],
     out_sorted: @mutable [AcceptedObligationFactRecord; 64]
-) -> u8
-    terminates?
-{
+) -> u8 {
     match already_attached {
         true -> ATTACH_ALREADY_ATTACHED,
         _ -> {

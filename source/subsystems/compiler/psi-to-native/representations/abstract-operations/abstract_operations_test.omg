@@ -8,11 +8,10 @@ public data AoTestBufs {
     ws: |ac|::AtomicWorkspace;
 }
 
-public data AoTestFn = machine(bufs: @mutable AoTestBufs) crashes? Trap terminates?;
+public data AoTestFn = machine(bufs: @mutable AoTestBufs) crashes? Trap;
 
 public machine with_ao_bufs<const Test: AoTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: AoTestBufs;
     Test(@mutable bufs);
@@ -22,8 +21,7 @@ public trait AbstractOperationsTests {
     machine run(
         bufs: @mutable AoTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_ok(
@@ -45,7 +43,6 @@ public machine test_linear_write_read_and_overwritten_refusal(
 )
     satisfies AbstractOperationsTests::run
     crashes? Trap
-    terminates?
 {
     // Single block 0 (entry):
     //   [0] Atomic write op=10 on loc=1
@@ -143,7 +140,6 @@ public machine test_diamond_path_alternatives_and_incomplete_frontier(
 )
     satisfies AbstractOperationsTests::run
     crashes? Trap
-    terminates?
 {
     // Diamond CFG:
     //   block 0 (entry): empty
@@ -274,7 +270,6 @@ public machine test_after_effect_and_membership_refusals(
 )
     satisfies AbstractOperationsTests::run
     crashes? Trap
-    terminates?
 {
     // Block 0: [0] invalidating effect op=77 on loc=2; [1] atomic load op=78 on loc=2.
     let blocks: [|ac|::BlockSpan; 1] = [|ac|::BlockSpan { op_start: 0u64, op_count: 2u64, pred_start: 0u64, pred_count: 0u64 }];
@@ -330,7 +325,6 @@ public machine test_calls_and_control_flow(
 )
     satisfies AbstractOperationsTests::run
     crashes? Trap
-    terminates?
 {
     // AbstractBoundaryResult and AbstractCallSignatureSpan.
     let unit_res: |calls|::AbstractBoundaryResult = |calls|::AbstractBoundaryResult {
@@ -491,7 +485,6 @@ public machine test_quotients_and_replay_requirements(
 )
     satisfies AbstractOperationsTests::run
     crashes? Trap
-    terminates?
 {
     // Quotient licensed_copy: Mint, Input, Result, and fail-closed checks.
     let reps: [|quot|::QuotientRepresentationRow; 1] = [|quot|::QuotientRepresentationRow { carrier: 10u64, quotient: 20u64 }];

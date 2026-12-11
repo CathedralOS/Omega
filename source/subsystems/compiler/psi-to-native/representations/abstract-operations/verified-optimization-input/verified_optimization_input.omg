@@ -102,7 +102,7 @@ machine cleanup_dup_before_loop(
     j: u64
 ) -> bool
     requires start <= actions.length && len <= actions.length - start && i < len && j <= i
-    terminates?
+    terminates by i - j
 {
     transition j < i {
         true -> {
@@ -124,7 +124,7 @@ machine check_no_dup_cleanups_loop(
     i: u64
 ) -> bool
     requires start <= actions.length && len <= actions.length - start && i <= len
-    terminates?
+    terminates by len - i
 {
     transition i < len {
         true -> {
@@ -146,7 +146,7 @@ machine cleanup_action_in_slice_loop(
     i: u64
 ) -> bool
     requires start <= actions.length && len <= actions.length - start && i <= len
-    terminates?
+    terminates by len - i
 {
     transition i < len {
         true -> {
@@ -172,7 +172,7 @@ machine all_cleanups_present_loop(
 ) -> bool
     requires l_start <= lhs.length && l_len <= lhs.length - l_start && i <= l_len
     requires r_start <= rhs.length && r_len <= rhs.length - r_start
-    terminates?
+    terminates by l_len - i
 {
     transition i < l_len {
         true -> {
@@ -192,7 +192,7 @@ machine fn_dup_machine_before_loop(
     j: u64
 ) -> bool
     requires i < fns.length && j <= i
-    terminates?
+    terminates by i - j
 {
     transition j < i {
         true -> {
@@ -211,7 +211,7 @@ machine find_source_cleanup_machine_loop(
     i: u64
 ) -> u64
     requires i <= machines.length
-    terminates?
+    terminates by machines.length - i
 {
     transition i < machines.length {
         true -> {
@@ -232,7 +232,7 @@ machine validate_cleanup_source_loop(
     fi: u64
 ) -> u8
     requires fi <= plan_fns.length
-    terminates?
+    terminates by plan_fns.length - fi
 {
     transition fi < plan_fns.length {
         true -> {
@@ -311,9 +311,7 @@ public machine validate_cleanup_source(
     source_machines: @[SourceCleanupMachineSpec],
     source_cleanups: @[CleanupActionSpec],
     lowered_cleanups: @[CleanupActionSpec]
-) -> u8
-    terminates?
-{
+) -> u8 {
     validate_cleanup_source_loop(plan_fns, source_machines, source_cleanups, lowered_cleanups, 0u64)
 }
 
@@ -380,9 +378,7 @@ public machine lowered_verified_input(
     mat_result_types: @[u64],
     selection: NativeLoweringSelectionSpec,
     bs_scratch: @mutable |bs|::BorrowedStorageScratch
-) -> VerifiedOptInputState
-    terminates?
-{
+) -> VerifiedOptInputState {
     transition plan_psi_digest != artifact_psi_digest {
         true -> voi_err(VOI_ERR_PSI_MISMATCH),
         _ -> {
@@ -635,9 +631,7 @@ public machine private_entry_roots_wrapper(
     out_root_count: @mutable u64,
     out_flat_entries: @mutable [u64],
     out_flat_count: @mutable u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     |pe|::private_entry_roots_for_machines(
         machines,
         boundary_calls,
