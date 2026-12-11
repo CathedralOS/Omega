@@ -1,0 +1,708 @@
+//! Post-allocation redundant stack-slot reload elimination and store-to-load
+//! forwarding over framed `FunctionFragment`s (x86-64 and AArch64).
+//!
+//! Performs an exact forward dataflow analysis over the fragment CFG tracking,
+//! for each physical GPR, which stack slot `(rsp/sp + offset, size)` currently
+//! holds an identical value:
+//! 1. **Same-register redundant reload** (`mov [rsp+off], r` / `ldr xR, [sp, #off]`
+//!    when `r` already holds `(off, 8)`): delete the reload (`row.bytes.clear()`).
+//! 2. **Cross-register reload / store-to-load forwarding** (`mov [rsp+off], dst`
+//!    when another GPR `src` already holds `(off, 8)`): replace the memory load
+//!    with a 0-cycle register move (`mov src, dst` / `orr xDst, xzr, xSrc`).
+//! 3. **Register-to-register copy propagation**: `mov src, dst` copies `src`'s
+//!    cached slot binding to `dst`.
+//! 4. **Multi-block CFG propagation**: single-predecessor fallthrough/branch
+//!    chains (such as switch-dispatch `mov [rsp+off], rcx; cmp ...; je ...`)
+//!    and diamond/loop joins (via lattice intersection) eliminate redundant
+//!    reloads across basic-block boundaries.
+//! 5. **Conservative aliasing & call safety**:
+//!    - Any overlapping `[rsp/sp + off]` store invalidates affected cached slots.
+//!    - If the function takes any stack-frame address (`has_stack_escape`),
+//!      non-SP stores and calls conservatively clear all cached slots.
+//!    - If the function never takes a stack-frame address, non-SP stores cannot
+//!      alias stack slots, and calls preserve universal callee-saved GPRs
+//!      (`rbx/rbp/r12..r15` on x86-64; `x19..x28` on AArch64) while clearing
+//!      caller-saved GPRs.
+
+use std::collections::VecDeque;
+use std::num::NonZeroU8;
+
+use machine_code::{
+    FunctionFragment, FunctionFragmentBranchEvidence, FunctionFragmentControlProvenance,
+    FunctionFragmentInstructionSpan,
+};
+use selected_instructions::{MachineAlternativeFamily, SelectedBlockId};
+use target::Architecture;
+
+use super::aarch64_decode::{
+    MemAccess, MemLoc, REG_SP, SingleRegClass, decode_aarch64, match_single_mem_op, read_u32_le,
+};
+use super::row_belongs_to_foreign_call;
+use super::x86_decode::decode_x86_64;
+
+const MAX_REGS: usize = 31;
+const X86_RSP: u8 = 4;
+const AARCH64_SP: u8 = 31;
+
+/// Universal callee-saved GPRs on x86-64 (callee-saved on both System V and Win64):
+/// `rbx (3), rbp (5), r12 (12), r13 (13), r14 (14), r15 (15)`.
+const X86_CALLEE_SAVED_MASK: u32 =
+    (1 << 3) | (1 << 5) | (1 << 12) | (1 << 13) | (1 << 14) | (1 << 15);
+
+/// Universal callee-saved GPRs on AArch64 (`x19..=x28`).
+const AARCH64_CALLEE_SAVED_MASK: u32 = 0x1ff8_0000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SlotKey {
+    offset: i32,
+    size: NonZeroU8,
+}
+
+impl SlotKey {
+    #[inline]
+    fn new(offset: i64, size: u8) -> Option<Self> {
+        let offset = i32::try_from(offset).ok()?;
+        let size = NonZeroU8::new(size)?;
+        Some(Self { offset, size })
+    }
+
+    #[inline]
+    fn overlaps(self, other_offset: i64, other_size: u8) -> bool {
+        let a_start = i64::from(self.offset);
+        let a_end = a_start.saturating_add(i64::from(self.size.get()));
+        let b_start = other_offset;
+        let b_end = b_start.saturating_add(i64::from(other_size));
+        a_start < b_end && b_start < a_end
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SlotState {
+    regs: [Option<SlotKey>; MAX_REGS],
+}
+
+impl SlotState {
+    const EMPTY: Self = Self {
+        regs: [None; MAX_REGS],
+    };
+
+    #[inline]
+    fn clear(&mut self) {
+        self.regs = [None; MAX_REGS];
+    }
+
+    #[inline]
+    fn keep_only_mask(&mut self, keep_mask: u32) {
+        for (reg, slot) in self.regs.iter_mut().enumerate() {
+            if (keep_mask & (1u32 << reg)) == 0 {
+                *slot = None;
+            }
+        }
+    }
+
+    #[inline]
+    fn invalidate_overlapping_slot(&mut self, offset: i64, size: u8) {
+        for slot in &mut self.regs {
+            if let Some(existing) = *slot
+                && existing.overlaps(offset, size)
+            {
+                *slot = None;
+            }
+        }
+    }
+
+    #[inline]
+    fn find_reg_holding(&self, key: SlotKey, reg_count: usize) -> Option<u8> {
+        for (reg, slot) in self.regs[..reg_count].iter().enumerate() {
+            if *slot == Some(key) {
+                return Some(reg as u8);
+            }
+        }
+        None
+    }
+
+    #[inline]
+    fn intersect(&self, other: &Self, reg_count: usize) -> Self {
+        let mut out = Self::EMPTY;
+        for reg in 0..reg_count {
+            if self.regs[reg].is_some() && self.regs[reg] == other.regs[reg] {
+                out.regs[reg] = self.regs[reg];
+            }
+        }
+        out
+    }
+}
+
+/// Eliminate redundant stack-slot reloads and forward stack-slot stores to
+/// subsequent loads across the fragment CFG. Returns `true` if any instruction
+/// bytes were modified or cleared.
+pub(super) fn eliminate_redundant_spill_reloads(
+    fragment: &mut FunctionFragment,
+    architecture: Architecture,
+) -> bool {
+    if !matches!(architecture, Architecture::X86_64 | Architecture::Aarch64)
+        || fragment.blocks.is_empty()
+    {
+        return false;
+    }
+
+    let reg_count = match architecture {
+        Architecture::X86_64 => 16,
+        Architecture::Aarch64 => 31,
+        Architecture::Wasm32 | Architecture::Wasm64 => return false,
+    };
+
+    let has_stack_escape = function_has_stack_escape(fragment, architecture);
+    let block_count = fragment.blocks.len();
+    let succs = build_successors(fragment);
+
+    // Forward dataflow fixed point over `SlotState`.
+    let mut in_state: Vec<Option<SlotState>> = vec![None; block_count];
+    in_state[0] = Some(SlotState::EMPTY);
+    let mut queue = VecDeque::with_capacity(block_count);
+    let mut in_queue = vec![false; block_count];
+    queue.push_back(0);
+    in_queue[0] = true;
+
+    while let Some(block_idx) = queue.pop_front() {
+        in_queue[block_idx] = false;
+        let mut state = in_state[block_idx].unwrap_or(SlotState::EMPTY);
+        for row in &fragment.blocks[block_idx].instructions {
+            step_row_analyze(row, &mut state, architecture, has_stack_escape);
+        }
+        for &succ in &succs[block_idx] {
+            let merged = match in_state[succ] {
+                None => state,
+                Some(existing) => existing.intersect(&state, reg_count),
+            };
+            if in_state[succ] != Some(merged) {
+                in_state[succ] = Some(merged);
+                if !in_queue[succ] {
+                    in_queue[succ] = true;
+                    queue.push_back(succ);
+                }
+            }
+        }
+    }
+
+    // Rewrite pass using converged `in_state`.
+    let mut changed = false;
+    for (block_idx, block) in fragment.blocks.iter_mut().enumerate() {
+        let mut foreign_sites = Vec::new();
+        for row in &block.instructions {
+            if let FunctionFragmentControlProvenance::NormalizedForeignCall {
+                invocation_site,
+                ..
+            } = row.control
+            {
+                foreign_sites.push(invocation_site);
+            }
+        }
+        let mut state = in_state[block_idx].unwrap_or(SlotState::EMPTY);
+        for row in &mut block.instructions {
+            changed |= step_row_rewrite(
+                row,
+                &mut state,
+                architecture,
+                reg_count,
+                has_stack_escape,
+                &foreign_sites,
+            );
+        }
+    }
+
+    changed
+}
+
+fn build_successors(fragment: &FunctionFragment) -> Vec<Vec<usize>> {
+    let n = fragment.blocks.len();
+    let mut id_to_idx: Vec<(SelectedBlockId, usize)> = fragment
+        .blocks
+        .iter()
+        .enumerate()
+        .map(|(idx, block)| (block.block, idx))
+        .collect();
+    id_to_idx.sort_unstable_by_key(|&(id, _)| id);
+    let index_of = |id: SelectedBlockId| -> Option<usize> {
+        id_to_idx
+            .binary_search_by_key(&id, |&(bid, _)| bid)
+            .ok()
+            .map(|pos| id_to_idx[pos].1)
+    };
+
+    let mut succs = vec![Vec::new(); n];
+    for (src, block) in fragment.blocks.iter().enumerate() {
+        let mut terminated = false;
+        for row in &block.instructions {
+            if let Some(branch) = row.branch.as_deref() {
+                match branch {
+                    FunctionFragmentBranchEvidence::Jump(jump) => {
+                        if let Some(dst) = index_of(jump.target_block)
+                            && !succs[src].contains(&dst)
+                        {
+                            succs[src].push(dst);
+                        }
+                        terminated = true;
+                    }
+                    FunctionFragmentBranchEvidence::Conditional(cond) => {
+                        if let Some(t) = index_of(cond.when_taken_block)
+                            && !succs[src].contains(&t)
+                        {
+                            succs[src].push(t);
+                        }
+                        if let Some(f) = index_of(cond.when_fallthrough_block)
+                            && !succs[src].contains(&f)
+                        {
+                            succs[src].push(f);
+                        }
+                        terminated = true;
+                    }
+                }
+            }
+            if matches!(
+                row.control,
+                FunctionFragmentControlProvenance::Return { .. }
+                    | FunctionFragmentControlProvenance::TailCall { .. }
+                    | FunctionFragmentControlProvenance::EliminateEmpty { .. }
+                    | FunctionFragmentControlProvenance::OperationTrap { .. }
+                    | FunctionFragmentControlProvenance::Crash { .. }
+                    | FunctionFragmentControlProvenance::PrivilegeExit { .. }
+                    | FunctionFragmentControlProvenance::HostedExitProcess { .. }
+                    | FunctionFragmentControlProvenance::InternalCall {
+                        owner: target_vocabulary::CallSiteOwner::InvokeNoNormal(_),
+                        ..
+                    }
+            ) {
+                terminated = true;
+            }
+        }
+        if !terminated && src + 1 < n {
+            succs[src].push(src + 1);
+        }
+    }
+    succs
+}
+
+fn function_has_stack_escape(fragment: &FunctionFragment, architecture: Architecture) -> bool {
+    for block in &fragment.blocks {
+        for row in &block.instructions {
+            if matches!(
+                row.alternative.family,
+                MachineAlternativeFamily::FrameAddress
+                    | MachineAlternativeFamily::HostedReadByte
+                    | MachineAlternativeFamily::HostedWriteByteI32
+                    | MachineAlternativeFamily::SaveFloatingControl
+                    | MachineAlternativeFamily::RestoreFloatingControl
+            ) {
+                return true;
+            }
+            if row.bytes.is_empty()
+                || row.branch.is_some()
+                || !matches!(row.control, FunctionFragmentControlProvenance::None)
+            {
+                continue;
+            }
+            match architecture {
+                Architecture::X86_64 => {
+                    let d = decode_x86_64(&row.bytes);
+                    if !d.is_barrier
+                        && matches!(d.mem, MemAccess::None)
+                        && (d.reads & (1u128 << X86_RSP)) != 0
+                    {
+                        return true;
+                    }
+                }
+                Architecture::Aarch64 => {
+                    if let Some(word) = read_u32_le(&row.bytes) {
+                        let d = decode_aarch64(word);
+                        if !d.is_barrier
+                            && matches!(d.mem, MemAccess::None)
+                            && (d.reads & REG_SP) != 0
+                        {
+                            return true;
+                        }
+                    }
+                }
+                Architecture::Wasm32 | Architecture::Wasm64 => {}
+            }
+        }
+    }
+    false
+}
+
+fn is_rewritable_row(
+    row: &FunctionFragmentInstructionSpan,
+    foreign_sites: &[semantic_vocabulary::InvocationSite],
+) -> bool {
+    row.branch.is_none()
+        && row.internal_machine_fixup.is_none()
+        && row.normalized_foreign_call_fixup.is_none()
+        && row.image_address_fixup.is_none()
+        && matches!(row.control, FunctionFragmentControlProvenance::None)
+        && (foreign_sites.is_empty() || !row_belongs_to_foreign_call(row, foreign_sites))
+}
+
+fn step_row_analyze(
+    row: &FunctionFragmentInstructionSpan,
+    state: &mut SlotState,
+    architecture: Architecture,
+    has_stack_escape: bool,
+) {
+    if row.branch.is_some() {
+        return;
+    }
+    match row.control {
+        FunctionFragmentControlProvenance::None => {}
+        FunctionFragmentControlProvenance::InternalCall { .. }
+        | FunctionFragmentControlProvenance::NormalizedForeignCall { .. } => {
+            apply_call_effect(state, architecture, has_stack_escape);
+            return;
+        }
+        _ => {
+            state.clear();
+            return;
+        }
+    }
+    if row.bytes.is_empty() {
+        return;
+    }
+    match architecture {
+        Architecture::X86_64 => step_x86_64_bytes(&row.bytes, state, has_stack_escape),
+        Architecture::Aarch64 => step_aarch64_bytes(&row.bytes, state, has_stack_escape),
+        Architecture::Wasm32 | Architecture::Wasm64 => state.clear(),
+    }
+}
+
+fn step_row_rewrite(
+    row: &mut FunctionFragmentInstructionSpan,
+    state: &mut SlotState,
+    architecture: Architecture,
+    reg_count: usize,
+    has_stack_escape: bool,
+    foreign_sites: &[semantic_vocabulary::InvocationSite],
+) -> bool {
+    if row.branch.is_some() {
+        return false;
+    }
+    match row.control {
+        FunctionFragmentControlProvenance::None => {}
+        FunctionFragmentControlProvenance::InternalCall { .. }
+        | FunctionFragmentControlProvenance::NormalizedForeignCall { .. } => {
+            apply_call_effect(state, architecture, has_stack_escape);
+            return false;
+        }
+        _ => {
+            state.clear();
+            return false;
+        }
+    }
+    if row.bytes.is_empty() {
+        return false;
+    }
+
+    if is_rewritable_row(row, foreign_sites) {
+        match architecture {
+            Architecture::X86_64 => {
+                if let Some((dst, disp)) = match_x86_64_load_rsp64(&row.bytes)
+                    && let Some(key) = SlotKey::new(disp, 8)
+                {
+                    if state.regs[usize::from(dst)] == Some(key) {
+                        row.bytes.clear();
+                        return true;
+                    }
+                    if let Some(src) = state.find_reg_holding(key, reg_count) {
+                        encode_x86_64_mov_r64_r64(src, dst, &mut row.bytes);
+                        state.regs[usize::from(dst)] = Some(key);
+                        return true;
+                    }
+                    state.regs[usize::from(dst)] = Some(key);
+                    return false;
+                }
+            }
+            Architecture::Aarch64 => {
+                if let Some(word) = read_u32_le(&row.bytes)
+                    && let Some(op) = match_single_mem_op(word)
+                    && op.is_load
+                    && op.class == SingleRegClass::X
+                    && op.rn == u32::from(AARCH64_SP)
+                    && op.rt < 31
+                    && let Some(key) = SlotKey::new(op.offset, 8)
+                {
+                    let dst = op.rt as u8;
+                    if state.regs[usize::from(dst)] == Some(key) {
+                        row.bytes.clear();
+                        return true;
+                    }
+                    if let Some(src) = state.find_reg_holding(key, reg_count) {
+                        let mov = encode_aarch64_mov_x(dst, src);
+                        row.bytes.clear();
+                        row.bytes.extend_from_slice(&mov.to_le_bytes());
+                        state.regs[usize::from(dst)] = Some(key);
+                        return true;
+                    }
+                    state.regs[usize::from(dst)] = Some(key);
+                    return false;
+                }
+            }
+            Architecture::Wasm32 | Architecture::Wasm64 => {}
+        }
+    }
+
+    match architecture {
+        Architecture::X86_64 => step_x86_64_bytes(&row.bytes, state, has_stack_escape),
+        Architecture::Aarch64 => step_aarch64_bytes(&row.bytes, state, has_stack_escape),
+        Architecture::Wasm32 | Architecture::Wasm64 => state.clear(),
+    }
+    false
+}
+
+#[inline]
+fn apply_call_effect(state: &mut SlotState, architecture: Architecture, has_stack_escape: bool) {
+    if has_stack_escape {
+        state.clear();
+        return;
+    }
+    match architecture {
+        Architecture::X86_64 => state.keep_only_mask(X86_CALLEE_SAVED_MASK),
+        Architecture::Aarch64 => state.keep_only_mask(AARCH64_CALLEE_SAVED_MASK),
+        Architecture::Wasm32 | Architecture::Wasm64 => state.clear(),
+    }
+}
+
+fn step_x86_64_bytes(bytes: &[u8], state: &mut SlotState, has_stack_escape: bool) {
+    if let Some((dst, disp)) = match_x86_64_load_rsp64(bytes) {
+        state.regs[usize::from(dst)] = SlotKey::new(disp, 8);
+        return;
+    }
+    if let Some((src, disp)) = match_x86_64_store_rsp64(bytes) {
+        state.invalidate_overlapping_slot(disp, 8);
+        state.regs[usize::from(src)] = SlotKey::new(disp, 8);
+        return;
+    }
+    if let Some((src, dst)) = match_x86_64_mov_r64_r64(bytes) {
+        if dst == X86_RSP {
+            state.clear();
+        } else if src == X86_RSP {
+            state.regs[usize::from(dst)] = None;
+        } else {
+            state.regs[usize::from(dst)] = state.regs[usize::from(src)];
+        }
+        return;
+    }
+    // Lightweight reg-only non-memory instructions not decoded by `decode_x86_64`
+    // (`cmovcc`, `setcc`, `movsxd` reg-reg) so we don't flush the cache unnecessarily.
+    if let Some(dst) = match_x86_64_reg_only_write(bytes) {
+        if dst == X86_RSP {
+            state.clear();
+        } else {
+            state.regs[usize::from(dst)] = None;
+        }
+        return;
+    }
+
+    let d = decode_x86_64(bytes);
+    if d.is_barrier {
+        state.clear();
+        return;
+    }
+    if (d.writes & (1u128 << X86_RSP)) != 0 {
+        state.clear();
+        return;
+    }
+    match d.mem {
+        MemAccess::Store(MemLoc::BaseOffset {
+            base: X86_RSP,
+            offset,
+            size,
+        }) => {
+            state.invalidate_overlapping_slot(offset, size);
+        }
+        MemAccess::Store(_) => {
+            if has_stack_escape {
+                state.clear();
+                return;
+            }
+        }
+        MemAccess::None | MemAccess::Load(_) => {}
+    }
+    let written_gprs = (d.writes as u32) & 0xffff;
+    if written_gprs != 0 {
+        for (reg, slot) in state.regs[..16].iter_mut().enumerate() {
+            if (written_gprs & (1u32 << reg)) != 0 {
+                *slot = None;
+            }
+        }
+    }
+}
+
+fn step_aarch64_bytes(bytes: &[u8], state: &mut SlotState, has_stack_escape: bool) {
+    let Some(word) = read_u32_le(bytes) else {
+        state.clear();
+        return;
+    };
+    if let Some(op) = match_single_mem_op(word)
+        && op.class == SingleRegClass::X
+        && op.rn == u32::from(AARCH64_SP)
+        && op.rt < 31
+    {
+        if op.is_load {
+            state.regs[op.rt as usize] = SlotKey::new(op.offset, 8);
+            return;
+        }
+        state.invalidate_overlapping_slot(op.offset, 8);
+        state.regs[op.rt as usize] = SlotKey::new(op.offset, 8);
+        return;
+    }
+    if let Some((src, dst)) = match_aarch64_mov_x(word) {
+        state.regs[usize::from(dst)] = state.regs[usize::from(src)];
+        return;
+    }
+
+    let d = decode_aarch64(word);
+    if d.is_barrier || (d.writes & REG_SP) != 0 {
+        state.clear();
+        return;
+    }
+    match d.mem {
+        MemAccess::Store(MemLoc::BaseOffset {
+            base: AARCH64_SP,
+            offset,
+            size,
+        }) => {
+            state.invalidate_overlapping_slot(offset, size);
+        }
+        MemAccess::Store(_) => {
+            if has_stack_escape {
+                state.clear();
+                return;
+            }
+        }
+        MemAccess::None | MemAccess::Load(_) => {}
+    }
+    let written_gprs = (d.writes as u32) & 0x7fff_ffff;
+    if written_gprs != 0 {
+        for (reg, slot) in state.regs.iter_mut().enumerate() {
+            if (written_gprs & (1u32 << reg)) != 0 {
+                *slot = None;
+            }
+        }
+    }
+}
+
+/// Match `mov [rsp + disp], r64` (`REX.W 0x8b /r` with SIB `0x24`, `dst != rsp`).
+fn match_x86_64_load_rsp64(bytes: &[u8]) -> Option<(u8, i64)> {
+    match_x86_64_rsp64_mem(bytes, 0x8b)
+}
+
+/// Match `mov r64, [rsp + disp]` (`REX.W 0x89 /r` with SIB `0x24`, `src != rsp`).
+fn match_x86_64_store_rsp64(bytes: &[u8]) -> Option<(u8, i64)> {
+    match_x86_64_rsp64_mem(bytes, 0x89)
+}
+
+fn match_x86_64_rsp64_mem(bytes: &[u8], opcode: u8) -> Option<(u8, i64)> {
+    if bytes.len() < 4 {
+        return None;
+    }
+    let rex = bytes[0];
+    // Require REX.W=1, REX.X=0, REX.B=0 (so SIB base=4 is RSP, index=4 is none).
+    if rex != 0x48 && rex != 0x4c {
+        return None;
+    }
+    if bytes[1] != opcode {
+        return None;
+    }
+    let modrm = bytes[2];
+    let mode = modrm >> 6;
+    if mode == 3 || (modrm & 7) != 4 {
+        return None;
+    }
+    if bytes[3] != 0x24 {
+        return None;
+    }
+    let reg = ((modrm >> 3) & 7) | (((rex >> 2) & 1) << 3);
+    if reg == X86_RSP {
+        return None;
+    }
+    let disp = match (mode, bytes.len()) {
+        (0, 4) => 0i64,
+        (1, 5) => i64::from(bytes[4] as i8),
+        (2, 8) => i64::from(i32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]])),
+        _ => return None,
+    };
+    Some((reg, disp))
+}
+
+/// Match 64-bit `mov dst, src` (`REX.W 0x89 /r` or `REX.W 0x8b /r` with `mod == 3`).
+/// Returns `Some((src, dst))`.
+fn match_x86_64_mov_r64_r64(bytes: &[u8]) -> Option<(u8, u8)> {
+    let [rex, op, modrm] = *bytes else {
+        return None;
+    };
+    if (rex & 0xfa) != 0x48 || (modrm >> 6) != 3 {
+        return None;
+    }
+    let reg = ((modrm >> 3) & 7) | (((rex >> 2) & 1) << 3);
+    let rm = (modrm & 7) | ((rex & 1) << 3);
+    match op {
+        0x89 => Some((reg, rm)),
+        0x8b => Some((rm, reg)),
+        _ => None,
+    }
+}
+
+/// Encode 3-byte `mov r64_dst, r64_src` (`REX.W 0x89 /r`, `reg = src`, `rm = dst`).
+fn encode_x86_64_mov_r64_r64(src: u8, dst: u8, out: &mut Vec<u8>) {
+    let rex = 0x48 | (((src >> 3) & 1) << 2) | ((dst >> 3) & 1);
+    let modrm = 0xc0 | ((src & 7) << 3) | (dst & 7);
+    out.clear();
+    out.extend_from_slice(&[rex, 0x89, modrm]);
+}
+
+/// Recognize register-only x86-64 instructions not covered by `decode_x86_64`
+/// (`cmovcc r, r`, `setcc r8`, `movsxd r64, r32`) and return the single written GPR.
+fn match_x86_64_reg_only_write(bytes: &[u8]) -> Option<u8> {
+    match bytes {
+        // `movsxd r64, r32` (`REX.W 0x63 /r` with `mod == 3`)
+        [rex, 0x63, modrm] if (*rex & 0xfa) == 0x48 && (*modrm >> 6) == 3 => {
+            Some(((*modrm >> 3) & 7) | (((*rex >> 2) & 1) << 3))
+        }
+        // `cmovcc r, r` (`[REX]? 0x0f 0x40..=0x4f /r` with `mod == 3`)
+        [0x0f, 0x40..=0x4f, modrm] if (*modrm >> 6) == 3 => Some((*modrm >> 3) & 7),
+        [rex, 0x0f, 0x40..=0x4f, modrm] if (*rex & 0xf2) == 0x40 && (*modrm >> 6) == 3 => {
+            Some(((*modrm >> 3) & 7) | (((*rex >> 2) & 1) << 3))
+        }
+        // `setcc r8` (`[REX]? 0x0f 0x90..=0x9f /0` with `mod == 3`)
+        [0x0f, 0x90..=0x9f, modrm] if (*modrm >> 6) == 3 && ((*modrm >> 3) & 7) == 0 => {
+            let rm = *modrm & 7;
+            // Without REX, rm 4..7 are ah/ch/dh/bh (bits of rax/rcx/rdx/rbx).
+            Some(if rm < 4 { rm } else { rm - 4 })
+        }
+        [rex, 0x0f, 0x90..=0x9f, modrm]
+            if (*rex & 0xf2) == 0x40 && (*modrm >> 6) == 3 && ((*modrm >> 3) & 7) == 0 =>
+        {
+            Some((*modrm & 7) | ((*rex & 1) << 3))
+        }
+        _ => None,
+    }
+}
+
+/// Match AArch64 `mov xDst, xSrc` (`orr xDst, xzr, xSrc`, both `< 31`).
+/// Returns `Some((src, dst))`.
+fn match_aarch64_mov_x(word: u32) -> Option<(u8, u8)> {
+    if (word & 0xffe0_ffe0) != 0xaa00_03e0 {
+        return None;
+    }
+    let dst = (word & 0x1f) as u8;
+    let src = ((word >> 16) & 0x1f) as u8;
+    if dst < 31 && src < 31 {
+        Some((src, dst))
+    } else {
+        None
+    }
+}
+
+/// Encode AArch64 `mov xDst, xSrc` (`orr xDst, xzr, xSrc`).
+#[inline]
+const fn encode_aarch64_mov_x(dst: u8, src: u8) -> u32 {
+    0xaa00_03e0 | ((src as u32 & 0x1f) << 16) | (dst as u32 & 0x1f)
+}

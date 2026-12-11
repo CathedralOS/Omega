@@ -617,3 +617,362 @@ fn x86_peephole_elides_redundant_test_and_folds_mov_zero_and_double_sete() {
         ]
     );
 }
+
+#[test]
+fn x86_64_spill_reload_elides_redundant_loads_and_forwards_stores() {
+    let make_frag = |insns: &[&[u8]]| {
+        let mut offset = 0u64;
+        let mut bytes = Vec::new();
+        let mut instructions = Vec::new();
+        for (i, insn) in insns.iter().enumerate() {
+            instructions.push(make_row(
+                i as u32,
+                offset,
+                insn.to_vec(),
+                FunctionFragmentControlProvenance::None,
+            ));
+            offset += insn.len() as u64;
+            bytes.extend_from_slice(insn);
+        }
+        FunctionFragment {
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: Default::default(),
+            byte_count: offset,
+            bytes,
+            blocks: vec![FunctionFragmentBlockSpan {
+                block: SelectedBlockId(0),
+                offset: 0,
+                byte_count: offset,
+                instructions,
+            }],
+        }
+    };
+
+    // `mov 0x10(%rsp), %rcx` = [0x48, 0x8b, 0x4c, 0x24, 0x10]
+    // `mov %rcx, 0x10(%rsp)` = [0x48, 0x89, 0x4c, 0x24, 0x10]
+    // `mov 0x10(%rsp), %rax` = [0x48, 0x8b, 0x44, 0x24, 0x10]
+    // `mov %rcx, %rax`       = [0x48, 0x89, 0xc8]
+    // `add $1, %rcx`         = [0x48, 0x83, 0xc1, 0x01]
+    let ld_rcx: &[u8] = &[0x48, 0x8b, 0x4c, 0x24, 0x10];
+    let st_rcx: &[u8] = &[0x48, 0x89, 0x4c, 0x24, 0x10];
+    let ld_rax: &[u8] = &[0x48, 0x8b, 0x44, 0x24, 0x10];
+    let mov_rcx_rax: &[u8] = &[0x48, 0x89, 0xc8];
+    let add_rcx: &[u8] = &[0x48, 0x83, 0xc1, 0x01];
+
+    // (a) Repeated reload into same register is deleted.
+    let mut f_same = make_frag(&[ld_rcx, ld_rcx]);
+    let f_same_orig = f_same.clone();
+    optimize_function_fragment(&mut f_same, &mut [], Architecture::X86_64, None).unwrap();
+    assert_eq!(f_same.bytes, ld_rcx);
+    assert_eq!(
+        f_same.bytes,
+        replay_optimized_source(&f_same_orig, Architecture::X86_64, None)
+            .unwrap()
+            .bytes
+    );
+
+    // (b) Store-to-load reload into same register is deleted.
+    let mut f_st_same = make_frag(&[st_rcx, ld_rcx]);
+    optimize_function_fragment(&mut f_st_same, &mut [], Architecture::X86_64, None).unwrap();
+    assert_eq!(f_st_same.bytes, st_rcx);
+
+    // (c) Store-to-load into different register becomes 3-byte `mov %rcx, %rax`.
+    let mut f_st_diff = make_frag(&[st_rcx, ld_rax]);
+    optimize_function_fragment(&mut f_st_diff, &mut [], Architecture::X86_64, None).unwrap();
+    assert_eq!(f_st_diff.bytes, [st_rcx, mov_rcx_rax].concat());
+
+    // (d) Register clobber invalidates cached slot; reload is preserved.
+    let mut f_clobber = make_frag(&[ld_rcx, add_rcx, ld_rcx]);
+    optimize_function_fragment(&mut f_clobber, &mut [], Architecture::X86_64, None).unwrap();
+    assert_eq!(f_clobber.bytes, [ld_rcx, add_rcx, ld_rcx].concat());
+}
+
+#[test]
+fn x86_64_spill_reload_call_clobbers_caller_saved_and_preserves_callee_saved() {
+    use selected_instructions::SelectedCallTarget;
+    use target_vocabulary::CallSiteOwner;
+
+    let call_control = FunctionFragmentControlProvenance::InternalCall {
+        target: SelectedCallTarget::Machine(MachineId::new(9).unwrap()),
+        owner: CallSiteOwner::Operation(semantic_vocabulary::OperationId::new(1).unwrap()),
+    };
+
+    // `mov 0x10(%rsp), %rbx` (callee-saved) = [0x48, 0x8b, 0x5c, 0x24, 0x10]
+    // `mov 0x18(%rsp), %rcx` (caller-saved) = [0x48, 0x8b, 0x4c, 0x24, 0x18]
+    // `call rel32`                          = [0xe8, 0, 0, 0, 0]
+    let ld_rbx: &[u8] = &[0x48, 0x8b, 0x5c, 0x24, 0x10];
+    let ld_rcx: &[u8] = &[0x48, 0x8b, 0x4c, 0x24, 0x18];
+    let call_bytes: &[u8] = &[0xe8, 0, 0, 0, 0];
+
+    let build = |with_escape: bool| {
+        let mut rows = Vec::new();
+        let mut bytes = Vec::new();
+        let mut offset = 0u64;
+        let mut push_row = |id: u32,
+                            b: &[u8],
+                            control: FunctionFragmentControlProvenance,
+                            family: MachineAlternativeFamily| {
+            let mut row = make_row(id, offset, b.to_vec(), control);
+            row.alternative.family = family;
+            offset += b.len() as u64;
+            bytes.extend_from_slice(b);
+            rows.push(row);
+        };
+        if with_escape {
+            // `lea 0x10(%rsp), %rdi` = [0x48, 0x8d, 0x7c, 0x24, 0x10]
+            push_row(
+                0,
+                &[0x48, 0x8d, 0x7c, 0x24, 0x10],
+                FunctionFragmentControlProvenance::None,
+                MachineAlternativeFamily::FrameAddress,
+            );
+        }
+        push_row(
+            1,
+            ld_rbx,
+            FunctionFragmentControlProvenance::None,
+            MachineAlternativeFamily::Load64Frame,
+        );
+        push_row(
+            2,
+            ld_rcx,
+            FunctionFragmentControlProvenance::None,
+            MachineAlternativeFamily::Load64Frame,
+        );
+        push_row(
+            3,
+            call_bytes,
+            call_control.clone(),
+            MachineAlternativeFamily::CopyI64,
+        );
+        push_row(
+            4,
+            ld_rbx,
+            FunctionFragmentControlProvenance::None,
+            MachineAlternativeFamily::Load64Frame,
+        );
+        push_row(
+            5,
+            ld_rcx,
+            FunctionFragmentControlProvenance::None,
+            MachineAlternativeFamily::Load64Frame,
+        );
+        FunctionFragment {
+            machine: MachineId::new(2).unwrap(),
+            attachment: None,
+            provenance: Default::default(),
+            byte_count: offset,
+            bytes,
+            blocks: vec![FunctionFragmentBlockSpan {
+                block: SelectedBlockId(0),
+                offset: 0,
+                byte_count: offset,
+                instructions: rows,
+            }],
+        }
+    };
+
+    // Without stack escape: callee-saved `%rbx` reload after call is deleted,
+    // while caller-saved `%rcx` reload after call is kept.
+    let mut no_escape = build(false);
+    optimize_function_fragment(&mut no_escape, &mut [], Architecture::X86_64, None).unwrap();
+    assert!(no_escape.blocks[0].instructions[3].bytes.is_empty());
+    assert_eq!(no_escape.blocks[0].instructions[4].bytes, ld_rcx);
+
+    // With stack escape (`FrameAddress`): callee could alias stack slots, so
+    // BOTH reloads after call are conservatively preserved.
+    let mut with_escape = build(true);
+    optimize_function_fragment(&mut with_escape, &mut [], Architecture::X86_64, None).unwrap();
+    assert_eq!(with_escape.blocks[0].instructions[4].bytes, ld_rbx);
+    assert_eq!(with_escape.blocks[0].instructions[5].bytes, ld_rcx);
+}
+
+#[test]
+fn x86_64_spill_reload_propagates_across_switch_chain_blocks() {
+    use machine_code::{
+        FunctionFragmentBranchEvidence, FunctionFragmentConditionalBranchEvidence,
+        FunctionFragmentConditionalBranchPredicate,
+    };
+
+    // Block 0: mov 0x10(%rsp), %rcx; cmp $5, %rcx; je B2 (fallthrough B1)
+    // Block 1: mov 0x10(%rsp), %rcx (REDUNDANT -> deleted!); cmp $7, %rcx; je B2 (fallthrough B2)
+    // Block 2: ret
+    let ld_rcx: &[u8] = &[0x48, 0x8b, 0x4c, 0x24, 0x10];
+    let cmp5: &[u8] = &[0x48, 0x83, 0xf9, 0x05];
+    let cmp7: &[u8] = &[0x48, 0x83, 0xf9, 0x07];
+    let je_stub: &[u8] = &[0x74, 0x00];
+    let ret: &[u8] = &[0xc3];
+
+    let make_cond_branch = |id: u32, offset: u64, src: u32, taken: u32, fall: u32| {
+        let mut row = make_row(
+            id,
+            offset,
+            je_stub.to_vec(),
+            FunctionFragmentControlProvenance::None,
+        );
+        row.branch = Some(Box::new(FunctionFragmentBranchEvidence::Conditional(
+            FunctionFragmentConditionalBranchEvidence {
+                predicate: FunctionFragmentConditionalBranchPredicate::ZeroV1,
+                source_block: SelectedBlockId(src),
+                when_taken_edge: None,
+                when_taken_block: SelectedBlockId(taken),
+                when_taken_offset: 0,
+                when_fallthrough_edge: None,
+                when_fallthrough_block: SelectedBlockId(fall),
+                when_fallthrough_offset: 0,
+                byte_displacement: 0,
+                decoded_effects: selected_instructions::MachineEncodedEffects::fallthrough_v1(
+                    vec![],
+                    vec![],
+                ),
+                decoded_register_reads: Vec::new(),
+            },
+        )));
+        row
+    };
+
+    let mut offset = 0u64;
+    let mut bytes = Vec::new();
+    let push_plain = |rows: &mut Vec<FunctionFragmentInstructionSpan>,
+                      offset: &mut u64,
+                      bytes: &mut Vec<u8>,
+                      id: u32,
+                      b: &[u8]| {
+        rows.push(make_row(
+            id,
+            *offset,
+            b.to_vec(),
+            FunctionFragmentControlProvenance::None,
+        ));
+        *offset += b.len() as u64;
+        bytes.extend_from_slice(b);
+    };
+
+    let b0_start = offset;
+    let mut b0_rows = Vec::new();
+    push_plain(&mut b0_rows, &mut offset, &mut bytes, 0, ld_rcx);
+    push_plain(&mut b0_rows, &mut offset, &mut bytes, 1, cmp5);
+    b0_rows.push(make_cond_branch(2, offset, 0, 2, 1));
+    offset += je_stub.len() as u64;
+    bytes.extend_from_slice(je_stub);
+    let b0_len = offset - b0_start;
+
+    let b1_start = offset;
+    let mut b1_rows = Vec::new();
+    push_plain(&mut b1_rows, &mut offset, &mut bytes, 3, ld_rcx);
+    push_plain(&mut b1_rows, &mut offset, &mut bytes, 4, cmp7);
+    b1_rows.push(make_cond_branch(5, offset, 1, 2, 2));
+    offset += je_stub.len() as u64;
+    bytes.extend_from_slice(je_stub);
+    let b1_len = offset - b1_start;
+
+    let b2_start = offset;
+    let b2_rows = vec![make_row(
+        6,
+        offset,
+        ret.to_vec(),
+        FunctionFragmentControlProvenance::Return {
+            psi_return_edge: EdgeId::new(1).unwrap(),
+        },
+    )];
+    offset += ret.len() as u64;
+    bytes.extend_from_slice(ret);
+    let b2_len = offset - b2_start;
+
+    let mut fragment = FunctionFragment {
+        machine: MachineId::new(3).unwrap(),
+        attachment: None,
+        provenance: Default::default(),
+        byte_count: offset,
+        bytes,
+        blocks: vec![
+            FunctionFragmentBlockSpan {
+                block: SelectedBlockId(0),
+                offset: b0_start,
+                byte_count: b0_len,
+                instructions: b0_rows,
+            },
+            FunctionFragmentBlockSpan {
+                block: SelectedBlockId(1),
+                offset: b1_start,
+                byte_count: b1_len,
+                instructions: b1_rows,
+            },
+            FunctionFragmentBlockSpan {
+                block: SelectedBlockId(2),
+                offset: b2_start,
+                byte_count: b2_len,
+                instructions: b2_rows,
+            },
+        ],
+    };
+
+    let orig = fragment.clone();
+    optimize_function_fragment(&mut fragment, &mut [], Architecture::X86_64, None).unwrap();
+    // Block 1's redundant `mov 0x10(%rsp), %rcx` was deleted!
+    assert!(fragment.blocks[1].instructions[0].bytes.is_empty());
+    assert_eq!(fragment.blocks[0].instructions[0].bytes, ld_rcx);
+    assert_eq!(
+        fragment.bytes,
+        replay_optimized_source(&orig, Architecture::X86_64, None)
+            .unwrap()
+            .bytes
+    );
+}
+
+#[test]
+fn aarch64_spill_reload_elides_same_reg_and_forwards_cross_reg() {
+    // `ldr x0, [sp, #16]` = 0xf940_0be0
+    // `ldr x2, [sp, #16]` = 0xf940_0be2
+    // `mov x2, x0` (`orr x2, xzr, x0`) = 0xaa00_03e2
+    let ldr_x0 = 0xf940_0be0_u32.to_le_bytes();
+    let ldr_x2 = 0xf940_0be2_u32.to_le_bytes();
+    let mov_x2_x0 = 0xaa00_03e2_u32.to_le_bytes();
+
+    let rows = vec![
+        make_row(
+            0,
+            0,
+            ldr_x0.to_vec(),
+            FunctionFragmentControlProvenance::None,
+        ),
+        make_row(
+            1,
+            4,
+            ldr_x0.to_vec(),
+            FunctionFragmentControlProvenance::None,
+        ),
+        make_row(
+            2,
+            8,
+            ldr_x2.to_vec(),
+            FunctionFragmentControlProvenance::None,
+        ),
+    ];
+    let mut fragment = FunctionFragment {
+        machine: MachineId::new(4).unwrap(),
+        attachment: None,
+        provenance: Default::default(),
+        byte_count: 12,
+        bytes: [ldr_x0, ldr_x0, ldr_x2].concat(),
+        blocks: vec![FunctionFragmentBlockSpan {
+            block: SelectedBlockId(0),
+            offset: 0,
+            byte_count: 12,
+            instructions: rows,
+        }],
+    };
+
+    let orig = fragment.clone();
+    optimize_function_fragment(&mut fragment, &mut [], Architecture::Aarch64, None).unwrap();
+    assert_eq!(fragment.blocks[0].instructions[0].bytes, ldr_x0);
+    assert!(fragment.blocks[0].instructions[1].bytes.is_empty());
+    assert_eq!(fragment.blocks[0].instructions[2].bytes, mov_x2_x0);
+    assert_eq!(
+        fragment.bytes,
+        replay_optimized_source(&orig, Architecture::Aarch64, None)
+            .unwrap()
+            .bytes
+    );
+}
