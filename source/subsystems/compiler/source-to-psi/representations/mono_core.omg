@@ -1670,14 +1670,15 @@ public machine eval_scalar_const(
     ) -> ConstEvalRes
         terminates?
     {
-        let gidx: u64 = find_non_lt_gparam(src, prog, subst.template_decl, |arena|::GPARAM_CONST, s, l);
-        let is_static: bool = gidx > 0 && gidx <= (subst.arg_count as u64) && gidx <= 16 && subst.arg_kinds[gidx - 1] == |arena|::GPARAM_CONST;
-        transition is_static {
-            true ->
-                match carrier == 0 || get_non_lt_gparam(prog, subst.template_decl, gidx - 1).const_ty_id == carrier {
-                    true -> read_sc(subst, gidx - 1),
-                    _ -> ConstEvalRes { ok: false, val: 0 }
-                },
+        let const_slot: u64 = find_non_lt_gparam(src, prog, subst.template_decl, |arena|::GPARAM_CONST, s, l);
+        let value_slot: u64 = match const_slot > 0 {
+            true -> const_slot,
+            _ -> find_non_lt_gparam(src, prog, subst.template_decl, |arena|::GPARAM_RUNTIME_VAL, s, l)
+        };
+        transition {
+            value_slot > 0 && value_slot <= (subst.arg_count as u64) && value_slot <= 16 && subst.arg_kinds[value_slot - 1] == |arena|::GPARAM_CONST && (carrier == 0 || get_non_lt_gparam(prog, subst.template_decl, value_slot - 1).const_ty_id == carrier) ->
+                read_sc(subst, value_slot - 1),
+            value_slot > 0 -> ConstEvalRes { ok: false, val: 0 },
             _ -> try_decl_const(src, prog, carrier, s, l)
         }
     }

@@ -1123,17 +1123,11 @@ machine resolve_layouts_ex(
         let d: |ptab|::Decl = prog.decls[did];
         prog.mods.active_fid = d.file_id;
         let is_tpl: bool = (d.flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0;
-        let ok: bool = match is_tpl && d.kind != |arena|::DECL_CALLABLE_ALIAS {
-            true -> true,
-            _ ->
-                match d.kind == |arena|::DECL_DATA {
-                    true -> |idcl|::layout_one_data(src, prog, did),
-                    _ ->
-                        match d.kind == |arena|::DECL_CALLABLE_ALIAS {
-                            true -> resolve_callable_sig(src, prog, did, d.ret_type_start, d.ret_type_len),
-                            _ -> resolve_mach_decl_layout(src, prog, did, d)
-                        }
-                }
+        let ok: bool = match {
+            d.kind == |arena|::DECL_DATA && !is_tpl -> |idcl|::layout_one_data(src, prog, did),
+            d.kind == |arena|::DECL_CALLABLE_ALIAS -> resolve_callable_sig(src, prog, did, d.ret_type_start, d.ret_type_len),
+            d.kind == |arena|::DECL_MACHINE -> resolve_mach_decl_layout(src, prog, did, d, is_tpl),
+            _ -> true
         };
         transition {
             ok -> walk(src, prog, did + 1, continue_on_err),
@@ -1150,18 +1144,21 @@ machine resolve_layouts_ex(
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,
         did: u64,
-        d: |ptab|::Decl
+        d: |ptab|::Decl,
+        is_template: bool
     ) -> bool
         requires did < |arena|::MAX_DECLS
         terminates?
     {
-        let is_arr_ret: bool = d.kind == |arena|::DECL_MACHINE && d.ret_type_len >= 2 && d.ret_type_start < src.length && src[d.ret_type_start] == 91;
+        // Return geometry needs a concrete type. An authored lifetime
+        // origin belongs to the signature and survives specialization.
+        let is_arr_ret: bool = !is_template && d.ret_type_len >= 2 && d.ret_type_start < src.length && src[d.ret_type_start] == 91;
         match is_arr_ret {
             true -> record_arr_ret_sz(src, prog, did, d.ret_type_start, d.ret_type_len),
             _ -> {
             }
         };
-        transition d.kind == |arena|::DECL_MACHINE && (d.param_count > 0 || (d.ret_type_len > 0 && d.ret_type_start < src.length && src[d.ret_type_start] == 64)) {
+        transition d.param_count > 0 || (d.ret_type_len > 0 && d.ret_type_start < src.length && src[d.ret_type_start] == 64) {
             true -> |ityp|::resolve_machine_lifetimes(src, prog, did),
             _ -> true
         }

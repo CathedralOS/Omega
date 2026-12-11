@@ -3160,7 +3160,8 @@ public machine find_trait_gparam_slot(
     }
 }
 
-// Check that `req_did` and `impl_did` declare matching non-lifetime generic parameters (kinds, const types, and target traits; binder names need not match).
+// Compare binder kinds, const carriers, trait identities, and callable result origins.
+// A conformance may rename its generic binders.
 public machine check_op_gparams_conform(
     prog: @|pops|::ProgramArena,
     req_did: u64,
@@ -3246,9 +3247,30 @@ public machine check_op_gparams_conform(
         let rgp: |ptab|::GenericParam = prog.gparams[r_slot];
         let igp: |ptab|::GenericParam = prog.gparams[i_slot];
         let ok: bool = rgp.kind == igp.kind && (rgp.kind != |arena|::GPARAM_CONST || rgp.const_ty_id == igp.const_ty_id) && (rgp.kind != |arena|::GPARAM_TRAIT_IMPL
-            || rgp.trait_decl_id == igp.trait_decl_id);
+            || rgp.trait_decl_id == igp.trait_decl_id) && (rgp.kind != |arena|::GPARAM_CALLABLE || callable_result_origins_match(
+            prog,
+            rgp.trait_decl_id,
+            igp.trait_decl_id
+        ));
         transition ok {
             true -> walk(prog, rf, rc, nr + 1, ifg, ic, ni + 1),
+            _ -> false
+        }
+    }
+
+    // A fresh invocation input and a captured lifetime cannot supply
+    // the same result guarantee to an implementation.
+    machine callable_result_origins_match(
+        prog: @|pops|::ProgramArena,
+        required_callable: u64,
+        implementation_callable: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            required_callable > 0 && required_callable < |arena|::MAX_DECLS && implementation_callable > 0 && implementation_callable < |arena|::MAX_DECLS -> {
+                prog.decls[required_callable].ret_lifetime_origin == prog.decls[implementation_callable].ret_lifetime_origin && prog.ret_lifetime_mask[required_callable] == prog.ret_lifetime_mask[implementation_callable]
+            },
             _ -> false
         }
     }

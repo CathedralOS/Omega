@@ -2175,18 +2175,19 @@ public machine find_ret_end(
 ) -> u64
     terminates?
 {
-    walk(src, ts, start_i, 0, prog)
+    walk(src, ts, start_i, 0, 0, prog)
     machine walk(
         src: @[u8],
         ts: @|lex|::TokenStream,
         cur: u64,
         depth: u64,
+        bracket_depth: u64,
         prog: @mutable |pops|::ProgramArena
     ) -> u64
         terminates?
     {
         transition cur <= ts.count && cur < |lex|::TOK_LAST {
-            true -> step(src, ts, cur, depth, prog),
+            true -> step(src, ts, cur, depth, bracket_depth, prog),
             _ -> 0
         }
     }
@@ -2195,21 +2196,26 @@ public machine find_ret_end(
         ts: @|lex|::TokenStream,
         cur: u64,
         depth: u64,
+        bracket_depth: u64,
         prog: @mutable |pops|::ProgramArena
     ) -> u64
         requires cur < |lex|::TOK_LAST
         terminates?
     {
         let k: u16 = ts.tokens[cur].kind;
-        let is_stop: bool = k == |lex|::TOK_LBRACE || k == |lex|::TOK_SEMI || |icor|::is_header_clause_kw(k) || k == |lex|::TOK_EOF || (depth == 0
+        // The semicolon in a fixed array separates its element type from its extent.
+        let ends_declaration: bool = k == |lex|::TOK_SEMI && bracket_depth == 0;
+        let is_stop: bool = k == |lex|::TOK_LBRACE || ends_declaration || |icor|::is_header_clause_kw(k) || k == |lex|::TOK_EOF || (depth == 0
             && |icor|::is_ctx_clause_ident(src, ts, cur) != 0);
         transition {
             k == |lex|::TOK_MACHINE -> |icor|::fail_zero_kind(prog, |arena|::CHK_CALLABLE_INLINE_TYPE, |icor|::tok_start(ts, cur)),
             depth == 0 && is_stop -> cur,
-            (k == |lex|::TOK_LT || k == |lex|::TOK_LBRACKET || k == |lex|::TOK_LPAREN) && depth < 16 -> walk(src, ts, cur + 1, depth + 1, prog),
-            (k == |lex|::TOK_GT || k == |lex|::TOK_RBRACKET || k == |lex|::TOK_RPAREN) && depth > 0 -> walk(src, ts, cur + 1, depth - 1, prog),
-            k == |lex|::TOK_SHR && depth >= 2 -> walk(src, ts, cur + 1, depth - 2, prog),
-            !is_stop -> walk(src, ts, cur + 1, depth, prog),
+            k == |lex|::TOK_LBRACKET && depth < 16 && bracket_depth < 16 -> walk(src, ts, cur + 1, depth + 1, bracket_depth + 1, prog),
+            k == |lex|::TOK_RBRACKET && depth > 0 && bracket_depth > 0 -> walk(src, ts, cur + 1, depth - 1, bracket_depth - 1, prog),
+            (k == |lex|::TOK_LT || k == |lex|::TOK_LPAREN) && depth < 16 -> walk(src, ts, cur + 1, depth + 1, bracket_depth, prog),
+            (k == |lex|::TOK_GT || k == |lex|::TOK_RPAREN) && depth > 0 -> walk(src, ts, cur + 1, depth - 1, bracket_depth, prog),
+            k == |lex|::TOK_SHR && depth >= 2 -> walk(src, ts, cur + 1, depth - 2, bracket_depth, prog),
+            !is_stop -> walk(src, ts, cur + 1, depth, bracket_depth, prog),
             _ -> 0
         }
     }
