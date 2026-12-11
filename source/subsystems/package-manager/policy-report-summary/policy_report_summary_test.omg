@@ -1,0 +1,230 @@
+// Functional tests for `pm_policy_report_summary`.
+
+use policy_report_summary.omg as prs;
+
+public data Bufs {
+    digests: [|prs|::Digest32; 3];
+    query: |prs|::Digest32;
+    uses: [|prs|::DomainUseSite; 3];
+    danger_services: [u64; 4];
+    exposures: [|prs|::CallableServiceExposure; 6];
+    scratch_services: [u64; 4];
+    out_pairs: [|prs|::DangerousExposurePair; 6];
+    provider_reqs: [u64; 3];
+    native_reqs: [u64; 2];
+    edge_targets: [u64; 2];
+    closure_pkgs: [u64; 3];
+    requested: [u64; 3];
+    accepted: [u64; 3];
+    out_targets: [u64; 4];
+}
+
+public trait PolicyReportSummaryTests {
+    machine run(
+        bufs: @mutable Bufs
+    )
+        crashes? Trap;
+}
+
+public data TestFn = machine(bufs: @mutable Bufs) crashes? Trap;
+
+public machine with_bufs<const Test: TestFn>()
+    crashes? Trap
+{
+    mutable bufs: Bufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_domain_findings_and_restricted_lookup(
+    bufs: @mutable Bufs
+)
+    satisfies PolicyReportSummaryTests::run
+    crashes? Trap
+{
+    // Fill 3 sorted 32-byte digests: [1,0..], [5,0..], [9,0..]
+    bufs.digests[0].bytes[0] = 1;
+    bufs.digests[1].bytes[0] = 5;
+    bufs.digests[2].bytes[0] = 9;
+
+    // Empty accepted list always returns false immediately.
+    bufs.query.bytes[0] = 5;
+    require_true(!|prs|::is_accepted_restricted_domain(bufs.query, @bufs.digests[0..0]));
+
+    // Present and absent binary search checks.
+    require_true(|prs|::is_accepted_restricted_domain(bufs.query, @bufs.digests[..]));
+    bufs.query.bytes[0] = 7;
+    require_true(!|prs|::is_accepted_restricted_domain(bufs.query, @bufs.digests[..]));
+    bufs.query.bytes[0] = 9;
+    require_true(|prs|::is_accepted_restricted_domain(bufs.query, @bufs.digests[..]));
+
+    // Domain uses: 1 internal field, 2 boundary/service uses.
+    bufs.uses[0] = |prs|::DomainUseSite {
+        position: |prs|::USE_FIELD,
+        owner_id: 10,
+        at_boundary_or_service: false
+    };
+    bufs.uses[1] = |prs|::DomainUseSite {
+        position: |prs|::USE_PARAMETER,
+        owner_id: 11,
+        at_boundary_or_service: true
+    };
+    bufs.uses[2] = |prs|::DomainUseSite {
+        position: |prs|::USE_RESULT,
+        owner_id: 12,
+        at_boundary_or_service: true
+    };
+
+    let regressed: |prs|::DomainFindings = |prs|::classify_domain_findings(false, true, @bufs.uses[..]);
+    require_true(regressed.boundary_or_service_uses == 2);
+    require_true(regressed.unrestricted_at_boundary);
+    require_true(regressed.restriction_removed);
+
+    let still_restricted: |prs|::DomainFindings = |prs|::classify_domain_findings(true, true, @bufs.uses[..]);
+    require_true(!still_restricted.unrestricted_at_boundary);
+    require_true(!still_restricted.restriction_removed);
+}
+
+machine test_critical_authority_and_native_checks(
+    bufs: @mutable Bufs
+)
+    satisfies PolicyReportSummaryTests::run
+    crashes? Trap
+{
+    bufs.exposures[0] = |prs|::CallableServiceExposure { callable_id: 20, service_id: 200 };
+    bufs.exposures[1] = |prs|::CallableServiceExposure { callable_id: 10, service_id: 200 };
+    bufs.exposures[2] = |prs|::CallableServiceExposure { callable_id: 20, service_id: 200 };
+    bufs.exposures[3] = |prs|::CallableServiceExposure { callable_id: 30, service_id: 999 };
+    bufs.exposures[4] = |prs|::CallableServiceExposure { callable_id: 15, service_id: 100 };
+    bufs.exposures[5] = |prs|::CallableServiceExposure { callable_id: 15, service_id: 100 };
+
+    let zero_pairs: u64 = |prs|::collect_dangerous_service_exposures(
+        @bufs.danger_services[0..0],
+        @bufs.exposures[..],
+        @mutable bufs.scratch_services[..],
+        @mutable bufs.out_pairs[..]
+    );
+    require_true(zero_pairs == 0);
+
+    bufs.danger_services[0] = 200;
+    bufs.danger_services[1] = 100;
+    bufs.danger_services[2] = 200;
+    bufs.danger_services[3] = 300;
+
+    let pair_count: u64 = |prs|::collect_dangerous_service_exposures(
+        @bufs.danger_services[..],
+        @bufs.exposures[..],
+        @mutable bufs.scratch_services[..],
+        @mutable bufs.out_pairs[..]
+    );
+    require_true(pair_count == 3);
+    require_true(bufs.out_pairs[0].service_id == 100 && bufs.out_pairs[0].callable_id == 15);
+    require_true(bufs.out_pairs[1].service_id == 200 && bufs.out_pairs[1].callable_id == 10);
+    require_true(bufs.out_pairs[2].service_id == 200 && bufs.out_pairs[2].callable_id == 20);
+
+    require_true(|prs|::classify_native_execution(true, true) == |prs|::NATIVE_EXEC_BOTH);
+    require_true(|prs|::classify_native_execution(true, false) == |prs|::NATIVE_EXEC_IMAGE_LOAD);
+    require_true(|prs|::classify_native_execution(false, true) == |prs|::NATIVE_EXEC_FOREIGN_UNSAFE);
+    require_true(|prs|::classify_native_execution(false, false) == |prs|::NATIVE_EXEC_NEITHER);
+
+    require_true(|prs|::validate_native_binding(|prs|::NATIVE_APP_CONCRETE_WITH_ARGS, 2, |prs|::NATIVE_BIND_SYSCALL, true) == |prs|::NATIVE_ERR_MISSING_CALLING_PLAN);
+    require_true(|prs|::validate_native_binding(|prs|::NATIVE_APP_UNUSED_GENERIC, 0, |prs|::NATIVE_BIND_IMPORT_MACHO, false) == |prs|::NATIVE_ERR_MISSING_PRODUCER);
+    require_true(|prs|::validate_native_binding(|prs|::NATIVE_APP_CONCRETE_NO_ARGS, 0, |prs|::NATIVE_BIND_UNRECOGNIZED, true) == |prs|::NATIVE_ERR_UNRECOGNIZED_BINDING);
+    require_true(|prs|::validate_native_binding(|prs|::NATIVE_APP_CONCRETE_WITH_ARGS, 1, |prs|::NATIVE_BIND_IMPORT_ELF, true) == |prs|::NATIVE_VALID_OK);
+
+    bufs.provider_reqs[0] = 42;
+    bufs.provider_reqs[1] = 7;
+    bufs.provider_reqs[2] = 42;
+    bufs.native_reqs[0] = 42;
+    bufs.native_reqs[1] = 99;
+    require_true(|prs|::count_native_execution_providers(42, @bufs.provider_reqs[..], @bufs.native_reqs[..]) == 3);
+    require_true(|prs|::count_native_execution_providers(55, @bufs.provider_reqs[..], @bufs.native_reqs[..]) == 0);
+}
+
+machine test_unsafe_edges_and_target_selection(
+    bufs: @mutable Bufs
+)
+    satisfies PolicyReportSummaryTests::run
+    crashes? Trap
+{
+    require_true(|prs|::unsafe_authority_is_empty(0, 0, 0));
+    require_true(!|prs|::unsafe_authority_is_empty(0, 1, 0));
+
+    bufs.closure_pkgs[0] = 10;
+    bufs.closure_pkgs[1] = 20;
+    bufs.closure_pkgs[2] = 30;
+    bufs.edge_targets[0] = 20;
+    bufs.edge_targets[1] = 10;
+    require_true(|prs|::validate_unsafe_dependency_edges(@bufs.edge_targets[..], @bufs.closure_pkgs[..]));
+    bufs.edge_targets[1] = 99;
+    require_true(!|prs|::validate_unsafe_dependency_edges(@bufs.edge_targets[..], @bufs.closure_pkgs[..]));
+
+    let host_res: |prs|::TargetSelectionResult = |prs|::select_inspection_targets(
+        @bufs.requested[0..0],
+        false,
+        @bufs.accepted[0..0],
+        true,
+        77,
+        @mutable bufs.out_targets[..]
+    );
+    require_true(host_res.status == |prs|::TARGET_SEL_OK && host_res.selected_len == 1);
+    require_true(bufs.out_targets[0] == 77);
+
+    bufs.accepted[0] = 1;
+    bufs.accepted[1] = 2;
+    bufs.accepted[2] = 3;
+    bufs.requested[0] = 3;
+    bufs.requested[1] = 1;
+    bufs.requested[2] = 2;
+    let ok_res: |prs|::TargetSelectionResult = |prs|::select_inspection_targets(
+        @bufs.requested[..],
+        true,
+        @bufs.accepted[..],
+        false,
+        0,
+        @mutable bufs.out_targets[..]
+    );
+    require_true(ok_res.status == |prs|::TARGET_SEL_OK && ok_res.selected_len == 3);
+    require_true(bufs.out_targets[0] == 1 && bufs.out_targets[1] == 2 && bufs.out_targets[2] == 3);
+    require_true(|prs|::check_next_inspection_target(@bufs.out_targets[0..3], 0, 1));
+    require_true(!|prs|::check_next_inspection_target(@bufs.out_targets[0..3], 0, 2));
+
+    bufs.requested[1] = 3;
+    let dup_res: |prs|::TargetSelectionResult = |prs|::select_inspection_targets(
+        @bufs.requested[..],
+        true,
+        @bufs.accepted[..],
+        false,
+        0,
+        @mutable bufs.out_targets[..]
+    );
+    require_true(dup_res.status == |prs|::TARGET_SEL_DUPLICATE_TARGET);
+
+    bufs.requested[1] = 9;
+    let miss_res: |prs|::TargetSelectionResult = |prs|::select_inspection_targets(
+        @bufs.requested[..],
+        true,
+        @bufs.accepted[..],
+        false,
+        0,
+        @mutable bufs.out_targets[..]
+    );
+    require_true(miss_res.status == |prs|::TARGET_SEL_MISSING_FROM_LOCK);
+
+    require_true(|prs|::check_inspection_finish(3, 3, true) == |prs|::FINISH_OK);
+    require_true(|prs|::check_inspection_finish(2, 3, true) == |prs|::FINISH_MISSING_TARGETS);
+    require_true(|prs|::check_inspection_finish(3, 3, false) == |prs|::FINISH_FILES_CHANGED);
+}

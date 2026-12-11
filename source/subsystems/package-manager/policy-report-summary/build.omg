@@ -1,0 +1,8 @@
+use policy_report_summary_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "pm_policy_report_summary" };
+    _ = builder.tests.group::<|test|::PolicyReportSummaryTests::run, |test|::with_bufs>();
+}

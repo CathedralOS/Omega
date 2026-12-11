@@ -59,12 +59,13 @@ pub(super) fn render(
         )?;
     }
     for domain in policy.public_domains() {
-        let was_restricted = review_evidence::encoding::domain_issuance_row_key(&domain.identity)
-            .ok()
-            .is_some_and(|key| {
-                let digest = crate::digest_encoder::content_identity(&key);
-                accepted_restricted_domains.binary_search(&digest).is_ok()
-            });
+        let was_restricted = !accepted_restricted_domains.is_empty()
+            && review_evidence::encoding::domain_issuance_row_key(&domain.identity)
+                .ok()
+                .is_some_and(|key| {
+                    let digest = crate::digest_encoder::content_identity(&key);
+                    accepted_restricted_domains.binary_search(&digest).is_ok()
+                });
         names.domain(output, domain, was_restricted)?;
     }
     for constant in policy.public_consts() {
@@ -211,43 +212,45 @@ fn critical_authority(
     names: &Names<'_>,
     policy: &PackagePolicyBaseline,
 ) -> fmt::Result {
+    let dangers = policy.dangerous_capabilities();
     writeln!(
         output,
         "  dangerous-authority {} (recorded compiler classifications; not a claim of exercised authority)",
-        policy.dangerous_capabilities().len()
+        dangers.len()
     )?;
-    let mut exposed_by: Vec<(_, Vec<_>)> = policy
-        .dangerous_capabilities()
-        .iter()
-        .map(|danger| (danger.service(), Vec::new()))
-        .collect();
-    if exposed_by.len() > 1 {
-        exposed_by.sort_by_key(|(service, _)| *service);
-        exposed_by.dedup_by_key(|(service, _)| *service);
-    }
-    for callable in policy.callables().callables() {
-        for service in callable.exposed_services() {
-            if let Ok(position) = exposed_by.binary_search_by_key(&service, |(s, _)| *s) {
-                exposed_by[position].1.push(callable.identity());
+    if !dangers.is_empty() {
+        let mut exposed_by: Vec<(_, Vec<_>)> = dangers
+            .iter()
+            .map(|danger| (danger.service(), Vec::new()))
+            .collect();
+        if exposed_by.len() > 1 {
+            exposed_by.sort_by_key(|(service, _)| *service);
+            exposed_by.dedup_by_key(|(service, _)| *service);
+        }
+        for callable in policy.callables().callables() {
+            for service in callable.exposed_services() {
+                if let Ok(position) = exposed_by.binary_search_by_key(&service, |(s, _)| *s) {
+                    exposed_by[position].1.push(callable.identity());
+                }
             }
         }
-    }
-    for (_, owners) in &mut exposed_by {
-        if owners.len() > 1 {
-            owners.sort_unstable();
-            owners.dedup();
+        for (_, owners) in &mut exposed_by {
+            if owners.len() > 1 {
+                owners.sort_unstable();
+                owners.dedup();
+            }
         }
-    }
-    for danger in policy.dangerous_capabilities() {
-        writeln!(
-            output,
-            "    {:?} {}",
-            danger.class(),
-            names.service(danger.service())
-        )?;
-        if let Ok(position) = exposed_by.binary_search_by_key(&danger.service(), |(s, _)| *s) {
-            for owner in &exposed_by[position].1 {
-                writeln!(output, "      exposed by {}", names.name(owner))?;
+        for danger in dangers {
+            writeln!(
+                output,
+                "    {:?} {}",
+                danger.class(),
+                names.service(danger.service())
+            )?;
+            if let Ok(position) = exposed_by.binary_search_by_key(&danger.service(), |(s, _)| *s) {
+                for owner in &exposed_by[position].1 {
+                    writeln!(output, "      exposed by {}", names.name(owner))?;
+                }
             }
         }
     }
@@ -299,18 +302,16 @@ pub(super) fn native_execution(
             for row in plan.rows() {
                 if row.requirement() == &operation.callable {
                     reported_provider = true;
-                    let provider = plan
-                        .provider_type_declaration()
-                        .map(|decl| names.name(decl).to_string())
-                        .unwrap_or_else(|| plan.provider_type().to_owned());
-                    let realization = row
-                        .realization()
-                        .map(|real| names.name(real).to_string())
-                        .unwrap_or_else(|| "toolchain-settlement".to_owned());
-                    writeln!(
-                        output,
-                        "      selected provider {provider} -> {realization}"
-                    )?;
+                    write!(output, "      selected provider ")?;
+                    match plan.provider_type_declaration() {
+                        Some(decl) => write!(output, "{}", names.name(decl))?,
+                        None => write!(output, "{}", plan.provider_type())?,
+                    }
+                    write!(output, " -> ")?;
+                    match row.realization() {
+                        Some(real) => writeln!(output, "{}", names.name(real))?,
+                        None => writeln!(output, "toolchain-settlement")?,
+                    }
                 }
             }
         }
@@ -573,17 +574,12 @@ impl Names<'_> {
                 )?;
             }
             for row in plan.rows() {
-                let realization = match row.realization() {
-                    Some(realization) => self.name(realization).to_string(),
-                    None => "toolchain-settlement".to_owned(),
-                };
-                writeln!(
-                    output,
-                    "    binding {} -> {} {:?}",
-                    self.name(row.requirement()),
-                    realization,
-                    row.binding()
-                )?;
+                write!(output, "    binding {} -> ", self.name(row.requirement()))?;
+                match row.realization() {
+                    Some(realization) => write!(output, "{}", self.name(realization))?,
+                    None => write!(output, "toolchain-settlement")?,
+                }
+                writeln!(output, " {:?}", row.binding())?;
                 if let Some(reach) = row.installation_reach() {
                     self.reach(
                         output,

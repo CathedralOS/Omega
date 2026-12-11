@@ -1,0 +1,770 @@
+/*
+Policy report summary logic and observational package inspection target selection.
+
+1:1 port of:
+  - `review/inspect_packages/report/policy.rs` (restricted domain baseline guard & binary search,
+    `critical_authority` empty-danger fast-path and deduplicated exposure mapping,
+    `native_execution` classification & provider/binding resolution, `unsafe_authority` checks)
+  - `review/inspect_packages/report/policy/domains.rs` (single-pass boundary/service domain
+    finding classification and restriction-removal detection)
+  - `review/inspect_packages/report/policy/native.rs` (native binding application/calling-plan,
+    locator/binding kind, and evaluated Build producer validation)
+  - `review/inspect_packages/inspect_packages.rs` (`select_targets` fallback/sort/dedup/lock
+    membership and `PreparedPackageInspection` target-order and finish verification)
+
+Zero `terminates?`: every traversal uses a proved `terminates by` bound.
+*/
+// Domain use positions (`PackageReviewDomainUsePosition`)
+public const USE_PARAMETER: u8 = 0;
+public const USE_RESULT: u8 = 1;
+public const USE_FIELD: u8 = 2;
+public const USE_PREDICATE: u8 = 3;
+
+// Native execution classification (`policy.rs::native_execution`)
+public const NATIVE_EXEC_NEITHER: u8 = 0;
+public const NATIVE_EXEC_IMAGE_LOAD: u8 = 1;
+public const NATIVE_EXEC_FOREIGN_UNSAFE: u8 = 2;
+public const NATIVE_EXEC_BOTH: u8 = 3;
+
+// Native application kinds (`PackagePolicyNativeApplication`)
+public const NATIVE_APP_CONCRETE_NO_ARGS: u8 = 0;
+public const NATIVE_APP_CONCRETE_WITH_ARGS: u8 = 1;
+public const NATIVE_APP_UNUSED_GENERIC: u8 = 2;
+
+// Native binding kinds (`PackagePolicyProviderBinding`)
+public const NATIVE_BIND_IMPORT_PE_NAME: u8 = 0;
+public const NATIVE_BIND_IMPORT_PE_ORDINAL: u8 = 1;
+public const NATIVE_BIND_IMPORT_ELF: u8 = 2;
+public const NATIVE_BIND_IMPORT_MACHO: u8 = 3;
+public const NATIVE_BIND_IMPORT_WASM: u8 = 4;
+public const NATIVE_BIND_SYSCALL: u8 = 5;
+public const NATIVE_BIND_FUNCTION_FIELD: u8 = 6;
+public const NATIVE_BIND_UNRECOGNIZED: u8 = 7;
+
+// Native binding validation status (`native.rs::native_binding`)
+public const NATIVE_VALID_OK: u8 = 0;
+public const NATIVE_ERR_MISSING_CALLING_PLAN: u8 = 1;
+public const NATIVE_ERR_UNRECOGNIZED_BINDING: u8 = 2;
+public const NATIVE_ERR_MISSING_PRODUCER: u8 = 3;
+
+// Inspection target selection status (`inspect_packages.rs::select_targets`)
+public const TARGET_SEL_OK: u8 = 0;
+public const TARGET_SEL_UNSUPPORTED_HOST: u8 = 1;
+public const TARGET_SEL_DUPLICATE_TARGET: u8 = 2;
+public const TARGET_SEL_MISSING_FROM_LOCK: u8 = 3;
+public const TARGET_SEL_BUFFER_TOO_SMALL: u8 = 4;
+
+// Inspection finish status (`inspect_packages.rs::finish`)
+public const FINISH_OK: u8 = 0;
+public const FINISH_MISSING_TARGETS: u8 = 1;
+public const FINISH_FILES_CHANGED: u8 = 2;
+
+public data Digest32 [copy] {
+    bytes: [u8; 32];
+}
+
+public data DomainUseSite [copy] {
+    position: u8;
+    owner_id: u64;
+    at_boundary_or_service: bool;
+}
+
+public data DomainFindings [copy] {
+    boundary_or_service_uses: u64;
+    unrestricted_at_boundary: bool;
+    restriction_removed: bool;
+}
+
+public data CallableServiceExposure [copy] {
+    callable_id: u64;
+    service_id: u64;
+}
+
+public data DangerousExposurePair [copy] {
+    service_id: u64;
+    callable_id: u64;
+}
+
+public data TargetSelectionResult [copy] {
+    status: u8;
+    selected_len: u64;
+}
+
+// =========================================================================
+// 1. Accepted restricted domain lookup & domain findings (`policy.rs`, `domains.rs`)
+// =========================================================================
+
+machine compare_digest32(
+    a: Digest32,
+    b: Digest32,
+    pos: u64
+) -> i8
+    requires pos <= 32
+    terminates by 32 - pos
+{
+    transition pos < 32 {
+        true -> {
+            let av: u8 = a.bytes[pos];
+            let bv: u8 = b.bytes[pos];
+            match av < bv {
+                true -> -1,
+                false ->
+                    match av > bv {
+                        true -> 1,
+                        false -> compare_digest32(a, b, pos + 1)
+                    }
+            }
+        },
+        false -> 0
+    }
+}
+
+machine binary_search_digest(
+    target: Digest32,
+    sorted_digests: @[Digest32],
+    lo: u64,
+    hi: u64,
+    rem: u64
+) -> bool
+    requires hi <= sorted_digests.length, lo <= hi
+    terminates by rem
+{
+    transition lo < hi && rem > 0 {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2;
+            transition lo <= mid && mid < hi {
+                true -> {
+                    let cmp: i8 = compare_digest32(sorted_digests[mid], target, 0);
+                    match cmp == 0 {
+                        true -> true,
+                        false ->
+                            match cmp < 0 {
+                                true -> binary_search_digest(target, sorted_digests, mid + 1, hi, rem - 1),
+                                false -> binary_search_digest(target, sorted_digests, lo, mid, rem - 1)
+                            }
+                    }
+                },
+                false -> false
+            }
+        },
+        false -> false
+    }
+}
+
+public machine is_accepted_restricted_domain(
+    domain_digest: Digest32,
+    accepted_restricted_digests: @[Digest32]
+) -> bool {
+    transition accepted_restricted_digests.length == 0 {
+        true -> false,
+        false -> binary_search_digest(domain_digest, accepted_restricted_digests, 0, accepted_restricted_digests.length, accepted_restricted_digests.length)
+    }
+}
+
+machine count_boundary_uses(
+    uses: @[DomainUseSite],
+    idx: u64,
+    acc: u64
+) -> u64
+    requires idx <= uses.length, acc <= idx
+    terminates by uses.length - idx
+{
+    transition idx < uses.length {
+        true -> {
+            let next_acc: u64 = match uses[idx].at_boundary_or_service {
+                true -> acc + 1,
+                false -> acc
+            };
+            count_boundary_uses(uses, idx + 1, next_acc)
+        },
+        false -> acc
+    }
+}
+
+public machine classify_domain_findings(
+    has_restricted_issuance: bool,
+    was_restricted: bool,
+    uses: @[DomainUseSite]
+) -> DomainFindings {
+    let boundary_uses: u64 = count_boundary_uses(uses, 0, 0);
+    DomainFindings {
+        boundary_or_service_uses: boundary_uses,
+        unrestricted_at_boundary: !has_restricted_issuance && boundary_uses > 0,
+        restriction_removed: was_restricted && !has_restricted_issuance
+    }
+}
+
+// =========================================================================
+// 2. Critical authority exposure mapping (`policy.rs::critical_authority`)
+// =========================================================================
+
+machine u64_binary_search(
+    items: @[u64],
+    count: u64,
+    target: u64,
+    lo: u64,
+    hi: u64,
+    rem: u64
+) -> bool
+    requires count <= items.length, hi <= count, lo <= hi
+    terminates by rem
+{
+    transition lo < hi && rem > 0 {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2;
+            transition lo <= mid && mid < hi {
+                true -> {
+                    let val: u64 = items[mid];
+                    match val == target {
+                        true -> true,
+                        false ->
+                            match val < target {
+                                true -> u64_binary_search(items, count, target, mid + 1, hi, rem - 1),
+                                false -> u64_binary_search(items, count, target, lo, mid, rem - 1)
+                            }
+                    }
+                },
+                false -> false
+            }
+        },
+        false -> false
+    }
+}
+
+machine insert_sorted_unique_u64_shift(
+    out: @mutable [u64],
+    val: u64,
+    idx: u64
+) -> u64
+    requires idx < out.length
+    terminates by idx
+{
+    transition idx > 0 {
+        true -> {
+            let prev: u64 = out[idx - 1];
+            match prev > val {
+                true -> {
+                    out[idx] = prev;
+                    insert_sorted_unique_u64_shift(out, val, idx - 1)
+                },
+                false -> {
+                    out[idx] = val;
+                    idx
+                }
+            }
+        },
+        false -> {
+            out[0] = val;
+            0
+        }
+    }
+}
+
+machine collect_unique_sorted_services_loop(
+    raw_services: @[u64],
+    idx: u64,
+    out: @mutable [u64],
+    out_len: u64
+) -> u64
+    requires idx <= raw_services.length, out_len <= out.length
+    ensures result <= out.length
+    terminates by raw_services.length - idx
+{
+    transition idx < raw_services.length {
+        true -> {
+            let svc: u64 = raw_services[idx];
+            let present: bool = u64_binary_search(out, out_len, svc, 0, out_len, out_len);
+            match present {
+                true -> collect_unique_sorted_services_loop(raw_services, idx + 1, out, out_len),
+                false -> {
+                    transition out_len < out.length {
+                        true -> {
+                            let _pos: u64 = insert_sorted_unique_u64_shift(out, svc, out_len);
+                            collect_unique_sorted_services_loop(raw_services, idx + 1, out, out_len + 1)
+                        },
+                        false -> out_len
+                    }
+                }
+            }
+        },
+        false -> out_len
+    }
+}
+
+machine pair_less(
+    a: DangerousExposurePair,
+    b: DangerousExposurePair
+) -> bool {
+    match a.service_id < b.service_id {
+        true -> true,
+        false -> a.service_id == b.service_id && a.callable_id < b.callable_id
+    }
+}
+
+machine pair_eq(
+    a: DangerousExposurePair,
+    b: DangerousExposurePair
+) -> bool {
+    a.service_id == b.service_id && a.callable_id == b.callable_id
+}
+
+machine pair_binary_search(
+    items: @[DangerousExposurePair],
+    count: u64,
+    target: DangerousExposurePair,
+    lo: u64,
+    hi: u64,
+    rem: u64
+) -> bool
+    requires count <= items.length, hi <= count, lo <= hi
+    terminates by rem
+{
+    transition lo < hi && rem > 0 {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2;
+            transition lo <= mid && mid < hi {
+                true -> {
+                    let val: DangerousExposurePair = items[mid];
+                    match pair_eq(val, target) {
+                        true -> true,
+                        false ->
+                            match pair_less(val, target) {
+                                true -> pair_binary_search(items, count, target, mid + 1, hi, rem - 1),
+                                false -> pair_binary_search(items, count, target, lo, mid, rem - 1)
+                            }
+                    }
+                },
+                false -> false
+            }
+        },
+        false -> false
+    }
+}
+
+machine insert_sorted_pair_shift(
+    out: @mutable [DangerousExposurePair],
+    val: DangerousExposurePair,
+    idx: u64
+) -> u64
+    requires idx < out.length
+    terminates by idx
+{
+    transition idx > 0 {
+        true -> {
+            let prev: DangerousExposurePair = out[idx - 1];
+            match pair_less(val, prev) {
+                true -> {
+                    out[idx] = prev;
+                    insert_sorted_pair_shift(out, val, idx - 1)
+                },
+                false -> {
+                    out[idx] = val;
+                    idx
+                }
+            }
+        },
+        false -> {
+            out[0] = val;
+            0
+        }
+    }
+}
+
+machine map_dangerous_exposures_loop(
+    sorted_danger_services: @[u64],
+    danger_count: u64,
+    exposures: @[CallableServiceExposure],
+    idx: u64,
+    out_pairs: @mutable [DangerousExposurePair],
+    out_len: u64
+) -> u64
+    requires danger_count <= sorted_danger_services.length, idx <= exposures.length, out_len <= out_pairs.length
+    terminates by exposures.length - idx
+{
+    transition idx < exposures.length {
+        true -> {
+            let ex: CallableServiceExposure = exposures[idx];
+            let is_danger: bool = u64_binary_search(sorted_danger_services, danger_count, ex.service_id, 0, danger_count, danger_count);
+            match is_danger {
+                true -> {
+                    let pair: DangerousExposurePair = DangerousExposurePair { service_id: ex.service_id, callable_id: ex.callable_id };
+                    let dup: bool = pair_binary_search(out_pairs, out_len, pair, 0, out_len, out_len);
+                    match dup {
+                        true -> map_dangerous_exposures_loop(sorted_danger_services, danger_count, exposures, idx + 1, out_pairs, out_len),
+                        false -> {
+                            transition out_len < out_pairs.length {
+                                true -> {
+                                    let _pos: u64 = insert_sorted_pair_shift(out_pairs, pair, out_len);
+                                    map_dangerous_exposures_loop(sorted_danger_services, danger_count, exposures, idx + 1, out_pairs, out_len + 1)
+                                },
+                                false -> out_len
+                            }
+                        }
+                    }
+                },
+                false -> map_dangerous_exposures_loop(sorted_danger_services, danger_count, exposures, idx + 1, out_pairs, out_len)
+            }
+        },
+        false -> out_len
+    }
+}
+
+public machine collect_dangerous_service_exposures(
+    dangerous_services: @[u64],
+    exposures: @[CallableServiceExposure],
+    scratch_services: @mutable [u64],
+    out_pairs: @mutable [DangerousExposurePair]
+) -> u64 {
+    transition dangerous_services.length == 0 {
+        true -> 0,
+        false -> {
+            let unique_dangers: u64 = collect_unique_sorted_services_loop(dangerous_services, 0, scratch_services, 0);
+            map_dangerous_exposures_loop(scratch_services, unique_dangers, exposures, 0, out_pairs, 0)
+        }
+    }
+}
+
+// =========================================================================
+// 3. Native execution & binding validation (`policy.rs`, `native.rs`)
+// =========================================================================
+
+public machine classify_native_execution(
+    loads_native_image: bool,
+    executes_foreign_code: bool
+) -> u8 {
+    match loads_native_image {
+        true ->
+            match executes_foreign_code {
+                true -> NATIVE_EXEC_BOTH,
+                false -> NATIVE_EXEC_IMAGE_LOAD
+            },
+        false ->
+            match executes_foreign_code {
+                true -> NATIVE_EXEC_FOREIGN_UNSAFE,
+                false -> NATIVE_EXEC_NEITHER
+            }
+    }
+}
+
+public machine validate_native_binding(
+    app_kind: u8,
+    calling_plan_count: u64,
+    binding_kind: u8,
+    has_producer: bool
+) -> u8 {
+    match app_kind == NATIVE_APP_CONCRETE_WITH_ARGS && calling_plan_count != 1 {
+        true -> NATIVE_ERR_MISSING_CALLING_PLAN,
+        false ->
+            match binding_kind >= NATIVE_BIND_UNRECOGNIZED {
+                true -> NATIVE_ERR_UNRECOGNIZED_BINDING,
+                false ->
+                    match has_producer {
+                        true -> NATIVE_VALID_OK,
+                        false -> NATIVE_ERR_MISSING_PRODUCER
+                    }
+            }
+    }
+}
+
+machine count_matching_u64(
+    items: @[u64],
+    target: u64,
+    idx: u64,
+    acc: u64
+) -> u64
+    requires idx <= items.length, acc <= idx
+    ensures result <= items.length
+    terminates by items.length - idx
+{
+    transition idx < items.length {
+        true -> {
+            let next_acc: u64 = match items[idx] == target {
+                true -> acc + 1,
+                false -> acc
+            };
+            count_matching_u64(items, target, idx + 1, next_acc)
+        },
+        false -> acc
+    }
+}
+
+public machine count_native_execution_providers(
+    operation_callable: u64,
+    provider_row_requirements: @[u64],
+    native_binding_requirements: @[u64]
+) -> u64
+    requires provider_row_requirements.length <= 1000000, native_binding_requirements.length <= 1000000
+{
+    let p_count: u64 = count_matching_u64(provider_row_requirements, operation_callable, 0, 0);
+    let n_count: u64 = count_matching_u64(native_binding_requirements, operation_callable, 0, 0);
+    p_count + n_count
+}
+
+// =========================================================================
+// 4. Unsafe authority checks (`policy.rs::unsafe_authority`)
+// =========================================================================
+
+public machine unsafe_authority_is_empty(
+    uses_len: u64,
+    enabled_len: u64,
+    dependencies_len: u64
+) -> bool {
+    uses_len == 0 && enabled_len == 0 && dependencies_len == 0
+}
+
+machine contains_u64(
+    items: @[u64],
+    target: u64,
+    idx: u64
+) -> bool
+    requires idx <= items.length
+    terminates by items.length - idx
+{
+    transition idx < items.length {
+        true -> {
+            match items[idx] == target {
+                true -> true,
+                false -> contains_u64(items, target, idx + 1)
+            }
+        },
+        false -> false
+    }
+}
+
+machine all_targets_in_closure_loop(
+    edge_targets: @[u64],
+    closure_packages: @[u64],
+    idx: u64
+) -> bool
+    requires idx <= edge_targets.length
+    terminates by edge_targets.length - idx
+{
+    transition idx < edge_targets.length {
+        true -> {
+            match contains_u64(closure_packages, edge_targets[idx], 0) {
+                true -> all_targets_in_closure_loop(edge_targets, closure_packages, idx + 1),
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
+public machine validate_unsafe_dependency_edges(
+    edge_targets: @[u64],
+    closure_packages: @[u64]
+) -> bool {
+    all_targets_in_closure_loop(edge_targets, closure_packages, 0)
+}
+
+// =========================================================================
+// 5. Inspection target selection & progression (`inspect_packages.rs`)
+// =========================================================================
+
+machine copy_u64_slice(
+    src: @[u64],
+    dst: @mutable [u64],
+    idx: u64
+) -> u64
+    requires src.length <= dst.length, idx <= src.length
+    terminates by src.length - idx
+{
+    transition idx < src.length {
+        true -> {
+            dst[idx] = src[idx];
+            copy_u64_slice(src, dst, idx + 1)
+        },
+        false -> idx
+    }
+}
+
+machine sort_u64_insert_step(
+    items: @mutable [u64],
+    val: u64,
+    j: u64
+) -> u64
+    requires j < items.length
+    terminates by j
+{
+    transition j > 0 {
+        true -> {
+            let prev: u64 = items[j - 1];
+            match prev > val {
+                true -> {
+                    items[j] = prev;
+                    sort_u64_insert_step(items, val, j - 1)
+                },
+                false -> {
+                    items[j] = val;
+                    j
+                }
+            }
+        },
+        false -> {
+            items[0] = val;
+            0
+        }
+    }
+}
+
+machine sort_u64_loop(
+    items: @mutable [u64],
+    len: u64,
+    idx: u64
+) -> u64
+    requires len <= items.length, idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            let val: u64 = items[idx];
+            let _pos: u64 = sort_u64_insert_step(items, val, idx);
+            sort_u64_loop(items, len, idx + 1)
+        },
+        false -> idx
+    }
+}
+
+machine has_adjacent_duplicate_u64(
+    items: @[u64],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= items.length, idx <= len
+    terminates by len - idx
+{
+    transition len > 0 && idx < len - 1 {
+        true -> {
+            match items[idx] == items[idx + 1] {
+                true -> true,
+                false -> has_adjacent_duplicate_u64(items, len, idx + 1)
+            }
+        },
+        false -> false
+    }
+}
+
+machine all_present_in_accepted(
+    selected: @[u64],
+    len: u64,
+    accepted: @[u64],
+    idx: u64
+) -> bool
+    requires len <= selected.length, idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            match contains_u64(accepted, selected[idx], 0) {
+                true -> all_present_in_accepted(selected, len, accepted, idx + 1),
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
+machine sort_u64_if_needed(
+    items: @mutable [u64],
+    len: u64
+) -> u64
+    requires len <= items.length
+{
+    transition len > 1 {
+        true -> sort_u64_loop(items, len, 1),
+        false -> len
+    }
+}
+
+public machine select_inspection_targets(
+    requested: @[u64],
+    has_accepted_lock: bool,
+    accepted_targets: @[u64],
+    has_supported_host: bool,
+    host_target: u64,
+    out_targets: @mutable [u64]
+) -> TargetSelectionResult {
+    transition requested.length == 0 {
+        true -> {
+            match has_accepted_lock {
+                true -> {
+                    transition accepted_targets.length <= out_targets.length {
+                        true -> {
+                            let _copied: u64 = copy_u64_slice(accepted_targets, out_targets, 0);
+                            TargetSelectionResult { status: TARGET_SEL_OK, selected_len: accepted_targets.length }
+                        },
+                        false -> TargetSelectionResult { status: TARGET_SEL_BUFFER_TOO_SMALL, selected_len: 0 }
+                    }
+                },
+                false -> {
+                    match has_supported_host {
+                        true -> {
+                            transition out_targets.length >= 1 {
+                                true -> {
+                                    out_targets[0] = host_target;
+                                    TargetSelectionResult { status: TARGET_SEL_OK, selected_len: 1 }
+                                },
+                                false -> TargetSelectionResult { status: TARGET_SEL_BUFFER_TOO_SMALL, selected_len: 0 }
+                            }
+                        },
+                        false -> TargetSelectionResult { status: TARGET_SEL_UNSUPPORTED_HOST, selected_len: 0 }
+                    }
+                }
+            }
+        },
+        false -> {
+            transition requested.length <= out_targets.length {
+                true -> {
+                    let _copied: u64 = copy_u64_slice(requested, out_targets, 0);
+                    let len: u64 = requested.length;
+                    let _sorted: u64 = sort_u64_if_needed(out_targets, len);
+                    let has_dup: bool = match len > 1 {
+                        true -> has_adjacent_duplicate_u64(out_targets, len, 0),
+                        false -> false
+                    };
+                    match has_dup {
+                        true -> TargetSelectionResult { status: TARGET_SEL_DUPLICATE_TARGET, selected_len: 0 },
+                        false ->
+                            match has_accepted_lock {
+                                true ->
+                                    match all_present_in_accepted(out_targets, len, accepted_targets, 0) {
+                                        true -> TargetSelectionResult { status: TARGET_SEL_OK, selected_len: len },
+                                        false -> TargetSelectionResult { status: TARGET_SEL_MISSING_FROM_LOCK, selected_len: 0 }
+                                    },
+                                false -> TargetSelectionResult { status: TARGET_SEL_OK, selected_len: len }
+                            }
+                    }
+                },
+                false -> TargetSelectionResult { status: TARGET_SEL_BUFFER_TOO_SMALL, selected_len: 0 }
+            }
+        }
+    }
+}
+
+public machine check_next_inspection_target(
+    admitted_targets: @[u64],
+    completed_targets: u64,
+    next_target: u64
+) -> bool {
+    transition completed_targets < admitted_targets.length {
+        true -> {
+            admitted_targets[completed_targets] == next_target
+        },
+        false -> false
+    }
+}
+
+public machine check_inspection_finish(
+    completed_targets: u64,
+    admitted_len: u64,
+    files_unchanged: bool
+) -> u8 {
+    match completed_targets != admitted_len {
+        true -> FINISH_MISSING_TARGETS,
+        false ->
+            match files_unchanged {
+                true -> FINISH_OK,
+                false -> FINISH_FILES_CHANGED
+            }
+    }
+}
