@@ -51,6 +51,8 @@ pub(crate) struct CallRetargetWalk {
     visited: VisitedExpressions,
     expr_stack: Vec<ExpressionHandle>,
     assembly_blocks: Vec<arena::HandleSpan<StatementNode>>,
+    state_spans: Vec<arena::HandleSpan<StatementNode>>,
+    declaration_expressions: Vec<ExpressionHandle>,
 }
 
 /*
@@ -64,46 +66,54 @@ pub(crate) fn retarget_machine_calls(
     walk: &mut CallRetargetWalk,
     decide: &mut dyn FnMut(&CallSite<'_>) -> Option<SymbolHandle>,
 ) {
-    let Some((state_spans, declaration_expressions)) = program.machine(machine).map(|machine| {
-        let state_spans = program
-            .machine_state_handles(machine.states)
-            .iter()
-            .filter(|_| include_body)
-            .map(|handle| program.machine_state(*handle).statement_nodes)
-            .collect::<Vec<_>>();
-        let mut declaration_expressions = Vec::new();
-        append_contract_expressions(
-            program,
-            program.signature_contracts(machine.contracts),
-            &mut declaration_expressions,
-        );
-        declaration_expressions.extend(
-            program
-                .machine_trait_conformances(machine.satisfies)
-                .iter()
-                .map(|conformance| conformance.via_expression),
-        );
-        for state in program
-            .machine_state_handles(machine.states)
-            .iter()
-            .map(|handle| program.machine_state(*handle))
-        {
-            append_contract_expressions(
-                program,
-                program.signature_contracts(state.contracts),
-                &mut declaration_expressions,
-            );
-        }
-        (state_spans, declaration_expressions)
-    }) else {
+    walk.state_spans.clear();
+    walk.declaration_expressions.clear();
+    let Some(machine_row) = program.machine(machine) else {
         return;
     };
-    walk.visited.clear();
-    for expression in declaration_expressions {
-        retarget_expression(program, expression, decide, walk);
+    if include_body {
+        walk.state_spans.extend(
+            program
+                .machine_state_handles(machine_row.states)
+                .iter()
+                .map(|handle| program.machine_state(*handle).statement_nodes),
+        );
+    }
+    append_contract_expressions(
+        program,
+        program.signature_contracts(machine_row.contracts),
+        &mut walk.declaration_expressions,
+    );
+    walk.declaration_expressions.extend(
+        program
+            .machine_trait_conformances(machine_row.satisfies)
+            .iter()
+            .map(|conformance| conformance.via_expression),
+    );
+    for state in program
+        .machine_state_handles(machine_row.states)
+        .iter()
+        .map(|handle| program.machine_state(*handle))
+    {
+        append_contract_expressions(
+            program,
+            program.signature_contracts(state.contracts),
+            &mut walk.declaration_expressions,
+        );
     }
 
-    for statements in state_spans {
+    let declaration_count = walk.declaration_expressions.len();
+    if declaration_count > 0 {
+        walk.visited.clear();
+        for index in 0..declaration_count {
+            let expression = walk.declaration_expressions[index];
+            retarget_expression(program, expression, decide, walk);
+        }
+    }
+
+    let state_span_count = walk.state_spans.len();
+    for index in 0..state_span_count {
+        let statements = walk.state_spans[index];
         retarget_statement_span(program, statements, decide, walk, true);
     }
 }
@@ -121,7 +131,7 @@ pub(crate) fn retarget_signature_contract_calls(
     if program.tables.declarations.signature_contracts.len() <= first_contract {
         return;
     }
-    let mut expressions = Vec::new();
+    walk.declaration_expressions.clear();
     append_contract_expressions(
         program,
         program
@@ -130,10 +140,15 @@ pub(crate) fn retarget_signature_contract_calls(
             .signature_contracts
             .iter_from(first_contract)
             .map(|(_, contract)| contract),
-        &mut expressions,
+        &mut walk.declaration_expressions,
     );
+    let expression_count = walk.declaration_expressions.len();
+    if expression_count == 0 {
+        return;
+    }
     walk.visited.clear();
-    for expression in expressions {
+    for index in 0..expression_count {
+        let expression = walk.declaration_expressions[index];
         retarget_expression(program, expression, decide, walk);
     }
 }

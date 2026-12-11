@@ -240,6 +240,8 @@ pub(super) fn bind(
         return Ok(());
     }
     let members = Members::collect(program);
+    let mut resolved = Vec::new();
+    let mut active = Vec::new();
     for (expression, static_application) in name_static_applications {
         let Some(mut argument) = program
             .tables
@@ -250,7 +252,8 @@ pub(super) fn bind(
         else {
             continue;
         };
-        let mut resolved = Vec::new();
+        resolved.clear();
+        active.clear();
         let result = bind_argument(
             &mut argument,
             None,
@@ -258,7 +261,7 @@ pub(super) fn bind(
             &program.symbols,
             &mut program.tables.bodies.expressions,
             &mut resolved,
-            &mut Vec::new(),
+            &mut active,
         );
         if let Some(slot) = program
             .tables
@@ -269,19 +272,21 @@ pub(super) fn bind(
             *slot = argument;
         }
         result?;
-        let table = &program.tables.bodies.expressions;
-        let occurrences = table
-            .authored_selection_occurrences(expression)
-            .collect::<Vec<_>>();
-        let exposure = table.authored_expression_exposure(expression);
-        let partition = table.compiler_selection_partition(expression);
-        super::authored_selections::finalize_normalized_static_operands(
-            program,
-            &occurrences,
-            exposure,
-            partition,
-            &resolved,
-        )?;
+        if !resolved.is_empty() {
+            let table = &program.tables.bodies.expressions;
+            let occurrences = table
+                .authored_selection_occurrences(expression)
+                .collect::<Vec<_>>();
+            let exposure = table.authored_expression_exposure(expression);
+            let partition = table.compiler_selection_partition(expression);
+            super::authored_selections::finalize_normalized_static_operands(
+                program,
+                &occurrences,
+                exposure,
+                partition,
+                &resolved,
+            )?;
+        }
     }
     for expression in expressions {
         let ExpressionNode::Call(call) =
@@ -290,13 +295,14 @@ pub(super) fn bind(
             continue;
         };
         let mut arguments = std::mem::take(&mut call.machine_arguments);
-        let mut resolved = Vec::new();
+        resolved.clear();
         let result = bind_arguments(
             &mut arguments,
             &members,
             &program.symbols,
             &mut program.tables.bodies.expressions,
             &mut resolved,
+            &mut active,
         );
         if result.is_ok() {
             prepare_requirement_selections(program, &mut arguments)?;
@@ -307,19 +313,21 @@ pub(super) fn bind(
             call.machine_arguments = arguments;
         }
         result?;
-        let table = &program.tables.bodies.expressions;
-        let occurrences = table
-            .authored_selection_occurrences(expression)
-            .collect::<Vec<_>>();
-        let exposure = table.authored_expression_exposure(expression);
-        let partition = table.compiler_selection_partition(expression);
-        super::authored_selections::finalize_normalized_static_operands(
-            program,
-            &occurrences,
-            exposure,
-            partition,
-            &resolved,
-        )?;
+        if !resolved.is_empty() {
+            let table = &program.tables.bodies.expressions;
+            let occurrences = table
+                .authored_selection_occurrences(expression)
+                .collect::<Vec<_>>();
+            let exposure = table.authored_expression_exposure(expression);
+            let partition = table.compiler_selection_partition(expression);
+            super::authored_selections::finalize_normalized_static_operands(
+                program,
+                &occurrences,
+                exposure,
+                partition,
+                &resolved,
+            )?;
+        }
     }
     for statement in statements {
         let Statement::Call(call) = program
@@ -331,18 +339,19 @@ pub(super) fn bind(
             continue;
         };
         let mut arguments = std::mem::take(&mut call.machine_arguments);
-        let occurrences = call.authored_static_argument_selections.to_vec();
-        let mut resolved = Vec::new();
+        resolved.clear();
         let result = bind_arguments(
             &mut arguments,
             &members,
             &program.symbols,
             &mut program.tables.bodies.expressions,
             &mut resolved,
+            &mut active,
         );
         if result.is_ok() {
             prepare_requirement_selections(program, &mut arguments)?;
         }
+        let mut occurrences = Vec::new();
         if let Statement::Call(call) = program
             .tables
             .declarations
@@ -350,15 +359,20 @@ pub(super) fn bind(
             .get_mut(statement)
         {
             call.machine_arguments = arguments;
+            if result.is_ok() && !resolved.is_empty() {
+                occurrences = call.authored_static_argument_selections.to_vec();
+            }
         }
         result?;
-        super::authored_selections::finalize_normalized_static_operands(
-            program,
-            &occurrences,
-            None,
-            None,
-            &resolved,
-        )?;
+        if !resolved.is_empty() {
+            super::authored_selections::finalize_normalized_static_operands(
+                program,
+                &occurrences,
+                None,
+                None,
+                &resolved,
+            )?;
+        }
     }
     if has_new_data_cleanups {
         let mut result = Ok(());
@@ -374,14 +388,16 @@ pub(super) fn bind(
             if result.is_ok()
                 && let Some(argument) = &mut data.cleanup_selection
             {
+                resolved.clear();
+                active.clear();
                 result = bind_argument(
                     argument,
                     None,
                     &members,
                     symbols,
                     table,
-                    &mut Vec::new(),
-                    &mut Vec::new(),
+                    &mut resolved,
+                    &mut active,
                 );
             }
         });
@@ -406,14 +422,16 @@ pub(super) fn bind(
                 if result.is_err() {
                     break;
                 }
+                resolved.clear();
+                active.clear();
                 result = bind_argument(
                     argument,
                     None,
                     &members,
                     symbols,
                     table,
-                    &mut Vec::new(),
-                    &mut Vec::new(),
+                    &mut resolved,
+                    &mut active,
                 );
             }
         });
@@ -454,18 +472,11 @@ fn bind_arguments(
     symbols: &SymbolTable,
     table: &mut ExpressionTable,
     resolved: &mut Vec<ResolvedStaticOperand>,
+    active: &mut Vec<arena::Handle<StaticMachineArgument>>,
 ) -> Result<(), Diagnostic> {
-    let mut active = Vec::new();
+    active.clear();
     for argument in arguments {
-        bind_argument(
-            argument,
-            None,
-            members,
-            symbols,
-            table,
-            resolved,
-            &mut active,
-        )?;
+        bind_argument(argument, None, members, symbols, table, resolved, active)?;
     }
     Ok(())
 }
@@ -595,32 +606,44 @@ fn prepare_requirement_selections(
             argument.signature_free_requirement = None;
             continue;
         }
-        let mut path = argument.path.to_vec();
-        let mut current = &*argument;
-        while let Some(application) = &current.application
-            && application.member.is_valid()
-        {
-            current = program
-                .tables
-                .bodies
-                .expressions
-                .static_member(application.member)
-                .ok_or_else(|| {
-                    Diagnostic::error("static member lost its receiving expression table")
-                        .with_refusal_kind(
-                            diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
-                        )
-                })?;
-            path.extend_from_slice(&current.path);
-        }
-        argument.signature_free_requirement = Some(
+        let has_chained_member = argument
+            .application
+            .as_ref()
+            .is_some_and(|application| application.member.is_valid());
+        let resolved_requirement = if !has_chained_member {
+            super::signature_free_requirements::resolve_signature_free_requirement(
+                program,
+                &argument.path,
+            )
+        } else {
+            let mut path = argument.path.to_vec();
+            let mut current = &*argument;
+            while let Some(application) = &current.application
+                && application.member.is_valid()
+            {
+                current = program
+                    .tables
+                    .bodies
+                    .expressions
+                    .static_member(application.member)
+                    .ok_or_else(|| {
+                        Diagnostic::error("static member lost its receiving expression table")
+                            .with_refusal_kind(
+                                diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
+                            )
+                    })?;
+                path.extend_from_slice(&current.path);
+            }
             super::signature_free_requirements::resolve_signature_free_requirement(program, &path)
-                .map(|selected| ResolvedSignatureFreeRequirement {
+        };
+        argument.signature_free_requirement =
+            Some(
+                resolved_requirement.map(|selected| ResolvedSignatureFreeRequirement {
                     trait_definition: selected.trait_definition.symbol,
                     declaring_trait: selected.declaring_trait.symbol,
                     requirement: selected.requirement.symbol,
                 }),
-        );
+            );
         if let Some(application) = &mut argument.application {
             prepare_requirement_selections(program, &mut application.arguments)?;
         }

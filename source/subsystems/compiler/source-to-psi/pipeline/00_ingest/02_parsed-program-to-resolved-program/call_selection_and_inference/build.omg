@@ -1,0 +1,8 @@
+use call_selection_and_inference_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage02_call_selection_and_inference" };
+    _ = builder.tests.group::<|call_selection_and_inference_test|::Stage02CallSelectionAndInferenceTests::run>();
+}

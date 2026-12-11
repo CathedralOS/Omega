@@ -1,0 +1,610 @@
+// Stage 02 static argument binding and callable parameter work-list inference.
+// Mirrors static_arguments.rs and callable_inference.rs in 02_syntax-trees-to-symbol-resolved-trees.
+
+public const STATIC_SELECTION_ABSENT: u32 = 4294967295u32;
+
+public const MEMBER_LOOKUP_NOT_FOUND: u32 = 0u32;
+public const MEMBER_LOOKUP_UNIQUE_COMPLETE: u32 = 1u32;
+public const MEMBER_LOOKUP_UNIQUE_INCOMPLETE: u32 = 2u32;
+public const MEMBER_LOOKUP_AMBIGUOUS: u32 = 3u32;
+
+public const STATIC_BIND_OK: u32 = 0u32;
+public const STATIC_BIND_NOT_VISIBLE: u32 = 1u32;
+public const STATIC_BIND_CYCLIC_GRAPH: u32 = 2u32;
+public const STATIC_BIND_MEMBER_ERROR: u32 = 3u32;
+
+public const CONTRACT_KIND_INFERRED: u32 = 0u32;
+public const CONTRACT_KIND_NOMINAL: u32 = 1u32;
+public const CONTRACT_KIND_STRUCTURAL: u32 = 2u32;
+public const CONTRACT_KIND_REQUIREMENT_IDENTITY: u32 = 3u32;
+
+public const INFERENCE_OK: u32 = 0u32;
+public const INFERENCE_CONFLICTING_NOMINAL_ROUTE: u32 = 1u32;
+public const INFERENCE_MIXED_NOMINAL_AND_STRUCTURAL: u32 = 2u32;
+public const INFERENCE_UNRESOLVED_CYCLE_OR_MISSING_ORIGIN: u32 = 3u32;
+public const INFERENCE_INVALID_REQUIREMENT_IDENTITY_ORIGIN: u32 = 4u32;
+
+// Sorted by `(owner_symbol, member_name_hash)` ascending for O(log M) binary search.
+public data ConformanceMemberCatalogRow [copy] {
+    owner_symbol: u32;
+    member_name_hash: u64;
+    realization_machine_symbol: u32;
+    realization_entry_symbol: u32;
+    is_complete: bool;
+    is_ambiguous: bool;
+    is_visible_from_use: bool;
+}
+
+public data ConformanceMemberLookupResult [copy] {
+    status: u32;
+    realization_machine_symbol: u32;
+    realization_entry_symbol: u32;
+    is_visible_from_use: bool;
+}
+
+public data StaticOperandNode [copy] {
+    existing_symbol: u32;
+    has_type_or_const_or_projection: bool;
+    owner_conformance_symbol: u32;
+    member_name_hash: u64;
+    is_source_backed: bool;
+    applied_member_node: u32;
+}
+
+public data StaticArgumentBindResult [copy] {
+    status: u32;
+    failing_node_index: u32;
+    resolved_source_backed_count: u32;
+}
+
+public data CallableParameterContractRow [copy] {
+    contract_kind: u32;
+    nominal_trait_symbol: u32;
+    nominal_requirement_symbol: u32;
+    nominal_arguments_hash: u64;
+    structural_shape_hash: u64;
+    nested_parameter_start: u32;
+    nested_parameter_count: u32;
+}
+
+public data CallableForwardingUseRow [copy] {
+    receiving_parameter_index: u32;
+    forwarded_parameter_index: u32;
+    substituted_arguments_hash: u64;
+}
+
+public data CallableInferenceSummary [copy] {
+    outcome_kind: u32;
+    failing_parameter_index: u32;
+    resolved_count: u32;
+}
+
+data PassOutcome [copy] {
+    outcome_kind: u32;
+    failing_parameter_index: u32;
+    resolved_in_pass: u64;
+}
+
+machine clamp_u64_to_u32(
+    value: u64
+) -> u32 {
+    match value <= 4294967295u64 {
+        true -> value as u32,
+        false -> 4294967295u32
+    }
+}
+
+// Mirrors static_arguments.rs::Members::in_owner via O(log M) binary search.
+public machine lookup_conformance_member(
+    catalog: @[ConformanceMemberCatalogRow],
+    owner_symbol: u32,
+    member_name_hash: u64
+) -> ConformanceMemberLookupResult
+    terminates?
+{
+    binary_search_loop(catalog, owner_symbol, member_name_hash, 0u64, catalog.length)
+
+    machine binary_search_loop(
+        rows: @[ConformanceMemberCatalogRow],
+        target_owner: u32,
+        target_name_hash: u64,
+        low: u64,
+        high: u64
+    ) -> ConformanceMemberLookupResult
+        terminates?
+    {
+        transition low >= high {
+            true ->
+                ConformanceMemberLookupResult {
+                    status: MEMBER_LOOKUP_NOT_FOUND,
+                    realization_machine_symbol: STATIC_SELECTION_ABSENT,
+                    realization_entry_symbol: STATIC_SELECTION_ABSENT,
+                    is_visible_from_use: false
+                },
+            false -> {
+                let middle: u64 = low +% ((high -% low) >> 1u64);
+                transition middle >= rows.length {
+                    true ->
+                        ConformanceMemberLookupResult {
+                            status: MEMBER_LOOKUP_NOT_FOUND,
+                            realization_machine_symbol: STATIC_SELECTION_ABSENT,
+                            realization_entry_symbol: STATIC_SELECTION_ABSENT,
+                            is_visible_from_use: false
+                        },
+                    false -> {
+                        let row: ConformanceMemberCatalogRow = rows[middle];
+                        let is_less: bool = row.owner_symbol < target_owner || (row.owner_symbol == target_owner && row.member_name_hash < target_name_hash);
+                        transition is_less {
+                            true -> binary_search_loop(rows, target_owner, target_name_hash, middle +% 1u64, high),
+                            false -> {
+                                let is_equal: bool = row.owner_symbol == target_owner && row.member_name_hash == target_name_hash;
+                                transition !is_equal {
+                                    true -> binary_search_loop(rows, target_owner, target_name_hash, low, middle),
+                                    false -> {
+                                        let status: u32 = match row.is_ambiguous {
+                                            true -> MEMBER_LOOKUP_AMBIGUOUS,
+                                            false ->
+                                                match row.is_complete {
+                                                    true -> MEMBER_LOOKUP_UNIQUE_COMPLETE,
+                                                    false -> MEMBER_LOOKUP_UNIQUE_INCOMPLETE
+                                                }
+                                        };
+                                        ConformanceMemberLookupResult {
+                                            status: status,
+                                            realization_machine_symbol: row.realization_machine_symbol,
+                                            realization_entry_symbol: row.realization_entry_symbol,
+                                            is_visible_from_use: row.is_visible_from_use
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors static_arguments.rs::bind_argument with iterative cycle detection
+// over chained static member applications and zero redundant allocations.
+public machine bind_static_operand_chain(
+    catalog: @[ConformanceMemberCatalogRow],
+    operands: @mutable [StaticOperandNode],
+    root_operand_index: u32,
+    active_bitmap: @mutable [u64],
+    resolved_entries_out: @mutable [u32]
+) -> StaticArgumentBindResult
+    terminates?
+{
+    clear_bitmap(active_bitmap, 0u64);
+    walk_chain(catalog, operands, root_operand_index, active_bitmap, resolved_entries_out, 0u64)
+
+    machine clear_bitmap(
+        bitmap: @mutable [u64],
+        word_index: u64
+    )
+        terminates?
+    {
+        transition word_index >= bitmap.length {
+            true -> {
+            },
+            false -> {
+                bitmap[word_index] = 0u64;
+                clear_bitmap(bitmap, word_index +% 1u64)
+            }
+        }
+    }
+
+    machine walk_chain(
+        member_catalog: @[ConformanceMemberCatalogRow],
+        operand_table: @mutable [StaticOperandNode],
+        current_index: u32,
+        active: @mutable [u64],
+        resolved_out: @mutable [u32],
+        resolved_count: u64
+    ) -> StaticArgumentBindResult
+        terminates?
+    {
+        let current_slot: u64 = current_index as u64;
+        transition current_index == STATIC_SELECTION_ABSENT || current_slot >= operand_table.length {
+            true ->
+                StaticArgumentBindResult {
+                    status: STATIC_BIND_OK,
+                    failing_node_index: STATIC_SELECTION_ABSENT,
+                    resolved_source_backed_count: clamp_u64_to_u32(resolved_count)
+                },
+            false -> {
+                let word_index: u64 = current_slot >> 6u64;
+                let bit_mask: u64 = 1u64 << (current_slot & 63u64);
+                let is_cycle: bool = match word_index >= active.length {
+                    true -> false,
+                    false -> (active[word_index] & bit_mask) != 0u64
+                };
+                transition is_cycle {
+                    true -> StaticArgumentBindResult {
+                            status: STATIC_BIND_CYCLIC_GRAPH,
+                            failing_node_index: current_index,
+                            resolved_source_backed_count: 0u32
+                        },
+                    false -> {
+                        match word_index < active.length {
+                            true -> {
+                                active[word_index] = active[word_index] | bit_mask;
+                            },
+                            false -> {
+                            }
+                        };
+                        let node: StaticOperandNode = operand_table[current_slot];
+                        transition node.has_type_or_const_or_projection {
+                            true ->
+                                StaticArgumentBindResult {
+                                    status: STATIC_BIND_OK,
+                                    failing_node_index: STATIC_SELECTION_ABSENT,
+                                    resolved_source_backed_count: clamp_u64_to_u32(resolved_count)
+                                },
+                            false -> {
+                                transition node.existing_symbol != STATIC_SELECTION_ABSENT || node.owner_conformance_symbol == STATIC_SELECTION_ABSENT {
+                                    true -> walk_chain(member_catalog, operand_table, node.applied_member_node, active, resolved_out, resolved_count),
+                                    false -> {
+                                        let lookup: ConformanceMemberLookupResult = lookup_conformance_member(
+                                            member_catalog,
+                                            node.owner_conformance_symbol,
+                                            node.member_name_hash
+                                        );
+                                        transition lookup.status != MEMBER_LOOKUP_UNIQUE_COMPLETE {
+                                            true ->
+                                                StaticArgumentBindResult {
+                                                    status: STATIC_BIND_MEMBER_ERROR,
+                                                    failing_node_index: current_index,
+                                                    resolved_source_backed_count: 0u32
+                                                },
+                                            false -> {
+                                                transition !lookup.is_visible_from_use {
+                                                    true ->
+                                                        StaticArgumentBindResult {
+                                                            status: STATIC_BIND_NOT_VISIBLE,
+                                                            failing_node_index: current_index,
+                                                            resolved_source_backed_count: 0u32
+                                                        },
+                                                    false -> {
+                                                        operand_table[current_slot] = StaticOperandNode {
+                                                            existing_symbol: lookup.realization_entry_symbol,
+                                                            has_type_or_const_or_projection: node.has_type_or_const_or_projection,
+                                                            owner_conformance_symbol: node.owner_conformance_symbol,
+                                                            member_name_hash: node.member_name_hash,
+                                                            is_source_backed: node.is_source_backed,
+                                                            applied_member_node: node.applied_member_node
+                                                        };
+                                                        let next_resolved: u64 = match node.is_source_backed && resolved_count < resolved_out.length {
+                                                            true -> {
+                                                                resolved_out[resolved_count] = lookup.realization_entry_symbol;
+                                                                resolved_count +% 1u64
+                                                            },
+                                                            false -> resolved_count
+                                                        };
+                                                        walk_chain(member_catalog, operand_table, node.applied_member_node, active, resolved_out, next_resolved)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors callable_inference.rs::has_pending_contract_parameter + infer work-list.
+// Propagates complete originating nominal/structural contracts through forwarding
+// call uses until fixed point, rejecting conflicting routes and unresolved cycles.
+public machine infer_callable_parameters(
+    parameters: @mutable [CallableParameterContractRow],
+    nested_parameter_indices: @[u32],
+    uses: @[CallableForwardingUseRow],
+    visited_bitmap: @mutable [u64],
+    visit_stack: @mutable [u32]
+) -> CallableInferenceSummary
+    terminates?
+{
+    let max_rounds: u64 = uses.length +% 1u64;
+    propagate_rounds(parameters, nested_parameter_indices, uses, visited_bitmap, visit_stack, 0u64, max_rounds, 0u64)
+
+    machine clear_bitmap(
+        bitmap: @mutable [u64],
+        word_index: u64
+    )
+        terminates?
+    {
+        transition word_index >= bitmap.length {
+            true -> {
+            },
+            false -> {
+                bitmap[word_index] = 0u64;
+                clear_bitmap(bitmap, word_index +% 1u64)
+            }
+        }
+    }
+
+    machine push_nested_parameters(
+        nested: @[u32],
+        nested_index: u64,
+        nested_end: u64,
+        stack: @mutable [u32],
+        stack_depth: u64
+    ) -> u64
+        terminates?
+    {
+        transition nested_index >= nested_end || nested_index >= nested.length {
+            true -> stack_depth,
+            false -> {
+                let next_depth: u64 = match stack_depth < stack.length {
+                    true -> {
+                        stack[stack_depth] = nested[nested_index];
+                        stack_depth +% 1u64
+                    },
+                    false -> stack_depth
+                };
+                push_nested_parameters(nested, nested_index +% 1u64, nested_end, stack, next_depth)
+            }
+        }
+    }
+
+    machine has_pending_contract_parameter(
+        parameter_table: @[CallableParameterContractRow],
+        nested: @[u32],
+        root_parameter: u32,
+        visited: @mutable [u64],
+        stack: @mutable [u32]
+    ) -> bool
+        terminates?
+    {
+        clear_bitmap(visited, 0u64);
+        transition stack.length == 0u64 {
+            true -> false,
+            false -> {
+                stack[0u64] = root_parameter;
+                check_stack(parameter_table, nested, visited, stack, 1u64)
+            }
+        }
+
+        machine check_stack(
+            table: @[CallableParameterContractRow],
+            nested_table: @[u32],
+            seen: @mutable [u64],
+            work: @mutable [u32],
+            stack_depth: u64
+        ) -> bool
+            terminates?
+        {
+            transition stack_depth == 0u64 {
+                true -> false,
+                false -> {
+                    let top_slot: u64 = stack_depth - 1u64;
+                    transition top_slot >= work.length {
+                        true -> false,
+                        false -> {
+                            let current: u32 = work[top_slot];
+                            let slot: u64 = current as u64;
+                            transition slot >= table.length {
+                                true -> check_stack(table, nested_table, seen, work, top_slot),
+                                false -> {
+                                    let word_index: u64 = slot >> 6u64;
+                                    let bit_mask: u64 = 1u64 << (slot & 63u64);
+                                    let already_seen: bool = match word_index >= seen.length {
+                                        true -> true,
+                                        false -> (seen[word_index] & bit_mask) != 0u64
+                                    };
+                                    transition already_seen {
+                                        true -> check_stack(table, nested_table, seen, work, top_slot),
+                                        false -> {
+                                            seen[word_index] = seen[word_index] | bit_mask;
+                                            let row: CallableParameterContractRow = table[slot];
+                                            transition row.contract_kind == CONTRACT_KIND_INFERRED {
+                                                true -> true,
+                                                false -> {
+                                                    let next_depth: u64 = match row.contract_kind == CONTRACT_KIND_STRUCTURAL {
+                                                        true -> {
+                                                            let nested_start: u64 = row.nested_parameter_start as u64;
+                                                            let nested_end: u64 = nested_start +% (row.nested_parameter_count as u64);
+                                                            push_nested_parameters(nested_table, nested_start, nested_end, work, top_slot)
+                                                        },
+                                                        false -> top_slot
+                                                    };
+                                                    check_stack(table, nested_table, seen, work, next_depth)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine run_use_pass(
+        parameter_table: @mutable [CallableParameterContractRow],
+        nested: @[u32],
+        use_table: @[CallableForwardingUseRow],
+        use_index: u64,
+        visited: @mutable [u64],
+        stack: @mutable [u32],
+        resolved_in_pass: u64
+    ) -> PassOutcome
+        terminates?
+    {
+        transition use_index >= use_table.length {
+            true -> PassOutcome {
+                    outcome_kind: INFERENCE_OK,
+                    failing_parameter_index: STATIC_SELECTION_ABSENT,
+                    resolved_in_pass: resolved_in_pass
+                },
+            false -> {
+                let usage: CallableForwardingUseRow = use_table[use_index];
+                let receiving_slot: u64 = usage.receiving_parameter_index as u64;
+                let forwarded_slot: u64 = usage.forwarded_parameter_index as u64;
+                transition receiving_slot >= parameter_table.length || forwarded_slot >= parameter_table.length {
+                    true -> run_use_pass(parameter_table, nested, use_table, use_index +% 1u64, visited, stack, resolved_in_pass),
+                    false -> {
+                        let receiving_pending: bool = has_pending_contract_parameter(parameter_table, nested, usage.receiving_parameter_index, visited, stack);
+                        transition receiving_pending {
+                            true -> run_use_pass(parameter_table, nested, use_table, use_index +% 1u64, visited, stack, resolved_in_pass),
+                            false -> {
+                                let receiving: CallableParameterContractRow = parameter_table[receiving_slot];
+                                transition receiving.contract_kind == CONTRACT_KIND_REQUIREMENT_IDENTITY {
+                                    true ->
+                                        PassOutcome {
+                                            outcome_kind: INFERENCE_INVALID_REQUIREMENT_IDENTITY_ORIGIN,
+                                            failing_parameter_index: usage.forwarded_parameter_index,
+                                            resolved_in_pass: 0u64
+                                        },
+                                    false -> {
+                                        let destination: CallableParameterContractRow = parameter_table[forwarded_slot];
+                                        transition destination.contract_kind == CONTRACT_KIND_INFERRED {
+                                            true -> {
+                                                parameter_table[forwarded_slot] = CallableParameterContractRow {
+                                                    contract_kind: receiving.contract_kind,
+                                                    nominal_trait_symbol: receiving.nominal_trait_symbol,
+                                                    nominal_requirement_symbol: receiving.nominal_requirement_symbol,
+                                                    nominal_arguments_hash: usage.substituted_arguments_hash,
+                                                    structural_shape_hash: receiving.structural_shape_hash,
+                                                    nested_parameter_start: destination.nested_parameter_start,
+                                                    nested_parameter_count: destination.nested_parameter_count
+                                                };
+                                                run_use_pass(parameter_table, nested, use_table, use_index +% 1u64, visited, stack, resolved_in_pass +% 1u64)
+                                            },
+                                            false -> {
+                                                transition destination.contract_kind != receiving.contract_kind {
+                                                    true ->
+                                                        PassOutcome {
+                                                            outcome_kind: INFERENCE_MIXED_NOMINAL_AND_STRUCTURAL,
+                                                            failing_parameter_index: usage.forwarded_parameter_index,
+                                                            resolved_in_pass: 0u64
+                                                        },
+                                                    false -> {
+                                                        let nominal_conflict: bool = destination.contract_kind == CONTRACT_KIND_NOMINAL && (destination.nominal_trait_symbol != receiving.nominal_trait_symbol
+                                                            || destination.nominal_requirement_symbol != receiving.nominal_requirement_symbol
+                                                            || destination.nominal_arguments_hash != usage.substituted_arguments_hash);
+                                                        transition nominal_conflict {
+                                                            true ->
+                                                                PassOutcome {
+                                                                    outcome_kind: INFERENCE_CONFLICTING_NOMINAL_ROUTE,
+                                                                    failing_parameter_index: usage.forwarded_parameter_index,
+                                                                    resolved_in_pass: 0u64
+                                                                },
+                                                            false ->
+                                                                run_use_pass(
+                                                                    parameter_table,
+                                                                    nested,
+                                                                    use_table,
+                                                                    use_index +% 1u64,
+                                                                    visited,
+                                                                    stack,
+                                                                    resolved_in_pass
+                                                                )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_remaining_inferred(
+        parameter_table: @[CallableParameterContractRow],
+        parameter_index: u64
+    ) -> u32
+        terminates?
+    {
+        transition parameter_index >= parameter_table.length {
+            true -> STATIC_SELECTION_ABSENT,
+            false -> {
+                transition parameter_table[parameter_index].contract_kind == CONTRACT_KIND_INFERRED {
+                    true -> clamp_u64_to_u32(parameter_index),
+                    false -> find_remaining_inferred(parameter_table, parameter_index +% 1u64)
+                }
+            }
+        }
+    }
+
+    machine propagate_rounds(
+        parameter_table: @mutable [CallableParameterContractRow],
+        nested: @[u32],
+        use_table: @[CallableForwardingUseRow],
+        visited: @mutable [u64],
+        stack: @mutable [u32],
+        round_index: u64,
+        round_limit: u64,
+        total_resolved: u64
+    ) -> CallableInferenceSummary
+        terminates?
+    {
+        transition round_index >= round_limit {
+            true -> {
+                let remaining: u32 = find_remaining_inferred(parameter_table, 0u64);
+                match remaining != STATIC_SELECTION_ABSENT {
+                    true ->
+                        CallableInferenceSummary {
+                            outcome_kind: INFERENCE_UNRESOLVED_CYCLE_OR_MISSING_ORIGIN,
+                            failing_parameter_index: remaining,
+                            resolved_count: clamp_u64_to_u32(total_resolved)
+                        },
+                    false ->
+                        CallableInferenceSummary {
+                            outcome_kind: INFERENCE_OK,
+                            failing_parameter_index: STATIC_SELECTION_ABSENT,
+                            resolved_count: clamp_u64_to_u32(total_resolved)
+                        }
+                }
+            },
+            false -> {
+                let pass: PassOutcome = run_use_pass(parameter_table, nested, use_table, 0u64, visited, stack, 0u64);
+                transition pass.outcome_kind != INFERENCE_OK {
+                    true ->
+                        CallableInferenceSummary {
+                            outcome_kind: pass.outcome_kind,
+                            failing_parameter_index: pass.failing_parameter_index,
+                            resolved_count: clamp_u64_to_u32(total_resolved)
+                        },
+                    false -> {
+                        let updated_total: u64 = total_resolved +% pass.resolved_in_pass;
+                        transition pass.resolved_in_pass == 0u64 {
+                            true -> {
+                                let remaining: u32 = find_remaining_inferred(parameter_table, 0u64);
+                                match remaining != STATIC_SELECTION_ABSENT {
+                                    true ->
+                                        CallableInferenceSummary {
+                                            outcome_kind: INFERENCE_UNRESOLVED_CYCLE_OR_MISSING_ORIGIN,
+                                            failing_parameter_index: remaining,
+                                            resolved_count: clamp_u64_to_u32(updated_total)
+                                        },
+                                    false ->
+                                        CallableInferenceSummary {
+                                            outcome_kind: INFERENCE_OK,
+                                            failing_parameter_index: STATIC_SELECTION_ABSENT,
+                                            resolved_count: clamp_u64_to_u32(updated_total)
+                                        }
+                                }
+                            },
+                            false -> propagate_rounds(parameter_table, nested, use_table, visited, stack, round_index +% 1u64, round_limit, updated_total)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
