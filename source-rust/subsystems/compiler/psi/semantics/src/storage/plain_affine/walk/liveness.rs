@@ -84,7 +84,9 @@ pub(super) fn reference_backing_uses(
             }
         }
     }
-    local_formations.sort_unstable_by_key(|(op_id, _)| *op_id);
+    if local_formations.len() > 1 {
+        local_formations.sort_unstable_by_key(|(op_id, _)| *op_id);
+    }
     let mut uses = std::collections::BTreeMap::new();
     let mut templates_by_root: Vec<
         Option<Option<&crate::descriptor_lifetimes::locations::SlotInventoryTemplate>>,
@@ -285,8 +287,10 @@ pub(super) fn reference_backing_uses(
         }
     }
     for roots in uses.values_mut() {
-        roots.sort_unstable();
-        roots.dedup();
+        if roots.len() > 1 {
+            roots.sort_unstable();
+            roots.dedup();
+        }
     }
     Ok(uses)
 }
@@ -338,8 +342,10 @@ pub(super) fn live_entries(
                 });
                 let names = incoming.storage_names(*block, place);
                 let mut roots: Vec<_> = names.captured_roots().collect();
-                roots.sort_unstable();
-                roots.dedup();
+                if roots.len() > 1 {
+                    roots.sort_unstable();
+                    roots.dedup();
+                }
                 roots
             });
             for &root in roots.iter() {
@@ -380,12 +386,14 @@ pub(super) fn live_entries(
         }
         let end = u32::try_from(block.operations.len())
             .map_err(|_| Error::malformed("reference observation position overflows"))?;
-        for &root in reference_backing
-            .get(&(block.id, end))
-            .into_iter()
-            .flatten()
-        {
-            observe(before, root)?;
+        if !reference_backing.is_empty() {
+            for &root in reference_backing
+                .get(&(block.id, end))
+                .into_iter()
+                .flatten()
+            {
+                observe(before, root)?;
+            }
         }
         for (position, operation) in block.operations.iter().enumerate().rev() {
             if let Some(result) = operation.result.as_structural() {
@@ -407,12 +415,14 @@ pub(super) fn live_entries(
             // child still runs. The final verifier reads emitted uses.
             let position = u32::try_from(position)
                 .map_err(|_| Error::malformed("reference end position overflows"))?;
-            for &root in reference_backing
-                .get(&(block.id, position))
-                .into_iter()
-                .flatten()
-            {
-                observe(before, root)?;
+            if !reference_backing.is_empty() {
+                for &root in reference_backing
+                    .get(&(block.id, position))
+                    .into_iter()
+                    .flatten()
+                {
+                    observe(before, root)?;
+                }
             }
             for candidate in reference_candidates
                 .and_then(|candidates| candidates.get(&(block.id, position)))
@@ -451,16 +461,30 @@ pub(super) fn live_entries(
     while let Some(block) = work.pop_front() {
         queued[block] = false;
         let transfer = &transfers[block];
-        let mut before = IdSet::new();
-        for &target in &transfer.successors {
-            before.union_with(&live[target]);
-        }
-        for &place in &transfer.definitions {
-            before.remove(place);
-        }
-        before.union_with(&transfer.uses);
-        if live[block] != before {
-            live[block] = before;
+        let changed = if transfer.successors.is_empty() {
+            if live[block] != transfer.uses {
+                live[block] = transfer.uses.clone();
+                true
+            } else {
+                false
+            }
+        } else {
+            let mut before = IdSet::new();
+            for &target in &transfer.successors {
+                before.union_with(&live[target]);
+            }
+            for &place in &transfer.definitions {
+                before.remove(place);
+            }
+            before.union_with(&transfer.uses);
+            if live[block] != before {
+                live[block] = before;
+                true
+            } else {
+                false
+            }
+        };
+        if changed {
             for &predecessor in &incoming[block] {
                 if !queued[predecessor] {
                     queued[predecessor] = true;
@@ -540,7 +564,11 @@ pub fn borrowed_address_liveness(
                     "borrowed address header lost its declared carrier",
                 ))?;
             if crate::descriptor_results::DescriptorSlotKind::BorrowedStorage
-                .borrows_inline_storage(types, parameter.place, parameter.structural_type)
+                .borrows_inline_storage_indexed(
+                    &type_index,
+                    parameter.place,
+                    parameter.structural_type,
+                )
                 && headers.insert(parameter.place)
             {
                 header_places.push(parameter.place);
@@ -600,8 +628,11 @@ pub fn borrowed_address_liveness(
                 retain(place, position);
             }
         }
-        last_uses.sort_unstable_by_key(|(place, position)| (*place, std::cmp::Reverse(*position)));
-        last_uses.dedup_by_key(|(place, _)| *place);
+        if last_uses.len() > 1 {
+            last_uses
+                .sort_unstable_by_key(|(place, position)| (*place, std::cmp::Reverse(*position)));
+            last_uses.dedup_by_key(|(place, _)| *place);
+        }
         let row = result
             .blocks
             .get_mut(index(block.id.get())?)

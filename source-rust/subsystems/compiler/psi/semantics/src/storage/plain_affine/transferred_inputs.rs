@@ -128,8 +128,10 @@ pub fn transferred_input_at(
     machine: &TerminalMachine,
     requested: Option<OperationId>,
 ) -> Option<Unavailable> {
-    let dominators = checked_dominators(machine).ok()?;
-    let consumer = requested.and_then(|op| machine.operation(op));
+    let consumer = match requested {
+        Some(op) => Some(machine.operation(op)?),
+        None => None,
+    };
     let mut moves = (0..machine.structural_places.len())
         .map(|_| Vec::new())
         .collect::<Vec<_>>();
@@ -171,21 +173,24 @@ pub fn transferred_input_at(
             }
         }
     }
+    let mut dominators: Option<DominatorTree> = None;
     for uses in moves {
         if uses.len() < 2 {
             continue;
         }
+        let dom = match dominators.as_ref() {
+            Some(dom) => dom,
+            None => dominators.insert(checked_dominators(machine).ok()?),
+        };
         for later in &uses {
-            if requested.is_some()
-                && !consumer.is_some_and(|op| {
-                    op.id == later.operation
-                        || op.kind.structural_arguments().iter().any(|arg| {
-                            arg.place == later.output
-                                && arg.access == StructuralAccess::Owned
-                                && machine
-                                    .producing_operation(arg.place)
-                                    .is_some_and(|(producer, _)| producer.id == later.operation)
-                        })
+            if let Some(op) = consumer
+                && op.id != later.operation
+                && !op.kind.structural_arguments().iter().any(|arg| {
+                    arg.place == later.output
+                        && arg.access == StructuralAccess::Owned
+                        && machine
+                            .producing_operation(arg.place)
+                            .is_some_and(|(producer, _)| producer.id == later.operation)
                 })
             {
                 continue;
@@ -195,8 +200,8 @@ pub fn transferred_input_at(
             if uses.iter().any(|first| {
                 (first.input.path.starts_with(&later.input.path)
                     || later.input.path.starts_with(&first.input.path))
-                    && before(&dominators, first.at, later.at)
-                    && stays_moved(machine, root, kind, first.at, &dominators)
+                    && before(dom, first.at, later.at)
+                    && stays_moved(machine, root, kind, first.at, dom)
             }) {
                 return Some(Unavailable {
                     site: Site::Operation(later.operation),

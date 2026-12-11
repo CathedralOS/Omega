@@ -1,0 +1,202 @@
+use plain_affine_liveness_transferred.omg as palt;
+
+public trait PlainAffineLivenessTransferredTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_transferred_input_second_move()
+    satisfies PlainAffineLivenessTransferredTests::run
+    crashes? Trap
+{
+    // 3 blocks: 0 dominates 1 and 2; 1 and 2 are disjoint siblings.
+    let dom3: [bool; 9] = [true, true, true, false, true, false, false, false, true];
+    let def_param: |palt|::PlaceDefInfo = |palt|::PlaceDefInfo {
+        kind: |palt|::DEF_OWNED_PARAM,
+        producer_op: 0u64,
+        param_block: 0u64
+    };
+    let ops_clean: [|palt|::OpEventRow; 2] = [
+        |palt|::OpEventRow {
+            block_id: 0u64,
+            ordinal: 0u64,
+            op_id: 10u64,
+            defines_root: false,
+            kind: |palt|::OP_FIELD_STORE,
+            store_value_is_root: false,
+            uses_root_non_owned: true
+        },
+        |palt|::OpEventRow {
+            block_id: 0u64,
+            ordinal: 1u64,
+            op_id: 11u64,
+            defines_root: false,
+            kind: |palt|::OP_OWNED_MOVE,
+            store_value_is_root: false,
+            uses_root_non_owned: false
+        }
+    ];
+    // Move at (0, 1) (path [1]) dominates move at (1, 0) (path [1, 2]) -> second move detected at op 20!
+    let paths: [u64; 4] = [1u64, 1u64, 2u64, 3u64];
+    let moves_dup: [|palt|::MoveRow; 2] = [
+        |palt|::MoveRow {
+            block_id: 0u64,
+            ordinal: 1u64,
+            op_id: 11u64,
+            root_place: 5u64,
+            path_start: 0u64,
+            path_len: 1u64
+        },
+        |palt|::MoveRow {
+            block_id: 1u64,
+            ordinal: 0u64,
+            op_id: 20u64,
+            root_place: 5u64,
+            path_start: 1u64,
+            path_len: 2u64
+        }
+    ];
+    let hit: |palt|::SecondMoveResult = |palt|::find_second_transferred_move(@dom3[..], 3u64, def_param, @ops_clean[..], false, @moves_dup[..], @paths[..]);
+    require_true(hit.found && hit.operation_id == 20u64 && hit.root_place == 5u64);
+
+    // If terminator borrows root, stays_moved is false -> no proven second move.
+    let hit_borrow: |palt|::SecondMoveResult = |palt|::find_second_transferred_move(
+        @dom3[..],
+        3u64,
+        def_param,
+        @ops_clean[..],
+        true,
+        @moves_dup[..],
+        @paths[..]
+    );
+    require_true(!hit_borrow.found);
+
+    // Disjoint paths [1] and [3] do not overlap -> not flagged.
+    let moves_disjoint: [|palt|::MoveRow; 2] = [
+        |palt|::MoveRow {
+            block_id: 0u64,
+            ordinal: 1u64,
+            op_id: 11u64,
+            root_place: 5u64,
+            path_start: 0u64,
+            path_len: 1u64
+        },
+        |palt|::MoveRow {
+            block_id: 1u64,
+            ordinal: 0u64,
+            op_id: 21u64,
+            root_place: 5u64,
+            path_start: 3u64,
+            path_len: 1u64
+        }
+    ];
+    let miss_disjoint: |palt|::SecondMoveResult = |palt|::find_second_transferred_move(
+        @dom3[..],
+        3u64,
+        def_param,
+        @ops_clean[..],
+        false,
+        @moves_disjoint[..],
+        @paths[..]
+    );
+    require_true(!miss_disjoint.found);
+
+    // Sibling moves in blocks 1 and 2 (neither dominates the other) -> not flagged.
+    let moves_sib: [|palt|::MoveRow; 2] = [
+        |palt|::MoveRow {
+            block_id: 1u64,
+            ordinal: 0u64,
+            op_id: 30u64,
+            root_place: 5u64,
+            path_start: 0u64,
+            path_len: 1u64
+        },
+        |palt|::MoveRow {
+            block_id: 2u64,
+            ordinal: 0u64,
+            op_id: 31u64,
+            root_place: 5u64,
+            path_start: 0u64,
+            path_len: 1u64
+        }
+    ];
+    let miss_sib: |palt|::SecondMoveResult = |palt|::find_second_transferred_move(@dom3[..], 3u64, def_param, @ops_clean[..], false, @moves_sib[..], @paths[..]);
+    require_true(!miss_sib.found);
+}
+
+public machine test_live_entries_and_borrowed_address_liveness()
+    satisfies PlainAffineLivenessTransferredTests::run
+    crashes? Trap
+{
+    // CFG with loop:
+    // B0: defs {bit 0}, uses {}, succ -> {1}
+    // B1 (loop header): defs {bit 1}, uses {bit 0}, succ -> {2, 3}
+    // B2 (loop body): defs {}, uses {bit 1, bit 2}, succ -> {1}
+    // B3 (exit): defs {}, uses {bit 3}, succ -> {}
+    let transfers: [|palt|::BlockTransferRow; 4] = [
+        |palt|::BlockTransferRow {
+            uses_mask: 0u64,
+            defs_mask: 1u64,
+            succ_start: 0u64,
+            succ_len: 1u64
+        },
+        |palt|::BlockTransferRow {
+            uses_mask: 1u64,
+            defs_mask: 2u64,
+            succ_start: 1u64,
+            succ_len: 2u64
+        },
+        |palt|::BlockTransferRow {
+            uses_mask: 6u64,
+            defs_mask: 0u64,
+            succ_start: 3u64,
+            succ_len: 1u64
+        },
+        |palt|::BlockTransferRow {
+            uses_mask: 8u64,
+            defs_mask: 0u64,
+            succ_start: 4u64,
+            succ_len: 0u64
+        }
+    ];
+    let succs: [u64; 4] = [1u64, 2u64, 3u64, 1u64];
+    mutable live: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    |palt|::live_entries_fixpoint(@transfers[..], @succs[..], @mutable live[..], 16u64);
+    // B3 live = {3} = 8
+    // B2 live = {1,2} | B1 = {0,1,2,3} = 15 (since B1 live = {0,2,3} = 13)
+    // B1 live = (({0,1,2,3} | {3}) \ {1}) | {0} = {0,2,3} = 13
+    // B0 live = ({0,2,3} \ {0}) | {} = {2,3} = 12
+    require_true(live[3u64] == 8u64);
+    require_true(live[1u64] == 13u64);
+    require_true(live[2u64] == 15u64);
+    require_true(live[0u64] == 12u64);
+
+    // Borrowed address last-use queries.
+    let last_uses: [|palt|::LastUseRow; 2] = [
+        |palt|::LastUseRow { place_id: 2u64, last_ordinal: 3u64 },
+        |palt|::LastUseRow { place_id: 5u64, last_ordinal: 1u64 }
+    ];
+    require_true(|palt|::borrowed_address_is_live(4u64, @last_uses[..], 2u64, 3u64) == |palt|::LIVE_TRUE);
+    require_true(|palt|::borrowed_address_is_live(4u64, @last_uses[..], 2u64, 4u64) == |palt|::LIVE_FALSE);
+    require_true(|palt|::borrowed_address_is_live(4u64, @last_uses[..], 9u64, 0u64) == |palt|::LIVE_FALSE);
+    require_true(|palt|::borrowed_address_is_live(4u64, @last_uses[..], 2u64, 5u64) == |palt|::LIVE_INVALID);
+}
