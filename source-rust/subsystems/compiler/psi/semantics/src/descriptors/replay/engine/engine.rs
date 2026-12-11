@@ -294,8 +294,7 @@ pub(crate) enum HistoryStates<'state> {
     Map(&'state States),
     Ranked {
         states: &'state [Option<State>],
-        ranks:
-            &'state std::collections::HashMap<DescriptorPosition, usize, arena::BuildIndexHasher>,
+        ranks: &'state states::RankTable,
     },
 }
 
@@ -306,7 +305,7 @@ impl<'state> HistoryStates<'state> {
             Self::Map(map) => map.get(position),
             Self::Ranked { states, ranks } => ranks
                 .get(position)
-                .and_then(|&rank| states.get(rank)?.as_ref()),
+                .and_then(|rank| states.get(rank)?.as_ref()),
         }
     }
 }

@@ -1,4 +1,5 @@
 use alias_and_slots.omg as al;
+use root_destinations.omg as rd;
 use write_frame_policy.omg as wf;
 
 public trait PsiSemanticsReplayStateWriteFramesTests {
@@ -136,4 +137,72 @@ public machine test_write_frame_policy_and_scc_publication()
     assert_true(|wf|::precise_write_frame_publishable(5u64, 3u64));
     assert_true(|wf|::precise_write_frame_publishable(3u64, 3u64));
     assert_true(!|wf|::precise_write_frame_publishable(2u64, 3u64));
+}
+
+public machine test_rank_table_and_root_destinations()
+    satisfies PsiSemanticsReplayStateWriteFramesTests::run
+    crashes? Trap
+    terminates?
+{
+    // RankTable sorted insertion, overwrite, hit and miss
+    mutable ranks: |rd|::RankTable;
+    |rd|::rank_table_reset(@mutable ranks);
+    assert_true(|rd|::rank_table_insert(@mutable ranks, 3u64, 2u64, 10u64));
+    assert_true(|rd|::rank_table_insert(@mutable ranks, 1u64, 0u64, 4u64));
+    assert_true(|rd|::rank_table_insert(@mutable ranks, 1u64, 5u64, 7u64));
+    assert_true(|rd|::rank_table_insert(@mutable ranks, 3u64, 2u64, 11u64));
+    let hit1: |rd|::RankLookup = |rd|::rank_table_get(@ranks, 1u64, 0u64);
+    let hit2: |rd|::RankLookup = |rd|::rank_table_get(@ranks, 1u64, 5u64);
+    let hit3: |rd|::RankLookup = |rd|::rank_table_get(@ranks, 3u64, 2u64);
+    let miss: |rd|::RankLookup = |rd|::rank_table_get(@ranks, 2u64, 0u64);
+    assert_true(hit1.found && hit1.rank == 4u64);
+    assert_true(hit2.found && hit2.rank == 7u64);
+    assert_true(hit3.found && hit3.rank == 11u64);
+    assert_true(!miss.found);
+
+    // WeakParams lattice: None -> One(p) -> same One(p) -> Multiple
+    let wp0: |rd|::WeakParams = |rd|::weak_params_none();
+    assert_true(!|rd|::weak_params_has_other_than(wp0, 2u64));
+    let wp1: |rd|::WeakParams = |rd|::weak_params_insert(wp0, 2u64);
+    assert_true(!|rd|::weak_params_has_other_than(wp1, 2u64));
+    assert_true(|rd|::weak_params_has_other_than(wp1, 3u64));
+    let wp1_same: |rd|::WeakParams = |rd|::weak_params_insert(wp1, 2u64);
+    assert_true(wp1_same.kind == 1u64 && !|rd|::weak_params_has_other_than(wp1_same, 2u64));
+    let wp2: |rd|::WeakParams = |rd|::weak_params_insert(wp1_same, 5u64);
+    assert_true(wp2.kind == 2u64 && |rd|::weak_params_has_other_than(wp2, 2u64));
+
+    // RootDestinations: weak + strong overlap rules on exact, prefix, and descendant paths
+    mutable dests: |rd|::RootDestinations;
+    |rd|::root_destinations_reset(@mutable dests);
+    let p_a: |rd|::DestPath = |rd|::dest_path_make(1u64, 10u64, 0u64, 0u64, 0u64);
+    let p_a_0: |rd|::DestPath = |rd|::dest_path_make(2u64, 10u64, 1u64, 0u64, 0u64);
+    let p_a_1: |rd|::DestPath = |rd|::dest_path_make(2u64, 10u64, 2u64, 0u64, 0u64);
+    let p_b: |rd|::DestPath = |rd|::dest_path_make(1u64, 20u64, 0u64, 0u64, 0u64);
+
+    // Weak write to [10, 1] by param 1: strong write to same path by param 1 is allowed, param 2 rejected
+    assert_true(|rd|::root_destinations_insert(@mutable dests, p_a_0, false, 1u64));
+    assert_true(|rd|::root_destinations_accepts(@dests, p_a_0, true, 1u64));
+    assert_true(!|rd|::root_destinations_accepts(@dests, p_a_0, true, 2u64));
+    // Strong write to ancestor [10] is rejected because sorted successor [10, 1] starts_with [10]
+    assert_true(!|rd|::root_destinations_accepts(@dests, p_a, true, 1u64));
+    // Weak write to ancestor [10] is allowed because strong_only has no descendant of [10]
+    assert_true(|rd|::root_destinations_accepts(@dests, p_a, false, 2u64));
+
+    // Promote [10, 1] to strong by param 1: duplicate strong rejected, weak by same param ok, other param rejected
+    assert_true(|rd|::root_destinations_insert(@mutable dests, p_a_0, true, 1u64));
+    assert_true(!|rd|::root_destinations_accepts(@dests, p_a_0, true, 1u64));
+    assert_true(|rd|::root_destinations_accepts(@dests, p_a_0, false, 1u64));
+    assert_true(!|rd|::root_destinations_accepts(@dests, p_a_0, false, 2u64));
+    // Weak write to ancestor [10] is now rejected because strong_only successor [10, 1] starts_with [10]
+    assert_true(!|rd|::root_destinations_accepts(@dests, p_a, false, 1u64));
+
+    // Sibling [10, 2] and disjoint [20] remain accepted
+    assert_true(|rd|::root_destinations_accepts(@dests, p_a_1, true, 2u64));
+    assert_true(|rd|::root_destinations_accepts(@dests, p_b, true, 2u64));
+
+    // Strong write to [20] blocks descendant [20, 1] for both strong and weak via prefix check
+    assert_true(|rd|::root_destinations_insert(@mutable dests, p_b, true, 2u64));
+    let p_b_1: |rd|::DestPath = |rd|::dest_path_make(2u64, 20u64, 1u64, 0u64, 0u64);
+    assert_true(!|rd|::root_destinations_accepts(@dests, p_b_1, true, 2u64));
+    assert_true(!|rd|::root_destinations_accepts(@dests, p_b_1, false, 2u64));
 }
