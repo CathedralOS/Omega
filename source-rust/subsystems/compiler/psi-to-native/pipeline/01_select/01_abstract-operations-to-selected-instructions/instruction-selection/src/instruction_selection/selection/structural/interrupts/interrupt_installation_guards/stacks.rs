@@ -8,12 +8,6 @@ pub(crate) fn validate_arrivals(
     layout: &layout::Layout,
     entry: &GuardEntry<'_>,
 ) -> Result<(), SelectedInstructionError> {
-    let expected_vector = checks.constant(builder, u64::from(entry.gate_byte_offset / 16))?;
-    let expected_frame = match entry.requirement.entry_plan.frame {
-        InstalledInterruptFrame::NoErrorCode => layout.no_error_tag,
-        InstalledInterruptFrame::ErrorCode => layout.error_tag,
-        InstalledInterruptFrame::OpaqueFatal => layout.opaque_fatal_tag,
-    };
     let vector = entry.gate_byte_offset / 16;
     let expects_error_code = bound_installations::x86_vector_has_error_code(vector);
     if entry.requirement.entry_plan.protocol == InstalledInterruptProtocol::Acknowledgement
@@ -27,6 +21,12 @@ pub(crate) fn validate_arrivals(
             "returning acknowledgement frame disagrees with its architectural x86 vector",
         ));
     }
+    let expected_vector = checks.constant(builder, u64::from(vector))?;
+    let expected_frame = match entry.requirement.entry_plan.frame {
+        InstalledInterruptFrame::NoErrorCode => layout.no_error_tag,
+        InstalledInterruptFrame::ErrorCode => layout.error_tag,
+        InstalledInterruptFrame::OpaqueFatal => layout.opaque_fatal_tag,
+    };
     checks.reset(builder, MATCH_COUNT)?;
     checks.iterate(builder, ARRIVAL_INDEX, length, |builder, index| {
         let arrival = checks.address(builder, pointer, index, layout.arrival_stride)?;

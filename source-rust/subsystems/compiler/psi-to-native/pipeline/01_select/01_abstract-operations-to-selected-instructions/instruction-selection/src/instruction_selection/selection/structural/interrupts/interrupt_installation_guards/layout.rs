@@ -42,15 +42,13 @@ pub(crate) fn prepare(
         .as_ref()
         .ok_or_else(|| failure("installation has no structural declarations"))?;
     let declarations = source.geometry();
-    let mut types = Vec::with_capacity(6);
-    for argument in &arguments[..6] {
-        types.push(argument_type(source, argument)?);
-    }
-    Layout::derive(
-        declarations,
-        types
-            .try_into()
-            .map_err(|_| failure("installation argument roster changed"))?,
-    )
-    .map_err(failure)
+    let types = [
+        argument_type(source, &arguments[0])?,
+        argument_type(source, &arguments[1])?,
+        argument_type(source, &arguments[2])?,
+        argument_type(source, &arguments[3])?,
+        argument_type(source, &arguments[4])?,
+        argument_type(source, &arguments[5])?,
+    ];
+    Layout::derive(declarations, types).map_err(failure)
 }

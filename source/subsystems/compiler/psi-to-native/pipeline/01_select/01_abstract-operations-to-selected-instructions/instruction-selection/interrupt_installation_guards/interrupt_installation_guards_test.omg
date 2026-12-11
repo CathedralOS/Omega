@@ -1,0 +1,134 @@
+use interrupt_installation_guards.omg as ig;
+
+public trait InterruptInstallationGuardsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_roster_layout_and_simultaneous_pairs()
+    satisfies InterruptInstallationGuardsTests::run
+    crashes? Trap
+{
+    assert_true(|ig|::validate_installation_roster_len(6u64));
+    assert_true(|ig|::validate_installation_roster_len(7u64));
+    assert_true(!|ig|::validate_installation_roster_len(5u64));
+    assert_true(|ig|::unwrap_referent_type(10u64, true, 42u64) == 42u64);
+    assert_true(|ig|::unwrap_referent_type(10u64, false, 42u64) == 10u64);
+
+    let ordered: [u64; 3] = [1u64, 4u64, 9u64];
+    let unordered: [u64; 3] = [1u64, 4u64, 4u64];
+    assert_true(|ig|::is_strictly_increasing(@ordered[..]));
+    assert_true(!|ig|::is_strictly_increasing(@unordered[..]));
+    assert_true(|ig|::binary_search_placement(@ordered[..], 4u64));
+    assert_true(!|ig|::binary_search_placement(@ordered[..], 5u64));
+
+    let entries: [|ig|::GuardPlacementEntry; 2] = [
+        |ig|::GuardPlacementEntry {
+            placement_index: 1u64,
+            gate_byte_offset: 512u64,
+            has_arrival: true,
+            is_dedicated_stack: true
+        },
+        |ig|::GuardPlacementEntry {
+            placement_index: 4u64,
+            gate_byte_offset: 528u64,
+            has_arrival: true,
+            is_dedicated_stack: true
+        }
+    ];
+    let cp: |ig|::CounterpartResult = |ig|::find_unique_counterpart(@entries[..], 4u64);
+    assert_true(cp.found && cp.entry_index == 1u64);
+
+    // Reciprocal pair: (1, 4) emits check; (4, 1) is valid but skipped (canonical order); (1, 1) rejected.
+    let pair_fwd: |ig|::PairRelationResult = |ig|::validate_simultaneous_pair_relation(1u64, 4u64, true, true, true, @ordered[..]);
+    assert_true(pair_fwd.valid && pair_fwd.emit_disjoint_check);
+    let pair_rev: |ig|::PairRelationResult = |ig|::validate_simultaneous_pair_relation(4u64, 1u64, true, true, true, @ordered[..]);
+    assert_true(pair_rev.valid && !pair_rev.emit_disjoint_check);
+    let pair_self: |ig|::PairRelationResult = |ig|::validate_simultaneous_pair_relation(1u64, 1u64, true, true, true, @ordered[..]);
+    assert_true(!pair_self.valid);
+
+    assert_true(|ig|::intervals_are_disjoint(100u64, 200u64, 200u64, 300u64));
+    assert_true(!|ig|::intervals_are_disjoint(100u64, 201u64, 200u64, 300u64));
+}
+
+public machine test_x86_vector_frames_and_runtime_stack_bounds()
+    satisfies InterruptInstallationGuardsTests::run
+    crashes? Trap
+{
+    // Vector 14 (#PF) has error code; vector 32 (external IRQ) does not.
+    assert_true(|ig|::x86_vector_has_error_code(14u64));
+    assert_true(!|ig|::x86_vector_has_error_code(32u64));
+
+    let pf_ok: |ig|::ArrivalFrameResult = |ig|::validate_arrival_frame_agreement(14u64 * 16u64, |ig|::PROTOCOL_ACKNOWLEDGEMENT, |ig|::FRAME_ERROR_CODE);
+    assert_true(pf_ok.valid && pf_ok.vector == 14u64);
+    let pf_bad: |ig|::ArrivalFrameResult = |ig|::validate_arrival_frame_agreement(14u64 * 16u64, |ig|::PROTOCOL_ACKNOWLEDGEMENT, |ig|::FRAME_NO_ERROR_CODE);
+    assert_true(!pf_bad.valid);
+
+    assert_true(|ig|::validate_stack_requirement(4096u64, 64u64, 16u64));
+    assert_true(!|ig|::validate_stack_requirement(32u64, 64u64, 16u64));
+    assert_true(!|ig|::validate_stack_requirement(4096u64, 64u64, 8u64));
+
+    // Valid IST=1 stack [4096..8192), top=8192 (16-aligned), disjoint from root [0..4096), ack root at 8192-64=8128.
+    let st_ok: |ig|::RuntimeStackCheckResult = |ig|::validate_runtime_stack_bounds(
+        1u64,
+        4096u64,
+        512u64,
+        8192u64,
+        16u64,
+        4096u64,
+        64u64,
+        true,
+        0u64,
+        4096u64,
+        true,
+        0u64
+    );
+    assert_true(st_ok.valid && st_ok.root_word == 8128u64);
+
+    // Mismatched prior_root rejected; IST=0 rejected.
+    let st_mismatch: |ig|::RuntimeStackCheckResult = |ig|::validate_runtime_stack_bounds(
+        1u64,
+        4096u64,
+        512u64,
+        8192u64,
+        16u64,
+        4096u64,
+        64u64,
+        true,
+        0u64,
+        4096u64,
+        true,
+        8000u64
+    );
+    assert_true(!st_mismatch.valid);
+
+    let st_ist0: |ig|::RuntimeStackCheckResult = |ig|::validate_runtime_stack_bounds(
+        0u64,
+        4096u64,
+        512u64,
+        8192u64,
+        16u64,
+        4096u64,
+        64u64,
+        false,
+        0u64,
+        0u64,
+        false,
+        0u64
+    );
+    assert_true(!st_ist0.valid);
+}
