@@ -196,8 +196,10 @@ impl TerminalExecution<'_> {
             storage.case_at_projection(self, &value, &region.path)
         };
         let mut expected = match plan.storage.owner {
-            TerminalAccessOwner::Extent => BTreeSet::from([destination_path]),
-            TerminalAccessOwner::Run { .. } => BTreeSet::from([backing_destination.path.clone()]),
+            TerminalAccessOwner::Extent => crate::SortedIdSet::from_iter([destination_path]),
+            TerminalAccessOwner::Run { .. } => {
+                crate::SortedIdSet::from_iter([backing_destination.path.clone()])
+            }
         };
         self.bind_expected_access_claims(result, &mut expected, &selected, |binding| {
             crate::engine::custody::bind_result_claim(&mut claims, binding, result)
