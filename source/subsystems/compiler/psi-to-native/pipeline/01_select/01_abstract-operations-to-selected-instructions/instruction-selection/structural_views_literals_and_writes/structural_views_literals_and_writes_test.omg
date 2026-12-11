@@ -1,0 +1,72 @@
+use structural_views_literals_and_writes.omg as sv;
+
+public trait StructuralViewsLiteralsAndWritesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_byte_literal_and_field_read_plans()
+    satisfies StructuralViewsLiteralsAndWritesTests::run
+    crashes? Trap
+{
+    let lit_ok: |sv|::ByteLiteralEstablishPlan = |sv|::plan_byte_literal_establish(false, true, true, false, 42u64);
+    assert_true(lit_ok.valid && lit_ok.slot_bytes == 16u64 && lit_ok.slot_align == 8u64 && lit_ok.length_value == 42u64);
+
+    // Duplicate pointer registration rejected.
+    let lit_dup: |sv|::ByteLiteralEstablishPlan = |sv|::plan_byte_literal_establish(false, true, true, true, 42u64);
+    assert_true(!lit_dup.valid);
+
+    // Byte field read: descriptor emits Load64 + footprint; inline emits AddressOffset.
+    let read_desc: |sv|::ByteFieldReadPlan = |sv|::plan_byte_field_read(true, true, true, true, true, 16u64);
+    assert_true(read_desc.valid && read_desc.payload_op == |sv|::PAYLOAD_OP_LOAD64 && read_desc.reads_footprint);
+
+    let read_inline: |sv|::ByteFieldReadPlan = |sv|::plan_byte_field_read(true, true, true, true, false, 8u64);
+    assert_true(read_inline.valid && read_inline.payload_op == |sv|::PAYLOAD_OP_ADDRESS_OFFSET && !read_inline.reads_footprint);
+
+    // Non-u8 result rejected.
+    let read_bad: |sv|::ByteFieldReadPlan = |sv|::plan_byte_field_read(true, true, true, false, false, 8u64);
+    assert_true(!read_bad.valid);
+}
+
+public machine test_element_view_write_and_byte_view_field_store()
+    satisfies StructuralViewsLiteralsAndWritesTests::run
+    crashes? Trap
+{
+    // Active view with empty path uses active backing pointer + byte view index.
+    let w_act: |sv|::ElementViewWritePlan = |sv|::plan_element_view_write(false, true, true, 12u64, 8u64, true, true, 4u64, 4u64);
+    assert_true(w_act.valid);
+    assert_true(w_act.stride == 16u64);
+    assert_true(w_act.pointer_mode == |sv|::VIEW_PTR_ACTIVE);
+    assert_true(w_act.address_mode == |sv|::VIEW_ADDR_BYTE_VIEW_INDEX);
+
+    // Projected path ignores active view and uses projected backing + scaled stride.
+    let w_proj: |sv|::ElementViewWritePlan = |sv|::plan_element_view_write(false, true, true, 12u64, 8u64, false, true, 4u64, 4u64);
+    assert_true(w_proj.valid);
+    assert_true(w_proj.pointer_mode == |sv|::VIEW_PTR_PROJECTED_BACKING);
+    assert_true(w_proj.address_mode == |sv|::VIEW_ADDR_SCALED_STRIDE);
+
+    // Byte view field store: valid MutableBorrow field store -> extent_offset = desc + 8.
+    let s_ok: |sv|::ByteViewFieldStorePlan = |sv|::plan_byte_view_field_store(false, true, |sv|::ACCESS_MUTABLE_BORROW, 1u64, 2u64, true, true, 24u64);
+    assert_true(s_ok.valid && s_ok.uses_projection_base && s_ok.descriptor_offset == 24u64 && s_ok.extent_offset == 32u64);
+
+    // Self-aliasing (src == dst) or non-owned whole-home (has_field == false, MutableBorrow) rejected.
+    let s_alias: |sv|::ByteViewFieldStorePlan = |sv|::plan_byte_view_field_store(false, true, |sv|::ACCESS_MUTABLE_BORROW, 2u64, 2u64, true, true, 24u64);
+    assert_true(!s_alias.valid);
+
+    let s_whole_mut: |sv|::ByteViewFieldStorePlan = |sv|::plan_byte_view_field_store(false, false, |sv|::ACCESS_MUTABLE_BORROW, 1u64, 2u64, true, true, 0u64);
+    assert_true(!s_whole_mut.valid);
+}

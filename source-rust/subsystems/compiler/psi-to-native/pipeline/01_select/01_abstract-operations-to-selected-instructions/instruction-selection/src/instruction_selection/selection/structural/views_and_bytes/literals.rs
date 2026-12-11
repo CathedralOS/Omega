@@ -53,7 +53,7 @@ pub(crate) fn establish(
         provenance(row),
     )?;
     store(builder, row, slot, 0, backing)?;
-    let length = constant(builder, row, 8, length)?;
+    let length = constant(builder, row, destination.id, 8, length)?;
     store(builder, row, slot, 8, length)?;
     let descriptor = address(builder, row, slot, 0, 16, true)?;
     builder
@@ -66,15 +66,11 @@ pub(crate) fn establish(
 fn constant(
     builder: &mut Builder<'_>,
     row: &LegalizedScalarInstruction,
+    place: semantic_vocabulary::PlaceId,
     offset: u32,
     value: u64,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
-    let LegalizedScalarInstructionKind::EstablishByteSequenceLiteral { destination, .. } =
-        &row.kind
-    else {
-        return Err(invalid());
-    };
-    let register = transport_register(builder, destination.id, offset)?;
+    let register = transport_register(builder, place, offset)?;
     builder.emit_materialize_i64(
         IntegerValue::Unsigned(u128::from(value)),
         register,

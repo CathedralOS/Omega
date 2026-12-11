@@ -52,9 +52,8 @@ pub(crate) fn replace(
         || *source == destination.place
         || !view_type(function, *source).is_some_and(|identity| {
             signature
-                .structural_types
-                .iter()
-                .any(|row| row.id == identity && row.shape.is_borrowed_byte_view())
+                .structural_type(identity)
+                .is_some_and(|row| row.shape.is_borrowed_byte_view())
         })
         || !crate::instruction_selection::structural_inputs::runtime_indices_match(
             indices,
