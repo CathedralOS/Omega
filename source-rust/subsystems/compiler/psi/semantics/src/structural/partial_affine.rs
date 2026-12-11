@@ -1,5 +1,4 @@
 use semantic_vocabulary::{StructuralCaseId, StructuralTypeId};
-use std::collections::BTreeSet;
 use terminal_psi::{
     StructuralFieldType, StructuralPathSegment, StructuralTypeDeclaration, StructuralTypeShape,
     find_structural_case, find_structural_type,
@@ -25,10 +24,11 @@ fn is_partial_affine_path(
 /// Tests typed coverage of a receiving region, not allocation or access
 /// authority. A live sibling or missing ancestor cannot be erased by a
 /// store into this region. Callers retain their own home and loan checks.
+/// `missing` must be strictly sorted in lexicographic order.
 pub(crate) fn structural_region_is_vacant(
     types: &[StructuralTypeDeclaration],
     root: StructuralTypeId,
-    missing: &BTreeSet<Vec<StructuralPathSegment>>,
+    missing: &[Vec<StructuralPathSegment>],
     region: &[StructuralPathSegment],
     admitted_case: &dyn Fn(&[StructuralPathSegment], StructuralCaseId) -> bool,
 ) -> bool {
@@ -40,7 +40,10 @@ pub(crate) fn structural_region_is_vacant(
     }) {
         return false;
     }
-    if missing.contains(region) {
+    if missing
+        .binary_search_by(|entry| entry.as_slice().cmp(region))
+        .is_ok()
+    {
         return true;
     }
     let children: Vec<&[StructuralPathSegment]> = missing
@@ -63,7 +66,7 @@ pub(crate) fn structural_region_is_vacant(
 pub(crate) fn partial_affine_residuals(
     types: &[StructuralTypeDeclaration],
     root_type: StructuralTypeId,
-    moved_paths: &BTreeSet<Vec<StructuralPathSegment>>,
+    moved_paths: &[Vec<StructuralPathSegment>],
     max_residuals: usize,
 ) -> Option<Vec<(Vec<StructuralPathSegment>, StructuralTypeId)>> {
     partition(
@@ -84,8 +87,8 @@ pub(crate) fn partial_affine_residuals(
 pub(crate) fn partial_affine_residuals_in_regions(
     types: &[StructuralTypeDeclaration],
     root_type: StructuralTypeId,
-    moved_paths: &BTreeSet<Vec<StructuralPathSegment>>,
-    regions: &BTreeSet<Vec<StructuralPathSegment>>,
+    moved_paths: &[Vec<StructuralPathSegment>],
+    regions: &[Vec<StructuralPathSegment>],
     max_residuals: usize,
 ) -> Option<Vec<(Vec<StructuralPathSegment>, StructuralTypeId)>> {
     partial_affine_residuals_in_regions_with_cases(
@@ -101,8 +104,8 @@ pub(crate) fn partial_affine_residuals_in_regions(
 pub(crate) fn partial_affine_residuals_in_regions_with_cases(
     types: &[StructuralTypeDeclaration],
     root_type: StructuralTypeId,
-    moved_paths: &BTreeSet<Vec<StructuralPathSegment>>,
-    regions: &BTreeSet<Vec<StructuralPathSegment>>,
+    moved_paths: &[Vec<StructuralPathSegment>],
+    regions: &[Vec<StructuralPathSegment>],
     max_residuals: usize,
     admitted_case: &mut dyn FnMut(&[StructuralPathSegment], StructuralCaseId) -> bool,
 ) -> Option<Vec<(Vec<StructuralPathSegment>, StructuralTypeId)>> {
@@ -119,8 +122,8 @@ pub(crate) fn partial_affine_residuals_in_regions_with_cases(
 fn partition(
     types: &[StructuralTypeDeclaration],
     root_type: StructuralTypeId,
-    moved_paths: &BTreeSet<Vec<StructuralPathSegment>>,
-    regions: Option<&BTreeSet<Vec<StructuralPathSegment>>>,
+    moved_paths: &[Vec<StructuralPathSegment>],
+    regions: Option<&[Vec<StructuralPathSegment>]>,
     max_residuals: usize,
     admitted_case: &mut dyn FnMut(&[StructuralPathSegment], StructuralCaseId) -> bool,
 ) -> Option<Vec<(Vec<StructuralPathSegment>, StructuralTypeId)>> {
@@ -137,8 +140,8 @@ fn partition(
 }
 
 /// Partition `root_type` using strictly lexicographically sorted `moved` and
-/// optional `regions` path slices. Because inputs are sorted, prefix overlap
-/// is checked in O(N) over adjacent pairs instead of O(N^2).
+/// optional `regions` path slices. Because inputs are sorted, strict order and
+/// prefix overlap are checked in O(N) over adjacent pairs instead of O(N^2).
 fn partition_slices(
     types: &[StructuralTypeDeclaration],
     root_type: StructuralTypeId,
@@ -151,7 +154,9 @@ fn partition_slices(
     let valid = |paths: &[&[StructuralPathSegment]], allow_root: bool| {
         paths.iter().all(|path| {
             allow_root && path.is_empty() || is_partial_affine_path(types, root_type, path)
-        }) && !paths.windows(2).any(|pair| pair[1].starts_with(pair[0]))
+        }) && paths
+            .windows(2)
+            .all(|pair| pair[0] < pair[1] && !pair[1].starts_with(pair[0]))
     };
     if moved.is_empty() && regions.is_none()
         || !valid(moved, regions.is_some())
