@@ -1,0 +1,717 @@
+/*
+Semantics/content-partition-returns/partition_casts_and_bounds.omg:
+1:1 Omega port of flat sorted `partition::Casts`, `returns` arrival-origin
+retention/loss filtering (`retained`, `lost`, `origins`), and `intervals::Bounds`
+sorted pair order & antisymmetric representative collapse from
+`source-rust/subsystems/compiler/psi/semantics/src/structural/content_transformations/partition/`.
+*/
+
+public const PC_MAX_CASTS: u64 = 32u64;
+public const PC_MAX_ARRIVALS: u64 = 32u64;
+public const PC_MAX_ORDERS: u64 = 32u64;
+public const PC_MAX_EQUAL: u64 = 16u64;
+
+public data CastEntry [copy] {
+    edge: u64;
+    place: u64;
+    domain: u64;
+}
+
+public data ArrivalKey [copy] {
+    edge: u64;
+    place: u64;
+}
+
+public data ArrivalOriginRow [copy] {
+    arrival: ArrivalKey;
+    origin: u64;
+}
+
+public data OriginDomainRow [copy] {
+    origin: u64;
+    domain: u64;
+}
+
+public data FlatCasts [copy] {
+    rows: [CastEntry; 32];
+    len: u64;
+}
+
+public data FlatLostArrivals [copy] {
+    rows: [ArrivalKey; 32];
+    len: u64;
+}
+
+public data OrderPair [copy] {
+    lower: u64;
+    upper: u64;
+}
+
+public data EqualAlias [copy] {
+    alias: u64;
+    rep: u64;
+}
+
+public data FlatIntervalBounds [copy] {
+    orders: [OrderPair; 32];
+    order_len: u64;
+    equal: [EqualAlias; 16];
+    equal_len: u64;
+}
+
+machine u64_cmp(
+    a: u64,
+    b: u64
+) -> i8
+    reaches none
+{
+    transition a < b {
+        true -> -1i8,
+        _ -> {
+            transition a > b {
+                true -> 1i8,
+                _ -> 0i8
+            }
+        }
+    }
+}
+
+public machine cast_cmp(
+    a: CastEntry,
+    b: CastEntry
+) -> i8
+    reaches none
+{
+    let c0: i8 = u64_cmp(a.edge, b.edge);
+    transition c0 != 0i8 {
+        true -> c0,
+        _ -> {
+            let c1: i8 = u64_cmp(a.place, b.place);
+            transition c1 != 0i8 {
+                true -> c1,
+                _ -> u64_cmp(a.domain, b.domain)
+            }
+        }
+    }
+}
+
+public machine arrival_cmp(
+    a: ArrivalKey,
+    b: ArrivalKey
+) -> i8
+    reaches none
+{
+    let c0: i8 = u64_cmp(a.edge, b.edge);
+    transition c0 != 0i8 {
+        true -> c0,
+        _ -> u64_cmp(a.place, b.place)
+    }
+}
+
+public machine order_pair_cmp(
+    a: OrderPair,
+    b: OrderPair
+) -> i8
+    reaches none
+{
+    let c0: i8 = u64_cmp(a.lower, b.lower);
+    transition c0 != 0i8 {
+        true -> c0,
+        _ -> u64_cmp(a.upper, b.upper)
+    }
+}
+
+public machine casts_reset(
+    casts: @mutable FlatCasts
+)
+    reaches none
+{
+    casts.len = 0u64;
+}
+
+public machine lost_reset(
+    lost: @mutable FlatLostArrivals
+)
+    reaches none
+{
+    lost.len = 0u64;
+}
+
+machine casts_lower_bound(
+    rows: @[CastEntry],
+    lo: u64,
+    span: u64,
+    target: CastEntry
+) -> u64
+    requires lo <= rows.length && span <= rows.length - lo
+    reaches none
+    terminates by span
+{
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < rows.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    match cast_cmp(rows[mid], target) < 0i8 {
+                        true -> casts_lower_bound(rows, mid + 1u64, span_m1 - half, target),
+                        false -> casts_lower_bound(rows, lo, half, target)
+                    }
+                },
+                false -> lo
+            }
+        }
+    }
+}
+
+machine casts_shift_right(
+    casts: @mutable FlatCasts,
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < PC_MAX_CASTS
+    reaches none
+    terminates by cur - pos
+{
+    transition cur > pos {
+        true -> {
+            casts.rows[cur] = casts.rows[cur - 1u64];
+            casts_shift_right(casts, pos, cur - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+// Mirrors Rust `Casts::contains`: O(log N) binary search.
+public machine casts_contains(
+    casts: @FlatCasts,
+    item: CastEntry
+) -> bool
+    reaches none
+{
+    let len: u64 = casts.len;
+    transition len > 0u64 && len <= PC_MAX_CASTS {
+        true -> {
+            let pos: u64 = casts_lower_bound(@casts.rows[0u64..len], 0u64, len, item);
+            match pos < len {
+                true -> cast_cmp(casts.rows[pos], item) == 0i8,
+                false -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+// Mirrors Rust `Casts::insert`: sorted unique insertion.
+public machine casts_insert(
+    casts: @mutable FlatCasts,
+    item: CastEntry
+) -> bool
+    reaches none
+{
+    let len: u64 = casts.len;
+    transition len <= PC_MAX_CASTS {
+        true -> {
+            let pos: u64 = casts_lower_bound(@casts.rows[0u64..len], 0u64, len, item);
+            let hit: bool = match pos < len {
+                true -> cast_cmp(casts.rows[pos], item) == 0i8,
+                _ -> false
+            };
+            transition hit {
+                true -> true,
+                _ -> {
+                    transition len < PC_MAX_CASTS && pos <= len {
+                        true -> {
+                            casts_shift_right(casts, pos, len);
+                            casts.rows[pos] = item;
+                            casts.len = len + 1u64;
+                            true
+                        },
+                        _ -> false
+                    }
+                }
+            }
+        },
+        _ -> false
+    }
+}
+
+machine lost_lower_bound(
+    rows: @[ArrivalKey],
+    lo: u64,
+    span: u64,
+    target: ArrivalKey
+) -> u64
+    requires lo <= rows.length && span <= rows.length - lo
+    reaches none
+    terminates by span
+{
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < rows.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    match arrival_cmp(rows[mid], target) < 0i8 {
+                        true -> lost_lower_bound(rows, mid + 1u64, span_m1 - half, target),
+                        false -> lost_lower_bound(rows, lo, half, target)
+                    }
+                },
+                false -> lo
+            }
+        }
+    }
+}
+
+machine lost_shift_right(
+    lost: @mutable FlatLostArrivals,
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < PC_MAX_ARRIVALS
+    reaches none
+    terminates by cur - pos
+{
+    transition cur > pos {
+        true -> {
+            lost.rows[cur] = lost.rows[cur - 1u64];
+            lost_shift_right(lost, pos, cur - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine lost_contains(
+    lost: @FlatLostArrivals,
+    key: ArrivalKey
+) -> bool
+    reaches none
+{
+    let len: u64 = lost.len;
+    transition len > 0u64 && len <= PC_MAX_ARRIVALS {
+        true -> {
+            let pos: u64 = lost_lower_bound(@lost.rows[0u64..len], 0u64, len, key);
+            match pos < len {
+                true -> arrival_cmp(lost.rows[pos], key) == 0i8,
+                false -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+public machine lost_insert(
+    lost: @mutable FlatLostArrivals,
+    key: ArrivalKey
+) -> bool
+    reaches none
+{
+    let len: u64 = lost.len;
+    transition len <= PC_MAX_ARRIVALS {
+        true -> {
+            let pos: u64 = lost_lower_bound(@lost.rows[0u64..len], 0u64, len, key);
+            let hit: bool = match pos < len {
+                true -> arrival_cmp(lost.rows[pos], key) == 0i8,
+                _ -> false
+            };
+            transition hit {
+                true -> true,
+                _ -> {
+                    transition len < PC_MAX_ARRIVALS && pos <= len {
+                        true -> {
+                            lost_shift_right(lost, pos, len);
+                            lost.rows[pos] = key;
+                            lost.len = len + 1u64;
+                            true
+                        },
+                        _ -> false
+                    }
+                }
+            }
+        },
+        _ -> false
+    }
+}
+
+machine find_origin_domain(
+    origins: @[OriginDomainRow],
+    origin: u64,
+    idx: u64
+) -> u64
+    requires idx <= origins.length
+    reaches none
+    terminates by origins.length - idx
+{
+    // Returns domain_id + 1 on hit, 0 on miss.
+    transition idx < origins.length {
+        true -> {
+            let row: OriginDomainRow = origins[idx];
+            transition row.origin == origin {
+                true -> {
+                    match row.domain < 1000000u64 {
+                        true -> row.domain + 1u64,
+                        _ -> 0u64
+                    }
+                },
+                _ -> find_origin_domain(origins, origin, idx + 1u64)
+            }
+        },
+        _ -> 0u64
+    }
+}
+
+machine classify_arrivals_loop(
+    arrivals: @[ArrivalOriginRow],
+    origins: @[OriginDomainRow],
+    idx: u64,
+    retained: @mutable FlatCasts,
+    lost: @mutable FlatLostArrivals
+)
+    requires idx <= arrivals.length
+    reaches none
+    terminates by arrivals.length - idx
+{
+    transition idx < arrivals.length {
+        true -> {
+            let row: ArrivalOriginRow = arrivals[idx];
+            let dom_p1: u64 = find_origin_domain(origins, row.origin, 0u64);
+            transition dom_p1 > 0u64 {
+                true -> {
+                    _ = casts_insert(retained, CastEntry { edge: row.arrival.edge, place: row.arrival.place, domain: dom_p1 - 1u64 });
+                    classify_arrivals_loop(arrivals, origins, idx + 1u64, retained, lost)
+                },
+                _ -> {
+                    _ = lost_insert(lost, row.arrival);
+                    classify_arrivals_loop(arrivals, origins, idx + 1u64, retained, lost)
+                }
+            }
+        },
+        _ -> {
+        }
+    }
+}
+
+// Mirrors Rust `returns::check` per-return arrival classification.
+public machine classify_return_arrivals(
+    arrivals: @[ArrivalOriginRow],
+    origins: @[OriginDomainRow],
+    retained: @mutable FlatCasts,
+    lost: @mutable FlatLostArrivals
+)
+    reaches none
+{
+    classify_arrivals_loop(arrivals, origins, 0u64, retained, lost);
+}
+
+machine filter_lost_loop(
+    retained: @mutable FlatCasts,
+    lost: @FlatLostArrivals,
+    read_idx: u64,
+    write_idx: u64,
+    len: u64
+) -> u64
+    requires len <= PC_MAX_CASTS && read_idx <= len && write_idx <= len
+    ensures result <= len
+    reaches none
+    terminates by len - read_idx
+{
+    match read_idx >= len || write_idx >= len {
+        true -> write_idx,
+        false -> {
+            let entry: CastEntry = retained.rows[read_idx];
+            let key: ArrivalKey = ArrivalKey { edge: entry.edge, place: entry.place };
+            match lost_contains(lost, key) {
+                true -> filter_lost_loop(retained, lost, read_idx + 1u64, write_idx, len),
+                false -> {
+                    retained.rows[write_idx] = entry;
+                    filter_lost_loop(retained, lost, read_idx + 1u64, write_idx + 1u64, len)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors Rust `retained.retain(|(edge, place, _)| lost.binary_search(&(*edge, *place)).is_err())`.
+public machine finalize_retained_casts(
+    retained: @mutable FlatCasts,
+    lost: @FlatLostArrivals
+)
+    reaches none
+{
+    let len: u64 = retained.len;
+    transition len <= PC_MAX_CASTS {
+        true -> {
+            let new_len: u64 = filter_lost_loop(retained, lost, 0u64, 0u64, len);
+            retained.len = new_len;
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine bounds_reset(
+    b: @mutable FlatIntervalBounds
+)
+    reaches none
+{
+    b.order_len = 0u64;
+    b.equal_len = 0u64;
+}
+
+machine order_lower_bound(
+    rows: @[OrderPair],
+    lo: u64,
+    span: u64,
+    target: OrderPair
+) -> u64
+    requires lo <= rows.length && span <= rows.length - lo
+    reaches none
+    terminates by span
+{
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < rows.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    match order_pair_cmp(rows[mid], target) < 0i8 {
+                        true -> order_lower_bound(rows, mid + 1u64, span_m1 - half, target),
+                        false -> order_lower_bound(rows, lo, half, target)
+                    }
+                },
+                false -> lo
+            }
+        }
+    }
+}
+
+machine order_shift_right(
+    b: @mutable FlatIntervalBounds,
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < PC_MAX_ORDERS
+    reaches none
+    terminates by cur - pos
+{
+    transition cur > pos {
+        true -> {
+            b.orders[cur] = b.orders[cur - 1u64];
+            order_shift_right(b, pos, cur - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine equal_lower_bound(
+    rows: @[EqualAlias],
+    lo: u64,
+    span: u64,
+    target_alias: u64
+) -> u64
+    requires lo <= rows.length && span <= rows.length - lo
+    reaches none
+    terminates by span
+{
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < rows.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    match rows[mid].alias < target_alias {
+                        true -> equal_lower_bound(rows, mid + 1u64, span_m1 - half, target_alias),
+                        false -> equal_lower_bound(rows, lo, half, target_alias)
+                    }
+                },
+                false -> lo
+            }
+        }
+    }
+}
+
+machine equal_shift_right(
+    b: @mutable FlatIntervalBounds,
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < PC_MAX_EQUAL
+    reaches none
+    terminates by cur - pos
+{
+    transition cur > pos {
+        true -> {
+            b.equal[cur] = b.equal[cur - 1u64];
+            equal_shift_right(b, pos, cur - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine bounds_rep_loop(
+    b: @FlatIntervalBounds,
+    cur: u64,
+    len: u64,
+    steps: u64
+) -> u64
+    requires len <= PC_MAX_EQUAL
+    reaches none
+    terminates by steps
+{
+    transition steps == 0u64 || len == 0u64 {
+        true -> cur,
+        _ -> {
+            let pos: u64 = equal_lower_bound(@b.equal[0u64..len], 0u64, len, cur);
+            transition pos < len {
+                true -> {
+                    let row: EqualAlias = b.equal[pos];
+                    transition row.alias == cur {
+                        true -> bounds_rep_loop(b, row.rep, len, steps - 1u64),
+                        _ -> cur
+                    }
+                },
+                _ -> cur
+            }
+        }
+    }
+}
+
+public machine bounds_representative(
+    b: @FlatIntervalBounds,
+    atom: u64
+) -> u64
+    reaches none
+{
+    let len: u64 = b.equal_len;
+    transition len <= PC_MAX_EQUAL {
+        true -> bounds_rep_loop(b, atom, len, PC_MAX_EQUAL),
+        _ -> atom
+    }
+}
+
+machine bounds_insert_equal_at(
+    b: @mutable FlatIntervalBounds,
+    pos: u64,
+    len: u64,
+    alias: u64,
+    rep: u64
+)
+    reaches none
+{
+    transition len < PC_MAX_EQUAL && pos <= len {
+        true -> {
+            equal_shift_right(b, pos, len);
+            b.equal[pos] = EqualAlias { alias: alias, rep: rep };
+            b.equal_len = len + 1u64;
+        },
+        _ -> {
+        }
+    }
+}
+
+machine bounds_set_equal(
+    b: @mutable FlatIntervalBounds,
+    alias: u64,
+    rep: u64
+)
+    reaches none
+{
+    let len: u64 = b.equal_len;
+    transition len <= PC_MAX_EQUAL {
+        true -> {
+            let pos: u64 = equal_lower_bound(@b.equal[0u64..len], 0u64, len, alias);
+            transition pos < len {
+                true -> {
+                    transition b.equal[pos].alias == alias {
+                        true -> {
+                            b.equal[pos] = EqualAlias { alias: alias, rep: rep };
+                        },
+                        _ -> bounds_insert_equal_at(b, pos, len, alias, rep)
+                    }
+                },
+                _ -> bounds_insert_equal_at(b, pos, len, alias, rep)
+            }
+        },
+        _ -> {
+        }
+    }
+}
+
+// Mirrors Rust `Bounds::order`: zero-clone opposite-pair lookup collapses
+// antisymmetric atoms to their smaller representative.
+public machine bounds_order(
+    b: @mutable FlatIntervalBounds,
+    lower: u64,
+    upper: u64
+)
+    reaches none
+{
+    transition lower == upper {
+        true -> {
+        },
+        _ -> {
+            let olen: u64 = b.order_len;
+            transition olen <= PC_MAX_ORDERS {
+                true -> {
+                    let rev: OrderPair = OrderPair { lower: upper, upper: lower };
+                    let rev_pos: u64 = order_lower_bound(@b.orders[0u64..olen], 0u64, olen, rev);
+                    let has_rev: bool = match rev_pos < olen {
+                        true -> order_pair_cmp(b.orders[rev_pos], rev) == 0i8,
+                        _ -> false
+                    };
+                    match has_rev {
+                        true -> {
+                            let ra: u64 = bounds_representative(b, lower);
+                            let rb: u64 = bounds_representative(b, upper);
+                            match ra < rb {
+                                true -> {
+                                    bounds_set_equal(b, rb, ra);
+                                },
+                                false -> {
+                                    match rb < ra {
+                                        true -> {
+                                            bounds_set_equal(b, ra, rb);
+                                        },
+                                        false -> {
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                        }
+                    };
+                    let fwd: OrderPair = OrderPair { lower: lower, upper: upper };
+                    let pos: u64 = order_lower_bound(@b.orders[0u64..olen], 0u64, olen, fwd);
+                    let dup: bool = match pos < olen {
+                        true -> order_pair_cmp(b.orders[pos], fwd) == 0i8,
+                        _ -> false
+                    };
+                    transition (!dup) && olen < PC_MAX_ORDERS && pos <= olen {
+                        true -> {
+                            order_shift_right(b, pos, olen);
+                            b.orders[pos] = fwd;
+                            b.order_len = olen + 1u64;
+                        },
+                        _ -> {
+                        }
+                    }
+                },
+                _ -> {
+                }
+            }
+        }
+    }
+}

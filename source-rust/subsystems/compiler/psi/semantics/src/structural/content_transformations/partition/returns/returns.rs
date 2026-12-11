@@ -8,10 +8,7 @@ use semantic_vocabulary::{
     IntegerMathTerm as Term, IntegerSign, IntegerValue, PlaceId, Proposition, ScalarTerm,
     ScalarType, StructuralDomainId, StructuralFieldId, StructuralTypeId, ValueId,
 };
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    rc::Rc,
-};
+use std::rc::Rc;
 use terminal_psi::{
     Operation, OperationKind as Op, RecordFieldValue, StructuralAccess, StructuralArgument,
     StructuralPathSegment as Path, TerminalMachine, TerminalModule, Terminator,
@@ -233,6 +230,53 @@ impl Boolean {
     }
 }
 
+#[derive(Clone)]
+struct SortedMap<K, V>(Vec<(K, V)>);
+
+impl<K, V> Default for SortedMap<K, V> {
+    fn default() -> Self {
+        Self(Vec::new())
+    }
+}
+
+impl<K: Ord, V> SortedMap<K, V> {
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    fn get(&self, key: &K) -> Option<&V> {
+        self.0
+            .binary_search_by(|(k, _)| k.cmp(key))
+            .ok()
+            .map(|position| &self.0[position].1)
+    }
+
+    fn insert(&mut self, key: K, value: V) -> Option<V> {
+        match self.0.binary_search_by(|(k, _)| k.cmp(&key)) {
+            Ok(position) => Some(std::mem::replace(&mut self.0[position].1, value)),
+            Err(position) => {
+                self.0.insert(position, (key, value));
+                None
+            }
+        }
+    }
+
+    fn remove(&mut self, key: &K) -> Option<V> {
+        self.0
+            .binary_search_by(|(k, _)| k.cmp(key))
+            .ok()
+            .map(|position| self.0.remove(position).1)
+    }
+
+    fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
+        self.0.iter().map(|(k, v)| (k, v))
+    }
+}
+
 #[derive(Clone, Default)]
 struct Flow {
     values: Rows<ValueId, Term>,
@@ -242,7 +286,7 @@ struct Flow {
     // Received records whose content this proof must still account for: the
     // law's inputs, then the pieces each conserving call returns for them,
     // each paired with its active content projection.
-    held: BTreeMap<Key, ContentProjectionIdentity>,
+    held: SortedMap<Key, ContentProjectionIdentity>,
     // Held records this body opened, paired with their active projection.
     // Their content must reappear in the records it builds.
     consumed: Vec<(Record, ContentProjectionIdentity)>,
@@ -253,7 +297,7 @@ struct Flow {
     vacant: arena::IdSet<PlaceId>,
     // Exact arrivals of constructed children, including the destination of a
     // qualification-changing edge. Construction identity survives owned moves.
-    arrivals: BTreeMap<(EdgeId, PlaceId), PlaceId>,
+    arrivals: SortedMap<(EdgeId, PlaceId), PlaceId>,
 }
 
 impl Flow {
@@ -447,7 +491,7 @@ impl Flow {
         if arguments.len() != callee.parameters.len() {
             return Ok(());
         }
-        let mut bindings = arguments
+        let mut bindings: Vec<(ValueId, ScalarTerm)> = arguments
             .iter()
             .zip(&callee.parameters)
             .map(|(actual, formal)| {
@@ -459,14 +503,19 @@ impl Flow {
                     },
                 )
             })
-            .collect::<BTreeMap<_, _>>();
-        bindings.insert(
+            .collect();
+        bindings.push((
             declared.id,
             ScalarTerm::Value {
                 id: result.id,
                 scalar_type: result.scalar_type,
             },
-        );
+        ));
+        bindings.sort_by_key(|(id, _)| *id);
+        let mut bindings = SortedMap(bindings);
+        bindings.0.reverse();
+        bindings.0.dedup_by_key(|(id, _)| *id);
+        bindings.0.reverse();
         // The guarantee names each argument by its value; relate that value
         // to the term this flow already knows it by.
         for (actual, formal) in arguments.iter().zip(&callee.parameters) {
@@ -898,7 +947,7 @@ pub(super) fn check(
     inputs: &[Input],
     outputs: &[Output<'_>],
     algebra: &ContentAlgebra,
-) -> Result<BTreeSet<(EdgeId, PlaceId, StructuralDomainId)>, super::Failure> {
+) -> Result<super::Casts, super::Failure> {
     let mut initial = Flow::default();
     for param in &machine.parameters {
         if matches!(param.scalar_type, ScalarType::Integer(_)) {
@@ -930,14 +979,15 @@ pub(super) fn check(
     }
     let mut pending = assume_all(vec![initial], &machine.requires, 0, &mut remaining)?
         .into_iter()
-        .map(|flow| (machine.entry, flow, BTreeSet::<BlockId>::new()))
+        .map(|flow| (machine.entry, flow, Vec::<BlockId>::new()))
         .collect::<Vec<_>>();
     let mut returned = false;
-    let mut retained = BTreeSet::new();
-    let mut lost = BTreeSet::new();
+    let mut retained = super::Casts::new();
+    let mut lost: Vec<(EdgeId, PlaceId)> = Vec::new();
     while let Some((current, mut flow, mut visited)) = pending.pop() {
-        if !visited.insert(current) {
-            return Err("content partition requires a loop invariant".into());
+        match visited.binary_search(&current) {
+            Ok(_) => return Err("content partition requires a loop invariant".into()),
+            Err(position) => visited.insert(position, current),
         }
         let block = machine
             .block(&current)
@@ -962,7 +1012,7 @@ pub(super) fn check(
                 ..
             } => {
                 let mut pieces = Measurements::new(algebra.kind);
-                let mut origins = BTreeMap::new();
+                let mut origins = SortedMap::<PlaceId, StructuralDomainId>::default();
                 let mut leaving = flow.consumed.clone();
                 let mut forwarded = Vec::new();
                 for output in outputs {
@@ -1043,11 +1093,11 @@ pub(super) fn check(
                     pieces = Measurements::new(algebra.kind);
                 }
                 originals.conserve(&pieces, &flow.bounds)?;
-                for (arrival, origin) in &flow.arrivals {
+                for (arrival, origin) in flow.arrivals.iter() {
                     if let Some(&domain) = origins.get(origin) {
                         retained.insert((arrival.0, arrival.1, domain));
-                    } else {
-                        lost.insert(*arrival);
+                    } else if let Err(position) = lost.binary_search(arrival) {
+                        lost.insert(position, *arrival);
                     }
                 }
                 returned = true;
@@ -1144,6 +1194,6 @@ pub(super) fn check(
     if !returned {
         return Err("content partition has no checked normal return".into());
     }
-    retained.retain(|(edge, place, _)| !lost.contains(&(*edge, *place)));
+    retained.retain(|(edge, place, _)| lost.binary_search(&(*edge, *place)).is_err());
     Ok(retained)
 }

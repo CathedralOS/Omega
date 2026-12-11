@@ -1,5 +1,6 @@
 use partition_exchange_and_laws.omg as part;
 use partition_measurements_and_returns.omg as ret;
+use partition_casts_and_bounds.omg as pcb;
 
 public trait ContentPartitionReturnsTests {
     machine run()
@@ -289,4 +290,62 @@ public machine test_opens_parameter_and_return_custody()
     };
     let uncons: |ret|::ReturnCustodyResult = |ret|::check_partition_return_custody(@held[..], @partial_outs[..], true, false);
     assert_true((!uncons.ok) && uncons.code == 5u64);
+}
+
+public machine test_partition_casts_arrival_retention_and_interval_bounds()
+    satisfies ContentPartitionReturnsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable retained: |pcb|::FlatCasts;
+    mutable lost: |pcb|::FlatLostArrivals;
+    |pcb|::casts_reset(@mutable retained);
+    |pcb|::lost_reset(@mutable lost);
+
+    let a_keep: |pcb|::ArrivalKey = |pcb|::ArrivalKey { edge: 3u64, place: 10u64 };
+    let a_lose: |pcb|::ArrivalKey = |pcb|::ArrivalKey { edge: 1u64, place: 20u64 };
+    let c_keep: |pcb|::CastEntry = |pcb|::CastEntry { edge: 3u64, place: 10u64, domain: 7u64 };
+    let c_lose: |pcb|::CastEntry = |pcb|::CastEntry { edge: 1u64, place: 20u64, domain: 9u64 };
+
+    // Negative twin: empty casts table returns false.
+    assert_true(!|pcb|::casts_contains(@retained, c_keep));
+
+    // Branch 1 returns both built origins 100 (-> domain 7) and 200 (-> domain 9).
+    mutable arrivals: [|pcb|::ArrivalOriginRow; 2];
+    arrivals[0u64] = |pcb|::ArrivalOriginRow { arrival: a_keep, origin: 100u64 };
+    arrivals[1u64] = |pcb|::ArrivalOriginRow { arrival: a_lose, origin: 200u64 };
+
+    mutable origins_b1: [|pcb|::OriginDomainRow; 2];
+    origins_b1[0u64] = |pcb|::OriginDomainRow { origin: 100u64, domain: 7u64 };
+    origins_b1[1u64] = |pcb|::OriginDomainRow { origin: 200u64, domain: 9u64 };
+
+    |pcb|::classify_return_arrivals(@arrivals[..], @origins_b1[..], @mutable retained, @mutable lost);
+    assert_true(retained.len == 2u64 && lost.len == 0u64);
+    assert_true(|pcb|::casts_contains(@retained, c_keep));
+    assert_true(|pcb|::casts_contains(@retained, c_lose));
+
+    // Branch 2 returns only origin 100; arrival a_lose (origin 200) is lost on this path.
+    mutable origins_b2: [|pcb|::OriginDomainRow; 1];
+    origins_b2[0u64] = |pcb|::OriginDomainRow { origin: 100u64, domain: 7u64 };
+    |pcb|::classify_return_arrivals(@arrivals[..], @origins_b2[..], @mutable retained, @mutable lost);
+    assert_true(lost.len == 1u64 && |pcb|::lost_contains(@lost, a_lose));
+
+    // Finalize removes any arrival lost on at least one branch (negative twin: c_lose stripped).
+    |pcb|::finalize_retained_casts(@mutable retained, @lost);
+    assert_true(retained.len == 1u64);
+    assert_true(|pcb|::casts_contains(@retained, c_keep));
+    assert_true(!|pcb|::casts_contains(@retained, c_lose));
+
+    // FlatIntervalBounds: antisymmetric opposite pairs collapse to smaller representative.
+    mutable bounds: |pcb|::FlatIntervalBounds;
+    |pcb|::bounds_reset(@mutable bounds);
+    |pcb|::bounds_order(@mutable bounds, 30u64, 10u64);
+    // Negative twin: one-sided order does not equate atoms.
+    assert_true(|pcb|::bounds_representative(@bounds, 30u64) == 30u64);
+    // Opposite bound collapses 30 -> 10; transitive pair 50 <-> 30 collapses 50 -> 10.
+    |pcb|::bounds_order(@mutable bounds, 10u64, 30u64);
+    assert_true(|pcb|::bounds_representative(@bounds, 30u64) == 10u64);
+    |pcb|::bounds_order(@mutable bounds, 50u64, 30u64);
+    |pcb|::bounds_order(@mutable bounds, 30u64, 50u64);
+    assert_true(|pcb|::bounds_representative(@bounds, 50u64) == 10u64);
 }

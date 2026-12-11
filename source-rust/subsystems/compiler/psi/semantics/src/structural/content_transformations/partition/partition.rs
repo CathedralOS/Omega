@@ -326,7 +326,48 @@ impl From<&'static str> for Failure {
     }
 }
 
-pub(crate) type Casts = std::collections::BTreeSet<(EdgeId, PlaceId, StructuralDomainId)>;
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Casts(Vec<(EdgeId, PlaceId, StructuralDomainId)>);
+
+impl Casts {
+    pub(super) fn new() -> Self {
+        Self(Vec::new())
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub(crate) fn contains(&self, item: &(EdgeId, PlaceId, StructuralDomainId)) -> bool {
+        self.0.binary_search(item).is_ok()
+    }
+
+    pub(super) fn insert(&mut self, item: (EdgeId, PlaceId, StructuralDomainId)) {
+        if let Err(position) = self.0.binary_search(&item) {
+            self.0.insert(position, item);
+        }
+    }
+
+    pub(super) fn retain(
+        &mut self,
+        keep: impl FnMut(&(EdgeId, PlaceId, StructuralDomainId)) -> bool,
+    ) {
+        self.0.retain(keep);
+    }
+
+    fn merge(&mut self, other: Self) {
+        if other.0.is_empty() {
+            return;
+        }
+        if self.0.is_empty() {
+            self.0 = other.0;
+            return;
+        }
+        self.0.extend(other.0);
+        self.0.sort_unstable();
+        self.0.dedup();
+    }
+}
 
 pub(super) struct Proof {
     pub(super) inputs: Vec<ClaimId>,
@@ -358,7 +399,7 @@ pub(crate) fn checked_casts(
                 }
                 Err(failure) => return Err(failure.at(clause.obligation)),
             };
-            casts.extend(proof.arrivals);
+            casts.merge(proof.arrivals);
         }
     }
     // A cast asked for this roster. When no law transfers anything, name the
@@ -370,6 +411,16 @@ pub(crate) fn checked_casts(
         super::forwarding::validate_claims(module, None, machine)?;
     }
     Ok(casts)
+}
+
+fn insert_sorted_unique<T: Ord>(rows: &mut Vec<T>, item: T) -> bool {
+    match rows.binary_search(&item) {
+        Ok(_) => false,
+        Err(position) => {
+            rows.insert(position, item);
+            true
+        }
+    }
 }
 
 /// Derive the geometry from the field initializers on each actual return.
@@ -432,8 +483,8 @@ pub(super) fn checked_return(
     let mut outputs = Vec::with_capacity(exchange.outputs.len());
     let mut by_domain: Vec<(
         StructuralDomainId,
-        std::collections::BTreeSet<Vec<terminal_psi::StructuralPathSegment>>,
-        std::collections::BTreeSet<Vec<semantic_vocabulary::CanonicalStructuralPathSegment>>,
+        Vec<Vec<terminal_psi::StructuralPathSegment>>,
+        Vec<Vec<semantic_vocabulary::CanonicalStructuralPathSegment>>,
     )> = Vec::new();
     for subject in &exchange.outputs {
         if subject.place.root != result.place {
@@ -465,17 +516,13 @@ pub(super) fn checked_return(
             if let Some(position) = by_domain.iter().position(|(id, _, _)| *id == domain.id) {
                 &mut by_domain[position]
             } else {
-                by_domain.push((
-                    domain.id,
-                    std::collections::BTreeSet::new(),
-                    std::collections::BTreeSet::new(),
-                ));
+                by_domain.push((domain.id, Vec::new(), Vec::new()));
                 by_domain.last_mut().expect("just pushed")
             };
-        if !canonical_for_domain.insert(field) {
+        if !insert_sorted_unique(canonical_for_domain, field) {
             return Err("partition requires distinct results of each output domain".into());
         }
-        paths_for_domain.insert(path.clone());
+        insert_sorted_unique(paths_for_domain, path.clone());
         outputs.push(returns::Output {
             path,
             domain: domain.id,
@@ -489,13 +536,13 @@ pub(super) fn checked_return(
             .iter()
             .filter(|q| q.domain == *domain_id)
             .map(|q| q.path.clone())
-            .collect::<std::collections::BTreeSet<_>>();
+            .collect::<Vec<_>>();
         // A whole result promised in the domain (`ensures result in D`) is an
         // occurrence too: the law is what establishes that promise.
         if result.qualifications.contains(domain_id)
             || promises_whole_result(machine, result.place, *domain_id)
         {
-            declared.insert(Vec::new());
+            declared.push(Vec::new());
         }
         for path in super::declarations::boundary_promised_result_paths(
             module,
@@ -503,11 +550,13 @@ pub(super) fn checked_return(
             result.structural_type,
             *domain_id,
         ) {
-            declared.insert(path);
+            declared.push(path);
         }
+        declared.sort_unstable();
+        declared.dedup();
         let unaccounted = machine.membership_ensures.iter().any(|fact| matches!(fact,
             terminal_psi::RuntimeDomainMembership::Structural { root, path, version: ContentPlaceVersion::Current, domain: id }
-            if *root == result.place && *id == *domain_id && !canonical_for_domain.contains(path)
+            if *root == result.place && *id == *domain_id && canonical_for_domain.binary_search(path).is_err()
         ));
         if unaccounted || *paths_for_domain != declared {
             return Err("partition must cover every returned occurrence of its domain".into());
