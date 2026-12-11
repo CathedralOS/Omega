@@ -516,14 +516,19 @@ fn proposition_cow_inner<'a>(
             premise,
             conclusion,
         } => {
-            let p = proposition_cow_inner(equalities, premise, budget, depth + 1, active)?;
-            let c = proposition_cow_inner(equalities, conclusion, budget, depth + 1, active)?;
-            if matches!((&p, &c), (Cow::Borrowed(_), Cow::Borrowed(_))) {
+            let rewritten_premise =
+                proposition_cow_inner(equalities, premise, budget, depth + 1, active)?;
+            let rewritten_conclusion =
+                proposition_cow_inner(equalities, conclusion, budget, depth + 1, active)?;
+            if matches!(
+                (&rewritten_premise, &rewritten_conclusion),
+                (Cow::Borrowed(_), Cow::Borrowed(_))
+            ) {
                 Ok(Cow::Borrowed(original))
             } else {
                 Ok(Cow::Owned(Proposition::Implication {
-                    premise: Box::new(p.into_owned()),
-                    conclusion: Box::new(c.into_owned()),
+                    premise: Box::new(rewritten_premise.into_owned()),
+                    conclusion: Box::new(rewritten_conclusion.into_owned()),
                 }))
             }
         }
@@ -580,17 +585,22 @@ fn proposition_cow_inner<'a>(
             }
         }
         Proposition::FloatIntegerConversion(clause) => {
-            let s = scalar_cow(equalities, &clause.source, budget, depth + 1, active)?;
-            let r = scalar_cow(equalities, &clause.result, budget, depth + 1, active)?;
-            if matches!((&s, &r), (Cow::Borrowed(_), Cow::Borrowed(_))) {
+            let rewritten_source =
+                scalar_cow(equalities, &clause.source, budget, depth + 1, active)?;
+            let rewritten_result =
+                scalar_cow(equalities, &clause.result, budget, depth + 1, active)?;
+            if matches!(
+                (&rewritten_source, &rewritten_result),
+                (Cow::Borrowed(_), Cow::Borrowed(_))
+            ) {
                 Ok(Cow::Borrowed(original))
             } else {
                 let mut updated = clause.clone();
-                if let Cow::Owned(s) = s {
-                    updated.source = s;
+                if let Cow::Owned(rewritten_source) = rewritten_source {
+                    updated.source = rewritten_source;
                 }
-                if let Cow::Owned(r) = r {
-                    updated.result = r;
+                if let Cow::Owned(rewritten_result) = rewritten_result {
+                    updated.result = rewritten_result;
                 }
                 Ok(Cow::Owned(Proposition::FloatIntegerConversion(updated)))
             }
