@@ -208,17 +208,81 @@ pub fn materialize_selected_fixed_occurrences(
     ))
 }
 
+fn block_index_by_id(
+    blocks: &selected_instructions::SelectedBlocks,
+    block_id: selected_instructions::SelectedBlockId,
+) -> Option<usize> {
+    let direct = block_id.0 as usize;
+    if direct < blocks.len() && blocks[direct].id == block_id {
+        return Some(direct);
+    }
+    blocks.iter().position(|block| block.id == block_id)
+}
+
+struct BlockSettlements {
+    offsets: Vec<usize>,
+    indices: Vec<usize>,
+}
+
+impl BlockSettlements {
+    fn build(function: &SelectedFunction) -> Self {
+        if function.boundary_settlements.is_empty() {
+            return Self {
+                offsets: Vec::new(),
+                indices: Vec::new(),
+            };
+        }
+        let block_count = function.blocks.len();
+        let mut counts = vec![0usize; block_count];
+        let mut total = 0usize;
+        for settlement in &function.boundary_settlements {
+            if let Some(block_index) = block_index_by_id(&function.blocks, settlement.block) {
+                counts[block_index] += 1;
+                total += 1;
+            }
+        }
+        let mut offsets = Vec::with_capacity(block_count + 1);
+        let mut cursor = 0usize;
+        for count in &counts {
+            offsets.push(cursor);
+            cursor += *count;
+        }
+        offsets.push(cursor);
+        let mut next_pos = offsets[..block_count].to_vec();
+        let mut indices = vec![0usize; total];
+        for (settlement_index, settlement) in function.boundary_settlements.iter().enumerate() {
+            if let Some(block_index) = block_index_by_id(&function.blocks, settlement.block) {
+                let slot = next_pos[block_index];
+                indices[slot] = settlement_index;
+                next_pos[block_index] = slot + 1;
+            }
+        }
+        Self { offsets, indices }
+    }
+
+    fn for_block(&self, block_index: usize) -> &[usize] {
+        if self.offsets.is_empty() {
+            return &[];
+        }
+        &self.indices[self.offsets[block_index]..self.offsets[block_index + 1]]
+    }
+}
+
 fn bounded_settlements(function: &SelectedFunction) -> Result<(), FixedOccurrencesError> {
     for block in &function.blocks {
         if u32::try_from(block.instructions.len()).is_err() {
             return Err(FixedOccurrencesError::IdentityOverflow);
         }
-        for settlement in &function.boundary_settlements {
-            if settlement.block == block.id
-                && (settlement.instruction_index as usize) > block.instructions.len()
-            {
-                return Err(FixedOccurrencesError::SourceMismatch);
-            }
+    }
+    if function.boundary_settlements.is_empty() {
+        return Ok(());
+    }
+    for settlement in &function.boundary_settlements {
+        if let Some(block_index) = block_index_by_id(&function.blocks, settlement.block)
+            && (settlement.instruction_index as usize)
+                > function.blocks[block_index].instructions.len()
+        {
+            return Err(FixedOccurrencesError::SourceMismatch);
         }
     }
     Ok(())
@@ -263,6 +327,7 @@ fn rewrite_function(
         bounded_settlements(function)?;
         return Ok(None);
     }
+    let block_settlements = BlockSettlements::build(function);
     let mut prepared_instructions = occurrences.instructions.iter();
     let mut registers: Option<Vec<VirtualRegister>> = None;
     let mut block_updates = Vec::new();
@@ -275,14 +340,17 @@ fn rewrite_function(
         }
         let block_prepared = &slice[..block_inst_count + 1];
         let block_has_candidate = block_prepared.iter().any(|prepared| {
-            prepared.operands.iter().any(|slot| {
-                slot.is_some_and(|roster_index| {
-                    occurrences
-                        .registers
-                        .get(roster_index)
-                        .is_none_or(|occ| !occ.instruction_local)
+            occurrences
+                .instruction_operands(prepared)
+                .iter()
+                .any(|slot| {
+                    slot.is_some_and(|roster_index| {
+                        occurrences
+                            .registers
+                            .get(roster_index)
+                            .is_none_or(|occ| !occ.instruction_local)
+                    })
                 })
-            })
         });
         if !block_has_candidate {
             if u32::try_from(block_inst_count).is_err() {
@@ -296,18 +364,16 @@ fn rewrite_function(
                 ))
                 .zip(block_prepared)
             {
-                if original.id != prepared.id || original.operands.len() != prepared.operands.len()
-                {
+                if original.id != prepared.id || original.operands.len() != prepared.operand_len {
                     return Err(FixedOccurrencesError::SourceMismatch);
                 }
             }
             for _ in 0..=block_inst_count {
                 prepared_instructions.next();
             }
-            for settlement in &function.boundary_settlements {
-                if settlement.block == block.id
-                    && (settlement.instruction_index as usize) > block_inst_count
-                {
+            for &settlement_idx in block_settlements.for_block(block_index) {
+                let settlement = &function.boundary_settlements[settlement_idx];
+                if (settlement.instruction_index as usize) > block_inst_count {
                     return Err(FixedOccurrencesError::SourceMismatch);
                 }
             }
@@ -348,14 +414,13 @@ fn rewrite_function(
             u32::try_from(new_instructions.len())
                 .map_err(|_| FixedOccurrencesError::IdentityOverflow)?,
         );
-        for (settlement_idx, settlement) in function.boundary_settlements.iter().enumerate() {
-            if settlement.block == block.id {
-                let new_pos = *positions
-                    .get(settlement.instruction_index as usize)
-                    .ok_or(FixedOccurrencesError::SourceMismatch)?;
-                if new_pos != settlement.instruction_index {
-                    settlement_updates.push((settlement_idx, new_pos));
-                }
+        for &settlement_idx in block_settlements.for_block(block_index) {
+            let settlement = &function.boundary_settlements[settlement_idx];
+            let new_pos = *positions
+                .get(settlement.instruction_index as usize)
+                .ok_or(FixedOccurrencesError::SourceMismatch)?;
+            if new_pos != settlement.instruction_index {
+                settlement_updates.push((settlement_idx, new_pos));
             }
         }
         let mut new_terminator = block.terminator.clone();
@@ -414,13 +479,15 @@ fn materialize(
     next_register: &mut u32,
     next_instruction: &mut u32,
 ) -> Result<(Vec<SelectedInstruction>, Vec<SelectedInstruction>), FixedOccurrencesError> {
-    if instruction.id != prepared.id || instruction.operands.len() != prepared.operands.len() {
+    let prepared_operands = occurrences.instruction_operands(prepared);
+    if instruction.id != prepared.id || instruction.operands.len() != prepared_operands.len() {
         return Err(FixedOccurrencesError::SourceMismatch);
     }
     let mut before = Vec::new();
     let mut after = Vec::new();
-    let operations = instruction.provenance.operations.clone();
-    for (operand, roster_index) in instruction.operands.iter_mut().zip(&prepared.operands) {
+    let instruction_id = instruction.id;
+    let operations = &instruction.provenance.operations;
+    for (operand, roster_index) in instruction.operands.iter_mut().zip(prepared_operands) {
         let Some(roster_index) = *roster_index else {
             continue;
         };
@@ -486,11 +553,11 @@ fn materialize(
                 original.id,
                 fresh,
                 &original,
-                &operations,
+                operations,
             ));
             temporary.origin = origin_at(original.origin, id)?;
         } else {
-            temporary.origin = origin_at(original.origin, instruction.id)?;
+            temporary.origin = origin_at(original.origin, instruction_id)?;
         }
         if writes {
             let id = SelectedInstructionId(take_identity(next_instruction)?);
@@ -511,12 +578,36 @@ fn materialize(
     Ok((before, after))
 }
 
-fn fixed_component(instruction: &SelectedInstruction) -> Result<Vec<bool>, FixedOccurrencesError> {
-    let mut local: Vec<bool> = instruction
-        .operands
-        .iter()
-        .map(|operand| operand.fixed_view.is_some())
-        .collect();
+fn append_fixed_component(
+    instruction: &SelectedInstruction,
+    operand_selected: &mut Vec<bool>,
+) -> Result<usize, FixedOccurrencesError> {
+    let start = operand_selected.len();
+    let mut has_fixed = false;
+    let mut has_tied = false;
+    for operand in &instruction.operands {
+        let fixed = operand.fixed_view.is_some();
+        has_fixed |= fixed;
+        has_tied |= operand.tied_to.is_some();
+        operand_selected.push(fixed);
+    }
+    if !has_tied {
+        return Ok(start);
+    }
+    let local = &mut operand_selected[start..];
+    if !has_fixed {
+        for operand in &instruction.operands {
+            if let Some(tied) = operand.tied_to
+                && !instruction
+                    .operands
+                    .iter()
+                    .any(|candidate| candidate.operand == tied)
+            {
+                return Err(FixedOccurrencesError::ConstraintMismatch);
+            }
+        }
+        return Ok(start);
+    }
     loop {
         let mut changed = false;
         for (index, operand) in instruction.operands.iter().enumerate() {
@@ -537,7 +628,7 @@ fn fixed_component(instruction: &SelectedInstruction) -> Result<Vec<bool>, Fixed
             break;
         }
     }
-    Ok(local)
+    Ok(start)
 }
 
 fn take_identity(next: &mut u32) -> Result<u32, FixedOccurrencesError> {
@@ -551,11 +642,20 @@ fn take_identity(next: &mut u32) -> Result<u32, FixedOccurrencesError> {
 struct OccurrencePlan {
     registers: Vec<PreparedOccurrenceRegister>,
     instructions: Vec<PreparedInstruction>,
+    prepared_operands: Vec<Option<usize>>,
+}
+
+impl OccurrencePlan {
+    fn instruction_operands(&self, instruction: &PreparedInstruction) -> &[Option<usize>] {
+        &self.prepared_operands
+            [instruction.operand_start..instruction.operand_start + instruction.operand_len]
+    }
 }
 
 struct PreparedInstruction {
     id: SelectedInstructionId,
-    operands: Vec<Option<usize>>,
+    operand_start: usize,
+    operand_len: usize,
 }
 
 struct PreparedOccurrenceRegister {
@@ -564,46 +664,158 @@ struct PreparedOccurrenceRegister {
     instruction_local: bool,
 }
 
+type OccurrenceReference<'a> = (
+    usize,
+    usize,
+    &'a SelectedInstruction,
+    &'a selected_instructions::SelectedOperand,
+    bool,
+    usize,
+);
+
+struct OccurrenceReferences<'a> {
+    len: u8,
+    entries: [Option<OccurrenceReference<'a>>; 4],
+}
+
+impl<'a> OccurrenceReferences<'a> {
+    fn new() -> Self {
+        Self {
+            len: 0,
+            entries: [None; 4],
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.len as usize
+    }
+
+    fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    fn push(&mut self, entry: OccurrenceReference<'a>) {
+        if (self.len as usize) < self.entries.len() {
+            self.entries[self.len as usize] = Some(entry);
+            self.len += 1;
+        }
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &OccurrenceReference<'a>> {
+        self.entries[..self.len as usize]
+            .iter()
+            .filter_map(Option::as_ref)
+    }
+
+    fn first(&self) -> Option<&OccurrenceReference<'a>> {
+        self.entries[0].as_ref()
+    }
+
+    fn last(&self) -> Option<&OccurrenceReference<'a>> {
+        let count = self.len as usize;
+        if count == 0 {
+            None
+        } else {
+            self.entries[count - 1].as_ref()
+        }
+    }
+}
+
+fn lookup_roster(
+    roster: &[(
+        VirtualRegisterId,
+        bool,
+        OccurrenceReferences<'_>,
+        Option<usize>,
+    )],
+    dense_roster: Option<&[u32]>,
+    register: VirtualRegisterId,
+) -> Option<usize> {
+    if let Some(dense) = dense_roster {
+        dense
+            .get(register.0 as usize)
+            .copied()
+            .filter(|&index| index != u32::MAX)
+            .map(|index| index as usize)
+    } else {
+        roster.binary_search_by_key(&register, |entry| entry.0).ok()
+    }
+}
+
 fn local_occurrence_registers(
     function: &SelectedFunction,
 ) -> Result<OccurrencePlan, FixedOccurrencesError> {
+    let total_instructions: usize = function
+        .blocks
+        .iter()
+        .map(|block| block.instructions.len() + 1)
+        .sum();
+    let total_operands = function.blocks.total_operand_count().unwrap_or(0);
     let mut selected_registers = Vec::new();
-    let mut instruction_components = Vec::new();
+    let mut operand_selected = Vec::with_capacity(total_operands);
+    let mut instruction_spans = Vec::with_capacity(total_instructions);
     for instruction in function.blocks.iter().flat_map(|block| {
         block.instructions.iter().chain(std::iter::once(
             selected_instructions::terminator_instruction(&block.terminator),
         ))
     }) {
-        let components = fixed_component(instruction)?;
+        let start = append_fixed_component(instruction, &mut operand_selected)?;
+        let components = &operand_selected[start..];
         selected_registers.extend(
             instruction
                 .operands
                 .iter()
-                .zip(&components)
-                .filter_map(|(operand, selected)| selected.then_some(operand.virtual_register)),
+                .zip(components)
+                .filter_map(|(operand, &selected)| selected.then_some(operand.virtual_register)),
         );
-        instruction_components.push((instruction.id, components));
+        instruction_spans.push((instruction.id, start, instruction.operands.len()));
     }
-    selected_registers.sort_unstable();
-    selected_registers.dedup();
+    if selected_registers.is_empty() {
+        return Ok(OccurrencePlan {
+            registers: Vec::new(),
+            instructions: Vec::new(),
+            prepared_operands: Vec::new(),
+        });
+    }
+    if selected_registers.len() > 1 {
+        selected_registers.sort_unstable();
+        selected_registers.dedup();
+    }
     let mut roster: Vec<_> = selected_registers
         .into_iter()
-        .map(|identity| (identity, false, Vec::new(), None))
+        .map(|identity| (identity, false, OccurrenceReferences::new(), None))
         .collect();
+    let dense_limit = function
+        .virtual_registers
+        .len()
+        .saturating_mul(4)
+        .saturating_add(256);
+    let dense_roster = roster
+        .last()
+        .map(|entry| entry.0.0 as usize)
+        .filter(|&max_id| max_id <= dense_limit && roster.len() < u32::MAX as usize)
+        .map(|max_id| {
+            let mut table = vec![u32::MAX; max_id + 1];
+            for (index, entry) in roster.iter().enumerate() {
+                table[entry.0.0 as usize] = index as u32;
+            }
+            table
+        });
     for (source_index, register) in function.virtual_registers.iter().enumerate() {
-        if let Ok(position) = roster.binary_search_by_key(&register.id, |entry| entry.0) {
+        if let Some(position) = lookup_roster(&roster, dense_roster.as_deref(), register.id) {
             if roster[position].3.replace(source_index).is_some() {
                 return Err(FixedOccurrencesError::SourceMismatch);
             }
             roster[position].1 = register.entry_fixed_view.is_some();
         }
     }
-    let mut instruction_components = instruction_components.into_iter();
-    let mut instructions = Vec::new();
+    let mut instruction_spans = instruction_spans.into_iter();
+    let mut instructions = Vec::with_capacity(total_instructions);
+    let mut prepared_operands = Vec::with_capacity(total_operands);
     for (block_index, block) in function.blocks.iter().enumerate() {
         for successor in selected_instructions::terminator_successors(&block.terminator) {
             let mut escape = |register| {
-                if let Ok(index) = roster.binary_search_by_key(&register, |entry| entry.0) {
+                if let Some(index) = lookup_roster(&roster, dense_roster.as_deref(), register) {
                     roster[index].1 = true;
                 }
             };
@@ -628,40 +840,40 @@ fn local_occurrence_registers(
             ))
             .enumerate()
         {
-            let (identity, components) = instruction_components
+            let (identity, comp_start, comp_len) = instruction_spans
                 .next()
                 .ok_or(FixedOccurrencesError::SourceMismatch)?;
-            if identity != instruction.id {
+            if identity != instruction.id || comp_len != instruction.operands.len() {
                 return Err(FixedOccurrencesError::SourceMismatch);
             }
-            let mut prepared_operands = Vec::with_capacity(instruction.operands.len());
+            let components = &operand_selected[comp_start..comp_start + comp_len];
+            let operand_start = prepared_operands.len();
             for (operand_index, operand) in instruction.operands.iter().enumerate() {
-                let Ok(index) =
-                    roster.binary_search_by_key(&operand.virtual_register, |entry| entry.0)
+                let Some(index) =
+                    lookup_roster(&roster, dense_roster.as_deref(), operand.virtual_register)
                 else {
                     prepared_operands.push(None);
                     continue;
                 };
                 prepared_operands.push(components[operand_index].then_some(index));
-                if roster[index].2.len() < 4 {
-                    roster[index].2.push((
-                        block_index,
-                        position,
-                        instruction,
-                        operand,
-                        components[operand_index],
-                        destructive_prefix,
-                    ));
-                }
+                roster[index].2.push((
+                    block_index,
+                    position,
+                    instruction,
+                    operand,
+                    components[operand_index],
+                    destructive_prefix,
+                ));
             }
             instructions.push(PreparedInstruction {
                 id: instruction.id,
-                operands: prepared_operands,
+                operand_start,
+                operand_len: comp_len,
             });
             destructive_prefix += usize::from(!transport_kind(instruction.kind));
         }
     }
-    if instruction_components.next().is_some() {
+    if instruction_spans.next().is_some() {
         return Err(FixedOccurrencesError::SourceMismatch);
     }
     let mut registers = Vec::with_capacity(roster.len());
@@ -685,8 +897,12 @@ fn local_occurrence_registers(
         {
             continue;
         }
-        let first = &references[0];
-        let last = &references[references.len() - 1];
+        let Some(first) = references.first() else {
+            continue;
+        };
+        let Some(last) = references.last() else {
+            continue;
+        };
         if first.1 < last.1 {
             let between = last.5 - first.5 - usize::from(!transport_kind(first.2.kind));
             let occurrence_inside = usize::from(
@@ -719,6 +935,7 @@ fn local_occurrence_registers(
     Ok(OccurrencePlan {
         registers,
         instructions,
+        prepared_operands,
     })
 }
 

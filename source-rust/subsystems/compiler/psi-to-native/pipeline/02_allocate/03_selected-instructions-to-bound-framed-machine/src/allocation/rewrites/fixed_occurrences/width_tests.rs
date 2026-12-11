@@ -50,8 +50,10 @@ fn suspension_calls_keep_the_execution_owners_incoming_register() {
         }],
         instructions: vec![PreparedInstruction {
             id: call.id,
-            operands: vec![Some(0)],
+            operand_start: 0,
+            operand_len: 1,
         }],
+        prepared_operands: vec![Some(0)],
     };
     let mut registers = vec![owner.clone()];
     let rewrite = |instruction: &mut SelectedInstruction, registers: &mut Vec<VirtualRegister>| {
@@ -417,4 +419,156 @@ fn shared_vector128_class_splits_128bit_abi_transport_with_packed_copy_not_float
             scratch_reg
         );
     }
+}
+
+#[test]
+fn sparse_registers_and_block_settlements_remap_accurately() {
+    use selected_instructions::{
+        SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedBoundarySettlement,
+        SelectedBoundarySettlementPayload, SelectedCallTarget, SelectedFunctionContracts,
+        SelectedOperand, SelectedTerminator,
+    };
+    use semantic_vocabulary::{BlockId, BoundaryMachineId, EdgeId, OperationId};
+
+    let environment = register_environment::baseline_target_register_environment(
+        target::NativeTarget::linux_x64(),
+    )
+    .unwrap();
+    let keys = environment.selected_keys();
+    let copy_rows = CopyRows {
+        i64_row: environment.constraint(keys.copy_i64).unwrap(),
+        float64: keys.copy_float64.and_then(|k| environment.constraint(k)),
+        packed128: keys
+            .packed_copy_128_reg
+            .and_then(|k| environment.constraint(k)),
+        packed256: keys
+            .packed_copy_256_reg
+            .and_then(|k| environment.constraint(k)),
+    };
+    let gpr_class = copy_rows.i64_row.operands[0].class;
+    let view = |name: &str| environment.physical().model().view_named(name).unwrap().id;
+    let sparse_reg = VirtualRegisterId(10_000);
+    let call_key = keys.call_unit[0];
+    let make_call = |id: u32, fixed: &str| SelectedInstruction {
+        id: SelectedInstructionId(id),
+        kind: SelectedInstructionKind::CallUnit {
+            target: SelectedCallTarget::Machine(MachineId::new(2).unwrap()),
+        },
+        constraint: call_key,
+        operands: vec![SelectedOperand {
+            operand: 0,
+            virtual_register: sparse_reg,
+            access: RegisterOperandAccess::Use,
+            class: gpr_class,
+            fixed_view: Some(view(fixed)),
+            tied_to: None,
+            early_clobber: false,
+        }],
+        implicit_uses: vec![],
+        implicit_defs: vec![],
+        clobbers: vec![],
+        provenance: Default::default(),
+    };
+    let ret_row = environment.constraint(keys.return_unit).unwrap();
+    let make_ret = |id: u32| SelectedInstruction {
+        id: SelectedInstructionId(id),
+        kind: SelectedInstructionKind::ReturnUnit,
+        constraint: keys.return_unit,
+        operands: vec![],
+        implicit_uses: ret_row.implicit_uses.clone(),
+        implicit_defs: ret_row.implicit_defs.clone(),
+        clobbers: ret_row.clobbers.clone(),
+        provenance: Default::default(),
+    };
+    let make_settlement =
+        |block: SelectedBlockId, instruction_index: u32| SelectedBoundarySettlement {
+            block,
+            instruction_index,
+            settlement: SelectedBoundarySettlementPayload::HostedWriteByteI32 {
+                operation: OperationId::new(1).unwrap(),
+                boundary: BoundaryMachineId::new(1).unwrap(),
+                source: ValueId::new(1).unwrap(),
+                execution: target_vocabulary::BoundaryExecutionBinding::CompilerBuiltin(
+                    target_vocabulary::CompilerBuiltinExecution::HostedWriteByteI32,
+                ),
+            },
+        };
+
+    let rewritten_block = SelectedBlockId(7);
+    let untouched_block = SelectedBlockId(11);
+    let build_function = |settlements: Vec<SelectedBoundarySettlement>| SelectedFunction {
+        contracts: Arc::new(SelectedFunctionContracts {
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: Default::default(),
+            structural: None,
+            structural_block_parameters: vec![],
+            local_storage_slots: vec![],
+            outgoing_arguments: vec![],
+            calls: vec![],
+            normalized_foreign_calls: vec![],
+            memory_accesses: vec![],
+            boundary_settlements: settlements,
+            virtual_registers: vec![VirtualRegister {
+                id: sparse_reg,
+                scalar_type: ScalarType::Integer(
+                    IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
+                ),
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(0),
+                    source_value: ValueId::new(1).unwrap(),
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            }],
+        }),
+        entry_block: rewritten_block,
+        blocks: vec![
+            SelectedBlock {
+                id: rewritten_block,
+                origin: SelectedBlockOrigin::Operation {
+                    source: BlockId::new(1).unwrap(),
+                    operation: OperationId::new(1).unwrap(),
+                },
+                instructions: vec![make_call(1, "rdi"), make_call(2, "rsi")],
+                terminator: SelectedTerminator::Return {
+                    instruction: make_ret(3),
+                    psi_return_edge: EdgeId::new(1).unwrap(),
+                },
+            },
+            SelectedBlock {
+                id: untouched_block,
+                origin: SelectedBlockOrigin::Operation {
+                    source: BlockId::new(2).unwrap(),
+                    operation: OperationId::new(2).unwrap(),
+                },
+                instructions: vec![],
+                terminator: SelectedTerminator::Return {
+                    instruction: make_ret(4),
+                    psi_return_edge: EdgeId::new(2).unwrap(),
+                },
+            },
+        ]
+        .into(),
+    };
+
+    let valid = build_function(vec![
+        make_settlement(rewritten_block, 1),
+        make_settlement(rewritten_block, 2),
+        make_settlement(untouched_block, 0),
+    ]);
+    let updated = rewrite_function(&valid, copy_rows, 2)
+        .expect("sparse register rewrite must succeed")
+        .expect("multi-use fixed sparse register must split");
+    assert_eq!(updated.blocks[0].instructions.len(), 4);
+    assert_eq!(updated.boundary_settlements[0].instruction_index, 2);
+    assert_eq!(updated.boundary_settlements[1].instruction_index, 4);
+    assert_eq!(updated.boundary_settlements[2].instruction_index, 0);
+
+    let out_of_range = build_function(vec![make_settlement(untouched_block, 1)]);
+    assert_eq!(
+        rewrite_function(&out_of_range, copy_rows, 2),
+        Err(FixedOccurrencesError::SourceMismatch)
+    );
 }
