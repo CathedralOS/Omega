@@ -33,9 +33,7 @@ public machine terminal_target_context(
     artifact_identity: [u8; 32],
     target_start: u64,
     target_len: u64
-) -> TerminalTargetContext
-    terminates?
-{
+) -> TerminalTargetContext {
     TerminalTargetContext {
         terminal_psi: artifact_identity,
         target_start: target_start,
@@ -44,25 +42,23 @@ public machine terminal_target_context(
 }
 
 public machine identity_eq(
-    a: [u8; 32],
-    b: [u8; 32]
-) -> bool
-    terminates?
-{
-    loop_eq(a, b, 0u64)
+    left: [u8; 32],
+    right: [u8; 32]
+) -> bool {
+    compare_bytes(left, right, 0u64)
 
-    machine loop_eq(
-        a: [u8; 32],
-        b: [u8; 32],
-        i: u64
+    machine compare_bytes(
+        left: [u8; 32],
+        right: [u8; 32],
+        byte_index: u64
     ) -> bool
-        requires i <= 32u64
-        terminates?
+        requires byte_index <= 32u64
+        terminates by 32u64 - byte_index
     {
-        transition i < 32u64 {
+        transition byte_index < 32u64 {
             true ->
-                match a[i] == b[i] {
-                    true -> loop_eq(a, b, i + 1u64),
+                match left[byte_index] == right[byte_index] {
+                    true -> compare_bytes(left, right, byte_index + 1u64),
                     _ -> false
                 },
             _ -> true
@@ -73,24 +69,22 @@ public machine identity_eq(
 machine contains_machine_id(
     machine_ids: @[u32],
     target: u32
-) -> bool
-    terminates?
-{
+) -> bool {
     scan(machine_ids, target, 0u64)
 
     machine scan(
         machine_ids: @[u32],
         target: u32,
-        i: u64
+        machine_index: u64
     ) -> bool
-        requires i <= machine_ids.length
-        terminates?
+        requires machine_index <= machine_ids.length
+        terminates by machine_ids.length - machine_index
     {
-        transition i < machine_ids.length {
+        transition machine_index < machine_ids.length {
             true ->
-                match machine_ids[i] == target {
+                match machine_ids[machine_index] == target {
                     true -> true,
-                    _ -> scan(machine_ids, target, i + 1u64)
+                    _ -> scan(machine_ids, target, machine_index + 1u64)
                 },
             _ -> false
         }
@@ -103,9 +97,7 @@ public machine resolve_entry(
     identity: [u8; 32],
     machine_ids: @[u32],
     root: TargetMachineCallable
-) -> TerminalEntryResult
-    terminates?
-{
+) -> TerminalEntryResult {
     match has_selected && !identity_eq(selected.terminal_psi, identity) {
         true -> TerminalEntryResult { status: ENTRY_IDENTITY_MISMATCH, machine_id: 0u32 },
         _ ->

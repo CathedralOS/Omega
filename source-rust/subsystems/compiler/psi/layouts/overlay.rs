@@ -99,7 +99,9 @@ impl OverlayFields {
                 }
                 fields.push((member.field, ScalarType::Integer(integer), addresses));
             }
-            coordinates.sort_unstable();
+            if coordinates.len() > 1 && !coordinates.is_sorted() {
+                coordinates.sort_unstable();
+            }
             coordinates.dedup();
             let index = self.groups.len();
             let mut placed = Vec::with_capacity(fields.len());
@@ -126,7 +128,9 @@ impl OverlayFields {
     }
 
     pub fn finish(&mut self) -> Result<(), &'static str> {
-        self.members.sort_unstable();
+        if self.members.len() > 1 && !self.members.is_sorted() {
+            self.members.sort_unstable();
+        }
         if self.members.windows(2).any(|p| p[0].0 == p[1].0) {
             return Err("overlay field belongs to multiple groups");
         }
@@ -139,26 +143,35 @@ impl OverlayFields {
         &self,
         mut value: impl FnMut(StructuralFieldId) -> Option<u128>,
     ) -> Result<(), &'static str> {
+        if self.groups.is_empty() {
+            return Ok(());
+        }
         let mut uses = Vec::new();
         for group in &self.groups {
             uses.clear();
+            let bit_count: usize = group.iter().map(|field| field.bits.len()).sum();
+            if uses.capacity() < bit_count {
+                uses.reserve(bit_count - uses.capacity());
+            }
             uses.extend(group.iter().flat_map(|field| {
                 field
                     .bits
                     .iter()
                     .enumerate()
-                    .map(move |(i, &bit)| (bit, field.field, i))
+                    .map(move |(bit_index, &bit)| (bit, field.field, bit_index))
             }));
-            uses.sort_unstable();
+            if uses.len() > 1 && !uses.is_sorted() {
+                uses.sort_unstable();
+            }
             for owners in uses
                 .chunk_by(|a, b| a.0 == b.0)
                 .filter(|owners| owners.len() > 1)
             {
                 let mut expected = None;
-                for &(_, field, i) in owners {
+                for &(_, field, bit_index) in owners {
                     let bit = value(field)
                         .ok_or("cannot prove that overlay field values agree on shared bits")?
-                        >> i
+                        >> bit_index
                         & 1;
                     if expected.is_some_and(|other| other != bit) {
                         return Err("requested overlay field values disagree on shared bits");
