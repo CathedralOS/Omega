@@ -13,62 +13,72 @@ pub(super) fn cmp_magnitudes(a: &[u64], b: &[u64]) -> Ordering {
     Ordering::Equal
 }
 
-pub(super) fn add_magnitudes(a: &[u64], b: &[u64]) -> Vec<u64> {
-    let (longer, shorter) = if a.len() >= b.len() { (a, b) } else { (b, a) };
-    if shorter.is_empty() {
-        return longer.to_vec();
+pub(super) fn add_magnitudes(left_limbs: &[u64], right_limbs: &[u64]) -> Vec<u64> {
+    let (longer_limbs, shorter_limbs) = if left_limbs.len() >= right_limbs.len() {
+        (left_limbs, right_limbs)
+    } else {
+        (right_limbs, left_limbs)
+    };
+    if shorter_limbs.is_empty() {
+        return longer_limbs.to_vec();
     }
-    let mut result = Vec::with_capacity(longer.len() + 1);
+    let mut sum_limbs = Vec::with_capacity(longer_limbs.len() + 1);
     let mut carry = 0u64;
-    for (&limb_l, &limb_s) in longer[..shorter.len()].iter().zip(shorter) {
-        let (sum, overflow_a) = limb_l.overflowing_add(carry);
-        let (sum, overflow_b) = sum.overflowing_add(limb_s);
-        carry = u64::from(overflow_a) + u64::from(overflow_b);
-        result.push(sum);
+    for (&longer_limb, &shorter_limb) in longer_limbs[..shorter_limbs.len()]
+        .iter()
+        .zip(shorter_limbs)
+    {
+        let (sum, carry_overflow) = longer_limb.overflowing_add(carry);
+        let (sum, limb_overflow) = sum.overflowing_add(shorter_limb);
+        carry = u64::from(carry_overflow) + u64::from(limb_overflow);
+        sum_limbs.push(sum);
     }
-    let tail = &longer[shorter.len()..];
-    for (offset, &limb) in tail.iter().enumerate() {
+    let tail = &longer_limbs[shorter_limbs.len()..];
+    for (tail_limb_index, &limb) in tail.iter().enumerate() {
         if carry == 0 {
-            result.extend_from_slice(&tail[offset..]);
-            return result;
+            sum_limbs.extend_from_slice(&tail[tail_limb_index..]);
+            return sum_limbs;
         }
         let (sum, overflow) = limb.overflowing_add(carry);
         carry = u64::from(overflow);
-        result.push(sum);
+        sum_limbs.push(sum);
     }
     if carry != 0 {
-        result.push(carry);
+        sum_limbs.push(carry);
     }
-    result
+    sum_limbs
 }
 
-pub(super) fn sub_magnitudes(a: &[u64], b: &[u64]) -> Vec<u64> {
-    debug_assert!(cmp_magnitudes(a, b) != Ordering::Less);
-    if b.is_empty() {
-        return a.to_vec();
+pub(super) fn sub_magnitudes(original_limbs: &[u64], subtracted_limbs: &[u64]) -> Vec<u64> {
+    debug_assert!(cmp_magnitudes(original_limbs, subtracted_limbs) != Ordering::Less);
+    if subtracted_limbs.is_empty() {
+        return original_limbs.to_vec();
     }
-    let mut result = Vec::with_capacity(a.len());
+    let mut difference_limbs = Vec::with_capacity(original_limbs.len());
     let mut borrow = 0u64;
-    for (&limb_a, &limb_b) in a[..b.len()].iter().zip(b) {
-        let (difference, underflow_a) = limb_a.overflowing_sub(borrow);
-        let (difference, underflow_b) = difference.overflowing_sub(limb_b);
-        borrow = u64::from(underflow_a) + u64::from(underflow_b);
-        result.push(difference);
+    for (&original_limb, &subtracted_limb) in original_limbs[..subtracted_limbs.len()]
+        .iter()
+        .zip(subtracted_limbs)
+    {
+        let (difference, borrow_underflow) = original_limb.overflowing_sub(borrow);
+        let (difference, limb_underflow) = difference.overflowing_sub(subtracted_limb);
+        borrow = u64::from(borrow_underflow) + u64::from(limb_underflow);
+        difference_limbs.push(difference);
     }
-    let tail = &a[b.len()..];
-    for (offset, &limb) in tail.iter().enumerate() {
+    let tail = &original_limbs[subtracted_limbs.len()..];
+    for (tail_limb_index, &limb) in tail.iter().enumerate() {
         if borrow == 0 {
-            result.extend_from_slice(&tail[offset..]);
+            difference_limbs.extend_from_slice(&tail[tail_limb_index..]);
             break;
         }
         let (difference, underflow) = limb.overflowing_sub(borrow);
         borrow = u64::from(underflow);
-        result.push(difference);
+        difference_limbs.push(difference);
     }
-    while result.last() == Some(&0) {
-        result.pop();
+    while difference_limbs.last() == Some(&0) {
+        difference_limbs.pop();
     }
-    result
+    difference_limbs
 }
 
 pub(super) fn mul_magnitudes(left_limbs: &[u64], right_limbs: &[u64]) -> Vec<u64> {
@@ -191,16 +201,19 @@ fn shift_left_one_in_place(magnitude: &mut Vec<u64>) {
     }
 }
 
-fn sub_magnitudes_in_place(a: &mut Vec<u64>, b: &[u64]) {
-    debug_assert!(cmp_magnitudes(a, b) != Ordering::Less);
+fn sub_magnitudes_in_place(original_limbs: &mut Vec<u64>, subtracted_limbs: &[u64]) {
+    debug_assert!(cmp_magnitudes(original_limbs, subtracted_limbs) != Ordering::Less);
     let mut borrow = 0u64;
-    for (limb_a, &limb_b) in a[..b.len()].iter_mut().zip(b) {
-        let (difference, underflow_a) = limb_a.overflowing_sub(borrow);
-        let (difference, underflow_b) = difference.overflowing_sub(limb_b);
-        borrow = u64::from(underflow_a) + u64::from(underflow_b);
-        *limb_a = difference;
+    for (original_limb, &subtracted_limb) in original_limbs[..subtracted_limbs.len()]
+        .iter_mut()
+        .zip(subtracted_limbs)
+    {
+        let (difference, borrow_underflow) = original_limb.overflowing_sub(borrow);
+        let (difference, limb_underflow) = difference.overflowing_sub(subtracted_limb);
+        borrow = u64::from(borrow_underflow) + u64::from(limb_underflow);
+        *original_limb = difference;
     }
-    for limb in &mut a[b.len()..] {
+    for limb in &mut original_limbs[subtracted_limbs.len()..] {
         if borrow == 0 {
             break;
         }
@@ -208,8 +221,8 @@ fn sub_magnitudes_in_place(a: &mut Vec<u64>, b: &[u64]) {
         borrow = u64::from(underflow);
         *limb = difference;
     }
-    while a.last() == Some(&0) {
-        a.pop();
+    while original_limbs.last() == Some(&0) {
+        original_limbs.pop();
     }
 }
 
