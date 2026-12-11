@@ -1,0 +1,8 @@
+use expression_table_copies_test.omg as etctest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "symbol_resolved_trees_expression_table_copies" };
+    _ = builder.tests.group::<|etctest|::ExpressionTableCopiesTests::run>();
+}
