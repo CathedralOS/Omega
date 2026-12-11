@@ -416,3 +416,66 @@ public machine test_shared_budget_and_worker_batching()
     let path_build_git: [u8; 10] = "build/.git";
     assert_eq_u64(|tfcs|::classify_relative_path_exclusion(|tfcs|::POLICY_LOCAL_PACKAGE, @path_build_git[..]), |tfcs|::EXCLUDE_METADATA);
 }
+
+public machine test_scoped_path_table_tail_fast_path_and_binary_search()
+    satisfies TreeFilesystemAndCaptureSelectionTests::run
+    crashes? Trap
+{
+    // Arena holds: "a" [0..1], "a/b" [1..4], "a/b/main.omg" [4..16], "b/mod.omg" [16..25], "a/a" [25..28]
+    let arena: [u8; 28] = "aa/ba/b/main.omgb/mod.omga/a";
+    mutable entries: [|tfcs|::ScopedPathSlice; 16];
+    mutable count: u64 = 0u64;
+
+    // Ascending insertions hit O(1) tail fast path.
+    let r0: |tfcs|::ScopedInsertResult = |tfcs|::insert_scoped_path_if_absent(@arena[..], @mutable entries, count, 0u64, 1u64, true);
+    assert_true(r0.status == |tfcs|::SCOPED_INSERT_OK);
+    assert_eq_u64(r0.slot_index, 0u64);
+    count = r0.new_count;
+
+    let r1: |tfcs|::ScopedInsertResult = |tfcs|::insert_scoped_path_if_absent(@arena[..], @mutable entries, count, 1u64, 3u64, true);
+    assert_true(r1.status == |tfcs|::SCOPED_INSERT_OK);
+    assert_eq_u64(r1.slot_index, 1u64);
+    count = r1.new_count;
+
+    let r2: |tfcs|::ScopedInsertResult = |tfcs|::insert_scoped_path_if_absent(@arena[..], @mutable entries, count, 4u64, 12u64, false);
+    assert_true(r2.status == |tfcs|::SCOPED_INSERT_OK);
+    assert_eq_u64(r2.slot_index, 2u64);
+    count = r2.new_count;
+
+    let r3: |tfcs|::ScopedInsertResult = |tfcs|::insert_scoped_path_if_absent(@arena[..], @mutable entries, count, 16u64, 9u64, false);
+    assert_true(r3.status == |tfcs|::SCOPED_INSERT_OK);
+    assert_eq_u64(r3.slot_index, 3u64);
+    count = r3.new_count;
+
+    // Out-of-order insertion "a/a" lands at slot 1 between "a" and "a/b".
+    let r4: |tfcs|::ScopedInsertResult = |tfcs|::insert_scoped_path_if_absent(@arena[..], @mutable entries, count, 25u64, 3u64, true);
+    assert_true(r4.status == |tfcs|::SCOPED_INSERT_OK);
+    assert_eq_u64(r4.slot_index, 1u64);
+    count = r4.new_count;
+    assert_eq_u64(count, 5u64);
+
+    // Duplicate rejects without mutating existing flag.
+    let dup_mid: |tfcs|::ScopedInsertResult = |tfcs|::insert_scoped_path_if_absent(@arena[..], @mutable entries, count, 1u64, 3u64, false);
+    assert_true(dup_mid.status == |tfcs|::SCOPED_INSERT_DUPLICATE);
+    assert_eq_u64(dup_mid.slot_index, 2u64);
+
+    let dup_tail: |tfcs|::ScopedInsertResult = |tfcs|::insert_scoped_path_if_absent(@arena[..], @mutable entries, count, 16u64, 9u64, true);
+    assert_true(dup_tail.status == |tfcs|::SCOPED_INSERT_DUPLICATE);
+    assert_eq_u64(dup_tail.slot_index, 4u64);
+
+    // Lookups distinguish partial ancestor vs declared leaf vs missing.
+    let p_ab: [u8; 3] = "a/b";
+    let l_ab: |tfcs|::ScopedPathLookup = |tfcs|::lookup_scoped_path(@arena[..], @entries, count, @p_ab[..]);
+    assert_true(l_ab.status == |tfcs|::SCOPED_PATH_PARTIAL_ANCESTOR);
+    assert_eq_u64(l_ab.slot_index, 2u64);
+
+    let p_mod: [u8; 9] = "b/mod.omg";
+    let l_mod: |tfcs|::ScopedPathLookup = |tfcs|::lookup_scoped_path(@arena[..], @entries, count, @p_mod[..]);
+    assert_true(l_mod.status == |tfcs|::SCOPED_PATH_DECLARED);
+    assert_eq_u64(l_mod.slot_index, 4u64);
+
+    let p_miss: [u8; 7] = "missing";
+    let l_miss: |tfcs|::ScopedPathLookup = |tfcs|::lookup_scoped_path(@arena[..], @entries, count, @p_miss[..]);
+    assert_true(l_miss.status == |tfcs|::SCOPED_PATH_NOT_FOUND);
+    assert_eq_u64(l_miss.slot_index, 5u64);
+}

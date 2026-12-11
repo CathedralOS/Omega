@@ -498,3 +498,216 @@ public machine relative_path_is_excluded(
 ) -> bool {
     classify_relative_path_exclusion(policy, bytes) != EXCLUDE_NONE
 }
+
+// Flat sorted scoped-path table mirroring `selection.rs::SeenScopedPaths`:
+// tracks seen partial ancestors and explicitly declared paths by borrowed byte
+// slices with an O(1) ascending-tail fast path and binary search fallback.
+
+public const SCOPED_MAX_ENTRIES: u64 = 16u64;
+public const SCOPED_CMP_LESS: u8 = 0u8;
+public const SCOPED_CMP_EQUAL: u8 = 1u8;
+public const SCOPED_CMP_GREATER: u8 = 2u8;
+
+public const SCOPED_PATH_NOT_FOUND: u8 = 0u8;
+public const SCOPED_PATH_PARTIAL_ANCESTOR: u8 = 1u8;
+public const SCOPED_PATH_DECLARED: u8 = 2u8;
+
+public const SCOPED_INSERT_OK: u8 = 0u8;
+public const SCOPED_INSERT_DUPLICATE: u8 = 1u8;
+public const SCOPED_INSERT_FULL: u8 = 2u8;
+
+public data ScopedPathSlice [copy] {
+    offset: u64;
+    length: u64;
+    is_partial_ancestor: bool;
+}
+
+public data ScopedPathLookup [copy] {
+    status: u8;
+    slot_index: u64;
+}
+
+public data ScopedInsertResult [copy] {
+    status: u8;
+    new_count: u64;
+    slot_index: u64;
+}
+
+machine compare_slice_bytes_loop(
+    left: @[u8],
+    right: @[u8],
+    index: u64,
+    common_len: u64
+) -> u8
+    requires common_len <= left.length && common_len <= right.length && index <= common_len
+    terminates by common_len - index
+{
+    transition (index >= common_len) {
+        true ->
+            match left.length < right.length {
+                true -> SCOPED_CMP_LESS,
+                false ->
+                    match left.length > right.length {
+                        true -> SCOPED_CMP_GREATER,
+                        false -> SCOPED_CMP_EQUAL
+                    }
+            },
+        false -> {
+            let lb: u8 = left[index];
+            let rb: u8 = right[index];
+            match lb < rb {
+                true -> SCOPED_CMP_LESS,
+                false ->
+                    match lb > rb {
+                        true -> SCOPED_CMP_GREATER,
+                        false -> compare_slice_bytes_loop(left, right, index + 1u64, common_len)
+                    }
+            }
+        }
+    }
+}
+
+machine compare_scoped_entry_to_target(
+    arena: @[u8],
+    entry: ScopedPathSlice,
+    target: @[u8]
+) -> u8 {
+    match entry.offset <= arena.length && entry.length <= arena.length - entry.offset {
+        false -> SCOPED_CMP_LESS,
+        true -> {
+            let left: @[u8] = arena[entry.offset..entry.offset + entry.length];
+            let common_len: u64 = match left.length < target.length {
+                true -> left.length,
+                false -> target.length
+            };
+            compare_slice_bytes_loop(left, target, 0u64, common_len)
+        }
+    }
+}
+
+machine scoped_found_status(
+    entry: ScopedPathSlice
+) -> u8 {
+    match entry.is_partial_ancestor {
+        true -> SCOPED_PATH_PARTIAL_ANCESTOR,
+        false -> SCOPED_PATH_DECLARED
+    }
+}
+
+machine binary_search_scoped_paths_loop(
+    arena: @[u8],
+    entries: @[ScopedPathSlice; 16],
+    target: @[u8],
+    low: u64,
+    high: u64,
+    fuel: u64
+) -> ScopedPathLookup
+    requires low <= high && high <= SCOPED_MAX_ENTRIES
+    terminates by fuel
+{
+    transition (fuel == 0u64 || low >= high) {
+        true -> ScopedPathLookup { status: SCOPED_PATH_NOT_FOUND, slot_index: low },
+        false -> {
+            let mid: u64 = low + ((high - low) / 2u64);
+            let cmp: u8 = compare_scoped_entry_to_target(arena, entries[mid], target);
+            match cmp == SCOPED_CMP_EQUAL {
+                true -> ScopedPathLookup { status: scoped_found_status(entries[mid]), slot_index: mid },
+                false ->
+                    match cmp == SCOPED_CMP_LESS {
+                        true -> binary_search_scoped_paths_loop(arena, entries, target, mid + 1u64, high, fuel - 1u64),
+                        false -> binary_search_scoped_paths_loop(arena, entries, target, low, mid, fuel - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+public machine lookup_scoped_path(
+    arena: @[u8],
+    entries: @[ScopedPathSlice; 16],
+    count: u64,
+    target: @[u8]
+) -> ScopedPathLookup
+    requires count <= SCOPED_MAX_ENTRIES
+{
+    match count == 0u64 {
+        true -> ScopedPathLookup { status: SCOPED_PATH_NOT_FOUND, slot_index: 0u64 },
+        false -> {
+            let last_slot: u64 = count - 1u64;
+            let last_cmp: u8 = compare_scoped_entry_to_target(arena, entries[last_slot], target);
+            match last_cmp == SCOPED_CMP_LESS {
+                true -> ScopedPathLookup { status: SCOPED_PATH_NOT_FOUND, slot_index: count },
+                false ->
+                    match last_cmp == SCOPED_CMP_EQUAL {
+                        true -> ScopedPathLookup {
+                                status: scoped_found_status(entries[last_slot]),
+                                slot_index: last_slot
+                            },
+                        false -> binary_search_scoped_paths_loop(arena, entries, target, 0u64, last_slot, 17u64)
+                    }
+            }
+        }
+    }
+}
+
+machine shift_scoped_entries_right_loop(
+    entries: @mutable [ScopedPathSlice; 16],
+    insert_at: u64,
+    cursor: u64
+)
+    requires insert_at <= cursor && cursor < SCOPED_MAX_ENTRIES
+    terminates by cursor - insert_at
+{
+    transition (cursor <= insert_at) {
+        true -> {
+        },
+        false -> {
+            entries[cursor] = entries[cursor - 1u64];
+            shift_scoped_entries_right_loop(entries, insert_at, cursor - 1u64)
+        }
+    }
+}
+
+public machine insert_scoped_path_if_absent(
+    arena: @[u8],
+    entries: @mutable [ScopedPathSlice; 16],
+    count: u64,
+    offset: u64,
+    length: u64,
+    is_partial_ancestor: bool
+) -> ScopedInsertResult
+    requires count <= SCOPED_MAX_ENTRIES
+    requires offset <= arena.length && length <= arena.length - offset
+    ensures result.new_count <= SCOPED_MAX_ENTRIES
+{
+    let target: @[u8] = arena[offset..offset + length];
+    let found: ScopedPathLookup = lookup_scoped_path(arena, entries, count, target);
+    match found.status != SCOPED_PATH_NOT_FOUND {
+        true -> ScopedInsertResult {
+                status: SCOPED_INSERT_DUPLICATE,
+                new_count: count,
+                slot_index: found.slot_index
+            },
+        false ->
+            match count >= SCOPED_MAX_ENTRIES || found.slot_index > count {
+                true -> ScopedInsertResult {
+                        status: SCOPED_INSERT_FULL,
+                        new_count: count,
+                        slot_index: count
+                    },
+                false -> {
+                    shift_scoped_entries_right_loop(entries, found.slot_index, count);
+                    entries[found.slot_index] = ScopedPathSlice {
+                        offset: offset,
+                        length: length,
+                        is_partial_ancestor: is_partial_ancestor
+                    };
+                    ScopedInsertResult {
+                        status: SCOPED_INSERT_OK,
+                        new_count: count + 1u64,
+                        slot_index: found.slot_index
+                    }
+                }
+            }
+    }
+}

@@ -6,7 +6,6 @@
 //! worker pool so there are no per-level thread-spawn barriers, while opening
 //! regular files and subdirectories directly with no-follow handles.
 
-use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -170,6 +169,46 @@ struct WorkerOutput {
     members: Vec<CapturedMemberObservation>,
 }
 
+struct SeenScopedPaths<'a> {
+    entries: Vec<(&'a [u8], bool)>,
+}
+
+impl<'a> SeenScopedPaths<'a> {
+    fn with_capacity(capacity: usize) -> Self {
+        Self {
+            entries: Vec::with_capacity(capacity),
+        }
+    }
+
+    fn lookup(&self, path: &[u8]) -> Result<usize, usize> {
+        if let Some(&(last_path, _)) = self.entries.last() {
+            match last_path.cmp(path) {
+                std::cmp::Ordering::Less => return Err(self.entries.len()),
+                std::cmp::Ordering::Equal => return Ok(self.entries.len() - 1),
+                std::cmp::Ordering::Greater => {
+                    return self.entries[..self.entries.len() - 1]
+                        .binary_search_by(|(seen, _)| seen.cmp(&path));
+                }
+            }
+        }
+        Err(0)
+    }
+
+    fn get(&self, path: &[u8]) -> Option<bool> {
+        self.lookup(path).ok().map(|index| self.entries[index].1)
+    }
+
+    fn insert_if_absent(&mut self, path: &'a [u8], is_partial_ancestor: bool) -> bool {
+        match self.lookup(path) {
+            Ok(_) => false,
+            Err(insert_at) => {
+                self.entries.insert(insert_at, (path, is_partial_ancestor));
+                true
+            }
+        }
+    }
+}
+
 pub(super) fn capture_members(
     root_directory: &CapabilityDirectory,
     root: &Path,
@@ -188,8 +227,7 @@ pub(super) fn capture_members(
     }
     let root_arc = Arc::new(root_directory.try_clone().at(root)?);
     let budget = SharedBudget::new(root, limits);
-    let mut seen_scoped: HashMap<Vec<u8>, bool> =
-        HashMap::with_capacity(request.entries().size_hint().0);
+    let mut seen_scoped = SeenScopedPaths::with_capacity(request.entries().size_hint().0);
     let mut partial_ancestors: Vec<(PathBuf, platform_custody::capability::fs::Metadata)> =
         Vec::new();
     let mut initial_dirs: Vec<ActiveDirectory> = Vec::new();
@@ -232,7 +270,7 @@ pub(super) fn capture_members(
         {
             ancestor_depth += 1;
             let ancestor_bytes = &declared[..end];
-            if let Some(&is_partial_ancestor) = seen_scoped.get(ancestor_bytes) {
+            if let Some(is_partial_ancestor) = seen_scoped.get(ancestor_bytes) {
                 if !is_partial_ancestor {
                     reachable = false;
                     break;
@@ -264,7 +302,7 @@ pub(super) fn capture_members(
                 });
             }
             budget.admit_path(ancestor_bytes)?;
-            seen_scoped.insert(ancestor_bytes.to_vec(), true);
+            seen_scoped.insert_if_absent(ancestor_bytes, true);
             observations.members.push(CapturedMemberObservation {
                 relative_path: ancestor_path.clone(),
                 metadata: metadata.clone(),
@@ -308,7 +346,7 @@ pub(super) fn capture_members(
                         limit: limits.max_depth,
                     });
                 }
-                if seen_scoped.contains_key(declared) {
+                if !seen_scoped.insert_if_absent(declared, false) {
                     return Err(selection_io_error(
                         root,
                         SourceSelectionError::DuplicatePath {
@@ -316,7 +354,6 @@ pub(super) fn capture_members(
                         },
                     ));
                 }
-                seen_scoped.insert(declared.to_vec(), false);
                 budget.admit_path(declared)?;
                 if opening.is_dir() {
                     let display = root.join(&declared_path);
@@ -995,5 +1032,26 @@ mod tests {
         ));
         drop(directory);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn seen_scoped_paths_tracks_sorted_ancestors_and_rejects_duplicates() {
+        let mut seen = SeenScopedPaths::with_capacity(4);
+        assert!(seen.insert_if_absent(b"a", true));
+        assert!(seen.insert_if_absent(b"a/b", true));
+        assert!(seen.insert_if_absent(b"a/b/main.omg", false));
+        assert!(seen.insert_if_absent(b"b/mod.omg", false));
+        // Out-of-order insertion triggers binary search + sorted shift.
+        assert!(seen.insert_if_absent(b"a/a", true));
+        // Duplicate preserves existing partial-ancestor vs declared flag.
+        assert!(!seen.insert_if_absent(b"a/b", false));
+        assert!(!seen.insert_if_absent(b"b/mod.omg", true));
+
+        assert_eq!(seen.get(b"a"), Some(true));
+        assert_eq!(seen.get(b"a/a"), Some(true));
+        assert_eq!(seen.get(b"a/b"), Some(true));
+        assert_eq!(seen.get(b"a/b/main.omg"), Some(false));
+        assert_eq!(seen.get(b"b/mod.omg"), Some(false));
+        assert_eq!(seen.get(b"missing"), None);
     }
 }
