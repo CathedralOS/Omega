@@ -1,0 +1,130 @@
+// Stage 01 single-pass ambiguous outcome-specific ensures guard scanner and terminates-clause state rules.
+// Mirrors source-rust/.../01_tokens-to-syntax-trees/src/contracts/clauses.rs.
+
+public const TOKEN_CLASS_OTHER: u32 = 0u32;
+public const TOKEN_CLASS_LEFT_PAREN: u32 = 1u32;
+public const TOKEN_CLASS_RIGHT_PAREN: u32 = 2u32;
+public const TOKEN_CLASS_LEFT_BRACKET: u32 = 3u32;
+public const TOKEN_CLASS_RIGHT_BRACKET: u32 = 4u32;
+public const TOKEN_CLASS_LEFT_BRACE: u32 = 5u32;
+public const TOKEN_CLASS_RIGHT_BRACE: u32 = 6u32;
+public const TOKEN_CLASS_ARROW: u32 = 7u32;
+public const TOKEN_CLASS_SEMICOLON: u32 = 8u32;
+public const TOKEN_CLASS_CLAUSE_KEYWORD: u32 = 9u32;
+public const TOKEN_CLASS_EQUAL_EQUAL: u32 = 10u32;
+
+public const ENSURES_GUARD_NOT_AMBIGUOUS: u32 = 0u32;
+public const ENSURES_GUARD_REJECT_BOOLEAN: u32 = 1u32;
+public const ENSURES_GUARD_REJECT_CASE_LITERAL: u32 = 2u32;
+public const ENSURES_GUARD_REJECT_MALFORMED_PATH: u32 = 3u32;
+
+public const TERMINATES_OK: u32 = 0u32;
+public const TERMINATES_DUPLICATE_QUESTION: u32 = 1u32;
+public const TERMINATES_CONFLICT_QUESTION_AND_BY: u32 = 2u32;
+
+// Single-pass scanner for `reject_ambiguous_outcome_specific_ensures`:
+// walks tokens tracking delimiter depth, exits immediately on `;` or any clause
+// keyword (stopping before scanning later machine bodies), and when a depth-0
+// `-> {` is encountered reports whether the guard contained `==`, `(`/ `{`, or
+// another malformed outcome path.
+public machine scan_ambiguous_outcome_ensures_guard(
+    token_classes: @[u32]
+) -> u32
+    terminates?
+{
+    scan_tokens(token_classes, 0u64, 0u32, false, false)
+
+    machine scan_tokens(
+        token_classes: @[u32],
+        token_index: u64,
+        nesting_depth: u32,
+        saw_equal_equal: bool,
+        saw_group_open: bool
+    ) -> u32
+        terminates?
+    {
+        transition token_index >= token_classes.length {
+            true -> ENSURES_GUARD_NOT_AMBIGUOUS,
+            false -> {
+                let current_class: u32 = token_classes[token_index];
+                match current_class {
+                    8u32 -> ENSURES_GUARD_NOT_AMBIGUOUS,
+                    9u32 -> ENSURES_GUARD_NOT_AMBIGUOUS,
+                    7u32 ->
+                        match nesting_depth == 0u32 {
+                            false -> scan_tokens(token_classes, token_index +% 1u64, nesting_depth, saw_equal_equal, saw_group_open),
+                            true -> {
+                                let next_index: u64 = token_index +% 1u64;
+                                transition next_index >= token_classes.length {
+                                    true -> ENSURES_GUARD_NOT_AMBIGUOUS,
+                                    false ->
+                                        match token_classes[next_index] == TOKEN_CLASS_LEFT_BRACE {
+                                            false -> ENSURES_GUARD_NOT_AMBIGUOUS,
+                                            true ->
+                                                match saw_equal_equal {
+                                                    true -> ENSURES_GUARD_REJECT_BOOLEAN,
+                                                    false ->
+                                                        match saw_group_open {
+                                                            true -> ENSURES_GUARD_REJECT_CASE_LITERAL,
+                                                            false -> ENSURES_GUARD_REJECT_MALFORMED_PATH
+                                                        }
+                                                }
+                                        }
+                                }
+                            }
+                        },
+                    1u32 -> scan_tokens(token_classes, token_index +% 1u64, nesting_depth +% 1u32, saw_equal_equal, true),
+                    3u32 -> scan_tokens(token_classes, token_index +% 1u64, nesting_depth +% 1u32, saw_equal_equal, saw_group_open),
+                    5u32 -> scan_tokens(token_classes, token_index +% 1u64, nesting_depth +% 1u32, saw_equal_equal, true),
+                    2u32 -> {
+                        let next_depth: u32 = match nesting_depth > 0u32 {
+                            true -> nesting_depth - 1u32,
+                            false -> 0u32
+                        };
+                        scan_tokens(token_classes, token_index +% 1u64, next_depth, saw_equal_equal, saw_group_open)
+                    },
+                    4u32 -> {
+                        let next_depth: u32 = match nesting_depth > 0u32 {
+                            true -> nesting_depth - 1u32,
+                            false -> 0u32
+                        };
+                        scan_tokens(token_classes, token_index +% 1u64, next_depth, saw_equal_equal, saw_group_open)
+                    },
+                    6u32 -> {
+                        let next_depth: u32 = match nesting_depth > 0u32 {
+                            true -> nesting_depth - 1u32,
+                            false -> 0u32
+                        };
+                        scan_tokens(token_classes, token_index +% 1u64, next_depth, saw_equal_equal, saw_group_open)
+                    },
+                    10u32 -> scan_tokens(token_classes, token_index +% 1u64, nesting_depth, true, saw_group_open),
+                    _ -> scan_tokens(token_classes, token_index +% 1u64, nesting_depth, saw_equal_equal, saw_group_open)
+                }
+            }
+        }
+    }
+}
+
+// Validate `terminates?` and `terminates by` state transitions against prior clauses.
+public machine validate_terminates_clause_state(
+    is_question_form: bool,
+    already_saw_question: bool,
+    already_saw_ranking: bool
+) -> u32 {
+    match is_question_form {
+        true ->
+            match already_saw_question {
+                true -> TERMINATES_DUPLICATE_QUESTION,
+                false ->
+                    match already_saw_ranking {
+                        true -> TERMINATES_CONFLICT_QUESTION_AND_BY,
+                        false -> TERMINATES_OK
+                    }
+            },
+        false ->
+            match already_saw_question {
+                true -> TERMINATES_CONFLICT_QUESTION_AND_BY,
+                false -> TERMINATES_OK
+            }
+    }
+}

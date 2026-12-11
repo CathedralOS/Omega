@@ -1,0 +1,166 @@
+use effects_and_clauses.omg;
+use outcome_ensures_validation.omg;
+
+public trait Stage01ContractsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_equal_u32(
+    actual: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// 1. Crash cause and retired operational reach classification match parser diagnostics.
+public machine test_crash_cause_and_retired_reach_classification()
+    satisfies Stage01ContractsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable trap_word: [u8; 4];
+    trap_word[0u64] = 84u8;
+    trap_word[1u64] = 114u8;
+    trap_word[2u64] = 97u8;
+    trap_word[3u64] = 112u8;
+    assert_equal_u32(|effects_and_clauses|::classify_crash_cause(@trap_word[..]), |effects_and_clauses|::CRASH_CAUSE_TRAP);
+
+    mutable abort_word: [u8; 5];
+    abort_word[0u64] = 65u8;
+    abort_word[1u64] = 98u8;
+    abort_word[2u64] = 111u8;
+    abort_word[3u64] = 114u8;
+    abort_word[4u64] = 116u8;
+    assert_equal_u32(|effects_and_clauses|::classify_crash_cause(@abort_word[..]), |effects_and_clauses|::CRASH_CAUSE_ABORT);
+
+    mutable suspend_word: [u8; 7];
+    suspend_word[0u64] = 83u8;
+    suspend_word[1u64] = 117u8;
+    suspend_word[2u64] = 115u8;
+    suspend_word[3u64] = 112u8;
+    suspend_word[4u64] = 101u8;
+    suspend_word[5u64] = 110u8;
+    suspend_word[6u64] = 100u8;
+    assert_equal_u32(|effects_and_clauses|::classify_retired_operational_reach(@suspend_word[..]), |effects_and_clauses|::RETIRED_REACH_SUSPEND);
+}
+
+// 2. Single-lookup machine clause classifier distinguishes active and retired contextual keywords.
+public machine test_single_lookup_clause_word_dispatch()
+    satisfies Stage01ContractsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable requires_word: [u8; 8];
+    requires_word[0u64] = 114u8;
+    requires_word[1u64] = 101u8;
+    requires_word[2u64] = 113u8;
+    requires_word[3u64] = 117u8;
+    requires_word[4u64] = 105u8;
+    requires_word[5u64] = 114u8;
+    requires_word[6u64] = 101u8;
+    requires_word[7u64] = 115u8;
+    assert_equal_u32(|effects_and_clauses|::classify_machine_clause_word(@requires_word[..]), |effects_and_clauses|::CLAUSE_WORD_REQUIRES);
+
+    mutable terminates_word: [u8; 10];
+    terminates_word[0u64] = 116u8;
+    terminates_word[1u64] = 101u8;
+    terminates_word[2u64] = 114u8;
+    terminates_word[3u64] = 109u8;
+    terminates_word[4u64] = 105u8;
+    terminates_word[5u64] = 110u8;
+    terminates_word[6u64] = 97u8;
+    terminates_word[7u64] = 116u8;
+    terminates_word[8u64] = 101u8;
+    terminates_word[9u64] = 115u8;
+    assert_equal_u32(|effects_and_clauses|::classify_machine_clause_word(@terminates_word[..]), |effects_and_clauses|::CLAUSE_WORD_TERMINATES);
+
+    mutable decreases_word: [u8; 9];
+    decreases_word[0u64] = 100u8;
+    decreases_word[1u64] = 101u8;
+    decreases_word[2u64] = 99u8;
+    decreases_word[3u64] = 114u8;
+    decreases_word[4u64] = 101u8;
+    decreases_word[5u64] = 97u8;
+    decreases_word[6u64] = 115u8;
+    decreases_word[7u64] = 101u8;
+    decreases_word[8u64] = 115u8;
+    assert_equal_u32(|effects_and_clauses|::classify_machine_clause_word(@decreases_word[..]), |effects_and_clauses|::CLAUSE_WORD_RETIRED_DECREASES);
+}
+
+// 3. Reaches and stack-demand validation enforce installation-bound uniqueness and positive bytes.
+public machine test_reaches_and_stack_demand_validation()
+    satisfies Stage01ContractsTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_equal_u32(|effects_and_clauses|::validate_reaches_clause_transition(false, 0u32, true, false, false, false), |effects_and_clauses|::REACHES_CHECK_OK);
+    assert_equal_u32(
+        |effects_and_clauses|::validate_reaches_clause_transition(true, 0u32, false, false, false, false),
+        |effects_and_clauses|::REACHES_CHECK_COMBINED_WITH_BOUND
+    );
+    assert_equal_u32(
+        |effects_and_clauses|::validate_reaches_clause_transition(false, 0u32, false, true, false, false),
+        |effects_and_clauses|::REACHES_CHECK_NONE_WITH_TRAILING
+    );
+    assert_equal_u32(|effects_and_clauses|::validate_same_stack_demand(0u64, 4096i64), |effects_and_clauses|::STACK_DEMAND_OK);
+    assert_equal_u32(|effects_and_clauses|::validate_same_stack_demand(0u64, 0i64), |effects_and_clauses|::STACK_DEMAND_NON_POSITIVE);
+    assert_equal_u32(|effects_and_clauses|::validate_same_stack_demand(4096u64, 4096i64), |effects_and_clauses|::STACK_DEMAND_DUPLICATE);
+}
+
+// 4. Single-pass outcome-specific ensures scanner stops at semicolons and classifies malformed guards.
+public machine test_outcome_ensures_single_pass_guard_scanner()
+    satisfies Stage01ContractsTests::run
+    crashes? Trap
+    terminates?
+{
+    // `x == 0 -> { ... }` -> rejects Boolean guard.
+    mutable boolean_guard: [u32; 5];
+    boolean_guard[0u64] = |outcome_ensures_validation|::TOKEN_CLASS_OTHER;
+    boolean_guard[1u64] = |outcome_ensures_validation|::TOKEN_CLASS_EQUAL_EQUAL;
+    boolean_guard[2u64] = |outcome_ensures_validation|::TOKEN_CLASS_OTHER;
+    boolean_guard[3u64] = |outcome_ensures_validation|::TOKEN_CLASS_ARROW;
+    boolean_guard[4u64] = |outcome_ensures_validation|::TOKEN_CLASS_LEFT_BRACE;
+    assert_equal_u32(
+        |outcome_ensures_validation|::scan_ambiguous_outcome_ensures_guard(@boolean_guard[..]),
+        |outcome_ensures_validation|::ENSURES_GUARD_REJECT_BOOLEAN
+    );
+
+    // `Case(x) -> { ... }` -> rejects case literal.
+    mutable case_literal_guard: [u32; 6];
+    case_literal_guard[0u64] = |outcome_ensures_validation|::TOKEN_CLASS_OTHER;
+    case_literal_guard[1u64] = |outcome_ensures_validation|::TOKEN_CLASS_LEFT_PAREN;
+    case_literal_guard[2u64] = |outcome_ensures_validation|::TOKEN_CLASS_OTHER;
+    case_literal_guard[3u64] = |outcome_ensures_validation|::TOKEN_CLASS_RIGHT_PAREN;
+    case_literal_guard[4u64] = |outcome_ensures_validation|::TOKEN_CLASS_ARROW;
+    case_literal_guard[5u64] = |outcome_ensures_validation|::TOKEN_CLASS_LEFT_BRACE;
+    assert_equal_u32(
+        |outcome_ensures_validation|::scan_ambiguous_outcome_ensures_guard(@case_literal_guard[..]),
+        |outcome_ensures_validation|::ENSURES_GUARD_REJECT_CASE_LITERAL
+    );
+
+    // `x > 0; ... -> {` -> stops at `;`, not ambiguous!
+    mutable separated_tokens: [u32; 4];
+    separated_tokens[0u64] = |outcome_ensures_validation|::TOKEN_CLASS_OTHER;
+    separated_tokens[1u64] = |outcome_ensures_validation|::TOKEN_CLASS_SEMICOLON;
+    separated_tokens[2u64] = |outcome_ensures_validation|::TOKEN_CLASS_ARROW;
+    separated_tokens[3u64] = |outcome_ensures_validation|::TOKEN_CLASS_LEFT_BRACE;
+    assert_equal_u32(
+        |outcome_ensures_validation|::scan_ambiguous_outcome_ensures_guard(@separated_tokens[..]),
+        |outcome_ensures_validation|::ENSURES_GUARD_NOT_AMBIGUOUS
+    );
+
+    assert_equal_u32(
+        |outcome_ensures_validation|::validate_terminates_clause_state(true, false, true),
+        |outcome_ensures_validation|::TERMINATES_CONFLICT_QUESTION_AND_BY
+    );
+}

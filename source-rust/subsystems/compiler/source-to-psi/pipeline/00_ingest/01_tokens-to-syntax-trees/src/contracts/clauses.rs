@@ -70,281 +70,300 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
     let mut block_modality = language_core::OperationalModality::Never;
     let mut contracts = Vec::new();
     let mut outcome_case_groups = Vec::<String>::new();
-    let mut public_selectors = Vec::<String>::new();
+    let mut public_selector_indices = Vec::<usize>::new();
     let mut return_type = syntax_trees::types::TypeReferenceHandle::invalid();
     let mut admitted_same_stack_bytes = 0u64;
     let mut same_stack_clause_span = None;
 
     while !input.at_punctuation(PunctuationKind::LeftBrace)
         && !input.at_punctuation(PunctuationKind::Semicolon)
-        && !(allow_assembly_body_clauses
-            && (input.at_contextual("registers") || input.at_contextual("clobbers")))
     {
-        if input.at_contextual("requires")
-            && input
-                .take_contextual("requires")?
-                .at_keyword(KeywordKind::Machine)
-        {
-            let ((), rest) =
-                parse_machine_parameter_contracts(syntax_trees, type_parameters, input)?;
-            input = rest;
-            continue;
-        }
-        if input.at_contextual("terminates") {
-            input = input.take_contextual("terminates")?;
-            if input.at_punctuation(PunctuationKind::Question) {
-                if terminates_question_declared {
+        match input.current_word_spelling() {
+            Some("registers" | "clobbers") if allow_assembly_body_clauses => break,
+            Some("terminates") => {
+                input = input.take_contextual("terminates")?;
+                if input.at_punctuation(PunctuationKind::Question) {
+                    if terminates_question_declared {
+                        return Err(input.error_here_with_kind(
+                            diagnostics::ParseRefusalKind::InvalidClause,
+                            "duplicate `terminates?` operational clause",
+                        ));
+                    }
+                    if !ranking_subjects.is_empty() {
+                        return Err(input.error_here_with_kind(
+                            diagnostics::ParseRefusalKind::InvalidClause,
+                            "`terminates?` cannot be combined with a `terminates by` ranking witness",
+                        ));
+                    }
+                    input = input.take_punctuation(PunctuationKind::Question, "?")?;
+                    terminates_guarantee = false;
+                    terminates_question_declared = true;
+                    continue;
+                }
+                if input.at_contextual("by") {
+                    if terminates_question_declared {
+                        return Err(input.error_here_with_kind(
+                            diagnostics::ParseRefusalKind::InvalidClause,
+                            "`terminates by` cannot be combined with `terminates?`",
+                        ));
+                    }
+                    let by_input = input.take_contextual("by")?;
+                    let ((clause_subjects, clause_view, clause_view_arguments, clause_range), rest) =
+                        parse_ranked_subjects(syntax_trees, by_input)?;
+                    input = rest;
+                    ranking_subjects = clause_subjects;
+                    ranking_view = clause_view;
+                    ranking_view_arguments = clause_view_arguments;
+                    ranking_range = clause_range;
+                    continue;
+                }
+                if input.at_retired_ranking_block() {
                     return Err(input.error_here_with_kind(
-                        diagnostics::ParseRefusalKind::InvalidClause,
-                        "duplicate `terminates?` operational clause",
+                        diagnostics::ParseRefusalKind::RetiredSyntax,
+                        "the `terminates { decreases ...; }` block form is retired (decision 23): \
+                     attach the ranking witness to the guarantee as `terminates by \
+                     <subjects> [-> View] [in <range>]`",
                     ));
                 }
-                if !ranking_subjects.is_empty() {
-                    return Err(input.error_here_with_kind(
-                        diagnostics::ParseRefusalKind::InvalidClause,
-                        "`terminates?` cannot be combined with a `terminates by` ranking witness",
-                    ));
-                }
-                input = input.take_punctuation(PunctuationKind::Question, "?")?;
-                terminates_guarantee = false;
-                terminates_question_declared = true;
-                continue;
-            }
-            if input.at_contextual("by") {
-                if terminates_question_declared {
-                    return Err(input.error_here_with_kind(
-                        diagnostics::ParseRefusalKind::InvalidClause,
-                        "`terminates by` cannot be combined with `terminates?`",
-                    ));
-                }
-                let by_input = input.take_contextual("by")?;
-                let ((clause_subjects, clause_view, clause_view_arguments, clause_range), rest) =
-                    parse_ranked_subjects(syntax_trees, by_input)?;
-                input = rest;
-                ranking_subjects = clause_subjects;
-                ranking_view = clause_view;
-                ranking_view_arguments = clause_view_arguments;
-                ranking_range = clause_range;
-                continue;
-            }
-            if input.at_retired_ranking_block() {
                 return Err(input.error_here_with_kind(
                     diagnostics::ParseRefusalKind::RetiredSyntax,
-                    "the `terminates { decreases ...; }` block form is retired (decision 23): \
-                 attach the ranking witness to the guarantee as `terminates by \
-                 <subjects> [-> View] [in <range>]`",
+                    "bare `terminates` is retired: termination is the uniform default — \
+                     omit it to promise termination, write `terminates?` to opt out, or \
+                     write `terminates by <subjects> [-> View]` for a cyclic witness",
                 ));
             }
-            return Err(input.error_here_with_kind(
-                diagnostics::ParseRefusalKind::RetiredSyntax,
-                "bare `terminates` is retired: termination is the uniform default — \
-                 omit it to promise termination, write `terminates?` to opt out, or \
-                 write `terminates by <subjects> [-> View]` for a cyclic witness",
-            ));
-        }
-
-        if input.at_contextual("decreases") {
-            return Err(input.error_here_with_kind(
-                diagnostics::ParseRefusalKind::RetiredSyntax,
-                "a standalone `decreases` clause is retired (decision 23): \
-                 attach the ranking witness to the guarantee as `terminates by \
-                 <subjects> [-> View] [in <range>]`",
-            ));
-        }
-
-        if input.at_contextual("increases") {
-            return Err(input.error_here_with_kind(
-                diagnostics::ParseRefusalKind::RetiredSyntax,
-                "a standalone `increases` clause is retired (decision 23): \
-                 select a bounded ranking view with `terminates by \
-                 <subject> -> Nat::IncreasingTo(<bound>)`",
-            ));
-        }
-
-        if input.at_contextual("effects") {
-            return Err(input.error_here_with_kind(
-                diagnostics::ParseRefusalKind::RetiredSyntax,
-                "the `effects` reach clause is retired; write `reaches <Service> + ...`",
-            ));
-        }
-
-        if input.at_contextual("reaches") {
-            input = crate::contracts::effects::take_operational_reaches_clause(
-                syntax_trees,
-                input,
-                &mut service_reach_keyword_source_spans,
-                &mut service_reaches,
-                &mut service_reach_is_installation_bound,
-                machine_reaches_clause_boundary,
-            )?;
-            continue;
-        }
-
-        if input.at_contextual("invokes") {
-            input = input.take_contextual("invokes")?;
-            let (binding, after_binding) =
-                crate::contracts::effects::parse_effect_reference(syntax_trees, input)?;
-            invokes.push(binding);
-            input = after_binding;
-            continue;
-        }
-
-        if input.at_contextual("suspends") {
-            if !suspends_keyword_source_spans.is_empty() {
+            Some("decreases") => {
                 return Err(input.error_here_with_kind(
-                    diagnostics::ParseRefusalKind::InvalidClause,
-                    "duplicate `suspends` operational clause",
+                    diagnostics::ParseRefusalKind::RetiredSyntax,
+                    "a standalone `decreases` clause is retired (decision 23): \
+                     attach the ranking witness to the guarantee as `terminates by \
+                     <subjects> [-> View] [in <range>]`",
                 ));
             }
-            suspends_keyword_source_spans.push(input.current_source_span());
-            let after_keyword = input.take_contextual("suspends")?;
-            (suspend_modality, input) =
-                crate::contracts::effects::operational_modality(after_keyword)?;
-            suspends = suspend_modality.is_possible();
-            continue;
-        }
-
-        if input.at_contextual("blocks") {
-            if !blocks_keyword_source_spans.is_empty() {
+            Some("increases") => {
                 return Err(input.error_here_with_kind(
-                    diagnostics::ParseRefusalKind::InvalidClause,
-                    "duplicate `blocks` operational clause",
+                    diagnostics::ParseRefusalKind::RetiredSyntax,
+                    "a standalone `increases` clause is retired (decision 23): \
+                     select a bounded ranking view with `terminates by \
+                     <subject> -> Nat::IncreasingTo(<bound>)`",
                 ));
             }
-            blocks_keyword_source_spans.push(input.current_source_span());
-            let after_keyword = input.take_contextual("blocks")?;
-            (block_modality, input) =
-                crate::contracts::effects::operational_modality(after_keyword)?;
-            blocks = block_modality.is_possible();
-            continue;
-        }
-
-        if input.at_same_stack_demand() {
-            same_stack_clause_span = Some(input.current_source_span());
-            (admitted_same_stack_bytes, input) =
-                crate::contracts::effects::same_stack_demand(input, admitted_same_stack_bytes)?;
-            continue;
-        }
-
-        if input.at_contextual("crashes") {
-            let keyword_source_span = Some(input.current_source_span());
-            let ((cause, modality), after_header) = parse_crash_header(input)?;
-            let (facts, rest) =
-                crate::contracts::facts::parse_proof_facts_until_with_machine_semicolon(
+            Some("effects") => {
+                return Err(input.error_here_with_kind(
+                    diagnostics::ParseRefusalKind::RetiredSyntax,
+                    "the `effects` reach clause is retired; write `reaches <Service> + ...`",
+                ));
+            }
+            Some("reaches") => {
+                input = crate::contracts::effects::take_operational_reaches_clause(
                     syntax_trees,
-                    after_header,
+                    input,
+                    &mut service_reach_keyword_source_spans,
+                    &mut service_reaches,
+                    &mut service_reach_is_installation_bound,
+                    machine_reaches_clause_boundary,
+                )?;
+                continue;
+            }
+            Some("invokes") => {
+                input = input.take_contextual("invokes")?;
+                let (binding, after_binding) =
+                    crate::contracts::effects::parse_effect_reference(syntax_trees, input)?;
+                invokes.push(binding);
+                input = after_binding;
+                continue;
+            }
+            Some("suspends") => {
+                if !suspends_keyword_source_spans.is_empty() {
+                    return Err(input.error_here_with_kind(
+                        diagnostics::ParseRefusalKind::InvalidClause,
+                        "duplicate `suspends` operational clause",
+                    ));
+                }
+                suspends_keyword_source_spans.push(input.current_source_span());
+                let after_keyword = input.take_contextual("suspends")?;
+                (suspend_modality, input) =
+                    crate::contracts::effects::operational_modality(after_keyword)?;
+                suspends = suspend_modality.is_possible();
+                continue;
+            }
+            Some("blocks") => {
+                if !blocks_keyword_source_spans.is_empty() {
+                    return Err(input.error_here_with_kind(
+                        diagnostics::ParseRefusalKind::InvalidClause,
+                        "duplicate `blocks` operational clause",
+                    ));
+                }
+                blocks_keyword_source_spans.push(input.current_source_span());
+                let after_keyword = input.take_contextual("blocks")?;
+                (block_modality, input) =
+                    crate::contracts::effects::operational_modality(after_keyword)?;
+                blocks = block_modality.is_possible();
+                continue;
+            }
+            Some("stack") if input.at_same_stack_demand() => {
+                same_stack_clause_span = Some(input.current_source_span());
+                (admitted_same_stack_bytes, input) =
+                    crate::contracts::effects::same_stack_demand(input, admitted_same_stack_bytes)?;
+                continue;
+            }
+            Some("crashes") => {
+                let keyword_source_span = Some(input.current_source_span());
+                let ((cause, modality), after_header) = parse_crash_header(input)?;
+                let (facts, rest) =
+                    crate::contracts::facts::parse_proof_facts_until_with_machine_semicolon(
+                        syntax_trees,
+                        after_header,
+                        |input| {
+                            input.at_punctuation(PunctuationKind::LeftBrace)
+                                || input.at_punctuation(PunctuationKind::Semicolon)
+                                || machine_contract_fact_boundary(input)
+                        },
+                        true,
+                    )?;
+                contracts.push(CapabilityContract {
+                    kind: CapabilityContractKind::Crashes { cause, modality },
+                    keyword_source_span,
+                    binding: None,
+                    facts,
+                });
+                input = rest;
+                continue;
+            }
+            Some("boundary") => {
+                return Err(input.error_here(
+                    "trailing `boundary host` and `boundary Name` clauses were removed; declare `boundary trait` or `boundary machine` and bind native targets with `Build::bind_native` in `build.omg`",
+                ));
+            }
+            Some("requires")
+                if input
+                    .take_contextual("requires")?
+                    .at_keyword(KeywordKind::Machine) =>
+            {
+                let ((), rest) =
+                    parse_machine_parameter_contracts(syntax_trees, type_parameters, input)?;
+                input = rest;
+                continue;
+            }
+            Some(clause_word @ ("requires" | "ensures")) => {
+                let keyword_source_span = Some(input.current_source_span());
+                let kind = if clause_word == "requires" {
+                    input = input.take_contextual("requires")?;
+                    CapabilityContractKind::Requires
+                } else {
+                    input = input.take_contextual("ensures")?;
+                    CapabilityContractKind::Ensures
+                };
+                if matches!(kind, CapabilityContractKind::Ensures)
+                    && outcome_case_path_followed_by_arrow(input)?
+                {
+                    let ((group_contracts, group_name), rest) =
+                        parse_outcome_specific_ensures_group(
+                            syntax_trees,
+                            input,
+                            keyword_source_span,
+                        )?;
+                    if outcome_case_groups
+                        .iter()
+                        .any(|existing| existing == &group_name)
+                    {
+                        return Err(input.error_here(format!(
+                            "duplicate outcome-specific ensures group for `{group_name}`"
+                        )));
+                    }
+                    outcome_case_groups.push(group_name);
+                    for contract in group_contracts {
+                        let has_selector = if let Some(binding) = contract.binding.as_ref() {
+                            let selector_text = binding.as_str(syntax_trees);
+                            if public_selector_indices.iter().any(|&slot| {
+                                contracts[slot].binding.as_ref().is_some_and(|existing| {
+                                    existing.as_str(syntax_trees) == selector_text
+                                })
+                            }) {
+                                return Err(input.error_here(format!(
+                                    "duplicate machine-wide public ensures selector `{selector_text}`"
+                                )));
+                            }
+                            true
+                        } else {
+                            false
+                        };
+                        let slot = contracts.len();
+                        contracts.push(contract);
+                        if has_selector {
+                            public_selector_indices.push(slot);
+                        }
+                    }
+                    input = rest;
+                    continue;
+                }
+                if matches!(kind, CapabilityContractKind::Ensures) {
+                    reject_ambiguous_outcome_specific_ensures(input)?;
+                }
+                let (binding, fact_input) = input.take_optional_label()?;
+                if kind == CapabilityContractKind::Requires && binding.is_some() {
+                    return Err(input.error_here(
+                        "named requires evidence is retired; supply a theorem parameter or constrained data",
+                    ));
+                }
+                let (facts, rest) = crate::contracts::facts::parse_required_proof_facts_until(
+                    syntax_trees,
+                    fact_input,
                     |input| {
                         input.at_punctuation(PunctuationKind::LeftBrace)
-                            || input.at_punctuation(PunctuationKind::Semicolon)
                             || machine_contract_fact_boundary(input)
+                            || (allow_assembly_body_clauses
+                                && matches!(
+                                    input.current_word_spelling(),
+                                    Some("registers" | "clobbers")
+                                ))
                     },
                     true,
                 )?;
-            contracts.push(CapabilityContract {
-                kind: CapabilityContractKind::Crashes { cause, modality },
-                keyword_source_span,
-                binding: None,
-                facts,
-            });
-            input = rest;
-            continue;
-        }
-
-        if input.at_contextual("boundary") {
-            return Err(input.error_here(
-                "trailing `boundary host` and `boundary Name` clauses were removed; declare `boundary trait` or `boundary machine` and bind native targets with `Build::bind_native` in `build.omg`",
-            ));
-        }
-
-        if input.at_contextual("requires") || input.at_contextual("ensures") {
-            let keyword_source_span = Some(input.current_source_span());
-            let kind = if input.at_contextual("requires") {
-                input = input.take_contextual("requires")?;
-                CapabilityContractKind::Requires
-            } else {
-                input = input.take_contextual("ensures")?;
-                CapabilityContractKind::Ensures
-            };
-            if matches!(kind, CapabilityContractKind::Ensures)
-                && outcome_case_path_followed_by_arrow(input)?
-            {
-                let ((group_contracts, group_name), rest) =
-                    parse_outcome_specific_ensures_group(syntax_trees, input, keyword_source_span)?;
-                if outcome_case_groups
-                    .iter()
-                    .any(|existing| existing == &group_name)
-                {
-                    return Err(input.error_here(format!(
-                        "duplicate outcome-specific ensures group for `{group_name}`"
-                    )));
+                if binding.is_some() && facts.count() != 1 {
+                    return Err(fact_input.error_here(
+                        "a named requires or ensures clause must contain exactly one proposition",
+                    ));
                 }
-                outcome_case_groups.push(group_name);
-                for contract in group_contracts {
-                    if let Some(binding) = contract.binding.as_ref() {
-                        if public_selectors
-                            .iter()
-                            .any(|existing| existing == binding.as_str(syntax_trees))
-                        {
-                            return Err(input.error_here(format!(
-                                "duplicate machine-wide public ensures selector `{}`",
-                                binding.as_str(syntax_trees)
-                            )));
-                        }
-                        public_selectors.push(binding.as_str(syntax_trees).to_owned());
+                let has_selector = if matches!(kind, CapabilityContractKind::Ensures)
+                    && let Some(binding) = binding.as_ref()
+                {
+                    let selector_text = binding.as_str(syntax_trees);
+                    if public_selector_indices.iter().any(|&slot| {
+                        contracts[slot]
+                            .binding
+                            .as_ref()
+                            .is_some_and(|existing| existing.as_str(syntax_trees) == selector_text)
+                    }) {
+                        return Err(fact_input.error_here(format!(
+                            "duplicate machine-wide public ensures selector `{selector_text}`"
+                        )));
                     }
-                    contracts.push(contract);
+                    true
+                } else {
+                    false
+                };
+                let slot = contracts.len();
+                contracts.push(CapabilityContract {
+                    kind,
+                    keyword_source_span,
+                    binding,
+                    facts,
+                });
+                if has_selector {
+                    public_selector_indices.push(slot);
                 }
                 input = rest;
                 continue;
             }
-            if matches!(kind, CapabilityContractKind::Ensures) {
-                reject_ambiguous_outcome_specific_ensures(input)?;
-            }
-            let (binding, fact_input) = input.take_optional_label()?;
-            if kind == CapabilityContractKind::Requires && binding.is_some() {
-                return Err(input.error_here(
-                    "named requires evidence is retired; supply a theorem parameter or constrained data",
+            Some("satisfies") if has_satisfies => {
+                return Err(ParseError::with_kind(
+                    diagnostics::ParseRefusalKind::RetiredSyntax,
+                    "a machine can declare at most one requirement; bind multiple requirements with a selection row or `(machine satisfies Trait::member)`",
+                    input.current_source_span(),
                 ));
             }
-            let (facts, rest) = crate::contracts::facts::parse_required_proof_facts_until(
-                syntax_trees,
-                fact_input,
-                |input| {
-                    input.at_punctuation(PunctuationKind::LeftBrace)
-                        || machine_contract_fact_boundary(input)
-                        || (allow_assembly_body_clauses
-                            && (input.at_contextual("registers")
-                                || input.at_contextual("clobbers")))
-                },
-                true,
-            )?;
-            if binding.is_some() && facts.count() != 1 {
-                return Err(fact_input.error_here(
-                    "a named requires or ensures clause must contain exactly one proposition",
-                ));
-            }
-            if matches!(kind, CapabilityContractKind::Ensures)
-                && let Some(binding) = binding.as_ref()
-            {
-                if public_selectors
-                    .iter()
-                    .any(|existing| existing == binding.as_str(syntax_trees))
-                {
-                    return Err(fact_input.error_here(format!(
-                        "duplicate machine-wide public ensures selector `{}`",
-                        binding.as_str(syntax_trees)
-                    )));
-                }
-                public_selectors.push(binding.as_str(syntax_trees).to_owned());
-            }
-            contracts.push(CapabilityContract {
-                kind,
-                keyword_source_span,
-                binding,
-                facts,
-            });
-            input = rest;
-            continue;
+            _ => {}
         }
 
         if input.at_punctuation(PunctuationKind::Arrow) {
@@ -352,14 +371,6 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
             return_type = parsed;
             input = rest;
             continue;
-        }
-
-        if has_satisfies && input.at_contextual("satisfies") {
-            return Err(ParseError::with_kind(
-                diagnostics::ParseRefusalKind::RetiredSyntax,
-                "a machine can declare at most one requirement; bind multiple requirements with a selection row or `(machine satisfies Trait::member)`",
-                input.current_source_span(),
-            ));
         }
 
         return Err(input.expected_one_of_here(&[
@@ -416,16 +427,18 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
 }
 
 fn machine_contract_fact_boundary(input: Input<'_, '_>) -> bool {
-    input.at_punctuation(PunctuationKind::Semicolon)
-        || input.at_keyword(KeywordKind::Machine)
-        || input.at_keyword(KeywordKind::Data)
-        || input.at_keyword(KeywordKind::Use)
-        || input.at_contextual("requires")
-        || input.at_contextual("ensures")
-        || input.at_contract_continuation_keyword()
-        || input.at_contextual("satisfies")
-        || input.at_same_stack_demand()
-        || input.is_empty()
+    if input.is_empty() || input.at_punctuation(PunctuationKind::Semicolon) {
+        return true;
+    }
+    match input.current_word_spelling() {
+        Some("machine" | "data" | "use" | "requires" | "ensures" | "satisfies") => true,
+        Some(
+            "terminates" | "decreases" | "reaches" | "effects" | "invokes" | "suspends" | "blocks"
+            | "crashes" | "boundary",
+        ) => !input.clause_word_is_an_operand(),
+        Some("stack") => input.at_same_stack_demand(),
+        _ => false,
+    }
 }
 
 fn outcome_case_path_followed_by_arrow(input: Input<'_, '_>) -> Result<bool, ParseError> {
@@ -444,57 +457,84 @@ fn outcome_case_path_followed_by_arrow(input: Input<'_, '_>) -> Result<bool, Par
 }
 
 fn reject_ambiguous_outcome_specific_ensures(input: Input<'_, '_>) -> Result<(), ParseError> {
-    let Ok((guard, arrow)) = input.split_at_top_level_punctuation(
-        PunctuationKind::Arrow,
-        "outcome-specific ensures requires an arrow",
-    ) else {
-        return Ok(());
-    };
-    let after_arrow = arrow.take_punctuation(PunctuationKind::Arrow, "->")?;
-    if !after_arrow.at_punctuation(PunctuationKind::LeftBrace) {
-        return Ok(());
+    let mut tokens = input.iter_tokens();
+    let mut paren_depth = 0usize;
+    let mut bracket_depth = 0usize;
+    let mut brace_depth = 0usize;
+    let mut saw_equal_equal = false;
+    let mut saw_group_open = false;
+    while let Some(token) = tokens.next() {
+        match token.punctuation() {
+            Some(PunctuationKind::Semicolon) => return Ok(()),
+            Some(PunctuationKind::LeftParen) => {
+                saw_group_open = true;
+                paren_depth += 1;
+            }
+            Some(PunctuationKind::RightParen) => {
+                paren_depth = paren_depth.saturating_sub(1);
+            }
+            Some(PunctuationKind::LeftBracket) => {
+                bracket_depth += 1;
+            }
+            Some(PunctuationKind::RightBracket) => {
+                bracket_depth = bracket_depth.saturating_sub(1);
+            }
+            Some(PunctuationKind::LeftBrace) => {
+                saw_group_open = true;
+                brace_depth += 1;
+            }
+            Some(PunctuationKind::RightBrace) => {
+                brace_depth = brace_depth.saturating_sub(1);
+            }
+            Some(PunctuationKind::EqualEqual) => {
+                saw_equal_equal = true;
+            }
+            Some(PunctuationKind::Arrow) if (paren_depth | bracket_depth | brace_depth) == 0 => {
+                let Some(next) = tokens.find(|token| !token.is_trivia()) else {
+                    return Ok(());
+                };
+                if next.punctuation() != Some(PunctuationKind::LeftBrace) {
+                    return Ok(());
+                }
+                if saw_equal_equal {
+                    return Err(input.error_here(
+                        "outcome-specific ensures rejects Boolean guards; write the exact declared result case as `Result::Case -> { guarantees }`",
+                    ));
+                }
+                if saw_group_open {
+                    return Err(input.error_here(
+                        "outcome-specific `ensures` does not accept case literals; write the exact path `Result::Case -> { guarantees }`",
+                    ));
+                }
+                return Err(input.error_here(
+                    "outcome-specific `ensures` requires the exact result-case path `Result::Case -> { guarantees }`",
+                ));
+            }
+            _ => {
+                if matches!(
+                    token.kind,
+                    tokens::TokenKind::Identifier | tokens::TokenKind::Keyword(_)
+                ) && matches!(
+                    input.spelling(token),
+                    "requires"
+                        | "ensures"
+                        | "crashes"
+                        | "terminates"
+                        | "decreases"
+                        | "reaches"
+                        | "effects"
+                        | "invokes"
+                        | "suspends"
+                        | "blocks"
+                        | "satisfies"
+                        | "stack"
+                ) {
+                    return Ok(());
+                }
+            }
+        }
     }
-    if guard.iter_tokens().any(|token| {
-        token.punctuation() == Some(PunctuationKind::Semicolon)
-            || matches!(
-                input.spelling(token),
-                "requires"
-                    | "ensures"
-                    | "crashes"
-                    | "terminates"
-                    | "decreases"
-                    | "reaches"
-                    | "effects"
-                    | "invokes"
-                    | "suspends"
-                    | "blocks"
-                    | "satisfies"
-                    | "stack"
-            )
-    }) {
-        return Ok(());
-    }
-    if guard
-        .iter_tokens()
-        .any(|token| token.punctuation() == Some(PunctuationKind::EqualEqual))
-    {
-        return Err(input.error_here(
-            "outcome-specific ensures rejects Boolean guards; write the exact declared result case as `Result::Case -> { guarantees }`",
-        ));
-    }
-    if guard.iter_tokens().any(|token| {
-        matches!(
-            token.punctuation(),
-            Some(PunctuationKind::LeftParen | PunctuationKind::LeftBrace)
-        )
-    }) {
-        return Err(input.error_here(
-            "outcome-specific `ensures` does not accept case literals; write the exact path `Result::Case -> { guarantees }`",
-        ));
-    }
-    Err(input.error_here(
-        "outcome-specific `ensures` requires the exact result-case path `Result::Case -> { guarantees }`",
-    ))
+    Ok(())
 }
 
 fn parse_outcome_specific_ensures_group<'tokens, 'source>(
