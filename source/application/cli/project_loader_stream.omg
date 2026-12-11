@@ -215,7 +215,9 @@ public machine retain_stream_quoted_constants(
         transition offset < length {
             true -> {
                 pool.buf[destination_start + offset] = pool.buf[source_start + offset];
-                copy_retained_span(pool, source_start, destination_start, length, offset + 1);
+                transition {
+                    _ -> copy_retained_span(pool, source_start, destination_start, length, offset + 1)
+                }
             },
             _ -> {
             }
