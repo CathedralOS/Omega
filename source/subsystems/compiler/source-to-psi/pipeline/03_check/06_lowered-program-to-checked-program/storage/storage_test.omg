@@ -1,0 +1,281 @@
+// Tests for Stage 06 (`06_lowered-program-to-checked-program`) storage validation
+// and owned cleanup materialization passes.
+use generic_storage.omg as gsto;
+use owned_cleanup.omg as own;
+
+public data Trap {}
+
+public trait Stage06StorageTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine fail_if(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+            crash Trap;
+        },
+        false -> {
+        }
+    }
+}
+
+public machine test_generic_storage_empty_fast_path_and_uncovered_type_param()
+    satisfies Stage06StorageTests::run
+    crashes? Trap
+{
+    let plain_types: [|gsto|::StructuralTypeMeta; 2] = [
+        |gsto|::StructuralTypeMeta {
+            id: 1u64,
+            is_type_parameter: false,
+            identity: 100u64,
+            declaration_identity: 100u64,
+            multiplicity: 1u64,
+            owns_linear_claim: false,
+            no_code_affine_cleanup: false,
+            descriptor_cleanup: false,
+            has_nominal_cleanup: false,
+            has_quotient_carrier: false,
+            has_scalar_restriction: false,
+            has_requires: false
+        },
+        |gsto|::StructuralTypeMeta {
+            id: 2u64,
+            is_type_parameter: false,
+            identity: 200u64,
+            declaration_identity: 200u64,
+            multiplicity: 1u64,
+            owns_linear_claim: false,
+            no_code_affine_cleanup: false,
+            descriptor_cleanup: false,
+            has_nominal_cleanup: false,
+            has_quotient_carrier: false,
+            has_scalar_restriction: false,
+            has_requires: false
+        }
+    ];
+    let uncovered_types: [|gsto|::StructuralTypeMeta; 1] = [|gsto|::StructuralTypeMeta { id: 1u64, is_type_parameter: true, identity: 100u64, declaration_identity: 100u64, multiplicity: 1u64, owns_linear_claim: false, no_code_affine_cleanup: false, descriptor_cleanup: false, has_nominal_cleanup: false, has_quotient_carrier: false, has_scalar_restriction: false, has_requires: false }];
+    let sources: [|gsto|::GenericStorageSource; 1] = [|gsto|::GenericStorageSource { storage: 1u64, parameter_valid: true, parameter_id: 5u64, ordinal: 0u64, identity: 100u64, multiplicity: 1u64 }];
+    let binders: [u64; 1] = [5u64];
+    mutable scratch: [u64; 2] = [777u64, 888u64];
+
+    // Empty fast path succeeds without touching scratch.
+    let ok_empty: u64 = |gsto|::validate_generic_storage(@plain_types[..], 2u64, @sources[..], 0u64, @binders[..], 0u64, @mutable scratch[..]);
+    fail_if(ok_empty != |gsto|::GENERIC_STORAGE_OK || scratch[0u64] != 777u64);
+
+    // Uncovered TypeParameter rejected on empty fast path.
+    let err_uncovered: u64 = |gsto|::validate_generic_storage(@uncovered_types[..], 1u64, @sources[..], 0u64, @binders[..], 0u64, @mutable scratch[..]);
+    fail_if(err_uncovered != |gsto|::GENERIC_STORAGE_UNCOVERED_TYPE_PARAM);
+}
+
+public machine test_generic_storage_full_validation_and_invariant_rejections()
+    satisfies Stage06StorageTests::run
+    crashes? Trap
+{
+    let types: [|gsto|::StructuralTypeMeta; 2] = [
+        |gsto|::StructuralTypeMeta {
+            id: 1u64,
+            is_type_parameter: true,
+            identity: 10u64,
+            declaration_identity: 10u64,
+            multiplicity: 2u64,
+            owns_linear_claim: false,
+            no_code_affine_cleanup: false,
+            descriptor_cleanup: false,
+            has_nominal_cleanup: false,
+            has_quotient_carrier: false,
+            has_scalar_restriction: false,
+            has_requires: false
+        },
+        |gsto|::StructuralTypeMeta {
+            id: 5u64,
+            is_type_parameter: true,
+            identity: 20u64,
+            declaration_identity: 20u64,
+            multiplicity: 1u64,
+            owns_linear_claim: false,
+            no_code_affine_cleanup: false,
+            descriptor_cleanup: false,
+            has_nominal_cleanup: false,
+            has_quotient_carrier: false,
+            has_scalar_restriction: false,
+            has_requires: false
+        }
+    ];
+    let good_sources: [|gsto|::GenericStorageSource; 2] = [
+        |gsto|::GenericStorageSource {
+            storage: 5u64,
+            parameter_valid: true,
+            parameter_id: 50u64,
+            ordinal: 1u64,
+            identity: 20u64,
+            multiplicity: 1u64
+        },
+        |gsto|::GenericStorageSource {
+            storage: 1u64,
+            parameter_valid: true,
+            parameter_id: 40u64,
+            ordinal: 0u64,
+            identity: 10u64,
+            multiplicity: 2u64
+        }
+    ];
+    let dup_sources: [|gsto|::GenericStorageSource; 2] = [good_sources[0u64], good_sources[0u64]];
+    let binders: [u64; 2] = [40u64, 50u64];
+    mutable scratch: [u64; 2] = [0u64, 0u64];
+
+    // Valid dense + sparse generic storage carriers pass.
+    let ok: u64 = |gsto|::validate_generic_storage(@types[..], 2u64, @good_sources[..], 2u64, @binders[..], 2u64, @mutable scratch[..]);
+    fail_if(ok != |gsto|::GENERIC_STORAGE_OK);
+
+    // Duplicate carrier rejected.
+    let dup: u64 = |gsto|::validate_generic_storage(@types[..], 2u64, @dup_sources[..], 2u64, @binders[..], 2u64, @mutable scratch[..]);
+    fail_if(dup != |gsto|::GENERIC_STORAGE_DUP_CARRIER);
+
+    // Mutated bound (owns_linear_claim == true) rejected.
+    let bad_types: [|gsto|::StructuralTypeMeta; 1] = [|gsto|::StructuralTypeMeta { id: 1u64, is_type_parameter: true, identity: 10u64, declaration_identity: 10u64, multiplicity: 2u64, owns_linear_claim: true, no_code_affine_cleanup: false, descriptor_cleanup: false, has_nominal_cleanup: false, has_quotient_carrier: false, has_scalar_restriction: false, has_requires: false }];
+    let one_src: [|gsto|::GenericStorageSource; 1] = [good_sources[1u64]];
+    let bad_bound: u64 = |gsto|::validate_generic_storage(@bad_types[..], 1u64, @one_src[..], 1u64, @binders[..], 2u64, @mutable scratch[..]);
+    fail_if(bad_bound != |gsto|::GENERIC_STORAGE_CHANGED_BOUND);
+}
+
+public machine test_owned_cleanup_empty_fast_path_and_validation()
+    satisfies Stage06StorageTests::run
+    crashes? Trap
+{
+    let non_invoke_actions: [|own|::CleanupActionRow; 1] = [|own|::CleanupActionRow { kind: |own|::ACTION_OTHER, caller_machine: 1u64, edge_id: 1u64, action_ordinal: 0u64, structural_type: 1u64, cleanup_machine: 2u64, has_req_obligations: false }];
+    let types: [|own|::CleanupTypeTarget; 1] = [|own|::CleanupTypeTarget { type_id: 1u64, has_nominal_cleanup: true, cleanup_machine: 2u64 }];
+    let erased_machines: [|own|::CleanupMachineMeta; 2] = [
+        |own|::CleanupMachineMeta { id: 1u64, has_erased_formals: false, requires_count: 0u64 },
+        |own|::CleanupMachineMeta { id: 2u64, has_erased_formals: true, requires_count: 1u64 }
+    ];
+    let empty_sites: [|own|::ExistingCleanupSite; 1] = [|own|::ExistingCleanupSite { caller_machine: 0u64, edge_id: 0u64, action_ordinal: 0u64 }];
+    let sentinel: |own|::MaterializedCleanupRow = |own|::MaterializedCleanupRow {
+        caller_machine: 999u64,
+        edge_id: 0u64,
+        action_ordinal: 0u64,
+        requires_count: 0u64
+    };
+    mutable out_rows: [|own|::MaterializedCleanupRow; 2] = [sentinel, sentinel];
+
+    // No InvokeOwned action exits immediately without touching output.
+    let fast: |own|::MaterializeCleanupsOut = |own|::materialize_owned_cleanups(
+        @non_invoke_actions[..],
+        1u64,
+        @types[..],
+        1u64,
+        @erased_machines[..],
+        2u64,
+        @empty_sites[..],
+        0u64,
+        @mutable out_rows[..]
+    );
+    fail_if(fast.status != |own|::CLEANUP_OK || fast.materialized_count != 0u64 || out_rows[0u64].caller_machine != 999u64);
+
+    // Target machine with erased formals rejected.
+    let invoke_actions: [|own|::CleanupActionRow; 1] = [|own|::CleanupActionRow { kind: |own|::ACTION_INVOKE_OWNED, caller_machine: 1u64, edge_id: 3u64, action_ordinal: 0u64, structural_type: 1u64, cleanup_machine: 2u64, has_req_obligations: false }];
+    let erased_err: |own|::MaterializeCleanupsOut = |own|::materialize_owned_cleanups(
+        @invoke_actions[..],
+        1u64,
+        @types[..],
+        1u64,
+        @erased_machines[..],
+        2u64,
+        @empty_sites[..],
+        0u64,
+        @mutable out_rows[..]
+    );
+    fail_if(erased_err.status != |own|::CLEANUP_ERR_ERASED_PARAM);
+}
+
+public machine test_owned_cleanup_materialization_and_site_counts()
+    satisfies Stage06StorageTests::run
+    crashes? Trap
+{
+    let types: [|own|::CleanupTypeTarget; 1] = [|own|::CleanupTypeTarget { type_id: 1u64, has_nominal_cleanup: true, cleanup_machine: 2u64 }];
+    let machines: [|own|::CleanupMachineMeta; 2] = [
+        |own|::CleanupMachineMeta { id: 1u64, has_erased_formals: false, requires_count: 0u64 },
+        |own|::CleanupMachineMeta { id: 2u64, has_erased_formals: false, requires_count: 3u64 }
+    ];
+    let actions: [|own|::CleanupActionRow; 2] = [
+        |own|::CleanupActionRow {
+            kind: |own|::ACTION_INVOKE_OWNED,
+            caller_machine: 1u64,
+            edge_id: 10u64,
+            action_ordinal: 0u64,
+            structural_type: 1u64,
+            cleanup_machine: 2u64,
+            has_req_obligations: false
+        },
+        |own|::CleanupActionRow {
+            kind: |own|::ACTION_INVOKE_OWNED,
+            caller_machine: 1u64,
+            edge_id: 11u64,
+            action_ordinal: 1u64,
+            structural_type: 1u64,
+            cleanup_machine: 2u64,
+            has_req_obligations: false
+        }
+    ];
+    let one_existing: [|own|::ExistingCleanupSite; 1] = [|own|::ExistingCleanupSite { caller_machine: 1u64, edge_id: 10u64, action_ordinal: 0u64 }];
+    let dup_existing: [|own|::ExistingCleanupSite; 2] = [
+        |own|::ExistingCleanupSite { caller_machine: 1u64, edge_id: 10u64, action_ordinal: 0u64 },
+        |own|::ExistingCleanupSite { caller_machine: 1u64, edge_id: 10u64, action_ordinal: 0u64 }
+    ];
+    let z: |own|::MaterializedCleanupRow = |own|::MaterializedCleanupRow {
+        caller_machine: 0u64,
+        edge_id: 0u64,
+        action_ordinal: 0u64,
+        requires_count: 0u64
+    };
+    mutable out_rows: [|own|::MaterializedCleanupRow; 4] = [z, z, z, z];
+
+    // Edge 10 already materialized (skipped), edge 11 newly materialized with requires_count 3.
+    let res: |own|::MaterializeCleanupsOut = |own|::materialize_owned_cleanups(
+        @actions[..],
+        2u64,
+        @types[..],
+        1u64,
+        @machines[..],
+        2u64,
+        @one_existing[..],
+        1u64,
+        @mutable out_rows[..]
+    );
+    fail_if(res.status != |own|::CLEANUP_OK || res.materialized_count != 1u64);
+    fail_if(out_rows[0u64].edge_id != 11u64 || out_rows[0u64].action_ordinal != 1u64 || out_rows[0u64].requires_count != 3u64);
+
+    // Duplicate existing site rejected.
+    let dup_res: |own|::MaterializeCleanupsOut = |own|::materialize_owned_cleanups(
+        @actions[..],
+        2u64,
+        @types[..],
+        1u64,
+        @machines[..],
+        2u64,
+        @dup_existing[..],
+        2u64,
+        @mutable out_rows[..]
+    );
+    fail_if(dup_res.status != |own|::CLEANUP_ERR_DUP_SITE);
+
+    // Unmaterialized cleanup carrying pre-existing requirement obligations rejected.
+    let orphan_actions: [|own|::CleanupActionRow; 1] = [|own|::CleanupActionRow { kind: |own|::ACTION_INVOKE_OWNED, caller_machine: 1u64, edge_id: 12u64, action_ordinal: 0u64, structural_type: 1u64, cleanup_machine: 2u64, has_req_obligations: true }];
+    let orphan_res: |own|::MaterializeCleanupsOut = |own|::materialize_owned_cleanups(
+        @orphan_actions[..],
+        1u64,
+        @types[..],
+        1u64,
+        @machines[..],
+        2u64,
+        @one_existing[..],
+        1u64,
+        @mutable out_rows[..]
+    );
+    fail_if(orphan_res.status != |own|::CLEANUP_ERR_ORPHAN_REQS);
+}
