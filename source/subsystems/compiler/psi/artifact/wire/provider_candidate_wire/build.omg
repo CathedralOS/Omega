@@ -1,0 +1,8 @@
+use provider_candidate_wire_test.omg as pcwtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_wire_provider_candidate_wire" };
+    _ = builder.tests.group::<|pcwtest|::ProviderCandidateWireTests::run>();
+}

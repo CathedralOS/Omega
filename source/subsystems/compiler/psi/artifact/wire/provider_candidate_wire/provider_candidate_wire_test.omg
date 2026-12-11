@@ -1,0 +1,138 @@
+use provider_candidate_wire.omg as pcw;
+
+public trait ProviderCandidateWireTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_provider_candidate_record_and_markers()
+    satisfies ProviderCandidateWireTests::run
+    crashes? Trap
+{
+    // Exact record size: 2 (format) + 2 (vocab) + 16 * 4 = 68 bytes.
+    mutable buf: [u8; 68];
+    let rec: |pcw|::CandidateRecordHead = |pcw|::CandidateRecordHead {
+        boundary_id: 11u32,
+        requirement_identity: 1u32,
+        source_requirement_identity: 2u32,
+        declaration_application: 3u32,
+        receiving_application: 4u32,
+        receiving_region_arg_count: 0u32,
+        provider_identity: 5u32,
+        provider_declaration: 6u32,
+        candidate_identity: 7u32,
+        source_candidate_identity: 8u32,
+        source_candidate_package_identity: 9u32,
+        candidate_id: 22u32,
+        signature_param_count: 0u32,
+        positional_param_count: 0u32,
+        required_domain_count: 0u32,
+        realized_service_ceiling_count: 0u32
+    };
+    let enc: |pcw|::WireCursor = |pcw|::encode_provider_candidate_record(@mutable buf[..], rec);
+    assert_true(enc.code == |pcw|::OK);
+    assert_true(enc.offset == 68u64);
+
+    let dec: |pcw|::DecodedCandidateRecord = |pcw|::decode_provider_candidate_record(@buf[..]);
+    assert_true(dec.code == |pcw|::OK);
+    assert_true(dec.offset == 68u64);
+    assert_true(dec.row.boundary_id == 11u32);
+    assert_true(dec.row.provider_declaration == 6u32);
+    assert_true(dec.row.source_candidate_package_identity == 9u32);
+    assert_true(dec.row.candidate_id == 22u32);
+
+    // Wrong vocabulary marker refused.
+    buf[2] = 0u8;
+    let bad_voc: |pcw|::DecodedCandidateRecord = |pcw|::decode_provider_candidate_record(@buf[..]);
+    assert_true(bad_voc.code == |pcw|::ERR_UNSUPPORTED_VOCABULARY_MARKER);
+
+    // Wrong format marker refused.
+    buf[0] = 0u8;
+    let bad_fmt: |pcw|::DecodedCandidateRecord = |pcw|::decode_provider_candidate_record(@buf[..]);
+    assert_true(bad_fmt.code == |pcw|::ERR_UNSUPPORTED_FORMAT_MARKER);
+
+    // Trailing byte refused.
+    mutable oversized: [u8; 69];
+    let enc2: |pcw|::WireCursor = |pcw|::encode_provider_candidate_record(@mutable oversized[..], rec);
+    assert_true(enc2.code == |pcw|::OK);
+    let dec_trail: |pcw|::DecodedCandidateRecord = |pcw|::decode_provider_candidate_record(@oversized[..]);
+    assert_true(dec_trail.code == |pcw|::ERR_TRAILING_BYTES);
+}
+
+public machine test_requirements_signature_and_refinement_roundtrip()
+    satisfies ProviderCandidateWireTests::run
+    crashes? Trap
+{
+    mutable buf: [u8; 96];
+
+    let reqs: |pcw|::InstanceRequirementsRow = |pcw|::InstanceRequirementsRow {
+        template: 10u32,
+        package_index: 2u32,
+        has_selecting_declaration: true,
+        selecting_declaration: 77u32,
+        source_candidate_identity: 4u32,
+        required_instance_count: 1u32
+    };
+    let c0: |pcw|::WireCursor = |pcw|::encode_instance_requirements(@mutable buf[..], 0u64, reqs);
+    assert_true(c0.code == |pcw|::OK);
+
+    let inst: |pcw|::RequiredInstanceRow = |pcw|::RequiredInstanceRow {
+        requirement_identity: 3u32,
+        candidate_identity: 5u32,
+        declaration_application: 6u32,
+        receiving_application: 7u32,
+        receiving_region_arg_count: 0u32
+    };
+    let c1: |pcw|::WireCursor = |pcw|::encode_required_instance(@mutable buf[..], c0.offset, inst);
+    assert_true(c1.code == |pcw|::OK);
+
+    let param: |pcw|::SignatureParameterRow = |pcw|::SignatureParameterRow {
+        position: 0u32,
+        structural_type_id: 14u32,
+        multiplicity: |pcw|::MULT_MANY,
+        access: |pcw|::ACCESS_SHARED,
+        qualification_count: 0u32,
+        projected_qualification_count: 0u32
+    };
+    let c2: |pcw|::WireCursor = |pcw|::encode_signature_parameter(@mutable buf[..], c1.offset, param);
+    assert_true(c2.code == |pcw|::OK);
+
+    let pref: |pcw|::ParameterRefinementRow = |pcw|::ParameterRefinementRow { boundary_index: 1u32, candidate_index: 2u32 };
+    let c3: |pcw|::WireCursor = |pcw|::encode_parameter_refinement(@mutable buf[..], c2.offset, pref);
+    assert_true(c3.code == |pcw|::OK);
+
+    let d0: |pcw|::DecodedInstanceRequirements = |pcw|::decode_instance_requirements(@buf[..], 0u64);
+    assert_true(d0.code == |pcw|::OK);
+    assert_true(d0.row.has_selecting_declaration);
+    assert_true(d0.row.selecting_declaration == 77u32);
+
+    let d1: |pcw|::DecodedRequiredInstance = |pcw|::decode_required_instance(@buf[..], d0.offset);
+    assert_true(d1.code == |pcw|::OK);
+    assert_true(d1.row.receiving_application == 7u32);
+
+    let d2: |pcw|::DecodedSignatureParameter = |pcw|::decode_signature_parameter(@buf[..], d1.offset);
+    assert_true(d2.code == |pcw|::OK);
+    assert_true(d2.row.structural_type_id == 14u32);
+    assert_true(d2.row.multiplicity == |pcw|::MULT_MANY);
+    assert_true(d2.row.access == |pcw|::ACCESS_SHARED);
+
+    let d3: |pcw|::DecodedParameterRefinement = |pcw|::decode_parameter_refinement(@buf[..], d2.offset);
+    assert_true(d3.code == |pcw|::OK);
+    assert_true(d3.offset == c3.offset);
+    assert_true(d3.row.boundary_index == 1u32);
+    assert_true(d3.row.candidate_index == 2u32);
+}
