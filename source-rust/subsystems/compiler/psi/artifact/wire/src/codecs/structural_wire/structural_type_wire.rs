@@ -74,20 +74,7 @@ fn decode_authored_record_fields(
     Ok((geometry, fields))
 }
 
-pub(crate) fn encode_structural_type(
-    writer: &mut Writer,
-    declaration: &StructuralTypeDeclaration,
-) -> Result<(), CodecError> {
-    Optional::<Id>::write(writer, &declaration.quotient_carrier)?;
-    Id::write(writer, &declaration.id)?;
-    Index::write(writer, &declaration.identity)?;
-    Index::write(writer, &declaration.declaration_identity)?;
-    Flag::write(writer, &declaration.owns_linear_claim)?;
-    Flag::write(writer, &declaration.no_code_affine_cleanup)?;
-    Flag::write(writer, &declaration.descriptor_cleanup)?;
-    Flag::write(writer, &declaration.has_erased_lifetimes)?;
-    Multiplicity::write(writer, &declaration.multiplicity)?;
-    Optional::<NominalCleanup>::write(writer, &declaration.nominal_cleanup)?;
+fn validate_encodable_shape(declaration: &StructuralTypeDeclaration) -> Result<(), CodecError> {
     match &declaration.shape {
         StructuralTypeShape::TypeParameter => {
             return Err(CodecError::MalformedStructuralFoundation(
@@ -103,12 +90,67 @@ pub(crate) fn encode_structural_type(
                     "opaque data cannot supply a visible carrier or authored value predicate",
                 ));
             }
-            if let StructuralTypeShape::BorrowingOpaque { lifetime_count } = &declaration.shape {
-                writer.u8(21);
-                writer.u32(lifetime_count.get());
-            } else {
-                writer.u8(19);
+        }
+        StructuralTypeShape::AtomicCell(cell) => {
+            if !cell.is_supported() || declaration.scalar_restriction.is_some() {
+                return Err(CodecError::MalformedStructuralFoundation(
+                    "atomic storage has an invalid resident contract",
+                ));
             }
+        }
+        StructuralTypeShape::FixedArray {
+            length: ArrayExtent::Parameter { .. },
+            ..
+        } => {
+            return Err(CodecError::MalformedStructuralFoundation(
+                "an array extent is still a rigid const input",
+            ));
+        }
+        StructuralTypeShape::TargetSum { storage, .. }
+            if !matches!(storage, terminal_psi::StructuralSumStorage::Target(_)) =>
+        {
+            return Err(CodecError::MalformedStructuralFoundation(
+                "resolved sum storage cannot replace its target policy application",
+            ));
+        }
+        _ => {}
+    }
+    if !declaration.requires.is_empty()
+        && !matches!(
+            declaration.shape,
+            StructuralTypeShape::Record { .. }
+                | StructuralTypeShape::Sum { .. }
+                | StructuralTypeShape::TargetSum { .. }
+        )
+    {
+        return Err(CodecError::MalformedStructuralFoundation(
+            "only a record or a sum declares requires clauses",
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn encode_structural_type(
+    writer: &mut Writer,
+    declaration: &StructuralTypeDeclaration,
+) -> Result<(), CodecError> {
+    validate_encodable_shape(declaration)?;
+    Optional::<Id>::write(writer, &declaration.quotient_carrier)?;
+    Id::write(writer, &declaration.id)?;
+    Index::write(writer, &declaration.identity)?;
+    Index::write(writer, &declaration.declaration_identity)?;
+    Flag::write(writer, &declaration.owns_linear_claim)?;
+    Flag::write(writer, &declaration.no_code_affine_cleanup)?;
+    Flag::write(writer, &declaration.descriptor_cleanup)?;
+    Flag::write(writer, &declaration.has_erased_lifetimes)?;
+    Multiplicity::write(writer, &declaration.multiplicity)?;
+    Optional::<NominalCleanup>::write(writer, &declaration.nominal_cleanup)?;
+    match &declaration.shape {
+        StructuralTypeShape::TypeParameter => unreachable!("validated above"),
+        StructuralTypeShape::Opaque => writer.u8(19),
+        StructuralTypeShape::BorrowingOpaque { lifetime_count } => {
+            writer.u8(21);
+            writer.u32(lifetime_count.get());
         }
         StructuralTypeShape::Reference { referent, access } => {
             writer.u8(7);
@@ -127,11 +169,6 @@ pub(crate) fn encode_structural_type(
             }
         }
         StructuralTypeShape::AtomicCell(cell) => {
-            if !cell.is_supported() || declaration.scalar_restriction.is_some() {
-                return Err(CodecError::MalformedStructuralFoundation(
-                    "atomic storage has an invalid resident contract",
-                ));
-            }
             writer.u8(16);
             encode_structural_field_type(writer, &(*cell).into())?;
         }
@@ -179,11 +216,7 @@ pub(crate) fn encode_structural_type(
             writer.u8(2);
             Id::write(writer, element)?;
             match length {
-                ArrayExtent::Parameter { .. } => {
-                    return Err(CodecError::MalformedStructuralFoundation(
-                        "an array extent is still a rigid const input",
-                    ));
-                }
+                ArrayExtent::Parameter { .. } => unreachable!("validated above"),
                 ArrayExtent::Literal(length) => {
                     writer.u8(0);
                     writer.u64(*length);
@@ -208,9 +241,7 @@ pub(crate) fn encode_structural_type(
             cases,
         } => {
             let terminal_psi::StructuralSumStorage::Target(application) = storage else {
-                return Err(CodecError::MalformedStructuralFoundation(
-                    "resolved sum storage cannot replace its target policy application",
-                ));
+                unreachable!("validated above");
             };
             writer.u8(if declaration.requires.is_empty() {
                 TARGET_SUM
@@ -228,16 +259,6 @@ pub(crate) fn encode_structural_type(
         }
     }
     if !declaration.requires.is_empty() {
-        if !matches!(
-            declaration.shape,
-            StructuralTypeShape::Record { .. }
-                | StructuralTypeShape::Sum { .. }
-                | StructuralTypeShape::TargetSum { .. }
-        ) {
-            return Err(CodecError::MalformedStructuralFoundation(
-                "only a record or a sum declares requires clauses",
-            ));
-        }
         List::<Proposition>::write(writer, &declaration.requires)?;
     }
     Ok(())

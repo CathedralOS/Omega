@@ -1,0 +1,135 @@
+use structural_type_wire.omg as stw;
+
+public trait StructuralTypeWireTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_eq_u32(
+    actual: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_shape_headers_requires_wrappers_and_prechecks()
+    satisfies StructuralTypeWireTests::run
+    crashes? Trap
+{
+    assert_eq_u32(|stw|::validate_multiplicity_tag(1u8), |stw|::OK);
+    assert_eq_u32(|stw|::validate_multiplicity_tag(3u8), |stw|::OK);
+    assert_eq_u32(|stw|::validate_multiplicity_tag(0u8), |stw|::ERR_INVALID_MULTIPLICITY_TAG);
+    assert_eq_u32(|stw|::validate_multiplicity_tag(4u8), |stw|::ERR_INVALID_MULTIPLICITY_TAG);
+
+    // Pre-encode shape validation.
+    assert_eq_u32(|stw|::validate_encodable_shape(|stw|::TAG_TYPE_PARAMETER, false, false, false, true, 0u8, true), |stw|::ERR_TYPE_PARAMETER_UNSERIALIZABLE);
+    assert_eq_u32(|stw|::validate_encodable_shape(|stw|::TAG_OPAQUE, false, false, true, true, 0u8, true), |stw|::ERR_OPAQUE_PREDICATE_OR_CARRIER);
+    assert_eq_u32(
+        |stw|::validate_encodable_shape(|stw|::TAG_FIXED_ARRAY, false, false, false, true, |stw|::EXTENT_PARAMETER, true),
+        |stw|::ERR_ARRAY_EXTENT_RIGID_PARAM
+    );
+    assert_eq_u32(
+        |stw|::validate_encodable_shape(|stw|::TAG_FIXED_ARRAY, false, false, true, true, |stw|::EXTENT_LITERAL, true),
+        |stw|::ERR_REQUIRES_NON_RECORD_SUM
+    );
+    assert_eq_u32(|stw|::validate_encodable_shape(|stw|::TAG_RECORD_PACKED, false, false, true, true, 0u8, true), |stw|::OK);
+
+    // RECORD_WITH_REQUIRES wrapper admits ordinary record shapes and refuses non-records.
+    let valid_wrapped: [u8; 2] = [|stw|::TAG_RECORD_WITH_REQUIRES, |stw|::TAG_RECORD_AUTHORED];
+    let h_ok: |stw|::ShapeHeaderDecoded = |stw|::decode_shape_header(@valid_wrapped[..], 0u64);
+    assert_eq_u32(h_ok.code, |stw|::OK);
+    assert_eq_u64(h_ok.offset, 2u64);
+
+    let bad_wrapped: [u8; 2] = [|stw|::TAG_RECORD_WITH_REQUIRES, |stw|::TAG_OPAQUE];
+    assert_eq_u32(|stw|::decode_shape_header(@bad_wrapped[..], 0u64).code, |stw|::ERR_RECORD_WRAPPER_INNER);
+
+    assert_eq_u32(|stw|::validate_requires_tail(true, 0u64), |stw|::ERR_EMPTY_REQUIRES_CLAUSES);
+    assert_eq_u32(|stw|::validate_requires_tail(true, 2u64), |stw|::OK);
+    assert_eq_u32(|stw|::validate_borrowing_opaque_lifetimes(0u32), |stw|::ERR_BORROWING_OPAQUE_ZERO_LIFETIMES);
+    assert_eq_u32(|stw|::validate_borrowing_opaque_lifetimes(1u32), |stw|::OK);
+}
+
+public machine test_authored_field_storage_wire_round_trip()
+    satisfies StructuralTypeWireTests::run
+    crashes? Trap
+{
+    mutable buf: [u8; 128];
+    let empty_frags: [|stw|::BitFragmentRec; 0] = [];
+
+    // Repeated (offset 3, stride 5).
+    let w_rep: |stw|::WireCursor = |stw|::encode_authored_field_storage(
+        @mutable buf[..],
+        0u64,
+        |stw|::FIELD_STORAGE_REPEATED,
+        3u64,
+        5u64,
+        0u8,
+        @empty_frags[..]
+    );
+    assert_eq_u32(w_rep.code, |stw|::OK);
+    let d_rep: |stw|::FieldStorageDecoded = |stw|::decode_authored_field_storage(@buf[..], 0u64);
+    assert_eq_u32(d_rep.code, |stw|::OK);
+    assert_eq_u64(d_rep.byte_offset, 3u64);
+    assert_eq_u64(d_rep.element_stride, 5u64);
+    assert_eq_u64(d_rep.offset, w_rep.offset);
+
+    // Fragmented (2 fragments = 80 bytes payload + 5 header = 85 bytes).
+    let frags: [|stw|::BitFragmentRec; 2] = [
+        |stw|::BitFragmentRec {
+            container_byte_offset: 7u64,
+            container_width_bits: 16u64,
+            destination_lsb: 4u64,
+            source_lsb: 0u64,
+            width: 3u64
+        },
+        |stw|::BitFragmentRec {
+            container_byte_offset: 9u64,
+            container_width_bits: 8u64,
+            destination_lsb: 1u64,
+            source_lsb: 3u64,
+            width: 2u64
+        }
+    ];
+    let w_frag: |stw|::WireCursor = |stw|::encode_authored_field_storage(@mutable buf[..], 0u64, |stw|::FIELD_STORAGE_FRAGMENTED, 0u64, 0u64, 0u8, @frags[..]);
+    assert_eq_u32(w_frag.code, |stw|::OK);
+    let d_frag: |stw|::FieldStorageDecoded = |stw|::decode_authored_field_storage(@buf[..], 0u64);
+    assert_eq_u32(d_frag.code, |stw|::OK);
+    assert_eq_u64(d_frag.fragment_count, 2u64);
+    assert_eq_u64(d_frag.offset, w_frag.offset);
+
+    // Empty fragmented recipe rejects.
+    let w_empty_frag: |stw|::WireCursor = |stw|::encode_authored_field_storage(
+        @mutable buf[..],
+        0u64,
+        |stw|::FIELD_STORAGE_FRAGMENTED,
+        0u64,
+        0u64,
+        0u8,
+        @empty_frags[..]
+    );
+    assert_eq_u32(w_empty_frag.code, |stw|::OK);
+    assert_eq_u32(|stw|::decode_authored_field_storage(@buf[..], 0u64).code, |stw|::ERR_FRAGMENTED_EMPTY_OR_TRUNCATED);
+}
