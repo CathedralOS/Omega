@@ -2,6 +2,30 @@
 
 use super::*;
 
+/// Flat sorted `(DescriptorPosition, rank)` table replacing per-machine
+/// `HashMap<DescriptorPosition, usize>` allocations during replay.
+pub(crate) struct RankTable(Vec<(DescriptorPosition, usize)>);
+
+impl RankTable {
+    fn from_order(order: &[DescriptorPosition]) -> Self {
+        let mut entries: Vec<(DescriptorPosition, usize)> = order
+            .iter()
+            .enumerate()
+            .map(|(rank, &point)| (point, rank))
+            .collect();
+        entries.sort_unstable_by_key(|&(point, _)| point);
+        Self(entries)
+    }
+
+    #[inline]
+    pub(crate) fn get(&self, position: &DescriptorPosition) -> Option<usize> {
+        self.0
+            .binary_search_by_key(position, |&(point, _)| point)
+            .ok()
+            .map(|index| self.0[index].1)
+    }
+}
+
 /// Dense bitset over topological ranks `0..order.len()` supporting O(1)
 /// insertion/dedup and O(words) `pop_last` without `BTreeSet` node allocations.
 struct PendingRanks {
@@ -183,24 +207,20 @@ impl<'a> Replay<'a> {
         let mut arrivals = States::new();
         let mut invocation_states = InvocationStates::new();
         let mut normal_exits = States::new();
-        let mut pruned_edges: BTreeMap<(DescriptorPosition, usize), State> = BTreeMap::new();
+        let mut pruned_edges: Vec<((DescriptorPosition, usize), State)> = Vec::new();
         // Visit a branch join after its acyclic predecessors. A backedge still
         // requeues a changed state, and several arrivals only queue it once.
-        let mut ranks = std::collections::HashMap::with_capacity_and_hasher(
-            order.len(),
-            arena::BuildIndexHasher,
-        );
+        let ranks = RankTable::from_order(&order);
         let mut flow_by_rank = Vec::with_capacity(order.len());
-        for (rank, &point) in order.iter().enumerate() {
-            ranks.insert(point, rank);
+        for &point in order.iter() {
             flow_by_rank.push(machine.flow.get(&point)?);
         }
-        let entry_rank = *ranks.get(&machine.entry)?;
+        let entry_rank = ranks.get(&machine.entry)?;
         let mut states_by_rank: Vec<Option<State>> = vec![None; order.len()];
         states_by_rank[entry_rank] = Some(self.initial(machine)?);
         let mut is_normal_exit = vec![false; order.len()];
         for exit in &machine.normal_exits {
-            if let Some(&rank) = ranks.get(exit) {
+            if let Some(rank) = ranks.get(exit) {
                 is_normal_exit[rank] = true;
             }
         }
@@ -461,7 +481,7 @@ impl<'a> Replay<'a> {
                     Some(position),
                     "descriptor successor has no actual target flow point",
                 );
-                let &target_rank = ranks.get(&edge.target)?;
+                let target_rank = ranks.get(&edge.target)?;
                 *failure = incomplete(
                     Some(position),
                     "descriptor case selection cannot be reconstructed",
@@ -498,7 +518,11 @@ impl<'a> Replay<'a> {
                     )?
                 {
                     if self.call_inputs.is_none() {
-                        pruned_edges.insert((position, ordinal), selected);
+                        let edge_key = (position, ordinal);
+                        match pruned_edges.binary_search_by_key(&edge_key, |&(key, _)| key) {
+                            Ok(index) => pruned_edges[index].1 = selected,
+                            Err(index) => pruned_edges.insert(index, (edge_key, selected)),
+                        }
                     }
                     continue;
                 }
@@ -624,10 +648,10 @@ impl<'a> Replay<'a> {
         machine: &DescriptorMachine,
         order: &[DescriptorPosition],
         flow_by_rank: &[&descriptor_lifetimes::DescriptorFlowStep],
-        ranks: &std::collections::HashMap<DescriptorPosition, usize, arena::BuildIndexHasher>,
+        ranks: &RankTable,
         is_normal_exit: &[bool],
         reachable: &States,
-        pruned_edges: BTreeMap<(DescriptorPosition, usize), State>,
+        pruned_edges: Vec<((DescriptorPosition, usize), State)>,
         depth: usize,
         case_storage: &super::super::case_flow::Storage,
         arrivals: &mut States,
@@ -646,7 +670,7 @@ impl<'a> Replay<'a> {
         let mut pruned = States::new();
         let mut pending = PendingRanks::with_len(order.len());
         for ((position, ordinal), mut selected) in pruned_edges {
-            let Some(&rank) = ranks.get(&position) else {
+            let Some(rank) = ranks.get(&position) else {
                 continue;
             };
             let step = flow_by_rank[rank];
@@ -656,7 +680,7 @@ impl<'a> Replay<'a> {
             if reachable.contains_key(&edge.target) {
                 continue;
             }
-            let Some(&target_rank) = ranks.get(&edge.target) else {
+            let Some(target_rank) = ranks.get(&edge.target) else {
                 continue;
             };
             if has_case_successors
@@ -930,7 +954,7 @@ impl<'a> Replay<'a> {
                 if reachable.contains_key(&edge.target) {
                     continue;
                 }
-                let Some(&target_rank) = ranks.get(&edge.target) else {
+                let Some(target_rank) = ranks.get(&edge.target) else {
                     continue;
                 };
                 let mut selected = if ordinal + 1 == successor_count {

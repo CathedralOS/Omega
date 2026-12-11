@@ -740,7 +740,8 @@ impl<'a> Replay<'a> {
         let mut assigned: Vec<(DescriptorLocation, Value)> =
             Vec::with_capacity(derivations.size_hint().0);
         let mut target_replacements = BTreeMap::new();
-        let mut assigned_target_slots = BTreeSet::new();
+        let mut assigned_target_slots: Vec<(DescriptorLocation, Vec<DescriptorPathSegment>)> =
+            Vec::new();
         let has_projection = position.is_some_and(|at| case_storage.has_projection_at(at));
         let has_storage_derivation =
             position.is_some_and(|at| case_storage.has_storage_derivation_at(at));
@@ -808,7 +809,12 @@ impl<'a> Replay<'a> {
                     {
                         invalidate_contents = true;
                     }
-                    assigned_target_slots.insert((destination.clone(), relative));
+                    if let Err(index) = assigned_target_slots.binary_search_by(|(loc, rel)| {
+                        loc.cmp(destination)
+                            .then_with(|| rel.as_slice().cmp(relative.as_slice()))
+                    }) {
+                        assigned_target_slots.insert(index, (destination.clone(), relative));
+                    }
                 }
             }
             let Some(slot) = slot_destination else {
@@ -872,7 +878,13 @@ impl<'a> Replay<'a> {
         sort_and_merge_assigned(&mut assigned);
         for (definition, targets, relative_slots) in target_definitions {
             for relative in relative_slots {
-                if assigned_target_slots.contains(&(definition.clone(), relative.clone())) {
+                if assigned_target_slots
+                    .binary_search_by(|(loc, rel)| {
+                        loc.cmp(&definition)
+                            .then_with(|| rel.as_slice().cmp(relative.as_slice()))
+                    })
+                    .is_ok()
+                {
                     continue;
                 }
                 let extended = Self::extend_payload_targets(&targets, &relative);
@@ -1344,7 +1356,7 @@ impl<'a> Replay<'a> {
             .flatten()
             .map_or(0, Vec::len);
         let reuse_origins = known_writes.len() + result_slot_count > 4;
-        let mut substituted_origins: BTreeMap<SubstitutionKey<'_>, Value> = BTreeMap::new();
+        let mut substituted_origins: Vec<(SubstitutionKey<'_>, Value)> = Vec::new();
         let is_within_region = matches!(
             call.target,
             DescriptorInvocationTarget::Public {
@@ -1485,7 +1497,7 @@ impl<'a> Replay<'a> {
                 region.forget_address();
                 region.into_within_region_enclosing_storage()
             });
-            let mut substituted_results: BTreeMap<SubstitutionKey<'_>, Value> = BTreeMap::new();
+            let mut substituted_results: Vec<(SubstitutionKey<'_>, Value)> = Vec::new();
             let use_direct_vec = replacements.is_empty();
             let mut slot_updates: Vec<(DescriptorLocation, Value)> = if use_direct_vec {
                 Vec::with_capacity(slots.len())
@@ -1517,22 +1529,27 @@ impl<'a> Replay<'a> {
                                 if reuse_origins
                                     && let Some(key) = SubstitutionKey::from_origin(origin)
                                 {
-                                    if let Some(existing) = substituted_results.get(&key) {
-                                        existing.clone()
-                                    } else {
-                                        let base = substitute_origin(
-                                            self,
-                                            machine,
-                                            before,
-                                            call,
-                                            origin,
-                                            reads,
-                                            true,
-                                            &mut substituted_origins,
-                                        );
-                                        let projected = self.project(machine, base, Some(region));
-                                        substituted_results.insert(key, projected.clone());
-                                        projected
+                                    match substituted_results
+                                        .binary_search_by(|(existing, _)| existing.cmp(&key))
+                                    {
+                                        Ok(index) => substituted_results[index].1.clone(),
+                                        Err(index) => {
+                                            let base = substitute_origin(
+                                                self,
+                                                machine,
+                                                before,
+                                                call,
+                                                origin,
+                                                reads,
+                                                true,
+                                                &mut substituted_origins,
+                                            );
+                                            let projected =
+                                                self.project(machine, base, Some(region));
+                                            substituted_results
+                                                .insert(index, (key, projected.clone()));
+                                            projected
+                                        }
                                     }
                                 } else {
                                     self.substitute_result_with_depth(
@@ -1625,7 +1642,7 @@ impl<'a> Replay<'a> {
                             .ok_or("returned contents do not retain their input loans")?;
                         let activation_backing = match &produced.activation_backing {
                             Some(backing) => {
-                                let mut sources = BTreeSet::new();
+                                let mut sources = Vec::new();
                                 for source in &backing.sources {
                                     sources.extend(
                                         self.substitute_with_depth(
@@ -1634,9 +1651,11 @@ impl<'a> Replay<'a> {
                                         .ok_or("activation lost its private backing")?,
                                     );
                                 }
+                                sources.sort();
+                                sources.dedup();
                                 let mut worker_result = BTreeMap::new();
                                 for (path, inputs) in &backing.worker_result {
-                                    let mut bound = BTreeSet::new();
+                                    let mut bound = Vec::new();
                                     for input in inputs {
                                         bound.extend(
                                             self.substitute_with_depth(
@@ -1647,11 +1666,13 @@ impl<'a> Replay<'a> {
                                             )?,
                                         );
                                     }
-                                    worker_result.insert(path.clone(), bound.into_iter().collect());
+                                    bound.sort();
+                                    bound.dedup();
+                                    worker_result.insert(path.clone(), bound);
                                 }
                                 Some(ActivationBacking {
                                     preparation: backing.preparation,
-                                    sources: sources.into_iter().collect(),
+                                    sources,
                                     worker_result,
                                 })
                             }
@@ -1913,15 +1934,17 @@ fn substitute_origin<'a>(
     origin: &'a DescriptorStoredOrigin,
     reads: &DescriptorReadDepth<'_>,
     reuse: bool,
-    table: &mut BTreeMap<SubstitutionKey<'a>, Value>,
+    table: &mut Vec<(SubstitutionKey<'a>, Value)>,
 ) -> Value {
     if reuse && let Some(key) = SubstitutionKey::from_origin(origin) {
-        if let Some(existing) = table.get(&key) {
-            return existing.clone();
-        }
-        let value = replay.substitute_with_depth(machine, before, call, origin, reads);
-        table.insert(key, value.clone());
-        return value;
+        return match table.binary_search_by(|(existing, _)| existing.cmp(&key)) {
+            Ok(index) => table[index].1.clone(),
+            Err(index) => {
+                let value = replay.substitute_with_depth(machine, before, call, origin, reads);
+                table.insert(index, (key, value.clone()));
+                value
+            }
+        };
     }
     replay.substitute_with_depth(machine, before, call, origin, reads)
 }
@@ -1960,16 +1983,25 @@ struct DestEntry {
 
 #[derive(Default)]
 struct RootDestinations {
-    all: BTreeMap<Vec<DescriptorPathSegment>, DestEntry>,
-    strong_only: BTreeSet<Vec<DescriptorPathSegment>>,
+    all: Vec<(Vec<DescriptorPathSegment>, DestEntry)>,
+    strong_only: Vec<Vec<DescriptorPathSegment>>,
 }
 
 impl RootDestinations {
     fn insert(&mut self, path: Vec<DescriptorPathSegment>, strong: bool, parameter: usize) {
-        if strong {
-            self.strong_only.insert(path.clone());
+        if strong && let Err(index) = self.strong_only.binary_search(&path) {
+            self.strong_only.insert(index, path.clone());
         }
-        let entry = self.all.entry(path).or_default();
+        let entry = match self
+            .all
+            .binary_search_by(|(existing, _)| existing.as_slice().cmp(path.as_slice()))
+        {
+            Ok(index) => &mut self.all[index].1,
+            Err(index) => {
+                self.all.insert(index, (path, DestEntry::default()));
+                &mut self.all[index].1
+            }
+        };
         if strong {
             entry.strong = Some(parameter);
         } else {
@@ -1978,7 +2010,11 @@ impl RootDestinations {
     }
 
     fn accepts(&self, path: &[DescriptorPathSegment], strong: bool, parameter: usize) -> bool {
-        if let Some(entry) = self.all.get(path) {
+        let exact_all = self
+            .all
+            .binary_search_by(|(existing, _)| existing.as_slice().cmp(path));
+        if let Ok(index) = exact_all {
+            let entry = &self.all[index].1;
             if strong {
                 if entry.strong.is_some() || entry.weak.has_other_than(parameter) {
                     return false;
@@ -1991,34 +2027,47 @@ impl RootDestinations {
         }
         if strong {
             for prefix_len in 0..path.len() {
-                if self.all.contains_key(&path[..prefix_len]) {
+                let prefix = &path[..prefix_len];
+                if self
+                    .all
+                    .binary_search_by(|(existing, _)| existing.as_slice().cmp(prefix))
+                    .is_ok()
+                {
                     return false;
                 }
             }
+            let next_index = match exact_all {
+                Ok(index) => index + 1,
+                Err(index) => index,
+            };
             if self
                 .all
-                .range::<[DescriptorPathSegment], _>((
-                    std::ops::Bound::Excluded(path),
-                    std::ops::Bound::Unbounded,
-                ))
-                .next()
+                .get(next_index)
                 .is_some_and(|(next_path, _)| next_path.starts_with(path))
             {
                 return false;
             }
         } else {
             for prefix_len in 0..path.len() {
-                if self.strong_only.contains(&path[..prefix_len]) {
+                let prefix = &path[..prefix_len];
+                if self
+                    .strong_only
+                    .binary_search_by(|existing| existing.as_slice().cmp(prefix))
+                    .is_ok()
+                {
                     return false;
                 }
             }
+            let next_index = match self
+                .strong_only
+                .binary_search_by(|existing| existing.as_slice().cmp(path))
+            {
+                Ok(index) => index + 1,
+                Err(index) => index,
+            };
             if self
                 .strong_only
-                .range::<[DescriptorPathSegment], _>((
-                    std::ops::Bound::Excluded(path),
-                    std::ops::Bound::Unbounded,
-                ))
-                .next()
+                .get(next_index)
                 .is_some_and(|next_path| next_path.starts_with(path))
             {
                 return false;
