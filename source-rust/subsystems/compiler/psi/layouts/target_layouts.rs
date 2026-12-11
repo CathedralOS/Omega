@@ -35,10 +35,29 @@ impl StructuralSumStorage {
         }
         match self {
             Self::Target(application) => {
+                bytes.reserve(5);
                 bytes.push(0);
                 bytes.extend_from_slice(&application.0.to_le_bytes());
             }
             Self::Resolved(geometry) => {
+                let case_offset_bytes: usize = geometry
+                    .case_field_offsets
+                    .iter()
+                    .map(|fields| 8 + fields.len() * 8)
+                    .sum();
+                let tag_bytes = geometry
+                    .case_tag_values
+                    .as_ref()
+                    .map_or(0, |tags| 8 + tags.len() * 8);
+                bytes.reserve(
+                    2 + 6 * 8
+                        + 8
+                        + geometry.common_field_offsets.len() * 8
+                        + 8
+                        + case_offset_bytes
+                        + 1
+                        + tag_bytes,
+                );
                 bytes.push(1);
                 bytes.push(match geometry.discriminant {
                     layout_plans::SumDiscriminantEncoding::Tagged => 0,
@@ -177,6 +196,7 @@ impl OverlappingFields {
     pub fn from_applications(
         applications: &[TargetLayoutApplication],
     ) -> Result<Self, &'static str> {
+        const LINEAR_LOOKUP_LIMIT: usize = 16;
         let mut pairs = Vec::new();
         let mut bits = Vec::new();
         for layout in applications
@@ -187,18 +207,36 @@ impl OverlappingFields {
                 continue;
             }
             bits.clear();
+            let fields_sorted = layout.fields.len() > LINEAR_LOOKUP_LIMIT
+                && layout.fields.is_sorted_by_key(|placed| placed.field);
+            let schema_fields = &layout.schema_argument.fields;
+            let schema_sorted = schema_fields.len() > LINEAR_LOOKUP_LIMIT
+                && schema_fields.is_sorted_by_key(|input| input.record_field);
             for member in &layout.overlay_members {
-                let field = layout
-                    .fields
-                    .iter()
-                    .find(|placed| placed.field == member.field)
-                    .ok_or("overlay member lost its placement")?;
-                let input = layout
-                    .schema_argument
-                    .fields
-                    .iter()
-                    .find(|input| input.record_field == member.field)
-                    .ok_or("overlay member lost its schema field")?;
+                let field = if fields_sorted {
+                    layout
+                        .fields
+                        .binary_search_by_key(&member.field, |placed| placed.field)
+                        .ok()
+                        .map(|position| &layout.fields[position])
+                } else {
+                    layout
+                        .fields
+                        .iter()
+                        .find(|placed| placed.field == member.field)
+                }
+                .ok_or("overlay member lost its placement")?;
+                let input = if schema_sorted {
+                    schema_fields
+                        .binary_search_by_key(&member.field, |input| input.record_field)
+                        .ok()
+                        .map(|position| &schema_fields[position])
+                } else {
+                    schema_fields
+                        .iter()
+                        .find(|input| input.record_field == member.field)
+                }
+                .ok_or("overlay member lost its schema field")?;
                 for (start, end) in field
                     .storage
                     .occupied_bits(input.byte_size, layout.little_endian)?
@@ -206,9 +244,11 @@ impl OverlappingFields {
                     bits.push((start, end, member.field));
                 }
             }
-            bits.sort_unstable();
-            for (index, &(_, end, a)) in bits.iter().enumerate() {
-                for &(_, _, b) in bits[index + 1..].iter().take_while(|b| b.0 < end) {
+            if bits.len() > 1 && !bits.is_sorted() {
+                bits.sort_unstable();
+            }
+            for (interval_index, &(_, end, a)) in bits.iter().enumerate() {
+                for &(_, _, b) in bits[interval_index + 1..].iter().take_while(|b| b.0 < end) {
                     if a != b {
                         pairs.push((a, b));
                         pairs.push((b, a));
@@ -216,8 +256,12 @@ impl OverlappingFields {
                 }
             }
         }
-        pairs.sort_unstable();
-        pairs.dedup();
+        if pairs.len() > 1 {
+            if !pairs.is_sorted() {
+                pairs.sort_unstable();
+            }
+            pairs.dedup();
+        }
         Ok(Self(pairs))
     }
 

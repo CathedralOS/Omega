@@ -5,8 +5,7 @@ use target_layouts.omg as tl;
 
 public trait PsiTargetLayoutsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -28,9 +27,7 @@ machine require_true(
 }
 
 machine make_match_input(
-) -> |tl|::TargetLayoutInput
-    terminates?
-{
+) -> |tl|::TargetLayoutInput {
     |tl|::TargetLayoutInput {
         target_start: 11u64,
         target_len: 12u64,
@@ -45,7 +42,6 @@ machine make_match_input(
 public machine test_lifecycle_admission_checks_selected_catalog()
     satisfies PsiTargetLayoutsTests::run
     crashes? Trap
-    terminates?
 {
     // Pool: "linux_x86_64linux_arm64"
     //       0..12        12..23
@@ -154,7 +150,6 @@ public machine test_lifecycle_admission_checks_selected_catalog()
 public machine test_target_context_and_admission_lookups()
     satisfies PsiTargetLayoutsTests::run
     crashes? Trap
-    terminates?
 {
     let id_a: [u8; 32] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     let id_b: [u8; 32] = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";

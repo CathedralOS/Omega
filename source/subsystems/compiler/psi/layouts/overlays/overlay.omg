@@ -86,27 +86,27 @@ machine compute_fragment_bit_address(
 // Compute physical bit address for a fragmented field placement.
 machine fragmented_bit_step(
     frags: @[FragmentSpec],
-    idx: u64,
+    fragment_index: u64,
     len: u64,
     bit: u64
 ) -> u64
-    requires idx <= len
+    requires fragment_index <= len
     requires len <= frags.length
-    terminates?
+    terminates by len - fragment_index
 {
-    transition idx == len {
+    transition fragment_index == len {
         true -> ADDR_INVALID,
         false -> {
-            let f: FragmentSpec = frags[idx];
-            transition bit >= f.source_lsb {
-                false -> fragmented_bit_step(frags, idx + 1u64, len, bit),
+            let fragment: FragmentSpec = frags[fragment_index];
+            transition bit >= fragment.source_lsb {
+                false -> fragmented_bit_step(frags, fragment_index + 1u64, len, bit),
                 true -> {
-                    let rel: u64 = bit - f.source_lsb;
-                    transition rel < f.width {
-                        false -> fragmented_bit_step(frags, idx + 1u64, len, bit),
+                    let rel: u64 = bit - fragment.source_lsb;
+                    transition rel < fragment.width {
+                        false -> fragmented_bit_step(frags, fragment_index + 1u64, len, bit),
                         true -> {
-                            let dst_lsb: u64 = f.destination_lsb;
-                            let cbo: u64 = f.container_byte_offset;
+                            let dst_lsb: u64 = fragment.destination_lsb;
+                            let cbo: u64 = fragment.container_byte_offset;
                             transition dst_lsb <= 1000000u64 {
                                 false -> ADDR_INVALID,
                                 true -> {
@@ -135,28 +135,27 @@ public machine fragmented_bit_address(
     bit: u64
 ) -> u64
     requires len <= frags.length
-    terminates?
 {
     fragmented_bit_step(frags, 0u64, len, bit)
 }
 
 machine find_field_value_step(
     values: @[FieldValueEntry],
-    idx: u64,
+    value_index: u64,
     len: u64,
     field_id: u32
 ) -> FieldValueEntry
-    requires idx <= len
+    requires value_index <= len
     requires len <= values.length
-    terminates?
+    terminates by len - value_index
 {
-    transition idx == len {
+    transition value_index == len {
         true -> FieldValueEntry { field_id: field_id, known: false, value: 0u64 },
         false -> {
-            let v: FieldValueEntry = values[idx];
-            transition v.field_id == field_id {
-                true -> v,
-                false -> find_field_value_step(values, idx + 1u64, len, field_id)
+            let entry: FieldValueEntry = values[value_index];
+            transition entry.field_id == field_id {
+                true -> entry,
+                false -> find_field_value_step(values, value_index + 1u64, len, field_id)
             }
         }
     }
@@ -173,42 +172,34 @@ machine clamp16(
     }
 }
 
-// Check all bits of field `fi` against all bits of later fields `fj > fi` in the same group.
-machine check_pair_bits_step(
+machine check_pair_inner_bits(
     f1: OverlayFieldSpec,
     v1: FieldValueEntry,
-    b1: u64,
-    b1_len: u64,
+    first_bit: u64,
     f2: OverlayFieldSpec,
     v2: FieldValueEntry,
-    b2: u64,
-    b2_len: u64
+    second_bit: u64,
+    second_bit_len: u64
 ) -> u8
-    requires b1 <= b1_len
-    requires b1_len <= 16u64
-    requires b2 <= b2_len
-    requires b2_len <= 16u64
-    terminates?
+    requires first_bit < 16u64
+    requires second_bit <= second_bit_len
+    requires second_bit_len <= 16u64
+    terminates by second_bit_len - second_bit
 {
-    transition b1 == b1_len {
+    transition second_bit == second_bit_len {
         true -> OVERLAY_OK,
         false -> {
-            transition b2 == b2_len {
-                true -> check_pair_bits_step(f1, v1, b1 + 1u64, b1_len, f2, v2, 0u64, b2_len),
-                false -> {
-                    transition f1.bit_addrs[b1] == f2.bit_addrs[b2] {
-                        false -> check_pair_bits_step(f1, v1, b1, b1_len, f2, v2, b2 + 1u64, b2_len),
-                        true -> {
-                            transition !v1.known || !v2.known {
-                                true -> OVERLAY_ERR_UNPROVED,
-                                false -> {
-                                    let bit1: u64 = (v1.value >> b1) & 1u64;
-                                    let bit2: u64 = (v2.value >> b2) & 1u64;
-                                    transition bit1 != bit2 {
-                                        true -> OVERLAY_ERR_DISAGREE,
-                                        false -> check_pair_bits_step(f1, v1, b1, b1_len, f2, v2, b2 + 1u64, b2_len)
-                                    }
-                                }
+            transition f1.bit_addrs[first_bit] == f2.bit_addrs[second_bit] {
+                false -> check_pair_inner_bits(f1, v1, first_bit, f2, v2, second_bit + 1u64, second_bit_len),
+                true -> {
+                    transition !v1.known || !v2.known {
+                        true -> OVERLAY_ERR_UNPROVED,
+                        false -> {
+                            let bit1: u64 = (v1.value >> first_bit) & 1u64;
+                            let bit2: u64 = (v2.value >> second_bit) & 1u64;
+                            transition bit1 != bit2 {
+                                true -> OVERLAY_ERR_DISAGREE,
+                                false -> check_pair_inner_bits(f1, v1, first_bit, f2, v2, second_bit + 1u64, second_bit_len)
                             }
                         }
                     }
@@ -218,42 +209,82 @@ machine check_pair_bits_step(
     }
 }
 
-machine check_group_pairs_step(
+// Check all bits of field `f1` against all bits of field `f2` in the same group.
+machine check_pair_bits_step(
+    f1: OverlayFieldSpec,
+    v1: FieldValueEntry,
+    first_bit: u64,
+    first_bit_len: u64,
+    f2: OverlayFieldSpec,
+    v2: FieldValueEntry,
+    second_bit_len: u64
+) -> u8
+    requires first_bit <= first_bit_len
+    requires first_bit_len <= 16u64
+    requires second_bit_len <= 16u64
+    terminates by first_bit_len - first_bit
+{
+    transition first_bit == first_bit_len {
+        true -> OVERLAY_OK,
+        false -> {
+            let status: u8 = check_pair_inner_bits(f1, v1, first_bit, f2, v2, 0u64, second_bit_len);
+            transition status != OVERLAY_OK {
+                true -> status,
+                false -> check_pair_bits_step(f1, v1, first_bit + 1u64, first_bit_len, f2, v2, second_bit_len)
+            }
+        }
+    }
+}
+
+machine check_group_second_field(
     fields: @[OverlayFieldSpec],
-    fi: u64,
-    fj: u64,
+    first_index: u64,
+    second_index: u64,
     fields_len: u64,
     values: @[FieldValueEntry],
     values_len: u64
 ) -> u8
-    requires fi <= fields_len
-    requires fj <= fields_len
+    requires first_index < fields_len
+    requires second_index <= fields_len
     requires fields_len <= fields.length
     requires values_len <= values.length
-    terminates?
+    terminates by fields_len - second_index
 {
-    transition fi == fields_len {
+    transition second_index == fields_len {
         true -> OVERLAY_OK,
         false -> {
-            transition fj == fields_len {
-                true -> {
-                    let next_i: u64 = fi + 1u64;
-                    transition next_i < fields_len {
-                        true -> check_group_pairs_step(fields, next_i, next_i + 1u64, fields_len, values, values_len),
-                        false -> OVERLAY_OK
-                    }
-                },
-                false -> {
-                    let f1: OverlayFieldSpec = fields[fi];
-                    let f2: OverlayFieldSpec = fields[fj];
-                    let v1: FieldValueEntry = find_field_value_step(values, 0u64, values_len, f1.field_id);
-                    let v2: FieldValueEntry = find_field_value_step(values, 0u64, values_len, f2.field_id);
-                    let status: u8 = check_pair_bits_step(f1, v1, 0u64, clamp16(f1.bit_len), f2, v2, 0u64, clamp16(f2.bit_len));
-                    transition status != OVERLAY_OK {
-                        true -> status,
-                        false -> check_group_pairs_step(fields, fi, fj + 1u64, fields_len, values, values_len)
-                    }
-                }
+            let f1: OverlayFieldSpec = fields[first_index];
+            let f2: OverlayFieldSpec = fields[second_index];
+            let v1: FieldValueEntry = find_field_value_step(values, 0u64, values_len, f1.field_id);
+            let v2: FieldValueEntry = find_field_value_step(values, 0u64, values_len, f2.field_id);
+            let status: u8 = check_pair_bits_step(f1, v1, 0u64, clamp16(f1.bit_len), f2, v2, clamp16(f2.bit_len));
+            transition status != OVERLAY_OK {
+                true -> status,
+                false -> check_group_second_field(fields, first_index, second_index + 1u64, fields_len, values, values_len)
+            }
+        }
+    }
+}
+
+machine check_group_pairs_step(
+    fields: @[OverlayFieldSpec],
+    first_index: u64,
+    fields_len: u64,
+    values: @[FieldValueEntry],
+    values_len: u64
+) -> u8
+    requires first_index <= fields_len
+    requires fields_len <= fields.length
+    requires values_len <= values.length
+    terminates by fields_len - first_index
+{
+    transition first_index == fields_len {
+        true -> OVERLAY_OK,
+        false -> {
+            let status: u8 = check_group_second_field(fields, first_index, first_index + 1u64, fields_len, values, values_len);
+            transition status != OVERLAY_OK {
+                true -> status,
+                false -> check_group_pairs_step(fields, first_index + 1u64, fields_len, values, values_len)
             }
         }
     }
@@ -267,39 +298,50 @@ public machine overlay_check_group_values(
 ) -> u8
     requires fields_len <= fields.length
     requires values_len <= values.length
-    terminates?
 {
     transition fields_len <= 1u64 {
         true -> OVERLAY_OK,
-        false -> check_group_pairs_step(fields, 0u64, 1u64, fields_len, values, values_len)
+        false -> check_group_pairs_step(fields, 0u64, fields_len, values, values_len)
     }
 }
 
 // Binary search sorted OverlayMemberRow table by (record, field).
 machine member_bsearch_step(
     rows: @[OverlayMemberRow],
-    lo: u64,
-    hi: u64,
+    low_index: u64,
+    remaining_span: u64,
     record: u32,
     field: u32
 ) -> u64
-    requires lo <= hi
-    requires hi <= rows.length
-    terminates?
+    requires low_index <= rows.length
+    requires remaining_span <= rows.length - low_index
+    terminates by remaining_span
 {
-    transition lo == hi {
+    transition remaining_span == 0u64 {
         true -> GROUP_NOT_FOUND,
         false -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            let r: OverlayMemberRow = rows[mid];
-            transition r.record < record || (r.record == record && r.field < field) {
-                true -> member_bsearch_step(rows, mid + 1u64, hi, record, field),
-                false -> {
-                    transition r.record == record && r.field == field {
-                        true -> r.group_idx,
-                        false -> member_bsearch_step(rows, lo, mid, record, field)
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span <= rows.length - low_index {
+                true -> {
+                    let middle_index: u64 = low_index + half_span;
+                    let row: OverlayMemberRow = rows[middle_index];
+                    transition row.record < record || (row.record == record && row.field < field) {
+                        true -> {
+                            let tail_span: u64 = remaining_span - half_span;
+                            transition tail_span > 0u64 && middle_index + 1u64 <= rows.length && tail_span - 1u64 <= rows.length - (middle_index + 1u64) {
+                                true -> member_bsearch_step(rows, middle_index + 1u64, tail_span - 1u64, record, field),
+                                false -> GROUP_NOT_FOUND
+                            }
+                        },
+                        false -> {
+                            transition row.record == record && row.field == field {
+                                true -> row.group_idx,
+                                false -> member_bsearch_step(rows, low_index, half_span, record, field)
+                            }
+                        }
                     }
-                }
+                },
+                false -> GROUP_NOT_FOUND
             }
         }
     }
@@ -312,7 +354,6 @@ public machine overlay_member_group_lookup(
     field: u32
 ) -> u64
     requires len <= rows.length
-    terminates?
 {
     member_bsearch_step(rows, 0u64, len, record, field)
 }

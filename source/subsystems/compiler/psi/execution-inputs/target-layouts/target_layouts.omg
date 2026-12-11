@@ -81,9 +81,7 @@ public data LifecycleAdmissionResult {
 
 machine is_power_of_two_u64(
     n: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match n == 0u64 {
         true -> false,
         _ -> {
@@ -97,16 +95,13 @@ machine is_multiple_of_u64(
     divisor: u64
 ) -> bool
     requires divisor != 0u64
-    terminates?
 {
     (value % divisor) == 0u64
 }
 
 public machine layout_target_facts_validate(
     facts: @LayoutTargetFacts
-) -> bool
-    terminates?
-{
+) -> bool {
     match facts.profile_len == 0u64 || facts.pointer_size == 0u64 || facts.case_tag_size == 0u64 {
         true -> false,
         _ ->
@@ -133,7 +128,6 @@ public machine bytes_span_eq(
     requires a_len <= pool.length - a_start
     requires b_start <= pool.length
     requires b_len <= pool.length - b_start
-    terminates?
 {
     match a_len == b_len {
         false -> false,
@@ -144,20 +138,20 @@ public machine bytes_span_eq(
         pool: @[u8],
         a_start: u64,
         b_start: u64,
-        len: u64,
-        i: u64
+        span_len: u64,
+        byte_index: u64
     ) -> bool
         requires a_start <= pool.length
-        requires len <= pool.length - a_start
+        requires span_len <= pool.length - a_start
         requires b_start <= pool.length
-        requires len <= pool.length - b_start
-        requires i <= len
-        terminates?
+        requires span_len <= pool.length - b_start
+        requires byte_index <= span_len
+        terminates by span_len - byte_index
     {
-        transition i < len {
+        transition byte_index < span_len {
             true ->
-                match pool[a_start + i] == pool[b_start + i] {
-                    true -> loop_eq(pool, a_start, b_start, len, i + 1u64),
+                match pool[a_start + byte_index] == pool[b_start + byte_index] {
+                    true -> loop_eq(pool, a_start, b_start, span_len, byte_index + 1u64),
                     _ -> false
                 },
             _ -> true
@@ -176,7 +170,6 @@ public machine bytes_span_cmp(
     requires a_len <= pool.length - a_start
     requires b_start <= pool.length
     requires b_len <= pool.length - b_start
-    terminates?
 {
     loop_cmp(pool, a_start, a_len, b_start, b_len, 0u64)
 
@@ -186,26 +179,26 @@ public machine bytes_span_cmp(
         a_len: u64,
         b_start: u64,
         b_len: u64,
-        i: u64
+        byte_index: u64
     ) -> u8
         requires a_start <= pool.length
         requires a_len <= pool.length - a_start
         requires b_start <= pool.length
         requires b_len <= pool.length - b_start
-        requires i <= a_len
-        requires i <= b_len
-        terminates?
+        requires byte_index <= a_len
+        requires byte_index <= b_len
+        terminates by a_len - byte_index
     {
-        transition i < a_len && i < b_len {
+        transition byte_index < a_len && byte_index < b_len {
             true -> {
-                let ca: u8 = pool[a_start + i];
-                let cb: u8 = pool[b_start + i];
-                match ca < cb {
+                let left_byte: u8 = pool[a_start + byte_index];
+                let right_byte: u8 = pool[b_start + byte_index];
+                match left_byte < right_byte {
                     true -> CMP_LESS,
                     _ ->
-                        match ca > cb {
+                        match left_byte > right_byte {
                             true -> CMP_GREATER,
-                            _ -> loop_cmp(pool, a_start, a_len, b_start, b_len, i + 1u64)
+                            _ -> loop_cmp(pool, a_start, a_len, b_start, b_len, byte_index + 1u64)
                         }
                 }
             },
@@ -231,7 +224,6 @@ public machine lifecycle_target_matches(
     requires input.target_len <= pool.length - input.target_start
     requires target.profile_start <= pool.length
     requires target.profile_len <= pool.length - target.profile_start
-    terminates?
 {
     match bytes_span_eq(pool, input.target_start, input.target_len, target.profile_start, target.profile_len) {
         false -> LIFECYCLE_NO_MATCH,
@@ -254,9 +246,7 @@ public machine lifecycle_target_matches(
 public machine realization_matches_target(
     realization: @RealizationFacts,
     target: @LayoutTargetFacts
-) -> bool
-    terminates?
-{
+) -> bool {
     realization.pointer_size == target.pointer_size && realization.pointer_alignment == target.pointer_alignment && realization.case_tag_size == target.case_tag_size
         && realization.case_tag_alignment == target.case_tag_alignment && realization.little_endian == target.little_endian
 }
@@ -269,7 +259,6 @@ public machine admit_target_layouts_header(
 ) -> u8
     requires target.profile_start <= pool.length
     requires target.profile_len <= pool.length - target.profile_start
-    terminates?
 {
     match !|tc|::identity_eq(artifact_identity, selections.terminal_psi) {
         true -> LAYOUT_ERR_ARTIFACT_IDENTITY_MISMATCH,
@@ -297,42 +286,53 @@ public machine find_realization_for_target(
 ) -> OptU64
     requires target_start <= pool.length
     requires target_len <= pool.length - target_start
-    terminates?
 {
-    bsearch(realizations, target_start, target_len, pool, 0u64, realizations.length)
+    binary_search(realizations, target_start, target_len, pool, 0u64, realizations.length)
 
-    machine bsearch(
+    machine binary_search(
         realizations: @[RealizationFacts],
         target_start: u64,
         target_len: u64,
         pool: @[u8],
-        lo: u64,
-        hi: u64
+        low_index: u64,
+        remaining_span: u64
     ) -> OptU64
         requires target_start <= pool.length
         requires target_len <= pool.length - target_start
-        requires lo <= hi
-        requires hi <= realizations.length
-        terminates?
+        requires low_index <= realizations.length
+        requires remaining_span <= realizations.length - low_index
+        terminates by remaining_span
     {
-        transition lo < hi {
+        transition remaining_span > 0u64 {
             true -> {
-                let mid: u64 = lo + ((hi - lo) / 2u64);
-                let row_start: u64 = realizations[mid].target_start;
-                let row_len: u64 = realizations[mid].target_len;
-                match row_start <= pool.length && row_len <= pool.length - row_start {
-                    false -> OptU64 { found: false, value: 0u64 },
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span < remaining_span && half_span <= realizations.length - low_index {
                     true -> {
-                        let ord: u8 = bytes_span_cmp(pool, row_start, row_len, target_start, target_len);
-                        match ord == CMP_EQUAL {
-                            true -> OptU64 { found: true, value: mid },
-                            _ ->
-                                match ord == CMP_LESS {
-                                    true -> bsearch(realizations, target_start, target_len, pool, mid + 1u64, hi),
-                                    _ -> bsearch(realizations, target_start, target_len, pool, lo, mid)
+                        let middle_index: u64 = low_index + half_span;
+                        let row_start: u64 = realizations[middle_index].target_start;
+                        let row_len: u64 = realizations[middle_index].target_len;
+                        match row_start <= pool.length && row_len <= pool.length - row_start {
+                            false -> OptU64 { found: false, value: 0u64 },
+                            true -> {
+                                let ord: u8 = bytes_span_cmp(pool, row_start, row_len, target_start, target_len);
+                                match ord == CMP_EQUAL {
+                                    true -> OptU64 { found: true, value: middle_index },
+                                    _ ->
+                                        match ord == CMP_LESS {
+                                            true -> {
+                                                let tail_span: u64 = remaining_span - half_span;
+                                                transition tail_span > 0u64 && middle_index + 1u64 <= realizations.length && tail_span - 1u64 <= realizations.length - (middle_index + 1u64) {
+                                                    true -> binary_search(realizations, target_start, target_len, pool, middle_index + 1u64, tail_span - 1u64),
+                                                    _ -> OptU64 { found: false, value: 0u64 }
+                                                }
+                                            },
+                                            _ -> binary_search(realizations, target_start, target_len, pool, low_index, half_span)
+                                        }
                                 }
+                            }
                         }
-                    }
+                    },
+                    _ -> OptU64 { found: false, value: 0u64 }
                 }
             },
             _ -> OptU64 { found: false, value: 0u64 }
@@ -343,35 +343,45 @@ public machine find_realization_for_target(
 public machine find_resolved_record(
     record_ids: @[u32],
     id: u32
-) -> OptU64
-    terminates?
-{
+) -> OptU64 {
     match record_ids.length == 0u64 {
         true -> OptU64 { found: false, value: 0u64 },
-        _ -> bsearch(record_ids, id, 0u64, record_ids.length)
+        _ -> binary_search(record_ids, id, 0u64, record_ids.length)
     }
 
-    machine bsearch(
+    machine binary_search(
         record_ids: @[u32],
         id: u32,
-        lo: u64,
-        hi: u64
+        low_index: u64,
+        remaining_span: u64
     ) -> OptU64
-        requires lo <= hi
-        requires hi <= record_ids.length
-        terminates?
+        requires low_index <= record_ids.length
+        requires remaining_span <= record_ids.length - low_index
+        terminates by remaining_span
     {
-        transition lo < hi {
+        transition remaining_span > 0u64 {
             true -> {
-                let mid: u64 = lo + ((hi - lo) / 2u64);
-                let cur: u32 = record_ids[mid];
-                match cur == id {
-                    true -> OptU64 { found: true, value: mid },
-                    _ ->
-                        match cur < id {
-                            true -> bsearch(record_ids, id, mid + 1u64, hi),
-                            _ -> bsearch(record_ids, id, lo, mid)
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span < remaining_span && half_span <= record_ids.length - low_index {
+                    true -> {
+                        let middle_index: u64 = low_index + half_span;
+                        let current_id: u32 = record_ids[middle_index];
+                        match current_id == id {
+                            true -> OptU64 { found: true, value: middle_index },
+                            _ ->
+                                match current_id < id {
+                                    true -> {
+                                        let tail_span: u64 = remaining_span - half_span;
+                                        transition tail_span > 0u64 && middle_index + 1u64 <= record_ids.length && tail_span - 1u64 <= record_ids.length - (middle_index + 1u64) {
+                                            true -> binary_search(record_ids, id, middle_index + 1u64, tail_span - 1u64),
+                                            _ -> OptU64 { found: false, value: 0u64 }
+                                        }
+                                    },
+                                    _ -> binary_search(record_ids, id, low_index, half_span)
+                                }
                         }
+                    },
+                    _ -> OptU64 { found: false, value: 0u64 }
                 }
             },
             _ -> OptU64 { found: false, value: 0u64 }
@@ -388,7 +398,6 @@ public machine admit_lifecycle_plans(
     requires target.profile_start <= pool.length
     requires target.profile_len <= pool.length - target.profile_start
     requires plans.length <= out_boundaries.length
-    terminates?
 {
     loop_plans(plans, target, pool, out_boundaries, 0u64, 0u64)
 
@@ -397,59 +406,59 @@ public machine admit_lifecycle_plans(
         target: @LayoutTargetFacts,
         pool: @[u8],
         out_boundaries: @mutable [u32],
-        i: u64,
-        written: u64
+        plan_index: u64,
+        written_count: u64
     ) -> LifecycleAdmissionResult
         requires target.profile_start <= pool.length
         requires target.profile_len <= pool.length - target.profile_start
         requires plans.length <= out_boundaries.length
-        requires i <= plans.length
-        requires written <= i
-        terminates?
+        requires plan_index <= plans.length
+        requires written_count <= plan_index
+        terminates by plans.length - plan_index
     {
-        transition i < plans.length {
+        transition plan_index < plans.length {
             true -> {
-                let boundary: u32 = plans[i].boundary;
-                let has_target: bool = plans[i].has_target;
+                let boundary: u32 = plans[plan_index].boundary;
+                let has_target: bool = plans[plan_index].has_target;
                 let status: u8 = match has_target {
                     false -> LIFECYCLE_MATCH,
                     true ->
-                        match plans[i].target.target_start <= pool.length && plans[i].target.target_len <= pool.length - plans[i].target.target_start {
-                            true -> lifecycle_target_matches(@plans[i].target, target, pool),
+                        match plans[plan_index].target.target_start <= pool.length && plans[plan_index].target.target_len <= pool.length - plans[plan_index].target.target_start {
+                            true -> lifecycle_target_matches(@plans[plan_index].target, target, pool),
                             false -> LIFECYCLE_ERR_POINTER_GEOMETRY
                         }
                 };
                 match status == LIFECYCLE_NO_MATCH {
-                    true -> loop_plans(plans, target, pool, out_boundaries, i + 1u64, written),
+                    true -> loop_plans(plans, target, pool, out_boundaries, plan_index + 1u64, written_count),
                     _ ->
                         match status != LIFECYCLE_MATCH {
                             true ->
                                 LifecycleAdmissionResult {
                                     status: LAYOUT_ERR_INVALID_LIFECYCLE,
-                                    admitted_count: written,
+                                    admitted_count: written_count,
                                     failed_boundary: boundary,
                                     lifecycle_reason: status,
                                     duplicate_boundary: false
                                 },
                             _ -> {
-                                let dup: bool = match written > 0u64 {
+                                let duplicate: bool = match written_count > 0u64 {
                                     true -> {
-                                        out_boundaries[written - 1u64] == boundary
+                                        out_boundaries[written_count - 1u64] == boundary
                                     },
                                     _ -> false
                                 };
-                                match dup {
+                                match duplicate {
                                     true ->
                                         LifecycleAdmissionResult {
                                             status: LAYOUT_ERR_INVALID_LIFECYCLE,
-                                            admitted_count: written,
+                                            admitted_count: written_count,
                                             failed_boundary: boundary,
                                             lifecycle_reason: LIFECYCLE_MATCH,
                                             duplicate_boundary: true
                                         },
                                     _ -> {
-                                        out_boundaries[written] = boundary;
-                                        loop_plans(plans, target, pool, out_boundaries, i + 1u64, written + 1u64)
+                                        out_boundaries[written_count] = boundary;
+                                        loop_plans(plans, target, pool, out_boundaries, plan_index + 1u64, written_count + 1u64)
                                     }
                                 }
                             }
@@ -459,7 +468,7 @@ public machine admit_lifecycle_plans(
             _ ->
                 LifecycleAdmissionResult {
                     status: LAYOUT_ADMIT_OK,
-                    admitted_count: written,
+                    admitted_count: written_count,
                     failed_boundary: 0u32,
                     lifecycle_reason: LIFECYCLE_MATCH,
                     duplicate_boundary: false

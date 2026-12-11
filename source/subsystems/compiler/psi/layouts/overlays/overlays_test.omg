@@ -17,15 +17,13 @@ public trait OverlaysTests {
     machine run(
         bufs: @mutable TestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap terminates?;
+public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap;
 
 public machine with_bufs<const Test: TestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: TestBufs;
     Test(@mutable bufs);
@@ -51,7 +49,6 @@ public machine bit_address_and_overlay_check_test(
 )
     satisfies OverlaysTests::run
     crashes? Trap
-    terminates?
 {
     // 16-bit direct field at byte offset 4: LE bit 0 -> byte 4 bit 0 (32), bit 8 -> byte 5 bit 0 (40); BE flips bytes.
     require_true(|ov|::direct_bit_address(4u64, 16u64, true, 0u64) == 32u64);
@@ -105,7 +102,6 @@ public machine overlapping_fields_sweep_test(
 )
     satisfies OverlaysTests::run
     crashes? Trap
-    terminates?
 {
     // Empty fast-path.
     require_true(!|tl|::overlapping_fields_intersects(@bufs.pairs[..], 0u64, 1u32, 2u32));
@@ -132,7 +128,6 @@ public machine group_lookup_test(
 )
     satisfies OverlaysTests::run
     crashes? Trap
-    terminates?
 {
     bufs.ov_members[0u64] = |ov|::OverlayMemberRow { record: 1u32, field: 2u32, group_idx: 0u64 };
     bufs.ov_members[1u64] = |ov|::OverlayMemberRow { record: 1u32, field: 5u32, group_idx: 1u64 };
