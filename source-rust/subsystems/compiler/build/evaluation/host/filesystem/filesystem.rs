@@ -16,8 +16,8 @@ lock.
 
 mod file_result;
 
-use build_model::accounting::{EvaluationInvocationAccount, EvaluationStorageLease};
 use build_consent::filesystem_authority::FilesystemGrantRootIdentity;
+use build_model::accounting::{EvaluationInvocationAccount, EvaluationStorageLease};
 use package_compilation::build_execution::{
     BUILD_OUTPUT_ROOT_IDENTITY, BUILD_SOURCE_ROOT_IDENTITY, BuildDirectoryMappings, BuildFileError,
     BuildFilesystemEffects, BuildFilesystemRuntime, BuildMachineFilesystemScope,
@@ -129,31 +129,8 @@ impl TerminalBuildFilesystemHost {
             )?;
             file_results.push((id, shape));
         }
-        let needs_facets = calls.iter().any(|call| {
-            !installed_operation(call.action)
-                && !matches!(
-                    call.action,
-                    Operation::MemoryCreate
-                        | Operation::MemoryWrite
-                        | Operation::MemoryRead
-                        | Operation::MemoryIntoView
-                        | Operation::MemoryBorrowView
-                        | Operation::MemoryBorrowMutableView
-                        | Operation::DirectoryView
-                )
-        });
-        let has_memory_ops = calls.iter().any(|call| {
-            matches!(
-                call.action,
-                Operation::MemoryCreate
-                    | Operation::MemoryWrite
-                    | Operation::MemoryRead
-                    | Operation::MemoryIntoView
-                    | Operation::MemoryBorrowView
-                    | Operation::MemoryBorrowMutableView
-                    | Operation::DirectoryView
-            )
-        });
+        file_results.sort_unstable_by_key(|(id, _)| *id);
+        let (needs_facets, has_memory_ops) = classify_filesystem_calls(calls);
         let activation =
             if needs_facets || !file_results.is_empty() || has_memory_ops || program_files {
                 Some(FilesystemActivation {
@@ -356,8 +333,9 @@ impl TerminalEffectHandler for FilesystemAdapter {
         let needs_file = self
             .host
             .file_results
-            .iter()
-            .any(|(id, shape)| *id == boundary && shape.needs_file());
+            .binary_search_by_key(&boundary, |(id, _)| *id)
+            .ok()
+            .is_some_and(|result_index| self.host.file_results[result_index].1.needs_file());
         terminal_interpreter::TerminalCallStorageRequirements {
             original: false,
             arguments: if needs_file { &[0] } else { &[] },
@@ -418,9 +396,9 @@ impl FilesystemAdapter {
         let file_result = || {
             self.host
                 .file_results
-                .iter()
-                .find(|(id, _)| *id == call.site.boundary)
-                .map(|(_, shape)| shape)
+                .binary_search_by_key(&call.site.boundary, |(id, _)| *id)
+                .ok()
+                .map(|result_index| &self.host.file_results[result_index].1)
                 .ok_or("internal compiler error: missing filesystem result")
         };
         if !buffers.is_empty()
@@ -502,9 +480,8 @@ impl FilesystemAdapter {
             }
             Operation::MapDirectory | Operation::ForwardDirectory => {
                 let prefix = structural(0)?;
-                let previous = markers.iter().position(|marker| {
-                    marker.value == *prefix && matches!(marker.kind, MarkerKind::Directory { .. })
-                });
+                let previous = marker_index(markers, prefix)
+                    .filter(|&slot| matches!(markers[slot].kind, MarkerKind::Directory { .. }));
                 let guest =
                     std::str::from_utf8(bytes(2)?).map_err(|_| "guest directory is not UTF-8")?;
                 let Some(TerminalScalarValue::Boolean(writable)) = arguments.first() else {
@@ -742,13 +719,48 @@ impl FilesystemAdapter {
     }
 }
 
+fn is_memory_or_directory_view_operation(action: Operation) -> bool {
+    matches!(
+        action,
+        Operation::MemoryCreate
+            | Operation::MemoryWrite
+            | Operation::MemoryRead
+            | Operation::MemoryIntoView
+            | Operation::MemoryBorrowView
+            | Operation::MemoryBorrowMutableView
+            | Operation::DirectoryView
+    )
+}
+
+fn classify_filesystem_calls(calls: &[TerminalBuildFilesystemCall]) -> (bool, bool) {
+    let mut needs_facets = false;
+    let mut has_memory_ops = false;
+    for call in calls {
+        if is_memory_or_directory_view_operation(call.action) {
+            has_memory_ops = true;
+        } else if !installed_operation(call.action) {
+            needs_facets = true;
+        }
+        if needs_facets && has_memory_ops {
+            break;
+        }
+    }
+    (needs_facets, has_memory_ops)
+}
+
+fn marker_index(markers: &[Marker], value: &TerminalStructuralValue) -> Option<usize> {
+    let slot = markers
+        .binary_search_by(|entry| value.opaque_identity.cmp(&entry.value.opaque_identity))
+        .ok()?;
+    (&markers[slot].value == value).then_some(slot)
+}
+
 fn marker<'marker>(
     markers: &'marker [Marker],
     value: &TerminalStructuralValue,
 ) -> Result<&'marker Marker, String> {
-    markers
-        .iter()
-        .find(|marker| &marker.value == value)
+    marker_index(markers, value)
+        .map(|slot| &markers[slot])
         .ok_or_else(|| "Build filesystem value was not issued by this activation".into())
 }
 
@@ -791,5 +803,56 @@ fn unsigned(value: IntegerValue) -> Result<u64, String> {
             u64::try_from(value).map_err(|_| "filesystem count exceeds u64".into())
         }
         _ => Err("filesystem count is not unsigned".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::StructuralTypeId;
+
+    #[test]
+    fn marker_index_binary_searches_descending_marker_identities() {
+        let sponsor = build_model::accounting::BuildEvaluationSponsor::new(
+            build_model::contracts::BuildEvaluationSponsorLimits::new(
+                100, 100, 8, 8, 100, 100, 100, 100,
+            )
+            .unwrap(),
+        );
+        let account = sponsor
+            .begin_invocation(sponsor.measurement(), 100)
+            .unwrap();
+        let first_type = StructuralTypeId::new(1).expect("non-zero");
+        let second_type = StructuralTypeId::new(2).expect("non-zero");
+        let id_0 = crate::build_execution::host::descending_host_marker_identity(0).unwrap();
+        let id_1 = crate::build_execution::host::descending_host_marker_identity(1).unwrap();
+        let id_2 = crate::build_execution::host::descending_host_marker_identity(2).unwrap();
+        let val_0 = TerminalStructuralValue::minted(id_0, first_type, Vec::new());
+        let val_1 = TerminalStructuralValue::minted(id_1, second_type, Vec::new());
+        let val_2 = TerminalStructuralValue::minted(id_2, first_type, Vec::new());
+        let markers = vec![
+            Marker {
+                value: val_0.clone(),
+                kind: MarkerKind::Receipt,
+                _storage: account.reserve_site(0, 1, 0).unwrap(),
+            },
+            Marker {
+                value: val_1.clone(),
+                kind: MarkerKind::Receipt,
+                _storage: account.reserve_site(0, 1, 0).unwrap(),
+            },
+            Marker {
+                value: val_2.clone(),
+                kind: MarkerKind::Receipt,
+                _storage: account.reserve_site(0, 1, 0).unwrap(),
+            },
+        ];
+        assert_eq!(marker_index(&markers, &val_0), Some(0));
+        assert_eq!(marker_index(&markers, &val_1), Some(1));
+        assert_eq!(marker_index(&markers, &val_2), Some(2));
+        let wrong_type = TerminalStructuralValue::minted(id_1, first_type, Vec::new());
+        assert_eq!(marker_index(&markers, &wrong_type), None);
+        let fabricated = TerminalStructuralValue::minted(id_2 - 1, first_type, Vec::new());
+        assert_eq!(marker_index(&markers, &fabricated), None);
     }
 }
