@@ -13,9 +13,7 @@ use super::{
     AcquiredBuildSource, PackageCommandError, SettledRegistration, SettledSource, SourceHost,
 };
 use crate::resolution::graph::PackageRootSourceRequest;
-use build_consent::source_acquisition::bundled_store::{
-    DomainSha256, PrivateArtifactStoreRoot, format_hex_digest,
-};
+use build_consent::source_acquisition::bundled_store::{DomainSha256, PrivateArtifactStoreRoot};
 use build_consent::source_acquisition::{ImmutableSourceResolution, SourceLineage};
 use package_compilation::build_declarations::{BuildDeclaration, BuildRequest, DependencyPurpose};
 use package_compilation::bundled_record::{
@@ -231,14 +229,14 @@ pub(super) fn restore_bundled_into_host(
                 frame.push(gc.clone());
             }
         }
-        let child_name = match child.root_request() {
-            PackageRootSourceRequest::Bundled { name } => name.as_str().to_owned(),
-            _ => host.settled[restored_source_index]
-                .declaration
-                .package_name()
-                .to_owned(),
-        };
         if !frame.iter().any(|existing| existing.store_key == key) {
+            let child_name = match child.root_request() {
+                PackageRootSourceRequest::Bundled { name } => name.as_str().to_owned(),
+                _ => host.settled[restored_source_index]
+                    .declaration
+                    .package_name()
+                    .to_owned(),
+            };
             frame.push(StoredBundledChild {
                 package_name: child_name,
                 purpose,
@@ -272,9 +270,19 @@ pub(super) fn compute_bundled_store_key(
     let ImmutableSourceResolution::Bundled { content } = child.resolution() else {
         return None;
     };
-    let mut canonical_targets = target_profiles.to_vec();
-    canonical_targets.sort_unstable_by_key(|target| target.target_name());
-    canonical_targets.dedup();
+    let already_canonical = target_profiles.len() <= 1
+        || target_profiles
+            .windows(2)
+            .all(|pair| pair[0].target_name() < pair[1].target_name());
+    let mut owned_targets;
+    let canonical_targets: &[TargetProfile] = if already_canonical {
+        target_profiles
+    } else {
+        owned_targets = target_profiles.to_vec();
+        owned_targets.sort_unstable_by_key(|target| target.target_name());
+        owned_targets.dedup();
+        &owned_targets
+    };
 
     let mut hasher = DomainSha256::new(KEY_DOMAIN);
     hasher.update_bytes(&compiler_identity::compiler_identity());
@@ -439,6 +447,17 @@ pub(super) fn decode_verified_entry(
     Ok(record)
 }
 
+fn entry_file_name(key: &[u8; 32]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut bytes = Vec::with_capacity(68);
+    for &byte in key {
+        bytes.push(HEX[(byte >> 4) as usize]);
+        bytes.push(HEX[(byte & 0x0f) as usize]);
+    }
+    bytes.extend_from_slice(b".bin");
+    String::from_utf8(bytes).expect("hex filename is valid ASCII")
+}
+
 pub(super) fn load_record(key: [u8; 32]) -> Option<Arc<BundledStoreRecord>> {
     if let Ok(entries) = retained_records().lock()
         && let Some((_, record)) = entries.iter().find(|(entry_key, _)| *entry_key == key)
@@ -446,7 +465,7 @@ pub(super) fn load_record(key: [u8; 32]) -> Option<Arc<BundledStoreRecord>> {
         return Some(Arc::clone(record));
     }
     let root = PrivateArtifactStoreRoot::open_bundled_build_v1().ok()?;
-    let entry_name = format!("{}.bin", format_hex_digest(&key));
+    let entry_name = entry_file_name(&key);
     let bytes = root
         .read_verified_entry(&entry_name, MAXIMUM_ENTRY_BYTES)
         .ok()??;
@@ -461,7 +480,7 @@ pub(super) fn store_record(key: [u8; 32], record: Arc<BundledStoreRecord>) {
         && bytes.len() <= MAXIMUM_ENTRY_BYTES
         && let Ok(root) = PrivateArtifactStoreRoot::open_bundled_build_v1()
     {
-        let entry_name = format!("{}.bin", format_hex_digest(&key));
+        let entry_name = entry_file_name(&key);
         let _ = root.write_verified_entry(&entry_name, &bytes);
     }
 }

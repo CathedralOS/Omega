@@ -1,0 +1,10 @@
+use {omega}/build/dependency.omg;
+use bundled_build_store_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "pm_bundled_build_store" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/wire" }));
+    _ = builder.tests.group::<|test|::BundledBuildStoreTests::run, |test|::with_store_bufs>();
+}
