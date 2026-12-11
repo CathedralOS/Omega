@@ -144,6 +144,26 @@ public machine test_explicit_parent_enforcement_and_symlink_cycle_limit()
     let r_cyc: |ct|::ResolveResult = |ct|::tree_resolve(@links, l1);
     assert_true(r_cyc.err == |ct|::ERR_INVALID_DATA);
     assert_true(r_cyc.link_hops == |ct|::MAX_SYMLINK_HOPS);
+
+    // O(N) monotonic open-directory stack: multi-level tree a -> a/b -> a/b/c -> a/d passes with 0 searches.
+    let dir_a: |ct|::Path32 = p32_from(97u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u64);
+    let dir_ab: |ct|::Path32 = p32_from(97u8, 47u8, 98u8, 0u8, 0u8, 0u8, 0u8, 0u8, 3u64);
+    let file_abc: |ct|::Path32 = p32_from(97u8, 47u8, 98u8, 47u8, 99u8, 0u8, 0u8, 0u8, 5u64);
+    let file_ad: |ct|::Path32 = p32_from(97u8, 47u8, 100u8, 0u8, 0u8, 0u8, 0u8, 0u8, 3u64);
+    mutable nested_ok: |ct|::CapturedTree = |ct|::tree_new();
+    |ct|::tree_insert(@mutable nested_ok, |ct|::TreeEntry { path: dir_a, kind: |ct|::NODE_DIRECTORY, symlink_target: |ct|::empty_path32() });
+    |ct|::tree_insert(@mutable nested_ok, |ct|::TreeEntry { path: dir_ab, kind: |ct|::NODE_DIRECTORY, symlink_target: |ct|::empty_path32() });
+    |ct|::tree_insert(@mutable nested_ok, |ct|::TreeEntry { path: file_abc, kind: |ct|::NODE_FILE, symlink_target: |ct|::empty_path32() });
+    |ct|::tree_insert(@mutable nested_ok, |ct|::TreeEntry { path: file_ad, kind: |ct|::NODE_FILE, symlink_target: |ct|::empty_path32() });
+    assert_true(|ct|::tree_verify_parents_monotonic_stack(@nested_ok) == |ct|::TREE_OK);
+    assert_true(|ct|::tree_verify_parents_monotonic_stack(@missing_parent) == |ct|::ERR_INVALID_INPUT);
+
+    // File-as-parent ("a/b" is a File, then "a/b/c") is rejected by the monotonic stack.
+    mutable file_parent: |ct|::CapturedTree = |ct|::tree_new();
+    |ct|::tree_insert(@mutable file_parent, |ct|::TreeEntry { path: dir_a, kind: |ct|::NODE_DIRECTORY, symlink_target: |ct|::empty_path32() });
+    |ct|::tree_insert(@mutable file_parent, |ct|::TreeEntry { path: dir_ab, kind: |ct|::NODE_FILE, symlink_target: |ct|::empty_path32() });
+    |ct|::tree_insert(@mutable file_parent, |ct|::TreeEntry { path: file_abc, kind: |ct|::NODE_FILE, symlink_target: |ct|::empty_path32() });
+    assert_true(|ct|::tree_verify_parents_monotonic_stack(@file_parent) == |ct|::ERR_INVALID_INPUT);
 }
 
 public machine test_snapshot_metadata_codec_and_retained_storage_custody()

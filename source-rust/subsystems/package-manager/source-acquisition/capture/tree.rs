@@ -300,22 +300,30 @@ fn read_node_to_string(path: &Path, node: &CapturedSourceNode) -> io::Result<Arc
 fn verify_explicit_parent_directories(
     entries: &[(PathBuf, CapturedSourceNode)],
 ) -> Result<(), &Path> {
-    let mut last_verified_parent: Option<&Path> = None;
-    for (path, _) in entries {
-        let Some(parent) = path.parent() else {
-            continue;
-        };
-        if parent.as_os_str().is_empty() || last_verified_parent == Some(parent) {
-            continue;
+    // `entries` is strictly sorted in component-by-component `PathBuf` pre-order,
+    // so every explicit parent directory precedes all of its descendants and stays
+    // an ancestor of every entry until its subtree ends.
+    let mut open_directories: Vec<&Path> = Vec::new();
+    for (path, node) in entries {
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            while let Some(&top) = open_directories.last() {
+                if top == parent {
+                    break;
+                }
+                if parent.starts_with(top) {
+                    return Err(path.as_path());
+                }
+                open_directories.pop();
+            }
+            if open_directories.is_empty() {
+                return Err(path.as_path());
+            }
         }
-        let is_directory = entries
-            .binary_search_by(|(existing, _)| existing.as_path().cmp(parent))
-            .ok()
-            .is_some_and(|slot| matches!(entries[slot].1, CapturedSourceNode::Directory));
-        if !is_directory {
-            return Err(path.as_path());
+        if matches!(node, CapturedSourceNode::Directory) {
+            open_directories.push(path.as_path());
         }
-        last_verified_parent = Some(parent);
     }
     Ok(())
 }

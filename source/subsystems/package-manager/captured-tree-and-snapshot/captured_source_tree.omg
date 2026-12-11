@@ -487,6 +487,157 @@ public machine tree_verify_parents(
     tree_verify_parents_with_sibling_reuse(tree).err
 }
 
+machine path32_prefix_bytes_equal_loop(
+    prefix_bytes: @[u8; 32],
+    target_bytes: @[u8; 32],
+    prefix_length: u64,
+    byte_index: u64
+) -> bool
+    requires prefix_length <= 32u64
+    requires byte_index <= prefix_length
+    terminates by prefix_length - byte_index
+{
+    transition byte_index < prefix_length {
+        false -> true,
+        true -> {
+            transition prefix_bytes[byte_index] == target_bytes[byte_index] {
+                true -> path32_prefix_bytes_equal_loop(prefix_bytes, target_bytes, prefix_length, byte_index + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+machine path32_is_strict_dir_ancestor(
+    candidate_ancestor: Path32,
+    target_path: Path32
+) -> bool {
+    transition candidate_ancestor.len < target_path.len && candidate_ancestor.len < 32u64 && target_path.len <= 32u64 {
+        false -> false,
+        true -> {
+            transition target_path.bytes[candidate_ancestor.len] == 47u8 {
+                false -> false,
+                true -> path32_prefix_bytes_equal_loop(@candidate_ancestor.bytes, @target_path.bytes, candidate_ancestor.len, 0u64)
+            }
+        }
+    }
+}
+
+public data DirectoryStackUnwindResult [copy] {
+    matched: bool;
+    stack_length: u64;
+}
+
+machine unwind_open_directories_loop(
+    open_directories: @[Path32],
+    stack_length: u64,
+    parent: Path32
+) -> DirectoryStackUnwindResult
+    requires stack_length <= open_directories.length
+    requires stack_length <= 16u64
+    ensures result.stack_length <= 16u64
+    terminates by stack_length
+{
+    transition stack_length == 0u64 {
+        true -> DirectoryStackUnwindResult { matched: false, stack_length: 0u64 },
+        false -> {
+            let top: Path32 = open_directories[stack_length - 1u64];
+            transition cmp_path32(top, parent) == 1u64 {
+                true -> DirectoryStackUnwindResult { matched: true, stack_length: stack_length },
+                false -> {
+                    transition path32_is_strict_dir_ancestor(top, parent) {
+                        true -> DirectoryStackUnwindResult { matched: false, stack_length: stack_length },
+                        false -> unwind_open_directories_loop(open_directories, stack_length - 1u64, parent)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine verify_parents_monotonic_stack_loop(
+    tree: @CapturedTree,
+    entry_index: u64,
+    open_directories: @mutable [Path32; 16],
+    stack_length: u64
+) -> u64
+    requires tree.len <= 16u64
+    requires entry_index <= tree.len
+    requires stack_length <= 16u64
+    terminates by tree.len - entry_index
+{
+    transition entry_index < tree.len {
+        false -> TREE_OK,
+        true -> {
+            let entry: TreeEntry = tree.entries[entry_index];
+            let parent: Path32 = parent_path32(entry.path);
+            transition parent.len == 0u64 {
+                true -> {
+                    transition entry.kind == NODE_DIRECTORY && stack_length < 16u64 {
+                        true -> {
+                            open_directories[stack_length] = entry.path;
+                            verify_parents_monotonic_stack_loop(tree, entry_index + 1u64, open_directories, stack_length + 1u64)
+                        },
+                        false -> verify_parents_monotonic_stack_loop(tree, entry_index + 1u64, open_directories, stack_length)
+                    }
+                },
+                false -> {
+                    let unwound: DirectoryStackUnwindResult = unwind_open_directories_loop(@open_directories[..], stack_length, parent);
+                    transition unwound.matched {
+                        false -> ERR_INVALID_INPUT,
+                        true -> {
+                            transition entry.kind == NODE_DIRECTORY && unwound.stack_length < 16u64 {
+                                true -> {
+                                    open_directories[unwound.stack_length] = entry.path;
+                                    verify_parents_monotonic_stack_loop(tree, entry_index + 1u64, open_directories, unwound.stack_length + 1u64)
+                                },
+                                false -> verify_parents_monotonic_stack_loop(tree, entry_index + 1u64, open_directories, unwound.stack_length)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `capture/tree.rs::verify_explicit_parent_directories`: O(N) monotonic
+// open-directory stack with zero binary searches over pre-order sorted entries.
+public machine tree_verify_parents_monotonic_stack(
+    tree: @CapturedTree
+) -> u64 {
+    transition tree.err != TREE_OK {
+        true -> tree.err,
+        false -> {
+            transition tree.len <= 16u64 {
+                false -> ERR_INVALID_INPUT,
+                true -> {
+                    let empty_path: Path32 = empty_path32();
+                    mutable open_directories: [Path32; 16] = [
+                        empty_path,
+                        empty_path,
+                        empty_path,
+                        empty_path,
+                        empty_path,
+                        empty_path,
+                        empty_path,
+                        empty_path,
+                        empty_path,
+                        empty_path,
+                        empty_path,
+                        empty_path,
+                        empty_path,
+                        empty_path,
+                        empty_path,
+                        empty_path
+                    ];
+                    verify_parents_monotonic_stack_loop(tree, 0u64, @mutable open_directories, 0u64)
+                }
+            }
+        }
+    }
+}
+
 // Resolves a contained canonical path through up to MAX_SYMLINK_HOPS symlinks.
 machine resolve_symlink_loop(
     tree: @CapturedTree,

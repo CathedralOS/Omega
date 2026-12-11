@@ -357,7 +357,9 @@ pub(super) fn verify_captured_tree(
         .map(|record| record.relative_path.as_path())
         .collect();
     if dir_paths.len() > 1 {
-        dir_paths.sort_unstable();
+        if !dir_paths.is_sorted() {
+            dir_paths.sort_unstable();
+        }
         dir_paths.dedup();
     }
 
@@ -389,9 +391,14 @@ pub(super) fn verify_captured_tree(
 
     // Handle any orphan member observations whose parent was not recorded in
     // `observations.directories` (only possible in synthetic unit fixtures).
+    // Both `members_by_parent` and `dir_paths` are sorted by `&Path`.
     let mut orphan_members: Vec<(&Path, &[&CapturedMemberObservation])> = Vec::new();
+    let mut directory_cursor = 0usize;
     for (parent, members) in &members_by_parent {
-        if dir_paths.binary_search(parent).is_err() {
+        while directory_cursor < dir_paths.len() && dir_paths[directory_cursor] < *parent {
+            directory_cursor += 1;
+        }
+        if directory_cursor >= dir_paths.len() || dir_paths[directory_cursor] != *parent {
             orphan_members.push((*parent, members.as_slice()));
         }
     }
