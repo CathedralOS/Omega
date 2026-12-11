@@ -1187,15 +1187,23 @@ machine do_stream_scan(
                 prog.ok = true;
                 prog.err_kind = 0;
                 prog.err_pos = 0;
-                |arena|::stream_decl_record_batch(@pool.buf[0..|pl_pool|::META_CAP + win_len], prog, pkg_id, fhash, inc_priv, sidx);
-                match pool.stream_indexed_decls <= 1000000000 && orig_decls <= 1000000 {
+                transition |pl_stm|::retain_stream_quoted_constants(pool, prog, |pl_pool|::META_CAP + win_len, orig_decls, 1) {
                     true -> {
-                        pool.stream_indexed_decls = pool.stream_indexed_decls + orig_decls;
+                        |arena|::stream_decl_record_batch(@pool.buf[0..|pl_pool|::META_CAP + win_len], prog, pkg_id, fhash, inc_priv, sidx);
+                        match pool.stream_indexed_decls <= 1000000000 && orig_decls <= 1000000 {
+                            true -> {
+                                pool.stream_indexed_decls = pool.stream_indexed_decls + orig_decls;
+                            },
+                            _ -> {
+                            }
+                        };
+                        true
                     },
                     _ -> {
+                        pool.err_file_idx = scan.file_index;
+                        false
                     }
-                };
-                true
+                }
             }
         }
     }

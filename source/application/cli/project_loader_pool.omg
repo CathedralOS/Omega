@@ -64,6 +64,17 @@ public data SourceScan {
     output: ScanOutput;
 }
 
+public machine metadata_limit(
+    pool: @ProjectPool
+) -> u64
+    terminates?
+{
+    match pool.retained_constant_bytes <= META_CAP {
+        true -> META_CAP - pool.retained_constant_bytes,
+        _ -> 0
+    }
+}
+
 public data SavedImport [copy] {
     start: u64;
     end: u64;
@@ -75,6 +86,7 @@ public data ProjectPool {
     //   [META_CAP .. POOL_CAP) : contiguous source bytes (small/medium projects) OR streaming window (large projects)
     buf: [u8; 262144];
     meta_len: u64;
+    retained_constant_bytes: u64; // Quoted constant spans grow down from META_CAP.
     // These import spans live in the metadata area until the current file finishes.
     saved_imports: [SavedImport; 512];
     saved_import_count: u64;
@@ -227,6 +239,7 @@ public machine project_pool_init(
     terminates?
 {
     pool.meta_len = 0;
+    pool.retained_constant_bytes = 0;
     pool.saved_import_count = 0;
     pool.build_chain_count = 0;
     pool.len = META_CAP;

@@ -89,10 +89,11 @@ public machine pool_copy_span_to_meta(
     terminates?
 {
     let dst: u64 = pool.meta_len;
+    let limit: u64 = |pl_pool|::metadata_limit(pool);
     transition {
         src_l == 0 -> 0,
         src_s < |pl_pool|::META_CAP && src_l <= |pl_pool|::META_CAP - src_s -> src_s,
-        src_s <= |pl_pool|::POOL_CAP && src_l <= |pl_pool|::POOL_CAP - src_s && dst <= |pl_pool|::META_CAP && src_l <= |pl_pool|::META_CAP - dst ->
+        src_s <= |pl_pool|::POOL_CAP && src_l <= |pl_pool|::POOL_CAP - src_s && dst <= limit && limit <= |pl_pool|::META_CAP && src_l <= limit - dst ->
             do_cp(pool, src_s, src_l, dst),
         _ -> {
             _ = |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_POOL_CAP);
@@ -141,6 +142,83 @@ public machine pool_copy_span_to_meta(
         pool.buf[dst + i] = pool.buf[src_s + i];
         transition {
             _ -> cp_loop(pool, src_s, src_l, dst, i + 1)
+        }
+    }
+}
+
+// Keep both spans alive across window refills and per-file import cleanup.
+public machine retain_stream_quoted_constants(
+    pool: @mutable |pl_pool|::ProjectPool,
+    prog: @mutable |pops|::ProgramArena,
+    window_end: u64,
+    declaration_count: u64,
+    declaration: u64
+) -> bool
+    requires window_end <= |pl_pool|::POOL_CAP
+    terminates?
+{
+    transition {
+        declaration > declaration_count -> true,
+        declaration < |arena|::MAX_DECLS -> retain_one(pool, prog, window_end, declaration_count, declaration),
+        _ -> false
+    }
+
+    machine retain_one(
+        pool: @mutable |pl_pool|::ProjectPool,
+        prog: @mutable |pops|::ProgramArena,
+        window_end: u64,
+        declaration_count: u64,
+        declaration: u64
+    ) -> bool
+        requires window_end <= |pl_pool|::POOL_CAP, declaration < |arena|::MAX_DECLS
+        terminates?
+    {
+        let entry: |ptab|::Decl = prog.decls[declaration];
+        let type_start: u64 = entry.ret_type_start;
+        let type_length: u64 = entry.ret_type_len;
+        let literal_start: u64 = entry.alias_type_start;
+        let literal_length: u64 = entry.alias_type_len;
+        let limit: u64 = |pl_pool|::metadata_limit(pool);
+        let low_watermark: u64 = pool.meta_len;
+        transition {
+            entry.kind != |arena|::DECL_CONST || type_length == 0 || literal_length < 2 ->
+                retain_stream_quoted_constants(pool, prog, window_end, declaration_count, declaration + 1),
+            type_start < window_end && type_length <= window_end - type_start && literal_start < window_end && literal_length <= window_end - literal_start && type_start >= |pl_pool|::META_CAP && literal_start >= |pl_pool|::META_CAP && pool.buf[type_start] == 91 && pool.buf[literal_start] == 34 -> {
+                transition limit <= |pl_pool|::META_CAP && low_watermark <= limit && type_length <= limit - low_watermark && literal_length <= limit - low_watermark - type_length {
+                    true -> {
+                        let type_destination: u64 = limit - type_length;
+                        let literal_destination: u64 = type_destination - literal_length;
+                        copy_retained_span(pool, type_start, type_destination, type_length, 0);
+                        copy_retained_span(pool, literal_start, literal_destination, literal_length, 0);
+                        pool.retained_constant_bytes = |pl_pool|::META_CAP - literal_destination;
+                        prog.decls[declaration].ret_type_start = type_destination;
+                        prog.decls[declaration].alias_type_start = literal_destination;
+                        retain_stream_quoted_constants(pool, prog, window_end, declaration_count, declaration + 1)
+                    },
+                    _ -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_POOL_CAP)
+                }
+            },
+            _ -> retain_stream_quoted_constants(pool, prog, window_end, declaration_count, declaration + 1)
+        }
+    }
+
+    machine copy_retained_span(
+        pool: @mutable |pl_pool|::ProjectPool,
+        source_start: u64,
+        destination_start: u64,
+        length: u64,
+        offset: u64
+    )
+        requires source_start <= |pl_pool|::POOL_CAP, length <= |pl_pool|::POOL_CAP - source_start, destination_start <= |pl_pool|::META_CAP, length <= |pl_pool|::META_CAP - destination_start
+        terminates?
+    {
+        transition offset < length {
+            true -> {
+                pool.buf[destination_start + offset] = pool.buf[source_start + offset];
+                copy_retained_span(pool, source_start, destination_start, length, offset + 1);
+            },
+            _ -> {
+            }
         }
     }
 }
