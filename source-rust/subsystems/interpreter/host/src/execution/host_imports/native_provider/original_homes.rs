@@ -716,21 +716,26 @@ impl NativeContext {
             }
             base = Some(offset);
         }
-        for field in &view.references {
-            let mut path = loan.referent().to_vec();
-            path.extend_from_slice(&field.path);
-            let (actual, _) = original
-                .reference(&path)
-                .ok_or_else(|| rejection("native view includes an unestablished reference slot"))?;
-            let offset = actual.checked_sub(field.offset).ok_or_else(|| {
-                rejection("native reference view precedes its original allocation")
-            })?;
-            if base.is_some_and(|base| base != offset) {
-                return Err(rejection(
-                    "native reference and scalar fields disagree on their original range",
-                ));
+        if !view.references.is_empty() {
+            let referent = loan.referent();
+            let mut reference_path_scratch = Vec::with_capacity(referent.len() + 2);
+            for field in &view.references {
+                reference_path_scratch.clear();
+                reference_path_scratch.extend_from_slice(referent);
+                reference_path_scratch.extend_from_slice(&field.path);
+                let (actual, _) = original.reference(&reference_path_scratch).ok_or_else(|| {
+                    rejection("native view includes an unestablished reference slot")
+                })?;
+                let offset = actual.checked_sub(field.offset).ok_or_else(|| {
+                    rejection("native reference view precedes its original allocation")
+                })?;
+                if base.is_some_and(|base| base != offset) {
+                    return Err(rejection(
+                        "native reference and scalar fields disagree on their original range",
+                    ));
+                }
+                base = Some(offset);
             }
-            base = Some(offset);
         }
         let base =
             base.ok_or_else(|| rejection("native view has no represented initialized contents"))?;
@@ -828,23 +833,23 @@ fn scalar_location(
 ) -> Result<(usize, ScalarType, ScalarType), TerminalEffectRejection> {
     let mut selected = None;
     for field in layout.fields() {
-        let path = layout.field_path(field).collect::<Vec<_>>();
+        let path = layout.field_path(field);
         if path.len() != actual.len() {
             continue;
         }
+        let repetitions = layout.field_repetitions(field);
         let mut offset = field.byte_offset as usize;
         let mut matched = true;
-        for (position, (expected, actual)) in path.iter().zip(actual).enumerate() {
-            if let Some(dimension) = layout
-                .field_repetitions(field)
+        for (position, (expected, actual_segment)) in path.zip(actual).enumerate() {
+            if let Some(dimension) = repetitions
                 .iter()
                 .find(|dimension| dimension.path_position == position)
             {
-                let Path::FixedIndex(index) = actual else {
+                let Path::FixedIndex(index) = actual_segment else {
                     matched = false;
                     break;
                 };
-                if *expected != Path::FixedIndex(0) || *index >= dimension.length {
+                if expected != Path::FixedIndex(0) || *index >= dimension.length {
                     matched = false;
                     break;
                 }
@@ -858,7 +863,7 @@ fn scalar_location(
                         .map_err(|_| rejection("native array displacement exceeds host range"))?,
                     )
                     .ok_or_else(|| rejection("native array displacement overflow"))?;
-            } else if expected != actual {
+            } else if expected != *actual_segment {
                 matched = false;
                 break;
             }
@@ -886,10 +891,30 @@ fn reference_location(
 ) -> Result<usize, TerminalEffectRejection> {
     let mut selected = None;
     for recipe in layout.opaque_regions() {
+        let repetitions = layout.opaque_region_repetitions(recipe);
+        if repetitions.is_empty() {
+            let path = layout.opaque_region_path(recipe);
+            if path.len() == actual.len() && path.eq(actual.iter().copied()) {
+                let offset = recipe.byte_offset as usize;
+                if selected.is_some()
+                    || recipe.byte_size != 8
+                    || !offset.is_multiple_of(8)
+                    || offset
+                        .checked_add(8)
+                        .is_none_or(|end| end > layout.byte_size as usize)
+                {
+                    return Err(rejection(
+                        "native reference slot is ambiguous or outside its original allocation",
+                    ));
+                }
+                selected = Some(offset);
+            }
+            continue;
+        }
         super::super::borrowed_storage::geometry::expand_coordinates(
             layout.opaque_region_path(recipe).collect(),
             recipe.byte_offset as usize,
-            layout.opaque_region_repetitions(recipe),
+            repetitions,
             &mut |path, offset| {
                 if path == actual {
                     if selected.is_some()

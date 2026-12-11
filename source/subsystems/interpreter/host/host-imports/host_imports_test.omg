@@ -1,5 +1,6 @@
 use numerics_and_io.omg as nio;
 use native_provider_codecs.omg as npc;
+use native_provider_shapes.omg as nps;
 
 public trait InterpreterHostImportsTests {
     machine run()
@@ -219,4 +220,137 @@ public machine test_native_provider_interval_sweep_placements_and_service_reach(
     require_true(|npc|::validate_native_service_reach(1u64, |npc|::DELEGATION_UNPROVIDED, true, 777u64, @local_closure[..], 2u64) == |npc|::SERVICE_REACH_MISSING_CONSENT);
     require_true(|npc|::validate_native_service_reach(1u64, |npc|::DELEGATION_MATCHING_HOST, true, 777u64, @local_closure[..], 2u64) == |npc|::SERVICE_REACH_OK);
     require_true(|npc|::validate_native_service_reach(1u64, |npc|::DELEGATION_MATCHING_HOST, true, 777u64, @foreign_closure[..], 2u64) == |npc|::SERVICE_REACH_FOREIGN_OWNER);
+}
+
+public machine test_native_provider_record_shapes_leases_and_repetition_offsets()
+    satisfies InterpreterHostImportsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Sorted public child intervals: zero-sized children allowed, overlaps rejected.
+    let valid_children: [|nps|::PublicChildInterval; 3] = [
+        |nps|::PublicChildInterval { start_offset: 0u64, byte_size: 4u64 },
+        |nps|::PublicChildInterval { start_offset: 4u64, byte_size: 0u64 },
+        |nps|::PublicChildInterval { start_offset: 8u64, byte_size: 8u64 }
+    ];
+    require_true(|nps|::verify_public_record_child_intervals(@valid_children[..], 3u64, 16u64) == |nps|::RECORD_INTERVAL_OK);
+    require_true(|nps|::verify_public_record_child_intervals(@valid_children[..], 3u64, 12u64) == |nps|::RECORD_INTERVAL_EXCEEDS_EXTENT);
+
+    let overlapping_children: [|nps|::PublicChildInterval; 2] = [
+        |nps|::PublicChildInterval { start_offset: 0u64, byte_size: 8u64 },
+        |nps|::PublicChildInterval { start_offset: 4u64, byte_size: 8u64 }
+    ];
+    require_true(|nps|::verify_public_record_child_intervals(@overlapping_children[..], 2u64, 16u64) == |nps|::RECORD_INTERVAL_OVERLAPS_OR_UNSORTED);
+
+    // Binary search over completed (structural_type_id, public_shape_id) schema entries.
+    let completed_entries: [|nps|::CompletedSchemaEntry; 3] = [
+        |nps|::CompletedSchemaEntry {
+            structural_type_id: 1u64,
+            public_shape_id: 0u16,
+            node_index: 2u64
+        },
+        |nps|::CompletedSchemaEntry {
+            structural_type_id: 1u64,
+            public_shape_id: 3u16,
+            node_index: 5u64
+        },
+        |nps|::CompletedSchemaEntry {
+            structural_type_id: 4u64,
+            public_shape_id: 1u16,
+            node_index: 9u64
+        }
+    ];
+    require_true(|nps|::find_completed_schema_node(@completed_entries[..], 3u64, 1u64, 3u16) == 5u64);
+    require_true(|nps|::find_completed_schema_node(@completed_entries[..], 3u64, 2u64, 0u16) == |nps|::SCHEMA_NODE_NOT_FOUND);
+
+    // Offset-indexed integer record matching: scalar i32 + array [i32; 2] + 4-byte pad? Here 0..4 (u32), 4..12 ([u32; 2]), + aligned ref at 16..24 -> total 24.
+    // Wait: matches_integer_record advances tightly: u64 (0..8) + [u32; 2] (8..16) + ref (16..24) = 24 bytes, align 8.
+    let contracts: [|nps|::IntegerRecordContract; 3] = [
+        |nps|::IntegerRecordContract {
+            contract_kind: |nps|::CONTRACT_KIND_SCALAR,
+            bit_width: 64u16,
+            element_count: 1u64
+        },
+        |nps|::IntegerRecordContract {
+            contract_kind: |nps|::CONTRACT_KIND_FIXED_ARRAY,
+            bit_width: 32u16,
+            element_count: 2u64
+        },
+        |nps|::IntegerRecordContract {
+            contract_kind: |nps|::CONTRACT_KIND_REFERENCE,
+            bit_width: 64u16,
+            element_count: 1u64
+        }
+    ];
+    let fields_by_offset: [|nps|::OffsetFieldEntry; 3] = [
+        |nps|::OffsetFieldEntry {
+            byte_offset: 0u64,
+            field_id: 1u64,
+            has_element_index: false,
+            element_index: 0u64,
+            bit_width: 64u16
+        },
+        |nps|::OffsetFieldEntry {
+            byte_offset: 8u64,
+            field_id: 2u64,
+            has_element_index: true,
+            element_index: 0u64,
+            bit_width: 32u16
+        },
+        |nps|::OffsetFieldEntry {
+            byte_offset: 12u64,
+            field_id: 2u64,
+            has_element_index: true,
+            element_index: 1u64,
+            bit_width: 32u16
+        }
+    ];
+    let references_by_offset: [|nps|::OffsetReferenceEntry; 1] = [|nps|::OffsetReferenceEntry { byte_offset: 16u64, field_id: 3u64 }];
+    require_true(|nps|::match_integer_record_layout(@contracts[..], 3u64, @fields_by_offset[..], 3u64, @references_by_offset[..], 1u64, 24u64, 8u64) == |nps|::INTEGER_RECORD_MATCH_OK);
+    require_true(|nps|::match_integer_record_layout(@contracts[..], 3u64, @fields_by_offset[..], 3u64, @references_by_offset[..], 1u64, 32u64, 8u64) == |nps|::INTEGER_RECORD_MATCH_EXTENT_OR_COUNT_MISMATCH);
+
+    // Provider lease lifecycle & retirement gate.
+    mutable ledger: |nps|::ProviderLeaseLedger = |nps|::ProviderLeaseLedger {
+        active_lease_count: 0u64,
+        released_queue_count: 0u64,
+        has_sponsor_failure: false,
+        has_live_process: true
+    };
+    require_true(|nps|::retain_provider_lease(@mutable ledger) == |nps|::LEASE_STATUS_OK);
+    require_true(|nps|::retain_provider_lease(@mutable ledger) == |nps|::LEASE_STATUS_OK);
+    require_true(|nps|::drop_provider_lease(@mutable ledger) == |nps|::LEASE_STATUS_OK);
+    require_true(ledger.active_lease_count == 1u64 && ledger.released_queue_count == 1u64);
+    ledger.has_sponsor_failure = true;
+    require_true(|nps|::finish_provider_sponsor(@mutable ledger) == |nps|::LEASE_STATUS_LIVE_REFERENCES_REMAIN);
+    require_true(|nps|::drop_provider_lease(@mutable ledger) == |nps|::LEASE_STATUS_OK);
+    require_true(|nps|::finish_provider_sponsor(@mutable ledger) == |nps|::LEASE_STATUS_OK);
+    require_true(!ledger.has_live_process && ledger.released_queue_count == 0u64);
+
+    // Direct scalar repetition offset calculation & loan geometry.
+    let expected_path: [u64; 2] = [10u64, 0u64];
+    let actual_path: [u64; 2] = [10u64, 3u64];
+    let dimensions: [|nps|::RepetitionDimension; 1] = [|nps|::RepetitionDimension { path_position: 1u64, element_length: 8u64, byte_stride: 4u64 }];
+    let resolved: |nps|::ScalarOffsetResult = |nps|::resolve_scalar_repetition_offset(
+        16u64,
+        4u64,
+        64u64,
+        @expected_path[..],
+        @actual_path[..],
+        2u64,
+        @dimensions[..],
+        1u64
+    );
+    require_true(resolved.status == |nps|::SCALAR_OFFSET_OK && resolved.byte_offset == 28u64);
+    require_true(|nps|::verify_original_loan_geometry(16u64, 16u64, 8u64, 64u64, 16u64));
+    require_true(!|nps|::verify_original_loan_geometry(12u64, 16u64, 8u64, 64u64, 16u64));
+
+    // Reference output dependency anchor checks.
+    let stored_dep: |nps|::ReferenceDependency = |nps|::ReferenceDependency {
+        is_stored: true,
+        argument_index: 1u64,
+        dependency_access: |nps|::ACCESS_MUTABLE,
+        anchor_prefix_length: 2u64
+    };
+    require_true(|nps|::capture_satisfies_reference_dependency(stored_dep, |nps|::ACCESS_SHARED, 1u64, true, 2u64));
+    require_true(!|nps|::capture_satisfies_reference_dependency(stored_dep, |nps|::ACCESS_SHARED, 1u64, true, 1u64));
 }

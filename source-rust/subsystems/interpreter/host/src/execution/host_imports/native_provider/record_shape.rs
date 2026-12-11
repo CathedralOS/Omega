@@ -84,13 +84,25 @@ impl Schema<'_> {
         Ok(())
     }
 
+    fn record_completed(&mut self, semantic: StructuralTypeId, public: u16, node_index: usize) {
+        match self
+            .completed
+            .binary_search_by_key(&(semantic, public), |&(ty, shape_id, _)| (ty, shape_id))
+        {
+            Ok(existing) => self.completed[existing].2 = node_index,
+            Err(insert_index) => self
+                .completed
+                .insert(insert_index, (semantic, public, node_index)),
+        }
+    }
+
     fn finish(&mut self, node: Node) {
         let index = self.nodes.len();
         self.nodes.push(node);
         self.results.push(index);
         if let (Some(semantic), Some(public)) = (self.active_types.pop(), self.active_shapes.pop())
         {
-            self.completed.push((semantic, public, index));
+            self.record_completed(semantic, public, index);
         }
     }
 }
@@ -126,9 +138,10 @@ pub(in crate::execution::host_imports) fn matches_signed_record_array(
     let StructuralTypeShape::Record { fields, .. } = &record.shape else {
         return false;
     };
-    let relevant = fields.iter().filter(|field| !field.relevance.is_erased());
-    if relevant.clone().count() != words
-        || !relevant.into_iter().all(|field| match &field.field_type {
+    let mut relevant_count = 0usize;
+    for field in fields.iter().filter(|field| !field.relevance.is_erased()) {
+        relevant_count += 1;
+        let matches_expected = match &field.field_type {
             StructuralFieldType::Scalar(scalar) => *scalar == expected,
             StructuralFieldType::BoundedInteger(bounds) => {
                 ScalarType::Integer(bounds.integer_type()) == expected
@@ -138,8 +151,12 @@ pub(in crate::execution::host_imports) fn matches_signed_record_array(
                 |child| matches!(&child.shape, StructuralTypeShape::PrimitiveScalar(scalar) if *scalar == expected),
             ),
             _ => false,
-        })
-    {
+        };
+        if !matches_expected {
+            return false;
+        }
+    }
+    if relevant_count != words {
         return false;
     }
     let Some(count) = usize::try_from(records)
@@ -312,6 +329,20 @@ pub(in crate::execution::host_imports) fn matches_integer_record(
     let Ok(codec) = StorageCodec::admit(program, layouts, root) else {
         return false;
     };
+    let mut field_order_by_offset: Vec<(usize, usize)> = codec
+        .fields
+        .iter()
+        .enumerate()
+        .map(|(field_index, field)| (field.offset, field_index))
+        .collect();
+    field_order_by_offset.sort_unstable_by_key(|&(field_offset, _)| field_offset);
+    let mut reference_order_by_offset: Vec<(usize, usize)> = codec
+        .references
+        .iter()
+        .enumerate()
+        .map(|(reference_index, reference)| (reference.offset, reference_index))
+        .collect();
+    reference_order_by_offset.sort_unstable_by_key(|&(reference_offset, _)| reference_offset);
     let mut offset = 0usize;
     let mut leaves = 0usize;
     let mut alignment = 1usize;
@@ -320,10 +351,12 @@ pub(in crate::execution::host_imports) fn matches_integer_record(
         if let IntegerRecordField::ReferenceRecord(..) | IntegerRecordField::ReferenceArray(..) =
             contract
         {
-            let Some(placement) = codec.references.iter().find(|field| field.offset == offset)
+            let Ok(reference_slot) = reference_order_by_offset
+                .binary_search_by_key(&offset, |&(reference_offset, _)| reference_offset)
             else {
                 return false;
             };
+            let placement = &codec.references[reference_order_by_offset[reference_slot].1];
             let [Path::Field(identity)] = placement.path.as_slice() else {
                 return false;
             };
@@ -390,9 +423,12 @@ pub(in crate::execution::host_imports) fn matches_integer_record(
         }
         let scalar = ScalarType::Integer(integer);
         let bytes = usize::from(bits / 8);
-        let Some(placement) = codec.fields.iter().find(|field| field.offset == offset) else {
+        let Ok(first_field_slot) =
+            field_order_by_offset.binary_search_by_key(&offset, |&(field_offset, _)| field_offset)
+        else {
             return false;
         };
+        let placement = &codec.fields[field_order_by_offset[first_field_slot].1];
         let Some(Path::Field(identity)) = placement.path.first() else {
             return false;
         };
@@ -438,17 +474,26 @@ pub(in crate::execution::host_imports) fn matches_integer_record(
             return false;
         }
         alignment = alignment.max(bytes);
-        for index in 0..count {
-            let mut path = vec![Path::Field(*identity)];
-            if matches!(contract, IntegerRecordField::Array(..)) {
-                path.push(Path::FixedIndex(index));
-            }
-            if !codec.fields.iter().any(|field| {
-                field.path == path
-                    && field.offset == offset
-                    && field.logical == scalar
-                    && field.stored == scalar
-            }) {
+        let is_array = matches!(contract, IntegerRecordField::Array(..));
+        for element_index in 0..count {
+            let slot_index = if element_index == 0 {
+                first_field_slot
+            } else {
+                let Ok(found) = field_order_by_offset
+                    .binary_search_by_key(&offset, |&(field_offset, _)| field_offset)
+                else {
+                    return false;
+                };
+                found
+            };
+            let candidate = &codec.fields[field_order_by_offset[slot_index].1];
+            let path_matches = if is_array {
+                candidate.path.as_slice()
+                    == [Path::Field(*identity), Path::FixedIndex(element_index)]
+            } else {
+                candidate.path.as_slice() == [Path::Field(*identity)]
+            };
+            if !path_matches || candidate.logical != scalar || candidate.stored != scalar {
                 return false;
             }
             let Some(next) = offset.checked_add(bytes) else {
@@ -497,12 +542,11 @@ pub(super) fn validate<'declaration>(
                 {
                     return Err(rejection("native value ABI has cyclic aggregate storage"));
                 }
-                if let Some((_, _, node)) = schema
+                if let Ok(completed_index) = schema
                     .completed
-                    .iter()
-                    .find(|(ty, public, _)| *ty == semantic.id && *public == identity)
+                    .binary_search_by_key(&(semantic.id, identity), |&(ty, public, _)| (ty, public))
                 {
-                    schema.results.push(*node);
+                    schema.results.push(schema.completed[completed_index].2);
                     continue;
                 }
                 if semantic.quotient_carrier.is_some()
@@ -518,9 +562,8 @@ pub(super) fn validate<'declaration>(
                     StructuralTypeShape::PrimitiveScalar(logical) => {
                         validate_scalar_shape(*public, *logical)?;
                         schema.scalar(*logical, identity)?;
-                        schema
-                            .completed
-                            .push((semantic.id, identity, schema.nodes.len() - 1));
+                        let node_index = schema.nodes.len() - 1;
+                        schema.record_completed(semantic.id, identity, node_index);
                     }
                     StructuralTypeShape::Record { fields, storage } => {
                         if matches!(
@@ -573,14 +616,15 @@ pub(super) fn validate<'declaration>(
                                 ));
                             }
                             if start < end {
-                                if intervals.iter().any(|(prior_start, prior_end)| {
-                                    start < *prior_end && *prior_start < end
-                                }) {
-                                    return Err(rejection("native public record children overlap"));
-                                }
                                 intervals.push((start, end));
                             }
                             children.push((Path::Field(field.id), start));
+                        }
+                        if intervals.len() > 1 {
+                            intervals.sort_unstable_by_key(|&(start, _)| start);
+                            if intervals.windows(2).any(|pair| pair[0].1 > pair[1].0) {
+                                return Err(rejection("native public record children overlap"));
+                            }
                         }
                         schema.active_types.push(semantic.id);
                         schema.active_shapes.push(identity);
