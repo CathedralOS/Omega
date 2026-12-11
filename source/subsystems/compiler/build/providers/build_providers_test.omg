@@ -730,3 +730,86 @@ public machine test_provider_review_indexed_lookups(
     let s_none: |ri|::OptU32 = |ri|::lookup_unique_service_application(@apps[..], 250u64);
     require_true(!s_none.found);
 }
+
+public machine test_sorted_subset_and_installation_reach_lookup(
+    bufs: @mutable BuildProvidersTestBufs
+)
+    satisfies BuildProvidersTests::run
+    crashes? Trap
+{
+    bufs.plan_a.row_count = 0u64;
+
+    let empty_slice: [u64; 0] = [];
+    let haystack: [u64; 5] = [10u64, 20u64, 30u64, 40u64, 50u64];
+    let sub_ok: [u64; 3] = [10u64, 30u64, 50u64];
+    let sub_miss_hi: [u64; 2] = [20u64, 60u64];
+    let sub_miss_lo: [u64; 2] = [5u64, 20u64];
+    let sub_too_long: [u64; 6] = [10u64, 20u64, 30u64, 40u64, 50u64, 60u64];
+
+    require_true(|sel|::is_sorted_subset_u64(@empty_slice[..], @empty_slice[..]));
+    require_true(|sel|::is_sorted_subset_u64(@empty_slice[..], @haystack[..]));
+    require_true(!|sel|::is_sorted_subset_u64(@sub_ok[..], @empty_slice[..]));
+    require_true(|sel|::is_sorted_subset_u64(@sub_ok[..], @haystack[..]));
+    require_true(|sel|::is_sorted_subset_u64(@haystack[..], @haystack[..]));
+    require_true(!|sel|::is_sorted_subset_u64(@sub_miss_hi[..], @haystack[..]));
+    require_true(!|sel|::is_sorted_subset_u64(@sub_miss_lo[..], @haystack[..]));
+    require_true(!|sel|::is_sorted_subset_u64(@sub_too_long[..], @haystack[..]));
+
+    let plans: [|sel|::SelectedPlanSummary; 2] = [
+        |sel|::SelectedPlanSummary {
+            report_fingerprint: 11u64,
+            slot_id: 1u64,
+            target_id: 1u64,
+            provider_id: 1u64,
+            receiver_mask: 0u64,
+            origin_pkg_id: 1u64
+        },
+        |sel|::SelectedPlanSummary {
+            report_fingerprint: 22u64,
+            slot_id: 2u64,
+            target_id: 1u64,
+            provider_id: 2u64,
+            receiver_mask: 0u64,
+            origin_pkg_id: 1u64
+        }
+    ];
+    let pool: [u64; 5] = [1u64, 2u64, 3u64, 1u64, 3u64];
+    let reach_rows: [|sel|::ReachResolutionRow; 3] = [
+        |sel|::ReachResolutionRow {
+            requirement_id: 100u64,
+            plan_fingerprint: 11u64,
+            upper_start: 0u64,
+            upper_end: 3u64,
+            resolved_start: 3u64,
+            resolved_end: 5u64
+        },
+        |sel|::ReachResolutionRow {
+            requirement_id: 100u64,
+            plan_fingerprint: 22u64,
+            upper_start: 0u64,
+            upper_end: 3u64,
+            resolved_start: 3u64,
+            resolved_end: 4u64
+        },
+        |sel|::ReachResolutionRow {
+            requirement_id: 200u64,
+            plan_fingerprint: 22u64,
+            upper_start: 0u64,
+            upper_end: 3u64,
+            resolved_start: 4u64,
+            resolved_end: 5u64
+        }
+    ];
+    require_true(|sel|::validate_installation_reach_resolutions(@plans[..], @reach_rows[..], @pool[..]) == |sel|::SEL_OK);
+
+    let no_specs: [|sel|::SpecializedRequirementRow; 0] = [];
+    let no_exts: [|sel|::ExternalRequirementRow; 0] = [];
+    let hit_exact: |sel|::ReachLookupResult = |sel|::resolve_installation_requirement(@reach_rows[..], @no_specs[..], @no_exts[..], 100u64, 22u64);
+    require_true(hit_exact.status == |sel|::REACH_RESOLVED && hit_exact.row_index == 1u64);
+    let hit_ambig: |sel|::ReachLookupResult = |sel|::resolve_installation_requirement(@reach_rows[..], @no_specs[..], @no_exts[..], 100u64, 99u64);
+    require_true(hit_ambig.status == |sel|::REACH_ERR_AMBIGUOUS);
+    let hit_unique_fallback: |sel|::ReachLookupResult = |sel|::resolve_installation_requirement(@reach_rows[..], @no_specs[..], @no_exts[..], 200u64, 99u64);
+    require_true(hit_unique_fallback.status == |sel|::REACH_RESOLVED && hit_unique_fallback.row_index == 2u64);
+    let hit_missing: |sel|::ReachLookupResult = |sel|::resolve_installation_requirement(@reach_rows[..], @no_specs[..], @no_exts[..], 300u64, 11u64);
+    require_true(hit_missing.status == |sel|::REACH_ERR_UNRESOLVED);
+}
