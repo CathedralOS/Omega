@@ -9,15 +9,13 @@ public trait BodyFactsTests {
     machine run(
         bufs: @mutable BodyFactsTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data BodyFactsTestFn = machine(bufs: @mutable BodyFactsTestBufs) crashes? Trap terminates?;
+public data BodyFactsTestFn = machine(bufs: @mutable BodyFactsTestBufs) crashes? Trap;
 
 public machine with_body_facts_bufs<const Test: BodyFactsTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: BodyFactsTestBufs;
     Test(@mutable bufs);
@@ -84,7 +82,6 @@ public machine test_native_body_facts_private_reference_closure(
 )
     satisfies BodyFactsTests::run
     crashes? Trap
-    terminates?
 {
     bufs.stored_refs[0u64] = |bf|::MachineFunctionIdentity { program_digest: 11u64, kind: 1u8, ordinal: 0u64 };
     bufs.stored_refs[1u64] = |bf|::MachineFunctionIdentity { program_digest: 11u64, kind: 2u8, ordinal: 1u64 };
@@ -125,7 +122,6 @@ public machine test_bound_body_contracts_encoding_subject(
 )
     satisfies BodyFactsTests::run
     crashes? Trap
-    terminates?
 {
     bufs.stored_refs[0u64].ordinal = 0u64;
     let base: |bf|::BoundBodyContracts = sample_bound_contracts();

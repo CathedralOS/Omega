@@ -551,9 +551,7 @@ public machine adapter_operation_effects(
 public machine adapter_instructions_effects(
     arch: u8,
     ops: @[AdapterOperation]
-) -> AdapterEffects
-    terminates?
-{
+) -> AdapterEffects {
     mutable e: AdapterEffects = effects_empty();
     walk(arch, ops, @mutable e, 0u64);
     e
@@ -565,7 +563,7 @@ public machine adapter_instructions_effects(
         i: u64
     )
         requires i <= ops.length
-        terminates?
+        terminates by ops.length - i
     {
         match i < ops.length {
             true -> {

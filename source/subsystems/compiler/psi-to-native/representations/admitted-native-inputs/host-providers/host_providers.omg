@@ -183,7 +183,7 @@ machine copy_ok_bindings_iter(
     idx: u64
 )
     requires src_start <= src.length && count <= src.length - src_start && dst_start <= dst.length && count <= dst.length - dst_start && idx <= count
-    terminates?
+    terminates by count - idx
 {
     transition (idx >= count) {
         true -> {
@@ -202,9 +202,7 @@ public machine installed_package_providers_for_program(
     src_bindings: @[NativeBindingMaterialization],
     out_results: @mutable [NativeBindingMaterializationResult],
     out_start: u64
-) -> ForProgramOutcome
-    terminates?
-{
+) -> ForProgramOutcome {
     let b_start: u64 = packages.bindings_start;
     let b_len: u64 = packages.bindings_len;
     transition (b_start > src_bindings.length || out_start > out_results.length) {
