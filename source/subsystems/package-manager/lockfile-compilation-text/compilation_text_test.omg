@@ -1,4 +1,5 @@
 use compilation_text.omg as ct;
+use lockfile_reader.omg as lr;
 
 public trait CompilationTextTests {
     machine run()
@@ -705,4 +706,110 @@ public machine test_native_bindings_v1_hex_decode_and_absent_contract()
     // Zero temporary hex allocations during write.
     let ws: |ct|::CompWriteSummary = |ct|::measure_compilation_write(2u64, 3u64, 4u64, true);
     assert_true(ws.emitted_rows == 33u64 && ws.hex_temp_allocs == 0u64);
+}
+
+public machine test_lock_text_reader_identity_reuse_and_aggregate_limits()
+    satisfies CompilationTextTests::run
+    crashes? Trap
+{
+    // 1. Canonical u64 index parsing: "0", "42", reject "01", "", and non-digit
+    let zero_digits: [u8; 1] = [48u8];
+    let parsed_zero: |lr|::ParsedCanonicalIndex = |lr|::parse_canonical_u64_index(@zero_digits[..]);
+    assert_true(parsed_zero.valid && parsed_zero.value == 0u64);
+
+    let forty_two_digits: [u8; 2] = [52u8, 50u8];
+    let parsed_forty_two: |lr|::ParsedCanonicalIndex = |lr|::parse_canonical_u64_index(@forty_two_digits[..]);
+    assert_true(parsed_forty_two.valid && parsed_forty_two.value == 42u64);
+
+    let leading_zero_digits: [u8; 2] = [48u8, 49u8];
+    assert_true(!|lr|::parse_canonical_u64_index(@leading_zero_digits[..]).valid);
+
+    let bad_digit: [u8; 2] = [50u8, 97u8];
+    assert_true(!|lr|::parse_canonical_u64_index(@bad_digit[..]).valid);
+
+    // 2. Two ordered targets sharing source graph; package 1 has consecutive Product + Build occurrences
+    //    so each target computes only 2 package identities (4 total instead of 6 or 12).
+    let occurrences: [|lr|::LockOccurrenceInput; 6] = [
+        |lr|::LockOccurrenceInput { package_index: 0u64, purpose: |lr|::LOCK_PURPOSE_PRODUCT },
+        |lr|::LockOccurrenceInput { package_index: 1u64, purpose: |lr|::LOCK_PURPOSE_PRODUCT },
+        |lr|::LockOccurrenceInput { package_index: 1u64, purpose: |lr|::LOCK_PURPOSE_BUILD },
+        |lr|::LockOccurrenceInput { package_index: 0u64, purpose: |lr|::LOCK_PURPOSE_PRODUCT },
+        |lr|::LockOccurrenceInput { package_index: 1u64, purpose: |lr|::LOCK_PURPOSE_PRODUCT },
+        |lr|::LockOccurrenceInput { package_index: 1u64, purpose: |lr|::LOCK_PURPOSE_BUILD }
+    ];
+    mutable targets: [|lr|::LockTargetSectionInput; 2] = [
+        |lr|::LockTargetSectionInput {
+            target_profile_id: 1u64,
+            source_profile_id: 1u64,
+            source_graph_digest: 777u64,
+            package_count: 2u64,
+            dependency_request_count: 2u64,
+            authored_request_count: 2u64,
+            decision_count: 1u64,
+            occurrence_start: 0u64,
+            occurrence_count: 3u64
+        },
+        |lr|::LockTargetSectionInput {
+            target_profile_id: 2u64,
+            source_profile_id: 2u64,
+            source_graph_digest: 777u64,
+            package_count: 2u64,
+            dependency_request_count: 2u64,
+            authored_request_count: 2u64,
+            decision_count: 1u64,
+            occurrence_start: 3u64,
+            occurrence_count: 3u64
+        }
+    ];
+    let limits: |lr|::LockRecoveryLimits = |lr|::LockRecoveryLimits {
+        maximum_targets: 4u64,
+        maximum_packages: 16u64,
+        maximum_dependency_requests: 16u64,
+        maximum_decisions: 8u64
+    };
+    let ok_outcome: |lr|::LockRecoveryOutcome = |lr|::recover_lock_targets_and_aggregate_limits(@targets[..], 2u64, @occurrences[..], limits);
+    let is_ok: bool = match ok_outcome.verdict {
+        |lr|::LockReaderVerdict::Ok -> true,
+        _ -> false
+    };
+    assert_true(is_ok);
+    assert_true(ok_outcome.targets_validated == 2u64);
+    assert_true(ok_outcome.identity_hash_count == 4u64);
+    assert_true(ok_outcome.total_packages == 4u64);
+    assert_true(ok_outcome.total_requests == 8u64);
+    assert_true(ok_outcome.total_decisions == 2u64);
+
+    // 3. Aggregate request limit enforced without re-validating targets
+    let tight_limits: |lr|::LockRecoveryLimits = |lr|::LockRecoveryLimits {
+        maximum_targets: 4u64,
+        maximum_packages: 16u64,
+        maximum_dependency_requests: 7u64,
+        maximum_decisions: 8u64
+    };
+    let over_requests: |lr|::LockRecoveryOutcome = |lr|::recover_lock_targets_and_aggregate_limits(@targets[..], 2u64, @occurrences[..], tight_limits);
+    let is_count_err: bool = match over_requests.verdict {
+        |lr|::LockReaderVerdict::CountLimitExceeded -> true,
+        _ -> false
+    };
+    assert_true(is_count_err);
+
+    // 4. Cross-target source graph mismatch rejected
+    targets[1u64].source_graph_digest = 778u64;
+    let graph_mismatch: |lr|::LockRecoveryOutcome = |lr|::recover_lock_targets_and_aggregate_limits(@targets[..], 2u64, @occurrences[..], limits);
+    let is_graph_err: bool = match graph_mismatch.verdict {
+        |lr|::LockReaderVerdict::SourceGraphMismatch -> true,
+        _ -> false
+    };
+    assert_true(is_graph_err);
+
+    // 5. Target order violation rejected
+    targets[1u64].source_graph_digest = 777u64;
+    targets[1u64].target_profile_id = 1u64;
+    targets[1u64].source_profile_id = 1u64;
+    let order_err: |lr|::LockRecoveryOutcome = |lr|::recover_lock_targets_and_aggregate_limits(@targets[..], 2u64, @occurrences[..], limits);
+    let is_order_err: bool = match order_err.verdict {
+        |lr|::LockReaderVerdict::TargetOrder -> true,
+        _ -> false
+    };
+    assert_true(is_order_err);
 }

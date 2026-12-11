@@ -128,6 +128,10 @@ pub(super) fn read(
         }
         .map_err(|_| Error::InvalidFraming)?;
         let count = reader.count("permissions", budget.maximum_elements())?;
+        if count == 0 {
+            bindings.push(binding);
+            continue;
+        }
         if count > text.len() / 32 {
             return Err(Error::InvalidFraming);
         }

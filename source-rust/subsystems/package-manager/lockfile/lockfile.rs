@@ -261,15 +261,24 @@ impl PackageLock {
         {
             return Err(Error::TargetOrder);
         }
-        let mut packages = 0usize;
-        let mut requests = 0usize;
-        let mut decisions = 0usize;
-        let mut per_target_requests = 0usize;
         for (index, target) in self.targets.iter().enumerate() {
             target.validate()?;
             if index > 0 && !first.source.same_source_graph(&target.source) {
                 return Err(Error::SourceGraphMismatch);
             }
+        }
+        self.validate_aggregate_limits(limits)
+    }
+
+    pub(super) fn validate_aggregate_limits(
+        &self,
+        limits: PackageLockRecoveryLimits,
+    ) -> Result<(), Error> {
+        let mut packages = 0usize;
+        let mut requests = 0usize;
+        let mut decisions = 0usize;
+        let mut per_target_requests = 0usize;
+        for (index, target) in self.targets.iter().enumerate() {
             packages = packages
                 .checked_add(target.source.packages().len())
                 .ok_or(Error::CountLimitExceeded)?;
