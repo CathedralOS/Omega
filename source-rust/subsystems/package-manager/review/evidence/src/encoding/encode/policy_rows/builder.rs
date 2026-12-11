@@ -209,17 +209,24 @@ impl Builder {
                 "package policy row count differs from its projection",
             ));
         }
-        self.rows.sort_unstable_by(|left, right| {
-            (left.kind, &left.key_bytes).cmp(&(right.kind, &right.key_bytes))
-        });
-        if self
-            .rows
-            .windows(2)
-            .any(|rows| rows[0].kind == rows[1].kind && rows[0].key_bytes == rows[1].key_bytes)
+        if self.rows.len() > 1
+            && !self
+                .rows
+                .windows(2)
+                .all(|rows| (rows[0].kind, &rows[0].key_bytes) < (rows[1].kind, &rows[1].key_bytes))
         {
-            return Err(rejected(
-                "package policy contains duplicate semantic row coordinates",
-            ));
+            self.rows.sort_unstable_by(|left, right| {
+                (left.kind, &left.key_bytes).cmp(&(right.kind, &right.key_bytes))
+            });
+            if self
+                .rows
+                .windows(2)
+                .any(|rows| rows[0].kind == rows[1].kind && rows[0].key_bytes == rows[1].key_bytes)
+            {
+                return Err(rejected(
+                    "package policy contains duplicate semantic row coordinates",
+                ));
+            }
         }
         Ok((self.rows, self.usage))
     }

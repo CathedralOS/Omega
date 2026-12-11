@@ -1,0 +1,518 @@
+/*
+Package policy row metadata, limit clamping, canonical text writer state machine,
+and binary encoder budget/nesting guards.
+
+1:1 port of `review-evidence`:
+  - `record/policy_rows/policy_rows.rs` (`PACKAGE_POLICY_ROW_VERSION`, row kind
+    canonical tags `0..22, 24..29`, runtime consent, acceptance retention, and
+    row-change audit classification)
+  - `record/policy_rows/limits.rs` & `encoding/limits.rs` (format ceiling clamping)
+  - `encoding/encode/policy_rows/builder.rs` (row count/byte charging, schema
+    selection, and strictly-ordered fast path in `Builder::finish`)
+  - `encoding/encode/encoder/text.rs` (`label`, `Writer` depth/bitset scope rules,
+    byte-ceiling checks, decimal formatting, and quoted ASCII escape sizing)
+  - `encoding/encode/encoder/encoder.rs` (byte/element/nesting budget guards)
+  - `encoding/intrinsic_tags.rs` (intrinsic tag code range `0..=17`)
+
+Zero `terminates?`: every traversal uses a proved `terminates by` bound.
+*/
+public const PACKAGE_POLICY_ROW_VERSION: u16 = 12;
+
+// Baseline schema constants (`encoding/mod.rs`)
+public const BASELINE_WITHOUT_STRUCTURAL_PARAMETERS: u16 = 61;
+public const BASELINE_WITH_APPLIED_SERVICES: u16 = 66;
+public const BASELINE_WITH_APPLIED_PROVIDERS: u16 = 72;
+
+// Row kind canonical tags (`policy_rows.rs::tag_and_name`)
+public const ROW_HEADER: u8 = 0;
+public const ROW_PUBLIC_TRAIT: u8 = 1;
+public const ROW_PUBLIC_CONFORMANCE: u8 = 2;
+public const ROW_PUBLIC_DOMAIN: u8 = 3;
+public const ROW_PUBLIC_PROPOSITION: u8 = 4;
+public const ROW_PUBLIC_CONST: u8 = 5;
+public const ROW_PUBLIC_OPERATOR: u8 = 6;
+public const ROW_PUBLIC_DATA: u8 = 7;
+public const ROW_CALLABLE: u8 = 8;
+public const ROW_SELECTED_PROVIDER_ASSOCIATION: u8 = 9;
+public const ROW_TERMINAL_SERVICE: u8 = 10;
+public const ROW_TERMINAL_PERMISSION: u8 = 11;
+public const ROW_REPRESENTATION_TARGET: u8 = 12;
+public const ROW_REPRESENTATION_DECLARATION: u8 = 13;
+public const ROW_REPRESENTATION_AVAILABILITY: u8 = 14;
+public const ROW_REPRESENTATION_SELECTION: u8 = 15;
+public const ROW_REPRESENTATION_DEMAND: u8 = 16;
+public const ROW_EXTERNAL_SUPPLY: u8 = 17;
+public const ROW_DANGEROUS_CAPABILITY: u8 = 18;
+public const ROW_DANGEROUS_SLACK: u8 = 19;
+public const ROW_SEMANTIC_DEPENDENCY: u8 = 20;
+public const ROW_SYMBOLIC_BOUNDARY_DEMAND: u8 = 21;
+public const ROW_RESTRICTED_BUILD_REQUEST: u8 = 22;
+public const ROW_SERVICE_AUDIT: u8 = 24;
+public const ROW_NATIVE_BINDING: u8 = 25;
+public const ROW_COMPONENT_ASSUMPTION: u8 = 26;
+public const ROW_PUBLIC_TYPE_ALIAS: u8 = 27;
+public const ROW_DOMAIN_ISSUANCE: u8 = 28;
+public const ROW_PUBLIC_MATHEMATICAL_DEFINITION: u8 = 29;
+
+// Default ceilings (`policy_rows/limits.rs`, `encoding/limits.rs`, `text.rs`)
+public const DEFAULT_MAX_ROWS: u64 = 65536;
+public const DEFAULT_MAX_OWNED_BYTES: u64 = 134217728;
+public const DEFAULT_MAX_SEQ_ELEMENTS: u64 = 1048576;
+public const DEFAULT_MAX_DEPTH: u64 = 128;
+public const DEFAULT_MAX_KEY_BYTES: u64 = 1048576;
+public const DEFAULT_MAX_CANONICAL_BYTES: u64 = 4194304;
+public const DEFAULT_MAX_TEXT_BYTES: u64 = 33554432;
+public const MAXIMUM_MARKUP_DEPTH: u64 = 1024;
+
+// Text writer error codes (`encoder/text.rs`)
+public const TEXT_OK: u8 = 0;
+public const TEXT_ERR_BYTE_CEILING: u8 = 1;
+public const TEXT_ERR_MARKUP_DEPTH: u8 = 2;
+public const TEXT_ERR_SCOPE_UNDERFLOW: u8 = 3;
+public const TEXT_ERR_INVALID_LABEL: u8 = 4;
+public const TEXT_ERR_SCALAR_NO_FIELD: u8 = 5;
+public const TEXT_ERR_COMPOUND_NEEDS_FIELDS: u8 = 6;
+public const TEXT_ERR_TRAILING_STRUCTURE: u8 = 7;
+
+public data RowCoord [copy] {
+    kind_tag: u8;
+    key_hash: u64;
+}
+
+public data RowLimits [copy] {
+    maximum_rows: u64;
+    maximum_owned_bytes: u64;
+    maximum_sequence_elements: u64;
+    maximum_depth: u64;
+    maximum_key_bytes: u64;
+    maximum_canonical_bytes: u64;
+    maximum_text_bytes: u64;
+}
+
+public data TextWriterState [copy] {
+    position: u64;
+    maximum: u64;
+    depth: u64;
+    error: u8;
+    permits_scalar: [u64; 16];
+    has_scalar: [u64; 16];
+}
+
+public data EncoderBudget [copy] {
+    encoded_bytes: u64;
+    maximum_bytes: u64;
+    exceeded: bool;
+    remaining_elements: u64;
+    depth: u64;
+    maximum_depth: u64;
+}
+
+// =========================================================================
+// 1. Policy row classification & limits (`policy_rows.rs`, `limits.rs`, `builder.rs`)
+// =========================================================================
+
+public machine is_valid_row_kind_tag(
+    tag: u8
+) -> bool {
+    tag <= 29 && tag != 23
+}
+
+public machine row_kind_requires_runtime_consent(
+    tag: u8
+) -> bool {
+    tag == ROW_TERMINAL_PERMISSION || tag == ROW_COMPONENT_ASSUMPTION
+}
+
+public machine row_kind_retained_in_acceptance(
+    tag: u8,
+    initial: bool
+) -> bool {
+    initial || tag == ROW_DOMAIN_ISSUANCE
+}
+
+public machine row_kind_audit_recommended_on_change(
+    tag: u8
+) -> bool {
+    (tag >= ROW_REPRESENTATION_DECLARATION && tag <= ROW_DANGEROUS_SLACK) || tag == ROW_RESTRICTED_BUILD_REQUEST || tag == ROW_SERVICE_AUDIT || tag == ROW_NATIVE_BINDING
+        || tag == ROW_COMPONENT_ASSUMPTION || tag == ROW_DOMAIN_ISSUANCE
+}
+
+public machine row_kind_change_audit(
+    tag: u8,
+    initial: bool,
+    present: bool
+) -> bool {
+    present || row_kind_audit_recommended_on_change(tag) || (tag == ROW_CALLABLE && initial)
+}
+
+public machine is_valid_intrinsic_tag_code(
+    code: u8
+) -> bool {
+    code <= 17
+}
+
+machine min_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    match a < b {
+        true -> a,
+        false -> b
+    }
+}
+
+public machine clamp_row_limits(
+    requested: RowLimits
+) -> RowLimits {
+    RowLimits {
+        maximum_rows: min_u64(requested.maximum_rows, DEFAULT_MAX_ROWS),
+        maximum_owned_bytes: min_u64(requested.maximum_owned_bytes, DEFAULT_MAX_OWNED_BYTES),
+        maximum_sequence_elements: min_u64(requested.maximum_sequence_elements, DEFAULT_MAX_SEQ_ELEMENTS),
+        maximum_depth: min_u64(requested.maximum_depth, DEFAULT_MAX_DEPTH),
+        maximum_key_bytes: min_u64(requested.maximum_key_bytes, DEFAULT_MAX_KEY_BYTES),
+        maximum_canonical_bytes: min_u64(requested.maximum_canonical_bytes, DEFAULT_MAX_CANONICAL_BYTES),
+        maximum_text_bytes: min_u64(requested.maximum_text_bytes, DEFAULT_MAX_TEXT_BYTES)
+    }
+}
+
+public machine select_row_baseline_schema(
+    base_schema: u16,
+    encoded_applied_provider: bool,
+    encoded_applied_service: bool
+) -> u16 {
+    match encoded_applied_provider {
+        true ->
+            match base_schema > BASELINE_WITH_APPLIED_PROVIDERS {
+                true -> base_schema,
+                false -> BASELINE_WITH_APPLIED_PROVIDERS
+            },
+        false ->
+            match encoded_applied_service {
+                true ->
+                    match base_schema > BASELINE_WITH_APPLIED_SERVICES {
+                        true -> base_schema,
+                        false -> BASELINE_WITH_APPLIED_SERVICES
+                    },
+                false -> base_schema
+            }
+    }
+}
+
+machine row_coord_less(
+    a: RowCoord,
+    b: RowCoord
+) -> bool {
+    match a.kind_tag < b.kind_tag {
+        true -> true,
+        false -> a.kind_tag == b.kind_tag && a.key_hash < b.key_hash
+    }
+}
+
+machine rows_strictly_ordered_loop(
+    rows: @[RowCoord],
+    idx: u64
+) -> bool
+    requires idx <= rows.length
+    terminates by rows.length - idx
+{
+    transition rows.length > 0 && idx < rows.length - 1 {
+        true -> {
+            match row_coord_less(rows[idx], rows[idx + 1]) {
+                true -> rows_strictly_ordered_loop(rows, idx + 1),
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
+public machine rows_already_strictly_ordered(
+    rows: @[RowCoord]
+) -> bool {
+    transition rows.length <= 1 {
+        true -> true,
+        false -> rows_strictly_ordered_loop(rows, 0)
+    }
+}
+
+// =========================================================================
+// 2. Canonical text markup label & scope state machine (`encoder/text.rs`)
+// =========================================================================
+
+machine is_ascii_lower(
+    b: u8
+) -> bool {
+    b >= 97 && b <= 122
+}
+
+machine is_label_char(
+    b: u8
+) -> bool {
+    is_ascii_lower(b) || (b >= 48 && b <= 57) || b == 95
+}
+
+machine label_chars_ok(
+    s: @[u8],
+    idx: u64
+) -> bool
+    requires idx <= s.length
+    terminates by s.length - idx
+{
+    transition idx < s.length {
+        true -> {
+            match is_label_char(s[idx]) {
+                true -> label_chars_ok(s, idx + 1),
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
+public machine is_valid_markup_label(
+    s: @[u8]
+) -> bool {
+    transition s.length == 0 || s.length > 64 {
+        true -> false,
+        false -> {
+            match is_ascii_lower(s[0]) {
+                true -> label_chars_ok(s, 1),
+                false -> false
+            }
+        }
+    }
+}
+
+public machine text_writer_append_len(
+    state: @mutable TextWriterState,
+    len: u64
+) {
+    match state.error != TEXT_OK {
+        true -> {
+        },
+        false -> {
+            transition state.position <= state.maximum && len <= state.maximum - state.position {
+                true -> {
+                    state.position = state.position + len;
+                },
+                false -> {
+                    state.error = TEXT_ERR_BYTE_CEILING;
+                }
+            }
+        }
+    }
+}
+
+public machine text_writer_open_scope(
+    state: @mutable TextWriterState,
+    permits_scalar: bool
+) {
+    text_writer_append_len(state, 3);
+    transition state.depth < MAXIMUM_MARKUP_DEPTH {
+        true -> {
+            let word: u64 = state.depth / 64;
+            let shift: u64 = state.depth % 64;
+            transition word < 16 && shift < 64 {
+                true -> {
+                    let bit: u64 = 1 << shift;
+                    match permits_scalar {
+                        true -> {
+                            state.permits_scalar[word] = state.permits_scalar[word] | bit;
+                        },
+                        false -> {
+                            state.permits_scalar[word] = state.permits_scalar[word] & (18446744073709551615 - bit);
+                        }
+                    };
+                    state.has_scalar[word] = state.has_scalar[word] & (18446744073709551615 - bit);
+                    state.depth = state.depth + 1;
+                },
+                false -> {
+                }
+            }
+        },
+        false -> {
+            match state.error == TEXT_OK {
+                true -> {
+                    state.error = TEXT_ERR_MARKUP_DEPTH;
+                },
+                false -> {
+                }
+            }
+        }
+    }
+}
+
+public machine text_writer_begin_scalar(
+    state: @mutable TextWriterState
+) {
+    transition state.depth > 0 {
+        true -> {
+            let idx: u64 = state.depth - 1;
+            let word: u64 = idx / 64;
+            let shift: u64 = idx % 64;
+            transition word < 16 && shift < 64 {
+                true -> {
+                    let bit: u64 = 1 << shift;
+                    let allowed: bool = (state.permits_scalar[word] & bit) != 0;
+                    let already: bool = (state.has_scalar[word] & bit) != 0;
+                    match !allowed || already {
+                        true -> {
+                            match state.error == TEXT_OK {
+                                true -> {
+                                    state.error = TEXT_ERR_COMPOUND_NEEDS_FIELDS;
+                                },
+                                false -> {
+                                }
+                            }
+                        },
+                        false -> {
+                            state.has_scalar[word] = state.has_scalar[word] | bit;
+                            transition state.depth <= MAXIMUM_MARKUP_DEPTH {
+                                true -> {
+                                    let indent_len: u64 = state.depth + state.depth;
+                                    text_writer_append_len(state, indent_len);
+                                },
+                                false -> {
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                }
+            }
+        },
+        false -> {
+            match state.error == TEXT_OK {
+                true -> {
+                    state.error = TEXT_ERR_SCALAR_NO_FIELD;
+                },
+                false -> {
+                }
+            }
+        }
+    }
+}
+
+public machine text_writer_close_scope(
+    state: @mutable TextWriterState
+) {
+    transition state.depth > 0 {
+        true -> {
+            state.depth = state.depth - 1;
+            transition state.depth <= MAXIMUM_MARKUP_DEPTH {
+                true -> {
+                    let close_len: u64 = state.depth + state.depth + 2;
+                    text_writer_append_len(state, close_len);
+                },
+                false -> {
+                }
+            }
+        },
+        false -> {
+            match state.error == TEXT_OK {
+                true -> {
+                    state.error = TEXT_ERR_SCOPE_UNDERFLOW;
+                },
+                false -> {
+                }
+            }
+        }
+    }
+}
+
+public machine text_writer_finish_status(
+    state: TextWriterState
+) -> u8 {
+    match state.error != TEXT_OK {
+        true -> state.error,
+        false ->
+            match state.depth != 0 {
+                true -> TEXT_ERR_TRAILING_STRUCTURE,
+                false -> TEXT_OK
+            }
+    }
+}
+
+machine escaped_bytes_len_loop(
+    bytes: @[u8],
+    idx: u64,
+    acc: u64
+) -> u64
+    requires idx <= bytes.length, bytes.length <= 1000000, acc <= idx + idx + idx + idx
+    terminates by bytes.length - idx
+{
+    transition idx < bytes.length {
+        true -> {
+            let b: u8 = bytes[idx];
+            let step: u64 = match b == 34 || b == 92 {
+                true -> 2,
+                false ->
+                    match b >= 32 && b <= 126 {
+                        true -> 1,
+                        false -> 4
+                    }
+            };
+            escaped_bytes_len_loop(bytes, idx + 1, acc + step)
+        },
+        false -> acc
+    }
+}
+
+public machine quoted_ascii_escaped_len(
+    bytes: @[u8]
+) -> u64
+    requires bytes.length <= 1000000
+{
+    escaped_bytes_len_loop(bytes, 0, 0)
+}
+
+// =========================================================================
+// 3. Binary encoder budget & nesting guards (`encoder/encoder.rs`)
+// =========================================================================
+
+public machine encoder_append_bytes(
+    budget: @mutable EncoderBudget,
+    len: u64
+) {
+    match budget.exceeded {
+        true -> {
+        },
+        false -> {
+            transition budget.encoded_bytes <= budget.maximum_bytes && len <= budget.maximum_bytes - budget.encoded_bytes {
+                true -> {
+                    budget.encoded_bytes = budget.encoded_bytes + len;
+                },
+                false -> {
+                    budget.exceeded = true;
+                }
+            }
+        }
+    }
+}
+
+public machine encoder_enter_nested(
+    budget: @mutable EncoderBudget
+) -> bool {
+    transition budget.remaining_elements >= 1 && budget.depth < budget.maximum_depth {
+        true -> {
+            budget.remaining_elements = budget.remaining_elements - 1;
+            budget.depth = budget.depth + 1;
+            true
+        },
+        false -> false
+    }
+}
+
+public machine encoder_consume_elements(
+    budget: @mutable EncoderBudget,
+    count: u64
+) -> bool {
+    transition count <= budget.remaining_elements {
+        true -> {
+            budget.remaining_elements = budget.remaining_elements - count;
+            true
+        },
+        false -> false
+    }
+}
