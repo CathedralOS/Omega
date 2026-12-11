@@ -95,17 +95,24 @@ public machine resolve_builtin_type(
         requires length >= 2, length <= 3, start < src.length, length <= src.length - start
         terminates?
     {
-        let prefix: u8 = src[start];
-        let first_digit: u8 = src[start + 1];
-        let final_digit: u8 = src[start + length - 1];
-        transition (prefix == 117 || prefix == 105) && first_digit >= 49 && first_digit <= 57 && final_digit >= 48 && final_digit <= 57 {
+        let first_index: u64 = start + 1;
+        let final_index: u64 = start + (length - 1);
+        transition first_index < src.length && final_index < src.length {
             true -> {
-                let leading_width: u64 = (first_digit - 48) as u64;
-                let width: u64 = match length == 2 {
-                    true -> leading_width,
-                    _ -> leading_width * 10 + ((final_digit - 48) as u64)
-                };
-                |psi|::width_int_tid(prefix == 105, width)
+                let prefix: u8 = src[start];
+                let first_digit: u8 = src[first_index];
+                let final_digit: u8 = src[final_index];
+                transition (prefix == 117 || prefix == 105) && first_digit >= 49 && first_digit <= 57 && final_digit >= 48 && final_digit <= 57 {
+                    true -> {
+                        let leading_width: u64 = (first_digit - 48) as u64;
+                        let width: u64 = match length == 2 {
+                            true -> leading_width,
+                            _ -> leading_width * 10 + ((final_digit - 48) as u64)
+                        };
+                        |psi|::width_int_tid(prefix == 105, width)
+                    },
+                    _ -> |psi|::TY_NONE
+                }
             },
             _ -> |psi|::TY_NONE
         }
