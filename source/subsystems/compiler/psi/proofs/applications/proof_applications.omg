@@ -1539,3 +1539,41 @@ public machine reachability_run(
         }
     }
 }
+
+// Mirrors `ProofApplications::invocation_machines_walk`: retains previously
+// visited applications in `ws` while collecting only newly reached machines,
+// calls, and invocation edges for a new batch of `roots`.
+public machine invocation_walk_step(
+    plan: @ProofApplicationPlan,
+    graph: @ProofCallGraph,
+    ws: @mutable WalkWorkspace,
+    provider_edges: @[ProviderEdge],
+    roots: @[u32]
+)
+    terminates?
+{
+    ws.pending_len = 0u64;
+    ws.machine_len = 0u64;
+    ws.call_len = 0u64;
+    ws.invocation_len = 0u64;
+    push_roots(ws, roots, 0u64);
+    walk_applications(plan, graph, ws, provider_edges);
+
+    machine push_roots(
+        w: @mutable WalkWorkspace,
+        rs: @[u32],
+        i: u64
+    )
+        requires i <= rs.length
+        terminates?
+    {
+        match i < rs.length {
+            true -> {
+                push_pending(w, Application { machine_id: rs[i], bindings: span_empty() });
+                push_roots(w, rs, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
