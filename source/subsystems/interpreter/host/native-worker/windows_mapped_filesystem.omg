@@ -157,15 +157,13 @@ machine normalize_windows_components_loop(
     raw_bytes: @[u8],
     trimmed_end: u64,
     component_start: u64,
-    remaining: u64,
     output_buffer: @mutable [u8],
     output_length: u64
 ) -> WindowsPathNormResult
     requires trimmed_end <= raw_bytes.length
     requires component_start <= trimmed_end
-    requires remaining == trimmed_end - component_start
     requires output_length <= output_buffer.length
-    terminates by remaining
+    terminates by trimmed_end - component_start
 {
     let component_end: u64 = find_next_separator_loop(raw_bytes, trimmed_end, component_start);
     let component_length: u64 = component_end - component_start;
@@ -182,9 +180,8 @@ machine normalize_windows_components_loop(
                             match component_end < trimmed_end {
                                 true -> {
                                     let next_start: u64 = component_end + 1u64;
-                                    let next_rem: u64 = trimmed_end - next_start;
-                                    match next_rem < remaining {
-                                        true -> normalize_windows_components_loop(raw_bytes, trimmed_end, next_start, next_rem, output_buffer, output_length),
+                                    match trimmed_end - next_start < trimmed_end - component_start {
+                                        true -> normalize_windows_components_loop(raw_bytes, trimmed_end, next_start, output_buffer, output_length),
                                         false -> WindowsPathNormResult { error_code: WIN32_ERROR_INVALID_NAME, output_length: 0u64 }
                                     }
                                 },
@@ -215,17 +212,8 @@ machine normalize_windows_components_loop(
                                     match component_end < trimmed_end {
                                         true -> {
                                             let next_start: u64 = component_end + 1u64;
-                                            let next_rem: u64 = trimmed_end - next_start;
-                                            match next_rem < remaining {
-                                                true ->
-                                                    normalize_windows_components_loop(
-                                                        raw_bytes,
-                                                        trimmed_end,
-                                                        next_start,
-                                                        next_rem,
-                                                        output_buffer,
-                                                        next_output_length
-                                                    ),
+                                            match trimmed_end - next_start < trimmed_end - component_start {
+                                                true -> normalize_windows_components_loop(raw_bytes, trimmed_end, next_start, output_buffer, next_output_length),
                                                 false -> WindowsPathNormResult { error_code: WIN32_ERROR_INVALID_NAME, output_length: 0u64 }
                                             }
                                         },
@@ -273,7 +261,7 @@ public machine normalize_windows_guest_path(
                                 },
                                 false -> WindowsPathNormResult { error_code: WIN32_ERROR_INVALID_NAME, output_length: 0u64 }
                             },
-                        false -> normalize_windows_components_loop(raw_bytes, trimmed_end, trimmed_start, trimmed_end - trimmed_start, output_buffer, 0u64)
+                        false -> normalize_windows_components_loop(raw_bytes, trimmed_end, trimmed_start, output_buffer, 0u64)
                     }
                 }
             }
