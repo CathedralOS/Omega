@@ -70,6 +70,7 @@ pub(crate) fn with_builder(
         scaled_loads: false,
         allow_vector128_copy: true,
         avx_vnni: false,
+        x86_wide_compare_exchange: false,
         backings: &backings,
         environment: &environment,
         pending_provenance: SelectedInstructionProvenance::default(),

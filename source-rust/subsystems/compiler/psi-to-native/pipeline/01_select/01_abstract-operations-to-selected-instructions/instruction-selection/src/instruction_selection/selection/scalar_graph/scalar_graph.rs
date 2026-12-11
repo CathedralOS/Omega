@@ -283,6 +283,7 @@ pub(crate) fn select_function(
         scaled_loads: input.scaled_loads,
         allow_vector128_copy: input.allow_vector128_copy,
         avx_vnni: input.avx_vnni,
+        x86_wide_compare_exchange: input.x86_wide_compare_exchange,
         remainder_masks: if input.remainder_mask {
             let mut masks: Vec<_> = source
                 .instructions()
@@ -1384,6 +1385,7 @@ pub(crate) struct Builder<'a> {
     pub(crate) scaled_loads: bool,
     pub(crate) allow_vector128_copy: bool,
     pub(crate) avx_vnni: bool,
+    pub(crate) x86_wide_compare_exchange: bool,
     pub(crate) remainder_masks: Vec<(ValueId, u64)>,
     pub(crate) pending_provenance: SelectedInstructionProvenance,
     pub(crate) required_values:

@@ -38,13 +38,30 @@ shard callbacks sequentially in shard-index order.
 Atomics are dedicated core storage cells, not ordinary integers made implicitly
 atomic. `Atomic<Value>` parameterizes an atomic cell by its resident value type `Value`,
 which must have an admitted hardware atomic scalar carrier (`bool`, `i8`, `i16`,
-`i32`, `i64`, `u8`, `u16`, `u32`, or `u64`), optionally qualified by a domain
-(`Value in Domain`, such as `Atomic<u32 in AtMost<100>>`). `AtomicBool`,
+`i32`, `i64`, `u8`, `u16`, `u32`, `u64`, or unqualified `u128`). Carriers up to
+64 bits may be qualified by a domain (`Value in Domain`, such as
+`Atomic<u32 in AtMost<100>>`). `AtomicBool`,
 `AtomicI8`–`AtomicI64`, and `AtomicU8`–`AtomicU64` are unqualified shorthands
 for `Atomic<bool>`, `Atomic<i8>`–`Atomic<i64>`, and `Atomic<u8>`–`Atomic<u64>`.
 Non-hardware integer widths (such as `u23` or `u69`), aggregates, and other
 non-atomic types reject: arithmetic capability never creates hardware support,
 and Omega never widens a carrier or inserts hidden software locks.
+
+`AtomicU128` is shorthand for `Atomic<u128>`, the dedicated compare-and-exchange
+carrier for an unqualified `u128` resident. It occupies 16 bytes and requires 16-byte alignment wherever it
+is stored, including as a field or an array element.
+`compare_exchange_u128` compares all 128 resident bits with the expected value
+in one event. On success it replaces all 128 bits indivisibly and returns
+`Exchanged`. On mismatch it leaves the resident unchanged and returns
+`Mismatched` with the value observed by that event. The library wrapper uses
+`GlobalOrder` for both success and failure. The carrier admits only decisive
+compare-and-exchange.
+
+Native execution requires a lock-free realization. On x86-64 this uses
+`lock cmpxchg16b` on a deployment that supports it. On AArch64 this uses
+`casp` with the required ordering or an `ldaxp`/`stlxp` retry sequence. A native
+target without an admitted realization rejects the operation. Psi executes the
+full-width comparison and conditional replacement as one sequential step.
 
 Standing invariants over an atomic cell's resident value belong on `Value`'s domain,
 never on an enclosing `data` declaration's `requires` clause:

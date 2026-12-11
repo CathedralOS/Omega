@@ -52,6 +52,10 @@ pub(crate) fn extract_build_settings(
             "AvxFma3" => X86DeploymentClaim::AvxFma3,
             "AvxVnni" => X86DeploymentClaim::AvxVnni,
             "AvxFma3AvxVnni" => X86DeploymentClaim::AvxFma3AvxVnni,
+            "AesNi" => X86DeploymentClaim::AesNi,
+            "ShaNi" => X86DeploymentClaim::ShaNi,
+            "AesNiShaNi" => X86DeploymentClaim::AesNiShaNi,
+            "CompareExchange16Bytes" => X86DeploymentClaim::CompareExchange16Bytes,
             other => {
                 return Err(format!(
                     "Build.x86_deployment_features has unknown X86DeploymentFeatures case `{other}`"

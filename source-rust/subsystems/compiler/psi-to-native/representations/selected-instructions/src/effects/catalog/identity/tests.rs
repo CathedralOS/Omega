@@ -95,6 +95,7 @@ fn keys() -> SelectedConstraintKeys {
             atomic_update: Some(instruction(56)),
             atomic_compare_exchange: Some(instruction(57)),
             atomic_compare_exchange_once: Some(instruction(59)),
+            atomic_compare_exchange_wide: None,
             atomic_bitwise_update: Some(instruction(58)),
             crash: instruction(780),
             privileged_crash: Some(instruction(915)),
@@ -1984,12 +1985,14 @@ fn atomic_family_tags_and_encoded_widths_are_pinned() {
     for (ordinal, form) in crate::AtomicForm::ALL.into_iter().enumerate() {
         assert_eq!(usize::from(form.ordinal()), ordinal);
         let once = matches!(form.operation, crate::AtomicOperation::CompareExchangeOnce);
-        let tag = if once {
+        let tag = if form.width == crate::AtomicWidth::Bits128 {
+            246
+        } else if once {
             u16::from(crate::AtomicForm::ONCE_FAMILY_TAG)
         } else {
             194 + u16::from(form.ordinal())
         };
-        assert!(tag < 230 || tag == 240, "{form:?} {tag}");
+        assert!(tag < 230 || matches!(tag, 240 | 246), "{form:?} {tag}");
         assert_eq!(
             alternative_family_tag(MachineAlternativeFamily::AtomicAccess(form)),
             tag,
@@ -2440,7 +2443,10 @@ fn float_forms_share_one_tag_and_pin_their_payload_ordinals() {
     }
     let dense_atomic = crate::AtomicForm::ALL
         .iter()
-        .filter(|form| !matches!(form.operation, crate::AtomicOperation::CompareExchangeOnce))
+        .filter(|form| {
+            form.width != crate::AtomicWidth::Bits128
+                && !matches!(form.operation, crate::AtomicOperation::CompareExchangeOnce)
+        })
         .map(|form| form.machine_tag())
         .max()
         .unwrap();

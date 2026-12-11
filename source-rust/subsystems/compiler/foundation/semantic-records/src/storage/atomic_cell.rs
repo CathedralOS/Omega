@@ -33,11 +33,17 @@ impl AtomicCellType {
         }
     }
 
+    pub fn is_compare_exchange_only(self) -> bool {
+        matches!(self, Self::Integer(integer)
+            if integer.bits() == Some(128) && integer.sign() == crate::IntegerSign::Unsigned)
+    }
+
     pub fn is_supported(self) -> bool {
         match self.scalar_type() {
             ScalarType::Boolean => true,
             ScalarType::Integer(integer) => {
-                !integer.is_address() && matches!(integer.bits(), Some(8 | 16 | 32 | 64))
+                self.is_compare_exchange_only()
+                    || !integer.is_address() && matches!(integer.bits(), Some(8 | 16 | 32 | 64))
             }
             _ => false,
         }

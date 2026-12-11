@@ -678,6 +678,9 @@ pub(in crate::foundation_validation) fn validate_operation_foundation(
             .ok_or({
                 CodecError::MalformedStructuralFoundation("atomic location is not an atomic cell")
             })?;
+            if !event.supports_cell(cell) {
+                return malformed("atomic event is not admitted for the carrier");
+            }
             let resident = cell.scalar_type();
             let bounded = cell.bounds().is_some();
             if resident_obligation.is_some() != (bounded && event.modifies_resident()) {

@@ -49,4 +49,8 @@ public data X86DeploymentFeatures {
     case AvxFma3;
     case AvxVnni;
     case AvxFma3AvxVnni;
+    case AesNi;
+    case ShaNi;
+    case AesNiShaNi;
+    case CompareExchange16Bytes;
 }

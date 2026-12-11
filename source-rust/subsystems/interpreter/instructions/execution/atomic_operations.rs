@@ -37,6 +37,11 @@ impl TerminalExecution<'_> {
         let (parent, view) =
             self.resolve_live_view_projection(place, prefix, StructuralAccess::SharedBorrow)?;
         let (storage, scalar_type) = self.atomic_cell_storage(&parent, view, endpoint)?;
+        let cell =
+            semantic_vocabulary::AtomicCellType::from_scalar(scalar_type).ok_or(malformed())?;
+        if !event.supports_cell(cell) {
+            return Err(malformed());
+        }
         let operand_ref = |value| {
             self.values
                 .get(&value)

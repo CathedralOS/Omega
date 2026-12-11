@@ -8678,3 +8678,25 @@ public machine main() crashes? Trap {
     );
     assert!(output.status.success(), "{report}");
 }
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn tagged_atomic_u128_matches_psi_and_emits_cmpxchg16b() {
+    let source = include_str!("../../fixtures/synchronization/positive/atomic_u128/main.omg");
+    let scratch = project_source(source);
+    let build_path = scratch.path().join("build.omg");
+    let build = fs::read_to_string(&build_path).unwrap().replacen(
+        "    Build::bind(",
+        "    builder.x86_deployment_features = X86DeploymentFeatures::CompareExchange16Bytes;\n    _ = builder.tests.group::<|app|::WideCompareExchangeChecks::compare>();\n    Build::bind(",
+        1,
+    );
+    fs::write(build_path, build).unwrap();
+    let (emitted, report) = observations::run(
+        &scratch,
+        &["build", "--compare-tests", "--target", "linux_x86_64"],
+        &["build.omg"],
+    );
+    assert!(emitted.status.success(), "{report}");
+    let disassembly = disassemble_linux_x86_64(&scratch.path().join("build/omega-program"));
+    assert!(disassembly.contains("lock cmpxchg16b"), "{disassembly}");
+}

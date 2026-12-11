@@ -176,6 +176,7 @@ fn scalar_identity_survives_names_qualifications_and_atomic_wrappers() {
         BuiltinTypeAtom::AtomicBool,
         BuiltinTypeAtom::AtomicU32,
         BuiltinTypeAtom::AtomicU64,
+        BuiltinTypeAtom::AtomicU128,
     ] {
         let symbol = symbols.builtin_atom_symbol(atom).unwrap();
         if atom.is_atomic() {

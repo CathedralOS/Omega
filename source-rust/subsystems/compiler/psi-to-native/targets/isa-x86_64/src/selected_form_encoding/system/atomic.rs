@@ -10,7 +10,7 @@ pub(crate) fn footprint(
     operands: &[RegisterViewId],
 ) -> X86_64SelectedFormFootprint {
     X86_64SelectedFormFootprint {
-        register_reads: operands[..usize::from(form.operation.input_count())].to_vec(),
+        register_reads: operands[..usize::from(form.input_count())].to_vec(),
         register_writes: form
             .output_operands()
             .map(|output| operands[usize::from(output)])
@@ -26,6 +26,7 @@ const fn bits_of(width: AtomicWidth) -> u16 {
         AtomicWidth::Bits16 => 16,
         AtomicWidth::Bits32 => 32,
         AtomicWidth::Bits64 => 64,
+        AtomicWidth::Bits128 => 128,
     }
 }
 
@@ -99,6 +100,19 @@ fn append_atomic_load(bytes: &mut Vec<u8>, bits: u16, dst: u8, base: u8) {
 
 pub(crate) fn encode(form: AtomicForm, regs: &[u8]) -> Result<Vec<u8>, Error> {
     validate_registers(form, regs)?;
+    if form.width == AtomicWidth::Bits128 {
+        if form != AtomicForm::WIDE_COMPARE_EXCHANGE
+            || regs[1..5] != [0, 2, 3, 1]
+            || regs[1..5].contains(&regs[0])
+        {
+            return Err(Error::EncodedFormMismatch);
+        }
+        let mut bytes = vec![0xf0, rex(true, 0, 0, regs[0]), 0x0f, 0xc7];
+        append_mem_modrm(&mut bytes, 1, regs[0]);
+        rr64(&mut bytes, 0x89, 0, regs[5]);
+        rr64(&mut bytes, 0x89, 2, regs[6]);
+        return Ok(bytes);
+    }
     let bits = bits_of(form.width);
     let base = regs[0];
     let capacity = match form.operation {

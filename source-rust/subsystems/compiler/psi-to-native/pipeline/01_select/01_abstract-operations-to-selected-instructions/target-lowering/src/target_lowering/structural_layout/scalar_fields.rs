@@ -11,9 +11,14 @@ pub(crate) fn static_atomic_geometry(
     declarations: &StructuralLayouts<'_>,
 ) -> Result<(u32, u32), LoweringError> {
     let invalid = || LoweringError::UnknownStructuralType(root);
-    terminal_semantics::atomic_cell_type(declarations.values().copied(), root, path)
+    let cell = terminal_semantics::atomic_cell_type(declarations.values().copied(), root, path)
         .filter(|cell| cell.scalar_type() == expected)
         .ok_or_else(invalid)?;
+    if cell.is_compare_exchange_only()
+        && declarations.shape(root).map_err(|_| invalid())?.alignment < 16
+    {
+        return Err(invalid());
+    }
     if let Some((terminal_psi::StructuralPathSegment::Field(_), prefix)) = path.split_last() {
         let field = terminal_semantics::runtime_structural_field(
             declarations.values().copied(),

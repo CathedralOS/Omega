@@ -738,6 +738,11 @@ fn exhaustive_families_encode_validate_and_reject_corruptions() {
             variant: 0,
         };
         let names: &[&str] = match form.operation {
+            AtomicOperation::CompareExchange
+                if form.width == selected_instructions::AtomicWidth::Bits128 =>
+            {
+                &["r12", "rax", "rdx", "rbx", "rcx", "r14", "r15"]
+            }
             AtomicOperation::Load | AtomicOperation::Store => &["r12", "r15"],
             AtomicOperation::CompareExchange => &["r12", "rax", "r13", "r15"],
             AtomicOperation::CompareExchangeOnce => &["r12", "rax", "r13", "r14", "r15"],

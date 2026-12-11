@@ -154,6 +154,11 @@ impl WasmLayouts {
     ) -> (u64, u64) {
         use terminal_psi::StructuralFieldType;
         match ft {
+            StructuralFieldType::Atomic(ScalarType::Integer(integer))
+                if integer.bits() == Some(128) =>
+            {
+                (16, 16)
+            }
             StructuralFieldType::Scalar(s) | StructuralFieldType::Atomic(s) => {
                 self.scalar_size_align(*s)
             }
@@ -238,7 +243,11 @@ impl WasmLayouts {
             }
             StructuralTypeShape::AtomicCell(cell) => {
                 let scalar = cell.scalar_type();
-                let (size, align) = self.scalar_size_align(scalar);
+                let (size, align) = if cell.is_compare_exchange_only() {
+                    (16, 16)
+                } else {
+                    self.scalar_size_align(scalar)
+                };
                 WasmTypeLayout {
                     id: decl.id,
                     size,

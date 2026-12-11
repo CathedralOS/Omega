@@ -1412,6 +1412,22 @@ pub fn x86_64_register_constraint_catalog(
         implicit_defs: Vec::new(),
         clobbers: units(&["rax", "condition_flags"]),
     });
+    constraints.push(RegisterInstructionConstraint {
+        id: RegisterConstraintId(0),
+        key: crate::X86_64_ATOMIC_COMPARE_EXCHANGE_WIDE,
+        operands: vec![
+            allocatable(0, Access::Use, GPR64),
+            fixed(1, Access::Use, "rax"),
+            fixed(2, Access::Use, "rdx"),
+            fixed(3, Access::Use, "rbx"),
+            fixed(4, Access::Use, "rcx"),
+            super::early_clobber(allocatable(5, Access::Def, GPR64)),
+            super::early_clobber(allocatable(6, Access::Def, GPR64)),
+        ],
+        implicit_uses: Vec::new(),
+        implicit_defs: Vec::new(),
+        clobbers: units(&["rax", "rdx", "condition_flags"]),
+    });
     for (key, outputs) in [
         (X86_64_ATOMIC_COMPARE_EXCHANGE, 1),
         (crate::X86_64_ATOMIC_COMPARE_EXCHANGE_ONCE, 2),

@@ -463,6 +463,8 @@ pub const X86_64_ATOMIC_BITWISE_UPDATE: Key = Key::instruction(747);
 pub const X86_64_ATOMIC_COMPARE_EXCHANGE: Key = Key::instruction(74);
 
 pub const X86_64_ATOMIC_COMPARE_EXCHANGE_ONCE: Key = Key::instruction(810);
+pub const X86_64_ATOMIC_COMPARE_EXCHANGE_WIDE: register_model::RegisterConstraintKey =
+    register_model::RegisterConstraintKey::instruction(1998);
 
 pub const X86_64_MULTIPLY_I64: Key = Key::instruction(61);
 
@@ -482,7 +484,7 @@ pub const X86_64_COMPARE_I64_IMMEDIATE: Key = Key::instruction(10);
 
 pub const X86_64_JUMP: Key = Key::instruction(9);
 
-pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 427] = [
+pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 428] = [
     X86_64_PACKED_CLMUL_XOR_U64X2_REG,
     X86_64_PACKED_CONCAT_U8X8_REG,
     X86_64_PACKED_BIT_SELECT_I16X8_REG,
@@ -807,6 +809,7 @@ pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 427] = [
     X86_64_ATOMIC_UPDATE,
     X86_64_ATOMIC_COMPARE_EXCHANGE,
     X86_64_ATOMIC_COMPARE_EXCHANGE_ONCE,
+    X86_64_ATOMIC_COMPARE_EXCHANGE_WIDE,
     X86_64_LOAD64,
     X86_64_STORE64,
     X86_64_FRAME_ADDRESS,

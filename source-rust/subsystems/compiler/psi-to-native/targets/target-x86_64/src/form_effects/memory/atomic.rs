@@ -21,7 +21,9 @@ pub fn effects(form: AtomicForm) -> MachineEncodedEffects {
             form,
         },
         trap: MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
-        implicit_unit_clobbers: if clobbers_rax {
+        implicit_unit_clobbers: if form.width == selected_instructions::AtomicWidth::Bits128 {
+            cached.wide_compare_exchange_clobbers.to_vec()
+        } else if clobbers_rax {
             cached.rax_cond_flags.to_vec()
         } else if writes_rflags(form.operation) {
             cached.condition_flags.to_vec()
@@ -29,7 +31,7 @@ pub fn effects(form: AtomicForm) -> MachineEncodedEffects {
             Vec::new()
         },
         ..MachineEncodedEffects::fallthrough_v1(
-            (0..form.operation.input_count()).collect(),
+            (0..form.input_count()).collect(),
             form.output_operands().collect(),
         )
     };

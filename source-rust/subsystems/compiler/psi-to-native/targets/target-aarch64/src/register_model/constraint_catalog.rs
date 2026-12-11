@@ -2515,6 +2515,17 @@ pub fn aarch64_register_constraint_catalog(
             },
         });
     }
+    constraints.push(RegisterInstructionConstraint {
+        id: RegisterConstraintId(0),
+        key: crate::AARCH64_ATOMIC_COMPARE_EXCHANGE_WIDE,
+        operands: (0..5)
+            .map(|operand| allocatable(operand, RegisterOperandAccess::Use, GPR64))
+            .chain((5..7).map(early_def))
+            .collect(),
+        implicit_uses: Vec::new(),
+        implicit_defs: Vec::new(),
+        clobbers: units(&["x16", "x17", "nzcv"]),
+    });
     for (key, names, comparison) in [
         (
             crate::AARCH64_ATOMIC_UPDATE,

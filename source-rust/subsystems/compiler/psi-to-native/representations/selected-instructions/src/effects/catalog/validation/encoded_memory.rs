@@ -475,7 +475,7 @@ pub(super) fn validate_encoded_memory_and_stack(
                 .external_operand_reads
                 .iter()
                 .copied()
-                .eq(0..form.operation.input_count())
+                .eq(0..form.input_count())
             && encoded
                 .external_operand_writes
                 .iter()
@@ -495,8 +495,7 @@ pub(super) fn validate_encoded_memory_and_stack(
                                 || (encoded.control
                                     == MachineEncodedControlEffect::AtomicRetryUntilCommitV1
                                     && operand.fixed_view.is_some()
-                                    && constraint.operands
-                                        [..usize::from(form.operation.input_count())]
+                                    && constraint.operands[..usize::from(form.input_count())]
                                         .iter()
                                         .all(|input| {
                                             input.fixed_view.is_some()

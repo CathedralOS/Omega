@@ -40,6 +40,7 @@ pub(crate) struct BoundExecutionPlan<'input> {
     pub(crate) remainder_mask: bool,
     pub(crate) scaled_loads: bool,
     pub(crate) avx_vnni: bool,
+    pub(crate) x86_wide_compare_exchange: bool,
     pub(crate) allow_vector128_copy: bool,
     pub(crate) allow_opportunistic_vector_registers: bool,
 }
@@ -73,6 +74,7 @@ impl<'input> BoundExecutionPlan<'input> {
             remainder_mask: false,
             scaled_loads: false,
             avx_vnni: false,
+            x86_wide_compare_exchange: false,
             allow_vector128_copy: true,
             allow_opportunistic_vector_registers: true,
         })

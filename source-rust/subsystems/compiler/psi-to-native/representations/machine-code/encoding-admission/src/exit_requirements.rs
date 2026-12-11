@@ -874,7 +874,7 @@ fn validate_non_return_effects(
                     .external_operand_reads
                     .iter()
                     .copied()
-                    .eq(0..form.operation.input_count())
+                    .eq(0..form.input_count())
                 && effects
                     .external_operand_writes
                     .iter()
