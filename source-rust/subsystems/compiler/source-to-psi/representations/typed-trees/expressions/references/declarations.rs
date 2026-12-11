@@ -41,6 +41,7 @@ pub(super) fn collect_computation_declaration_units(
         + program.machine_token_bindings().len()
         + domain_op_count
         + program.domain_definitions().len()
+        + program.applied_domain_applications.iter().len()
         + program.wire_schemas().len()
         + program.machines().len();
     let mut entries = Vec::with_capacity(capacity);
