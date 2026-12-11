@@ -1366,23 +1366,18 @@ impl Projection {
             .ok_or("captured storage window is not a finite structural path")
     }
 
-    /// An exported element selector has lost its runtime coordinate, while its
-    /// captured origin remains bounded by the enclosing array or view and any
-    /// trailing inline field or case selection stays exact.
-    pub(crate) fn captured_element_bound_path(
+    fn validate_captured_element_steps(
         &self,
         mut position_exists: impl FnMut(Position) -> bool,
-    ) -> Option<Vec<terminal_psi::ReferenceOriginProjection>> {
+    ) -> Option<()> {
         if self.indirect
             || self.native_enclosing_storage
             || self.within_region_enclosing_storage
             || self.resident_extent_view
-            || self.window.is_some()
         {
             return None;
         }
-        let steps = self.address.as_ref()?;
-        for step in steps {
+        for step in self.address.as_ref()? {
             match step {
                 AddressStep::Path(segments, at) => {
                     if segments
@@ -1406,7 +1401,32 @@ impl Projection {
                 AddressStep::ErasedElement { captured: false } => return None,
             }
         }
+        Some(())
+    }
+
+    /// An exported element selector has lost its runtime coordinate, while its
+    /// captured origin remains bounded by the enclosing array or view and any
+    /// trailing inline field or case selection stays exact.
+    pub(crate) fn captured_element_bound_path(
+        &self,
+        position_exists: impl FnMut(Position) -> bool,
+    ) -> Option<Vec<terminal_psi::ReferenceOriginProjection>> {
+        if self.window.is_some() {
+            return None;
+        }
+        self.validate_captured_element_steps(position_exists)?;
         self.origin_path_with(|_, _| None)
+    }
+
+    /// A captured slice over an indexed element or nested field stays within
+    /// the enclosing array, byte sequence, or view before the trailing window.
+    pub(crate) fn captured_window_element_bound_path(
+        &self,
+        position_exists: impl FnMut(Position) -> bool,
+    ) -> Option<Vec<terminal_psi::ReferenceOriginProjection>> {
+        self.validate_captured_element_steps(position_exists)?;
+        let (path, has_trailing_window) = self.origin_path_parts_with(|_, _| None)?;
+        has_trailing_window.then_some(path)
     }
 
     /// A checked fixed array supplies its declared length. Each subsequent
@@ -2092,6 +2112,14 @@ impl Projection {
         &self,
         known_unsigned: impl Fn(Position, ValueId) -> Option<u64>,
     ) -> Option<Vec<terminal_psi::ReferenceOriginProjection>> {
+        let (result, has_trailing_window) = self.origin_path_parts_with(known_unsigned)?;
+        (!has_trailing_window).then_some(result)
+    }
+
+    fn origin_path_parts_with(
+        &self,
+        known_unsigned: impl Fn(Position, ValueId) -> Option<u64>,
+    ) -> Option<(Vec<terminal_psi::ReferenceOriginProjection>, bool)> {
         use terminal_psi::ReferenceOriginProjection::{Element, Exact};
         if self.indirect {
             return None;
@@ -2194,7 +2222,7 @@ impl Projection {
                 }
             }
         }
-        window.is_none().then_some(result)
+        Some((result, window.is_some()))
     }
 
     pub fn then(&self, suffix: &Self) -> Self {

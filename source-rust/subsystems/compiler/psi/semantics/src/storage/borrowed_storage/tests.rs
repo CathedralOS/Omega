@@ -782,3 +782,72 @@ fn window_presentation_input_path_requires_plain_owned_array_elements() {
         None
     );
 }
+
+#[test]
+fn captured_window_element_bound_path_bounds_indexed_element_prefix_before_trailing_windows() {
+    use terminal_psi::ReferenceOriginProjection::{Element, Exact};
+
+    let at = (semantic_vocabulary::BlockId::new(1).unwrap(), 0);
+    let other_at = (semantic_vocabulary::BlockId::new(2).unwrap(), 0);
+    let (start, end) = (ValueId::new(1).unwrap(), ValueId::new(2).unwrap());
+    let index = StructuralPathSegment::RuntimeIndex {
+        index: ValueId::new(3).unwrap(),
+        obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),
+    };
+    let field_a = StructuralPathSegment::Field(TerminalIdentityIndex(7));
+    let field_v = StructuralPathSegment::Field(TerminalIdentityIndex(8));
+
+    // Positive: runtime-indexed element -> nested field -> trailing erased window.
+    let runtime_then_erased_window = Projection::new(std::slice::from_ref(&index))
+        .at(at)
+        .then(&Projection::new(&[field_a.clone(), field_v.clone()]))
+        .then(&Projection::window(start, end, at).without_runtime_coordinates());
+    assert_eq!(
+        runtime_then_erased_window.captured_window_element_bound_path(|p| p == at),
+        Some(vec![Element, Exact(field_a.clone()), Exact(field_v.clone())])
+    );
+
+    // Positive: captured erased element -> nested field -> trailing live window.
+    let erased_elem_then_window = Projection::new(std::slice::from_ref(&index))
+        .at(at)
+        .without_runtime_coordinates_with(|_| None, |p| p == at)
+        .then(&Projection::new(&[field_a.clone(), field_v.clone()]))
+        .then(&Projection::window(start, end, at));
+    assert_eq!(
+        erased_elem_then_window.captured_window_element_bound_path(|p| p == at),
+        Some(vec![Element, Exact(field_a.clone()), Exact(field_v.clone())])
+    );
+
+    // Negative: stale capture position is refused.
+    assert_eq!(
+        runtime_then_erased_window.captured_window_element_bound_path(|p| p == other_at),
+        None
+    );
+
+    // Negative: no trailing window returns None (handled by captured_element_bound_path).
+    let no_window = Projection::new(std::slice::from_ref(&index))
+        .at(at)
+        .then(&Projection::new(&[field_a.clone(), field_v.clone()]));
+    assert_eq!(
+        no_window.captured_window_element_bound_path(|p| p == at),
+        None
+    );
+
+    // Negative: field projection after a window is refused.
+    let field_after_window = runtime_then_erased_window.then(&Projection::new(&[field_a.clone()]));
+    assert_eq!(
+        field_after_window.captured_window_element_bound_path(|p| p == at),
+        None
+    );
+
+    // Negative: uncaptured erased element is refused.
+    let uncaptured = Projection::new(std::slice::from_ref(&index))
+        .without_runtime_coordinates()
+        .then(&Projection::new(&[field_a, field_v]))
+        .then(&Projection::window(start, end, at));
+    assert_eq!(
+        uncaptured.captured_window_element_bound_path(|p| p == at),
+        None
+    );
+}
+

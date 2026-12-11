@@ -863,10 +863,36 @@ impl DescriptorContentsQuery {
                 return Some(query);
             }
         }
-        let input = projection
+        let array = if let Some(input) = projection
             .enclosing_window_input_path(&mut position_exists)
-            .or_else(|| projection.window_presentation_input_path(index, &mut position_exists))?;
-        let array = self.projected(index, root_type, &Projection::new(input), through_contents)?;
+            .or_else(|| projection.window_presentation_input_path(index, &mut position_exists))
+        {
+            self.projected(index, root_type, &Projection::new(input), through_contents)?
+        } else if let Some(origin_path) =
+            projection.captured_window_element_bound_path(&mut position_exists)
+        {
+            let mut query = self.clone();
+            let mut selected = self.selected_type_indexed(index, root_type)??;
+            if through_contents
+                && let StructuralTypeShape::Reference { referent, .. } = index.find(selected)?.shape
+            {
+                query.steps.push(DescriptorContentsStep::Address(
+                    DescriptorPathSegment::Referent,
+                ));
+                selected = referent;
+            }
+            let suffix = descriptor_contents_query_for_origin_path(
+                index.types(),
+                self.root,
+                selected,
+                &origin_path,
+            )?;
+            query.steps.extend(suffix.steps);
+            query.validate_indexed(index, root_type)?;
+            query
+        } else {
+            return None;
+        };
         let ty = array.selected_type_indexed(index, root_type)??;
         match index.find(ty)?.shape {
             StructuralTypeShape::FixedArray { .. }
