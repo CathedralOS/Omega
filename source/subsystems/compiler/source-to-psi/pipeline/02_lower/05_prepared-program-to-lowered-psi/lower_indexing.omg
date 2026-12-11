@@ -7832,13 +7832,49 @@ machine lower_content_identity(
         }
     };
     ir.erased_mode = saved_erasure;
-    transition predicate_value > 0 && right_term.next_token < 4095 {
-        true -> |lcor|::ExprResult {
+    let call_site_rp: u64 = match predicate_value == 0 && subst_call_args > 0 {
+        true -> skip_call_site_content_args(tokens, argument_token, 0),
+        _ -> 0
+    };
+    let call_site_true: u64 = match call_site_rp > 0 && call_site_rp < 4095 {
+        true -> |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, |psi|::TY_BOOL, 0, 0, 1, position, ir),
+        _ -> 0
+    };
+    transition {
+        predicate_value > 0 && right_term.next_token < 4095 ->
+            |lcor|::ExprResult {
                 val_id: predicate_value,
                 type_id: |psi|::TY_BOOL,
                 next_tok: right_term.next_token + 1
             },
+        call_site_true > 0 && call_site_rp < 4095 -> |lcor|::ExprResult {
+                val_id: call_site_true,
+                type_id: |psi|::TY_BOOL,
+                next_tok: call_site_rp + 1
+            },
         _ -> |lcor|::err_expr_d(ir, 112, position)
+    }
+
+    machine skip_call_site_content_args(
+        tokens: @|lex|::SmallTokenStream,
+        cursor: u64,
+        depth: u64
+    ) -> u64
+        terminates?
+    {
+        transition cursor < 4094 && cursor <= tokens.count {
+            true -> {
+                let kind: u16 = |lcor|::ctok_kind(tokens, cursor);
+                transition {
+                    kind == |lex|::TOK_EOF -> 0,
+                    kind == |lex|::TOK_LPAREN && depth < 32 -> skip_call_site_content_args(tokens, cursor + 1, depth + 1),
+                    kind == |lex|::TOK_RPAREN && depth == 0 -> cursor,
+                    kind == |lex|::TOK_RPAREN && depth > 0 -> skip_call_site_content_args(tokens, cursor + 1, depth - 1),
+                    _ -> skip_call_site_content_args(tokens, cursor + 1, depth)
+                }
+            },
+            _ -> 0
+        }
     }
 
     machine emit_counted_identity(
