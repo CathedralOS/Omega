@@ -71,16 +71,29 @@ impl Program<'_> {
         }
         self.visible_to(id, declaration.symbol)?;
         self.direct_selection(id, call.target, call.selection, call.binding)?;
-        let (formal_types, return_type) = if declaration.symbol != template_symbol {
+        let expected_arity = match primitive {
+            CollectionPrimitive::ArrayView | CollectionPrimitive::ArrayViewMut => 1,
+            CollectionPrimitive::Read
+            | CollectionPrimitive::Borrow
+            | CollectionPrimitive::BorrowMut
+            | CollectionPrimitive::ReadArray
+            | CollectionPrimitive::BorrowArray
+            | CollectionPrimitive::BorrowArrayMut => 2,
+            CollectionPrimitive::Write
+            | CollectionPrimitive::Range
+            | CollectionPrimitive::RangeMut
+            | CollectionPrimitive::WriteArray => 3,
+        };
+        let mut formal_types = [crate::source_state::types::TypeReferenceHandle::invalid(); 3];
+        let (formal_count, return_type) = if declaration.symbol != template_symbol {
             let (_, entry_state) = self.declaration(id, declaration.symbol)?;
-            (
-                typed
-                    .state_parameters(entry_state)
-                    .iter()
-                    .map(|parameter| parameter.type_reference)
-                    .collect::<Vec<_>>(),
-                entry_state.return_type,
-            )
+            let params = typed.state_parameters(entry_state);
+            if params.len() == expected_arity {
+                for (slot, parameter) in formal_types.iter_mut().zip(params.iter()) {
+                    *slot = parameter.type_reference;
+                }
+            }
+            (params.len(), entry_state.return_type)
         } else {
             let header = typed
                 .bodyless_callable_signature(call.application, call.target)
@@ -98,29 +111,15 @@ impl Program<'_> {
                     "core indexing operands belong to another application",
                 ));
             }
-            (
-                typed
-                    .state_signature_parameters(header)
-                    .iter()
-                    .map(|parameter| parameter.type_reference)
-                    .collect::<Vec<_>>(),
-                header.return_type,
-            )
+            let params = typed.state_signature_parameters(header);
+            if params.len() == expected_arity {
+                for (slot, parameter) in formal_types.iter_mut().zip(params.iter()) {
+                    *slot = parameter.type_reference;
+                }
+            }
+            (params.len(), header.return_type)
         };
-        let expected_arity = match primitive {
-            CollectionPrimitive::ArrayView | CollectionPrimitive::ArrayViewMut => 1,
-            CollectionPrimitive::Read
-            | CollectionPrimitive::Borrow
-            | CollectionPrimitive::BorrowMut
-            | CollectionPrimitive::ReadArray
-            | CollectionPrimitive::BorrowArray
-            | CollectionPrimitive::BorrowArrayMut => 2,
-            CollectionPrimitive::Write
-            | CollectionPrimitive::Range
-            | CollectionPrimitive::RangeMut
-            | CollectionPrimitive::WriteArray => 3,
-        };
-        if formal_types.len() != expected_arity || call.arguments.len() != expected_arity {
+        if formal_count != expected_arity || call.arguments.len() != expected_arity {
             return Err(crate::reject(
                 id,
                 source,
@@ -229,9 +228,14 @@ impl Program<'_> {
                         base_type.regions(),
                         false,
                     )?;
-                    let mut tuple = self.region_tuple(regions).to_vec();
-                    tuple.extend_from_slice(self.region_tuple(elements));
-                    regions = self.intern_regions(tuple);
+                    let elem_tuple = self.region_tuple(elements);
+                    if !elem_tuple.is_empty() {
+                        let base_tuple = self.region_tuple(regions);
+                        let mut tuple = Vec::with_capacity(base_tuple.len() + elem_tuple.len());
+                        tuple.extend_from_slice(base_tuple);
+                        tuple.extend_from_slice(elem_tuple);
+                        regions = self.intern_regions(tuple);
+                    }
                 }
                 let result_vt =
                     ValueType::Record(result_row, crate::body::Qualification::NONE, regions);
@@ -287,44 +291,63 @@ impl Program<'_> {
                 } else {
                     StructuralAccess::SharedBorrow
                 };
-                let base_matches_result = self.data_type(id, backing_row)?.shape
-                    == self.data_type(id, result_row)?.shape
-                    && (desired_access == StructuralAccess::SharedBorrow
-                        || self.data_type(id, backing_row)?.is_copyable());
+                let (
+                    base_matches_result,
+                    backing_elem,
+                    backing_is_borrowed_bytes,
+                    result_is_element_view,
+                ) = {
+                    let backing_data = self.data_type(id, backing_row)?;
+                    let result_data = self.data_type(id, result_row)?;
+                    let matches = backing_data.shape == result_data.shape
+                        && (desired_access == StructuralAccess::SharedBorrow
+                            || backing_data.is_copyable());
+                    let (elem, borrowed_bytes) = match backing_data.shape {
+                        StorageShape::ElementView { element, .. } => (Some(element), false),
+                        StorageShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                            ..
+                        }) => (None, true),
+                        _ => (None, false),
+                    };
+                    (
+                        matches,
+                        elem,
+                        borrowed_bytes,
+                        matches!(result_data.shape, StorageShape::ElementView { .. }),
+                    )
+                };
                 let subslice_base = if base_matches_result {
                     base
                 } else {
                     // Reborrow mutable or formal descriptors into a fresh
                     // descriptor of the result's exact access before subslicing.
-                    let element = match self.data_type(id, backing_row)?.shape {
-                        StorageShape::ElementView { element, .. } => element,
-                        StorageShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
-                            ..
-                        }) => {
-                            let elem_ref = self.byte_view_element_type(id, backing_row)?;
-                            let val = self.value_type(id, elem_ref)?;
-                            self.storage_type(id, elem_ref, val)?
-                        }
-                        _ => {
-                            return Err(foreign(
-                                "core range operand is not a readable slice descriptor",
-                            ));
-                        }
+                    let element = if let Some(element) = backing_elem {
+                        element
+                    } else if backing_is_borrowed_bytes {
+                        let elem_ref = self.byte_view_element_type(id, backing_row)?;
+                        let val = self.value_type(id, elem_ref)?;
+                        self.storage_type(id, elem_ref, val)?
+                    } else {
+                        return Err(foreign(
+                            "core range operand is not a readable slice descriptor",
+                        ));
                     };
                     let mut regions = self.formed_loan_regions(id, slots, &base)?;
-                    if matches!(
-                        self.data_type(id, result_row)?.shape,
-                        StorageShape::ElementView { .. }
-                    ) {
+                    if result_is_element_view {
                         let elements = self.collection_element_regions(
                             id,
                             backing_row,
                             base_type.regions(),
                             self.direct_element_view_formal(slots, &base),
                         )?;
-                        let mut tuple = self.region_tuple(regions).to_vec();
-                        tuple.extend_from_slice(self.region_tuple(elements));
-                        regions = self.intern_regions(tuple);
+                        let elem_tuple = self.region_tuple(elements);
+                        if !elem_tuple.is_empty() {
+                            let base_tuple = self.region_tuple(regions);
+                            let mut tuple = Vec::with_capacity(base_tuple.len() + elem_tuple.len());
+                            tuple.extend_from_slice(base_tuple);
+                            tuple.extend_from_slice(elem_tuple);
+                            regions = self.intern_regions(tuple);
+                        }
                     }
                     Expression {
                         call_context: None,
