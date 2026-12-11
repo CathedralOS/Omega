@@ -19,11 +19,13 @@ use semantic_vocabulary::ProgramEntrySourceCatalog;
 use source_text::SourceSpan;
 use symbols::SymbolHandle;
 
+type MemberOwnerKey = (u32, u32, usize, usize, usize);
+
 /// Typed Product declarations available to a suspended Build query.
 #[derive(Clone)]
 pub struct ProductDeclarations {
     pub(in crate::driver) typed: std::sync::Arc<TypedTrees>,
-    member_owners: std::collections::HashMap<(SymbolHandle, SourceSpan), Vec<PreparedMemberOwner>>,
+    member_owners: Vec<(MemberOwnerKey, Vec<PreparedMemberOwner>)>,
 }
 
 /// A repeated query at the same authored site reuses its exact prepared
@@ -391,13 +393,25 @@ impl ProductDeclarations {
                 "an applied Product member lost the source correspondence of an argument".into(),
             );
         }
-        let owners_at_occurrence = self.member_owners.entry((author, occurrence)).or_default();
-        if let Some(prepared) = owners_at_occurrence
-            .iter()
-            .find(|prepared| prepared.graph == graph && prepared.environment == environment)
-        {
-            return Ok(Some(prepared.owner));
-        }
+        let key = (
+            author.arena_index(),
+            author.generation(),
+            occurrence.source_id.0,
+            occurrence.span.start,
+            occurrence.span.end,
+        );
+        let slot =
+            match self.member_owners.binary_search_by_key(&key, |(k, _)| *k) {
+                Ok(index) => {
+                    if let Some(prepared) = self.member_owners[index].1.iter().find(|prepared| {
+                        prepared.graph == graph && prepared.environment == environment
+                    }) {
+                        return Ok(Some(prepared.owner));
+                    }
+                    Ok(index)
+                }
+                Err(index) => Err(index),
+            };
         let owner = crate::source_state::product_operand::formation::prepare_member_owner(
             std::sync::Arc::make_mut(&mut self.typed),
             &graph,
@@ -405,11 +419,15 @@ impl ProductDeclarations {
             author,
             occurrence,
         )?;
-        owners_at_occurrence.push(PreparedMemberOwner {
+        let prepared = PreparedMemberOwner {
             graph,
             environment,
             owner,
-        });
+        };
+        match slot {
+            Ok(index) => self.member_owners[index].1.push(prepared),
+            Err(index) => self.member_owners.insert(index, (key, vec![prepared])),
+        }
         Ok(Some(owner))
     }
 

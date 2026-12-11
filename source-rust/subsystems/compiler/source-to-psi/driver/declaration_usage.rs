@@ -10,18 +10,34 @@ use crate::source_state::visibility::declaration_visibility;
 use diagnostics::{Diagnostic, ResolvedSourceLocation};
 use semantic_vocabulary::PackageKeyIdentity;
 use source_provenance::DependencyScope;
-use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
+use std::{path::PathBuf, sync::Arc};
 use symbols::{SymbolHandle, SymbolKind};
+
+type AdvisoryIdentity = (PathBuf, usize, Arc<str>);
+
+fn upsert_sorted<V>(
+    entries: &mut Vec<(AdvisoryIdentity, V)>,
+    identity: AdvisoryIdentity,
+    default: impl FnOnce() -> V,
+) -> &mut V {
+    match entries.binary_search_by(|(existing, _)| existing.cmp(&identity)) {
+        Ok(index) => &mut entries[index].1,
+        Err(index) => {
+            entries.insert(index, (identity, default()));
+            &mut entries[index].1
+        }
+    }
+}
 
 /// The same captured file may be checked under Build and Product scopes or across
 /// multiple targets. Its path, start byte and source contents identify the authored
 /// declaration across those stages, matching `FileImportAdvisories`.
 #[derive(Clone, Default)]
 pub struct DeclarationUsageAdvisories(
-    BTreeMap<(PathBuf, usize, Arc<str>), (&'static str, String, bool)>,
+    Vec<(AdvisoryIdentity, (&'static str, String, bool))>,
     /// Each own-package admission claim, by the same identity, and whether a
     /// root grant of some stage accepts it.
-    BTreeMap<(PathBuf, usize, Arc<str>), (String, bool)>,
+    Vec<(AdvisoryIdentity, (String, bool))>,
 );
 
 impl DeclarationUsageAdvisories {
@@ -122,10 +138,7 @@ impl DeclarationUsageAdvisories {
         for (symbol, kind_label, identity) in candidates {
             let name = program.symbols.name(symbol).to_owned();
             let seen = used.contains(symbol);
-            self.0
-                .entry(identity)
-                .or_insert_with(|| (kind_label, name, false))
-                .2 |= seen;
+            upsert_sorted(&mut self.0, identity, || (kind_label, name, false)).2 |= seen;
         }
         Ok(())
     }
@@ -153,7 +166,10 @@ impl DeclarationUsageAdvisories {
             {
                 continue;
             }
-            let Some(span) = program.symbols.symbol_provenance_source_span(machine.symbol) else {
+            let Some(span) = program
+                .symbols
+                .symbol_provenance_source_span(machine.symbol)
+            else {
                 continue;
             };
             let Some(file) = program.symbols.source_file(span) else {
@@ -166,31 +182,27 @@ impl DeclarationUsageAdvisories {
                         if granted == machine.symbol
                 )
             });
-            self.1
-                .entry((file.path.clone(), span.span.start, Arc::clone(&file.source)))
-                .or_insert_with(|| (machine.name.as_str().to_owned(), false))
-                .1 |= granted;
+            upsert_sorted(
+                &mut self.1,
+                (file.path.clone(), span.span.start, Arc::clone(&file.source)),
+                || (machine.name.as_str().to_owned(), false),
+            )
+            .1 |= granted;
         }
         Ok(())
     }
 
     pub fn extend(&mut self, other: &Self) {
         for (key, (kind, name, used)) in &other.0 {
-            self.0
-                .entry(key.clone())
-                .or_insert_with(|| (*kind, name.clone(), false))
-                .2 |= used;
+            upsert_sorted(&mut self.0, key.clone(), || (*kind, name.clone(), false)).2 |= used;
         }
         for (key, (name, granted)) in &other.1 {
-            self.1
-                .entry(key.clone())
-                .or_insert_with(|| (name.clone(), false))
-                .1 |= granted;
+            upsert_sorted(&mut self.1, key.clone(), || (name.clone(), false)).1 |= granted;
         }
     }
 
     pub fn warnings(&self) -> Vec<Diagnostic> {
-        let located = |(path, at, source): &(PathBuf, usize, Arc<str>), text: String| {
+        let located = |(path, at, source): &AdvisoryIdentity, text: String| {
             let position = source_text::SourcePosition::of(source, *at);
             let mut warning = Diagnostic::warning(text);
             warning.resolved_location = Some(ResolvedSourceLocation {

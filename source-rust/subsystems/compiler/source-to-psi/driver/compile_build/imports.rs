@@ -2,30 +2,32 @@
 use super::PendingBuildImport;
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use source_text::SourceSpan;
-use std::collections::{BTreeSet, HashMap};
 
 #[derive(Clone, Default)]
 pub(in crate::driver) struct DeferredBuildImports {
-    by_declaration: HashMap<SourceSpan, Vec<usize>>,
+    by_declaration: Vec<((usize, usize, usize), usize)>,
     imports: Vec<PendingBuildImport>,
+}
+
+fn span_key(span: SourceSpan) -> (usize, usize, usize) {
+    (span.source_id.0, span.span.start, span.span.end)
 }
 
 impl DeferredBuildImports {
     pub(super) fn new(imports: Vec<PendingBuildImport>) -> Result<Self, Vec<Diagnostic>> {
-        let mut by_declaration: HashMap<_, Vec<_>> = HashMap::new();
+        let mut by_declaration = Vec::new();
         let mut errors = Vec::new();
         for (index, import) in imports.iter().enumerate() {
             if import.declarations.is_empty() {
                 errors.push(import.refusal());
             }
             for span in &import.declarations {
-                by_declaration
-                    .entry(SourceSpan::new(import.source, *span))
-                    .or_default()
-                    .push(index);
+                by_declaration.push((span_key(SourceSpan::new(import.source, *span)), index));
             }
         }
         if errors.is_empty() {
+            by_declaration.sort_unstable();
+            by_declaration.dedup();
             Ok(Self {
                 by_declaration,
                 imports,
@@ -42,16 +44,25 @@ impl DeferredBuildImports {
         if self.imports.is_empty() {
             return Ok(());
         }
-        let missing: BTreeSet<_> = declarations
-            .filter_map(|span| self.by_declaration.get(&span))
-            .flatten()
-            .collect();
+        let mut missing = Vec::new();
+        for span in declarations {
+            let key = span_key(span);
+            let start = self.by_declaration.partition_point(|(k, _)| *k < key);
+            for &(k, index) in &self.by_declaration[start..] {
+                if k != key {
+                    break;
+                }
+                missing.push(index);
+            }
+        }
         if missing.is_empty() {
             Ok(())
         } else {
+            missing.sort_unstable();
+            missing.dedup();
             Err(missing
                 .into_iter()
-                .map(|&index| self.imports[index].refusal())
+                .map(|index| self.imports[index].refusal())
                 .collect())
         }
     }

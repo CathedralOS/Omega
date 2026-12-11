@@ -285,7 +285,7 @@ impl SourceSyntax {
         &mut self,
         files: &crate::source_inputs::SourceMap,
     ) -> Result<Vec<(SourceId, SourceItems)>, Vec<Diagnostic>> {
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = Vec::with_capacity(self.files.len());
         let mut items = Vec::with_capacity(self.files.len());
         for unit in self.files.drain(..) {
             let selected = files.get(unit.id).filter(|file| {
@@ -295,7 +295,14 @@ impl SourceSyntax {
                     && file.dependency_scope == unit.scope
                     && Some(file.origin) == unit.origin
             });
-            if selected.is_none() || !seen.insert(unit.id) {
+            let inserted = match seen.binary_search(&unit.id.0) {
+                Ok(_) => false,
+                Err(index) => {
+                    seen.insert(index, unit.id.0);
+                    true
+                }
+            };
+            if selected.is_none() || !inserted {
                 return Err(vec![
                     Diagnostic::error(format!(
                         "parsed file {} does not match its selected source occurrence",

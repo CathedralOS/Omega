@@ -5,7 +5,6 @@ use declaration_scope::PackageDeclarationScope;
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use source_provenance::DependencyScope;
 use source_text::{SourceId, SourceSpan, Span};
-use std::collections::HashSet;
 use std::sync::Arc;
 use symbol_resolved_trees_to_typed_trees::SeededTypingBase;
 use syntax_trees::SyntaxTrees;
@@ -106,12 +105,23 @@ pub(super) fn remove_syntax_for_sources(
     source_items: &[(SourceId, crate::SourceItems)],
     sources: &SourceMap,
 ) {
-    let retained = source_items
+    let mut retained = source_items
         .iter()
         .filter(|(source, _)| sources.source_is_selected(*source))
-        .flat_map(|(_, items)| items.handles.iter().copied())
-        .collect::<HashSet<_>>();
-    syntax.roots.items.retain(|item| !retained.contains(item));
+        .flat_map(|(_, items)| {
+            items
+                .handles
+                .iter()
+                .map(|handle| (handle.arena_index(), handle.generation()))
+        })
+        .collect::<Vec<_>>();
+    retained.sort_unstable();
+    retained.dedup();
+    syntax.roots.items.retain(|item| {
+        retained
+            .binary_search(&(item.arena_index(), item.generation()))
+            .is_err()
+    });
     let items = &syntax.tables.items;
     syntax.roots.mathematical_definitions.retain(|handle| {
         let span = items.mathematical_definition(*handle).name.source_span();

@@ -615,7 +615,7 @@ pub(crate) fn prepare_in_scope(
     let mut selections = Vec::new();
     let mut roots = Vec::new();
     let mut applications = Vec::new();
-    let mut seen_targets = std::collections::BTreeSet::new();
+    let mut seen_targets = Vec::new();
     // A deployment runs only its requested targets. The source checker still
     // needs each provider application that the Build names for another target.
     let declared_targets = defaults
@@ -623,8 +623,9 @@ pub(crate) fn prepare_in_scope(
         .chain(&overrides)
         .filter_map(|row| row.target.as_deref());
     for target in targets.iter().copied().chain(declared_targets) {
-        if !seen_targets.insert(target) {
-            continue;
+        match seen_targets.binary_search(&target) {
+            Ok(_) => continue,
+            Err(index) => seen_targets.insert(index, target),
         }
         let applies = |row: &&SourceDeclaration<'_>| {
             row.target
