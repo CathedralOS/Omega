@@ -507,12 +507,19 @@ pub fn validate_owned_claim_frontier(
             return Err("owned value path has no established active case");
         }
     }
-    let mut remaining = BTreeSet::new();
+    let mut remaining: Vec<Vec<StructuralPathSegment>> = Vec::new();
     for claim in accounted {
-        if !claim.starts_with(path) || !remaining.insert(claim) {
+        if !claim.starts_with(path) {
             return Err("owned value claims overlap an ancestor or repeat a path");
         }
+        remaining.push(claim);
     }
+    remaining.sort();
+    if remaining.windows(2).any(|w| w[0] == w[1]) {
+        return Err("owned value claims overlap an ancestor or repeat a path");
+    }
+    let mut matched = vec![false; remaining.len()];
+    let mut matched_count = 0usize;
     enum Pending {
         Value(Vec<StructuralPathSegment>, StructuralTypeId),
         Array {
@@ -550,9 +557,14 @@ pub fn validate_owned_claim_frontier(
             .declaration(current)
             .ok_or("owned value type is absent")?;
         if current_type.owns_linear_claim || unknown_owned_claims(current_type) {
-            if !remaining.remove(&path) {
+            let Ok(index) = remaining.binary_search(&path) else {
+                return Err("owned value has no exact live nominal claim");
+            };
+            if matched[index] {
                 return Err("owned value has no exact live nominal claim");
             }
+            matched[index] = true;
+            matched_count += 1;
             continue;
         }
         if !complete_claims::contains_claim(current, possible)? {
@@ -615,7 +627,7 @@ pub fn validate_owned_claim_frontier(
             _ => return Err("owned value occurrence is unresolved"),
         }
     }
-    if !remaining.is_empty() {
+    if matched_count != remaining.len() {
         return Err("owned value has claims outside its selected nominal frontier");
     }
     Ok(())

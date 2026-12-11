@@ -2,8 +2,6 @@
 //! A composition describes this call. It never selects a provider or supplies a
 //! native binding, introduces a qualification, or proves the provider's body.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use semantic_vocabulary::{
     BoundaryCompletion, ContentConservation, ContentPlaceVersion, ContentStructuralPlace,
     ContentTerm,
@@ -284,9 +282,9 @@ impl Call<'_, '_> {
             return Err("content call changed the declared conservation report or result carrier");
         }
         let law = &guarantee.conservation;
-        let mut inputs = BTreeSet::new();
+        let mut inputs = Vec::new();
         let mut has_output = false;
-        let mut substitutions = BTreeMap::new();
+        let mut substitutions: Vec<ContentPlaceSubstitution> = Vec::new();
         let mut origins = ancestry::OriginTraversal::new().with_analyses(self.analyses);
         law.try_for_each_projection(|projection, source| {
             let owner = self
@@ -303,7 +301,9 @@ impl Call<'_, '_> {
             let target = match source.version {
                 ContentPlaceVersion::Entry => {
                     let (claim, actual) = self.input(source, projection, &mut origins)?;
-                    inputs.insert(claim);
+                    if let Err(index) = inputs.binary_search(&claim) {
+                        inputs.insert(index, claim);
+                    }
                     actual
                 }
                 ContentPlaceVersion::Current => {
@@ -311,7 +311,16 @@ impl Call<'_, '_> {
                     self.output(source, carrier)?
                 }
             };
-            substitutions.insert(source.clone(), target);
+            match substitutions.binary_search_by(|entry| entry.source.cmp(source)) {
+                Ok(index) => substitutions[index].target = target,
+                Err(index) => substitutions.insert(
+                    index,
+                    ContentPlaceSubstitution {
+                        source: source.clone(),
+                        target,
+                    },
+                ),
+            }
             Ok(())
         })?;
         if inputs.is_empty() || !has_output {
@@ -327,11 +336,8 @@ impl Call<'_, '_> {
             source_report_fingerprint: guarantee.report_fingerprint,
             source_structural_places: guarantee.structural_places.clone(),
             source: law.clone(),
-            input_claims: inputs.into_iter().collect(),
-            substitutions: substitutions
-                .into_iter()
-                .map(|(source, target)| ContentPlaceSubstitution { source, target })
-                .collect(),
+            input_claims: inputs,
+            substitutions,
             derived,
         })
     }
@@ -339,7 +345,7 @@ impl Call<'_, '_> {
 
 fn substitute_term(
     term: &ContentTerm,
-    substitutions: &BTreeMap<ContentStructuralPlace, ContentStructuralPlace>,
+    substitutions: &[ContentPlaceSubstitution],
 ) -> Result<ContentTerm, &'static str> {
     let project = |term: &ContentTerm| {
         let ContentTerm::Projection {
@@ -349,12 +355,12 @@ fn substitute_term(
         else {
             return Err("content separation is not canonical");
         };
+        let index = substitutions
+            .binary_search_by(|entry| entry.source.cmp(subject))
+            .map_err(|_| "content term lost its substitution")?;
         Ok(ContentTerm::Projection {
             projection: *projection,
-            subject: substitutions
-                .get(subject)
-                .ok_or("content term lost its substitution")?
-                .clone(),
+            subject: substitutions[index].target.clone(),
         })
     };
     match term {

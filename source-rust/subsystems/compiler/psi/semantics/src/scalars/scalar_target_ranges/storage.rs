@@ -1,8 +1,6 @@
 //! Trace a loaded integer to the version the read actually observed. Whole
 //! aggregate transfers take their source at the transfer's own instruction.
 
-use std::collections::BTreeMap;
-
 use semantic_vocabulary::{MachineId, ScalarTerm, ScalarType, ValueId};
 use terminal_psi::{TerminalMachine, TerminalModule};
 
@@ -22,7 +20,7 @@ enum Stored {
 
 pub(super) struct StorageValues<'r> {
     graph: DescriptorRows<'r>,
-    writes: BTreeMap<DescriptorPosition, Vec<(DescriptorLocation, Stored)>>,
+    writes: Vec<(DescriptorPosition, Vec<(DescriptorLocation, Stored)>)>,
 }
 
 impl<'r> StorageValues<'r> {
@@ -34,26 +32,31 @@ impl<'r> StorageValues<'r> {
             .closure(DescriptorSlotKind::BorrowedStorage, [machine.id])
             .ok()?;
         let row = graph.machine(machine.id)?;
-        let mut writes: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        let mut writes: Vec<(DescriptorPosition, Vec<(DescriptorLocation, Stored)>)> = Vec::new();
         for (at, captured) in TerminalScalarCaptures::new_indexed(rows.type_index(), machine)
             .ok()?
             .writes
         {
             if let Ok(values) = captured {
-                writes.entry(at).or_default().extend(
-                    values
-                        .into_iter()
-                        .map(|(place, term)| (place, Stored::Scalar(at, term))),
-                );
+                let entries: Vec<(DescriptorLocation, Stored)> = values
+                    .into_iter()
+                    .map(|(place, term)| (place, Stored::Scalar(at, term)))
+                    .collect();
+                match writes.binary_search_by_key(&at, |&(position, _)| position) {
+                    Ok(index) => writes[index].1.extend(entries),
+                    Err(index) => writes.insert(index, (at, entries)),
+                }
             }
         }
         for (at, captured) in terminal_resident_value_transfers(machine, row).ok()? {
             if let ResidentValueCapture::Complete(values) = captured {
-                writes.entry(at).or_default().extend(
-                    values
-                        .into_iter()
-                        .map(|value| (value.destination, Stored::Copy(at, value.source))),
-                );
+                let entries = values
+                    .into_iter()
+                    .map(|value| (value.destination, Stored::Copy(at, value.source)));
+                match writes.binary_search_by_key(&at, |&(position, _)| position) {
+                    Ok(index) => writes[index].1.extend(entries),
+                    Err(index) => writes.insert(index, (at, entries.collect())),
+                }
             }
         }
         Some(Self { graph, writes })
@@ -80,13 +83,18 @@ impl<'r> StorageValues<'r> {
         let types = &module.types.structural_types;
         let mut analysis = DescriptorAnalysis::with_borrowed_storage_slots(types, &self.graph);
         let mut pending = vec![(at, location.clone())];
-        let mut visited = std::collections::BTreeSet::new();
+        let mut visited: Vec<(DescriptorPosition, DescriptorLocation)> = Vec::new();
         let mut values = Vec::new();
         while let Some((at, location)) = pending.pop() {
-            if !visited.insert((at, location.clone())) {
+            let Err(visit_index) = visited.binary_search_by(|(existing_at, existing_loc)| {
+                existing_at
+                    .cmp(&at)
+                    .then_with(|| existing_loc.cmp(&location))
+            }) else {
                 // A loop-carried storage value needs an inductive proof.
                 return None;
-            }
+            };
+            visited.insert(visit_index, (at, location.clone()));
             if visited.len() > 64 {
                 return None;
             }
@@ -97,7 +105,13 @@ impl<'r> StorageValues<'r> {
                 machine,
                 at,
                 &location,
-                |at| self.writes.get(&at).cloned().unwrap_or_default(),
+                |at| {
+                    self.writes
+                        .binary_search_by_key(&at, |&(position, _)| position)
+                        .ok()
+                        .map(|index| self.writes[index].1.clone())
+                        .unwrap_or_default()
+                },
                 |source, suffix| match source {
                     Stored::Copy(at, mut from) => {
                         from.path.extend_from_slice(suffix);
