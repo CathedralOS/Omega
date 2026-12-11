@@ -10,20 +10,24 @@ use terminal_semantics::closed_conformances::declaration_package;
 
 fn package_owner(module: &TerminalModule, service: ServiceId) -> Option<PackageKeyIdentity> {
     let application = module.service(service)?.identity;
-    let mut schemas = module
+    // A service application may also retain a semantic-name alias. Only the
+    // canonical declaration carries the portable package coordinate.
+    let mut canonical = module
         .interfaces
         .service_schemas
         .iter()
-        .filter(|schema| schema.application == application);
-    let (Some(schema), None) = (schemas.next(), schemas.next()) else {
+        .filter(|schema| schema.application == application)
+        .filter_map(|schema| {
+            let owner = declaration_package(module, schema.declaration).ok()?;
+            Some((schema, owner))
+        });
+    let (Some((schema, owner)), None) = (canonical.next(), canonical.next()) else {
         return None;
     };
-    let schema = module
+    module
         .service_schema(schema.declaration, application)
         .ok()?;
-    declaration_package(module, schema.declaration)
-        .ok()
-        .flatten()
+    owner
 }
 
 pub(super) fn identity_path(identity: &str) -> &str {
@@ -135,12 +139,13 @@ mod tests {
             );
             let mut surface = ServiceSurface::default();
             surface.trait_name = surface.identities.intern(name);
+            surface.trait_package_identity = package.and_then(PackageKeyIdentity::from_digest);
             surface
                 .receiver_applications
                 .push(ServiceReceiverApplication {
                     application: surface.identities.intern(&application),
                     trait_name: surface.trait_name,
-                    trait_package_identity: package.and_then(PackageKeyIdentity::from_digest),
+                    trait_package_identity: surface.trait_package_identity,
                     argument_identities: vec![],
                     lifetime_argument_identities: vec![],
                     requirement_identities: vec![],
@@ -160,6 +165,14 @@ mod tests {
                     surface: std::sync::Arc::new(surface),
                 });
         }
+        let mut alias = module.interfaces.service_schemas[1].clone();
+        alias.declaration = identities.intern(
+            &application_identity::type_identity::package_declaration_identity(
+                PackageKeyIdentity::from_digest(LOCAL).unwrap(),
+                "Lettering",
+            ),
+        );
+        module.interfaces.service_schemas.push(alias);
         module.identities = identities.build();
         module
     }
