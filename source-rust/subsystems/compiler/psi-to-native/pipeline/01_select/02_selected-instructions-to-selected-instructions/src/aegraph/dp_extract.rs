@@ -355,15 +355,20 @@ impl DpExtraction {
         Self::solve_ordered(eg, model, &eg.topological_order(), &[])
     }
 
-    /// Compare complete multi-root DAGs. The second DP proposes alternatives
+    /// Compare complete DAGs. The second DP proposes alternatives
     /// assuming that values available to distinct consumers have already been
     /// materialized. Only the score of the actual reachable schedule can win.
     pub(crate) fn solve_roots(eg: &AeGraph, model: &TargetCostModel, roots: &[EClassId]) -> Self {
-        if roots.len() < 2 {
+        if roots.is_empty() {
             return Self::solve(eg, model);
         }
         let order = eg.topological_order();
         let tree = Self::solve_ordered(eg, model, &order, &[]);
+        // With only one encoding per value there is nothing to choose, even
+        // for a DAG. A single output, on the other hand, can hide a diamond.
+        if !order.iter().any(|&class| eg.class_nodes(class).len() > 1) {
+            return tree;
+        }
         let mut reachable = vec![false; eg.class_count()];
         let mut shared = vec![false; eg.class_count()];
         let mut last_parent = vec![None; eg.class_count()];
@@ -471,8 +476,11 @@ impl DpExtraction {
                         .unwrap_or(false)
                     {
                         cycle_cost = cycle_cost.saturating_add(cc.cycle_cost);
-                        throughput_q4 = throughput_q4.saturating_add(cc.throughput_q4);
                     }
+                    // A shared value may be ready, but producing it still takes
+                    // execution resources. Keep that tie-breaker so a folded
+                    // shift can win even when another producer benefits from reuse.
+                    throughput_q4 = throughput_q4.saturating_add(cc.throughput_q4);
                     child_gpr_regs[i] = cc.gpr_regs_needed;
                     child_vec_regs[i] = cc.vec_regs_needed;
                     max_child_gpr = max_child_gpr.max(cc.gpr_regs_needed);

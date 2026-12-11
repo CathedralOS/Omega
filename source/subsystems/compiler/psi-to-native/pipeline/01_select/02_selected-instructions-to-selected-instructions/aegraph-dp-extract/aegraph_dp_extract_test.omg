@@ -296,7 +296,7 @@ public machine test_three_roots_share_a_single_product(
     crashes? Trap
     terminates?
 {
-    let nodes: [|dp|::ENodeRecord; 12] = [
+    mutable nodes: [|dp|::ENodeRecord; 12] = [
         |dp|::ENodeRecord {
             op_tag: |cm|::OP_EXTERNAL,
             const_val: 0u64,
@@ -439,5 +439,126 @@ public machine test_three_roots_share_a_single_product(
         @mutable shared[..]
     );
     require_true(rejects_dag);
+    // Keep the two product uses and add two uses of a shift. Unlike the
+    // multiply, the shift should disappear inside both shifted adds.
+    let mixed_nodes: [|dp|::ENodeRecord; 15] = [
+        nodes[0u64],
+        nodes[1u64],
+        nodes[2u64],
+        nodes[3u64],
+        nodes[4u64],
+        nodes[5u64],
+        nodes[6u64],
+        nodes[7u64],
+        nodes[8u64],
+        nodes[9u64],
+        |dp|::ENodeRecord {
+            op_tag: |cm|::OP_SHIFT_BITWISE,
+            const_val: 3u64,
+            arity: 1u8,
+            c0: 4u32,
+            c1: 0u32,
+            c2: 0u32
+        },
+        |dp|::ENodeRecord {
+            op_tag: |cm|::OP_ALU,
+            const_val: 0u64,
+            arity: 2u8,
+            c0: 2u32,
+            c1: 8u32,
+            c2: 0u32
+        },
+        |dp|::ENodeRecord {
+            op_tag: |cm|::OP_ADD_SHIFTED_LEFT,
+            const_val: 3u64,
+            arity: 2u8,
+            c0: 2u32,
+            c1: 4u32,
+            c2: 0u32
+        },
+        |dp|::ENodeRecord {
+            op_tag: |cm|::OP_ALU,
+            const_val: 0u64,
+            arity: 2u8,
+            c0: 3u32,
+            c1: 8u32,
+            c2: 0u32
+        },
+        |dp|::ENodeRecord {
+            op_tag: |cm|::OP_ADD_SHIFTED_LEFT,
+            const_val: 3u64,
+            arity: 2u8,
+            c0: 3u32,
+            c1: 4u32,
+            c2: 0u32
+        }
+    ];
+    let mixed_classes: [|dp|::EClassSpan; 11] = [
+        classes[0u64],
+        classes[1u64],
+        classes[2u64],
+        classes[3u64],
+        classes[4u64],
+        classes[5u64],
+        classes[6u64],
+        classes[7u64],
+        |dp|::EClassSpan { nodes_start: 10u32, nodes_len: 1u32 },
+        |dp|::EClassSpan { nodes_start: 11u32, nodes_len: 2u32 },
+        |dp|::EClassSpan { nodes_start: 13u32, nodes_len: 2u32 }
+    ];
+    let mixed_order: [u32; 11] = [
+        0u32,
+        1u32,
+        2u32,
+        3u32,
+        4u32,
+        5u32,
+        6u32,
+        7u32,
+        8u32,
+        9u32,
+        10u32
+    ];
+    let outputs: [u32; 4] = [6u32, 7u32, 9u32, 10u32];
+    mutable ordinary: [|dp|::ClassCost; 11];
+    mutable mixed: [|dp|::ClassCost; 11];
+    mutable visited: [|dp|::ForestClass; 11];
+    mutable uses: [u64; 11];
+    let combines: bool = |dp|::solve_dp_roots(
+        @mixed_order[..],
+        @mixed_classes[..],
+        @mixed_nodes[..],
+        @outputs[..],
+        model,
+        @mutable ordinary[..],
+        @mutable mixed[..],
+        @mutable visited[..],
+        @mutable uses[..]
+    );
+    require_true(combines && mixed[6u64].best_node == 6u32 && mixed[7u64].best_node == 8u32);
+    require_true(mixed[9u64].best_node == 12u32 && mixed[10u64].best_node == 14u32);
+    // Rejoin the first two sums under a single XOR instead of exporting them.
+    nodes[10u64] = |dp|::ENodeRecord {
+        op_tag: |cm|::OP_ALU,
+        const_val: 0u64,
+        arity: 2u8,
+        c0: 6u32,
+        c1: 7u32,
+        c2: 0u32
+    };
+    classes[8u64] = |dp|::EClassSpan { nodes_start: 10u32, nodes_len: 1u32 };
+    let result: [u32; 1] = [8u32];
+    let rejoins: bool = |dp|::solve_dp_roots(
+        @topo[..],
+        @classes[..],
+        @nodes[..],
+        @result[..],
+        model,
+        @mutable tree[..],
+        @mutable proposal[..],
+        @mutable marks[..],
+        @mutable shared[..]
+    );
+    require_true(rejoins && proposal[6u64].best_node == 6u32 && proposal[7u64].best_node == 8u32);
     bufs.topo[0u64] = 0u32;
 }
