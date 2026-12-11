@@ -102,28 +102,51 @@ pub(crate) fn sources_are_disjoint(
     memory: &[SelectedMemoryAccess],
     bindings: &[SelectedStructuralBinding],
 ) -> bool {
-    let stored: Vec<_> = bindings
-        .iter()
-        .filter_map(|binding| stored_transport(binding.transport))
-        .collect();
-    if stored.is_empty() {
-        return false;
-    }
-    let mut sources = Vec::with_capacity(stored.len());
-    for (argument, ..) in &stored {
-        let Some(slot) = source_slot(registers, memory, *argument) else {
+    const INLINE_CAP: usize = 8;
+    let mut inline_pairs: [Option<(Option<LocalStorageSlotId>, LocalStorageSlotId)>; INLINE_CAP] =
+        [None; INLINE_CAP];
+    let mut inline_len = 0usize;
+    let mut overflow_pairs: Vec<(Option<LocalStorageSlotId>, LocalStorageSlotId)> = Vec::new();
+    for binding in bindings {
+        let Some((argument, _, destination, _, _)) = stored_transport(binding.transport) else {
+            continue;
+        };
+        let Some(slot) = source_slot(registers, memory, argument) else {
             return false;
         };
-        sources.push(slot);
+        if overflow_pairs.is_empty() && inline_len < INLINE_CAP {
+            inline_pairs[inline_len] = Some((slot, destination));
+            inline_len += 1;
+        } else {
+            if overflow_pairs.is_empty() {
+                overflow_pairs.reserve(bindings.len());
+                overflow_pairs.extend(inline_pairs[..inline_len].iter().flatten().copied());
+            }
+            overflow_pairs.push((slot, destination));
+        }
     }
-    stored
+    if overflow_pairs.is_empty() {
+        if inline_len == 0 {
+            return false;
+        }
+        return (0..inline_len).all(|index| {
+            let Some((_, destination)) = inline_pairs[index] else {
+                return false;
+            };
+            (0..inline_len).all(|other| {
+                other == index
+                    || inline_pairs[other].is_some_and(|(source, _)| source != Some(destination))
+            })
+        });
+    }
+    overflow_pairs
         .iter()
         .enumerate()
-        .all(|(index, (_, _, destination, _, _))| {
-            sources
+        .all(|(index, &(_, destination))| {
+            overflow_pairs
                 .iter()
                 .enumerate()
-                .all(|(other, source)| other == index || *source != Some(*destination))
+                .all(|(other, &(source, _))| other == index || source != Some(destination))
         })
 }
 
