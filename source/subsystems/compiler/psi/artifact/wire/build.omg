@@ -1,5 +1,6 @@
 use {omega}/build/dependency.omg;
 use wire_test.omg as wtest;
+use scalar_machine_body_test.omg as scalar_body_tests;
 use call_validation_test.omg as cvtest;
 use proof_scope_test.omg as pstest;
 use target_layouts_test.omg as tltest;
@@ -12,7 +13,9 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../optimization-selections" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../declaration-encoding" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../callable-encoding" }));
     _ = builder.tests.group::<|wtest|::PsiArtifactWireTests::run>();
+    _ = builder.tests.group::<|scalar_body_tests|::ScalarMachineBodyTests::run>();
     _ = builder.tests.group::<|cvtest|::CallValidationTests::run, |cvtest|::with_call_validation_bufs>();
     _ = builder.tests.group::<|pstest|::ProofScopeTests::run, |pstest|::with_proof_scope_bufs>();
     _ = builder.tests.group::<|tltest|::TargetLayoutsTests::run, |tltest|::with_target_layouts_bufs>();
