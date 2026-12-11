@@ -66,7 +66,7 @@ impl<T: Send> SlotVec<Option<T>> {
                 // SAFETY: Exclusive ownership of `self` after parallel completion.
                 unsafe { (*cell.get()).as_ref().is_some_and(Option::is_some) }
             })
-            .populated_slot_count();
+            .count();
         let mut items = Vec::with_capacity(populated_slot_count);
         for cell in self.slots {
             if let Some(Some(item)) = cell.into_inner() {
