@@ -1,0 +1,680 @@
+/*
+Semantic package-owner membership field/owner/ordinal parsing, visitor budgets,
+malformed-identity excerpt windowing, and runtime permission acceptance comparison.
+
+1:1 port of `review-evidence`:
+  - `encoding/encode/membership/membership.rs` (`Fields::next`, `ordinal`,
+    `owner_label` prefix-first dispatch, `PackagePolicyMembershipLimits::bounded`,
+    `MalformedIdentityExcerpt::new` windowing)
+  - `encoding/encode/membership/visitor.rs` (`enter_node`, `reserve`, depth/node/
+    owned-byte budget enforcement)
+  - `permission_acceptance.rs` (`TerminalPermissionAcceptance::check_subject` and
+    `compare_rows` component assumption checks + sorted fast paths)
+
+Zero `terminates?`: every traversal and binary search uses a proved
+`terminates by` bound.
+*/
+public const PACKAGE_POLICY_ROW_VERSION: u16 = 12;
+
+// Owner label parse status (`membership.rs::owner_label`)
+public const OWNER_ERR_MALFORMED: u8 = 0;
+public const OWNER_PACKAGE: u8 = 1;
+public const OWNER_TOOLCHAIN_SOURCE: u8 = 2;
+
+// Membership limits defaults (`membership.rs`)
+public const MAX_MEMBERSHIP_OWNED_BYTES: u64 = 67108864;
+public const MAX_MEMBERSHIP_IDENTITY_NODES: u64 = 268435456;
+public const MAX_MEMBERSHIP_DEPTH: u64 = 128;
+
+// Excerpt window constants (`MalformedIdentityExcerpt`)
+public const EXCERPT_WINDOW_BEFORE_STOP: u64 = 192;
+public const EXCERPT_WINDOW: u64 = 256;
+
+// Visitor budget status (`visitor.rs`)
+public const VISIT_OK: u8 = 0;
+public const VISIT_ERR_NODE_LIMIT: u8 = 1;
+public const VISIT_ERR_NESTING_LIMIT: u8 = 2;
+public const VISIT_ERR_OWNED_BYTES_LIMIT: u8 = 3;
+
+// Permission acceptance comparison status (`permission_acceptance.rs`)
+public const ACCEPT_OK: u8 = 0;
+public const ACCEPT_ERR_OBSOLETE_SCHEMA: u8 = 1;
+public const ACCEPT_ERR_SUBJECT_MISMATCH: u8 = 2;
+public const ACCEPT_ERR_UNACCEPTED_COMPONENT: u8 = 3;
+public const ACCEPT_ERR_POLICY_DIFFERS: u8 = 4;
+
+public data FieldSlice [copy] {
+    ok: bool;
+    val_start: u64;
+    val_len: u64;
+    next_cursor: u64;
+}
+
+public data MembershipLimits [copy] {
+    maximum_owned_bytes: u64;
+    maximum_identity_nodes: u64;
+    maximum_depth: u64;
+}
+
+public data VisitorBudget [copy] {
+    owned_bytes: u64;
+    identity_nodes: u64;
+    depth: u64;
+}
+
+public data ExcerptWindow [copy] {
+    start: u64;
+    end: u64;
+}
+
+public data PermRow [copy] {
+    is_component: bool;
+    key_hash: u64;
+    text_hash: u64;
+}
+
+public data CompareResult [copy] {
+    status: u8;
+    unaccepted_components: u64;
+}
+
+// =========================================================================
+// 1. Length-framed `Fields::next` & canonical `ordinal` (`membership.rs`)
+// =========================================================================
+
+machine find_colon_from(
+    buf: @[u8],
+    idx: u64
+) -> u64
+    requires idx <= buf.length
+    ensures result <= buf.length
+    terminates by buf.length - idx
+{
+    transition idx < buf.length {
+        true -> {
+            match buf[idx] == 58 {
+                true -> idx,
+                false -> find_colon_from(buf, idx + 1)
+            }
+        },
+        false -> buf.length
+    }
+}
+
+public data ParsedU64 [copy] {
+    ok: bool;
+    value: u64;
+}
+
+machine parse_decimal_loop(
+    buf: @[u8],
+    end: u64,
+    idx: u64,
+    acc: u64,
+    max_val: u64
+) -> ParsedU64
+    requires end <= buf.length, idx <= end, acc <= max_val, max_val <= 4294967295
+    terminates by end - idx
+{
+    transition idx < end {
+        true -> {
+            let b: u8 = buf[idx];
+            transition b >= 48 && b <= 57 {
+                true -> {
+                    let digit: u64 = (b - 48) as u64;
+                    let next: u64 = acc * 10 + digit;
+                    transition next <= max_val {
+                        true -> parse_decimal_loop(buf, end, idx + 1, next, max_val),
+                        false -> ParsedU64 { ok: false, value: 0 }
+                    }
+                },
+                false -> ParsedU64 { ok: false, value: 0 }
+            }
+        },
+        false -> ParsedU64 { ok: true, value: acc }
+    }
+}
+
+public machine parse_next_field(
+    buf: @[u8],
+    cursor: u64
+) -> FieldSlice
+    requires cursor <= buf.length
+    ensures result.next_cursor <= buf.length
+{
+    let colon: u64 = find_colon_from(buf, cursor);
+    transition colon < buf.length && colon > cursor {
+        true -> {
+            let len_digits: u64 = colon - cursor;
+            let leading_zero: bool = len_digits > 1 && buf[cursor] == 48;
+            match leading_zero {
+                true -> FieldSlice { ok: false, val_start: 0, val_len: 0, next_cursor: cursor },
+                false -> {
+                    let parsed: ParsedU64 = parse_decimal_loop(buf, colon, cursor, 0, 1000000000);
+                    match parsed.ok {
+                        true -> {
+                            let val_start: u64 = colon + 1;
+                            let avail: u64 = buf.length - val_start;
+                            transition parsed.value <= avail {
+                                true -> {
+                                    let end_pos: u64 = buf.length - (avail - parsed.value);
+                                    FieldSlice {
+                                        ok: true,
+                                        val_start: val_start,
+                                        val_len: parsed.value,
+                                        next_cursor: end_pos
+                                    }
+                                },
+                                false -> FieldSlice { ok: false, val_start: 0, val_len: 0, next_cursor: cursor }
+                            }
+                        },
+                        false -> FieldSlice { ok: false, val_start: 0, val_len: 0, next_cursor: cursor }
+                    }
+                }
+            }
+        },
+        false -> FieldSlice { ok: false, val_start: 0, val_len: 0, next_cursor: cursor }
+    }
+}
+
+public machine parse_canonical_u32_ordinal(
+    buf: @[u8]
+) -> bool {
+    transition buf.length == 0 {
+        true -> false,
+        false -> {
+            let leading_zero: bool = buf.length > 1 && buf[0] == 48;
+            match leading_zero {
+                true -> false,
+                false -> parse_decimal_loop(buf, buf.length, 0, 0, 4294967295).ok
+            }
+        }
+    }
+}
+
+// =========================================================================
+// 2. Prefix-first `owner_label` parser (`membership.rs::owner_label`)
+// =========================================================================
+
+machine eq_bytes_prefix(
+    buf: @[u8],
+    expected: @[u8],
+    idx: u64
+) -> bool
+    requires expected.length <= buf.length, idx <= expected.length
+    terminates by expected.length - idx
+{
+    transition idx < expected.length {
+        true -> {
+            match buf[idx] == expected[idx] {
+                true -> eq_bytes_prefix(buf, expected, idx + 1),
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
+machine hex_nibble(
+    b: u8
+) -> u8 {
+    transition b >= 48 && b <= 57 {
+        true -> {
+            b - 48
+        },
+        false -> {
+            transition b >= 97 && b <= 102 {
+                true -> {
+                    b - 97 + 10
+                },
+                false -> 255
+            }
+        }
+    }
+}
+
+machine is_lower_hex_64(
+    hex: @[u8],
+    idx: u64
+) -> bool
+    requires hex.length == 64, idx <= 64
+    terminates by 64 - idx
+{
+    transition idx < 64 {
+        true -> {
+            match hex_nibble(hex[idx]) < 16 {
+                true -> is_lower_hex_64(hex, idx + 1),
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
+machine decode_hex_32_nonzero(
+    hex: @[u8],
+    out: @mutable [u8],
+    idx: u64,
+    pos: u64,
+    any_nonzero: bool
+) -> bool
+    requires hex.length == 64, out.length >= 32, idx <= 32, pos == idx + idx
+    terminates by 32 - idx
+{
+    transition idx < 32 {
+        true -> {
+            let hi: u8 = hex_nibble(hex[pos]);
+            let lo: u8 = hex_nibble(hex[pos + 1]);
+            transition hi < 16 && lo < 16 {
+                true -> {
+                    let byte: u8 = hi * 16 + lo;
+                    out[idx] = byte;
+                    decode_hex_32_nonzero(hex, out, idx + 1, pos + 2, any_nonzero || byte != 0)
+                },
+                false -> false
+            }
+        },
+        false -> any_nonzero
+    }
+}
+
+public machine parse_owner_label(
+    label: @[u8],
+    out_digest: @mutable [u8]
+) -> u8
+    requires out_digest.length >= 32
+{
+    // Prefix-first dispatch: "package:" (8 + 64 = 72) vs "toolchain-source:" (17 + 64 = 81).
+    let pkg_prefix: @[u8] = "package:";
+    let tc_prefix: @[u8] = "toolchain-source:";
+    transition label.length == 72 && pkg_prefix.length == 8 {
+        true -> {
+            match eq_bytes_prefix(label, pkg_prefix, 0) {
+                true ->
+                    match decode_hex_32_nonzero(@label[8..72], out_digest, 0, 0, false) {
+                        true -> OWNER_PACKAGE,
+                        false -> OWNER_ERR_MALFORMED
+                    },
+                false -> OWNER_ERR_MALFORMED
+            }
+        },
+        false -> {
+            transition label.length == 81 && tc_prefix.length == 17 {
+                true -> {
+                    match eq_bytes_prefix(label, tc_prefix, 0) {
+                        true ->
+                            match is_lower_hex_64(@label[17..81], 0) {
+                                true -> OWNER_TOOLCHAIN_SOURCE,
+                                false -> OWNER_ERR_MALFORMED
+                            },
+                        false -> OWNER_ERR_MALFORMED
+                    }
+                },
+                false -> OWNER_ERR_MALFORMED
+            }
+        }
+    }
+}
+
+// =========================================================================
+// 3. Visitor budgets & malformed-identity excerpt window (`membership.rs`, `visitor.rs`)
+// =========================================================================
+
+machine min_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    match a < b {
+        true -> a,
+        false -> b
+    }
+}
+
+public machine clamp_membership_limits(
+    limits: MembershipLimits
+) -> MembershipLimits {
+    MembershipLimits {
+        maximum_owned_bytes: min_u64(limits.maximum_owned_bytes, MAX_MEMBERSHIP_OWNED_BYTES),
+        maximum_identity_nodes: min_u64(limits.maximum_identity_nodes, MAX_MEMBERSHIP_IDENTITY_NODES),
+        maximum_depth: min_u64(limits.maximum_depth, MAX_MEMBERSHIP_DEPTH)
+    }
+}
+
+public machine visitor_enter_node(
+    budget: @mutable VisitorBudget,
+    limits: MembershipLimits
+) -> u8 {
+    transition budget.identity_nodes >= limits.maximum_identity_nodes {
+        true -> VISIT_ERR_NODE_LIMIT,
+        false -> {
+            transition budget.depth >= limits.maximum_depth {
+                true -> VISIT_ERR_NESTING_LIMIT,
+                false -> {
+                    budget.identity_nodes = budget.identity_nodes + 1;
+                    budget.depth = budget.depth + 1;
+                    VISIT_OK
+                }
+            }
+        }
+    }
+}
+
+public machine visitor_reserve_bytes(
+    budget: @mutable VisitorBudget,
+    limits: MembershipLimits,
+    owned_bytes: u64
+) -> u8 {
+    transition budget.owned_bytes <= limits.maximum_owned_bytes && owned_bytes <= limits.maximum_owned_bytes - budget.owned_bytes {
+        true -> {
+            budget.owned_bytes = budget.owned_bytes + owned_bytes;
+            VISIT_OK
+        },
+        false -> VISIT_ERR_OWNED_BYTES_LIMIT
+    }
+}
+
+machine excerpt_end(
+    identity_len: u64,
+    start: u64
+) -> u64 {
+    transition identity_len >= start && identity_len - start > EXCERPT_WINDOW {
+        true -> {
+            start + EXCERPT_WINDOW
+        },
+        false -> identity_len
+    }
+}
+
+public machine compute_excerpt_window(
+    identity_len: u64,
+    has_stop: bool,
+    stop: u64
+) -> ExcerptWindow {
+    let clamped_stop: u64 = min_u64(stop, identity_len);
+    let start: u64 = match has_stop {
+        true ->
+            match clamped_stop >= EXCERPT_WINDOW_BEFORE_STOP {
+                true -> clamped_stop - EXCERPT_WINDOW_BEFORE_STOP,
+                false -> 0
+            },
+        false -> 0
+    };
+    ExcerptWindow { start: start, end: excerpt_end(identity_len, start) }
+}
+
+// =========================================================================
+// 4. Runtime permission acceptance comparison (`permission_acceptance.rs`)
+// =========================================================================
+
+public machine check_acceptance_subject(
+    schema_version: u16,
+    accepted_pkg: u64,
+    pkg: u64,
+    accepted_target: u64,
+    target: u64
+) -> u8 {
+    match schema_version != PACKAGE_POLICY_ROW_VERSION {
+        true -> ACCEPT_ERR_OBSOLETE_SCHEMA,
+        false ->
+            match pkg != accepted_pkg || target != accepted_target {
+                true -> ACCEPT_ERR_SUBJECT_MISMATCH,
+                false -> ACCEPT_OK
+            }
+    }
+}
+
+machine perm_row_eq(
+    a: PermRow,
+    b: PermRow
+) -> bool {
+    a.key_hash == b.key_hash && a.text_hash == b.text_hash
+}
+
+machine perm_row_less(
+    a: PermRow,
+    b: PermRow
+) -> bool {
+    match a.key_hash < b.key_hash {
+        true -> true,
+        false -> a.key_hash == b.key_hash && a.text_hash < b.text_hash
+    }
+}
+
+machine perm_rows_is_sorted(
+    rows: @[PermRow],
+    idx: u64
+) -> bool
+    requires idx <= rows.length
+    terminates by rows.length - idx
+{
+    transition rows.length > 0 && idx < rows.length - 1 {
+        true -> {
+            match perm_row_less(rows[idx + 1], rows[idx]) {
+                true -> false,
+                false -> perm_rows_is_sorted(rows, idx + 1)
+            }
+        },
+        false -> true
+    }
+}
+
+machine perm_rows_equal(
+    a: @[PermRow],
+    b: @[PermRow],
+    idx: u64
+) -> bool
+    requires a.length == b.length, idx <= a.length
+    terminates by a.length - idx
+{
+    transition idx < a.length {
+        true -> {
+            match perm_row_eq(a[idx], b[idx]) {
+                true -> perm_rows_equal(a, b, idx + 1),
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
+machine perm_rows_contains_linear(
+    rows: @[PermRow],
+    target: PermRow,
+    idx: u64
+) -> bool
+    requires idx <= rows.length
+    terminates by rows.length - idx
+{
+    transition idx < rows.length {
+        true -> {
+            match perm_row_eq(rows[idx], target) {
+                true -> true,
+                false -> perm_rows_contains_linear(rows, target, idx + 1)
+            }
+        },
+        false -> false
+    }
+}
+
+machine perm_rows_bsearch(
+    rows: @[PermRow],
+    target: PermRow,
+    lo: u64,
+    hi: u64,
+    rem: u64
+) -> bool
+    requires hi <= rows.length, lo <= hi
+    terminates by rem
+{
+    transition lo < hi && rem > 0 {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2;
+            transition lo <= mid && mid < hi {
+                true -> {
+                    let v: PermRow = rows[mid];
+                    match perm_row_eq(v, target) {
+                        true -> true,
+                        false ->
+                            match perm_row_less(v, target) {
+                                true -> perm_rows_bsearch(rows, target, mid + 1, hi, rem - 1),
+                                false -> perm_rows_bsearch(rows, target, lo, mid, rem - 1)
+                            }
+                    }
+                },
+                false -> false
+            }
+        },
+        false -> false
+    }
+}
+
+machine count_unaccepted_components(
+    accepted: @[PermRow],
+    accepted_sorted: bool,
+    candidate: @[PermRow],
+    idx: u64,
+    acc: u64
+) -> u64
+    requires idx <= candidate.length, acc <= idx
+    terminates by candidate.length - idx
+{
+    transition idx < candidate.length {
+        true -> {
+            let row: PermRow = candidate[idx];
+            let next_acc: u64 = match row.is_component {
+                true -> {
+                    let present: bool = match accepted_sorted {
+                        true -> perm_rows_bsearch(accepted, row, 0, accepted.length, accepted.length),
+                        false -> perm_rows_contains_linear(accepted, row, 0)
+                    };
+                    match present {
+                        true -> acc,
+                        false -> acc + 1
+                    }
+                },
+                false -> acc
+            };
+            count_unaccepted_components(accepted, accepted_sorted, candidate, idx + 1, next_acc)
+        },
+        false -> acc
+    }
+}
+
+machine copy_perm_rows(
+    src: @[PermRow],
+    dst: @mutable [PermRow],
+    idx: u64
+) -> u64
+    requires src.length <= dst.length, idx <= src.length
+    terminates by src.length - idx
+{
+    transition idx < src.length {
+        true -> {
+            dst[idx] = src[idx];
+            copy_perm_rows(src, dst, idx + 1)
+        },
+        false -> idx
+    }
+}
+
+machine sort_perm_insert(
+    items: @mutable [PermRow],
+    val: PermRow,
+    j: u64
+) -> u64
+    requires j < items.length
+    terminates by j
+{
+    transition j > 0 {
+        true -> {
+            let prev: PermRow = items[j - 1];
+            match perm_row_less(val, prev) {
+                true -> {
+                    items[j] = prev;
+                    sort_perm_insert(items, val, j - 1)
+                },
+                false -> {
+                    items[j] = val;
+                    j
+                }
+            }
+        },
+        false -> {
+            items[0] = val;
+            0
+        }
+    }
+}
+
+machine sort_perm_loop(
+    items: @mutable [PermRow],
+    len: u64,
+    idx: u64
+) -> u64
+    requires len <= items.length, idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            let val: PermRow = items[idx];
+            let _p: u64 = sort_perm_insert(items, val, idx);
+            sort_perm_loop(items, len, idx + 1)
+        },
+        false -> idx
+    }
+}
+
+public machine compare_permission_rows(
+    accepted: @[PermRow],
+    candidate: @[PermRow],
+    scratch_cand: @mutable [PermRow],
+    scratch_acc: @mutable [PermRow]
+) -> CompareResult
+    requires candidate.length <= scratch_cand.length, accepted.length <= scratch_acc.length
+{
+    transition candidate.length == 0 && accepted.length == 0 {
+        true -> CompareResult { status: ACCEPT_OK, unaccepted_components: 0 },
+        false -> {
+            let acc_sorted: bool = perm_rows_is_sorted(accepted, 0);
+            let unaccepted: u64 = count_unaccepted_components(accepted, acc_sorted, candidate, 0, 0);
+            match unaccepted > 0 {
+                true -> CompareResult {
+                        status: ACCEPT_ERR_UNACCEPTED_COMPONENT,
+                        unaccepted_components: unaccepted
+                    },
+                false -> {
+                    transition candidate.length != accepted.length {
+                        true -> CompareResult { status: ACCEPT_ERR_POLICY_DIFFERS, unaccepted_components: 0 },
+                        false -> {
+                            match perm_rows_equal(candidate, accepted, 0) {
+                                true -> CompareResult { status: ACCEPT_OK, unaccepted_components: 0 },
+                                false -> {
+                                    transition candidate.length <= 1 {
+                                        true -> CompareResult { status: ACCEPT_ERR_POLICY_DIFFERS, unaccepted_components: 0 },
+                                        false -> {
+                                            let cand_sorted: bool = perm_rows_is_sorted(candidate, 0);
+                                            match acc_sorted && cand_sorted {
+                                                true -> CompareResult { status: ACCEPT_ERR_POLICY_DIFFERS, unaccepted_components: 0 },
+                                                false -> {
+                                                    let n: u64 = candidate.length;
+                                                    let _c1: u64 = copy_perm_rows(candidate, scratch_cand, 0);
+                                                    let _s1: u64 = sort_perm_loop(scratch_cand, n, 1);
+                                                    let _c2: u64 = copy_perm_rows(accepted, scratch_acc, 0);
+                                                    let _s2: u64 = sort_perm_loop(scratch_acc, n, 1);
+                                                    match perm_rows_equal(@scratch_cand[0..n], @scratch_acc[0..n], 0) {
+                                                        true -> CompareResult { status: ACCEPT_OK, unaccepted_components: 0 },
+                                                        false -> CompareResult { status: ACCEPT_ERR_POLICY_DIFFERS, unaccepted_components: 0 }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,8 @@
+use review_evidence_membership_and_acceptance_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "pm_review_evidence_membership_and_acceptance" };
+    _ = builder.tests.group::<|test|::ReviewEvidenceMembershipAndAcceptanceTests::run, |test|::with_bufs>();
+}

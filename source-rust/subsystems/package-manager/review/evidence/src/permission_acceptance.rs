@@ -72,47 +72,48 @@ impl TerminalPermissionAcceptance {
         let self_is_sorted = self.rows.is_sorted();
         let mut sorted_accepted: Option<Vec<&([u8; 32], String)>> = None;
         let mut unaccepted_components = Vec::new();
-        let mut rows: Vec<_> = rows
-            .into_iter()
-            .filter(|row| row.kind().requires_runtime_consent())
-            .map(|row| {
-                let component = row.kind() == PackagePolicyRowKind::ComponentAssumption;
-                let key = ::wire::digest_encoder::content_identity(row.key_bytes());
-                let text = row.into_canonical_text();
-                if component {
-                    let accepted = if self_is_sorted {
-                        self.rows
-                            .binary_search_by(|(accepted_key, accepted_text)| {
-                                accepted_key
-                                    .cmp(&key)
-                                    .then_with(|| accepted_text.as_str().cmp(text.as_str()))
-                            })
-                            .is_ok()
-                    } else if self.rows.len() <= 8 {
-                        self.rows.iter().any(|(accepted_key, accepted_text)| {
-                            *accepted_key == key && accepted_text == &text
+        let mut collected = Vec::with_capacity(rows.len());
+        for row in rows {
+            if !row.kind().requires_runtime_consent() {
+                continue;
+            }
+            let component = row.kind() == PackagePolicyRowKind::ComponentAssumption;
+            let key = ::wire::digest_encoder::content_identity(row.key_bytes());
+            let text = row.into_canonical_text();
+            if component {
+                let accepted = if self_is_sorted {
+                    self.rows
+                        .binary_search_by(|(accepted_key, accepted_text)| {
+                            accepted_key
+                                .cmp(&key)
+                                .then_with(|| accepted_text.as_str().cmp(text.as_str()))
                         })
-                    } else {
-                        let index = sorted_accepted.get_or_insert_with(|| {
-                            let mut entries: Vec<_> = self.rows.iter().collect();
-                            entries.sort_unstable();
-                            entries
-                        });
-                        index
-                            .binary_search_by(|(accepted_key, accepted_text)| {
-                                accepted_key
-                                    .cmp(&key)
-                                    .then_with(|| accepted_text.as_str().cmp(text.as_str()))
-                            })
-                            .is_ok()
-                    };
-                    if !accepted {
-                        unaccepted_components.push(text.clone());
-                    }
+                        .is_ok()
+                } else if self.rows.len() <= 8 {
+                    self.rows.iter().any(|(accepted_key, accepted_text)| {
+                        *accepted_key == key && accepted_text == &text
+                    })
+                } else {
+                    let index = sorted_accepted.get_or_insert_with(|| {
+                        let mut entries: Vec<_> = self.rows.iter().collect();
+                        entries.sort_unstable();
+                        entries
+                    });
+                    index
+                        .binary_search_by(|(accepted_key, accepted_text)| {
+                            accepted_key
+                                .cmp(&key)
+                                .then_with(|| accepted_text.as_str().cmp(text.as_str()))
+                        })
+                        .is_ok()
+                };
+                if !accepted {
+                    unaccepted_components.push(text.clone());
                 }
-                (key, text)
-            })
-            .collect();
+            }
+            collected.push((key, text));
+        }
+        let mut rows = collected;
         // A component's environmental premise is the consumer's decision
         // (component_publication.md, "Consumer acceptance and Build
         // attenuation"); name each one the lock does not hold exactly.
@@ -135,7 +136,7 @@ impl TerminalPermissionAcceptance {
         if rows == self.rows {
             return Ok(());
         }
-        if rows.len() <= 1 {
+        if rows.len() <= 1 || (self_is_sorted && rows.is_sorted()) {
             return Err(vec![Diagnostic::error(
                 "checked runtime policy differs from accepted root Product permissions and component assumptions; run omega packages update",
             ).with_refusal_kind(diagnostics::PackageRefusalKind::PermissionAcceptanceInvalid)]);
