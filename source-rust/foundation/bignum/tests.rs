@@ -797,3 +797,44 @@ fn knuth_rational_add_sub_zero_cmp_and_nonnegative_shr_fast_paths() {
         BigInt::from_u128((0x0001_0000_0000_0000_0000_0000_0000_00ff >> 8) + 1).negate()
     );
 }
+
+#[test]
+fn radix_parsing_packs_power_of_two_limbs_and_chunks_general_bases() {
+    // Hexadecimal multi-limb parsing across 1, 2, and 3 limbs (mixed case + leading zeros).
+    let hex_3limb = BigInt::from_str_radix("0000123456789abcdef0FEDCBA9876543210a", 16).unwrap();
+    let expected_hex =
+        BigInt::from_canonical_words(false, vec![0xedcba987_6543210a, 0x23456789_abcdef0f, 0x1])
+            .unwrap();
+    assert_eq!(hex_3limb, expected_hex);
+    assert_eq!(BigInt::from_str_radix("-0000", 16).unwrap(), BigInt::zero());
+    assert_eq!(BigInt::from_str_radix("0000g", 16), None);
+
+    // Binary multi-limb parsing across > 128 bits.
+    let bin_str = format!("0001{}101", "0".repeat(127));
+    let bin_val = BigInt::from_str_radix(&bin_str, 2).unwrap();
+    assert_eq!(
+        bin_val,
+        BigInt::from_u64(1).shl_bits(130).add(&BigInt::from_u64(5))
+    );
+    assert_eq!(
+        BigInt::from_str_radix("-1010", 2).unwrap(),
+        BigInt::from_i64(-10)
+    );
+    assert_eq!(BigInt::from_str_radix("0102", 2), None);
+
+    // General radix (base 8 and base 36) single-limb & multi-limb chunked parsing.
+    assert_eq!(
+        BigInt::from_str_radix("777", 8).unwrap(),
+        BigInt::from_u64(511)
+    );
+    let b36_large = BigInt::from_str_radix("zzzzzzzzzzzzzzzzzzzzzzzz", 36).unwrap();
+    let expected_b36 = BigInt::from_u64(36)
+        .mul(&BigInt::from_u64(36))
+        .mul(&BigInt::from_u64(36));
+    let expected_b36 = expected_b36.mul(&expected_b36); // 36^6
+    let expected_b36 = expected_b36.mul(&expected_b36); // 36^12
+    let expected_b36 = expected_b36.mul(&expected_b36).sub(&BigInt::from_u64(1)); // 36^24 - 1
+    assert_eq!(b36_large, expected_b36);
+    assert_eq!(BigInt::from_str_radix("10", 1), None);
+    assert_eq!(BigInt::from_str_radix("10", 37), None);
+}

@@ -501,6 +501,9 @@ impl BigInt {
     }
 
     pub fn from_str_radix(text: &str, base: u32) -> Option<Self> {
+        if !(2..=36).contains(&base) {
+            return None;
+        }
         if base == 10 {
             return Self::from_decimal_str(text);
         }
@@ -511,24 +514,70 @@ impl BigInt {
         if digits.is_empty() {
             return None;
         }
+        if base == 16 {
+            return Self::from_power_of_two_radix(negative, digits, 16, 4);
+        }
+        if base == 2 {
+            return Self::from_power_of_two_radix(negative, digits, 2, 1);
+        }
         let base_u64 = u64::from(base);
         let max_scale = u64::MAX / base_u64;
         let mut magnitude: Vec<u64> = Vec::new();
         let mut chunk_value = 0u64;
         let mut chunk_scale = 1u64;
-        for character in digits.chars() {
-            let digit = character.to_digit(base)?;
+        for &byte in digits.as_bytes() {
+            let digit = ascii_digit_in_radix(byte, base)?;
             if chunk_scale > max_scale {
                 mul_add_u64_in_place(&mut magnitude, chunk_scale, chunk_value);
-                chunk_value = u64::from(digit);
+                chunk_value = digit;
                 chunk_scale = base_u64;
             } else {
-                chunk_value = chunk_value * base_u64 + u64::from(digit);
+                chunk_value = chunk_value * base_u64 + digit;
                 chunk_scale *= base_u64;
             }
         }
+        if magnitude.is_empty() {
+            return Some(if chunk_value == 0 {
+                Self::zero()
+            } else {
+                Self {
+                    negative,
+                    magnitude: vec![chunk_value],
+                }
+            });
+        }
         if chunk_scale != 1 {
             mul_add_u64_in_place(&mut magnitude, chunk_scale, chunk_value);
+        }
+        Some(
+            Self {
+                negative,
+                magnitude,
+            }
+            .normalized(),
+        )
+    }
+
+    fn from_power_of_two_radix(
+        negative: bool,
+        digits: &str,
+        base: u32,
+        bits_per_digit: u32,
+    ) -> Option<Self> {
+        let trimmed = digits.trim_start_matches('0');
+        if trimmed.is_empty() {
+            return Some(Self::zero());
+        }
+        let digits_per_limb = (64 / bits_per_digit) as usize;
+        let trimmed_bytes = trimmed.as_bytes();
+        let mut magnitude = Vec::with_capacity(trimmed_bytes.len().div_ceil(digits_per_limb));
+        for chunk in trimmed_bytes.rchunks(digits_per_limb) {
+            let mut limb = 0u64;
+            for &byte in chunk {
+                let digit = ascii_digit_in_radix(byte, base)?;
+                limb = (limb << bits_per_digit) | digit;
+            }
+            magnitude.push(limb);
         }
         Some(
             Self {
@@ -594,6 +643,17 @@ impl BigInt {
         }
         self
     }
+}
+
+#[inline]
+fn ascii_digit_in_radix(byte: u8, base: u32) -> Option<u64> {
+    let digit = match byte {
+        b'0'..=b'9' => u32::from(byte - b'0'),
+        b'a'..=b'z' => u32::from(byte - b'a') + 10,
+        b'A'..=b'Z' => u32::from(byte - b'A') + 10,
+        _ => return None,
+    };
+    (digit < base).then_some(u64::from(digit))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -85,6 +85,11 @@ data DecimalChunkRes [copy] {
     scale: u64;
 }
 
+data HexLimbRes [copy] {
+    ok: bool;
+    val: u64;
+}
+
 machine parse_decimal_range(
     text: @[u8],
     start: u64,
@@ -205,6 +210,8 @@ public machine bi_from_decimal(
 }
 
 // Parse an exact signed integer in radix `base` (`2..=36`); returns `bi_overflow()` on invalid input.
+// Uses O(N) direct limb packing for base 16 and chunked `u64` accumulation for
+// all other radixes (1:1 with `bignum.rs::BigInt::from_str_radix`).
 public machine bi_from_str_radix(
     text: @[u8],
     base: u32
@@ -233,7 +240,13 @@ public machine bi_from_str_radix(
         transition start >= text.length {
             true -> |bn|::bi_overflow(),
             _ -> {
-                let mag: |bn|::BigInt = parse_digits(text, start, base, |bn|::bi_zero());
+                let mag: |bn|::BigInt = match base == 16u32 {
+                    true -> parse_hex_direct(text, start),
+                    _ -> {
+                        let base_u64: u64 = base as u64;
+                        parse_chunked(text, start, base, base_u64, 0u64, 1u64, |bn|::bi_zero())
+                    }
+                };
                 match mag.overflow != 0 {
                     true -> |bn|::bi_overflow(),
                     _ ->
@@ -246,14 +259,133 @@ public machine bi_from_str_radix(
         }
     }
 
-    machine parse_digits(
+    machine skip_leading_zeros(
+        text: @[u8],
+        pos: u64
+    ) -> u64
+        requires pos <= text.length
+        ensures result >= pos && result <= text.length
+        terminates by text.length - pos
+    {
+        transition pos < text.length {
+            true ->
+                match text[pos] == 48u8 {
+                    true -> skip_leading_zeros(text, pos + 1u64),
+                    _ -> pos
+                },
+            _ -> pos
+        }
+    }
+
+    machine parse_hex_limb(
+        text: @[u8],
+        pos: u64,
+        end: u64,
+        acc: u64
+    ) -> HexLimbRes
+        requires pos <= end && end <= text.length
+        terminates by end - pos
+    {
+        transition pos < end {
+            true -> {
+                let d: u32 = digit_in_radix(text[pos], 16u32);
+                match d < 16u32 && acc <= 1152921504606846975u64 {
+                    true -> parse_hex_limb(text, pos + 1u64, end, (acc * 16u64) + (d as u64)),
+                    _ -> HexLimbRes { ok: false, val: 0u64 }
+                }
+            },
+            _ -> HexLimbRes { ok: true, val: acc }
+        }
+    }
+
+    machine parse_hex_direct(
+        text: @[u8],
+        start: u64
+    ) -> |bn|::BigInt
+        requires start <= text.length
+    {
+        let first_nz: u64 = skip_leading_zeros(text, start);
+        transition first_nz == text.length {
+            true -> |bn|::bi_zero(),
+            _ -> {
+                let sig_len: u64 = text.length - first_nz;
+                transition sig_len > 256u64 {
+                    true -> |bn|::bi_overflow(),
+                    _ -> {
+                        mutable res: |bn|::BigInt = |bn|::bi_zero();
+                        match pack_hex_limbs(text, first_nz, sig_len, 0u64, @mutable res) {
+                            true -> res,
+                            _ -> |bn|::bi_overflow()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine pack_hex_limbs(
+        text: @[u8],
+        first_nz: u64,
+        remaining: u64,
+        limb_idx: u64,
+        res: @mutable |bn|::BigInt
+    ) -> bool
+        requires first_nz <= text.length && remaining <= text.length - first_nz
+        requires limb_idx <= 16u64
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            true -> {
+                transition limb_idx < 16u64 {
+                    true ->
+                        match remaining > 16u64 {
+                            true -> {
+                                let next_rem: u64 = remaining - 16u64;
+                                let chunk_start: u64 = first_nz + next_rem;
+                                let chunk_end: u64 = first_nz + remaining;
+                                let limb: HexLimbRes = parse_hex_limb(text, chunk_start, chunk_end, 0u64);
+                                transition limb.ok {
+                                    true -> {
+                                        res.limbs[limb_idx] = limb.val;
+                                        pack_hex_limbs(text, first_nz, next_rem, limb_idx + 1u64, res)
+                                    },
+                                    _ -> false
+                                }
+                            },
+                            _ -> {
+                                let chunk_end: u64 = first_nz + remaining;
+                                let limb: HexLimbRes = parse_hex_limb(text, first_nz, chunk_end, 0u64);
+                                transition limb.ok {
+                                    true -> {
+                                        res.limbs[limb_idx] = limb.val;
+                                        pack_hex_limbs(text, first_nz, 0u64, limb_idx + 1u64, res)
+                                    },
+                                    _ -> false
+                                }
+                            }
+                        },
+                    _ -> false
+                }
+            },
+            _ -> {
+                res.len = limb_idx as u16;
+                true
+            }
+        }
+    }
+
+    machine parse_chunked(
         text: @[u8],
         i: u64,
         base: u32,
+        base_u64: u64,
+        chunk_val: u64,
+        chunk_scale: u64,
         acc: |bn|::BigInt
     ) -> |bn|::BigInt
         requires i <= text.length
         requires base >= 2u32 && base <= 36u32
+        requires base_u64 >= 2u64 && base_u64 <= 36u64
         terminates by text.length - i
     {
         transition acc.overflow != 0 {
@@ -263,11 +395,26 @@ public machine bi_from_str_radix(
                     true -> {
                         let d: u32 = digit_in_radix(text[i], base);
                         match d < base {
-                            true -> parse_digits(text, i + 1, base, |bo|::bi_mul_add_u64(acc, base as u64, d as u64)),
+                            true ->
+                                match chunk_scale <= 512409557603043100u64 && chunk_val < 512409557603043100u64 {
+                                    true -> parse_chunked(text, i + 1u64, base, base_u64, (chunk_val * base_u64) + (d as u64), chunk_scale * base_u64, acc),
+                                    _ -> {
+                                        let flushed: |bn|::BigInt = |bo|::bi_mul_add_u64(acc, chunk_scale, chunk_val);
+                                        parse_chunked(text, i + 1u64, base, base_u64, d as u64, base_u64, flushed)
+                                    }
+                                },
                             _ -> |bn|::bi_overflow()
                         }
                     },
-                    _ -> acc
+                    _ ->
+                        match chunk_scale == 1u64 {
+                            true -> acc,
+                            _ ->
+                                match acc.len == 0u16 {
+                                    true -> |bn|::bi_from_u64(chunk_val),
+                                    _ -> |bo|::bi_mul_add_u64(acc, chunk_scale, chunk_val)
+                                }
+                        }
                 }
         }
     }

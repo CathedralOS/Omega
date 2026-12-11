@@ -399,4 +399,21 @@ machine test_shifted_magnitude_comparison(
     require_true(|bn|::bi_eq(|bn|::bi_add(|bn|::bi_mul(dpow2.q, pow2_d), dpow2.r), with_rem));
     let dpow2_neg: |bn|::BigDivRem = |bn|::bi_div_rem(|bn|::bi_negate(with_rem), pow2_d);
     require_true(dpow2_neg.ok && |bn|::bi_eq(dpow2_neg.r, |bn|::bi_from_i64(-1234i64)) && |bn|::bi_eq(dpow2_neg.q, |bn|::bi_negate(dpow2.q)));
+
+    // Direct O(N) base-16 limb packing & chunked general-radix parsing.
+    let hex_3limb: |bn|::BigInt = |bt|::bi_from_str_radix("0000123456789abcdef0FEDCBA9876543210a", 16u32);
+    let hex_words: [u64; 3] = [0xedcba9876543210au64, 0x23456789abcdef0fu64, 1u64];
+    require_true(hex_3limb.overflow == 0u8 && |bn|::bi_eq(hex_3limb, |bn|::bi_from_canonical_words(false, @hex_words[..])));
+    require_true(|bn|::bi_is_zero(|bt|::bi_from_str_radix("-0000", 16u32)));
+    require_true(|bt|::bi_from_str_radix("0000g", 16u32).overflow != 0u8);
+
+    // Chunked base-2 and base-36 multi-limb parsing.
+    let bin_neg: |bn|::BigInt = |bt|::bi_from_str_radix("-101010", 2u32);
+    require_true(bin_neg.overflow == 0u8 && |bn|::bi_eq(bin_neg, |bn|::bi_from_i64(-42i64)));
+    let b36_multi: |bn|::BigInt = |bt|::bi_from_str_radix("zzzzzzzzzzzzzzzzzzzzzzzz", 36u32);
+    let p36_3: |bn|::BigInt = |bn|::bi_from_u64(46656u64); // 36^3
+    let p36_6: |bn|::BigInt = |bn|::bi_mul(p36_3, p36_3);
+    let p36_12: |bn|::BigInt = |bn|::bi_mul(p36_6, p36_6);
+    let p36_24: |bn|::BigInt = |bn|::bi_mul(p36_12, p36_12);
+    require_true(b36_multi.overflow == 0u8 && |bn|::bi_eq(b36_multi, |bn|::bi_sub(p36_24, one)));
 }
