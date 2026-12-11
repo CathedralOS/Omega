@@ -3416,10 +3416,55 @@ public machine refine_shared_scalar_view(
             true -> cs.place_val[slot],
             _ -> 0
         };
-        let recast: u64 = |fir|::defining_inst(ir, ptr, idx);
-        transition recast > 0 && recast < |fir|::MAX_INSTS && loan > 0 && loan < 32 && |fir|::int_bit_width(target) > 0 && ptr > 0 && ptr < |fir|::MAX_VALS
-                && (cs.val_loan_id[ptr] as u64) == loan {
-            true -> view_loan(prog, ir, ir.insts[recast], recast, loan, dst, target, cs),
+        transition loan > 0 && loan < 32 && |fir|::int_bit_width(target) > 0 {
+            true -> follow_shared_view(prog, ir, ptr, idx, loan, dst, target, cs),
+            _ -> {
+            }
+        }
+    }
+    machine follow_shared_view(
+        prog: @|pops|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        ptr: u64,
+        before: u64,
+        loan: u64,
+        dst: u64,
+        target: u16,
+        cs: @mutable |cst|::CheckState
+    )
+        requires loan < 32, dst < |fir|::MAX_VALS
+        terminates?
+    {
+        let def: u64 = |fir|::defining_inst(ir, ptr, before);
+        transition ptr > 0 && ptr < |fir|::MAX_VALS && (cs.val_loan_id[ptr] as u64) == loan && def > 0 && def < |fir|::MAX_INSTS {
+            true -> follow_view_def(prog, ir, ir.insts[def], def, loan, dst, target, cs),
+            _ -> {
+            }
+        }
+    }
+    machine follow_view_def(
+        prog: @|pops|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        ins: |fir|::Inst,
+        def: u64,
+        loan: u64,
+        dst: u64,
+        target: u16,
+        cs: @mutable |cst|::CheckState
+    )
+        requires loan < 32, dst < |fir|::MAX_VALS
+        terminates?
+    {
+        let pid: u64 = ins.arg0;
+        let stable: bool = ins.op == |fir|::OP_READ && pid > 0 && pid < |fir|::MAX_PLACES && ir.places[pid].kind == |fir|::PLACE_LOCAL && ir.places[pid].type_id == |fir|::TY_BORROW
+            && ir.places[pid].mutable_flag == 0 && cs.place_ver[pid] == 0;
+        let slot: u64 = match stable && pid < |fir|::MAX_PLACES {
+            true -> |cint|::place_slot(ir, pid),
+            _ -> 0
+        };
+        transition {
+            ins.op == |fir|::OP_RECAST -> view_loan(prog, ir, ins, def, loan, dst, target, cs),
+            slot > 0 && slot < |fir|::MAX_PLACES && cs.place_live[slot] == 1 -> follow_shared_view(prog, ir, cs.place_val[slot], def, loan, dst, target, cs),
             _ -> {
             }
         }
@@ -3439,8 +3484,10 @@ public machine refine_shared_scalar_view(
     {
         let root: u64 = cs.loan_root[loan] as u64;
         let source: u64 = |fir|::defining_inst(ir, cast.arg0, recast);
-        transition cast.op == |fir|::OP_RECAST && cast.imm == |fir|::ACCESS_SHARED && cs.loan_kind[loan] == (|fir|::ACCESS_SHARED as u8) && cs.loan_active[loan] == |cst|::LOAN_ACTIVE
-                && (cs.loan_val[loan] as u64) == cast.arg0 && root > 0 && root <= ir.place_count && root < |fir|::MAX_PLACES && source > 0 && source < |fir|::MAX_INSTS {
+        let state: u8 = cs.loan_active[loan];
+        transition cast.op == |fir|::OP_RECAST && cast.imm == |fir|::ACCESS_SHARED && cs.loan_kind[loan] == (|fir|::ACCESS_SHARED as u8) && (state == |cst|::LOAN_ACTIVE
+                || state == |cst|::LOAN_FROZEN) && (cs.loan_val[loan] as u64) == cast.arg0 && root > 0 && root <= ir.place_count && root < |fir|::MAX_PLACES
+                && source > 0 && source < |fir|::MAX_INSTS {
             true -> view_source(prog, ir, ir.insts[source], root, loan, dst, target, cs),
             _ -> {
             }
