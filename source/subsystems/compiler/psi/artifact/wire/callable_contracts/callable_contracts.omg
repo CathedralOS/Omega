@@ -1,0 +1,808 @@
+// Pure Omega port of PSI wire callable-contract & boundary-envelope foundation validation:
+// callable catalog coordinates, strictly-increasing fast-path / last-wins boundary lookup,
+// boundary callable envelope parity, body/declaration contract ID disjointness,
+// effect ceiling parity, source declaration formal-roster parity, and entry-claim multiplicity.
+// Mirrors:
+//   - `source-rust/subsystems/compiler/psi/artifact/wire/src/foundation_validation/calls/callable_contracts.rs`
+
+public const ERR_OK: u32 = 0u32;
+public const ERR_STALE_CONTRACT_COORD: u32 = 1u32;
+public const ERR_STALE_MACHINE_ENVELOPE: u32 = 2u32;
+public const ERR_STALE_BOUNDARY_COORD: u32 = 3u32;
+public const ERR_UNKNOWN_BOUNDARY: u32 = 4u32;
+public const ERR_UNCHECKED_BOUNDARY: u32 = 5u32;
+public const ERR_ENVELOPE_DIFFERS: u32 = 6u32;
+public const ERR_MISSING_BOUNDARY_ENVELOPE: u32 = 7u32;
+public const ERR_BODY_CONTRACT_ALIAS: u32 = 8u32;
+public const ERR_BODY_SELECTED_APP: u32 = 9u32;
+public const ERR_EFFECT_CEILING_MISMATCH: u32 = 10u32;
+public const ERR_MISSING_SOURCE_DECL: u32 = 11u32;
+public const ERR_ZERO_COMMITMENT: u32 = 12u32;
+public const ERR_OPERATIONAL_MISMATCH: u32 = 13u32;
+public const ERR_FORMAL_ROSTER_MISMATCH: u32 = 14u32;
+public const ERR_CLAIM_NO_FORMAL: u32 = 15u32;
+public const ERR_CLAIM_UNRESTRICTED: u32 = 16u32;
+public const ERR_CAPACITY: u32 = 17u32;
+
+public const INV_SERVICE: u32 = 0u32;
+public const INV_PARAMETER: u32 = 1u32;
+public const INV_PROJECTED_PARAM: u32 = 2u32;
+
+public const MULT_UNRESTRICTED: u32 = 0u32;
+public const MULT_AFFINE: u32 = 1u32;
+public const MULT_LINEAR: u32 = 2u32;
+
+public data CatalogContractSpec [copy] {
+    id: u64;
+    has_requirement: bool;
+    requirement_nonempty: bool;
+    identity_nonempty: bool;
+}
+
+public data MachineEnvelopeSpec [copy] {
+    present: bool;
+    machine_id: u64;
+    machine_has_declaration: bool;
+}
+
+public data BoundaryDeclSpec [copy] {
+    id: u64;
+    has_declaration: bool;
+    published_service_ceiling_hash: u64;
+    sync_entries_start: u64;
+    sync_entries_len: u64;
+    published_may_suspend: bool;
+    published_may_block: bool;
+    unconditional_termination: bool;
+}
+
+public data InvocationEntry [copy] {
+    kind: u32;
+    service_id: u64;
+}
+
+public data BoundaryEnvelopeSpec [copy] {
+    present: bool;
+    boundary_id: u64;
+    service_reach_hash: u64;
+    invocations_start: u64;
+    invocations_len: u64;
+    suspends: bool;
+    blocks: bool;
+    unconditional_termination: bool;
+}
+
+public data EffectCeilingSpec [copy] {
+    has_declared_reach: bool;
+    declared_reach_hash: u64;
+    published_reach_hash: u64;
+    has_declared_sync: bool;
+    declared_sync_hash: u64;
+    published_sync_hash: u64;
+    crash_routes_match: bool;
+    has_fixed_suspend: bool;
+    fixed_suspend: bool;
+    published_may_suspend: bool;
+    has_fixed_block: bool;
+    fixed_block: bool;
+    published_may_block: bool;
+}
+
+public data DeclContractSpec [copy] {
+    id: u64;
+    has_declaration: bool;
+    commitment_nonzero: bool;
+    decl_may_suspend: bool;
+    decl_may_block: bool;
+    contract_may_suspend: bool;
+    contract_may_block: bool;
+    decl_param_type_count: u64;
+    parameter_order_len: u64;
+    erased_scalar_len: u64;
+    erased_value_proof_len: u64;
+}
+
+public data StructuralParamSpec [copy] {
+    place_id: u64;
+    multiplicity: u32;
+}
+
+// 1:1 with `validate_callable_scalar_types` catalog + boundary-envelope parity checks.
+// Uses zero-copy binary search directly on `boundaries` when already strictly increasing by `id`,
+// falling back to sort + last-wins dedup in `scratch_bounds` otherwise.
+public machine validate_callable_catalog_and_envelopes(
+    contracts: @[CatalogContractSpec],
+    machine_envelopes: @[MachineEnvelopeSpec],
+    boundaries: @[BoundaryDeclSpec],
+    boundary_envelopes: @[BoundaryEnvelopeSpec],
+    sync_pool: @[u64],
+    inv_pool: @[InvocationEntry],
+    scratch_bounds: @mutable [BoundaryDeclSpec]
+) -> u32 {
+    let c_err: u32 = check_contracts(contracts, 0u64);
+    match c_err != ERR_OK {
+        true -> c_err,
+        false -> {
+            let m_err: u32 = check_machine_envs(machine_envelopes, 0u64);
+            match m_err != ERR_OK {
+                true -> m_err,
+                false -> {
+                    let is_strict: bool = match boundaries.length < 2u64 {
+                        true -> true,
+                        false -> boundaries_strictly_increasing(boundaries, 1u64)
+                    };
+                    match is_strict {
+                        true -> {
+                            let env_err: u32 = check_boundary_envs(boundaries, boundaries.length, boundary_envelopes, sync_pool, inv_pool, 0u64);
+                            match env_err != ERR_OK {
+                                true -> env_err,
+                                false -> check_checked_boundaries_covered(boundaries, boundaries.length, boundary_envelopes, 0u64)
+                            }
+                        },
+                        false ->
+                            match boundaries.length > scratch_bounds.length {
+                                true -> ERR_CAPACITY,
+                                false -> {
+                                    copy_bounds(boundaries, scratch_bounds, 0u64);
+                                    sort_bounds(scratch_bounds, boundaries.length);
+                                    let dedup_len: u64 = dedup_last_wins(scratch_bounds, boundaries.length, 0u64, 0u64);
+                                    let env_err: u32 = check_boundary_envs(scratch_bounds, dedup_len, boundary_envelopes, sync_pool, inv_pool, 0u64);
+                                    match env_err != ERR_OK {
+                                        true -> env_err,
+                                        false -> check_checked_boundaries_covered(scratch_bounds, dedup_len, boundary_envelopes, 0u64)
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_contracts(
+        cs: @[CatalogContractSpec],
+        idx: u64
+    ) -> u32
+        requires idx <= cs.length
+        terminates by cs.length - idx
+    {
+        match idx >= cs.length {
+            true -> ERR_OK,
+            false -> {
+                let c: CatalogContractSpec = cs[idx];
+                match c.id == 0u64 || c.id - 1u64 != idx || (c.has_requirement && !c.requirement_nonempty) || !c.identity_nonempty {
+                    true -> ERR_STALE_CONTRACT_COORD,
+                    false -> check_contracts(cs, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine check_machine_envs(
+        ms: @[MachineEnvelopeSpec],
+        idx: u64
+    ) -> u32
+        requires idx <= ms.length
+        terminates by ms.length - idx
+    {
+        match idx >= ms.length {
+            true -> ERR_OK,
+            false -> {
+                let m: MachineEnvelopeSpec = ms[idx];
+                match m.present && (m.machine_id == 0u64 || m.machine_id - 1u64 != idx || !m.machine_has_declaration) {
+                    true -> ERR_STALE_MACHINE_ENVELOPE,
+                    false -> check_machine_envs(ms, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine boundaries_strictly_increasing(
+        bs: @[BoundaryDeclSpec],
+        idx: u64
+    ) -> bool
+        requires idx >= 1u64
+        requires idx <= bs.length
+        terminates by bs.length - idx
+    {
+        match idx >= bs.length {
+            true -> true,
+            false ->
+                match bs[idx - 1u64].id >= bs[idx].id {
+                    true -> false,
+                    false -> boundaries_strictly_increasing(bs, idx + 1u64)
+                }
+        }
+    }
+
+    machine copy_bounds(
+        src: @[BoundaryDeclSpec],
+        dst: @mutable [BoundaryDeclSpec],
+        idx: u64
+    )
+        requires src.length <= dst.length
+        requires idx <= src.length
+        terminates by src.length - idx
+    {
+        match idx >= src.length {
+            true -> {
+            },
+            false -> {
+                dst[idx] = src[idx];
+                copy_bounds(src, dst, idx + 1u64)
+            }
+        }
+    }
+
+    // Stable insertion sort preserving original relative order for last-wins dedup.
+    machine sort_bounds(
+        buf: @mutable [BoundaryDeclSpec],
+        len: u64
+    )
+        requires len <= buf.length
+    {
+        match len <= 1u64 {
+            true -> {
+            },
+            false -> outer(buf, len, 1u64)
+        }
+
+        machine outer(
+            buf: @mutable [BoundaryDeclSpec],
+            len: u64,
+            i: u64
+        )
+            requires len <= buf.length
+            requires i <= len
+            terminates by len - i
+        {
+            match i >= len {
+                true -> {
+                },
+                false -> {
+                    let key: BoundaryDeclSpec = buf[i];
+                    shift_down(buf, key, i);
+                    outer(buf, len, i + 1u64)
+                }
+            }
+        }
+
+        machine shift_down(
+            buf: @mutable [BoundaryDeclSpec],
+            key: BoundaryDeclSpec,
+            j: u64
+        )
+            requires j < buf.length
+            terminates by j
+        {
+            match j == 0u64 {
+                true -> {
+                    buf[0u64] = key;
+                },
+                false -> {
+                    let prev: BoundaryDeclSpec = buf[j - 1u64];
+                    match prev.id > key.id {
+                        true -> {
+                            buf[j] = prev;
+                            shift_down(buf, key, j - 1u64)
+                        },
+                        false -> {
+                            buf[j] = key;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // In-place last-wins deduplication for duplicate boundary IDs.
+    machine dedup_last_wins(
+        buf: @mutable [BoundaryDeclSpec],
+        len: u64,
+        read_idx: u64,
+        write_idx: u64
+    ) -> u64
+        requires len <= buf.length
+        requires read_idx <= len
+        requires write_idx <= read_idx
+        ensures result <= len
+        terminates by len - read_idx
+    {
+        match read_idx >= len {
+            true -> write_idx,
+            false -> {
+                let cur: BoundaryDeclSpec = buf[read_idx];
+                match write_idx > 0u64 && buf[write_idx - 1u64].id == cur.id {
+                    true -> {
+                        buf[write_idx - 1u64] = cur;
+                        dedup_last_wins(buf, len, read_idx + 1u64, write_idx)
+                    },
+                    false -> {
+                        buf[write_idx] = cur;
+                        dedup_last_wins(buf, len, read_idx + 1u64, write_idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_boundary_slot(
+        bs: @[BoundaryDeclSpec],
+        len: u64,
+        needle: u64
+    ) -> u64
+        requires len <= bs.length
+        ensures result <= len
+    {
+        bsearch(bs, len, needle, 0u64, len, 64u64)
+
+        machine bsearch(
+            bs: @[BoundaryDeclSpec],
+            len: u64,
+            needle: u64,
+            lo: u64,
+            hi: u64,
+            fuel: u64
+        ) -> u64
+            requires len <= bs.length
+            ensures result <= len
+            terminates by fuel
+        {
+            match fuel == 0u64 || lo >= hi {
+                true -> len,
+                false -> {
+                    let mid: u64 = lo +% ((hi -% lo) / 2u64);
+                    match mid >= len || mid >= bs.length {
+                        true -> len,
+                        false -> {
+                            let cur: u64 = bs[mid].id;
+                            match cur == needle {
+                                true -> mid,
+                                false ->
+                                    match cur < needle {
+                                        true -> bsearch(bs, len, needle, mid +% 1u64, hi, fuel - 1u64),
+                                        false -> bsearch(bs, len, needle, lo, mid, fuel - 1u64)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine service_entries_match(
+        inv_pool: @[InvocationEntry],
+        inv_idx: u64,
+        inv_end: u64,
+        sync_pool: @[u64],
+        sync_idx: u64,
+        sync_end: u64
+    ) -> bool
+        requires inv_idx <= inv_end
+        requires inv_end <= inv_pool.length
+        requires sync_idx <= sync_end
+        requires sync_end <= sync_pool.length
+        terminates by inv_end - inv_idx
+    {
+        match inv_idx >= inv_end {
+            true -> sync_idx == sync_end,
+            false -> {
+                let entry: InvocationEntry = inv_pool[inv_idx];
+                match entry.kind != INV_SERVICE {
+                    true -> service_entries_match(inv_pool, inv_idx + 1u64, inv_end, sync_pool, sync_idx, sync_end),
+                    false ->
+                        match sync_idx >= sync_end {
+                            true -> false,
+                            false ->
+                                match entry.service_id != sync_pool[sync_idx] {
+                                    true -> false,
+                                    false -> service_entries_match(inv_pool, inv_idx + 1u64, inv_end, sync_pool, sync_idx + 1u64, sync_end)
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine check_boundary_envs(
+        bs: @[BoundaryDeclSpec],
+        bs_len: u64,
+        envs: @[BoundaryEnvelopeSpec],
+        sync_pool: @[u64],
+        inv_pool: @[InvocationEntry],
+        idx: u64
+    ) -> u32
+        requires bs_len <= bs.length
+        requires idx <= envs.length
+        terminates by envs.length - idx
+    {
+        match idx >= envs.length {
+            true -> ERR_OK,
+            false -> {
+                let row: BoundaryEnvelopeSpec = envs[idx];
+                match !row.present {
+                    true -> check_boundary_envs(bs, bs_len, envs, sync_pool, inv_pool, idx + 1u64),
+                    false ->
+                        match row.boundary_id == 0u64 || row.boundary_id - 1u64 != idx {
+                            true -> ERR_STALE_BOUNDARY_COORD,
+                            false -> {
+                                let slot: u64 = find_boundary_slot(bs, bs_len, row.boundary_id);
+                                match slot >= bs_len {
+                                    true -> ERR_UNKNOWN_BOUNDARY,
+                                    false -> {
+                                        let b: BoundaryDeclSpec = bs[slot];
+                                        match !b.has_declaration {
+                                            true -> ERR_UNCHECKED_BOUNDARY,
+                                            false ->
+                                                match row.invocations_start > inv_pool.length || row.invocations_len > inv_pool.length - row.invocations_start
+                                                        || b.sync_entries_start > sync_pool.length || b.sync_entries_len > sync_pool.length - b.sync_entries_start {
+                                                    true -> ERR_ENVELOPE_DIFFERS,
+                                                    false -> {
+                                                        let entries_ok: bool = service_entries_match(
+                                                            inv_pool,
+                                                            row.invocations_start,
+                                                            row.invocations_start + row.invocations_len,
+                                                            sync_pool,
+                                                            b.sync_entries_start,
+                                                            b.sync_entries_start + b.sync_entries_len
+                                                        );
+                                                        match row.service_reach_hash != b.published_service_ceiling_hash || !entries_ok || row.suspends != b.published_may_suspend
+                                                                || row.blocks != b.published_may_block || row.unconditional_termination != b.unconditional_termination {
+                                                            true -> ERR_ENVELOPE_DIFFERS,
+                                                            false -> check_boundary_envs(bs, bs_len, envs, sync_pool, inv_pool, idx + 1u64)
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine check_checked_boundaries_covered(
+        bs: @[BoundaryDeclSpec],
+        bs_len: u64,
+        envs: @[BoundaryEnvelopeSpec],
+        idx: u64
+    ) -> u32
+        requires bs_len <= bs.length
+        requires idx <= bs_len
+        terminates by bs_len - idx
+    {
+        match idx >= bs_len {
+            true -> ERR_OK,
+            false -> {
+                let b: BoundaryDeclSpec = bs[idx];
+                match !b.has_declaration {
+                    true -> check_checked_boundaries_covered(bs, bs_len, envs, idx + 1u64),
+                    false ->
+                        match b.id == 0u64 || b.id - 1u64 >= envs.length {
+                            true -> ERR_MISSING_BOUNDARY_ENVELOPE,
+                            false ->
+                                match !envs[b.id - 1u64].present {
+                                    true -> ERR_MISSING_BOUNDARY_ENVELOPE,
+                                    false -> check_checked_boundaries_covered(bs, bs_len, envs, idx + 1u64)
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with `validate_callable_contracts` body-selection check & body/decl contract ID disjointness.
+public machine validate_body_decl_contract_disjointness(
+    body_contract_ids: @[u64],
+    body_has_selected_app: @[bool],
+    decl_contract_ids: @[u64],
+    scratch_sorted_body: @mutable [u64]
+) -> u32 {
+    match any_selected(body_has_selected_app, 0u64) {
+        true -> ERR_BODY_SELECTED_APP,
+        false ->
+            match decl_contract_ids.length == 0u64 || body_contract_ids.length == 0u64 {
+                true -> ERR_OK,
+                false -> {
+                    let already_sorted: bool = match body_contract_ids.length < 2u64 {
+                        true -> true,
+                        false -> ids_nondecreasing(body_contract_ids, 1u64)
+                    };
+                    match already_sorted {
+                        true -> check_no_alias(body_contract_ids, body_contract_ids.length, decl_contract_ids, 0u64),
+                        false ->
+                            match body_contract_ids.length > scratch_sorted_body.length {
+                                true -> ERR_CAPACITY,
+                                false -> {
+                                    copy_u64s(body_contract_ids, scratch_sorted_body, 0u64);
+                                    sort_u64s(scratch_sorted_body, body_contract_ids.length);
+                                    check_no_alias(scratch_sorted_body, body_contract_ids.length, decl_contract_ids, 0u64)
+                                }
+                            }
+                    }
+                }
+            }
+    }
+
+    machine any_selected(
+        flags: @[bool],
+        idx: u64
+    ) -> bool
+        requires idx <= flags.length
+        terminates by flags.length - idx
+    {
+        match idx >= flags.length {
+            true -> false,
+            false ->
+                match flags[idx] {
+                    true -> true,
+                    false -> any_selected(flags, idx + 1u64)
+                }
+        }
+    }
+
+    machine ids_nondecreasing(
+        ids: @[u64],
+        idx: u64
+    ) -> bool
+        requires idx >= 1u64
+        requires idx <= ids.length
+        terminates by ids.length - idx
+    {
+        match idx >= ids.length {
+            true -> true,
+            false ->
+                match ids[idx - 1u64] > ids[idx] {
+                    true -> false,
+                    false -> ids_nondecreasing(ids, idx + 1u64)
+                }
+        }
+    }
+
+    machine copy_u64s(
+        src: @[u64],
+        dst: @mutable [u64],
+        idx: u64
+    )
+        requires src.length <= dst.length
+        requires idx <= src.length
+        terminates by src.length - idx
+    {
+        match idx >= src.length {
+            true -> {
+            },
+            false -> {
+                dst[idx] = src[idx];
+                copy_u64s(src, dst, idx + 1u64)
+            }
+        }
+    }
+
+    machine sort_u64s(
+        buf: @mutable [u64],
+        len: u64
+    )
+        requires len <= buf.length
+    {
+        match len <= 1u64 {
+            true -> {
+            },
+            false -> outer(buf, len, 1u64)
+        }
+
+        machine outer(
+            buf: @mutable [u64],
+            len: u64,
+            i: u64
+        )
+            requires len <= buf.length
+            requires i <= len
+            terminates by len - i
+        {
+            match i >= len {
+                true -> {
+                },
+                false -> {
+                    let key: u64 = buf[i];
+                    shift_down(buf, key, i);
+                    outer(buf, len, i + 1u64)
+                }
+            }
+        }
+
+        machine shift_down(
+            buf: @mutable [u64],
+            key: u64,
+            j: u64
+        )
+            requires j < buf.length
+            terminates by j
+        {
+            match j == 0u64 {
+                true -> {
+                    buf[0u64] = key;
+                },
+                false -> {
+                    let prev: u64 = buf[j - 1u64];
+                    match prev > key {
+                        true -> {
+                            buf[j] = prev;
+                            shift_down(buf, key, j - 1u64)
+                        },
+                        false -> {
+                            buf[j] = key;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine contains_u64(
+        sorted: @[u64],
+        len: u64,
+        needle: u64
+    ) -> bool
+        requires len <= sorted.length
+    {
+        bsearch(sorted, len, needle, 0u64, len, 64u64)
+
+        machine bsearch(
+            sorted: @[u64],
+            len: u64,
+            needle: u64,
+            lo: u64,
+            hi: u64,
+            fuel: u64
+        ) -> bool
+            requires len <= sorted.length
+            terminates by fuel
+        {
+            match fuel == 0u64 || lo >= hi {
+                true -> false,
+                false -> {
+                    let mid: u64 = lo +% ((hi -% lo) / 2u64);
+                    match mid >= len || mid >= sorted.length {
+                        true -> false,
+                        false -> {
+                            let cur: u64 = sorted[mid];
+                            match cur == needle {
+                                true -> true,
+                                false ->
+                                    match cur < needle {
+                                        true -> bsearch(sorted, len, needle, mid +% 1u64, hi, fuel - 1u64),
+                                        false -> bsearch(sorted, len, needle, lo, mid, fuel - 1u64)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_no_alias(
+        sorted_body: @[u64],
+        body_len: u64,
+        decls: @[u64],
+        idx: u64
+    ) -> u32
+        requires body_len <= sorted_body.length
+        requires idx <= decls.length
+        terminates by decls.length - idx
+    {
+        match idx >= decls.length {
+            true -> ERR_OK,
+            false ->
+                match contains_u64(sorted_body, body_len, decls[idx]) {
+                    true -> ERR_BODY_CONTRACT_ALIAS,
+                    false -> check_no_alias(sorted_body, body_len, decls, idx + 1u64)
+                }
+        }
+    }
+}
+
+// 1:1 with `validate_callable_contracts` authored vs published effect ceilings & declaration metadata.
+public machine validate_effect_ceilings_and_decl_contract(
+    eff: EffectCeilingSpec,
+    decl: DeclContractSpec
+) -> u32 {
+    match (eff.has_declared_reach && eff.declared_reach_hash != eff.published_reach_hash) || (eff.has_declared_sync && eff.declared_sync_hash != eff.published_sync_hash)
+            || !eff.crash_routes_match || (eff.has_fixed_suspend && eff.fixed_suspend != eff.published_may_suspend) || (eff.has_fixed_block && eff.fixed_block != eff.published_may_block) {
+        true -> ERR_EFFECT_CEILING_MISMATCH,
+        false ->
+            match !decl.has_declaration {
+                true -> ERR_MISSING_SOURCE_DECL,
+                false ->
+                    match !decl.commitment_nonzero {
+                        true -> ERR_ZERO_COMMITMENT,
+                        false ->
+                            match decl.decl_may_suspend != decl.contract_may_suspend || decl.decl_may_block != decl.contract_may_block {
+                                true -> ERR_OPERATIONAL_MISMATCH,
+                                false ->
+                                    match decl.decl_param_type_count != decl.parameter_order_len +% decl.erased_scalar_len +% decl.erased_value_proof_len {
+                                        true -> ERR_FORMAL_ROSTER_MISMATCH,
+                                        false -> ERR_OK
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// 1:1 with `validate_contract_formals` entry-claim formal lookup (binary search on sorted place_id) & non-unrestricted multiplicity check.
+public machine validate_entry_claim_formals(
+    sorted_params: @[StructuralParamSpec],
+    claim_input_places: @[u64]
+) -> u32 {
+    walk(sorted_params, claim_input_places, 0u64)
+
+    machine find_param(
+        params: @[StructuralParamSpec],
+        needle: u64
+    ) -> u64
+        ensures result <= params.length
+    {
+        bsearch(params, needle, 0u64, params.length, 64u64)
+
+        machine bsearch(
+            params: @[StructuralParamSpec],
+            needle: u64,
+            lo: u64,
+            hi: u64,
+            fuel: u64
+        ) -> u64
+            ensures result <= params.length
+            terminates by fuel
+        {
+            match fuel == 0u64 || lo >= hi {
+                true -> params.length,
+                false -> {
+                    let mid: u64 = lo +% ((hi -% lo) / 2u64);
+                    match mid >= params.length {
+                        true -> params.length,
+                        false -> {
+                            let cur: u64 = params[mid].place_id;
+                            match cur == needle {
+                                true -> mid,
+                                false ->
+                                    match cur < needle {
+                                        true -> bsearch(params, needle, mid +% 1u64, hi, fuel - 1u64),
+                                        false -> bsearch(params, needle, lo, mid, fuel - 1u64)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine walk(
+        params: @[StructuralParamSpec],
+        claims: @[u64],
+        idx: u64
+    ) -> u32
+        requires idx <= claims.length
+        terminates by claims.length - idx
+    {
+        match idx >= claims.length {
+            true -> ERR_OK,
+            false -> {
+                let slot: u64 = find_param(params, claims[idx]);
+                match slot >= params.length {
+                    true -> ERR_CLAIM_NO_FORMAL,
+                    false ->
+                        match params[slot].multiplicity == MULT_UNRESTRICTED {
+                            true -> ERR_CLAIM_UNRESTRICTED,
+                            false -> walk(params, claims, idx + 1u64)
+                        }
+                }
+            }
+        }
+    }
+}
