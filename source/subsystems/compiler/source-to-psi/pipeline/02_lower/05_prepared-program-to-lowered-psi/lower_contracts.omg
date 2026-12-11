@@ -168,7 +168,7 @@ machine lower_contract_atom(
         let pos: u64 = |lcor|::ctok_abs_start(ts, i, base);
         let len: u64 = |lcor|::ctok_len(ts, i);
         let kw_emb: [u8; 5] = "embed";
-        let has_as: bool = i < 4093 && |lcor|::ctok_kind(ts, i + 1) == |lex|::TOK_AS;
+        let has_as: bool = i < 4093 && has_postfix_cast(ts, i + 1);
         let leaf_exp: u16 = match has_as {
             true -> |fir|::TY_NONE,
             _ -> expected_ty
@@ -180,6 +180,21 @@ machine lower_contract_atom(
                 do_embed(src, prog, ts, i + 2, pos, base, subst_did, subst_ca, res_vid, rval_sub, ir),
             k == |lex|::TOK_LPAREN && i < 4093 -> do_paren_arith(src, prog, ts, i + 1, pos, base, leaf_exp, subst_did, subst_ca, res_vid, rval_sub, ir),
             _ -> |lidx|::lower_contract_leaf_sub(src, prog, ts, i, base, leaf_exp, subst_did, subst_ca, res_vid, rval_sub, ir)
+        }
+    }
+    // The cast supplies the final carrier. Infer the field operand before
+    // applying that carrier, just as for an unprojected identifier.
+    machine has_postfix_cast(
+        ts: @|lex|::SmallTokenStream,
+        cur: u64
+    ) -> bool
+        terminates?
+    {
+        let kind: u16 = |lcor|::ctok_kind(ts, cur);
+        transition {
+            kind == |lex|::TOK_AS -> true,
+            cur < 4093 && kind == |lex|::TOK_DOT && |lcor|::ctok_kind(ts, cur + 1) == |lex|::TOK_IDENT -> has_postfix_cast(ts, cur + 2),
+            _ -> false
         }
     }
     machine do_paren_arith(
@@ -2053,7 +2068,11 @@ public machine bind_contract_args(
         requires k < 128
         terminates?
     {
-        let ty: u16 = resolve_param_contract_ty(src, prog, d.file_id, param.type_start, param.type_len);
+        let declared: u16 = |llfp|::resolve_type_in_file(src, prog, d.file_id, param.type_start, param.type_len);
+        let ty: u16 = match |fir|::type_domain_mask(prog, declared) != 0 {
+            true -> |fir|::strip_domains(prog, declared),
+            _ -> resolve_param_contract_ty(src, prog, d.file_id, param.type_start, param.type_len)
+        };
         let is_br_at: bool = |fir|::is_borrow_type(ty) && cur < 126 && |lcor|::ctok_kind(ts, cur) == |lex|::TOK_AT && |lcor|::ctok_kind(ts, cur + 1) == |lex|::TOK_IDENT;
         let arg: |lcor|::ExprResult = match {
             is_br_at -> bind_borrow_arg(src, prog, ts, cur + 1, base, ty, owner, actuals, pos, ir),
@@ -2061,7 +2080,14 @@ public machine bind_contract_args(
                 |lidx|::lower_contract_leaf(src, prog, ts, cur, base, ty, owner, actuals, result, ir),
             _ -> |lcor|::err_expr_d(ir, 115, pos)
         };
-        let ok: bool = arg.val_id > 0 && |fir|::strip_domains(prog, arg.type_id) == ty && |fir|::push_call_arg(ir, arg.val_id, pos) > 0;
+        let required: u64 = |fir|::type_domain_mask(prog, declared);
+        let has_domain: bool = required != 0 || |fir|::find_in_kw_offset(src, param.type_start, param.type_len) > 0;
+        let supplied: u64 = match arg.val_id > 0 && arg.val_id < |fir|::MAX_VALS {
+            true -> |fir|::type_domain_mask(prog, ir.vals[arg.val_id].type_id),
+            _ -> 0
+        };
+        let domains_ok: bool = !has_domain || (required != 0 && supplied == required);
+        let ok: bool = domains_ok && arg.val_id > 0 && |fir|::strip_domains(prog, arg.type_id) == ty && |fir|::push_call_arg(ir, arg.val_id, pos) > 0;
         transition {
             ok && k + 1 == d.param_count && |lcor|::ctok_kind(ts, arg.next_tok) == |lex|::TOK_RPAREN -> arg.next_tok,
             ok && k + 1 < d.param_count && arg.next_tok < 127 && |lcor|::ctok_kind(ts, arg.next_tok) == |lex|::TOK_COMMA ->
@@ -2804,9 +2830,18 @@ machine lower_predicate_atom(
                 let input: bool = pid > 0 && pid < |fir|::MAX_PLACES && ir.borrowed_array_params[pid] && (read.op == |fir|::OP_READ || read.op == |fir|::OP_REBORROW
                     && read.arg1 == |fir|::FIELD_WHOLE);
                 let field: u64 = ir.field_borrows[di].view_place as u64;
+                let carrier: u16 = |fir|::strip_domains(prog, ir.field_borrows[di].carrier);
+                let tid: u64 = carrier as u64;
+                let projected: bool = read.op == |fir|::OP_BORROW_FIELD || (read.op == |fir|::OP_REBORROW && read.arg1 != |fir|::FIELD_WHOLE);
+                let bytes: u64 = match projected && tid > 31 && tid < |arena|::MAX_TYPES && prog.types[tid].kind == |arena|::TYK_ARRAY && prog.types[tid].elem_ty == |fir|::TY_U8 {
+                    true -> prog.types[tid].array_len,
+                    _ -> 0
+                };
                 let address: u64 = match {
                     field > 0 && (read.op == |fir|::OP_BORROW_FIELD || read.op == |fir|::OP_REBORROW) -> field,
-                    input && read.op == |fir|::OP_REBORROW && pid < |fir|::MAX_PLACES -> reference_place(read, ir.places[pid], pos, ir),
+                    bytes > 0 && |fir|::is_borrow_type(|fir|::strip_domains(prog, read.type_id)) -> reference_place(read, |fir|::TY_U8, bytes, pos, ir),
+                    input && read.op == |fir|::OP_REBORROW && pid < |fir|::MAX_PLACES ->
+                        reference_place(read, ir.places[pid].elem_type, ir.places[pid].field_count, pos, ir),
                     |fir|::is_borrow_type(ty) && (deref || input) -> pid,
                     owned && |fir|::observed_place_unchanged(ir, di + 1, end) -> pid,
                     _ -> 0
@@ -2824,7 +2859,8 @@ machine lower_predicate_atom(
             // The lender is temporarily unavailable until the callee hands it back.
             machine reference_place(
                 read: |fir|::Inst,
-                input: |fir|::Place,
+                element: u16,
+                count: u64,
                 pos: u64,
                 ir: @mutable |fir|::FlatIR
             ) -> u64
@@ -2837,8 +2873,8 @@ machine lower_predicate_atom(
                     |fir|::Place {
                         kind: |fir|::PLACE_LOCAL,
                         type_id: read.type_id,
-                        elem_type: input.elem_type,
-                        field_count: input.field_count,
+                        elem_type: element,
+                        field_count: count,
                         copy_kind: |arena|::COPY_COPY,
                         ..
                     },
