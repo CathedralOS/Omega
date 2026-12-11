@@ -1,0 +1,2664 @@
+public const STATUS_OK: u64 = 0u64;
+public const STATUS_UNSUPPORTED_TARGET_OR_MODE: u64 = 1u64;
+public const STATUS_LINUX_ARGS_REQUIRED: u64 = 2u64;
+public const STATUS_UNSUPPORTED_A64_RECEIVER: u64 = 3u64;
+public const STATUS_RECEIVER_EXCEEDS_REGISTERS: u64 = 4u64;
+public const STATUS_RECEIVER_OUT_OF_TELESCOPE: u64 = 5u64;
+public const STATUS_RECEIVER_REPEATS_PARAM: u64 = 6u64;
+public const STATUS_OBSERVATION_EXCEEDS_U32: u64 = 7u64;
+public const STATUS_CAPACITY_EXCEEDED: u64 = 8u64;
+
+public const MAX_U32_U64: u64 = 4294967295u64;
+public const SENTINEL_SLOT: u64 = 18446744073709551615u64;
+
+public const TARGET_LINUX_X64: u64 = 0u64;
+public const TARGET_LINUX_ARM64: u64 = 1u64;
+public const TARGET_MACOS_ARM64: u64 = 2u64;
+public const TARGET_MACOS_X64: u64 = 3u64;
+public const TARGET_WINDOWS_X64: u64 = 4u64;
+public const TARGET_WINDOWS_ARM64: u64 = 5u64;
+public const TARGET_UEFI_X64: u64 = 6u64;
+public const TARGET_WASM32: u64 = 7u64;
+
+public const ARCH_X86_64: u64 = 0u64;
+public const ARCH_AARCH64: u64 = 1u64;
+public const ARCH_WASM: u64 = 2u64;
+
+public const MODE_LOADER_STACK: u64 = 0u64;
+public const MODE_LINUX_ARGUMENTS: u64 = 1u64;
+public const MODE_OWNED_STACK: u64 = 2u64;
+public const MODE_RECEIVER: u64 = 3u64;
+
+public const SYM_BODY: u64 = 0u64;
+public const SYM_SCRATCH: u64 = 1u64;
+public const SYM_STACK_TOP: u64 = 2u64;
+public const SYM_PRIVATE_RAM: u64 = 3u64;
+public const SYM_OBSERVATION_HEADER: u64 = 4u64;
+public const SYM_IMPORT: u64 = 5u64;
+
+public const OP_X86_REF: u64 = 0u64;
+public const OP_X86_STACK: u64 = 1u64;
+public const OP_X86_STACK_CONST: u64 = 2u64;
+public const OP_X86_WRITE_LEN: u64 = 3u64;
+public const OP_X86_COMPARE_LEN: u64 = 4u64;
+public const OP_X86_INIT: u64 = 5u64;
+public const OP_X86_FIXED: u64 = 6u64;
+public const OP_A64_ADDRESS: u64 = 7u64;
+public const OP_A64_INIT: u64 = 8u64;
+public const OP_A64_COUNT: u64 = 9u64;
+public const OP_A64_FIXED: u64 = 10u64;
+public const OP_CALL: u64 = 11u64;
+public const OP_FAILURE: u64 = 12u64;
+public const OP_FAILURE_LABEL: u64 = 13u64;
+
+public const X86_REF_STORE_RSP: u64 = 0u64;
+public const X86_REF_STORE_RAX: u64 = 1u64;
+public const X86_REF_LOAD_RSP: u64 = 2u64;
+public const X86_REF_LOAD_RCX: u64 = 3u64;
+public const X86_REF_ADDRESS: u64 = 4u64;
+
+public const COND_ZERO: u64 = 0u64;
+public const COND_ABOVE_OR_EQUAL: u64 = 1u64;
+public const COND_NOT_EQUAL: u64 = 2u64;
+
+public const X86_TPL_LINUX_ARG_VIEWS: u64 = 0u64;
+public const X86_TPL_ALIGN_STACK: u64 = 1u64;
+public const X86_TPL_OBSERVER_FRAME: u64 = 2u64;
+public const X86_TPL_OBSERVER_STACK: u64 = 3u64;
+public const X86_TPL_ENV_ARG: u64 = 4u64;
+public const X86_TPL_OPEN_FILE_ARGS: u64 = 5u64;
+public const X86_TPL_FIFTH_POINTER: u64 = 6u64;
+public const X86_TPL_TEST_EAX: u64 = 7u64;
+public const X86_TPL_CHECK_ENV_EXTENT: u64 = 8u64;
+public const X86_TPL_CHECK_FILE_HANDLE: u64 = 9u64;
+public const X86_TPL_WRITE_ARGS: u64 = 10u64;
+public const X86_TPL_RETURN_ZERO: u64 = 11u64;
+public const X86_TPL_RETURN: u64 = 12u64;
+public const X86_TPL_LINUX_EXIT_ZERO: u64 = 13u64;
+public const X86_TPL_LINUX_UNIT_EXIT_ZERO: u64 = 14u64;
+public const X86_TPL_LINUX_WRITE_CHECK: u64 = 15u64;
+public const X86_TPL_LINUX_WRITE_START: u64 = 16u64;
+public const X86_TPL_OBSERVER_SUCCESS: u64 = 17u64;
+public const X86_TPL_OBSERVER_FAILURE: u64 = 18u64;
+
+public const A64_TPL_SAVE_STACK_LINK: u64 = 0u64;
+public const A64_TPL_SWITCH_STACK: u64 = 1u64;
+public const A64_TPL_LOAD_FD: u64 = 2u64;
+public const A64_TPL_DARWIN_WRITE: u64 = 3u64;
+public const A64_TPL_LINUX_WRITE: u64 = 4u64;
+public const A64_TPL_CHECK_WRITE: u64 = 5u64;
+public const A64_TPL_DARWIN_FAILURE: u64 = 6u64;
+public const A64_TPL_LINUX_FAILURE: u64 = 7u64;
+public const A64_TPL_LINUX_EXIT_ZERO: u64 = 8u64;
+public const A64_TPL_DARWIN_COMPLETE: u64 = 9u64;
+public const A64_TPL_LINUX_COMPLETE: u64 = 10u64;
+public const A64_TPL_LINUX_ARG_VIEWS: u64 = 11u64;
+public const A64_TPL_SAVE_LOADER_FRAME: u64 = 12u64;
+public const A64_TPL_RESTORE_LOADER_FRAME: u64 = 13u64;
+public const A64_TPL_RETURN_ZERO: u64 = 14u64;
+public const A64_TPL_WIN_SAVE_LOADER_STACK: u64 = 15u64;
+public const A64_TPL_WIN_ENV_ARGS: u64 = 16u64;
+public const A64_TPL_WIN_CHECK_BOOL: u64 = 17u64;
+public const A64_TPL_WIN_CHECK_ENV_EXTENT: u64 = 18u64;
+public const A64_TPL_WIN_CHECK_FILE_HANDLE: u64 = 19u64;
+public const A64_TPL_WIN_OPEN_FILE_ARGS: u64 = 20u64;
+public const A64_TPL_WIN_STORE_HANDLE: u64 = 21u64;
+public const A64_TPL_WIN_RESTORE_OBS_STACK: u64 = 22u64;
+public const A64_TPL_WIN_LOAD_HANDLE: u64 = 23u64;
+public const A64_TPL_WIN_WRITE_ARGS: u64 = 24u64;
+public const A64_TPL_WIN_CHECK_WRITTEN: u64 = 25u64;
+public const A64_TPL_WIN_OBS_SUCCESS: u64 = 26u64;
+public const A64_TPL_WIN_OBS_FAILURE: u64 = 27u64;
+public const A64_TPL_WIN_RESTORE_AND_RETURN: u64 = 28u64;
+
+public const REG_X86_RAX: u64 = 0u64;
+public const REG_X86_RCX: u64 = 1u64;
+public const REG_X86_RDX: u64 = 2u64;
+public const REG_X86_RBX: u64 = 3u64;
+public const REG_X86_RSP: u64 = 4u64;
+public const REG_X86_RBP: u64 = 5u64;
+public const REG_X86_RSI: u64 = 6u64;
+public const REG_X86_RDI: u64 = 7u64;
+public const REG_X86_R8: u64 = 8u64;
+public const REG_X86_R9: u64 = 9u64;
+public const REG_X86_R10: u64 = 10u64;
+public const REG_X86_R11: u64 = 11u64;
+
+public const STATE_STACK_POINTER: u16 = 1u16;
+public const STATE_FLAGS: u16 = 2u16;
+public const STATE_INSTRUCTION_POINTER: u16 = 4u16;
+
+public const WIN_OBS_OPEN_EXISTING: u32 = 3u32;
+
+public data ReceiverStorageSpec [copy] {
+    contents_len: u64;
+    observation_header_len: u64;
+    runtime_position: u32;
+}
+
+public data HostedOpRow [copy] {
+    op_kind: u64;
+    sub_kind: u64;
+    reg_id: u64;
+    sym_kind: u64;
+    sym_index: u64;
+    addend: i64;
+    bytes_or_val: u32;
+    flag: bool;
+}
+
+public data StateEffectsMask [copy] {
+    reads_mask: u64;
+    writes_mask: u64;
+    used_state: u16;
+    clobbered_state: u16;
+}
+
+public data RuntimeOrderResult [copy] {
+    status: u64;
+    len: u64;
+}
+
+public data EmitStepResult [copy] {
+    status: u64;
+    op_count: u64;
+}
+
+public data HostedEntryPlanResult [copy] {
+    status: u64;
+    op_count: u64;
+    import_count: u64;
+    call_overhead: u64;
+    effects: StateEffectsMask;
+}
+
+public machine empty_op(
+) -> HostedOpRow {
+    HostedOpRow {
+        op_kind: 0u64,
+        sub_kind: 0u64,
+        reg_id: 0u64,
+        sym_kind: 0u64,
+        sym_index: 0u64,
+        addend: 0i64,
+        bytes_or_val: 0u32,
+        flag: false
+    }
+}
+
+public machine empty_effects(
+) -> StateEffectsMask {
+    StateEffectsMask {
+        reads_mask: 0u64,
+        writes_mask: 0u64,
+        used_state: 0u16,
+        clobbered_state: 0u16
+    }
+}
+
+public machine reg_bit(
+    reg_id: u64
+) -> u64 {
+    match reg_id < 64u64 {
+        true -> 1u64 << reg_id,
+        false -> 0u64
+    }
+}
+
+public machine supports_unit_entry(
+    target: u64
+) -> bool {
+    target <= TARGET_WINDOWS_ARM64
+}
+
+public machine target_arch(
+    target: u64
+) -> u64 {
+    match target == TARGET_LINUX_X64 || target == TARGET_MACOS_X64 || target == TARGET_WINDOWS_X64 || target == TARGET_UEFI_X64 {
+        true -> ARCH_X86_64,
+        false -> {
+            match target == TARGET_LINUX_ARM64 || target == TARGET_MACOS_ARM64 || target == TARGET_WINDOWS_ARM64 {
+                true -> ARCH_AARCH64,
+                false -> ARCH_WASM
+            }
+        }
+    }
+}
+
+public machine returns_to_loader(
+    target: u64
+) -> bool {
+    target != TARGET_LINUX_X64 && target != TARGET_LINUX_ARM64
+}
+
+machine push_op(
+    ops: @mutable [HostedOpRow],
+    op_count: u64,
+    row: HostedOpRow
+) -> EmitStepResult {
+    match op_count < ops.length {
+        false -> EmitStepResult { status: STATUS_CAPACITY_EXCEEDED, op_count: op_count },
+        true -> {
+            ops[op_count] = row;
+            EmitStepResult { status: STATUS_OK, op_count: op_count + 1u64 }
+        }
+    }
+}
+
+machine push_x86_ref(
+    ops: @mutable [HostedOpRow],
+    op_count: u64,
+    ref_kind: u64,
+    reg_id: u64,
+    sym_kind: u64,
+    sym_index: u64,
+    addend: i64
+) -> EmitStepResult {
+    push_op(
+        ops,
+        op_count,
+        HostedOpRow {
+            op_kind: OP_X86_REF,
+            sub_kind: ref_kind,
+            reg_id: reg_id,
+            sym_kind: sym_kind,
+            sym_index: sym_index,
+            addend: addend,
+            bytes_or_val: 0u32,
+            flag: false
+        }
+    )
+}
+
+machine push_x86_fixed(
+    ops: @mutable [HostedOpRow],
+    op_count: u64,
+    tpl: u64
+) -> EmitStepResult {
+    push_op(
+        ops,
+        op_count,
+        HostedOpRow {
+            op_kind: OP_X86_FIXED,
+            sub_kind: tpl,
+            reg_id: 0u64,
+            sym_kind: 0u64,
+            sym_index: 0u64,
+            addend: 0i64,
+            bytes_or_val: 0u32,
+            flag: false
+        }
+    )
+}
+
+machine push_a64_fixed(
+    ops: @mutable [HostedOpRow],
+    op_count: u64,
+    tpl: u64
+) -> EmitStepResult {
+    push_op(
+        ops,
+        op_count,
+        HostedOpRow {
+            op_kind: OP_A64_FIXED,
+            sub_kind: tpl,
+            reg_id: 0u64,
+            sym_kind: 0u64,
+            sym_index: 0u64,
+            addend: 0i64,
+            bytes_or_val: 0u32,
+            flag: false
+        }
+    )
+}
+
+machine push_a64_addr(
+    ops: @mutable [HostedOpRow],
+    op_count: u64,
+    reg_id: u64,
+    sym_kind: u64,
+    sym_index: u64
+) -> EmitStepResult {
+    push_op(
+        ops,
+        op_count,
+        HostedOpRow {
+            op_kind: OP_A64_ADDRESS,
+            sub_kind: 0u64,
+            reg_id: reg_id,
+            sym_kind: sym_kind,
+            sym_index: sym_index,
+            addend: 0i64,
+            bytes_or_val: 0u32,
+            flag: false
+        }
+    )
+}
+
+machine push_a64_count(
+    ops: @mutable [HostedOpRow],
+    op_count: u64,
+    reg_id: u64,
+    value: u32
+) -> EmitStepResult {
+    push_op(
+        ops,
+        op_count,
+        HostedOpRow {
+            op_kind: OP_A64_COUNT,
+            sub_kind: 0u64,
+            reg_id: reg_id,
+            sym_kind: 0u64,
+            sym_index: 0u64,
+            addend: 0i64,
+            bytes_or_val: value,
+            flag: false
+        }
+    )
+}
+
+machine push_call(
+    ops: @mutable [HostedOpRow],
+    op_count: u64,
+    sym_kind: u64,
+    sym_index: u64
+) -> EmitStepResult {
+    push_op(
+        ops,
+        op_count,
+        HostedOpRow {
+            op_kind: OP_CALL,
+            sub_kind: 0u64,
+            reg_id: 0u64,
+            sym_kind: sym_kind,
+            sym_index: sym_index,
+            addend: 0i64,
+            bytes_or_val: 0u32,
+            flag: false
+        }
+    )
+}
+
+machine push_failure(
+    ops: @mutable [HostedOpRow],
+    op_count: u64,
+    cond: u64
+) -> EmitStepResult {
+    push_op(
+        ops,
+        op_count,
+        HostedOpRow {
+            op_kind: OP_FAILURE,
+            sub_kind: cond,
+            reg_id: 0u64,
+            sym_kind: 0u64,
+            sym_index: 0u64,
+            addend: 0i64,
+            bytes_or_val: 0u32,
+            flag: false
+        }
+    )
+}
+
+machine init_slots_step(
+    slots: @mutable [u64],
+    cursor: u64,
+    end: u64
+) -> u64
+    requires end <= slots.length
+    requires cursor <= end
+    terminates by end - cursor
+{
+    match cursor < end {
+        false -> end,
+        true -> {
+            slots[cursor] = SENTINEL_SLOT;
+            init_slots_step(slots, cursor + 1u64, end)
+        }
+    }
+}
+
+machine runtime_order_step(
+    storage: @[ReceiverStorageSpec],
+    cursor: u64,
+    end: u64,
+    slots: @mutable [u64]
+) -> RuntimeOrderResult
+    requires end <= storage.length
+    requires end <= slots.length
+    requires cursor <= end
+    terminates by end - cursor
+{
+    match cursor < end {
+        false -> RuntimeOrderResult { status: STATUS_OK, len: end },
+        true -> {
+            let pos: u64 = storage[cursor].runtime_position as u64;
+            match pos < end && pos < slots.length {
+                false -> RuntimeOrderResult { status: STATUS_RECEIVER_OUT_OF_TELESCOPE, len: 0u64 },
+                true -> {
+                    match slots[pos] != SENTINEL_SLOT {
+                        true -> RuntimeOrderResult { status: STATUS_RECEIVER_REPEATS_PARAM, len: 0u64 },
+                        false -> {
+                            slots[pos] = cursor;
+                            runtime_order_step(storage, cursor + 1u64, end, slots)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine compute_runtime_order(
+    storage: @[ReceiverStorageSpec],
+    storage_count: u64,
+    maximum: u64,
+    slots_out: @mutable [u64]
+) -> RuntimeOrderResult
+    requires storage_count <= storage.length
+{
+    match storage_count > maximum || maximum > 8u64 || storage_count > slots_out.length {
+        true -> RuntimeOrderResult { status: STATUS_RECEIVER_EXCEEDS_REGISTERS, len: 0u64 },
+        false -> {
+            _ = init_slots_step(slots_out, 0u64, storage_count);
+            runtime_order_step(storage, 0u64, storage_count, slots_out)
+        }
+    }
+}
+
+machine plan_loader(
+    target: u64,
+    ops: @mutable [HostedOpRow],
+    op_count: u64
+) -> EmitStepResult {
+    match target_arch(target) == ARCH_AARCH64 {
+        true -> {
+            let ret: bool = returns_to_loader(target);
+            let r0: EmitStepResult = match ret {
+                true -> push_a64_fixed(ops, op_count, A64_TPL_SAVE_LOADER_FRAME),
+                false -> EmitStepResult { status: STATUS_OK, op_count: op_count }
+            };
+            match r0.status == STATUS_OK {
+                false -> r0,
+                true -> {
+                    let r1: EmitStepResult = push_call(ops, r0.op_count, SYM_BODY, 0u64);
+                    match r1.status == STATUS_OK {
+                        false -> r1,
+                        true -> {
+                            match ret {
+                                true -> {
+                                    let r2: EmitStepResult = push_a64_fixed(ops, r1.op_count, A64_TPL_RESTORE_LOADER_FRAME);
+                                    match r2.status == STATUS_OK {
+                                        false -> r2,
+                                        true -> push_a64_fixed(ops, r2.op_count, A64_TPL_RETURN_ZERO)
+                                    }
+                                },
+                                false -> push_a64_fixed(ops, r1.op_count, A64_TPL_LINUX_EXIT_ZERO)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            let bytes: u32 = match target == TARGET_WINDOWS_X64 {
+                true -> 40u32,
+                false -> {
+                    match target == TARGET_MACOS_X64 {
+                        true -> 8u32,
+                        false -> 0u32
+                    }
+                }
+            };
+            let r0: EmitStepResult = match bytes != 0u32 {
+                false -> EmitStepResult { status: STATUS_OK, op_count: op_count },
+                true ->
+                    push_op(
+                        ops,
+                        op_count,
+                        HostedOpRow {
+                            op_kind: OP_X86_STACK,
+                            sub_kind: 0u64,
+                            reg_id: 0u64,
+                            sym_kind: 0u64,
+                            sym_index: 0u64,
+                            addend: 0i64,
+                            bytes_or_val: bytes,
+                            flag: false
+                        }
+                    )
+            };
+            match r0.status == STATUS_OK {
+                false -> r0,
+                true -> {
+                    let r1: EmitStepResult = push_call(ops, r0.op_count, SYM_BODY, 0u64);
+                    match r1.status == STATUS_OK {
+                        false -> r1,
+                        true -> {
+                            let r2: EmitStepResult = match bytes != 0u32 {
+                                false -> r1,
+                                true ->
+                                    push_op(
+                                        ops,
+                                        r1.op_count,
+                                        HostedOpRow {
+                                            op_kind: OP_X86_STACK,
+                                            sub_kind: 0u64,
+                                            reg_id: 0u64,
+                                            sym_kind: 0u64,
+                                            sym_index: 0u64,
+                                            addend: 0i64,
+                                            bytes_or_val: bytes,
+                                            flag: true
+                                        }
+                                    )
+                            };
+                            match r2.status == STATUS_OK {
+                                false -> r2,
+                                true -> {
+                                    let exit_tpl: u64 = match target == TARGET_LINUX_X64 {
+                                        true -> X86_TPL_LINUX_UNIT_EXIT_ZERO,
+                                        false -> X86_TPL_RETURN_ZERO
+                                    };
+                                    push_x86_fixed(ops, r2.op_count, exit_tpl)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_init_rows_step(
+    storage: @[ReceiverStorageSpec],
+    cursor: u64,
+    end: u64,
+    is_a64: bool,
+    ops: @mutable [HostedOpRow],
+    op_count: u64
+) -> EmitStepResult
+    requires end <= storage.length
+    requires cursor <= end
+    terminates by end - cursor
+{
+    match cursor < end {
+        false -> EmitStepResult { status: STATUS_OK, op_count: op_count },
+        true -> {
+            let kind: u64 = match is_a64 {
+                true -> OP_A64_INIT,
+                false -> OP_X86_INIT
+            };
+            let len: u64 = storage[cursor].contents_len;
+            match len <= MAX_U32_U64 {
+                false -> EmitStepResult { status: STATUS_OBSERVATION_EXCEEDS_U32, op_count: op_count },
+                true -> {
+                    let r: EmitStepResult = push_op(
+                        ops,
+                        op_count,
+                        HostedOpRow {
+                            op_kind: kind,
+                            sub_kind: 0u64,
+                            reg_id: 0u64,
+                            sym_kind: SYM_PRIVATE_RAM,
+                            sym_index: cursor,
+                            addend: 0i64,
+                            bytes_or_val: len as u32,
+                            flag: false
+                        }
+                    );
+                    match r.status == STATUS_OK {
+                        false -> r,
+                        true -> emit_init_rows_step(storage, cursor + 1u64, end, is_a64, ops, r.op_count)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_a64_order_step(
+    slots: @[u64],
+    cursor: u64,
+    end: u64,
+    ops: @mutable [HostedOpRow],
+    op_count: u64
+) -> EmitStepResult
+    requires end <= slots.length
+    requires cursor <= end
+    terminates by end - cursor
+{
+    match cursor < end {
+        false -> EmitStepResult { status: STATUS_OK, op_count: op_count },
+        true -> {
+            let r: EmitStepResult = push_a64_addr(ops, op_count, cursor, SYM_PRIVATE_RAM, slots[cursor]);
+            match r.status == STATUS_OK {
+                false -> r,
+                true -> emit_a64_order_step(slots, cursor + 1u64, end, ops, r.op_count)
+            }
+        }
+    }
+}
+
+machine emit_a64_obs_write(
+    sym_kind: u64,
+    sym_index: u64,
+    length: u64,
+    darwin: bool,
+    ops: @mutable [HostedOpRow],
+    op_count: u64
+) -> EmitStepResult {
+    match length <= MAX_U32_U64 {
+        false -> EmitStepResult { status: STATUS_OBSERVATION_EXCEEDS_U32, op_count: op_count },
+        true -> {
+            let val: u32 = length as u32;
+            let r0: EmitStepResult = push_a64_fixed(ops, op_count, A64_TPL_LOAD_FD);
+            match r0.status == STATUS_OK {
+                false -> r0,
+                true -> {
+                    let r1: EmitStepResult = push_a64_addr(ops, r0.op_count, 1u64, sym_kind, sym_index);
+                    match r1.status == STATUS_OK {
+                        false -> r1,
+                        true -> {
+                            let r2: EmitStepResult = push_a64_count(ops, r1.op_count, 2u64, val);
+                            match r2.status == STATUS_OK {
+                                false -> r2,
+                                true -> {
+                                    let w_tpl: u64 = match darwin {
+                                        true -> A64_TPL_DARWIN_WRITE,
+                                        false -> A64_TPL_LINUX_WRITE
+                                    };
+                                    let r3: EmitStepResult = push_a64_fixed(ops, r2.op_count, w_tpl);
+                                    match r3.status == STATUS_OK {
+                                        false -> r3,
+                                        true -> {
+                                            let r4: EmitStepResult = push_a64_count(ops, r3.op_count, 9u64, val);
+                                            match r4.status == STATUS_OK {
+                                                false -> r4,
+                                                true -> {
+                                                    let r5: EmitStepResult = push_a64_fixed(ops, r4.op_count, A64_TPL_CHECK_WRITE);
+                                                    match r5.status == STATUS_OK {
+                                                        false -> r5,
+                                                        true -> {
+                                                            let f_tpl: u64 = match darwin {
+                                                                true -> A64_TPL_DARWIN_FAILURE,
+                                                                false -> A64_TPL_LINUX_FAILURE
+                                                            };
+                                                            push_a64_fixed(ops, r5.op_count, f_tpl)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_a64_obs_step(
+    storage: @[ReceiverStorageSpec],
+    cursor: u64,
+    end: u64,
+    darwin: bool,
+    ops: @mutable [HostedOpRow],
+    op_count: u64
+) -> EmitStepResult
+    requires end <= storage.length
+    requires cursor <= end
+    terminates by end - cursor
+{
+    match cursor < end {
+        false -> EmitStepResult { status: STATUS_OK, op_count: op_count },
+        true -> {
+            let hdr_len: u64 = storage[cursor].observation_header_len;
+            match hdr_len <= MAX_U32_U64 {
+                false -> EmitStepResult { status: STATUS_OBSERVATION_EXCEEDS_U32, op_count: op_count },
+                true -> {
+                    let r0: EmitStepResult = push_op(
+                        ops,
+                        op_count,
+                        HostedOpRow {
+                            op_kind: OP_A64_INIT,
+                            sub_kind: 0u64,
+                            reg_id: 0u64,
+                            sym_kind: SYM_OBSERVATION_HEADER,
+                            sym_index: cursor,
+                            addend: 0i64,
+                            bytes_or_val: hdr_len as u32,
+                            flag: false
+                        }
+                    );
+                    match r0.status == STATUS_OK {
+                        false -> r0,
+                        true -> {
+                            let r1: EmitStepResult = emit_a64_obs_write(SYM_OBSERVATION_HEADER, cursor, hdr_len, darwin, ops, r0.op_count);
+                            match r1.status == STATUS_OK {
+                                false -> r1,
+                                true -> {
+                                    let r2: EmitStepResult = emit_a64_obs_write(SYM_PRIVATE_RAM, cursor, storage[cursor].contents_len, darwin, ops, r1.op_count);
+                                    match r2.status == STATUS_OK {
+                                        false -> r2,
+                                        true -> emit_a64_obs_step(storage, cursor + 1u64, end, darwin, ops, r2.op_count)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine plan_aarch64(
+    target: u64,
+    storage: @[ReceiverStorageSpec],
+    storage_count: u64,
+    ops: @mutable [HostedOpRow],
+    op_count: u64
+) -> EmitStepResult
+    requires storage_count <= storage.length
+{
+    let darwin: bool = target == TARGET_MACOS_ARM64;
+    match !darwin && target != TARGET_LINUX_ARM64 && storage_count > 0u64 {
+        true -> EmitStepResult { status: STATUS_UNSUPPORTED_A64_RECEIVER, op_count: op_count },
+        false -> {
+            let r0: EmitStepResult = push_a64_addr(ops, op_count, 9u64, SYM_SCRATCH, 0u64);
+            match r0.status == STATUS_OK {
+                false -> r0,
+                true -> {
+                    let r1: EmitStepResult = push_a64_fixed(ops, r0.op_count, A64_TPL_SAVE_STACK_LINK);
+                    match r1.status == STATUS_OK {
+                        false -> r1,
+                        true -> {
+                            let r2: EmitStepResult = push_a64_addr(ops, r1.op_count, 10u64, SYM_STACK_TOP, 0u64);
+                            match r2.status == STATUS_OK {
+                                false -> r2,
+                                true -> {
+                                    let r3: EmitStepResult = push_a64_fixed(ops, r2.op_count, A64_TPL_SWITCH_STACK);
+                                    match r3.status == STATUS_OK {
+                                        false -> r3,
+                                        true -> {
+                                            let r4: EmitStepResult = emit_init_rows_step(storage, 0u64, storage_count, true, ops, r3.op_count);
+                                            match r4.status == STATUS_OK {
+                                                false -> r4,
+                                                true -> {
+                                                    mutable slots: [u64; 8];
+                                                    let order: RuntimeOrderResult = compute_runtime_order(storage, storage_count, 8u64, @mutable slots[..]);
+                                                    match order.status == STATUS_OK && order.len <= 8u64 {
+                                                        false -> EmitStepResult { status: order.status, op_count: r4.op_count },
+                                                        true -> {
+                                                            let r5: EmitStepResult = emit_a64_order_step(@slots[..], 0u64, order.len, ops, r4.op_count);
+                                                            match r5.status == STATUS_OK {
+                                                                false -> r5,
+                                                                true -> {
+                                                                    let r6: EmitStepResult = push_call(ops, r5.op_count, SYM_BODY, 0u64);
+                                                                    match r6.status == STATUS_OK {
+                                                                        false -> r6,
+                                                                        true -> {
+                                                                            let r7: EmitStepResult = emit_a64_obs_step(
+                                                                                storage,
+                                                                                0u64,
+                                                                                storage_count,
+                                                                                darwin,
+                                                                                ops,
+                                                                                r6.op_count
+                                                                            );
+                                                                            match r7.status == STATUS_OK {
+                                                                                false -> r7,
+                                                                                true -> {
+                                                                                    let r8: EmitStepResult = push_a64_addr(
+                                                                                        ops,
+                                                                                        r7.op_count,
+                                                                                        9u64,
+                                                                                        SYM_SCRATCH,
+                                                                                        0u64
+                                                                                    );
+                                                                                    match r8.status == STATUS_OK {
+                                                                                        false -> r8,
+                                                                                        true -> {
+                                                                                            let c_tpl: u64 = match returns_to_loader(target) {
+                                                                                                true -> A64_TPL_DARWIN_COMPLETE,
+                                                                                                false -> A64_TPL_LINUX_COMPLETE
+                                                                                            };
+                                                                                            push_a64_fixed(ops, r8.op_count, c_tpl)
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine linux_x64_arg_reg(
+    ordinal: u64
+) -> u64 {
+    match ordinal {
+        0u64 -> REG_X86_RDI,
+        1u64 -> REG_X86_RSI,
+        2u64 -> REG_X86_RDX,
+        3u64 -> REG_X86_RCX,
+        4u64 -> REG_X86_R8,
+        _ -> REG_X86_R9
+    }
+}
+
+machine emit_linux_x64_order_step(
+    slots: @[u64],
+    cursor: u64,
+    end: u64,
+    ops: @mutable [HostedOpRow],
+    op_count: u64
+) -> EmitStepResult
+    requires end <= slots.length
+    requires cursor <= end
+    terminates by end - cursor
+{
+    match cursor < end {
+        false -> EmitStepResult { status: STATUS_OK, op_count: op_count },
+        true -> {
+            let r: EmitStepResult = push_x86_ref(ops, op_count, X86_REF_ADDRESS, linux_x64_arg_reg(cursor), SYM_PRIVATE_RAM, slots[cursor], 0i64);
+            match r.status == STATUS_OK {
+                false -> r,
+                true -> emit_linux_x64_order_step(slots, cursor + 1u64, end, ops, r.op_count)
+            }
+        }
+    }
+}
+
+machine emit_linux_x64_obs_write(
+    sym_kind: u64,
+    sym_index: u64,
+    length: u64,
+    ops: @mutable [HostedOpRow],
+    op_count: u64
+) -> EmitStepResult {
+    match length <= MAX_U32_U64 {
+        false -> EmitStepResult { status: STATUS_OBSERVATION_EXCEEDS_U32, op_count: op_count },
+        true -> {
+            let bytes: u32 = length as u32;
+            let r0: EmitStepResult = push_x86_fixed(ops, op_count, X86_TPL_LINUX_WRITE_START);
+            match r0.status == STATUS_OK {
+                false -> r0,
+                true -> {
+                    let r1: EmitStepResult = push_x86_ref(ops, r0.op_count, X86_REF_ADDRESS, REG_X86_RSI, sym_kind, sym_index, 0i64);
+                    match r1.status == STATUS_OK {
+                        false -> r1,
+                        true -> {
+                            let r2: EmitStepResult = push_op(
+                                ops,
+                                r1.op_count,
+                                HostedOpRow {
+                                    op_kind: OP_X86_WRITE_LEN,
+                                    sub_kind: 0u64,
+                                    reg_id: 0u64,
+                                    sym_kind: 0u64,
+                                    sym_index: 0u64,
+                                    addend: 0i64,
+                                    bytes_or_val: bytes,
+                                    flag: false
+                                }
+                            );
+                            match r2.status == STATUS_OK {
+                                false -> r2,
+                                true -> {
+                                    let r3: EmitStepResult = push_op(
+                                        ops,
+                                        r2.op_count,
+                                        HostedOpRow {
+                                            op_kind: OP_X86_COMPARE_LEN,
+                                            sub_kind: 0u64,
+                                            reg_id: 0u64,
+                                            sym_kind: 0u64,
+                                            sym_index: 0u64,
+                                            addend: 0i64,
+                                            bytes_or_val: bytes,
+                                            flag: false
+                                        }
+                                    );
+                                    match r3.status == STATUS_OK {
+                                        false -> r3,
+                                        true -> push_x86_fixed(ops, r3.op_count, X86_TPL_LINUX_WRITE_CHECK)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_linux_x64_obs_step(
+    storage: @[ReceiverStorageSpec],
+    cursor: u64,
+    end: u64,
+    ops: @mutable [HostedOpRow],
+    op_count: u64
+) -> EmitStepResult
+    requires end <= storage.length
+    requires cursor <= end
+    terminates by end - cursor
+{
+    match cursor < end {
+        false -> EmitStepResult { status: STATUS_OK, op_count: op_count },
+        true -> {
+            let hdr_len: u64 = storage[cursor].observation_header_len;
+            match hdr_len <= MAX_U32_U64 {
+                false -> EmitStepResult { status: STATUS_OBSERVATION_EXCEEDS_U32, op_count: op_count },
+                true -> {
+                    let r0: EmitStepResult = push_op(
+                        ops,
+                        op_count,
+                        HostedOpRow {
+                            op_kind: OP_X86_INIT,
+                            sub_kind: 0u64,
+                            reg_id: 0u64,
+                            sym_kind: SYM_OBSERVATION_HEADER,
+                            sym_index: cursor,
+                            addend: 0i64,
+                            bytes_or_val: hdr_len as u32,
+                            flag: false
+                        }
+                    );
+                    match r0.status == STATUS_OK {
+                        false -> r0,
+                        true -> {
+                            let r1: EmitStepResult = emit_linux_x64_obs_write(SYM_OBSERVATION_HEADER, cursor, hdr_len, ops, r0.op_count);
+                            match r1.status == STATUS_OK {
+                                false -> r1,
+                                true -> {
+                                    let r2: EmitStepResult = emit_linux_x64_obs_write(SYM_PRIVATE_RAM, cursor, storage[cursor].contents_len, ops, r1.op_count);
+                                    match r2.status == STATUS_OK {
+                                        false -> r2,
+                                        true -> emit_linux_x64_obs_step(storage, cursor + 1u64, end, ops, r2.op_count)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine plan_linux(
+    storage: @[ReceiverStorageSpec],
+    storage_count: u64,
+    ops: @mutable [HostedOpRow],
+    op_count: u64
+) -> EmitStepResult
+    requires storage_count <= storage.length
+{
+    let r0: EmitStepResult = push_x86_ref(ops, op_count, X86_REF_STORE_RSP, 0u64, SYM_SCRATCH, 0u64, 0i64);
+    match r0.status == STATUS_OK {
+        false -> r0,
+        true -> {
+            let r1: EmitStepResult = push_x86_ref(ops, r0.op_count, X86_REF_ADDRESS, REG_X86_RSP, SYM_STACK_TOP, 0u64, 0i64);
+            match r1.status == STATUS_OK {
+                false -> r1,
+                true -> {
+                    let r2: EmitStepResult = emit_init_rows_step(storage, 0u64, storage_count, false, ops, r1.op_count);
+                    match r2.status == STATUS_OK {
+                        false -> r2,
+                        true -> {
+                            mutable slots: [u64; 8];
+                            let order: RuntimeOrderResult = compute_runtime_order(storage, storage_count, 6u64, @mutable slots[..]);
+                            match order.status == STATUS_OK && order.len <= 8u64 {
+                                false -> EmitStepResult { status: order.status, op_count: r2.op_count },
+                                true -> {
+                                    let r3: EmitStepResult = emit_linux_x64_order_step(@slots[..], 0u64, order.len, ops, r2.op_count);
+                                    match r3.status == STATUS_OK {
+                                        false -> r3,
+                                        true -> {
+                                            let r4: EmitStepResult = push_call(ops, r3.op_count, SYM_BODY, 0u64);
+                                            match r4.status == STATUS_OK {
+                                                false -> r4,
+                                                true -> {
+                                                    let r5: EmitStepResult = emit_linux_x64_obs_step(storage, 0u64, storage_count, ops, r4.op_count);
+                                                    match r5.status == STATUS_OK {
+                                                        false -> r5,
+                                                        true -> push_x86_fixed(ops, r5.op_count, X86_TPL_LINUX_EXIT_ZERO)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_win_a64_obs_write(
+    sym_kind: u64,
+    sym_index: u64,
+    length: u64,
+    ops: @mutable [HostedOpRow],
+    op_count: u64
+) -> EmitStepResult {
+    match length <= MAX_U32_U64 {
+        false -> EmitStepResult { status: STATUS_OBSERVATION_EXCEEDS_U32, op_count: op_count },
+        true -> {
+            let val: u32 = length as u32;
+            let r0: EmitStepResult = push_a64_addr(ops, op_count, 9u64, SYM_SCRATCH, 0u64);
+            match r0.status == STATUS_OK {
+                false -> r0,
+                true -> {
+                    let r1: EmitStepResult = push_a64_fixed(ops, r0.op_count, A64_TPL_WIN_LOAD_HANDLE);
+                    match r1.status == STATUS_OK {
+                        false -> r1,
+                        true -> {
+                            let r2: EmitStepResult = push_a64_addr(ops, r1.op_count, 1u64, sym_kind, sym_index);
+                            match r2.status == STATUS_OK {
+                                false -> r2,
+                                true -> {
+                                    let r3: EmitStepResult = push_a64_count(ops, r2.op_count, 2u64, val);
+                                    match r3.status == STATUS_OK {
+                                        false -> r3,
+                                        true -> {
+                                            let r4: EmitStepResult = push_a64_fixed(ops, r3.op_count, A64_TPL_WIN_WRITE_ARGS);
+                                            match r4.status == STATUS_OK {
+                                                false -> r4,
+                                                true -> {
+                                                    let r5: EmitStepResult = push_call(ops, r4.op_count, SYM_IMPORT, 2u64);
+                                                    match r5.status == STATUS_OK {
+                                                        false -> r5,
+                                                        true -> {
+                                                            let r6: EmitStepResult = push_a64_fixed(ops, r5.op_count, A64_TPL_WIN_CHECK_BOOL);
+                                                            match r6.status == STATUS_OK {
+                                                                false -> r6,
+                                                                true -> {
+                                                                    let r7: EmitStepResult = push_failure(ops, r6.op_count, COND_ZERO);
+                                                                    match r7.status == STATUS_OK {
+                                                                        false -> r7,
+                                                                        true -> {
+                                                                            let r8: EmitStepResult = push_a64_count(ops, r7.op_count, 10u64, val);
+                                                                            match r8.status == STATUS_OK {
+                                                                                false -> r8,
+                                                                                true -> {
+                                                                                    let r9: EmitStepResult = push_a64_fixed(
+                                                                                        ops,
+                                                                                        r8.op_count,
+                                                                                        A64_TPL_WIN_CHECK_WRITTEN
+                                                                                    );
+                                                                                    match r9.status == STATUS_OK {
+                                                                                        false -> r9,
+                                                                                        true -> push_failure(ops, r9.op_count, COND_NOT_EQUAL)
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_win_a64_obs_step(
+    storage: @[ReceiverStorageSpec],
+    cursor: u64,
+    end: u64,
+    ops: @mutable [HostedOpRow],
+    op_count: u64
+) -> EmitStepResult
+    requires end <= storage.length
+    requires cursor <= end
+    terminates by end - cursor
+{
+    match cursor < end {
+        false -> EmitStepResult { status: STATUS_OK, op_count: op_count },
+        true -> {
+            let hdr_len: u64 = storage[cursor].observation_header_len;
+            match hdr_len <= MAX_U32_U64 {
+                false -> EmitStepResult { status: STATUS_OBSERVATION_EXCEEDS_U32, op_count: op_count },
+                true -> {
+                    let r0: EmitStepResult = push_op(
+                        ops,
+                        op_count,
+                        HostedOpRow {
+                            op_kind: OP_A64_INIT,
+                            sub_kind: 0u64,
+                            reg_id: 0u64,
+                            sym_kind: SYM_OBSERVATION_HEADER,
+                            sym_index: cursor,
+                            addend: 0i64,
+                            bytes_or_val: hdr_len as u32,
+                            flag: false
+                        }
+                    );
+                    match r0.status == STATUS_OK {
+                        false -> r0,
+                        true -> {
+                            let r1: EmitStepResult = emit_win_a64_obs_write(SYM_OBSERVATION_HEADER, cursor, hdr_len, ops, r0.op_count);
+                            match r1.status == STATUS_OK {
+                                false -> r1,
+                                true -> {
+                                    let r2: EmitStepResult = emit_win_a64_obs_write(SYM_PRIVATE_RAM, cursor, storage[cursor].contents_len, ops, r1.op_count);
+                                    match r2.status == STATUS_OK {
+                                        false -> r2,
+                                        true -> emit_win_a64_obs_step(storage, cursor + 1u64, end, ops, r2.op_count)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_win_a64_close_one(
+    import_index: u64,
+    ops: @mutable [HostedOpRow],
+    op_count: u64
+) -> EmitStepResult {
+    let r0: EmitStepResult = push_a64_addr(ops, op_count, 9u64, SYM_SCRATCH, 0u64);
+    match r0.status == STATUS_OK {
+        false -> r0,
+        true -> {
+            let r1: EmitStepResult = push_a64_fixed(ops, r0.op_count, A64_TPL_WIN_LOAD_HANDLE);
+            match r1.status == STATUS_OK {
+                false -> r1,
+                true -> {
+                    let r2: EmitStepResult = push_call(ops, r1.op_count, SYM_IMPORT, import_index);
+                    match r2.status == STATUS_OK {
+                        false -> r2,
+                        true -> {
+                            let r3: EmitStepResult = push_a64_fixed(ops, r2.op_count, A64_TPL_WIN_CHECK_BOOL);
+                            match r3.status == STATUS_OK {
+                                false -> r3,
+                                true -> push_failure(ops, r3.op_count, COND_ZERO)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine plan_windows_aarch64(
+    storage: @[ReceiverStorageSpec],
+    storage_count: u64,
+    ops: @mutable [HostedOpRow],
+    op_count: u64
+) -> EmitStepResult
+    requires storage_count <= storage.length
+{
+    let r0: EmitStepResult = push_a64_fixed(ops, op_count, A64_TPL_SAVE_LOADER_FRAME);
+    match r0.status == STATUS_OK {
+        false -> r0,
+        true -> {
+            let r1: EmitStepResult = push_a64_addr(ops, r0.op_count, 9u64, SYM_SCRATCH, 0u64);
+            match r1.status == STATUS_OK {
+                false -> r1,
+                true -> {
+                    let r2: EmitStepResult = push_a64_fixed(ops, r1.op_count, A64_TPL_WIN_SAVE_LOADER_STACK);
+                    match r2.status == STATUS_OK {
+                        false -> r2,
+                        true -> {
+                            let r3: EmitStepResult = push_a64_fixed(ops, r2.op_count, A64_TPL_WIN_ENV_ARGS);
+                            match r3.status == STATUS_OK {
+                                false -> r3,
+                                true -> {
+                                    let r4: EmitStepResult = push_call(ops, r3.op_count, SYM_IMPORT, 0u64);
+                                    match r4.status == STATUS_OK {
+                                        false -> r4,
+                                        true -> {
+                                            let r5: EmitStepResult = push_a64_fixed(ops, r4.op_count, A64_TPL_WIN_CHECK_BOOL);
+                                            match r5.status == STATUS_OK {
+                                                false -> r5,
+                                                true -> {
+                                                    let r6: EmitStepResult = push_failure(ops, r5.op_count, COND_ZERO);
+                                                    match r6.status == STATUS_OK {
+                                                        false -> r6,
+                                                        true -> {
+                                                            let r7: EmitStepResult = push_a64_fixed(ops, r6.op_count, A64_TPL_WIN_CHECK_ENV_EXTENT);
+                                                            match r7.status == STATUS_OK {
+                                                                false -> r7,
+                                                                true -> {
+                                                                    let r8: EmitStepResult = push_failure(ops, r7.op_count, COND_ABOVE_OR_EQUAL);
+                                                                    match r8.status == STATUS_OK {
+                                                                        false -> r8,
+                                                                        true -> {
+                                                                            let r9: EmitStepResult = push_a64_fixed(
+                                                                                ops,
+                                                                                r8.op_count,
+                                                                                A64_TPL_WIN_OPEN_FILE_ARGS
+                                                                            );
+                                                                            match r9.status == STATUS_OK {
+                                                                                false -> r9,
+                                                                                true -> {
+                                                                                    let r10: EmitStepResult = push_call(ops, r9.op_count, SYM_IMPORT, 1u64);
+                                                                                    match r10.status == STATUS_OK {
+                                                                                        false -> r10,
+                                                                                        true ->
+                                                                                            plan_windows_aarch64_body(storage, storage_count, ops, r10.op_count)
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine plan_windows_aarch64_body(
+    storage: @[ReceiverStorageSpec],
+    storage_count: u64,
+    ops: @mutable [HostedOpRow],
+    op_count: u64
+) -> EmitStepResult
+    requires storage_count <= storage.length
+{
+    let r0: EmitStepResult = push_a64_fixed(ops, op_count, A64_TPL_WIN_CHECK_FILE_HANDLE);
+    match r0.status == STATUS_OK {
+        false -> r0,
+        true -> {
+            let r1: EmitStepResult = push_failure(ops, r0.op_count, COND_ZERO);
+            match r1.status == STATUS_OK {
+                false -> r1,
+                true -> {
+                    let r2: EmitStepResult = push_a64_addr(ops, r1.op_count, 9u64, SYM_SCRATCH, 0u64);
+                    match r2.status == STATUS_OK {
+                        false -> r2,
+                        true -> {
+                            let r3: EmitStepResult = push_a64_fixed(ops, r2.op_count, A64_TPL_WIN_STORE_HANDLE);
+                            match r3.status == STATUS_OK {
+                                false -> r3,
+                                true -> {
+                                    let r4: EmitStepResult = push_a64_addr(ops, r3.op_count, 10u64, SYM_STACK_TOP, 0u64);
+                                    match r4.status == STATUS_OK {
+                                        false -> r4,
+                                        true -> {
+                                            let r5: EmitStepResult = push_a64_fixed(ops, r4.op_count, A64_TPL_SWITCH_STACK);
+                                            match r5.status == STATUS_OK {
+                                                false -> r5,
+                                                true -> {
+                                                    let r6: EmitStepResult = emit_init_rows_step(storage, 0u64, storage_count, true, ops, r5.op_count);
+                                                    match r6.status == STATUS_OK {
+                                                        false -> r6,
+                                                        true -> {
+                                                            mutable slots: [u64; 8];
+                                                            let order: RuntimeOrderResult = compute_runtime_order(
+                                                                storage,
+                                                                storage_count,
+                                                                8u64,
+                                                                @mutable slots[..]
+                                                            );
+                                                            match order.status == STATUS_OK && order.len <= 8u64 {
+                                                                false -> EmitStepResult { status: order.status, op_count: r6.op_count },
+                                                                true -> {
+                                                                    let r7: EmitStepResult = emit_a64_order_step(@slots[..], 0u64, order.len, ops, r6.op_count);
+                                                                    match r7.status == STATUS_OK {
+                                                                        false -> r7,
+                                                                        true -> plan_windows_aarch64_tail(storage, storage_count, ops, r7.op_count)
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine plan_windows_aarch64_tail(
+    storage: @[ReceiverStorageSpec],
+    storage_count: u64,
+    ops: @mutable [HostedOpRow],
+    op_count: u64
+) -> EmitStepResult
+    requires storage_count <= storage.length
+{
+    let r0: EmitStepResult = push_call(ops, op_count, SYM_BODY, 0u64);
+    match r0.status == STATUS_OK {
+        false -> r0,
+        true -> {
+            let r1: EmitStepResult = push_a64_addr(ops, r0.op_count, 9u64, SYM_SCRATCH, 0u64);
+            match r1.status == STATUS_OK {
+                false -> r1,
+                true -> {
+                    let r2: EmitStepResult = push_a64_fixed(ops, r1.op_count, A64_TPL_WIN_RESTORE_OBS_STACK);
+                    match r2.status == STATUS_OK {
+                        false -> r2,
+                        true -> {
+                            let r3: EmitStepResult = emit_win_a64_obs_step(storage, 0u64, storage_count, ops, r2.op_count);
+                            match r3.status == STATUS_OK {
+                                false -> r3,
+                                true -> {
+                                    let r4: EmitStepResult = emit_win_a64_close_one(3u64, ops, r3.op_count);
+                                    match r4.status == STATUS_OK {
+                                        false -> r4,
+                                        true -> {
+                                            let r5: EmitStepResult = emit_win_a64_close_one(4u64, ops, r4.op_count);
+                                            match r5.status == STATUS_OK {
+                                                false -> r5,
+                                                true -> {
+                                                    let r6: EmitStepResult = push_a64_fixed(ops, r5.op_count, A64_TPL_WIN_OBS_SUCCESS);
+                                                    match r6.status == STATUS_OK {
+                                                        false -> r6,
+                                                        true -> {
+                                                            let r7: EmitStepResult = push_op(
+                                                                ops,
+                                                                r6.op_count,
+                                                                HostedOpRow {
+                                                                    op_kind: OP_FAILURE_LABEL,
+                                                                    sub_kind: 0u64,
+                                                                    reg_id: 0u64,
+                                                                    sym_kind: 0u64,
+                                                                    sym_index: 0u64,
+                                                                    addend: 0i64,
+                                                                    bytes_or_val: 0u32,
+                                                                    flag: false
+                                                                }
+                                                            );
+                                                            match r7.status == STATUS_OK {
+                                                                false -> r7,
+                                                                true -> {
+                                                                    let r8: EmitStepResult = push_a64_fixed(ops, r7.op_count, A64_TPL_WIN_OBS_FAILURE);
+                                                                    match r8.status == STATUS_OK {
+                                                                        false -> r8,
+                                                                        true -> {
+                                                                            let r9: EmitStepResult = push_a64_addr(ops, r8.op_count, 9u64, SYM_SCRATCH, 0u64);
+                                                                            match r9.status == STATUS_OK {
+                                                                                false -> r9,
+                                                                                true -> push_a64_fixed(ops, r9.op_count, A64_TPL_WIN_RESTORE_AND_RETURN)
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine win_x64_arg_reg(
+    ordinal: u64
+) -> u64 {
+    match ordinal {
+        0u64 -> REG_X86_RCX,
+        1u64 -> REG_X86_RDX,
+        2u64 -> REG_X86_R8,
+        3u64 -> REG_X86_R9,
+        _ -> REG_X86_RAX
+    }
+}
+
+machine emit_win_x64_order_step(
+    slots: @[u64],
+    cursor: u64,
+    end: u64,
+    ops: @mutable [HostedOpRow],
+    op_count: u64
+) -> EmitStepResult
+    requires end <= slots.length
+    requires cursor <= end
+    terminates by end - cursor
+{
+    match cursor < end {
+        false -> EmitStepResult { status: STATUS_OK, op_count: op_count },
+        true -> {
+            let r0: EmitStepResult = push_x86_ref(ops, op_count, X86_REF_ADDRESS, win_x64_arg_reg(cursor), SYM_PRIVATE_RAM, slots[cursor], 0i64);
+            match r0.status == STATUS_OK {
+                false -> r0,
+                true -> {
+                    let r1: EmitStepResult = match cursor == 4u64 {
+                        true -> push_x86_fixed(ops, r0.op_count, X86_TPL_FIFTH_POINTER),
+                        false -> r0
+                    };
+                    match r1.status == STATUS_OK {
+                        false -> r1,
+                        true -> emit_win_x64_order_step(slots, cursor + 1u64, end, ops, r1.op_count)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_win_x64_obs_write(
+    sym_kind: u64,
+    sym_index: u64,
+    length: u64,
+    ops: @mutable [HostedOpRow],
+    op_count: u64
+) -> EmitStepResult {
+    match length <= MAX_U32_U64 {
+        false -> EmitStepResult { status: STATUS_OBSERVATION_EXCEEDS_U32, op_count: op_count },
+        true -> {
+            let bytes: u32 = length as u32;
+            let r0: EmitStepResult = push_x86_ref(ops, op_count, X86_REF_LOAD_RCX, 0u64, SYM_SCRATCH, 0u64, 8i64);
+            match r0.status == STATUS_OK {
+                false -> r0,
+                true -> {
+                    let r1: EmitStepResult = push_x86_ref(ops, r0.op_count, X86_REF_ADDRESS, REG_X86_RDX, sym_kind, sym_index, 0i64);
+                    match r1.status == STATUS_OK {
+                        false -> r1,
+                        true -> {
+                            let r2: EmitStepResult = push_op(
+                                ops,
+                                r1.op_count,
+                                HostedOpRow {
+                                    op_kind: OP_X86_WRITE_LEN,
+                                    sub_kind: 0u64,
+                                    reg_id: 0u64,
+                                    sym_kind: 0u64,
+                                    sym_index: 0u64,
+                                    addend: 0i64,
+                                    bytes_or_val: bytes,
+                                    flag: true
+                                }
+                            );
+                            match r2.status == STATUS_OK {
+                                false -> r2,
+                                true -> {
+                                    let r3: EmitStepResult = push_x86_fixed(ops, r2.op_count, X86_TPL_WRITE_ARGS);
+                                    match r3.status == STATUS_OK {
+                                        false -> r3,
+                                        true -> {
+                                            let r4: EmitStepResult = push_call(ops, r3.op_count, SYM_IMPORT, 2u64);
+                                            match r4.status == STATUS_OK {
+                                                false -> r4,
+                                                true -> {
+                                                    let r5: EmitStepResult = push_x86_fixed(ops, r4.op_count, X86_TPL_TEST_EAX);
+                                                    match r5.status == STATUS_OK {
+                                                        false -> r5,
+                                                        true -> {
+                                                            let r6: EmitStepResult = push_failure(ops, r5.op_count, COND_ZERO);
+                                                            match r6.status == STATUS_OK {
+                                                                false -> r6,
+                                                                true -> {
+                                                                    let r7: EmitStepResult = push_op(
+                                                                        ops,
+                                                                        r6.op_count,
+                                                                        HostedOpRow {
+                                                                            op_kind: OP_X86_COMPARE_LEN,
+                                                                            sub_kind: 0u64,
+                                                                            reg_id: 0u64,
+                                                                            sym_kind: 0u64,
+                                                                            sym_index: 0u64,
+                                                                            addend: 0i64,
+                                                                            bytes_or_val: bytes,
+                                                                            flag: true
+                                                                        }
+                                                                    );
+                                                                    match r7.status == STATUS_OK {
+                                                                        false -> r7,
+                                                                        true -> push_failure(ops, r7.op_count, COND_NOT_EQUAL)
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_win_x64_obs_step(
+    storage: @[ReceiverStorageSpec],
+    cursor: u64,
+    end: u64,
+    ops: @mutable [HostedOpRow],
+    op_count: u64
+) -> EmitStepResult
+    requires end <= storage.length
+    requires cursor <= end
+    terminates by end - cursor
+{
+    match cursor < end {
+        false -> EmitStepResult { status: STATUS_OK, op_count: op_count },
+        true -> {
+            let hdr_len: u64 = storage[cursor].observation_header_len;
+            match hdr_len <= MAX_U32_U64 {
+                false -> EmitStepResult { status: STATUS_OBSERVATION_EXCEEDS_U32, op_count: op_count },
+                true -> {
+                    let r0: EmitStepResult = push_op(
+                        ops,
+                        op_count,
+                        HostedOpRow {
+                            op_kind: OP_X86_INIT,
+                            sub_kind: 0u64,
+                            reg_id: 0u64,
+                            sym_kind: SYM_OBSERVATION_HEADER,
+                            sym_index: cursor,
+                            addend: 0i64,
+                            bytes_or_val: hdr_len as u32,
+                            flag: false
+                        }
+                    );
+                    match r0.status == STATUS_OK {
+                        false -> r0,
+                        true -> {
+                            let r1: EmitStepResult = emit_win_x64_obs_write(SYM_OBSERVATION_HEADER, cursor, hdr_len, ops, r0.op_count);
+                            match r1.status == STATUS_OK {
+                                false -> r1,
+                                true -> {
+                                    let r2: EmitStepResult = emit_win_x64_obs_write(SYM_PRIVATE_RAM, cursor, storage[cursor].contents_len, ops, r1.op_count);
+                                    match r2.status == STATUS_OK {
+                                        false -> r2,
+                                        true -> emit_win_x64_obs_step(storage, cursor + 1u64, end, ops, r2.op_count)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_win_x64_close_one(
+    import_index: u64,
+    ops: @mutable [HostedOpRow],
+    op_count: u64
+) -> EmitStepResult {
+    let r0: EmitStepResult = push_x86_ref(ops, op_count, X86_REF_LOAD_RCX, 0u64, SYM_SCRATCH, 0u64, 8i64);
+    match r0.status == STATUS_OK {
+        false -> r0,
+        true -> {
+            let r1: EmitStepResult = push_call(ops, r0.op_count, SYM_IMPORT, import_index);
+            match r1.status == STATUS_OK {
+                false -> r1,
+                true -> {
+                    let r2: EmitStepResult = push_x86_fixed(ops, r1.op_count, X86_TPL_TEST_EAX);
+                    match r2.status == STATUS_OK {
+                        false -> r2,
+                        true -> push_failure(ops, r2.op_count, COND_ZERO)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine push_x86_stack_const(
+    ops: @mutable [HostedOpRow],
+    op_count: u64,
+    offset: u64,
+    value: u32
+) -> EmitStepResult {
+    push_op(
+        ops,
+        op_count,
+        HostedOpRow {
+            op_kind: OP_X86_STACK_CONST,
+            sub_kind: offset,
+            reg_id: 0u64,
+            sym_kind: 0u64,
+            sym_index: 0u64,
+            addend: 0i64,
+            bytes_or_val: value,
+            flag: false
+        }
+    )
+}
+
+machine plan_windows_x64(
+    storage: @[ReceiverStorageSpec],
+    storage_count: u64,
+    ops: @mutable [HostedOpRow],
+    op_count: u64
+) -> EmitStepResult
+    requires storage_count <= storage.length
+{
+    let r0: EmitStepResult = push_x86_ref(ops, op_count, X86_REF_STORE_RSP, 0u64, SYM_SCRATCH, 0u64, 0i64);
+    match r0.status == STATUS_OK {
+        false -> r0,
+        true -> {
+            let r1: EmitStepResult = push_x86_fixed(ops, r0.op_count, X86_TPL_ALIGN_STACK);
+            match r1.status == STATUS_OK {
+                false -> r1,
+                true -> {
+                    let r2: EmitStepResult = push_x86_fixed(ops, r1.op_count, X86_TPL_OBSERVER_FRAME);
+                    match r2.status == STATUS_OK {
+                        false -> r2,
+                        true -> {
+                            let r3: EmitStepResult = push_x86_fixed(ops, r2.op_count, X86_TPL_ENV_ARG);
+                            match r3.status == STATUS_OK {
+                                false -> r3,
+                                true -> {
+                                    let r4: EmitStepResult = push_call(ops, r3.op_count, SYM_IMPORT, 0u64);
+                                    match r4.status == STATUS_OK {
+                                        false -> r4,
+                                        true -> {
+                                            let r5: EmitStepResult = push_x86_fixed(ops, r4.op_count, X86_TPL_TEST_EAX);
+                                            match r5.status == STATUS_OK {
+                                                false -> r5,
+                                                true -> {
+                                                    let r6: EmitStepResult = push_failure(ops, r5.op_count, COND_ZERO);
+                                                    match r6.status == STATUS_OK {
+                                                        false -> r6,
+                                                        true -> {
+                                                            let r7: EmitStepResult = push_x86_fixed(ops, r6.op_count, X86_TPL_CHECK_ENV_EXTENT);
+                                                            match r7.status == STATUS_OK {
+                                                                false -> r7,
+                                                                true -> {
+                                                                    let r8: EmitStepResult = push_failure(ops, r7.op_count, COND_ABOVE_OR_EQUAL);
+                                                                    match r8.status == STATUS_OK {
+                                                                        false -> r8,
+                                                                        true -> plan_windows_x64_open(storage, storage_count, ops, r8.op_count)
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine plan_windows_x64_open(
+    storage: @[ReceiverStorageSpec],
+    storage_count: u64,
+    ops: @mutable [HostedOpRow],
+    op_count: u64
+) -> EmitStepResult
+    requires storage_count <= storage.length
+{
+    let r0: EmitStepResult = push_x86_fixed(ops, op_count, X86_TPL_OPEN_FILE_ARGS);
+    match r0.status == STATUS_OK {
+        false -> r0,
+        true -> {
+            let r1: EmitStepResult = push_x86_stack_const(ops, r0.op_count, 32u64, WIN_OBS_OPEN_EXISTING);
+            match r1.status == STATUS_OK {
+                false -> r1,
+                true -> {
+                    let r2: EmitStepResult = push_x86_stack_const(ops, r1.op_count, 40u64, 0u32);
+                    match r2.status == STATUS_OK {
+                        false -> r2,
+                        true -> {
+                            let r3: EmitStepResult = push_x86_stack_const(ops, r2.op_count, 48u64, 0u32);
+                            match r3.status == STATUS_OK {
+                                false -> r3,
+                                true -> {
+                                    let r4: EmitStepResult = push_call(ops, r3.op_count, SYM_IMPORT, 1u64);
+                                    match r4.status == STATUS_OK {
+                                        false -> r4,
+                                        true -> {
+                                            let r5: EmitStepResult = push_x86_fixed(ops, r4.op_count, X86_TPL_CHECK_FILE_HANDLE);
+                                            match r5.status == STATUS_OK {
+                                                false -> r5,
+                                                true -> {
+                                                    let r6: EmitStepResult = push_failure(ops, r5.op_count, COND_ZERO);
+                                                    match r6.status == STATUS_OK {
+                                                        false -> r6,
+                                                        true -> {
+                                                            let r7: EmitStepResult = push_x86_ref(
+                                                                ops,
+                                                                r6.op_count,
+                                                                X86_REF_STORE_RAX,
+                                                                0u64,
+                                                                SYM_SCRATCH,
+                                                                0u64,
+                                                                8i64
+                                                            );
+                                                            match r7.status == STATUS_OK {
+                                                                false -> r7,
+                                                                true -> plan_windows_x64_body(storage, storage_count, ops, r7.op_count)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine plan_windows_x64_body(
+    storage: @[ReceiverStorageSpec],
+    storage_count: u64,
+    ops: @mutable [HostedOpRow],
+    op_count: u64
+) -> EmitStepResult
+    requires storage_count <= storage.length
+{
+    let r0: EmitStepResult = push_x86_ref(ops, op_count, X86_REF_ADDRESS, REG_X86_RSP, SYM_STACK_TOP, 0u64, 0i64);
+    match r0.status == STATUS_OK {
+        false -> r0,
+        true -> {
+            let r1: EmitStepResult = push_op(
+                ops,
+                r0.op_count,
+                HostedOpRow {
+                    op_kind: OP_X86_STACK,
+                    sub_kind: 0u64,
+                    reg_id: 0u64,
+                    sym_kind: 0u64,
+                    sym_index: 0u64,
+                    addend: 0i64,
+                    bytes_or_val: 64u32,
+                    flag: false
+                }
+            );
+            match r1.status == STATUS_OK {
+                false -> r1,
+                true -> {
+                    let r2: EmitStepResult = emit_init_rows_step(storage, 0u64, storage_count, false, ops, r1.op_count);
+                    match r2.status == STATUS_OK {
+                        false -> r2,
+                        true -> {
+                            mutable slots: [u64; 8];
+                            let order: RuntimeOrderResult = compute_runtime_order(storage, storage_count, 5u64, @mutable slots[..]);
+                            match order.status == STATUS_OK && order.len <= 8u64 {
+                                false -> EmitStepResult { status: order.status, op_count: r2.op_count },
+                                true -> {
+                                    let r3: EmitStepResult = emit_win_x64_order_step(@slots[..], 0u64, order.len, ops, r2.op_count);
+                                    match r3.status == STATUS_OK {
+                                        false -> r3,
+                                        true -> plan_windows_x64_tail(storage, storage_count, ops, r3.op_count)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine plan_windows_x64_tail(
+    storage: @[ReceiverStorageSpec],
+    storage_count: u64,
+    ops: @mutable [HostedOpRow],
+    op_count: u64
+) -> EmitStepResult
+    requires storage_count <= storage.length
+{
+    let r0: EmitStepResult = push_call(ops, op_count, SYM_BODY, 0u64);
+    match r0.status == STATUS_OK {
+        false -> r0,
+        true -> {
+            let r1: EmitStepResult = push_x86_ref(ops, r0.op_count, X86_REF_LOAD_RSP, 0u64, SYM_SCRATCH, 0u64, 0i64);
+            match r1.status == STATUS_OK {
+                false -> r1,
+                true -> {
+                    let r2: EmitStepResult = push_x86_fixed(ops, r1.op_count, X86_TPL_OBSERVER_STACK);
+                    match r2.status == STATUS_OK {
+                        false -> r2,
+                        true -> {
+                            let r3: EmitStepResult = emit_win_x64_obs_step(storage, 0u64, storage_count, ops, r2.op_count);
+                            match r3.status == STATUS_OK {
+                                false -> r3,
+                                true -> {
+                                    let r4: EmitStepResult = emit_win_x64_close_one(3u64, ops, r3.op_count);
+                                    match r4.status == STATUS_OK {
+                                        false -> r4,
+                                        true -> {
+                                            let r5: EmitStepResult = emit_win_x64_close_one(4u64, ops, r4.op_count);
+                                            match r5.status == STATUS_OK {
+                                                false -> r5,
+                                                true -> {
+                                                    let r6: EmitStepResult = push_x86_fixed(ops, r5.op_count, X86_TPL_OBSERVER_SUCCESS);
+                                                    match r6.status == STATUS_OK {
+                                                        false -> r6,
+                                                        true -> {
+                                                            let r7: EmitStepResult = push_op(
+                                                                ops,
+                                                                r6.op_count,
+                                                                HostedOpRow {
+                                                                    op_kind: OP_FAILURE_LABEL,
+                                                                    sub_kind: 0u64,
+                                                                    reg_id: 0u64,
+                                                                    sym_kind: 0u64,
+                                                                    sym_index: 0u64,
+                                                                    addend: 0i64,
+                                                                    bytes_or_val: 0u32,
+                                                                    flag: false
+                                                                }
+                                                            );
+                                                            match r7.status == STATUS_OK {
+                                                                false -> r7,
+                                                                true -> {
+                                                                    let r8: EmitStepResult = push_x86_fixed(ops, r7.op_count, X86_TPL_OBSERVER_FAILURE);
+                                                                    match r8.status == STATUS_OK {
+                                                                        false -> r8,
+                                                                        true -> {
+                                                                            let r9: EmitStepResult = push_x86_ref(
+                                                                                ops,
+                                                                                r8.op_count,
+                                                                                X86_REF_LOAD_RSP,
+                                                                                0u64,
+                                                                                SYM_SCRATCH,
+                                                                                0u64,
+                                                                                0i64
+                                                                            );
+                                                                            match r9.status == STATUS_OK {
+                                                                                false -> r9,
+                                                                                true -> push_x86_fixed(ops, r9.op_count, X86_TPL_RETURN)
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine x86_template_effect(
+    tpl: u64
+) -> StateEffectsMask {
+    let b_rax: u64 = reg_bit(REG_X86_RAX);
+    let b_rcx: u64 = reg_bit(REG_X86_RCX);
+    let b_rdx: u64 = reg_bit(REG_X86_RDX);
+    let b_rsp: u64 = reg_bit(REG_X86_RSP);
+    let b_rsi: u64 = reg_bit(REG_X86_RSI);
+    let b_rdi: u64 = reg_bit(REG_X86_RDI);
+    let b_r8: u64 = reg_bit(REG_X86_R8);
+    let b_r9: u64 = reg_bit(REG_X86_R9);
+    let b_r10: u64 = reg_bit(REG_X86_R10);
+    let b_r11: u64 = reg_bit(REG_X86_R11);
+    let sp_fl: u16 = STATE_STACK_POINTER | STATE_FLAGS;
+    match tpl {
+        0u64 ->
+            StateEffectsMask {
+                reads_mask: b_rsp | b_rax | b_rdi | b_rsi | b_rdx | b_r10 | b_r8 | b_r9 | b_rcx,
+                writes_mask: b_rsp | b_rax | b_rdi | b_rsi | b_rdx | b_r10 | b_r8 | b_r9 | b_rcx | b_r11,
+                used_state: sp_fl,
+                clobbered_state: sp_fl
+            },
+        1u64 -> StateEffectsMask {
+                reads_mask: b_rsp,
+                writes_mask: b_rsp,
+                used_state: STATE_STACK_POINTER,
+                clobbered_state: sp_fl
+            },
+        2u64 -> StateEffectsMask {
+                reads_mask: b_rsp,
+                writes_mask: b_rsp,
+                used_state: STATE_STACK_POINTER,
+                clobbered_state: sp_fl
+            },
+        3u64 -> StateEffectsMask {
+                reads_mask: b_rsp,
+                writes_mask: b_rsp,
+                used_state: STATE_STACK_POINTER,
+                clobbered_state: sp_fl
+            },
+        4u64 -> StateEffectsMask {
+                reads_mask: b_rsp,
+                writes_mask: b_rcx | b_rdx | b_r8,
+                used_state: STATE_STACK_POINTER,
+                clobbered_state: 0u16
+            },
+        5u64 ->
+            StateEffectsMask {
+                reads_mask: b_rsp | b_r8 | b_r9,
+                writes_mask: b_rcx | b_rdx | b_r8 | b_r9,
+                used_state: STATE_STACK_POINTER,
+                clobbered_state: STATE_FLAGS
+            },
+        6u64 -> StateEffectsMask {
+                reads_mask: b_rsp | b_rax,
+                writes_mask: 0u64,
+                used_state: STATE_STACK_POINTER,
+                clobbered_state: 0u16
+            },
+        7u64 -> StateEffectsMask {
+                reads_mask: b_rax,
+                writes_mask: 0u64,
+                used_state: 0u16,
+                clobbered_state: STATE_FLAGS
+            },
+        8u64 -> StateEffectsMask {
+                reads_mask: b_rax,
+                writes_mask: 0u64,
+                used_state: 0u16,
+                clobbered_state: STATE_FLAGS
+            },
+        9u64 -> StateEffectsMask {
+                reads_mask: b_rax,
+                writes_mask: 0u64,
+                used_state: 0u16,
+                clobbered_state: STATE_FLAGS
+            },
+        10u64 -> StateEffectsMask {
+                reads_mask: b_rsp,
+                writes_mask: b_r9,
+                used_state: STATE_STACK_POINTER,
+                clobbered_state: 0u16
+            },
+        11u64 -> StateEffectsMask {
+                reads_mask: b_rax | b_rsp,
+                writes_mask: b_rax | b_rsp,
+                used_state: STATE_STACK_POINTER,
+                clobbered_state: sp_fl
+            },
+        12u64 -> StateEffectsMask {
+                reads_mask: b_rsp,
+                writes_mask: b_rsp,
+                used_state: STATE_STACK_POINTER,
+                clobbered_state: STATE_STACK_POINTER
+            },
+        13u64 -> StateEffectsMask {
+                reads_mask: b_rdi | b_rax,
+                writes_mask: b_rdi | b_rax | b_rcx | b_r11,
+                used_state: 0u16,
+                clobbered_state: STATE_FLAGS
+            },
+        14u64 -> StateEffectsMask {
+                reads_mask: b_rdi | b_rax,
+                writes_mask: b_rdi | b_rax | b_rcx | b_r11,
+                used_state: 0u16,
+                clobbered_state: STATE_FLAGS
+            },
+        15u64 ->
+            StateEffectsMask {
+                reads_mask: b_rdi | b_rax,
+                writes_mask: b_rdi | b_rax | b_rcx | b_r11,
+                used_state: STATE_FLAGS,
+                clobbered_state: STATE_FLAGS
+            },
+        16u64 -> StateEffectsMask {
+                reads_mask: 0u64,
+                writes_mask: b_rax | b_rdi,
+                used_state: 0u16,
+                clobbered_state: 0u16
+            },
+        17u64 -> StateEffectsMask {
+                reads_mask: b_rax,
+                writes_mask: b_rax,
+                used_state: 0u16,
+                clobbered_state: STATE_FLAGS
+            },
+        _ -> StateEffectsMask {
+                reads_mask: 0u64,
+                writes_mask: b_rax,
+                used_state: 0u16,
+                clobbered_state: 0u16
+            }
+    }
+}
+
+machine a64_template_effect(
+    tpl: u64
+) -> StateEffectsMask {
+    let sp_fl: u16 = STATE_STACK_POINTER | STATE_FLAGS;
+    match tpl {
+        0u64 ->
+            StateEffectsMask {
+                reads_mask: reg_bit(9u64) | reg_bit(10u64) | reg_bit(30u64),
+                writes_mask: reg_bit(10u64),
+                used_state: STATE_STACK_POINTER,
+                clobbered_state: 0u16
+            },
+        1u64 -> StateEffectsMask {
+                reads_mask: reg_bit(10u64),
+                writes_mask: 0u64,
+                used_state: 0u16,
+                clobbered_state: STATE_STACK_POINTER
+            },
+        2u64 -> StateEffectsMask {
+                reads_mask: 0u64,
+                writes_mask: reg_bit(0u64),
+                used_state: 0u16,
+                clobbered_state: 0u16
+            },
+        3u64 ->
+            StateEffectsMask {
+                reads_mask: reg_bit(0u64) | reg_bit(1u64) | reg_bit(2u64) | reg_bit(16u64),
+                writes_mask: reg_bit(0u64) | reg_bit(16u64),
+                used_state: STATE_FLAGS,
+                clobbered_state: STATE_FLAGS
+            },
+        4u64 ->
+            StateEffectsMask {
+                reads_mask: reg_bit(0u64) | reg_bit(1u64) | reg_bit(2u64) | reg_bit(8u64),
+                writes_mask: reg_bit(0u64) | reg_bit(8u64),
+                used_state: 0u16,
+                clobbered_state: 0u16
+            },
+        5u64 -> StateEffectsMask {
+                reads_mask: reg_bit(0u64) | reg_bit(9u64),
+                writes_mask: 0u64,
+                used_state: STATE_FLAGS,
+                clobbered_state: STATE_FLAGS
+            },
+        6u64 ->
+            StateEffectsMask {
+                reads_mask: reg_bit(0u64) | reg_bit(16u64),
+                writes_mask: reg_bit(0u64) | reg_bit(16u64),
+                used_state: 0u16,
+                clobbered_state: STATE_FLAGS
+            },
+        7u64 ->
+            StateEffectsMask {
+                reads_mask: reg_bit(0u64) | reg_bit(8u64),
+                writes_mask: reg_bit(0u64) | reg_bit(8u64),
+                used_state: 0u16,
+                clobbered_state: 0u16
+            },
+        8u64 ->
+            StateEffectsMask {
+                reads_mask: reg_bit(0u64) | reg_bit(8u64),
+                writes_mask: reg_bit(0u64) | reg_bit(8u64),
+                used_state: 0u16,
+                clobbered_state: 0u16
+            },
+        9u64 ->
+            StateEffectsMask {
+                reads_mask: reg_bit(9u64) | reg_bit(10u64) | reg_bit(30u64),
+                writes_mask: reg_bit(0u64) | reg_bit(10u64) | reg_bit(30u64),
+                used_state: 0u16,
+                clobbered_state: STATE_STACK_POINTER
+            },
+        10u64 ->
+            StateEffectsMask {
+                reads_mask: reg_bit(9u64) | reg_bit(10u64) | reg_bit(30u64) | reg_bit(0u64) | reg_bit(8u64),
+                writes_mask: reg_bit(0u64) | reg_bit(10u64) | reg_bit(30u64) | reg_bit(8u64),
+                used_state: 0u16,
+                clobbered_state: STATE_STACK_POINTER
+            },
+        11u64 -> StateEffectsMask {
+                reads_mask: 511u64,
+                writes_mask: 511u64,
+                used_state: sp_fl,
+                clobbered_state: sp_fl
+            },
+        12u64 ->
+            StateEffectsMask {
+                reads_mask: reg_bit(29u64) | reg_bit(30u64),
+                writes_mask: reg_bit(29u64),
+                used_state: STATE_STACK_POINTER,
+                clobbered_state: STATE_STACK_POINTER
+            },
+        13u64 ->
+            StateEffectsMask {
+                reads_mask: 0u64,
+                writes_mask: reg_bit(29u64) | reg_bit(30u64),
+                used_state: STATE_STACK_POINTER,
+                clobbered_state: STATE_STACK_POINTER
+            },
+        14u64 -> StateEffectsMask {
+                reads_mask: reg_bit(30u64),
+                writes_mask: reg_bit(0u64),
+                used_state: 0u16,
+                clobbered_state: 0u16
+            },
+        15u64 ->
+            StateEffectsMask {
+                reads_mask: reg_bit(9u64) | reg_bit(10u64),
+                writes_mask: reg_bit(10u64),
+                used_state: STATE_STACK_POINTER,
+                clobbered_state: STATE_STACK_POINTER
+            },
+        16u64 ->
+            StateEffectsMask {
+                reads_mask: reg_bit(10u64),
+                writes_mask: reg_bit(0u64) | reg_bit(1u64) | reg_bit(2u64) | reg_bit(10u64),
+                used_state: STATE_STACK_POINTER,
+                clobbered_state: 0u16
+            },
+        17u64 -> StateEffectsMask {
+                reads_mask: reg_bit(0u64),
+                writes_mask: 0u64,
+                used_state: 0u16,
+                clobbered_state: STATE_FLAGS
+            },
+        18u64 -> StateEffectsMask {
+                reads_mask: reg_bit(0u64),
+                writes_mask: 0u64,
+                used_state: 0u16,
+                clobbered_state: STATE_FLAGS
+            },
+        19u64 -> StateEffectsMask {
+                reads_mask: reg_bit(0u64),
+                writes_mask: 0u64,
+                used_state: 0u16,
+                clobbered_state: STATE_FLAGS
+            },
+        20u64 -> StateEffectsMask {
+                reads_mask: 0u64,
+                writes_mask: 127u64,
+                used_state: STATE_STACK_POINTER,
+                clobbered_state: 0u16
+            },
+        21u64 -> StateEffectsMask {
+                reads_mask: reg_bit(0u64) | reg_bit(9u64),
+                writes_mask: 0u64,
+                used_state: 0u16,
+                clobbered_state: 0u16
+            },
+        22u64 ->
+            StateEffectsMask {
+                reads_mask: reg_bit(9u64) | reg_bit(10u64),
+                writes_mask: reg_bit(10u64),
+                used_state: 0u16,
+                clobbered_state: STATE_STACK_POINTER
+            },
+        23u64 -> StateEffectsMask {
+                reads_mask: reg_bit(9u64),
+                writes_mask: reg_bit(0u64),
+                used_state: 0u16,
+                clobbered_state: 0u16
+            },
+        24u64 -> StateEffectsMask {
+                reads_mask: 0u64,
+                writes_mask: reg_bit(3u64) | reg_bit(4u64),
+                used_state: STATE_STACK_POINTER,
+                clobbered_state: 0u16
+            },
+        25u64 ->
+            StateEffectsMask {
+                reads_mask: reg_bit(9u64) | reg_bit(10u64),
+                writes_mask: reg_bit(9u64),
+                used_state: STATE_STACK_POINTER,
+                clobbered_state: STATE_FLAGS
+            },
+        26u64 -> StateEffectsMask {
+                reads_mask: 0u64,
+                writes_mask: reg_bit(0u64),
+                used_state: 0u16,
+                clobbered_state: 0u16
+            },
+        27u64 -> StateEffectsMask {
+                reads_mask: 0u64,
+                writes_mask: reg_bit(0u64),
+                used_state: 0u16,
+                clobbered_state: 0u16
+            },
+        _ ->
+            StateEffectsMask {
+                reads_mask: reg_bit(9u64) | reg_bit(10u64) | reg_bit(30u64),
+                writes_mask: reg_bit(10u64) | reg_bit(29u64) | reg_bit(30u64),
+                used_state: STATE_STACK_POINTER,
+                clobbered_state: STATE_STACK_POINTER
+            }
+    }
+}
+
+public machine merge_effects(
+    a: StateEffectsMask,
+    b: StateEffectsMask
+) -> StateEffectsMask {
+    StateEffectsMask {
+        reads_mask: a.reads_mask | b.reads_mask,
+        writes_mask: a.writes_mask | b.writes_mask,
+        used_state: a.used_state | b.used_state,
+        clobbered_state: a.clobbered_state | b.clobbered_state
+    }
+}
+
+machine op_effect(
+    arch: u64,
+    row: HostedOpRow
+) -> StateEffectsMask {
+    match row.op_kind {
+        0u64 -> {
+            match row.sub_kind {
+                0u64 -> StateEffectsMask {
+                        reads_mask: reg_bit(REG_X86_RSP),
+                        writes_mask: 0u64,
+                        used_state: STATE_STACK_POINTER,
+                        clobbered_state: 0u16
+                    },
+                1u64 -> StateEffectsMask {
+                        reads_mask: reg_bit(REG_X86_RAX),
+                        writes_mask: 0u64,
+                        used_state: 0u16,
+                        clobbered_state: 0u16
+                    },
+                2u64 -> StateEffectsMask {
+                        reads_mask: 0u64,
+                        writes_mask: reg_bit(REG_X86_RSP),
+                        used_state: 0u16,
+                        clobbered_state: STATE_STACK_POINTER
+                    },
+                3u64 -> StateEffectsMask {
+                        reads_mask: 0u64,
+                        writes_mask: reg_bit(REG_X86_RCX),
+                        used_state: 0u16,
+                        clobbered_state: 0u16
+                    },
+                _ -> {
+                    match row.reg_id == REG_X86_RSP {
+                        true -> StateEffectsMask {
+                                reads_mask: 0u64,
+                                writes_mask: reg_bit(REG_X86_RSP),
+                                used_state: 0u16,
+                                clobbered_state: STATE_STACK_POINTER
+                            },
+                        false -> StateEffectsMask {
+                                reads_mask: 0u64,
+                                writes_mask: reg_bit(row.reg_id),
+                                used_state: 0u16,
+                                clobbered_state: 0u16
+                            }
+                    }
+                }
+            }
+        },
+        1u64 ->
+            StateEffectsMask {
+                reads_mask: reg_bit(REG_X86_RSP),
+                writes_mask: reg_bit(REG_X86_RSP),
+                used_state: STATE_STACK_POINTER,
+                clobbered_state: STATE_STACK_POINTER | STATE_FLAGS
+            },
+        2u64 -> StateEffectsMask {
+                reads_mask: reg_bit(REG_X86_RSP),
+                writes_mask: 0u64,
+                used_state: STATE_STACK_POINTER,
+                clobbered_state: 0u16
+            },
+        3u64 -> {
+            let reg: u64 = match row.flag {
+                true -> REG_X86_R8,
+                false -> REG_X86_RDX
+            };
+            StateEffectsMask {
+                reads_mask: 0u64,
+                writes_mask: reg_bit(reg),
+                used_state: 0u16,
+                clobbered_state: 0u16
+            }
+        },
+        4u64 -> {
+            match row.flag {
+                true -> StateEffectsMask {
+                        reads_mask: reg_bit(REG_X86_RSP),
+                        writes_mask: 0u64,
+                        used_state: STATE_STACK_POINTER,
+                        clobbered_state: STATE_FLAGS
+                    },
+                false ->
+                    StateEffectsMask {
+                        reads_mask: reg_bit(REG_X86_RAX) | reg_bit(REG_X86_RDI) | reg_bit(REG_X86_RSI) | reg_bit(REG_X86_RDX),
+                        writes_mask: reg_bit(REG_X86_RAX) | reg_bit(REG_X86_RCX) | reg_bit(REG_X86_R11),
+                        used_state: 0u16,
+                        clobbered_state: STATE_FLAGS
+                    }
+            }
+        },
+        6u64 -> x86_template_effect(row.sub_kind),
+        7u64 -> StateEffectsMask {
+                reads_mask: reg_bit(row.reg_id),
+                writes_mask: reg_bit(row.reg_id),
+                used_state: 0u16,
+                clobbered_state: 0u16
+            },
+        8u64 ->
+            StateEffectsMask {
+                reads_mask: reg_bit(9u64) | reg_bit(10u64),
+                writes_mask: reg_bit(9u64) | reg_bit(10u64),
+                used_state: 0u16,
+                clobbered_state: 0u16
+            },
+        9u64 -> StateEffectsMask {
+                reads_mask: reg_bit(row.reg_id),
+                writes_mask: reg_bit(row.reg_id),
+                used_state: 0u16,
+                clobbered_state: 0u16
+            },
+        10u64 -> a64_template_effect(row.sub_kind),
+        11u64 -> {
+            match arch == ARCH_X86_64 {
+                true ->
+                    StateEffectsMask {
+                        reads_mask: reg_bit(REG_X86_RSP),
+                        writes_mask: reg_bit(REG_X86_RSP),
+                        used_state: STATE_STACK_POINTER,
+                        clobbered_state: STATE_STACK_POINTER
+                    },
+                false -> {
+                    match arch == ARCH_AARCH64 {
+                        true -> StateEffectsMask {
+                                reads_mask: 0u64,
+                                writes_mask: reg_bit(30u64),
+                                used_state: 0u16,
+                                clobbered_state: 0u16
+                            },
+                        false -> empty_effects()
+                    }
+                }
+            }
+        },
+        12u64 -> StateEffectsMask {
+                reads_mask: 0u64,
+                writes_mask: 0u64,
+                used_state: STATE_FLAGS,
+                clobbered_state: 0u16
+            },
+        _ -> empty_effects()
+    }
+}
+
+machine accumulate_effects_step(
+    arch: u64,
+    ops: @[HostedOpRow],
+    cursor: u64,
+    end: u64,
+    acc: StateEffectsMask
+) -> StateEffectsMask
+    requires end <= ops.length
+    requires cursor <= end
+    terminates by end - cursor
+{
+    match cursor < end {
+        false -> acc,
+        true -> {
+            let next: StateEffectsMask = merge_effects(acc, op_effect(arch, ops[cursor]));
+            accumulate_effects_step(arch, ops, cursor + 1u64, end, next)
+        }
+    }
+}
+
+public machine compute_operation_effects(
+    arch: u64,
+    ops: @[HostedOpRow],
+    op_count: u64
+) -> StateEffectsMask
+    requires op_count <= ops.length
+{
+    accumulate_effects_step(arch, ops, 0u64, op_count, empty_effects())
+}
+
+machine plan_owned_stack_x64(
+    target: u64,
+    ops: @mutable [HostedOpRow],
+    op_count: u64
+) -> EmitStepResult {
+    let r0: EmitStepResult = push_x86_ref(ops, op_count, X86_REF_STORE_RSP, 0u64, SYM_SCRATCH, 0u64, 0i64);
+    match r0.status == STATUS_OK {
+        false -> r0,
+        true -> {
+            let r1: EmitStepResult = push_x86_ref(ops, r0.op_count, X86_REF_ADDRESS, REG_X86_RSP, SYM_STACK_TOP, 0u64, 0i64);
+            match r1.status == STATUS_OK {
+                false -> r1,
+                true -> {
+                    let r2: EmitStepResult = match target == TARGET_WINDOWS_X64 {
+                        false -> r1,
+                        true ->
+                            push_op(
+                                ops,
+                                r1.op_count,
+                                HostedOpRow {
+                                    op_kind: OP_X86_STACK,
+                                    sub_kind: 0u64,
+                                    reg_id: 0u64,
+                                    sym_kind: 0u64,
+                                    sym_index: 0u64,
+                                    addend: 0i64,
+                                    bytes_or_val: 32u32,
+                                    flag: false
+                                }
+                            )
+                    };
+                    match r2.status == STATUS_OK {
+                        false -> r2,
+                        true -> {
+                            let r3: EmitStepResult = push_call(ops, r2.op_count, SYM_BODY, 0u64);
+                            match r3.status == STATUS_OK {
+                                false -> r3,
+                                true -> {
+                                    let r4: EmitStepResult = push_x86_ref(ops, r3.op_count, X86_REF_LOAD_RSP, 0u64, SYM_SCRATCH, 0u64, 0i64);
+                                    match r4.status == STATUS_OK {
+                                        false -> r4,
+                                        true -> {
+                                            let exit_tpl: u64 = match target == TARGET_LINUX_X64 {
+                                                true -> X86_TPL_LINUX_UNIT_EXIT_ZERO,
+                                                false -> X86_TPL_RETURN_ZERO
+                                            };
+                                            push_x86_fixed(ops, r4.op_count, exit_tpl)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine fail_hosted(
+    status: u64
+) -> HostedEntryPlanResult {
+    HostedEntryPlanResult {
+        status: status,
+        op_count: 0u64,
+        import_count: 0u64,
+        call_overhead: 0u64,
+        effects: empty_effects()
+    }
+}
+
+public machine plan_hosted_entry(
+    target: u64,
+    mode: u64,
+    storage: @[ReceiverStorageSpec],
+    storage_count: u64,
+    ops_out: @mutable [HostedOpRow]
+) -> HostedEntryPlanResult
+    requires storage_count <= storage.length
+{
+    let bad_mode: bool = !supports_unit_entry(target) || (mode != MODE_RECEIVER && storage_count > 0u64) || (mode == MODE_RECEIVER && storage_count == 0u64);
+    match bad_mode {
+        true -> fail_hosted(STATUS_UNSUPPORTED_TARGET_OR_MODE),
+        false -> {
+            let arch: u64 = target_arch(target);
+            let call_overhead: u64 = match mode {
+                0u64 -> 0u64,
+                1u64 -> 16u64,
+                3u64 -> {
+                    match target == TARGET_WINDOWS_X64 {
+                        true -> 72u64,
+                        false -> {
+                            match arch == ARCH_X86_64 {
+                                true -> 8u64,
+                                false -> 0u64
+                            }
+                        }
+                    }
+                },
+                _ -> {
+                    match target == TARGET_WINDOWS_X64 {
+                        true -> 40u64,
+                        false -> {
+                            match arch == ARCH_X86_64 {
+                                true -> 8u64,
+                                false -> 0u64
+                            }
+                        }
+                    }
+                }
+            };
+            let import_count: u64 = match mode == MODE_RECEIVER && (target == TARGET_WINDOWS_X64 || target == TARGET_WINDOWS_ARM64) {
+                true -> 5u64,
+                false -> 0u64
+            };
+            let emitted: EmitStepResult = match mode {
+                0u64 -> plan_loader(target, ops_out, 0u64),
+                1u64 -> {
+                    match target == TARGET_LINUX_X64 {
+                        true -> {
+                            let r0: EmitStepResult = push_x86_fixed(ops_out, 0u64, X86_TPL_LINUX_ARG_VIEWS);
+                            match r0.status == STATUS_OK {
+                                false -> r0,
+                                true -> plan_loader(target, ops_out, r0.op_count)
+                            }
+                        },
+                        false -> {
+                            match target == TARGET_LINUX_ARM64 {
+                                true -> {
+                                    let r0: EmitStepResult = push_a64_fixed(ops_out, 0u64, A64_TPL_LINUX_ARG_VIEWS);
+                                    match r0.status == STATUS_OK {
+                                        false -> r0,
+                                        true -> plan_loader(target, ops_out, r0.op_count)
+                                    }
+                                },
+                                false -> EmitStepResult { status: STATUS_LINUX_ARGS_REQUIRED, op_count: 0u64 }
+                            }
+                        }
+                    }
+                },
+                2u64 -> {
+                    match arch == ARCH_X86_64 {
+                        true -> plan_owned_stack_x64(target, ops_out, 0u64),
+                        false -> {
+                            match arch == ARCH_AARCH64 {
+                                true -> plan_aarch64(target, storage, storage_count, ops_out, 0u64),
+                                false -> EmitStepResult { status: STATUS_UNSUPPORTED_TARGET_OR_MODE, op_count: 0u64 }
+                            }
+                        }
+                    }
+                },
+                _ -> {
+                    match target == TARGET_WINDOWS_ARM64 {
+                        true -> plan_windows_aarch64(storage, storage_count, ops_out, 0u64),
+                        false -> {
+                            match arch == ARCH_AARCH64 {
+                                true -> plan_aarch64(target, storage, storage_count, ops_out, 0u64),
+                                false -> {
+                                    match target == TARGET_WINDOWS_X64 {
+                                        true -> plan_windows_x64(storage, storage_count, ops_out, 0u64),
+                                        false -> {
+                                            match target == TARGET_LINUX_X64 {
+                                                true -> plan_linux(storage, storage_count, ops_out, 0u64),
+                                                false -> EmitStepResult { status: STATUS_UNSUPPORTED_TARGET_OR_MODE, op_count: 0u64 }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+            match emitted.status == STATUS_OK && emitted.op_count <= ops_out.length {
+                false -> fail_hosted(emitted.status),
+                true -> {
+                    let eff: StateEffectsMask = compute_operation_effects(arch, ops_out, emitted.op_count);
+                    HostedEntryPlanResult {
+                        status: STATUS_OK,
+                        op_count: emitted.op_count,
+                        import_count: import_count,
+                        call_overhead: call_overhead,
+                        effects: eff
+                    }
+                }
+            }
+        }
+    }
+}

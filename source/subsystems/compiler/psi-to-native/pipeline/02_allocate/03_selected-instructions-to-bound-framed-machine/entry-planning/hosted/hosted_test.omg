@@ -1,0 +1,270 @@
+use hosted_entry.omg as he;
+use windows_internet.omg as wi;
+
+public data Trap {}
+
+public trait EntryHostedTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_hosted_loader_and_linux_arguments_all_targets()
+    satisfies EntryHostedTests::run
+    crashes? Trap
+    terminates?
+{
+    let empty_storage: [|he|::ReceiverStorageSpec; 1] = [|he|::ReceiverStorageSpec { contents_len: 0u64, observation_header_len: 0u64, runtime_position: 0u32 }];
+    mutable ops: [|he|::HostedOpRow; 32];
+
+    let lin_x64: |he|::HostedEntryPlanResult = |he|::plan_hosted_entry(
+        |he|::TARGET_LINUX_X64,
+        |he|::MODE_LOADER_STACK,
+        @empty_storage[..],
+        0u64,
+        @mutable ops[..]
+    );
+    assert_true(lin_x64.status == |he|::STATUS_OK);
+    assert_true(lin_x64.op_count == 2u64);
+    assert_true(lin_x64.import_count == 0u64);
+    assert_true(lin_x64.call_overhead == 0u64);
+
+    let win_x64: |he|::HostedEntryPlanResult = |he|::plan_hosted_entry(
+        |he|::TARGET_WINDOWS_X64,
+        |he|::MODE_LOADER_STACK,
+        @empty_storage[..],
+        0u64,
+        @mutable ops[..]
+    );
+    assert_true(win_x64.status == |he|::STATUS_OK);
+    assert_true(win_x64.op_count == 4u64);
+    assert_true(ops[0u64].bytes_or_val == 40u32);
+
+    let win_a64: |he|::HostedEntryPlanResult = |he|::plan_hosted_entry(
+        |he|::TARGET_WINDOWS_ARM64,
+        |he|::MODE_LOADER_STACK,
+        @empty_storage[..],
+        0u64,
+        @mutable ops[..]
+    );
+    assert_true(win_a64.status == |he|::STATUS_OK);
+    assert_true(win_a64.op_count == 4u64);
+    assert_true(win_a64.import_count == 0u64);
+    assert_true((win_a64.effects.writes_mask & |he|::reg_bit(18u64)) == 0u64);
+
+    let lin_args: |he|::HostedEntryPlanResult = |he|::plan_hosted_entry(
+        |he|::TARGET_LINUX_ARM64,
+        |he|::MODE_LINUX_ARGUMENTS,
+        @empty_storage[..],
+        0u64,
+        @mutable ops[..]
+    );
+    assert_true(lin_args.status == |he|::STATUS_OK);
+    assert_true(lin_args.op_count == 3u64);
+    assert_true(lin_args.call_overhead == 16u64);
+
+    let bad_args: |he|::HostedEntryPlanResult = |he|::plan_hosted_entry(
+        |he|::TARGET_MACOS_ARM64,
+        |he|::MODE_LINUX_ARGUMENTS,
+        @empty_storage[..],
+        0u64,
+        @mutable ops[..]
+    );
+    assert_true(bad_args.status == |he|::STATUS_LINUX_ARGS_REQUIRED);
+
+    let owned_win: |he|::HostedEntryPlanResult = |he|::plan_hosted_entry(
+        |he|::TARGET_WINDOWS_X64,
+        |he|::MODE_OWNED_STACK,
+        @empty_storage[..],
+        0u64,
+        @mutable ops[..]
+    );
+    assert_true(owned_win.status == |he|::STATUS_OK);
+    assert_true(owned_win.op_count == 6u64);
+    assert_true(owned_win.call_overhead == 40u64);
+}
+
+public machine test_hosted_receiver_linux_darwin_and_windows_plans()
+    satisfies EntryHostedTests::run
+    crashes? Trap
+    terminates?
+{
+    let two_slots: [|he|::ReceiverStorageSpec; 2] = [
+        |he|::ReceiverStorageSpec {
+            contents_len: 16u64,
+            observation_header_len: 8u64,
+            runtime_position: 1u32
+        },
+        |he|::ReceiverStorageSpec {
+            contents_len: 32u64,
+            observation_header_len: 8u64,
+            runtime_position: 0u32
+        }
+    ];
+    mutable ops: [|he|::HostedOpRow; 160];
+
+    let lin: |he|::HostedEntryPlanResult = |he|::plan_hosted_entry(|he|::TARGET_LINUX_X64, |he|::MODE_RECEIVER, @two_slots[..], 2u64, @mutable ops[..]);
+    assert_true(lin.status == |he|::STATUS_OK);
+    assert_true(lin.import_count == 0u64);
+    assert_true(lin.call_overhead == 8u64);
+    assert_true(lin.op_count == 30u64);
+    assert_true(ops[4u64].reg_id == |he|::REG_X86_RDI);
+    assert_true(ops[4u64].sym_index == 1u64);
+    assert_true(ops[5u64].reg_id == |he|::REG_X86_RSI);
+    assert_true(ops[5u64].sym_index == 0u64);
+
+    let mac: |he|::HostedEntryPlanResult = |he|::plan_hosted_entry(|he|::TARGET_MACOS_ARM64, |he|::MODE_RECEIVER, @two_slots[..], 2u64, @mutable ops[..]);
+    assert_true(mac.status == |he|::STATUS_OK);
+    assert_true(mac.import_count == 0u64);
+    assert_true(mac.op_count == 41u64);
+    assert_true((mac.effects.writes_mask & |he|::reg_bit(18u64)) == 0u64);
+
+    let win_a64: |he|::HostedEntryPlanResult = |he|::plan_hosted_entry(|he|::TARGET_WINDOWS_ARM64, |he|::MODE_RECEIVER, @two_slots[..], 2u64, @mutable ops[..]);
+    assert_true(win_a64.status == |he|::STATUS_OK);
+    assert_true(win_a64.import_count == 5u64);
+    assert_true((win_a64.effects.writes_mask & |he|::reg_bit(18u64)) == 0u64);
+    assert_true((win_a64.effects.writes_mask & |he|::reg_bit(19u64)) == 0u64);
+
+    let five_slots: [|he|::ReceiverStorageSpec; 5] = [
+        |he|::ReceiverStorageSpec {
+            contents_len: 8u64,
+            observation_header_len: 4u64,
+            runtime_position: 4u32
+        },
+        |he|::ReceiverStorageSpec {
+            contents_len: 8u64,
+            observation_header_len: 4u64,
+            runtime_position: 3u32
+        },
+        |he|::ReceiverStorageSpec {
+            contents_len: 8u64,
+            observation_header_len: 4u64,
+            runtime_position: 2u32
+        },
+        |he|::ReceiverStorageSpec {
+            contents_len: 8u64,
+            observation_header_len: 4u64,
+            runtime_position: 1u32
+        },
+        |he|::ReceiverStorageSpec {
+            contents_len: 8u64,
+            observation_header_len: 4u64,
+            runtime_position: 0u32
+        }
+    ];
+    let win_x64: |he|::HostedEntryPlanResult = |he|::plan_hosted_entry(|he|::TARGET_WINDOWS_X64, |he|::MODE_RECEIVER, @five_slots[..], 5u64, @mutable ops[..]);
+    assert_true(win_x64.status == |he|::STATUS_OK);
+    assert_true(win_x64.import_count == 5u64);
+    assert_true(win_x64.call_overhead == 72u64);
+    assert_true(ops[29u64].op_kind == |he|::OP_X86_FIXED);
+    assert_true(ops[29u64].sub_kind == |he|::X86_TPL_FIFTH_POINTER);
+}
+
+public machine test_runtime_order_permutations_and_rejections()
+    satisfies EntryHostedTests::run
+    crashes? Trap
+    terminates?
+{
+    let valid: [|he|::ReceiverStorageSpec; 3] = [
+        |he|::ReceiverStorageSpec {
+            contents_len: 8u64,
+            observation_header_len: 4u64,
+            runtime_position: 2u32
+        },
+        |he|::ReceiverStorageSpec {
+            contents_len: 8u64,
+            observation_header_len: 4u64,
+            runtime_position: 0u32
+        },
+        |he|::ReceiverStorageSpec {
+            contents_len: 8u64,
+            observation_header_len: 4u64,
+            runtime_position: 1u32
+        }
+    ];
+    mutable slots: [u64; 8];
+    let ok: |he|::RuntimeOrderResult = |he|::compute_runtime_order(@valid[..], 3u64, 6u64, @mutable slots[..]);
+    assert_true(ok.status == |he|::STATUS_OK);
+    assert_true(ok.len == 3u64);
+    assert_true(slots[0u64] == 1u64);
+    assert_true(slots[1u64] == 2u64);
+    assert_true(slots[2u64] == 0u64);
+
+    let dup: [|he|::ReceiverStorageSpec; 2] = [
+        |he|::ReceiverStorageSpec {
+            contents_len: 8u64,
+            observation_header_len: 4u64,
+            runtime_position: 0u32
+        },
+        |he|::ReceiverStorageSpec {
+            contents_len: 8u64,
+            observation_header_len: 4u64,
+            runtime_position: 0u32
+        }
+    ];
+    assert_true(|he|::compute_runtime_order(@dup[..], 2u64, 6u64, @mutable slots[..]).status == |he|::STATUS_RECEIVER_REPEATS_PARAM);
+
+    let oob: [|he|::ReceiverStorageSpec; 2] = [
+        |he|::ReceiverStorageSpec {
+            contents_len: 8u64,
+            observation_header_len: 4u64,
+            runtime_position: 0u32
+        },
+        |he|::ReceiverStorageSpec {
+            contents_len: 8u64,
+            observation_header_len: 4u64,
+            runtime_position: 2u32
+        }
+    ];
+    assert_true(|he|::compute_runtime_order(@oob[..], 2u64, 6u64, @mutable slots[..]).status == |he|::STATUS_RECEIVER_OUT_OF_TELESCOPE);
+    assert_true(|he|::compute_runtime_order(@valid[..], 3u64, 2u64, @mutable slots[..]).status == |he|::STATUS_RECEIVER_EXCEEDS_REGISTERS);
+
+    mutable ops: [|he|::HostedOpRow; 8];
+    assert_true(|he|::plan_hosted_entry(|he|::TARGET_UEFI_X64, |he|::MODE_LOADER_STACK, @valid[..], 0u64, @mutable ops[..]).status == |he|::STATUS_UNSUPPORTED_TARGET_OR_MODE);
+    assert_true(|he|::plan_hosted_entry(|he|::TARGET_LINUX_X64, |he|::MODE_RECEIVER, @valid[..], 0u64, @mutable ops[..]).status == |he|::STATUS_UNSUPPORTED_TARGET_OR_MODE);
+}
+
+public machine test_windows_internet_exports_and_effects()
+    satisfies EntryHostedTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable make_steps: [|wi|::AuxStepRow; 32];
+    let make_res: |wi|::AuxExportResult = |wi|::plan_windows_internet_make_address(@mutable make_steps[..]);
+    assert_true(make_res.status == |wi|::WI_STATUS_OK);
+    assert_true(make_res.step_count == 29u64);
+    assert_true(make_steps[0u64].step_kind == |wi|::STEP_COMPARE);
+    assert_true(make_steps[0u64].imm_or_target == 128u32);
+    assert_true(make_steps[27u64].step_kind == |wi|::STEP_BYTE_SWAP);
+    assert_true(make_steps[28u64].step_kind == |wi|::STEP_RETURN);
+    assert_true((make_res.effects.reads_mask & |he|::reg_bit(|he|::REG_X86_RCX)) != 0u64);
+    assert_true((make_res.effects.reads_mask & |he|::reg_bit(|he|::REG_X86_RDX)) != 0u64);
+    assert_true((make_res.effects.writes_mask & |he|::reg_bit(|he|::REG_X86_RAX)) != 0u64);
+    assert_true((make_res.effects.clobbered_state & |he|::STATE_FLAGS) != 0u16);
+    assert_true((make_res.effects.clobbered_state & |he|::STATE_INSTRUCTION_POINTER) != 0u16);
+
+    mutable local_steps: [|wi|::AuxStepRow; 24];
+    let local_res: |wi|::AuxExportResult = |wi|::plan_windows_internet_local_address(@mutable local_steps[..]);
+    assert_true(local_res.status == |wi|::WI_STATUS_OK);
+    assert_true(local_res.step_count == 17u64);
+    assert_true(local_steps[1u64].step_kind == |wi|::STEP_BYTE_SWAP);
+    assert_true(local_steps[3u64].step_kind == |wi|::STEP_TEST);
+    assert_true(local_steps[16u64].step_kind == |wi|::STEP_RETURN);
+    assert_true((local_res.effects.writes_mask & |he|::reg_bit(|he|::REG_X86_RAX)) != 0u64);
+    assert_true((local_res.effects.writes_mask & |he|::reg_bit(|he|::REG_X86_RDX)) != 0u64);
+    assert_true((local_res.effects.used_state & |he|::STATE_STACK_POINTER) != 0u16);
+}
