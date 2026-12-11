@@ -2,7 +2,6 @@
 
 use super::ProjectedDependencies;
 use crate::declarations::{AliasName, PackageName};
-use std::collections::HashMap;
 use std::fmt;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,6 +42,20 @@ impl fmt::Display for DependencyAliasError {
 
 impl std::error::Error for DependencyAliasError {}
 
+fn lookup_sorted_alias(seen: &[(&str, usize)], alias: &str) -> Result<usize, usize> {
+    if let Some(&(last_alias, _)) = seen.last() {
+        match last_alias.cmp(alias) {
+            std::cmp::Ordering::Less => return Err(seen.len()),
+            std::cmp::Ordering::Equal => return Ok(seen.len() - 1),
+            std::cmp::Ordering::Greater => {
+                return seen[..seen.len() - 1]
+                    .binary_search_by(|(existing, _)| (*existing).cmp(alias));
+            }
+        }
+    }
+    Err(0)
+}
+
 pub(super) fn validate_alias_uniqueness(
     dependencies: &ProjectedDependencies,
     selected_package_names: &[PackageName],
@@ -78,7 +91,7 @@ pub(super) fn validate_alias_uniqueness(
         return Ok(());
     }
 
-    let mut seen_unsorted: Option<HashMap<&str, usize>> = None;
+    let mut seen_unsorted: Option<Vec<(&str, usize)>> = None;
     let mut previous_alias: Option<(&str, usize)> = None;
     for (occurrence, (dependency, package_name)) in authored_dependencies
         .iter()
@@ -90,14 +103,16 @@ pub(super) fn validate_alias_uniqueness(
             .explicit_alias()
             .map_or_else(|| package_name.as_str(), AliasName::as_str);
         if let Some(seen) = &mut seen_unsorted {
-            if let Some(&first_occurrence) = seen.get(alias_str) {
-                return Err(DependencyAliasError::DuplicateAlias {
-                    alias: dependency.source.resolved_alias(package_name),
-                    first_occurrence,
-                    conflicting_occurrence: occurrence,
-                });
+            match lookup_sorted_alias(seen, alias_str) {
+                Ok(found_index) => {
+                    return Err(DependencyAliasError::DuplicateAlias {
+                        alias: dependency.source.resolved_alias(package_name),
+                        first_occurrence: seen[found_index].1,
+                        conflicting_occurrence: occurrence,
+                    });
+                }
+                Err(insert_at) => seen.insert(insert_at, (alias_str, occurrence)),
             }
-            seen.insert(alias_str, occurrence);
         } else if let Some((previous, first_occurrence)) = previous_alias {
             match previous.cmp(alias_str) {
                 std::cmp::Ordering::Less => previous_alias = Some((alias_str, occurrence)),
@@ -109,7 +124,9 @@ pub(super) fn validate_alias_uniqueness(
                     });
                 }
                 std::cmp::Ordering::Greater => {
-                    let mut seen = HashMap::with_capacity(authored_dependencies.len());
+                    // Prior entries were strictly ascending, so extending directly
+                    // produces a strictly sorted flat table without re-sorting.
+                    let mut seen = Vec::with_capacity(authored_dependencies.len());
                     for (prior_occurrence, (prior_dependency, prior_name)) in authored_dependencies
                         [..occurrence]
                         .iter()
@@ -120,16 +137,18 @@ pub(super) fn validate_alias_uniqueness(
                             .source
                             .explicit_alias()
                             .map_or_else(|| prior_name.as_str(), AliasName::as_str);
-                        seen.insert(prior_alias, prior_occurrence);
+                        seen.push((prior_alias, prior_occurrence));
                     }
-                    if let Some(&prior_first) = seen.get(alias_str) {
-                        return Err(DependencyAliasError::DuplicateAlias {
-                            alias: dependency.source.resolved_alias(package_name),
-                            first_occurrence: prior_first,
-                            conflicting_occurrence: occurrence,
-                        });
+                    match lookup_sorted_alias(&seen, alias_str) {
+                        Ok(found_index) => {
+                            return Err(DependencyAliasError::DuplicateAlias {
+                                alias: dependency.source.resolved_alias(package_name),
+                                first_occurrence: seen[found_index].1,
+                                conflicting_occurrence: occurrence,
+                            });
+                        }
+                        Err(insert_at) => seen.insert(insert_at, (alias_str, occurrence)),
                     }
-                    seen.insert(alias_str, occurrence);
                     seen_unsorted = Some(seen);
                 }
             }
@@ -138,4 +157,47 @@ pub(super) fn validate_alias_uniqueness(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::declarations::dependencies::read::DependencySourceRequest;
+
+    fn projected(explicit_aliases: &[Option<&str>]) -> ProjectedDependencies {
+        explicit_aliases
+            .iter()
+            .enumerate()
+            .map(|(index, alias)| DependencySourceRequest::Path {
+                explicit_alias: alias.map(|name| AliasName::parse(name).unwrap()),
+                location: format!("../dep_{index}"),
+            })
+            .collect::<Vec<_>>()
+            .into()
+    }
+
+    #[test]
+    fn validates_ascending_and_out_of_order_unique_aliases_and_reports_exact_duplicates() {
+        let deps = projected(&[None, Some("zeta"), None, Some("alpha")]);
+        let names: Vec<PackageName> = ["beta", "ignored", "gamma", "ignored"]
+            .into_iter()
+            .map(|name| PackageName::parse(name).unwrap())
+            .collect();
+        validate_alias_uniqueness(&deps, &names).unwrap();
+
+        let dup_deps = projected(&[None, Some("zeta"), Some("alpha"), None]);
+        let dup_names: Vec<PackageName> = ["beta", "ignored", "ignored", "beta"]
+            .into_iter()
+            .map(|name| PackageName::parse(name).unwrap())
+            .collect();
+        let error = validate_alias_uniqueness(&dup_deps, &dup_names).unwrap_err();
+        assert_eq!(
+            error,
+            DependencyAliasError::DuplicateAlias {
+                alias: AliasName::parse("beta").unwrap(),
+                first_occurrence: 0,
+                conflicting_occurrence: 3,
+            }
+        );
+    }
 }
