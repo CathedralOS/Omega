@@ -632,7 +632,9 @@ impl BoundaryMachineDeclaration {
                     }
                 }
                 if ids.len() > 1 {
-                    ids.sort_unstable();
+                    if !ids.is_sorted() {
+                        ids.sort_unstable();
+                    }
                     ids.dedup();
                 }
                 ids
@@ -764,7 +766,9 @@ impl ContentConservationGuarantee {
             Ok(())
         })?;
         if structural_places.len() > 1 {
-            structural_places.sort_unstable();
+            if !structural_places.is_sorted() {
+                structural_places.sort_unstable();
+            }
             structural_places.dedup();
             if structural_places
                 .windows(2)
@@ -811,7 +815,7 @@ impl BoundaryContentGuarantee {
                 guarantees.push(Self::Conservation(report));
             }
         }
-        if guarantees.len() > 1 {
+        if guarantees.len() > 1 && !guarantees.is_sorted() {
             guarantees.sort_unstable();
         }
         Ok(guarantees)

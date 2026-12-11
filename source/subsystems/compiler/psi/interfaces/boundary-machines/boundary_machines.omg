@@ -141,26 +141,26 @@ public machine result_structural_type(
 }
 
 machine u64_slices_equal_step(
-    a: @[u64],
-    a_start: u64,
-    b: @[u64],
-    b_start: u64,
-    idx: u64,
-    len: u64
+    left: @[u64],
+    left_start: u64,
+    right: @[u64],
+    right_start: u64,
+    element_index: u64,
+    length: u64
 ) -> bool
-    requires a_start <= a.length
-    requires b_start <= b.length
-    requires len <= a.length - a_start
-    requires len <= b.length - b_start
-    requires idx <= len
-    terminates?
+    requires left_start <= left.length
+    requires right_start <= right.length
+    requires length <= left.length - left_start
+    requires length <= right.length - right_start
+    requires element_index <= length
+    terminates by length - element_index
 {
-    transition idx == len {
+    transition element_index == length {
         true -> true,
         false -> {
-            transition a[a_start + idx] != b[b_start + idx] {
+            transition left[left_start + element_index] != right[right_start + element_index] {
                 true -> false,
-                false -> u64_slices_equal_step(a, a_start, b, b_start, idx + 1u64, len)
+                false -> u64_slices_equal_step(left, left_start, right, right_start, element_index + 1u64, length)
             }
         }
     }
@@ -197,9 +197,7 @@ public machine result_matches_structural(
     actual: StructuralResultDescriptor,
     quals: @[u64],
     proj_quals: @[u64]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition result_has_structural(expected) {
         false -> false,
         true -> {
@@ -356,27 +354,27 @@ machine is_scalar_param(
 
 machine count_scalar_params_step(
     order: @[BoundaryParameterKind],
-    idx: u64,
+    parameter_index: u64,
     end: u64,
-    acc: u64
+    scalar_count: u64
 ) -> u64
-    requires idx <= end
+    requires parameter_index <= end
     requires end <= order.length
-    requires acc <= idx
-    terminates?
+    requires scalar_count <= parameter_index
+    terminates by end - parameter_index
 {
-    transition idx == end {
-        true -> acc,
+    transition parameter_index == end {
+        true -> scalar_count,
         false -> {
-            let is_scalar: bool = is_scalar_param(order[idx]);
+            let is_scalar: bool = is_scalar_param(order[parameter_index]);
             transition is_scalar {
                 true -> {
-                    transition acc < end {
-                        true -> count_scalar_params_step(order, idx + 1u64, end, acc + 1u64),
-                        false -> acc
+                    transition scalar_count < end {
+                        true -> count_scalar_params_step(order, parameter_index + 1u64, end, scalar_count + 1u64),
+                        false -> scalar_count
                     }
                 },
-                false -> count_scalar_params_step(order, idx + 1u64, end, acc)
+                false -> count_scalar_params_step(order, parameter_index + 1u64, end, scalar_count)
             }
         }
     }
@@ -391,7 +389,6 @@ public machine has_valid_parameter_order(
     requires decl.param_order_len <= order.length - decl.param_order_start
     requires decl.scalar_param_len <= 1000000u64
     requires decl.structural_param_len <= 1000000u64
-    terminates?
 {
     let expected_total: u64 = decl.scalar_param_len + decl.structural_param_len;
     transition decl.param_order_len != expected_total {
@@ -433,31 +430,31 @@ public machine scalar_contract_result_value(
 
 machine collect_reach_slice_step(
     services: @[u64],
-    idx: u64,
+    service_index: u64,
     end: u64,
     has_owner: bool,
     owner: u64,
-    out: @mutable [u64],
-    out_len: u64
+    output: @mutable [u64],
+    output_length: u64
 ) -> u64
-    requires idx <= end
+    requires service_index <= end
     requires end <= services.length
-    requires out_len <= out.length
-    terminates?
+    requires output_length <= output.length
+    terminates by end - service_index
 {
-    transition idx == end {
-        true -> out_len,
+    transition service_index == end {
+        true -> output_length,
         false -> {
-            let svc: u64 = services[idx];
-            let skip: bool = has_owner && svc == owner;
+            let service: u64 = services[service_index];
+            let skip: bool = has_owner && service == owner;
             transition skip {
-                true -> collect_reach_slice_step(services, idx + 1u64, end, has_owner, owner, out, out_len),
+                true -> collect_reach_slice_step(services, service_index + 1u64, end, has_owner, owner, output, output_length),
                 false -> {
-                    transition out_len < out.length {
-                        false -> out_len,
+                    transition output_length < output.length {
+                        false -> output_length,
                         true -> {
-                            out[out_len] = svc;
-                            collect_reach_slice_step(services, idx + 1u64, end, has_owner, owner, out, out_len + 1u64)
+                            output[output_length] = service;
+                            collect_reach_slice_step(services, service_index + 1u64, end, has_owner, owner, output, output_length + 1u64)
                         }
                     }
                 }
@@ -470,25 +467,24 @@ machine collect_reach_slice_step(
 public machine collect_reach_beyond_owning_supply(
     decl: BoundaryMachineDeclaration,
     reach_services: @[u64],
-    out: @mutable [u64]
+    output: @mutable [u64]
 ) -> u64
     requires decl.fixed_reach_start <= reach_services.length
     requires decl.fixed_reach_len <= reach_services.length - decl.fixed_reach_start
     requires decl.published_ceiling_start <= reach_services.length
     requires decl.published_ceiling_len <= reach_services.length - decl.published_ceiling_start
-    terminates?
 {
-    let n1: u64 = collect_reach_slice_step(
+    let fixed_count: u64 = collect_reach_slice_step(
         reach_services,
         decl.fixed_reach_start,
         decl.fixed_reach_start + decl.fixed_reach_len,
         decl.has_owning_service,
         decl.owning_service,
-        out,
+        output,
         0u64
     );
-    transition n1 <= out.length {
-        false -> n1,
+    transition fixed_count <= output.length {
+        false -> fixed_count,
         true ->
             collect_reach_slice_step(
                 reach_services,
@@ -496,92 +492,91 @@ public machine collect_reach_beyond_owning_supply(
                 decl.published_ceiling_start + decl.published_ceiling_len,
                 decl.has_owning_service,
                 decl.owning_service,
-                out,
-                n1
+                output,
+                fixed_count
             )
     }
 }
 
 machine find_boundary_step(
-    decls: @[BoundaryMachineDeclaration],
-    idx: u64,
-    len: u64,
+    declarations: @[BoundaryMachineDeclaration],
+    declaration_index: u64,
+    declaration_count: u64,
     target_id: u64
 ) -> u64
-    requires idx <= len
-    requires len <= decls.length
-    terminates?
+    requires declaration_index <= declaration_count
+    requires declaration_count <= declarations.length
+    terminates by declaration_count - declaration_index
 {
-    transition idx == len {
-        true -> len,
+    transition declaration_index == declaration_count {
+        true -> declaration_count,
         false -> {
-            transition decls[idx].id == target_id {
-                true -> idx,
-                false -> find_boundary_step(decls, idx + 1u64, len, target_id)
+            transition declarations[declaration_index].id == target_id {
+                true -> declaration_index,
+                false -> find_boundary_step(declarations, declaration_index + 1u64, declaration_count, target_id)
             }
         }
     }
 }
 
-// Mirrors `find_boundary_machine` (returns `len` when not found).
+// Mirrors `find_boundary_machine` (returns `declaration_count` when not found).
 public machine find_boundary_machine(
-    decls: @[BoundaryMachineDeclaration],
-    len: u64,
+    declarations: @[BoundaryMachineDeclaration],
+    declaration_count: u64,
     target_id: u64
 ) -> u64
-    requires len <= decls.length
-    terminates?
+    requires declaration_count <= declarations.length
 {
-    find_boundary_step(decls, 0u64, len, target_id)
+    find_boundary_step(declarations, 0u64, declaration_count, target_id)
 }
 
 // --- FNV-1a streaming helpers mirroring `wire::fnv1a::Fnv1a` ---
 
 public machine fnv1a_byte(
     hash: u64,
-    b: u8
+    byte: u8
 ) -> u64 {
-    let x: u64 = hash ^ (b as u64);
-    x *% FNV1A_PRIME
+    let mixed: u64 = hash ^ (byte as u64);
+    mixed *% FNV1A_PRIME
 }
 
 public machine fnv1a_u32_le(
     hash: u64,
-    v: u32
+    value: u32
 ) -> u64 {
-    let h0: u64 = fnv1a_byte(hash, (v & 255u32) as u8);
-    let h1: u64 = fnv1a_byte(h0, ((v / 256u32) & 255u32) as u8);
-    let h2: u64 = fnv1a_byte(h1, ((v / 65536u32) & 255u32) as u8);
-    fnv1a_byte(h2, ((v / 16777216u32) & 255u32) as u8)
+    let h0: u64 = fnv1a_byte(hash, (value & 255u32) as u8);
+    let h1: u64 = fnv1a_byte(h0, ((value >> 8u32) & 255u32) as u8);
+    let h2: u64 = fnv1a_byte(h1, ((value >> 16u32) & 255u32) as u8);
+    fnv1a_byte(h2, ((value >> 24u32) & 255u32) as u8)
 }
 
 public machine fnv1a_u64_le(
     hash: u64,
-    v: u64
+    value: u64
 ) -> u64 {
-    let h0: u64 = fnv1a_byte(hash, (v & 255u64) as u8);
-    let h1: u64 = fnv1a_byte(h0, ((v / 256u64) & 255u64) as u8);
-    let h2: u64 = fnv1a_byte(h1, ((v / 65536u64) & 255u64) as u8);
-    let h3: u64 = fnv1a_byte(h2, ((v / 16777216u64) & 255u64) as u8);
-    let h4: u64 = fnv1a_byte(h3, ((v / 4294967296u64) & 255u64) as u8);
-    let h5: u64 = fnv1a_byte(h4, ((v / 1099511627776u64) & 255u64) as u8);
-    let h6: u64 = fnv1a_byte(h5, ((v / 281474976710656u64) & 255u64) as u8);
-    fnv1a_byte(h6, ((v / 72057594037927936u64) & 255u64) as u8)
+    let h0: u64 = fnv1a_byte(hash, (value & 255u64) as u8);
+    let h1: u64 = fnv1a_byte(h0, ((value >> 8u64) & 255u64) as u8);
+    let h2: u64 = fnv1a_byte(h1, ((value >> 16u64) & 255u64) as u8);
+    let h3: u64 = fnv1a_byte(h2, ((value >> 24u64) & 255u64) as u8);
+    let h4: u64 = fnv1a_byte(h3, ((value >> 32u64) & 255u64) as u8);
+    let h5: u64 = fnv1a_byte(h4, ((value >> 40u64) & 255u64) as u8);
+    let h6: u64 = fnv1a_byte(h5, ((value >> 48u64) & 255u64) as u8);
+    fnv1a_byte(h6, ((value >> 56u64) & 255u64) as u8)
 }
 
 machine fnv1a_bytes_step(
     hash: u64,
     bytes: @[u8],
-    idx: u64,
+    byte_index: u64,
     end: u64
 ) -> u64
-    requires idx <= end
+    requires byte_index <= end
     requires end <= bytes.length
-    terminates?
+    terminates by end - byte_index
 {
-    transition idx == end {
+    transition byte_index == end {
         true -> hash,
-        false -> fnv1a_bytes_step(fnv1a_byte(hash, bytes[idx]), bytes, idx + 1u64, end)
+        false -> fnv1a_bytes_step(fnv1a_byte(hash, bytes[byte_index]), bytes, byte_index + 1u64, end)
     }
 }
 
@@ -593,7 +588,6 @@ public machine fnv1a_string_framed(
 ) -> u64
     requires start <= bytes.length
     requires len <= bytes.length - start
-    terminates?
 {
     let h1: u64 = fnv1a_u64_le(hash, len);
     fnv1a_bytes_step(h1, bytes, start, start + len)
@@ -635,9 +629,7 @@ machine hash_text_span(
     hash: u64,
     text_buf: @[u8],
     span: TextSpan
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition span.start <= text_buf.length {
         false -> hash,
         true -> {
@@ -653,18 +645,18 @@ machine hash_segments_step(
     hash: u64,
     text_buf: @[u8],
     segments: @[TextSpan],
-    idx: u64,
+    segment_index: u64,
     end: u64
 ) -> u64
-    requires idx <= end
+    requires segment_index <= end
     requires end <= segments.length
-    terminates?
+    terminates by end - segment_index
 {
-    transition idx == end {
+    transition segment_index == end {
         true -> hash,
         false -> {
-            let next_h: u64 = hash_text_span(hash, text_buf, segments[idx]);
-            hash_segments_step(next_h, text_buf, segments, idx + 1u64, end)
+            let next_hash: u64 = hash_text_span(hash, text_buf, segments[segment_index]);
+            hash_segments_step(next_hash, text_buf, segments, segment_index + 1u64, end)
         }
     }
 }
@@ -673,17 +665,15 @@ machine hash_segment_slice(
     hash: u64,
     text_buf: @[u8],
     segments: @[TextSpan],
-    ss: u64,
-    sl: u64
-) -> u64
-    terminates?
-{
-    transition ss <= segments.length {
+    segment_start: u64,
+    segment_length: u64
+) -> u64 {
+    transition segment_start <= segments.length {
         false -> hash,
         true -> {
-            transition sl <= segments.length - ss {
+            transition segment_length <= segments.length - segment_start {
                 false -> hash,
-                true -> hash_segments_step(hash, text_buf, segments, ss, ss + sl)
+                true -> hash_segments_step(hash, text_buf, segments, segment_start, segment_start + segment_length)
             }
         }
     }
@@ -699,13 +689,15 @@ machine decode_scalar_node(
     node: ScalarNodeKind
 ) -> DecodedScalarNode {
     match node {
-        ScalarNodeKind::SubjectField { seg_start as ss, seg_len as sl } -> DecodedScalarNode { tag: 1u8, a: ss, b: sl },
-        ScalarNodeKind::RuntimeScalarEmbedding { seg_start as ss, seg_len as sl } -> DecodedScalarNode { tag: 2u8, a: ss, b: sl },
+        ScalarNodeKind::SubjectField { seg_start as segment_start, seg_len as segment_length } ->
+            DecodedScalarNode { tag: 1u8, a: segment_start, b: segment_length },
+        ScalarNodeKind::RuntimeScalarEmbedding { seg_start as segment_start, seg_len as segment_length } ->
+            DecodedScalarNode { tag: 2u8, a: segment_start, b: segment_length },
         ScalarNodeKind::Natural { text as span } -> DecodedScalarNode { tag: 3u8, a: span.start, b: span.len },
         ScalarNodeKind::Successor { inner as child } -> DecodedScalarNode { tag: 4u8, a: child, b: 0u64 },
-        ScalarNodeKind::Add { left as l, right as r } -> DecodedScalarNode { tag: 5u8, a: l, b: r },
-        ScalarNodeKind::Subtract { left as l, right as r } -> DecodedScalarNode { tag: 6u8, a: l, b: r },
-        ScalarNodeKind::Multiply { left as l, right as r } -> DecodedScalarNode { tag: 7u8, a: l, b: r }
+        ScalarNodeKind::Add { left as left_node, right as right_node } -> DecodedScalarNode { tag: 5u8, a: left_node, b: right_node },
+        ScalarNodeKind::Subtract { left as left_node, right as right_node } -> DecodedScalarNode { tag: 6u8, a: left_node, b: right_node },
+        ScalarNodeKind::Multiply { left as left_node, right as right_node } -> DecodedScalarNode { tag: 7u8, a: left_node, b: right_node }
     }
 }
 
@@ -713,15 +705,13 @@ machine hash_scalar_leaf_hash(
     hash: u64,
     text_buf: @[u8],
     segments: @[TextSpan],
-    dec: DecodedScalarNode
-) -> u64
-    terminates?
-{
-    transition dec.tag == 3u8 {
-        true -> hash_text_span(fnv1a_byte(hash, 3u8), text_buf, TextSpan { start: dec.a, len: dec.b }),
+    decoded: DecodedScalarNode
+) -> u64 {
+    transition decoded.tag == 3u8 {
+        true -> hash_text_span(fnv1a_byte(hash, 3u8), text_buf, TextSpan { start: decoded.a, len: decoded.b }),
         false -> {
-            let h1: u64 = fnv1a_u64_le(fnv1a_byte(hash, dec.tag), dec.b);
-            hash_segment_slice(h1, text_buf, segments, dec.a, dec.b)
+            let h1: u64 = fnv1a_u64_le(fnv1a_byte(hash, decoded.tag), decoded.b);
+            hash_segment_slice(h1, text_buf, segments, decoded.a, decoded.b)
         }
     }
 }
@@ -733,39 +723,39 @@ machine hash_scalar_loop(
     nodes: @[ScalarNodeKind],
     current: u64,
     pending: @mutable [u64],
-    sp: u64,
+    stack_depth: u64,
     budget: u64
 ) -> u64
-    requires sp <= pending.length
-    terminates?
+    requires stack_depth <= pending.length
+    terminates by budget
 {
     transition budget == 0u64 || current >= nodes.length {
         true -> hash,
         false -> {
             let next_budget: u64 = budget - 1u64;
-            let dec: DecodedScalarNode = decode_scalar_node(nodes[current]);
-            transition dec.tag <= 3u8 {
+            let decoded: DecodedScalarNode = decode_scalar_node(nodes[current]);
+            transition decoded.tag <= 3u8 {
                 true -> {
-                    let h2: u64 = hash_scalar_leaf_hash(hash, text_buf, segments, dec);
-                    transition sp == 0u64 {
+                    let h2: u64 = hash_scalar_leaf_hash(hash, text_buf, segments, decoded);
+                    transition stack_depth == 0u64 {
                         true -> h2,
                         false -> {
-                            let next_sp: u64 = sp - 1u64;
-                            let next_cur: u64 = pending[next_sp];
-                            hash_scalar_loop(h2, text_buf, segments, nodes, next_cur, pending, next_sp, next_budget)
+                            let next_depth: u64 = stack_depth - 1u64;
+                            let next_node: u64 = pending[next_depth];
+                            hash_scalar_loop(h2, text_buf, segments, nodes, next_node, pending, next_depth, next_budget)
                         }
                     }
                 },
                 false -> {
-                    transition dec.tag == 4u8 {
-                        true -> hash_scalar_loop(fnv1a_byte(hash, 4u8), text_buf, segments, nodes, dec.a, pending, sp, next_budget),
+                    transition decoded.tag == 4u8 {
+                        true -> hash_scalar_loop(fnv1a_byte(hash, 4u8), text_buf, segments, nodes, decoded.a, pending, stack_depth, next_budget),
                         false -> {
-                            let h1: u64 = fnv1a_byte(hash, dec.tag);
-                            transition sp < pending.length {
+                            let h1: u64 = fnv1a_byte(hash, decoded.tag);
+                            transition stack_depth < pending.length {
                                 false -> h1,
                                 true -> {
-                                    pending[sp] = dec.b;
-                                    hash_scalar_loop(h1, text_buf, segments, nodes, dec.a, pending, sp + 1u64, next_budget)
+                                    pending[stack_depth] = decoded.b;
+                                    hash_scalar_loop(h1, text_buf, segments, nodes, decoded.a, pending, stack_depth + 1u64, next_budget)
                                 }
                             }
                         }
@@ -781,12 +771,10 @@ machine hash_scalar_node(
     text_buf: @[u8],
     segments: @[TextSpan],
     nodes: @[ScalarNodeKind],
-    node_idx: u64,
+    node_index: u64,
     pending: @mutable [u64]
-) -> u64
-    terminates?
-{
-    hash_scalar_loop(hash, text_buf, segments, nodes, node_idx, pending, 0u64, 64u64)
+) -> u64 {
+    hash_scalar_loop(hash, text_buf, segments, nodes, node_index, pending, 0u64, 64u64)
 }
 
 machine hash_intervals_step(
@@ -795,21 +783,21 @@ machine hash_intervals_step(
     segments: @[TextSpan],
     nodes: @[ScalarNodeKind],
     intervals: @[IntervalMember],
-    idx: u64,
+    interval_index: u64,
     end: u64,
     pending: @mutable [u64]
 ) -> u64
-    requires idx <= end
+    requires interval_index <= end
     requires end <= intervals.length
-    terminates?
+    terminates by end - interval_index
 {
-    transition idx == end {
+    transition interval_index == end {
         true -> hash,
         false -> {
-            let member: IntervalMember = intervals[idx];
+            let member: IntervalMember = intervals[interval_index];
             let h1: u64 = hash_scalar_node(hash, text_buf, segments, nodes, member.start_node, pending);
             let h2: u64 = hash_scalar_node(h1, text_buf, segments, nodes, member.end_node, pending);
-            hash_intervals_step(h2, text_buf, segments, nodes, intervals, idx + 1u64, end, pending)
+            hash_intervals_step(h2, text_buf, segments, nodes, intervals, interval_index + 1u64, end, pending)
         }
     }
 }
@@ -821,9 +809,7 @@ machine hash_capacity_body(
     segments: @[TextSpan],
     nodes: @[ScalarNodeKind],
     intervals: @[IntervalMember]
-) -> u64
-    terminates?
-{
+) -> u64 {
     mutable pending: [u64; 32];
     transition schema.capacity_kind == CAPACITY_INTERVAL_SET {
         true -> {
@@ -863,9 +849,7 @@ public machine root_introduction_compatibility_report_identity(
     segments: @[TextSpan],
     nodes: @[ScalarNodeKind],
     intervals: @[IntervalMember]
-) -> u64
-    terminates?
-{
+) -> u64 {
     let h0: u64 = fnv1a_bytes_step(FNV1A_OFFSET_BASIS, domain_tag, 0u64, domain_tag.length);
     let h1: u64 = hash_text_span(h0, text_buf, requirement_identity);
     let h2: u64 = hash_text_span(h1, text_buf, qualification_identity);
