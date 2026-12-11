@@ -14,7 +14,7 @@ pub fn encode_hosted_entry<Origin>(
     plan: HostedEntryProgram<Origin>,
 ) -> Result<EncodedHostedEntry, &'static str> {
     let (contract, operations) = plan.into_parts();
-    let mut bytes = Vec::new();
+    let mut bytes = Vec::with_capacity(operations.len() * 8);
     let mut fixups = Vec::new();
     let mut failures = Vec::new();
     let mut failed = None;
@@ -203,7 +203,10 @@ fn x86_reference(
     bytes.extend([0; 4]);
 }
 fn words(bytes: &mut Vec<u8>, values: &[u32]) {
-    bytes.extend(values.iter().flat_map(|word| word.to_le_bytes()));
+    bytes.reserve(values.len() * 4);
+    for &word in values {
+        bytes.extend_from_slice(&word.to_le_bytes());
+    }
 }
 fn a64_address(
     bytes: &mut Vec<u8>,

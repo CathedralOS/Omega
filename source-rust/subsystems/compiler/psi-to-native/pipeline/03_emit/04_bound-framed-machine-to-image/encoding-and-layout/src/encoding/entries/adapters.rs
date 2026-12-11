@@ -76,7 +76,7 @@ fn template_bytes(template: X86AdapterTemplate) -> &'static [u8] {
 pub fn encode_instructions(instructions: &AdapterInstructions) -> Result<(Vec<u8>, usize), Error> {
     let arch = NativeAdapterArch::from_architecture(instructions.architecture)?;
     let model = arch.validated_register_model();
-    let mut bytes = Vec::new();
+    let mut bytes = Vec::with_capacity(instructions.operations.len() * 8);
     let mut call_field = None;
     for operation in &instructions.operations {
         if matches!(operation, AdapterOperation::Call) {
@@ -131,20 +131,19 @@ fn encode_native_operation(
     operation: &AdapterOperation,
     bytes: &mut Vec<u8>,
 ) -> Result<(), Error> {
-    let encoded = match arch {
-        NativeAdapterArch::X86_64 => encode_x86_64_operation(model, operation)?,
-        NativeAdapterArch::Aarch64 => encode_aarch64_operation(model, operation)?,
-    };
-    bytes.extend_from_slice(&encoded);
-    Ok(())
+    match arch {
+        NativeAdapterArch::X86_64 => encode_x86_64_operation(model, operation, bytes),
+        NativeAdapterArch::Aarch64 => encode_aarch64_operation(model, operation, bytes),
+    }
 }
 
 fn encode_aarch64_operation(
     model: &ValidatedPhysicalRegisterModel,
     operation: &AdapterOperation,
-) -> Result<Vec<u8>, Error> {
+    bytes: &mut Vec<u8>,
+) -> Result<(), Error> {
     use AdapterOperation as Op;
-    Ok(match *operation {
+    match *operation {
         Op::Frame {
             bytes: frame,
             interval,
@@ -161,11 +160,11 @@ fn encode_aarch64_operation(
                 &[],
             )
             .map_err(|_| AdapterEncodingError)?;
-            if enter {
-                frame.prologue
+            bytes.extend_from_slice(if enter {
+                &frame.prologue
             } else {
-                frame.epilogue
-            }
+                &frame.epilogue
+            });
         }
         Op::FrameMemory {
             register,
@@ -173,61 +172,67 @@ fn encode_aarch64_operation(
             size,
             load,
             scratch,
-        } => isa_aarch64::encode_aarch64_frame_memory(
-            model,
-            view(model, register, size)?,
-            offset,
-            size,
-            load,
-            view(model, scratch, 8)?,
-        )
-        .map_err(|_| AdapterEncodingError)?,
+        } => bytes.extend_from_slice(
+            &isa_aarch64::encode_aarch64_frame_memory(
+                model,
+                view(model, register, size)?,
+                offset,
+                size,
+                load,
+                view(model, scratch, 8)?,
+            )
+            .map_err(|_| AdapterEncodingError)?,
+        ),
         Op::PointerMemory {
             register,
             base,
             offset,
             size,
             load,
-        } => isa_aarch64::encode_aarch64_pointer_memory(
-            model,
-            view(model, register, size)?,
-            view(model, base, 8)?,
-            offset,
-            size,
-            load,
-        )
-        .map_err(|_| AdapterEncodingError)?,
-        Op::FrameAddress { register, offset } => {
-            isa_aarch64::encode_aarch64_frame_address(model, view(model, register, 8)?, offset)
-                .map_err(|_| AdapterEncodingError)?
-        }
+        } => bytes.extend_from_slice(
+            &isa_aarch64::encode_aarch64_pointer_memory(
+                model,
+                view(model, register, size)?,
+                view(model, base, 8)?,
+                offset,
+                size,
+                load,
+            )
+            .map_err(|_| AdapterEncodingError)?,
+        ),
+        Op::FrameAddress { register, offset } => bytes.extend_from_slice(
+            &isa_aarch64::encode_aarch64_frame_address(model, view(model, register, 8)?, offset)
+                .map_err(|_| AdapterEncodingError)?,
+        ),
         Op::AlignedFrameAddress {
             register,
             offset,
             alignment,
             member,
-        } => isa_aarch64::encode_aarch64_aligned_frame_address(
-            model,
-            view(model, register, 8)?,
-            offset,
-            alignment,
-            member,
-        )
-        .map_err(|_| AdapterEncodingError)?,
-        Op::Constant { register, value } => {
-            isa_aarch64::encode_aarch64_integer_constant(model, view(model, register, 8)?, value)
-                .map_err(|_| AdapterEncodingError)?
-        }
+        } => bytes.extend_from_slice(
+            &isa_aarch64::encode_aarch64_aligned_frame_address(
+                model,
+                view(model, register, 8)?,
+                offset,
+                alignment,
+                member,
+            )
+            .map_err(|_| AdapterEncodingError)?,
+        ),
+        Op::Constant { register, value } => bytes.extend_from_slice(
+            &isa_aarch64::encode_aarch64_integer_constant(model, view(model, register, 8)?, value)
+                .map_err(|_| AdapterEncodingError)?,
+        ),
         Op::SignExtend { register, bits } => {
             let (kind, key) = sign_extend_form(bits)?;
             let register = view(model, register, 8)?;
-            isa_aarch64::encode_aarch64_selected_form(model, kind, key, &[register, register])
-                .map_err(|_| AdapterEncodingError)?
-                .bytes()
-                .to_vec()
+            let encoded =
+                isa_aarch64::encode_aarch64_selected_form(model, kind, key, &[register, register])
+                    .map_err(|_| AdapterEncodingError)?;
+            bytes.extend_from_slice(encoded.bytes());
         }
-        Op::Call => isa_aarch64::ORDINARY_DIRECT_CALL_BYTES.to_vec(),
-        Op::Return => isa_aarch64::ORDINARY_RETURN_BYTES.to_vec(),
+        Op::Call => bytes.extend_from_slice(&isa_aarch64::ORDINARY_DIRECT_CALL_BYTES),
+        Op::Return => bytes.extend_from_slice(&isa_aarch64::ORDINARY_RETURN_BYTES),
         Op::InterruptReturn
         | Op::ClearDirection
         | Op::X86PushPop { .. }
@@ -240,15 +245,17 @@ fn encode_aarch64_operation(
         | Op::X86Stop
         | Op::X86Fixed(_)
         | Op::X86Scalar32(_) => return Err(AdapterEncodingError),
-    })
+    }
+    Ok(())
 }
 
 fn encode_x86_64_operation(
     model: &ValidatedPhysicalRegisterModel,
     operation: &AdapterOperation,
-) -> Result<Vec<u8>, Error> {
+    bytes: &mut Vec<u8>,
+) -> Result<(), Error> {
     use AdapterOperation as Op;
-    Ok(match *operation {
+    match *operation {
         Op::Frame {
             bytes: frame,
             interval,
@@ -265,11 +272,11 @@ fn encode_x86_64_operation(
                 &[],
             )
             .map_err(|_| AdapterEncodingError)?;
-            if enter {
-                frame.prologue
+            bytes.extend_from_slice(if enter {
+                &frame.prologue
             } else {
-                frame.epilogue
-            }
+                &frame.epilogue
+            });
         }
         Op::FrameMemory {
             register,
@@ -277,79 +284,83 @@ fn encode_x86_64_operation(
             size,
             load,
             scratch: _,
-        } => isa_x86_64::encode_x86_64_frame_memory(
-            model,
-            view(model, register, size)?,
-            offset,
-            size,
-            load,
-        )
-        .map_err(|_| AdapterEncodingError)?,
+        } => bytes.extend_from_slice(
+            &isa_x86_64::encode_x86_64_frame_memory(
+                model,
+                view(model, register, size)?,
+                offset,
+                size,
+                load,
+            )
+            .map_err(|_| AdapterEncodingError)?,
+        ),
         Op::PointerMemory {
             register,
             base,
             offset,
             size,
             load,
-        } => isa_x86_64::encode_x86_64_pointer_memory(
-            model,
-            view(model, register, size)?,
-            view(model, base, 8)?,
-            offset,
-            size,
-            load,
-        )
-        .map_err(|_| AdapterEncodingError)?,
-        Op::FrameAddress { register, offset } => {
-            isa_x86_64::encode_x86_64_frame_address(model, view(model, register, 8)?, offset)
-                .map_err(|_| AdapterEncodingError)?
-        }
+        } => bytes.extend_from_slice(
+            &isa_x86_64::encode_x86_64_pointer_memory(
+                model,
+                view(model, register, size)?,
+                view(model, base, 8)?,
+                offset,
+                size,
+                load,
+            )
+            .map_err(|_| AdapterEncodingError)?,
+        ),
+        Op::FrameAddress { register, offset } => bytes.extend_from_slice(
+            &isa_x86_64::encode_x86_64_frame_address(model, view(model, register, 8)?, offset)
+                .map_err(|_| AdapterEncodingError)?,
+        ),
         Op::AlignedFrameAddress {
             register,
             offset,
             alignment,
             member,
-        } => isa_x86_64::encode_x86_64_aligned_frame_address(
-            model,
-            view(model, register, 8)?,
-            offset,
-            alignment,
-            member,
-        )
-        .map_err(|_| AdapterEncodingError)?,
-        Op::Constant { register, value } => {
-            isa_x86_64::encode_x86_64_integer_constant(model, view(model, register, 8)?, value)
-                .map_err(|_| AdapterEncodingError)?
-        }
+        } => bytes.extend_from_slice(
+            &isa_x86_64::encode_x86_64_aligned_frame_address(
+                model,
+                view(model, register, 8)?,
+                offset,
+                alignment,
+                member,
+            )
+            .map_err(|_| AdapterEncodingError)?,
+        ),
+        Op::Constant { register, value } => bytes.extend_from_slice(
+            &isa_x86_64::encode_x86_64_integer_constant(model, view(model, register, 8)?, value)
+                .map_err(|_| AdapterEncodingError)?,
+        ),
         Op::SignExtend { register, bits } => {
             let (kind, key) = sign_extend_form(bits)?;
             let register = view(model, register, 8)?;
-            isa_x86_64::encode_x86_64_selected_form(model, kind, key, &[register, register])
-                .map_err(|_| AdapterEncodingError)?
-                .bytes()
-                .to_vec()
+            let encoded =
+                isa_x86_64::encode_x86_64_selected_form(model, kind, key, &[register, register])
+                    .map_err(|_| AdapterEncodingError)?;
+            bytes.extend_from_slice(encoded.bytes());
         }
-        Op::Call => isa_x86_64::ORDINARY_DIRECT_CALL_BYTES.to_vec(),
-        Op::Return => isa_x86_64::ORDINARY_RETURN_BYTES.to_vec(),
-        Op::InterruptReturn => isa_x86_64::INTERRUPT_RETURN_BYTES.to_vec(),
-        Op::ClearDirection => isa_x86_64::CLEAR_DIRECTION_FLAG_BYTES.to_vec(),
+        Op::Call => bytes.extend_from_slice(&isa_x86_64::ORDINARY_DIRECT_CALL_BYTES),
+        Op::Return => bytes.extend_from_slice(&isa_x86_64::ORDINARY_RETURN_BYTES),
+        Op::InterruptReturn => bytes.extend_from_slice(&isa_x86_64::INTERRUPT_RETURN_BYTES),
+        Op::ClearDirection => bytes.extend_from_slice(&isa_x86_64::CLEAR_DIRECTION_FLAG_BYTES),
         Op::X86PushPop { register, pop } => {
             if register >= 16 {
                 return Err(AdapterEncodingError);
             }
-            let mut encoded = Vec::new();
             if register >= 8 {
-                encoded.push(0x41);
+                bytes.push(0x41);
             }
-            encoded.push((if pop { 0x58 } else { 0x50 }) + (register & 7));
-            encoded
+            bytes.push((if pop { 0x58 } else { 0x50 }) + (register & 7));
         }
         Op::X86AdjustStack { amount, subtract } => {
-            vec![0x48, 0x83, if subtract { 0xec } else { 0xc4 }, amount]
+            bytes.extend_from_slice(&[0x48, 0x83, if subtract { 0xec } else { 0xc4 }, amount]);
         }
         Op::X86RequireEqual { register, value } => {
             let code = gpr_code(register).ok_or(AdapterEncodingError)?;
-            vec![
+            bytes.extend_from_slice(&[
                 0x48 | (code >> 3),
                 0x83,
                 0xf8 | (code & 7),
@@ -358,11 +369,11 @@ fn encode_x86_64_operation(
                 0x02,
                 0x0f,
                 0x0b,
-            ]
+            ]);
         }
         Op::X86IncrementChecked { register } => {
             let code = gpr_code(register).ok_or(AdapterEncodingError)?;
-            vec![
+            bytes.extend_from_slice(&[
                 0x48 | (code >> 3),
                 0x83,
                 0xc0 | (code & 7),
@@ -371,21 +382,19 @@ fn encode_x86_64_operation(
                 0x02,
                 0x0f,
                 0x0b,
-            ]
+            ]);
         }
         Op::X86DescriptorStore { offset, table } => {
             let modrm = match table {
                 X86DescriptorTable::Global => 0x84,
                 X86DescriptorTable::Interrupt => 0x8c,
             };
-            let mut encoded = vec![0x0f, 0x01, modrm, 0x24];
-            encoded.extend_from_slice(&offset.to_le_bytes());
-            encoded
+            bytes.extend_from_slice(&[0x0f, 0x01, modrm, 0x24]);
+            bytes.extend_from_slice(&offset.to_le_bytes());
         }
         Op::X86CompareEax { value } => {
-            let mut encoded = vec![0x3d];
-            encoded.extend_from_slice(&value.to_le_bytes());
-            encoded
+            bytes.push(0x3d);
+            bytes.extend_from_slice(&value.to_le_bytes());
         }
         Op::X86Require(condition) => {
             let jump = match condition {
@@ -393,53 +402,60 @@ fn encode_x86_64_operation(
                 X86Condition::NotEqual => 0x75,
                 X86Condition::UnsignedLessOrEqual => 0x76,
             };
-            let mut encoded = vec![jump, 4];
-            encoded.extend_from_slice(&isa_x86_64::PRIVILEGED_STOP_BYTES);
-            encoded
+            bytes.extend_from_slice(&[jump, 4]);
+            bytes.extend_from_slice(&isa_x86_64::PRIVILEGED_STOP_BYTES);
         }
-        Op::X86Stop => isa_x86_64::PRIVILEGED_STOP_BYTES.to_vec(),
-        Op::X86Fixed(template) => template_bytes(template).to_vec(),
-        Op::X86Scalar32(operation) => encode_scalar32(operation)?,
-    })
+        Op::X86Stop => bytes.extend_from_slice(&isa_x86_64::PRIVILEGED_STOP_BYTES),
+        Op::X86Fixed(template) => bytes.extend_from_slice(template_bytes(template)),
+        Op::X86Scalar32(operation) => encode_scalar32(operation, bytes)?,
+    }
+    Ok(())
 }
 
-fn encode_scalar32(operation: Scalar32Operation) -> Result<Vec<u8>, Error> {
+fn encode_scalar32(operation: Scalar32Operation, bytes: &mut Vec<u8>) -> Result<(), Error> {
     use Scalar32Operation as S;
     let register = |register: MachineRegister| {
         gpr_code(register)
             .filter(|code| *code < 8)
             .ok_or(AdapterEncodingError)
     };
-    let immediate = |mut bytes: Vec<u8>, value: u32| {
-        bytes.extend_from_slice(&value.to_le_bytes());
-        bytes
-    };
-    Ok(match operation {
+    match operation {
         S::Move {
             destination,
             source,
-        } => vec![0x89, 0xc0 | register(source)? << 3 | register(destination)?],
+        } => {
+            bytes.extend_from_slice(&[0x89, 0xc0 | register(source)? << 3 | register(destination)?])
+        }
         S::Or {
             destination,
             source,
-        } => vec![0x09, 0xc0 | register(source)? << 3 | register(destination)?],
+        } => {
+            bytes.extend_from_slice(&[0x09, 0xc0 | register(source)? << 3 | register(destination)?])
+        }
         S::And { register: r, value } => {
             let r = register(r)?;
-            immediate(
-                if r == 0 {
-                    vec![0x25]
-                } else {
-                    vec![0x81, 0xe0 | r]
-                },
-                value,
-            )
+            if r == 0 {
+                bytes.push(0x25);
+            } else {
+                bytes.extend_from_slice(&[0x81, 0xe0 | r]);
+            }
+            bytes.extend_from_slice(&value.to_le_bytes());
         }
-        S::Compare { register: r, value } => immediate(vec![0x81, 0xf8 | register(r)?], value),
-        S::Test { register: r, value } => immediate(vec![0xf7, 0xc0 | register(r)?], value),
-        S::ShiftLeft { register: r, bits } if bits < 32 => vec![0xc1, 0xe0 | register(r)?, bits],
+        S::Compare { register: r, value } => {
+            bytes.extend_from_slice(&[0x81, 0xf8 | register(r)?]);
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        S::Test { register: r, value } => {
+            bytes.extend_from_slice(&[0xf7, 0xc0 | register(r)?]);
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        S::ShiftLeft { register: r, bits } if bits < 32 => {
+            bytes.extend_from_slice(&[0xc1, 0xe0 | register(r)?, bits]);
+        }
         S::ShiftLeft { .. } => return Err(AdapterEncodingError),
-        S::ByteSwap { register: r } => vec![0x0f, 0xc8 | register(r)?],
-    })
+        S::ByteSwap { register: r } => bytes.extend_from_slice(&[0x0f, 0xc8 | register(r)?]),
+    }
+    Ok(())
 }
 
 #[cfg(test)]

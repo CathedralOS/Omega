@@ -1,0 +1,8 @@
+use entry_encoders_test.omg as eetest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "encoding_and_layout_entry_encoders" };
+    _ = builder.tests.group::<|eetest|::EntryEncodersTests::run>();
+}

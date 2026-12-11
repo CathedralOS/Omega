@@ -1,0 +1,90 @@
+use entry_encoders.omg as ee;
+
+public trait EntryEncodersTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_adapter_x86_encoders()
+    satisfies EntryEncodersTests::run
+    crashes? Trap
+{
+    mutable buf: [u8; 64];
+    let r1: |ee|::EncodeResult = |ee|::encode_x86_push_pop(12u8, false, @mutable buf[..], 0u64);
+    assert_true(r1.ok && r1.next_pos == 2u64 && buf[0u64] == 0x41u8 && buf[1u64] == 0x54u8);
+
+    let r2: |ee|::EncodeResult = |ee|::encode_x86_push_pop(3u8, true, @mutable buf[..], 0u64);
+    assert_true(r2.ok && r2.next_pos == 1u64 && buf[0u64] == 0x5bu8);
+    assert_true(!|ee|::encode_x86_push_pop(16u8, false, @mutable buf[..], 0u64).ok);
+
+    let r3: |ee|::EncodeResult = |ee|::encode_x86_descriptor_store(16u32, false, @mutable buf[..], 0u64);
+    assert_true(r3.ok && r3.next_pos == 8u64 && buf[0u64] == 0x0fu8 && buf[2u64] == 0x84u8 && buf[4u64] == 16u8);
+
+    let r4: |ee|::EncodeResult = |ee|::encode_x86_descriptor_store(16u32, true, @mutable buf[..], 0u64);
+    assert_true(r4.ok && buf[2u64] == 0x8cu8);
+
+    let r5: |ee|::EncodeResult = |ee|::encode_x86_require_cond(|ee|::COND_NOT_EQUAL, @mutable buf[..], 0u64);
+    assert_true(r5.ok && r5.next_pos == 6u64 && buf[0u64] == 0x75u8 && buf[1u64] == 4u8 && buf[2u64] == 0xfau8 && buf[5u64] == 0xfdu8);
+
+    // Scalar32 AND eax short form vs non-eax form, and ShiftLeft bounds.
+    let s1: |ee|::EncodeResult = |ee|::encode_x86_scalar32(|ee|::SCALAR32_AND, 0u8, 0u8, 0x00ff00ffu32, 0u8, @mutable buf[..], 0u64);
+    assert_true(s1.ok && s1.next_pos == 5u64 && buf[0u64] == 0x25u8 && buf[1u64] == 0xffu8 && buf[2u64] == 0x00u8);
+
+    let s2: |ee|::EncodeResult = |ee|::encode_x86_scalar32(|ee|::SCALAR32_AND, 1u8, 0u8, 7u32, 0u8, @mutable buf[..], 0u64);
+    assert_true(s2.ok && s2.next_pos == 6u64 && buf[0u64] == 0x81u8 && buf[1u64] == 0xe1u8 && buf[2u64] == 7u8);
+
+    let s3: |ee|::EncodeResult = |ee|::encode_x86_scalar32(|ee|::SCALAR32_SHIFT_LEFT, 2u8, 0u8, 0u32, 16u8, @mutable buf[..], 0u64);
+    assert_true(s3.ok && s3.next_pos == 3u64 && buf[0u64] == 0xc1u8 && buf[1u64] == 0xe2u8 && buf[2u64] == 16u8);
+    assert_true(!|ee|::encode_x86_scalar32(|ee|::SCALAR32_SHIFT_LEFT, 2u8, 0u8, 0u32, 32u8, @mutable buf[..], 0u64).ok);
+}
+
+public machine test_hosted_entry_and_stack_switch_encoders()
+    satisfies EntryEncodersTests::run
+    crashes? Trap
+{
+    mutable buf: [u8; 64];
+    // Hosted x86_64 RIP-relative address into r8 (code=8 -> 0x4c 0x8d 0x05 0 0 0 0).
+    let hr: |ee|::EncodeResult = |ee|::encode_hosted_x86_reference(|ee|::HOSTED_REF_ADDRESS, 8u8, @mutable buf[..], 0u64);
+    assert_true(hr.ok && hr.next_pos == 7u64 && buf[0u64] == 0x4cu8 && buf[1u64] == 0x8du8 && buf[2u64] == 0x05u8);
+    assert_true(!|ee|::encode_hosted_x86_reference(|ee|::HOSTED_REF_ADDRESS, 15u8, @mutable buf[..], 0u64).ok);
+
+    // Hosted x86_64 failure branch forward patch (+10 bytes from end of branch).
+    let fb_x86: |ee|::FailureBranchResult = |ee|::encode_hosted_failure_branch(|ee|::ARCH_X86_64, |ee|::FAIL_ZERO, @mutable buf[..], 0u64);
+    assert_true(fb_x86.ok && fb_x86.patch_offset == 2u64 && fb_x86.next_pos == 6u64 && buf[0u64] == 0x0fu8 && buf[1u64] == 0x84u8);
+    assert_true(|ee|::patch_hosted_failure_branch(|ee|::ARCH_X86_64, @mutable buf[..], fb_x86.patch_offset, 16u64));
+    assert_true(buf[2u64] == 10u8 && buf[3u64] == 0u8);
+
+    // Hosted AArch64 failure branch forward patch (+3 words from branch word at offset 4 -> target 16).
+    let fb_arm: |ee|::FailureBranchResult = |ee|::encode_hosted_failure_branch(|ee|::ARCH_AARCH64, |ee|::FAIL_NOT_EQUAL, @mutable buf[..], 0u64);
+    assert_true(fb_arm.ok && fb_arm.patch_offset == 4u64 && fb_arm.next_pos == 8u64 && buf[0u64] == 0x40u8 && buf[3u64] == 0x54u8);
+    assert_true(|ee|::patch_hosted_failure_branch(|ee|::ARCH_AARCH64, @mutable buf[..], fb_arm.patch_offset, 16u64));
+    assert_true(buf[4u64] == 3u8 && buf[7u64] == 0x14u8);
+
+    // AArch64 address + count encoding.
+    let aa: |ee|::EncodeResult = |ee|::encode_hosted_a64_address(9u8, @mutable buf[..], 0u64);
+    assert_true(aa.ok && aa.next_pos == 8u64 && buf[0u64] == 0x09u8 && buf[3u64] == 0x90u8 && buf[4u64] == 0x29u8 && buf[7u64] == 0x91u8);
+
+    let ac: |ee|::EncodeResult = |ee|::encode_hosted_a64_count(2u8, 0x00010002u32, @mutable buf[..], 0u64);
+    assert_true(ac.ok && ac.next_pos == 8u64 && buf[0u64] == 0x42u8 && buf[3u64] == 0xd2u8 && buf[4u64] == 0x22u8 && buf[7u64] == 0xf2u8);
+
+    // Physical stack transfer widths 8 and 2.
+    let t8: |ee|::EncodeResult = |ee|::encode_stack_transfer(|ee|::StackTransfer { source: 32u32, destination: 16u32, width: 8u8 }, @mutable buf[..], 0u64);
+    assert_true(t8.ok && t8.next_pos == 15u64 && buf[0u64] == 0x49u8 && buf[3u64] == 32u8 && buf[7u64] == 0x48u8 && buf[11u64] == 16u8);
+
+    let t2: |ee|::EncodeResult = |ee|::encode_stack_transfer(|ee|::StackTransfer { source: 8u32, destination: 4u32, width: 2u8 }, @mutable buf[..], 0u64);
+    assert_true(t2.ok && t2.next_pos == 16u64 && buf[2u64] == 0xb7u8 && buf[8u64] == 0x66u8 && buf[12u64] == 4u8);
+}
