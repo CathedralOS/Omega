@@ -1,0 +1,252 @@
+// Pure-Omega port of typed-trees canonical argument value validation,
+// ordered struct-literal field lookup, exact closed integer/boolean evaluation,
+// and callable operand application admissibility.
+
+public const SCALAR_OK: u8 = 0u8;
+public const ERR_NOT_CLOSED: u8 = 1u8;
+public const ERR_LITERAL_IN_DOMAIN: u8 = 2u8;
+public const ERR_LITERAL_CONFLICT: u8 = 3u8;
+
+public const NO_FIELD: u64 = 18446744073709551615u64;
+public const NO_LANDING: u64 = 0u64;
+
+public const CMP_EQ: u8 = 1u8;
+public const CMP_NE: u8 = 2u8;
+public const CMP_LT: u8 = 3u8;
+public const CMP_LE: u8 = 4u8;
+public const CMP_GT: u8 = 5u8;
+public const CMP_GE: u8 = 6u8;
+
+public data ScalarShape [copy] {
+    has_application: bool;
+    has_evidence_projection: bool;
+    has_declared_domains: bool;
+    has_const_literal: bool;
+    has_symbol: bool;
+    has_path: bool;
+    has_type_ref: bool;
+    literal_matches_type_ref: bool;
+    is_unmaterialized_const_expr: bool;
+}
+
+public data ConstU64Result [copy] {
+    ok: bool;
+    value: u64;
+}
+
+public data ConstBoolResult [copy] {
+    ok: bool;
+    value: bool;
+}
+
+public machine validate_scalar_argument_shape(
+    shape: ScalarShape
+) -> u8
+    reaches none
+{
+    match shape.has_application || shape.has_evidence_projection {
+        true -> ERR_NOT_CLOSED,
+        false ->
+            match shape.has_declared_domains && shape.has_const_literal {
+                true -> ERR_LITERAL_IN_DOMAIN,
+                false ->
+                    match shape.has_const_literal && (shape.has_symbol || shape.has_path || (shape.has_type_ref && !shape.literal_matches_type_ref)) {
+                        true -> ERR_LITERAL_CONFLICT,
+                        false ->
+                            match shape.has_declared_domains && !shape.has_symbol && shape.has_type_ref && shape.is_unmaterialized_const_expr {
+                                true -> ERR_LITERAL_IN_DOMAIN,
+                                false -> SCALAR_OK
+                            }
+                    }
+            }
+    }
+}
+
+public machine field_matches_declaration(
+    written_symbol: u64,
+    written_name: u64,
+    declared_symbol: u64,
+    declared_name: u64
+) -> bool
+    reaches none
+{
+    (written_symbol != 0u64 && written_symbol == declared_symbol) || written_name == declared_name
+}
+
+machine find_written_field_scan(
+    written_symbols: @[u64],
+    written_names: @[u64],
+    declared_symbol: u64,
+    declared_name: u64,
+    index: u64
+) -> u64
+    requires written_symbols.length <= 1000000u64
+    requires written_names.length == written_symbols.length
+    requires index <= written_symbols.length
+    terminates?
+{
+    match index == written_symbols.length {
+        true -> NO_FIELD,
+        false ->
+            match field_matches_declaration(written_symbols[index], written_names[index], declared_symbol, declared_name) {
+                true -> index,
+                false -> find_written_field_scan(written_symbols, written_names, declared_symbol, declared_name, index + 1u64)
+            }
+    }
+}
+
+// Fast path checks the declaration-order slot (`hint_index`) first in O(1)
+// before falling back to linear scan when fields are written out of order.
+public machine find_written_struct_field(
+    written_symbols: @[u64],
+    written_names: @[u64],
+    declared_symbol: u64,
+    declared_name: u64,
+    hint_index: u64
+) -> u64
+    requires written_symbols.length <= 1000000u64
+    requires written_names.length == written_symbols.length
+    terminates?
+{
+    match hint_index < written_symbols.length {
+        true ->
+            match field_matches_declaration(written_symbols[hint_index], written_names[hint_index], declared_symbol, declared_name) {
+                true -> hint_index,
+                false -> find_written_field_scan(written_symbols, written_names, declared_symbol, declared_name, 0u64)
+            },
+        false -> find_written_field_scan(written_symbols, written_names, declared_symbol, declared_name, 0u64)
+    }
+}
+
+machine unsigned_max_for_width(
+    bit_width: u64
+) -> ConstU64Result
+    reaches none
+{
+    match bit_width == 0u64 || bit_width > 64u64 {
+        true -> ConstU64Result { ok: false, value: 0u64 },
+        false ->
+            match bit_width == 64u64 {
+                true -> ConstU64Result { ok: true, value: 18446744073709551615u64 },
+                false -> {
+                    let one_shifted: u64 = 1u64 << bit_width;
+                    ConstU64Result { ok: true, value: one_shifted - 1u64 }
+                }
+            }
+    }
+}
+
+public machine eval_const_bitwise_not_unsigned(
+    value: u64,
+    bit_width: u64
+) -> ConstU64Result
+    reaches none
+{
+    let max_res: ConstU64Result = unsigned_max_for_width(bit_width);
+    match !max_res.ok || value > max_res.value {
+        true -> ConstU64Result { ok: false, value: 0u64 },
+        false -> ConstU64Result { ok: true, value: max_res.value - value }
+    }
+}
+
+machine shift_left_step(
+    acc: u64,
+    remaining: u64,
+    max_val: u64
+) -> ConstU64Result
+    requires acc <= max_val
+    terminates?
+{
+    match remaining == 0u64 {
+        true -> ConstU64Result { ok: true, value: acc },
+        false ->
+            match acc > max_val - acc {
+                true -> ConstU64Result { ok: false, value: 0u64 },
+                false -> shift_left_step(acc + acc, remaining - 1u64, max_val)
+            }
+    }
+}
+
+public machine eval_const_shift_unsigned(
+    value: u64,
+    shift: u64,
+    bit_width: u64,
+    is_right: bool
+) -> ConstU64Result
+    terminates?
+{
+    match bit_width == 0u64 || bit_width > 64u64 || shift >= bit_width {
+        true -> ConstU64Result { ok: false, value: 0u64 },
+        false -> {
+            let max_res: ConstU64Result = unsigned_max_for_width(bit_width);
+            match !max_res.ok || value > max_res.value {
+                true -> ConstU64Result { ok: false, value: 0u64 },
+                false ->
+                    match value == 0u64 {
+                        true -> ConstU64Result { ok: true, value: 0u64 },
+                        false ->
+                            match is_right {
+                                true -> ConstU64Result { ok: true, value: value >> shift },
+                                false -> shift_left_step(value, shift, max_res.value)
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine eval_const_int_compare(
+    op: u8,
+    left_val: u64,
+    left_landing: u64,
+    right_val: u64,
+    right_landing: u64
+) -> ConstBoolResult
+    reaches none
+{
+    match left_landing != NO_LANDING && right_landing != NO_LANDING && left_landing != right_landing {
+        true -> ConstBoolResult { ok: false, value: false },
+        false ->
+            match op == CMP_EQ {
+                true -> ConstBoolResult { ok: true, value: left_val == right_val },
+                false ->
+                    match op == CMP_NE {
+                        true -> ConstBoolResult { ok: true, value: left_val != right_val },
+                        false ->
+                            match op == CMP_LT {
+                                true -> ConstBoolResult { ok: true, value: left_val < right_val },
+                                false ->
+                                    match op == CMP_LE {
+                                        true -> ConstBoolResult { ok: true, value: left_val <= right_val },
+                                        false ->
+                                            match op == CMP_GT {
+                                                true -> ConstBoolResult { ok: true, value: left_val > right_val },
+                                                false ->
+                                                    match op == CMP_GE {
+                                                        true -> ConstBoolResult { ok: true, value: left_val >= right_val },
+                                                        false -> ConstBoolResult { ok: false, value: false }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine validate_callable_operand_application(
+    has_member: bool,
+    actual_args: u64,
+    expected_args: u64,
+    actual_lifetimes: u64,
+    expected_lifetimes: u64,
+    any_param_has_bounds: bool,
+    has_application: bool,
+    has_conformance_bounds: bool,
+    has_type_equations: bool
+) -> bool
+    reaches none
+{
+    !has_member && actual_args == expected_args && actual_lifetimes == expected_lifetimes && !any_param_has_bounds && (!has_application || (!has_conformance_bounds
+        && !has_type_equations))
+}

@@ -1,0 +1,8 @@
+use canonical_argument_values_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_canonical_argument_values" };
+    _ = builder.tests.group::<|tests|::CanonicalArgumentValuesTests::run>();
+}

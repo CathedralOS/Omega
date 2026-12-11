@@ -1,0 +1,106 @@
+use canonical_argument_values.omg as canonical;
+
+public trait CanonicalArgumentValuesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    reaches none
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine test_scalar_validation_and_field_lookup()
+    satisfies CanonicalArgumentValuesTests::run
+    crashes? Trap
+    terminates?
+{
+    let ok_shape: |canonical|::ScalarShape = |canonical|::ScalarShape {
+        has_application: false,
+        has_evidence_projection: false,
+        has_declared_domains: false,
+        has_const_literal: true,
+        has_symbol: false,
+        has_path: false,
+        has_type_ref: true,
+        literal_matches_type_ref: true,
+        is_unmaterialized_const_expr: false
+    };
+    require_true(|canonical|::validate_scalar_argument_shape(ok_shape) == |canonical|::SCALAR_OK);
+
+    let dom_lit: |canonical|::ScalarShape = |canonical|::ScalarShape {
+        has_application: false,
+        has_evidence_projection: false,
+        has_declared_domains: true,
+        has_const_literal: true,
+        has_symbol: false,
+        has_path: false,
+        has_type_ref: false,
+        literal_matches_type_ref: false,
+        is_unmaterialized_const_expr: false
+    };
+    require_true(|canonical|::validate_scalar_argument_shape(dom_lit) == |canonical|::ERR_LITERAL_IN_DOMAIN);
+
+    let conflict_lit: |canonical|::ScalarShape = |canonical|::ScalarShape {
+        has_application: false,
+        has_evidence_projection: false,
+        has_declared_domains: false,
+        has_const_literal: true,
+        has_symbol: true,
+        has_path: false,
+        has_type_ref: false,
+        literal_matches_type_ref: false,
+        is_unmaterialized_const_expr: false
+    };
+    require_true(|canonical|::validate_scalar_argument_shape(conflict_lit) == |canonical|::ERR_LITERAL_CONFLICT);
+
+    // Ordered struct literal hits O(1) hint; reordered struct literal falls back cleanly.
+    let w_syms: [u64; 3] = [10u64, 20u64, 30u64];
+    let w_names: [u64; 3] = [100u64, 200u64, 300u64];
+    require_true(|canonical|::find_written_struct_field(@w_syms[..], @w_names[..], 20u64, 999u64, 1u64) == 1u64);
+    require_true(|canonical|::find_written_struct_field(@w_syms[..], @w_names[..], 30u64, 300u64, 0u64) == 2u64);
+    require_true(|canonical|::find_written_struct_field(@w_syms[..], @w_names[..], 0u64, 100u64, 2u64) == 0u64);
+    require_true(|canonical|::find_written_struct_field(@w_syms[..], @w_names[..], 99u64, 999u64, 0u64) == |canonical|::NO_FIELD);
+}
+
+machine test_const_eval_and_application_checks()
+    satisfies CanonicalArgumentValuesTests::run
+    crashes? Trap
+    terminates?
+{
+    let not8: |canonical|::ConstU64Result = |canonical|::eval_const_bitwise_not_unsigned(15u64, 8u64);
+    require_true(not8.ok && not8.value == 240u64);
+    let not_oob: |canonical|::ConstU64Result = |canonical|::eval_const_bitwise_not_unsigned(300u64, 8u64);
+    require_true(!not_oob.ok);
+
+    let shl_ok: |canonical|::ConstU64Result = |canonical|::eval_const_shift_unsigned(3u64, 4u64, 8u64, false);
+    require_true(shl_ok.ok && shl_ok.value == 48u64);
+    let shl_overflow: |canonical|::ConstU64Result = |canonical|::eval_const_shift_unsigned(20u64, 4u64, 8u64, false);
+    require_true(!shl_overflow.ok);
+    let shr_ok: |canonical|::ConstU64Result = |canonical|::eval_const_shift_unsigned(240u64, 4u64, 8u64, true);
+    require_true(shr_ok.ok && shr_ok.value == 15u64);
+    let sh_oob: |canonical|::ConstU64Result = |canonical|::eval_const_shift_unsigned(1u64, 8u64, 8u64, false);
+    require_true(!sh_oob.ok);
+
+    let cmp_ok: |canonical|::ConstBoolResult = |canonical|::eval_const_int_compare(|canonical|::CMP_LT, 3u64, 1u64, 5u64, 1u64);
+    require_true(cmp_ok.ok && cmp_ok.value);
+    let cmp_unlanded: |canonical|::ConstBoolResult = |canonical|::eval_const_int_compare(|canonical|::CMP_EQ, 5u64, |canonical|::NO_LANDING, 5u64, 2u64);
+    require_true(cmp_unlanded.ok && cmp_unlanded.value);
+    let cmp_mix: |canonical|::ConstBoolResult = |canonical|::eval_const_int_compare(|canonical|::CMP_EQ, 5u64, 1u64, 5u64, 2u64);
+    require_true(!cmp_mix.ok);
+
+    require_true(|canonical|::validate_callable_operand_application(false, 2u64, 2u64, 1u64, 1u64, false, true, false, false));
+    require_true(!|canonical|::validate_callable_operand_application(false, 2u64, 2u64, 1u64, 1u64, false, true, true, false));
+    require_true(!|canonical|::validate_callable_operand_application(true, 0u64, 0u64, 0u64, 0u64, false, false, false, false));
+}
