@@ -134,7 +134,8 @@ machine clear_block_scratch(
     uses: @mutable [u64],
     pos: u64
 )
-    terminates?
+    requires pos <= rows.length
+    terminates by rows.length - pos
 {
     transition pos < rows.length {
         true -> {
@@ -163,7 +164,8 @@ machine collect(
     pos: u64,
     len: u64
 ) -> u64
-    terminates?
+    requires pos <= rows.length
+    terminates by rows.length - pos
 {
     transition pos < rows.length && pos < candidates.length && len < order.length {
         true -> {
@@ -223,7 +225,9 @@ machine sift_down(
     root: u64,
     end: u64
 )
-    terminates?
+    requires root <= end
+    requires end <= order.length
+    terminates by end - root
 {
     transition end <= order.length && root < end / 2u64 && root < order.length && root <= 2147483647u64 {
         true -> {
@@ -239,7 +243,11 @@ machine sift_down(
                             },
                         _ -> left
                     };
-                    transition child < end && child < order.length && position_before(candidates, order[root], order[child]) {
+                    transition child > root && child < end && child < order.length && end - child < end - root && position_before(
+                            candidates,
+                            order[root],
+                            order[child]
+                        ) {
                         true -> {
                             let saved: u64 = order[root];
                             order[root] = order[child];
@@ -264,9 +272,9 @@ machine heapify(
     order: @mutable [u64],
     parents: u64
 )
-    terminates?
+    terminates by parents
 {
-    transition parents > 0u64 {
+    transition parents > 0u64 && parents <= order.length {
         true -> {
             let root: u64 = parents - 1u64;
             let end: u64 = order.length;
@@ -283,7 +291,7 @@ machine sort_order(
     order: @mutable [u64],
     end: u64
 )
-    terminates?
+    terminates by end
 {
     transition end > 1u64 && end <= order.length {
         true -> {
@@ -307,7 +315,8 @@ machine count_group(
     first: Candidate,
     pos: u64
 ) -> u64
-    terminates?
+    requires pos <= order.length
+    terminates by order.length - pos
 {
     transition pos < order.length {
         true -> {
@@ -341,7 +350,8 @@ machine pays_for_add(
     pos: u64,
     end: u64
 ) -> bool
-    terminates?
+    requires pos <= order.length
+    terminates by order.length - pos
 {
     transition pos < end && pos < order.length {
         true -> {
@@ -371,7 +381,8 @@ machine finish_group(
     pos: u64,
     end: u64
 )
-    terminates?
+    requires pos <= order.length
+    terminates by order.length - pos
 {
     transition pos < end && pos < order.length {
         true -> {
@@ -431,7 +442,8 @@ machine group_accesses(
     pos: u64,
     groups: u64
 ) -> u64
-    terminates?
+    requires pos <= order.length
+    terminates by order.length - pos
 {
     transition pos < order.length {
         true -> {
@@ -457,7 +469,7 @@ machine group_accesses(
                         true -> 1u64,
                         _ -> 0u64
                     };
-                    transition end > pos {
+                    transition end > pos && end <= order.length && order.length - end < order.length - pos {
                         true -> group_accesses(rows, facts, candidates, order, uses, next_register, next_instruction, end, groups +% added),
                         _ -> groups
                     }
@@ -477,7 +489,8 @@ machine emit_rows(
     pos: u64,
     out: u64
 ) -> u64
-    terminates?
+    requires pos <= rows.length
+    terminates by rows.length - pos
 {
     transition pos < rows.length && pos < candidates.length && out < output.length {
         true -> {
@@ -567,9 +580,7 @@ public machine fold_aarch64_common_base(
     order: @mutable [u64],
     uses: @mutable [u64],
     output: @mutable [Instruction]
-) -> Result
-    terminates?
-{
+) -> Result {
     let count: u64 = rows.length;
     transition !settled && add_admitted && count >= 2u64 && count <= candidates.length && count <= order.length && offsets.length >= facts.length
             && uses.length >= facts.length && count <= 4294967295u64 - (next_register as u64) && count <= 4294967295u64 - (next_instruction as u64)

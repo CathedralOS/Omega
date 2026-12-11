@@ -123,19 +123,20 @@ public data SplitUser [copy] {
 machine has_any_large_offset(
     insts: @[InstRec],
     inst_count: u64,
-    idx: u64
+    inst_index: u64
 ) -> bool
-    terminates?
+    requires inst_index <= insts.length
+    terminates by insts.length - inst_index
 {
-    transition idx >= inst_count || idx >= insts.length {
+    transition inst_index >= inst_count || inst_index >= insts.length {
         true -> false,
         false -> {
-            let ins: InstRec = insts[idx];
+            let ins: InstRec = insts[inst_index];
             let hi: u32 = ins.byte_offset & PAGE_HI_MASK;
             let lo: u32 = ins.byte_offset & PAGE_LO_MASK;
             transition ins.kind == INST_ADDR_OFFSET && ins.op_count == 2u8 && hi > 0u32 && lo > 0u32 {
                 true -> true,
-                false -> has_any_large_offset(insts, inst_count, idx + 1u64)
+                false -> has_any_large_offset(insts, inst_count, inst_index + 1u64)
             }
         }
     }
@@ -143,15 +144,16 @@ machine has_any_large_offset(
 
 machine clear_cands_loop(
     cands: @mutable [CandState],
-    idx: u64
+    vreg_index: u64
 ) -> u64
-    terminates?
+    requires vreg_index <= cands.length
+    terminates by cands.length - vreg_index
 {
-    transition idx >= cands.length {
+    transition vreg_index >= cands.length {
         true -> 0u64,
         false -> {
-            cands[idx] = cand_empty();
-            clear_cands_loop(cands, idx + 1u64)
+            cands[vreg_index] = cand_empty();
+            clear_cands_loop(cands, vreg_index + 1u64)
         }
     }
 }
@@ -171,21 +173,22 @@ machine collect_candidates_loop(
     inst_count: u64,
     is_multi_def: @[bool],
     cands: @mutable [CandState],
-    idx: u64,
+    inst_index: u64,
     found: bool
 ) -> bool
-    terminates?
+    requires inst_index <= insts.length
+    terminates by insts.length - inst_index
 {
-    transition idx >= inst_count || idx >= insts.length {
+    transition inst_index >= inst_count || inst_index >= insts.length {
         true -> found,
         false -> {
-            let ins: InstRec = insts[idx];
+            let ins: InstRec = insts[inst_index];
             let hi: u32 = ins.byte_offset & PAGE_HI_MASK;
             let lo: u32 = ins.byte_offset & PAGE_LO_MASK;
             let eligible: bool = ins.kind == INST_ADDR_OFFSET && ins.op_count == 2u8 && hi > 0u32 && lo > 0u32 && ins.unprotected && ins.op1 < cands.length
                 && !is_multi_def_at(is_multi_def, ins.op1);
-            let next_found: bool = set_cand_if(eligible, cands, ins.op1, idx, ins.byte_offset, found);
-            collect_candidates_loop(insts, inst_count, is_multi_def, cands, idx + 1u64, next_found)
+            let next_found: bool = set_cand_if(eligible, cands, ins.op1, inst_index, ins.byte_offset, found);
+            collect_candidates_loop(insts, inst_count, is_multi_def, cands, inst_index + 1u64, next_found)
         }
     }
 }
@@ -298,18 +301,19 @@ machine scan_uses_loop(
     inst_count: u64,
     cands: @mutable [CandState],
     users: @mutable [SplitUser],
-    idx: u64,
+    inst_index: u64,
     user_len: u64
 ) -> u64
-    terminates?
+    requires inst_index <= insts.length
+    terminates by insts.length - inst_index
 {
-    transition idx >= inst_count || idx >= insts.length {
+    transition inst_index >= inst_count || inst_index >= insts.length {
         true -> user_len,
         false -> {
-            let ins: InstRec = insts[idx];
-            let u1: u64 = check_operand_use(ins, idx, 0u8, ins.op0, ins.op0_access, cands, users, user_len);
-            let u2: u64 = check_operand_use(ins, idx, 1u8, ins.op1, ins.op1_access, cands, users, u1);
-            scan_uses_loop(insts, inst_count, cands, users, idx + 1u64, u2)
+            let ins: InstRec = insts[inst_index];
+            let u1: u64 = check_operand_use(ins, inst_index, 0u8, ins.op0, ins.op0_access, cands, users, user_len);
+            let u2: u64 = check_operand_use(ins, inst_index, 1u8, ins.op1, ins.op1_access, cands, users, u1);
+            scan_uses_loop(insts, inst_count, cands, users, inst_index + 1u64, u2)
         }
     }
 }
@@ -318,15 +322,16 @@ machine disqualify_slice_loop(
     vregs: @[u64],
     count: u64,
     cands: @mutable [CandState],
-    idx: u64
+    vreg_pos: u64
 ) -> u64
-    terminates?
+    requires vreg_pos <= vregs.length
+    terminates by vregs.length - vreg_pos
 {
-    transition idx >= count || idx >= vregs.length {
+    transition vreg_pos >= count || vreg_pos >= vregs.length {
         true -> 0u64,
         false -> {
-            _ = disqualify_vreg(cands, vregs[idx]);
-            disqualify_slice_loop(vregs, count, cands, idx + 1u64)
+            _ = disqualify_vreg(cands, vregs[vreg_pos]);
+            disqualify_slice_loop(vregs, count, cands, vreg_pos + 1u64)
         }
     }
 }
@@ -334,18 +339,19 @@ machine disqualify_slice_loop(
 machine apply_def_splits_loop(
     insts: @mutable [InstRec],
     cands: @[CandState],
-    v: u64,
+    vreg_index: u64,
     changed: bool
 ) -> bool
-    terminates?
+    requires vreg_index <= cands.length
+    terminates by cands.length - vreg_index
 {
-    transition v >= cands.length {
+    transition vreg_index >= cands.length {
         true -> changed,
         false -> {
-            let st: CandState = cands[v];
+            let st: CandState = cands[vreg_index];
             let ok: bool = st.active && st.has_hi && st.user_count > 0u64 && st.def_inst < insts.length;
             let next_changed: bool = apply_one_def(ok, insts, st.def_inst, st.target_hi, changed);
-            apply_def_splits_loop(insts, cands, v + 1u64, next_changed)
+            apply_def_splits_loop(insts, cands, vreg_index + 1u64, next_changed)
         }
     }
 }
@@ -386,17 +392,18 @@ machine apply_user_offsets_loop(
     cands: @[CandState],
     users: @[SplitUser],
     user_len: u64,
-    idx: u64
+    user_index: u64
 ) -> u64
-    terminates?
+    requires user_index <= users.length
+    terminates by users.length - user_index
 {
-    transition idx >= user_len || idx >= users.length {
+    transition user_index >= user_len || user_index >= users.length {
         true -> 0u64,
         false -> {
-            let u: SplitUser = users[idx];
+            let u: SplitUser = users[user_index];
             let ok: bool = u.vreg < cands.length && cands[u.vreg].active && cands[u.vreg].has_hi && u.inst_idx < insts.length;
             _ = apply_one_user(ok, insts, u.inst_idx, u.new_lo);
-            apply_user_offsets_loop(insts, cands, users, user_len, idx + 1u64)
+            apply_user_offsets_loop(insts, cands, users, user_len, user_index + 1u64)
         }
     }
 }
@@ -440,9 +447,7 @@ public machine split_aarch64_large_address_offsets(
     term_and_edge_count: u64,
     cands: @mutable [CandState],
     users: @mutable [SplitUser]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition arch != ARCH_AARCH64 {
         true -> false,
         false -> {

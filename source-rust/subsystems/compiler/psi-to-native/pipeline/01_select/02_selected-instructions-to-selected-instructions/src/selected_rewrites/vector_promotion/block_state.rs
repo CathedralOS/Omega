@@ -1454,18 +1454,29 @@ impl<'a> BlockCtx<'a> {
         prov_for_only_op: Option<SelectedInstructionProvenance>,
     ) -> Result<(Option<SelectedInstructionId>, VirtualRegisterId), StructuralRewriteError> {
         let p_pure = prov_for_only_op.as_ref().is_none_or(is_pure_provenance);
-        let slice: Vec<SymByte> =
-            self.slot_bytes[&slot][(offset as usize)..(offset as usize + width as usize)].to_vec();
+        let mut stack_slice = [SymByte::Unknown; 32];
+        let heap_slice: Vec<SymByte>;
+        let slice: &[SymByte] = {
+            let src =
+                &self.slot_bytes[&slot][(offset as usize)..(offset as usize + width as usize)];
+            if src.len() <= stack_slice.len() {
+                stack_slice[..src.len()].copy_from_slice(src);
+                &stack_slice[..src.len()]
+            } else {
+                heap_slice = src.to_vec();
+                &heap_slice
+            }
+        };
 
         // 1. All constant bytes -> zero or GPR constant materialization.
-        if let Some((lo, hi)) = extract_const_pair(&slice) {
+        if let Some((lo, hi)) = extract_const_pair(slice) {
             let (id_opt, v) =
                 self.get_or_materialize_vec_const(out, lo, hi, prov_for_only_op.clone())?;
             return Ok((id_opt, v));
         }
 
         // 2. Exact full or low VecLaneByte match.
-        if let Some(v) = match_vec_lanes(&slice, 0) {
+        if let Some(v) = match_vec_lanes(slice, 0) {
             let high_ok = !need_zero_ext_to_16
                 || width == 16
                 || (width == 8 && self.vec_high8_zero.get(&v).copied().unwrap_or(false));
@@ -1481,8 +1492,8 @@ impl<'a> BlockCtx<'a> {
         if width == 16
             && let Some(shuffle_key) = self.packed_keys.shuffle_u32x4_reg
         {
-            let fpr_splat = match_fpr_splat(&slice).or_else(|| {
-                let (g, lane_bytes) = self.match_gpr_splat(&slice)?;
+            let fpr_splat = match_fpr_splat(slice).or_else(|| {
+                let (g, lane_bytes) = self.match_gpr_splat(slice)?;
                 let &(fpr, is_f64) = self.gpr_to_fpr_origin.get(&g)?;
                 let expected_bytes = if is_f64 { 8 } else { 4 };
                 (lane_bytes == expected_bytes && !self.multi_def_vregs.contains(&fpr))
@@ -1537,9 +1548,9 @@ impl<'a> BlockCtx<'a> {
         if (width == 16 || (width == 8 && !need_zero_ext_to_16))
             && let Some(broadcast_key) = self.packed_keys.broadcast_gpr
             && let Some((g, lane_bytes)) = if width == 16 {
-                self.match_gpr_splat(&slice)
+                self.match_gpr_splat(slice)
             } else {
-                self.match_gpr_splat_bytes(&slice).filter(|&(_, lb)| lb < 8)
+                self.match_gpr_splat_bytes(slice).filter(|&(_, lb)| lb < 8)
             }
         {
             let half_width = width == 8;

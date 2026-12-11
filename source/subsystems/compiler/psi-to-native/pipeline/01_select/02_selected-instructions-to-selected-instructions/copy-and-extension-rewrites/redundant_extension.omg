@@ -201,26 +201,27 @@ data UniqueDefResult [copy] {
 machine count_defs_in_inst(
     operands: @[|cr|::SelectedOperand],
     op_end: u64,
-    op_idx: u64,
+    op_index: u64,
     vreg: u32,
     found_count: u8,
     found_operand: u16
 ) -> UniqueDefResult
+    requires op_index <= op_end
     requires op_end <= operands.length
-    terminates?
+    terminates by op_end - op_index
 {
-    transition op_idx >= op_end {
+    transition op_index >= op_end {
         true -> UniqueDefResult { count: found_count, defined_operand: found_operand },
         _ -> {
-            let op: |cr|::SelectedOperand = operands[op_idx];
+            let op: |cr|::SelectedOperand = operands[op_index];
             transition op.access != |cr|::ACCESS_USE && op.virtual_register == vreg {
                 true -> {
                     transition found_count >= 1u8 {
                         true -> UniqueDefResult { count: 2u8, defined_operand: found_operand },
-                        _ -> count_defs_in_inst(operands, op_end, op_idx + 1u64, vreg, 1u8, op.operand)
+                        _ -> count_defs_in_inst(operands, op_end, op_index + 1u64, vreg, 1u8, op.operand)
                     }
                 },
-                _ -> count_defs_in_inst(operands, op_end, op_idx + 1u64, vreg, found_count, found_operand)
+                _ -> count_defs_in_inst(operands, op_end, op_index + 1u64, vreg, found_count, found_operand)
             }
         }
     }
@@ -236,21 +237,22 @@ machine find_unique_producer(
     insts: @[ExtInstruction],
     operands: @[|cr|::SelectedOperand],
     vreg: u32,
-    idx: u64,
+    inst_index: u64,
     found_count: u8,
     found_inst: u64,
     found_op: u16
 ) -> UniqueProducerResult
-    terminates?
+    requires inst_index <= insts.length
+    terminates by insts.length - inst_index
 {
-    transition idx >= insts.length {
+    transition inst_index >= insts.length {
         true -> UniqueProducerResult {
                 count: found_count,
                 inst_index: found_inst,
                 defined_operand: found_op
             },
         _ -> {
-            let inst: ExtInstruction = insts[idx];
+            let inst: ExtInstruction = insts[inst_index];
             let start: u64 = inst.operands_start as u64;
             let len: u64 = inst.operands_len as u64;
             transition start > operands.length || len > operands.length - start {
@@ -258,11 +260,11 @@ machine find_unique_producer(
                 _ -> {
                     let defs: UniqueDefResult = count_defs_in_inst(operands, start + len, start, vreg, 0u8, 0u16);
                     transition defs.count == 0u8 {
-                        true -> find_unique_producer(insts, operands, vreg, idx + 1u64, found_count, found_inst, found_op),
+                        true -> find_unique_producer(insts, operands, vreg, inst_index + 1u64, found_count, found_inst, found_op),
                         _ -> {
                             transition defs.count > 1u8 || found_count >= 1u8 {
                                 true -> UniqueProducerResult { count: 2u8, inst_index: 0u64, defined_operand: 0u16 },
-                                _ -> find_unique_producer(insts, operands, vreg, idx + 1u64, 1u8, idx, defs.defined_operand)
+                                _ -> find_unique_producer(insts, operands, vreg, inst_index + 1u64, 1u8, inst_index, defs.defined_operand)
                             }
                         }
                     }
@@ -275,16 +277,17 @@ machine find_unique_producer(
 machine find_ext_inst(
     insts: @[ExtInstruction],
     ext_id: u32,
-    idx: u64
+    inst_index: u64
 ) -> u64
-    terminates?
+    requires inst_index <= insts.length
+    terminates by insts.length - inst_index
 {
-    transition idx >= insts.length {
+    transition inst_index >= insts.length {
         true -> insts.length,
         _ -> {
-            transition insts[idx].id == ext_id {
-                true -> idx,
-                _ -> find_ext_inst(insts, ext_id, idx + 1u64)
+            transition insts[inst_index].id == ext_id {
+                true -> inst_index,
+                _ -> find_ext_inst(insts, ext_id, inst_index + 1u64)
             }
         }
     }
@@ -293,16 +296,17 @@ machine find_ext_inst(
 machine find_vreg(
     vregs: @[|cr|::VirtualRegister],
     vreg_id: u32,
-    idx: u64
+    vreg_index: u64
 ) -> u64
-    terminates?
+    requires vreg_index <= vregs.length
+    terminates by vregs.length - vreg_index
 {
-    transition idx >= vregs.length {
+    transition vreg_index >= vregs.length {
         true -> vregs.length,
         _ -> {
-            transition vregs[idx].id == vreg_id {
-                true -> idx,
-                _ -> find_vreg(vregs, vreg_id, idx + 1u64)
+            transition vregs[vreg_index].id == vreg_id {
+                true -> vreg_index,
+                _ -> find_vreg(vregs, vreg_id, vreg_index + 1u64)
             }
         }
     }
@@ -329,9 +333,7 @@ public machine admit_redundant_extension(
     extension_id: u32,
     base_scan_steps: u64,
     budget_limit: u64
-) -> RedundantExtensionAdmission
-    terminates?
-{
+) -> RedundantExtensionAdmission {
     let ext_idx: u64 = find_ext_inst(insts, extension_id, 0u64);
     transition ext_idx >= insts.length {
         true -> ext_err(EXT_ERR_SOURCE_MISMATCH),
@@ -387,9 +389,7 @@ machine admit_ext_after_pair(
     def_operand: u16,
     base_scan_steps: u64,
     budget_limit: u64
-) -> RedundantExtensionAdmission
-    terminates?
-{
+) -> RedundantExtensionAdmission {
     transition value_vreg == output_vreg {
         true -> ext_err(EXT_ERR_UNSUPPORTED_USE),
         _ -> {
@@ -434,9 +434,7 @@ machine admit_ext_producer(
     output_vreg: u32,
     base_scan_steps: u64,
     budget_limit: u64
-) -> RedundantExtensionAdmission
-    terminates?
-{
+) -> RedundantExtensionAdmission {
     let prod: UniqueProducerResult = find_unique_producer(insts, operands, value_vreg, 0u64, 0u8, 0u64, 0u16);
     transition prod.count != 1u8 || prod.inst_index >= insts.length {
         true -> ext_err(EXT_ERR_UNSUPPORTED_PRODUCER),

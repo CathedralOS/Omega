@@ -127,21 +127,21 @@ public machine admitted_offset(
 
 machine inst_defines_vreg_loop(
     operands: @[AfOperand],
-    op_idx: u64,
+    op_index: u64,
     op_end: u64,
     vreg: u32
 ) -> bool
-    requires op_idx <= op_end
+    requires op_index <= op_end
     requires op_end <= operands.length
-    terminates?
+    terminates by op_end - op_index
 {
-    transition op_idx >= op_end {
+    transition op_index >= op_end {
         true -> false,
         _ -> {
-            let op: AfOperand = operands[op_idx];
+            let op: AfOperand = operands[op_index];
             transition op.access != ACCESS_USE && op.vreg == vreg {
                 true -> true,
-                _ -> inst_defines_vreg_loop(operands, op_idx + 1u64, op_end, vreg)
+                _ -> inst_defines_vreg_loop(operands, op_index + 1u64, op_end, vreg)
             }
         }
     }
@@ -154,21 +154,21 @@ machine last_def_before_loop(
     cursor: u64
 ) -> u64
     requires cursor <= insts.length
-    terminates?
+    terminates by cursor
 {
     transition cursor == 0u64 {
         true -> insts.length,
         _ -> {
-            let idx: u64 = cursor - 1u64;
-            let inst: AfInstruction = insts[idx];
+            let inst_index: u64 = cursor - 1u64;
+            let inst: AfInstruction = insts[inst_index];
             let start: u64 = inst.operands_start as u64;
             let len: u64 = inst.operands_len as u64;
             transition start > operands.length || len > operands.length - start {
                 true -> insts.length,
                 _ -> {
                     transition inst_defines_vreg_loop(operands, start, start + len, vreg) {
-                        true -> idx,
-                        _ -> last_def_before_loop(insts, operands, vreg, idx)
+                        true -> inst_index,
+                        _ -> last_def_before_loop(insts, operands, vreg, inst_index)
                     }
                 }
             }
@@ -180,9 +180,7 @@ public machine find_address_fold_site(
     insts: @[AfInstruction],
     operands: @[AfOperand],
     consumer_index: u64
-) -> AddressFoldSiteResult
-    terminates?
-{
+) -> AddressFoldSiteResult {
     transition consumer_index >= insts.length {
         true -> AddressFoldSiteResult { found: false, producer_index: 0u64, steps: 0u64 },
         _ -> {
@@ -225,18 +223,18 @@ public machine find_address_fold_site(
 machine base_redefined_in_window(
     insts: @[AfInstruction],
     operands: @[AfOperand],
-    idx: u64,
+    inst_index: u64,
     end: u64,
     base_vreg: u32
 ) -> bool
-    requires idx <= end
+    requires inst_index <= end
     requires end <= insts.length
-    terminates?
+    terminates by end - inst_index
 {
-    transition idx >= end {
+    transition inst_index >= end {
         true -> false,
         _ -> {
-            let inst: AfInstruction = insts[idx];
+            let inst: AfInstruction = insts[inst_index];
             let start: u64 = inst.operands_start as u64;
             let len: u64 = inst.operands_len as u64;
             transition start > operands.length || len > operands.length - start {
@@ -244,7 +242,7 @@ machine base_redefined_in_window(
                 _ -> {
                     transition inst_defines_vreg_loop(operands, start, start + len, base_vreg) {
                         true -> true,
-                        _ -> base_redefined_in_window(insts, operands, idx + 1u64, end, base_vreg)
+                        _ -> base_redefined_in_window(insts, operands, inst_index + 1u64, end, base_vreg)
                     }
                 }
             }
@@ -273,9 +271,7 @@ public machine admit_address_fold(
     arch: u8,
     base_scan_steps: u64,
     budget_limit: u64
-) -> AddressFoldAdmission
-    terminates?
-{
+) -> AddressFoldAdmission {
     transition consumer_index >= insts.length || producer_index >= consumer_index {
         true -> af_err(AF_ERR_SOURCE_MISMATCH),
         _ -> {
@@ -344,7 +340,6 @@ machine admit_address_fold_producer(
     requires consumer_index < insts.length
     requires operands.length >= 2u64
     requires p_start <= operands.length - 2u64
-    terminates?
 {
     let p0: AfOperand = operands[p_start];
     let p1: AfOperand = operands[p_start + 1u64];

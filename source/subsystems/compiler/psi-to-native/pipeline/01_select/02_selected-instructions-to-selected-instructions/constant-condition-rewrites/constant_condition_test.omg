@@ -11,15 +11,13 @@ public trait ConstantConditionTests {
     machine run(
         bufs: @mutable TestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap terminates?;
+public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap;
 
 public machine with_bufs<const Test: TestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: TestBufs;
     Test(@mutable bufs);
@@ -44,7 +42,6 @@ public machine test_boolean_and_branch_comparison_semantics(
 )
     satisfies ConstantConditionTests::run
     crashes? Trap
-    terminates?
 {
     // Unsigned vs signed edge values: -1 (all 1s) vs 0, and i64::MIN (0x8000...) vs i64::MAX (0x7FFF...)
     let neg1: u64 = 18446744073709551615u64;
@@ -79,7 +76,6 @@ public machine test_constant_boolean_admission_and_rejections(
 )
     satisfies ConstantConditionTests::run
     crashes? Trap
-    terminates?
 {
     // Flag universe = {10, 11}; consumer uses [10, 11] (units[0..2]); producer defs [10, 11] (units[2..4])
     bufs.flag_universe[0u64] = 10u16;
@@ -197,7 +193,6 @@ public machine test_constant_branch_admission_and_unit_sets(
 )
     satisfies ConstantConditionTests::run
     crashes? Trap
-    terminates?
 {
     // Flag universe = {10, 11}; branch uses [10, 7] (units[0..2]), jump uses [7] (units[2..3])
     // branch clobbers [20, 21] (units[3..5]), jump clobbers [21, 20] (units[5..7]) -> same_unit_set true!

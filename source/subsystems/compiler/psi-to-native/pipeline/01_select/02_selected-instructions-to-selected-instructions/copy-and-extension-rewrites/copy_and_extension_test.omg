@@ -17,15 +17,13 @@ public trait CopyAndExtensionTests {
     machine run(
         bufs: @mutable TestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap terminates?;
+public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap;
 
 public machine with_bufs<const Test: TestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: TestBufs;
     Test(@mutable bufs);
@@ -71,7 +69,6 @@ public machine test_copy_removal_admit_apply_and_rejections(
 )
     satisfies CopyAndExtensionTests::run
     crashes? Trap
-    terminates?
 {
     // v0: input, v1: copy output, v2: consumer result, v3: unrelated spilled vreg
     bufs.vregs[0u64] = |cr|::VirtualRegister {
@@ -286,7 +283,6 @@ public machine test_redundant_extension_matrix_and_admission(
 )
     satisfies CopyAndExtensionTests::run
     crashes? Trap
-    terminates?
 {
     let z8: |re|::ExtensionForm = |re|::extension_of_kind(|re|::IK_ZERO_EXTEND_U8);
     let z32: |re|::ExtensionForm = |re|::extension_of_kind(|re|::IK_ZERO_EXTEND_U32);
@@ -417,7 +413,6 @@ public machine test_copied_call_operand_roster_views_and_rewrite(
 )
     satisfies CopyAndExtensionTests::run
     crashes? Trap
-    terminates?
 {
     require_true(|cco|::declared_call_consumer(|cco|::SEM_CALL_SCALAR));
     require_true(!|cco|::declared_call_consumer(|cco|::SEM_COPY_I64));

@@ -51,18 +51,19 @@ machine saturate_inc_u32(
 
 machine accumulate_summaries_loop(
     operands: @[SummaryOperand],
-    idx: u64,
+    op_index: u64,
     summaries: @mutable [RegUseSummary]
 ) -> u8
-    terminates?
+    requires op_index <= operands.length
+    terminates by operands.length - op_index
 {
-    transition idx >= operands.length {
+    transition op_index >= operands.length {
         true -> 0u8,
         _ -> {
-            let op: SummaryOperand = operands[idx];
+            let op: SummaryOperand = operands[op_index];
             let reg_idx: u64 = op.vreg as u64;
             transition reg_idx >= summaries.length {
-                true -> accumulate_summaries_loop(operands, idx + 1u64, summaries),
+                true -> accumulate_summaries_loop(operands, op_index + 1u64, summaries),
                 _ -> {
                     let cur: RegUseSummary = summaries[reg_idx];
                     transition op.access == |pp|::ACCESS_DEF {
@@ -70,19 +71,19 @@ machine accumulate_summaries_loop(
                             let next_defs: u32 = saturate_inc_u32(cur.defs);
                             summaries[reg_idx].defs = next_defs;
                             summaries[reg_idx].disqualified = cur.disqualified || next_defs > 1u32;
-                            accumulate_summaries_loop(operands, idx + 1u64, summaries)
+                            accumulate_summaries_loop(operands, op_index + 1u64, summaries)
                         },
                         _ -> {
                             transition op.access == |pp|::ACCESS_USE_DEF {
                                 true -> {
                                     summaries[reg_idx].disqualified = true;
-                                    accumulate_summaries_loop(operands, idx + 1u64, summaries)
+                                    accumulate_summaries_loop(operands, op_index + 1u64, summaries)
                                 },
                                 _ -> {
                                     transition cur.has_use {
                                         true -> {
                                             summaries[reg_idx].disqualified = true;
-                                            accumulate_summaries_loop(operands, idx + 1u64, summaries)
+                                            accumulate_summaries_loop(operands, op_index + 1u64, summaries)
                                         },
                                         _ -> {
                                             summaries[reg_idx].has_use = true;
@@ -90,7 +91,7 @@ machine accumulate_summaries_loop(
                                             summaries[reg_idx].use_in_body = op.in_block_body;
                                             summaries[reg_idx].use_inst_index = op.inst_index;
                                             summaries[reg_idx].use_operand = op.operand;
-                                            accumulate_summaries_loop(operands, idx + 1u64, summaries)
+                                            accumulate_summaries_loop(operands, op_index + 1u64, summaries)
                                         }
                                     }
                                 }
@@ -105,21 +106,22 @@ machine accumulate_summaries_loop(
 
 machine disqualify_edge_regs_loop(
     edge_regs: @[u32],
-    idx: u64,
+    edge_index: u64,
     summaries: @mutable [RegUseSummary]
 ) -> u8
-    terminates?
+    requires edge_index <= edge_regs.length
+    terminates by edge_regs.length - edge_index
 {
-    transition idx >= edge_regs.length {
+    transition edge_index >= edge_regs.length {
         true -> 0u8,
         _ -> {
-            let reg_idx: u64 = edge_regs[idx] as u64;
+            let reg_idx: u64 = edge_regs[edge_index] as u64;
             transition reg_idx < summaries.length {
                 true -> {
                     summaries[reg_idx].disqualified = true;
-                    disqualify_edge_regs_loop(edge_regs, idx + 1u64, summaries)
+                    disqualify_edge_regs_loop(edge_regs, edge_index + 1u64, summaries)
                 },
-                _ -> disqualify_edge_regs_loop(edge_regs, idx + 1u64, summaries)
+                _ -> disqualify_edge_regs_loop(edge_regs, edge_index + 1u64, summaries)
             }
         }
     }
@@ -129,9 +131,7 @@ public machine build_reg_use_summaries(
     operands: @[SummaryOperand],
     edge_regs: @[u32],
     summaries: @mutable [RegUseSummary]
-) -> u8
-    terminates?
-{
+) -> u8 {
     _ = accumulate_summaries_loop(operands, 0u64, summaries);
     disqualify_edge_regs_loop(edge_regs, 0u64, summaries)
 }
@@ -170,15 +170,20 @@ machine partition_point_u32_loop(
 ) -> u64
     requires lo <= hi
     requires hi <= sorted.length
-    terminates?
+    terminates by hi - lo
 {
     transition lo >= hi {
         true -> lo,
         _ -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
-            transition sorted[mid] < needle {
-                true -> partition_point_u32_loop(sorted, mid + 1u64, hi, needle),
-                _ -> partition_point_u32_loop(sorted, lo, mid, needle)
+            transition mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                true -> {
+                    transition sorted[mid] < needle {
+                        true -> partition_point_u32_loop(sorted, mid + 1u64, hi, needle),
+                        _ -> partition_point_u32_loop(sorted, lo, mid, needle)
+                    }
+                },
+                _ -> lo
             }
         }
     }
@@ -187,18 +192,14 @@ machine partition_point_u32_loop(
 public machine partition_point_u32(
     sorted: @[u32],
     needle: u32
-) -> u64
-    terminates?
-{
+) -> u64 {
     partition_point_u32_loop(sorted, 0u64, sorted.length, needle)
 }
 
 public machine lower_id_sorted(
     id: u32,
     removed_sorted: @[u32]
-) -> LowerIdResult
-    terminates?
-{
+) -> LowerIdResult {
     let pos: u64 = partition_point_u32(removed_sorted, id);
     let hit_removed: bool = pos < removed_sorted.length && removed_sorted[pos] == id;
     transition hit_removed || pos >(id as u64) {
@@ -213,9 +214,7 @@ public machine lower_id_sorted(
 public machine shift_settlement_index(
     instruction_index: u32,
     removed_positions_sorted: @[u32]
-) -> LowerIdResult
-    terminates?
-{
+) -> LowerIdResult {
     let pos: u64 = partition_point_u32(removed_positions_sorted, instruction_index);
     transition pos >(instruction_index as u64) {
         true -> LowerIdResult { ok: false, value: 0u32 },

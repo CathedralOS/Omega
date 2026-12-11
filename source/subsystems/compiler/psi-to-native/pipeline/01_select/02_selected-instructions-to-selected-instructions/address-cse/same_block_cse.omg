@@ -113,9 +113,7 @@ public machine compute_use_scopes(
     edge_arg_count: u64,
     use_scope: @mutable [u8],
     use_block: @mutable [u64]
-) -> u64
-    terminates?
-{
+) -> u64 {
     _ = clear_u8_loop(use_scope, 0u64);
     _ = record_inst_uses_loop(insts, inst_count, use_scope, use_block, 0u64);
     mark_nonlocal_loop(edge_args, edge_arg_count, use_scope, 0u64)
@@ -123,15 +121,16 @@ public machine compute_use_scopes(
 
 machine clear_u8_loop(
     buf: @mutable [u8],
-    idx: u64
+    pos: u64
 ) -> u64
-    terminates?
+    requires pos <= buf.length
+    terminates by buf.length - pos
 {
-    transition idx >= buf.length {
+    transition pos >= buf.length {
         true -> 0u64,
         false -> {
-            buf[idx] = SCOPE_UNUSED;
-            clear_u8_loop(buf, idx + 1u64)
+            buf[pos] = SCOPE_UNUSED;
+            clear_u8_loop(buf, pos + 1u64)
         }
     }
 }
@@ -172,17 +171,18 @@ machine record_inst_uses_loop(
     inst_count: u64,
     use_scope: @mutable [u8],
     use_block: @mutable [u64],
-    idx: u64
+    inst_index: u64
 ) -> u64
-    terminates?
+    requires inst_index <= insts.length
+    terminates by insts.length - inst_index
 {
-    transition idx >= inst_count || idx >= insts.length {
+    transition inst_index >= inst_count || inst_index >= insts.length {
         true -> 0u64,
         false -> {
-            let ins: |los|::InstRec = insts[idx];
+            let ins: |los|::InstRec = insts[inst_index];
             _ = record_one_use(use_scope, use_block, ins.op0, ins.op0_access, ins.block_idx);
             _ = record_one_use(use_scope, use_block, ins.op1, ins.op1_access, ins.block_idx);
-            record_inst_uses_loop(insts, inst_count, use_scope, use_block, idx + 1u64)
+            record_inst_uses_loop(insts, inst_count, use_scope, use_block, inst_index + 1u64)
         }
     }
 }
@@ -191,16 +191,17 @@ machine mark_nonlocal_loop(
     edge_args: @[u64],
     count: u64,
     use_scope: @mutable [u8],
-    idx: u64
+    edge_index: u64
 ) -> u64
-    terminates?
+    requires edge_index <= edge_args.length
+    terminates by edge_args.length - edge_index
 {
-    transition idx >= count || idx >= edge_args.length {
+    transition edge_index >= count || edge_index >= edge_args.length {
         true -> 0u64,
         false -> {
-            let v: u64 = edge_args[idx];
+            let v: u64 = edge_args[edge_index];
             _ = set_nonlocal_if(v, use_scope);
-            mark_nonlocal_loop(edge_args, count, use_scope, idx + 1u64)
+            mark_nonlocal_loop(edge_args, count, use_scope, edge_index + 1u64)
         }
     }
 }
@@ -299,18 +300,19 @@ machine find_seen_within_dist(
     needle: PureKey,
     cur_idx: u64,
     max_dist: u64,
-    idx: u64
+    seen_index: u64
 ) -> u64
-    terminates?
+    requires seen_index <= seen.length
+    terminates by seen.length - seen_index
 {
-    transition idx >= seen_len || idx >= seen.length {
+    transition seen_index >= seen_len || seen_index >= seen.length {
         true -> |los|::EMPTY_IDX,
         false -> {
-            let e: SeenEntry = seen[idx];
+            let e: SeenEntry = seen[seen_index];
             let within: bool = e.inst_idx <= cur_idx && (cur_idx - e.inst_idx) <= max_dist;
             transition key_eq(e.key, needle) && within {
-                true -> idx,
-                false -> find_seen_within_dist(seen, seen_len, needle, cur_idx, max_dist, idx + 1u64)
+                true -> seen_index,
+                false -> find_seen_within_dist(seen, seen_len, needle, cur_idx, max_dist, seen_index + 1u64)
             }
         }
     }
@@ -320,16 +322,17 @@ machine find_seen_key(
     seen: @[SeenEntry],
     seen_len: u64,
     needle: PureKey,
-    idx: u64
+    seen_index: u64
 ) -> u64
-    terminates?
+    requires seen_index <= seen.length
+    terminates by seen.length - seen_index
 {
-    transition idx >= seen_len || idx >= seen.length {
+    transition seen_index >= seen_len || seen_index >= seen.length {
         true -> |los|::EMPTY_IDX,
         false -> {
-            transition key_eq(seen[idx].key, needle) {
-                true -> idx,
-                false -> find_seen_key(seen, seen_len, needle, idx + 1u64)
+            transition key_eq(seen[seen_index].key, needle) {
+                true -> seen_index,
+                false -> find_seen_key(seen, seen_len, needle, seen_index + 1u64)
             }
         }
     }
@@ -340,20 +343,18 @@ machine upsert_seen(
     seen_len: u64,
     k: PureKey,
     dst: u64,
-    i: u64
-) -> u64
-    terminates?
-{
+    inst_index: u64
+) -> u64 {
     let pos: u64 = find_seen_key(seen, seen_len, k, 0u64);
     transition pos != |los|::EMPTY_IDX && pos < seen.length {
         true -> {
-            seen[pos] = SeenEntry { key: k, vreg: dst, inst_idx: i };
+            seen[pos] = SeenEntry { key: k, vreg: dst, inst_idx: inst_index };
             seen_len
         },
         false -> {
             transition seen_len < seen.length {
                 true -> {
-                    seen[seen_len] = SeenEntry { key: k, vreg: dst, inst_idx: i };
+                    seen[seen_len] = SeenEntry { key: k, vreg: dst, inst_idx: inst_index };
                     seen_len + 1u64
                 },
                 false -> seen_len
@@ -364,31 +365,33 @@ machine upsert_seen(
 
 machine clear_repl_map_loop(
     buf: @mutable [u64],
-    idx: u64
+    pos: u64
 ) -> u64
-    terminates?
+    requires pos <= buf.length
+    terminates by buf.length - pos
 {
-    transition idx >= buf.length {
+    transition pos >= buf.length {
         true -> 0u64,
         false -> {
-            buf[idx] = |los|::EMPTY_IDX;
-            clear_repl_map_loop(buf, idx + 1u64)
+            buf[pos] = |los|::EMPTY_IDX;
+            clear_repl_map_loop(buf, pos + 1u64)
         }
     }
 }
 
 machine clear_bool_loop(
     buf: @mutable [bool],
-    idx: u64,
+    pos: u64,
     limit: u64
 ) -> u64
-    terminates?
+    requires pos <= buf.length
+    terminates by buf.length - pos
 {
-    transition idx >= limit || idx >= buf.length {
+    transition pos >= limit || pos >= buf.length {
         true -> 0u64,
         false -> {
-            buf[idx] = false;
-            clear_bool_loop(buf, idx + 1u64, limit)
+            buf[pos] = false;
+            clear_bool_loop(buf, pos + 1u64, limit)
         }
     }
 }
@@ -411,15 +414,16 @@ machine cse_scan_block_loop(
     repl_map: @mutable [u64],
     delete_flags: @mutable [bool],
     prov_moves: @mutable [ProvMove],
-    i: u64,
+    inst_index: u64,
     st: ScanBlockState
 ) -> ScanBlockState
-    terminates?
+    requires inst_index <= insts.length
+    terminates by insts.length - inst_index
 {
-    transition i >= inst_count || i >= insts.length || i >= delete_flags.length {
+    transition inst_index >= inst_count || inst_index >= insts.length || inst_index >= delete_flags.length {
         true -> st,
         false -> {
-            let ins: |los|::InstRec = insts[i];
+            let ins: |los|::InstRec = insts[inst_index];
             transition ins.kind == |los|::INST_CALL_LIKE {
                 true ->
                     cse_scan_block_loop(
@@ -434,7 +438,7 @@ machine cse_scan_block_loop(
                         repl_map,
                         delete_flags,
                         prov_moves,
-                        i + 1u64,
+                        inst_index + 1u64,
                         ScanBlockState {
                             seen_len: 0u64,
                             repl_count: st.repl_count,
@@ -457,18 +461,18 @@ machine cse_scan_block_loop(
                                 repl_map,
                                 delete_flags,
                                 prov_moves,
-                                i + 1u64,
+                                inst_index + 1u64,
                                 st
                             ),
                         false -> {
                             let local_ok: bool = is_local_only_in_block(use_scope, use_block, ext.dst, block_idx) && !ins.other_origin_dep;
-                            let hit_pos: u64 = find_seen_within_dist(seen, st.seen_len, ext.key, i, ext.max_dist, 0u64);
+                            let hit_pos: u64 = find_seen_within_dist(seen, st.seen_len, ext.key, inst_index, ext.max_dist, 0u64);
                             transition local_ok && hit_pos != |los|::EMPTY_IDX && hit_pos < seen.length && ext.dst < repl_map.length {
                                 true -> {
                                     let prev: SeenEntry = seen[hit_pos];
                                     repl_map[ext.dst] = prev.vreg;
-                                    delete_flags[i] = true;
-                                    let next_prov: u64 = push_prov_move(prov_moves, st.prov_count, i, prev.inst_idx);
+                                    delete_flags[inst_index] = true;
+                                    let next_prov: u64 = push_prov_move(prov_moves, st.prov_count, inst_index, prev.inst_idx);
                                     let next_rc: u64 = sat_inc_u64(st.repl_count);
                                     cse_scan_block_loop(
                                         block_idx,
@@ -482,7 +486,7 @@ machine cse_scan_block_loop(
                                         repl_map,
                                         delete_flags,
                                         prov_moves,
-                                        i + 1u64,
+                                        inst_index + 1u64,
                                         ScanBlockState {
                                             seen_len: st.seen_len,
                                             repl_count: next_rc,
@@ -491,7 +495,7 @@ machine cse_scan_block_loop(
                                     )
                                 },
                                 false -> {
-                                    let next_seen: u64 = upsert_seen(seen, st.seen_len, ext.key, ext.dst, i);
+                                    let next_seen: u64 = upsert_seen(seen, st.seen_len, ext.key, ext.dst, inst_index);
                                     cse_scan_block_loop(
                                         block_idx,
                                         insts,
@@ -504,7 +508,7 @@ machine cse_scan_block_loop(
                                         repl_map,
                                         delete_flags,
                                         prov_moves,
-                                        i + 1u64,
+                                        inst_index + 1u64,
                                         ScanBlockState {
                                             seen_len: next_seen,
                                             repl_count: st.repl_count,
@@ -563,18 +567,19 @@ machine rewrite_and_compact_loop(
     inst_count: u64,
     delete_flags: @[bool],
     repl_map: @[u64],
-    read_idx: u64,
-    write_idx: u64
+    read_pos: u64,
+    write_pos: u64
 ) -> u64
-    terminates?
+    requires read_pos <= insts.length
+    terminates by insts.length - read_pos
 {
-    transition read_idx >= inst_count || read_idx >= insts.length || read_idx >= delete_flags.length {
-        true -> write_idx,
+    transition read_pos >= inst_count || read_pos >= insts.length || read_pos >= delete_flags.length {
+        true -> write_pos,
         false -> {
-            transition delete_flags[read_idx] {
-                true -> rewrite_and_compact_loop(insts, inst_count, delete_flags, repl_map, read_idx + 1u64, write_idx),
+            transition delete_flags[read_pos] {
+                true -> rewrite_and_compact_loop(insts, inst_count, delete_flags, repl_map, read_pos + 1u64, write_pos),
                 false -> {
-                    let old: |los|::InstRec = insts[read_idx];
+                    let old: |los|::InstRec = insts[read_pos];
                     let new_op0: u64 = rewrite_op_if_use(repl_map, old.op0, old.op0_access);
                     let new_op1: u64 = rewrite_op_if_use(repl_map, old.op1, old.op1_access);
                     let rewritten: |los|::InstRec = |los|::InstRec {
@@ -592,8 +597,8 @@ machine rewrite_and_compact_loop(
                         other_origin_dep: old.other_origin_dep,
                         block_idx: old.block_idx
                     };
-                    let next_w: u64 = write_inst_if(insts, write_idx, rewritten);
-                    rewrite_and_compact_loop(insts, inst_count, delete_flags, repl_map, read_idx + 1u64, next_w)
+                    let next_w: u64 = write_inst_if(insts, write_pos, rewritten);
+                    rewrite_and_compact_loop(insts, inst_count, delete_flags, repl_map, read_pos + 1u64, next_w)
                 }
             }
         }
@@ -602,15 +607,15 @@ machine rewrite_and_compact_loop(
 
 machine write_inst_if(
     insts: @mutable [|los|::InstRec],
-    idx: u64,
+    pos: u64,
     val: |los|::InstRec
 ) -> u64 {
-    transition idx < insts.length {
+    transition pos < insts.length {
         true -> {
-            insts[idx] = val;
-            idx + 1u64
+            insts[pos] = val;
+            pos + 1u64
         },
-        false -> idx
+        false -> pos
     }
 }
 
@@ -626,9 +631,7 @@ public machine cse_same_block(
     repl_map: @mutable [u64],
     delete_flags: @mutable [bool],
     prov_moves: @mutable [ProvMove]
-) -> CseResult
-    terminates?
-{
+) -> CseResult {
     transition inst_count < 2u64 {
         true -> CseResult { changed: false, kept_len: inst_count, prov_move_count: 0u64 },
         false -> {

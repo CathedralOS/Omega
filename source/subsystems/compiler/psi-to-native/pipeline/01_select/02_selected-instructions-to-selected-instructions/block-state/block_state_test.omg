@@ -2,8 +2,7 @@ use block_state.omg as bs;
 
 public trait BlockStateTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
