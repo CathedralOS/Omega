@@ -1,4 +1,4 @@
-use super::spelled_declarations::{insert_handle_ordered, roster_offset};
+use super::spelled_declarations::{insert_handle_ordered, remove_handle_ordered, roster_offset};
 use crate::source_state::signature::StateSignature;
 use crate::source_state::trait_definition::TraitDefinition;
 use arena::{Arena, Handle, HandleKeyMap, HandleSpan, RootedArena};
@@ -121,6 +121,9 @@ impl TraitDeclarationTable {
     pub fn from_rooted_arena(arena: RootedArena<TraitDefinition>) -> Self {
         let mut by_symbol: HandleKeyMap<SymbolHandle, Vec<Handle<TraitDefinition>>> =
             HandleKeyMap::default();
+        if !arena.is_empty() {
+            by_symbol.reserve(arena.len());
+        }
         let mut by_signature: HandleKeyMap<Handle<StateSignature>, Vec<Handle<TraitDefinition>>> =
             HandleKeyMap::default();
         for (handle, trait_definition) in arena.iter() {
@@ -252,15 +255,21 @@ impl TraitDeclarationTable {
         if span.is_empty() {
             return;
         }
-        let by_symbol = Arc::make_mut(&mut self.by_symbol);
-        let by_signature = Arc::make_mut(&mut self.by_signature);
         for (offset, row) in self.arena.span_or_empty(span).iter().enumerate() {
             let handle = span.handle_at(offset as u32);
             if row.symbol.is_valid() {
-                insert_handle_ordered(by_symbol.entry(row.symbol).or_default(), handle);
+                insert_handle_ordered(
+                    Arc::make_mut(&mut self.by_symbol)
+                        .entry(row.symbol)
+                        .or_default(),
+                    handle,
+                );
             }
-            for signature in row.machines.handles() {
-                insert_handle_ordered(by_signature.entry(signature).or_default(), handle);
+            if !row.machines.is_empty() {
+                let map = Arc::make_mut(&mut self.by_signature);
+                for signature in row.machines.handles() {
+                    insert_handle_ordered(map.entry(signature).or_default(), handle);
+                }
             }
         }
     }
@@ -275,7 +284,7 @@ impl TraitDeclarationTable {
         if old_symbol.is_valid()
             && let Some(rows) = map.get_mut(&old_symbol)
         {
-            rows.retain(|&existing| existing != handle);
+            remove_handle_ordered(rows, handle);
             if rows.is_empty() {
                 map.remove(&old_symbol);
             }
@@ -294,7 +303,7 @@ impl TraitDeclarationTable {
         let map = Arc::make_mut(&mut self.by_signature);
         for signature in old_machines.handles() {
             if let Some(rows) = map.get_mut(&signature) {
-                rows.retain(|&existing| existing != handle);
+                remove_handle_ordered(rows, handle);
                 if rows.is_empty() {
                     map.remove(&signature);
                 }
@@ -412,6 +421,9 @@ impl TraitSignatureTable {
     pub fn from_rooted_arena(arena: RootedArena<StateSignature>) -> Self {
         let mut by_symbol: HandleKeyMap<SymbolHandle, Vec<Handle<StateSignature>>> =
             HandleKeyMap::default();
+        if !arena.is_empty() {
+            by_symbol.reserve(arena.len());
+        }
         for (handle, signature) in arena.iter() {
             if signature.symbol.is_valid() {
                 by_symbol.entry(signature.symbol).or_default().push(handle);
@@ -502,11 +514,12 @@ impl TraitSignatureTable {
         if span.is_empty() {
             return;
         }
-        let by_symbol = Arc::make_mut(&mut self.by_symbol);
         for (offset, signature) in self.arena.span_or_empty(span).iter().enumerate() {
             if signature.symbol.is_valid() {
                 insert_handle_ordered(
-                    by_symbol.entry(signature.symbol).or_default(),
+                    Arc::make_mut(&mut self.by_symbol)
+                        .entry(signature.symbol)
+                        .or_default(),
                     span.handle_at(offset as u32),
                 );
             }
@@ -523,7 +536,7 @@ impl TraitSignatureTable {
         if old_symbol.is_valid()
             && let Some(rows) = map.get_mut(&old_symbol)
         {
-            rows.retain(|&existing| existing != handle);
+            remove_handle_ordered(rows, handle);
             if rows.is_empty() {
                 map.remove(&old_symbol);
             }

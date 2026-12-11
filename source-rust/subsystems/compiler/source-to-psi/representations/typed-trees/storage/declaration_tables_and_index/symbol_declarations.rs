@@ -1,4 +1,4 @@
-use super::spelled_declarations::{insert_handle_ordered, roster_offset};
+use super::spelled_declarations::{insert_handle_ordered, remove_handle_ordered, roster_offset};
 use crate::source_state::{mathematical, proposition, trait_definition};
 use arena::{Arena, Handle, HandleKeyMap, HandleSpan, RootedArena};
 use std::ops::{Deref, DerefMut};
@@ -135,6 +135,9 @@ impl<T: SymbolKeyed> SymbolDeclarationTable<T> {
 
     pub fn from_rooted_arena(arena: RootedArena<T>) -> Self {
         let mut by_symbol: HandleKeyMap<SymbolHandle, Vec<Handle<T>>> = HandleKeyMap::default();
+        if !arena.is_empty() {
+            by_symbol.reserve(arena.len());
+        }
         for (handle, row) in arena.iter() {
             let symbol = row.declaration_symbol();
             if symbol.is_valid() {
@@ -230,12 +233,13 @@ impl<T: SymbolKeyed> SymbolDeclarationTable<T> {
         if span.is_empty() {
             return;
         }
-        let by_symbol = Arc::make_mut(&mut self.by_symbol);
         for (offset, row) in self.arena.span_or_empty(span).iter().enumerate() {
             let symbol = row.declaration_symbol();
             if symbol.is_valid() {
                 insert_handle_ordered(
-                    by_symbol.entry(symbol).or_default(),
+                    Arc::make_mut(&mut self.by_symbol)
+                        .entry(symbol)
+                        .or_default(),
                     span.handle_at(offset as u32),
                 );
             }
@@ -252,7 +256,7 @@ impl<T: SymbolKeyed> SymbolDeclarationTable<T> {
         if old_symbol.is_valid()
             && let Some(rows) = map.get_mut(&old_symbol)
         {
-            rows.retain(|&existing| existing != handle);
+            remove_handle_ordered(rows, handle);
             if rows.is_empty() {
                 map.remove(&old_symbol);
             }

@@ -1,0 +1,149 @@
+public data SymbolPair [copy] {
+    source: u32;
+    target: u32;
+}
+
+public data RebindInsertResult [copy] {
+    existed: bool;
+    existing_target: u32;
+    new_len: u64;
+}
+
+public data RosterPosResult [copy] {
+    found: bool;
+    position: u32;
+}
+
+machine find_pair_mut(
+    pairs: @mutable [SymbolPair],
+    len: u64,
+    idx: u64,
+    source: u32
+) -> u64
+    requires idx <= len && len <= pairs.length
+    ensures result <= len
+    terminates by len - idx
+{
+    match idx == len {
+        true -> len,
+        false ->
+            match pairs[idx].source == source {
+                true -> idx,
+                false -> find_pair_mut(pairs, len, idx + 1u64, source)
+            }
+    }
+}
+
+machine find_pair_ref(
+    pairs: @[SymbolPair],
+    len: u64,
+    idx: u64,
+    source: u32
+) -> u64
+    requires idx <= len && len <= pairs.length
+    ensures result <= len
+    terminates by len - idx
+{
+    match idx == len {
+        true -> len,
+        false ->
+            match pairs[idx].source == source {
+                true -> idx,
+                false -> find_pair_ref(pairs, len, idx + 1u64, source)
+            }
+    }
+}
+
+public machine insert_rebinding_pair(
+    pairs: @mutable [SymbolPair],
+    len: u64,
+    source: u32,
+    target: u32
+) -> RebindInsertResult
+    ensures result.new_len <= pairs.length
+{
+    match len > pairs.length {
+        true -> RebindInsertResult { existed: false, existing_target: 0u32, new_len: pairs.length },
+        false -> {
+            let pos: u64 = find_pair_mut(pairs, len, 0u64, source);
+            match pos < len {
+                true -> RebindInsertResult {
+                        existed: true,
+                        existing_target: pairs[pos].target,
+                        new_len: len
+                    },
+                false ->
+                    match len < pairs.length {
+                        true -> {
+                            pairs[len] = SymbolPair { source: source, target: target };
+                            RebindInsertResult { existed: false, existing_target: 0u32, new_len: len + 1u64 }
+                        },
+                        false -> RebindInsertResult { existed: false, existing_target: 0u32, new_len: len }
+                    }
+            }
+        }
+    }
+}
+
+public machine remapped_symbol(
+    pairs: @[SymbolPair],
+    len: u64,
+    source: u32
+) -> u32 {
+    match len <= pairs.length {
+        false -> source,
+        true -> {
+            let pos: u64 = find_pair_ref(pairs, len, 0u64, source);
+            match pos < len {
+                true -> pairs[pos].target,
+                false -> source
+            }
+        }
+    }
+}
+
+machine scan_roster_positions(
+    handle_indices: @[u32],
+    handle_gens: @[u32],
+    count: u64,
+    idx: u64,
+    roster_start: u32,
+    roster_gen: u32,
+    live_len: u32
+) -> RosterPosResult
+    requires idx <= count && count <= handle_indices.length && count <= handle_gens.length
+    terminates by count - idx
+{
+    match idx == count {
+        true -> RosterPosResult { found: false, position: 0u32 },
+        false -> {
+            let h_idx: u32 = handle_indices[idx];
+            let h_gen: u32 = handle_gens[idx];
+            match h_gen == roster_gen && h_idx >= roster_start {
+                true -> {
+                    let off: u32 = h_idx - roster_start;
+                    match off < live_len {
+                        true -> RosterPosResult { found: true, position: off },
+                        false -> scan_roster_positions(handle_indices, handle_gens, count, idx + 1u64, roster_start, roster_gen, live_len)
+                    }
+                },
+                false -> scan_roster_positions(handle_indices, handle_gens, count, idx + 1u64, roster_start, roster_gen, live_len)
+            }
+        }
+    }
+}
+
+public machine first_symbol_roster_position(
+    symbol: u32,
+    handle_indices: @[u32],
+    handle_gens: @[u32],
+    count: u64,
+    roster_start: u32,
+    roster_gen: u32,
+    live_len: u32
+) -> RosterPosResult {
+    match symbol == 0u32 || live_len == 0u32 || count > handle_indices.length || count > handle_gens.length {
+        true -> RosterPosResult { found: false, position: 0u32 },
+        false -> scan_roster_positions(handle_indices, handle_gens, count, 0u64, roster_start, roster_gen, live_len)
+    }
+}

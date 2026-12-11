@@ -1,3 +1,4 @@
+use super::spelled_declarations::{insert_handle_ordered, remove_handle_ordered};
 use crate::source_state::data::TypeParameter;
 use arena::{Arena, Handle, HandleKeyMap, HandleSpan, RootedArena};
 use std::sync::Arc;
@@ -70,6 +71,9 @@ impl TypeParameterTable {
     pub fn from_rooted_arena(arena: RootedArena<TypeParameter>) -> Self {
         let mut by_symbol: HandleKeyMap<SymbolHandle, Vec<Handle<TypeParameter>>> =
             HandleKeyMap::default();
+        if !arena.is_empty() {
+            by_symbol.reserve(arena.len());
+        }
         for (handle, parameter) in arena.iter() {
             if parameter.symbol.is_valid() {
                 by_symbol.entry(parameter.symbol).or_default().push(handle);
@@ -147,7 +151,7 @@ impl TypeParameterTable {
             if old_symbol.is_valid()
                 && let Some(rows) = map.get_mut(&old_symbol)
             {
-                rows.retain(|&existing| existing != handle);
+                remove_handle_ordered(rows, handle);
                 if rows.is_empty() {
                     map.remove(&old_symbol);
                 }
@@ -169,13 +173,13 @@ impl TypeParameterTable {
         }
         let old_symbol = self.arena.get(handle).symbol;
         let freed = self.arena.free(handle);
-        if freed
-            && old_symbol.is_valid()
-            && let Some(rows) = Arc::make_mut(&mut self.by_symbol).get_mut(&old_symbol)
-        {
-            rows.retain(|&existing| existing != handle);
-            if rows.is_empty() {
-                Arc::make_mut(&mut self.by_symbol).remove(&old_symbol);
+        if freed && old_symbol.is_valid() {
+            let map = Arc::make_mut(&mut self.by_symbol);
+            if let Some(rows) = map.get_mut(&old_symbol) {
+                remove_handle_ordered(rows, handle);
+                if rows.is_empty() {
+                    map.remove(&old_symbol);
+                }
             }
         }
         freed
@@ -186,36 +190,17 @@ impl TypeParameterTable {
     }
 
     fn record_span(&mut self, span: HandleSpan<TypeParameter>) {
-        if span.is_empty()
-            || !self
-                .arena
-                .span_or_empty(span)
-                .iter()
-                .any(|parameter| parameter.symbol.is_valid())
-        {
+        if span.is_empty() {
             return;
         }
-        let map = Arc::make_mut(&mut self.by_symbol);
         for (offset, parameter) in self.arena.span_or_empty(span).iter().enumerate() {
             if parameter.symbol.is_valid() {
                 insert_handle_ordered(
-                    map.entry(parameter.symbol).or_default(),
+                    Arc::make_mut(&mut self.by_symbol)
+                        .entry(parameter.symbol)
+                        .or_default(),
                     span.handle_at(offset as u32),
                 );
-            }
-        }
-    }
-}
-
-fn insert_handle_ordered(rows: &mut Vec<Handle<TypeParameter>>, handle: Handle<TypeParameter>) {
-    match rows.last() {
-        None => rows.push(handle),
-        Some(last) if last.arena_index() < handle.arena_index() => rows.push(handle),
-        Some(_) => {
-            let pos =
-                rows.partition_point(|existing| existing.arena_index() < handle.arena_index());
-            if rows.get(pos) != Some(&handle) {
-                rows.insert(pos, handle);
             }
         }
     }
