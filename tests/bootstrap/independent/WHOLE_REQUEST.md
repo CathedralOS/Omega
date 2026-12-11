@@ -431,6 +431,14 @@ The signature checks and this direct call are ordinary Product operations.
 Selected Test execution also requires specializing and calling the registered
 fixture adapter.
 
+At `64f2adf2a19b`, seven seed evaluator inputs covered the complete
+259-declaration roster across 18 registered requirements. Each input
+preserved the original declarations, package ordinals and dependency edges.
+The production checker resolved all 42 nullary and 217 mutable-parameter
+satisfiers, and the callable signatures of all 17 supplied adapters. Each
+observer returned 42. Running the selected Test bodies through their adapters
+is a separate qualification.
+
 When replaying a hosted Git revision, the adapter reads its explicit package
 and dependency declarations from that same revision. This preserves the
 original package ordinals and edges across later graph changes, including
