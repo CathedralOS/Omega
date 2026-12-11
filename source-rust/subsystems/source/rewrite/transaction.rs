@@ -67,12 +67,20 @@ fn validate_manifest_target_path(path: &Path) -> Result<&str, String> {
 }
 
 fn validate_backup_name(backup_name: &str) -> bool {
-    !backup_name.is_empty()
-        && backup_name != "."
-        && !backup_name.contains("..")
-        && !backup_name
-            .bytes()
-            .any(|byte| matches!(byte, b'/' | b'\\' | b'\t' | b'\n' | b'\r' | b'\0'))
+    let bytes = backup_name.as_bytes();
+    if bytes.is_empty() || bytes == b"." {
+        return false;
+    }
+    let mut previous_was_dot = false;
+    for &byte in bytes {
+        if matches!(byte, b'/' | b'\\' | b'\t' | b'\n' | b'\r' | b'\0')
+            || (previous_was_dot && byte == b'.')
+        {
+            return false;
+        }
+        previous_was_dot = byte == b'.';
+    }
+    true
 }
 
 fn parse_manifest_entry(line: &str) -> Option<(&str, &str)> {

@@ -173,6 +173,60 @@ machine is_header_clause_start(
     }
 }
 
+/// Single-pass line/column lookup scanning only `source[0..min(byte_offset, source.length)]`
+/// with zero `LineStartTable` initialization (used for single-edit plans).
+public machine line_col_at_offset(
+    source: @[u8],
+    byte_offset: u64
+) -> LineColumn
+    reaches none
+{
+    let clamped_offset: u64 = match byte_offset <= source.length {
+        true -> byte_offset,
+        false -> source.length
+    };
+    scan(source, clamped_offset, 0u64, 0u64, 0u64)
+
+    machine scan(
+        source: @[u8],
+        limit: u64,
+        byte_index: u64,
+        newline_count: u64,
+        line_start: u64
+    ) -> LineColumn
+        requires byte_index <= limit && limit <= source.length && line_start <= byte_index && newline_count <= byte_index
+        reaches none
+        terminates by limit - byte_index
+    {
+        transition byte_index < limit {
+            true -> {
+                let next_index: u64 = byte_index + 1u64;
+                transition source[byte_index] == 10u8 {
+                    true -> scan(source, limit, next_index, newline_count + 1u64, next_index),
+                    _ -> scan(source, limit, next_index, newline_count, line_start)
+                }
+            },
+            _ -> {
+                let line_number: u64 = saturating_inc(newline_count);
+                let col_offset: u64 = limit - line_start;
+                let column_number: u64 = saturating_inc(col_offset);
+                LineColumn { line: line_number, column: column_number }
+            }
+        }
+    }
+
+    machine saturating_inc(
+        value: u64
+    ) -> u64
+        reaches none
+    {
+        match value < 18446744073709551615u64 {
+            true -> value + 1u64,
+            false -> 18446744073709551615u64
+        }
+    }
+}
+
 /// Precompute byte start offsets of every line in `source` in one linear pass.
 public machine compute_line_starts(
     source: @[u8],
@@ -1149,17 +1203,42 @@ public machine plan_file_edits(
     transition candidates.length == 0u64 {
         true -> PLAN_OK,
         _ -> {
-            mutable line_starts: LineStartTable;
-            compute_line_starts(source, @mutable line_starts);
-            let plan_status: u8 = process_candidates(source, tokens, @line_starts, candidates, output_table, 0u64);
-            transition plan_status != PLAN_OK {
-                true -> plan_status,
+            // Fast path: single non-call-marker candidate avoids building `LineStartTable`.
+            transition candidates.length == 1u64 && candidates[0u64].target_kind != TARGET_CALL_MARKER {
+                true -> {
+                    let single: RewriteCandidateRow = candidates[0u64];
+                    let resolved: SpanResolveResult = resolve_clause_target(source, tokens, single);
+                    transition resolved.status != PLAN_OK {
+                        true -> resolved.status,
+                        _ -> {
+                            let deletion: ByteSpan = expand_clause_deletion_span(source, resolved.span);
+                            let location: LineColumn = line_col_at_offset(source, resolved.span.start);
+                            insert_planned_edit(
+                                output_table,
+                                PlannedEditRow {
+                                    span: deletion,
+                                    rule: single.rule,
+                                    line: location.line,
+                                    column: location.column
+                                }
+                            )
+                        }
+                    }
+                },
                 _ -> {
-                    let count: u64 = match output_table.edit_count <= MAX_PLANNED_EDITS {
-                        true -> output_table.edit_count,
-                        false -> MAX_PLANNED_EDITS
-                    };
-                    check_non_overlapping(@output_table.edits[0u64..count], 0u64)
+                    mutable line_starts: LineStartTable;
+                    compute_line_starts(source, @mutable line_starts);
+                    let plan_status: u8 = process_candidates(source, tokens, @line_starts, candidates, output_table, 0u64);
+                    transition plan_status != PLAN_OK {
+                        true -> plan_status,
+                        _ -> {
+                            let count: u64 = match output_table.edit_count <= MAX_PLANNED_EDITS {
+                                true -> output_table.edit_count,
+                                false -> MAX_PLANNED_EDITS
+                            };
+                            check_non_overlapping(@output_table.edits[0u64..count], 0u64)
+                        }
+                    }
                 }
             }
         }
@@ -1302,22 +1381,40 @@ public machine apply_deletion_edits(
     ) -> ApplyEditsResult
         requires source_index <= source_end && source_end <= source.length && output_index <= output_buffer.length
         reaches none
-        terminates by source_end - source_index
     {
-        transition source_index < source_end {
+        let byte_count: u64 = source_end - source_index;
+        transition byte_count <= output_buffer.length - output_index {
+            false -> ApplyEditsResult {
+                    status: PLAN_ERR_CAPACITY_EXCEEDED,
+                    written_length: output_index
+                },
             true -> {
-                transition output_index < output_buffer.length {
-                    false -> ApplyEditsResult {
-                            status: PLAN_ERR_CAPACITY_EXCEEDED,
-                            written_length: output_index
-                        },
-                    true -> {
-                        output_buffer[output_index] = source[source_index];
-                        copy_range(source, output_buffer, source_index + 1u64, source_end, output_index + 1u64)
-                    }
+                copy_checked(source, output_buffer, source_index, output_index, byte_count, 0u64);
+                ApplyEditsResult { status: PLAN_OK, written_length: output_index + byte_count }
+            }
+        }
+
+        machine copy_checked(
+            source: @[u8],
+            output_buffer: @mutable [u8],
+            src_base: u64,
+            dst_base: u64,
+            count: u64,
+            offset: u64
+        )
+            requires offset <= count && src_base <= source.length && count <= source.length - src_base
+            requires dst_base <= output_buffer.length && count <= output_buffer.length - dst_base
+            reaches none
+            terminates by count - offset
+        {
+            transition offset < count {
+                true -> {
+                    output_buffer[dst_base + offset] = source[src_base + offset];
+                    copy_checked(source, output_buffer, src_base, dst_base, count, offset + 1u64)
+                },
+                _ -> {
                 }
-            },
-            _ -> ApplyEditsResult { status: PLAN_OK, written_length: output_index }
+            }
         }
     }
 
