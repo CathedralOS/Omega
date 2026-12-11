@@ -6,7 +6,8 @@ use super::live_positions::{DeadTailCutoff, DescriptorStart, LocationsByPosition
 use super::{DescriptorFlowStep, DescriptorLocation, DescriptorPosition};
 use arena::BuildIndexHasher;
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::hash::BuildHasher;
 
 pub(super) fn transported_locations(
     steps: &BTreeMap<DescriptorPosition, DescriptorFlowStep>,
@@ -318,58 +319,197 @@ impl CompactLocations {
     }
 }
 
+const SMALL_LOC_LINEAR_LIMIT: usize = 8;
+const LOCATION_TABLE_INITIAL_CAPACITY: usize = 32;
+const EMPTY_LOCATION_BUCKET: u32 = u32::MAX;
+
 #[inline]
-fn intern_transport_loc(
-    locs: &mut Vec<DescriptorLocation>,
-    loc_root_bits: &mut Vec<u64>,
-    loc_ids: &mut HashMap<DescriptorLocation, u32, BuildIndexHasher>,
-    loc: DescriptorLocation,
-) -> u32 {
-    if locs.len() <= 8 {
-        if let Some(id) = locs.iter().position(|existing| existing == &loc) {
-            return id as u32;
-        }
-        let id = locs.len() as u32;
-        loc_root_bits.push(root_bit(loc.root));
-        locs.push(loc);
-        if locs.len() > 8 {
-            for (i, existing) in locs.iter().enumerate() {
-                loc_ids.insert(existing.clone(), i as u32);
-            }
-        }
-        return id;
-    }
-    if let Some(&id) = loc_ids.get(&loc) {
-        return id;
-    }
-    let id = locs.len() as u32;
-    loc_root_bits.push(root_bit(loc.root));
-    locs.push(loc.clone());
-    loc_ids.insert(loc, id);
-    id
+fn hash_transport_loc(location: &DescriptorLocation) -> u64 {
+    BuildIndexHasher.hash_one(location)
 }
 
 #[inline]
-fn lookup_transport_loc(
-    locs: &[DescriptorLocation],
-    loc_ids: &HashMap<DescriptorLocation, u32, BuildIndexHasher>,
-    loc: &DescriptorLocation,
-) -> Option<u32> {
-    if locs.len() <= 8 {
-        locs.iter()
-            .position(|existing| existing == loc)
-            .map(|id| id as u32)
-    } else {
-        loc_ids.get(loc).copied()
+fn transport_bucket_slot(hash: u64, mask: usize) -> usize {
+    let mixed = hash.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    ((mixed ^ (mixed >> 32)) as usize) & mask
+}
+
+type OverflowLocations = Vec<(DescriptorPosition, LocSet)>;
+
+#[inline]
+fn overflow_entry_mut(
+    overflow: &mut OverflowLocations,
+    position: DescriptorPosition,
+) -> &mut LocSet {
+    match overflow.binary_search_by_key(&position, |&(pos, _)| pos) {
+        Ok(idx) => &mut overflow[idx].1,
+        Err(idx) => {
+            overflow.insert(idx, (position, LocSet::EMPTY));
+            &mut overflow[idx].1
+        }
+    }
+}
+
+struct TransportLocTable {
+    locs: Vec<DescriptorLocation>,
+    loc_root_bits: Vec<u64>,
+    loc_hashes: Vec<u64>,
+    loc_buckets: Vec<u32>,
+    loc_table_active: bool,
+}
+
+impl TransportLocTable {
+    fn new() -> Self {
+        Self {
+            locs: Vec::new(),
+            loc_root_bits: Vec::new(),
+            loc_hashes: Vec::new(),
+            loc_buckets: Vec::new(),
+            loc_table_active: false,
+        }
+    }
+
+    fn reset(&mut self) {
+        self.locs.clear();
+        self.loc_root_bits.clear();
+        self.loc_hashes.clear();
+        if self.loc_table_active {
+            self.loc_buckets.fill(EMPTY_LOCATION_BUCKET);
+            self.loc_table_active = false;
+        }
+    }
+
+    fn release_oversized(&mut self) {
+        self.reset();
+        if self.locs.capacity() > 16_384 {
+            self.locs = Vec::new();
+            self.loc_root_bits = Vec::new();
+            self.loc_hashes = Vec::new();
+        }
+        if self.loc_buckets.capacity() > 16_384 {
+            self.loc_buckets = Vec::new();
+            self.loc_table_active = false;
+        }
+    }
+
+    fn grow_buckets(&mut self, new_capacity: usize) {
+        debug_assert!(new_capacity.is_power_of_two());
+        let mut new_buckets = vec![EMPTY_LOCATION_BUCKET; new_capacity];
+        let mask = new_capacity - 1;
+        for (location_index, &hash) in self.loc_hashes.iter().enumerate() {
+            let mut bucket_index = transport_bucket_slot(hash, mask);
+            while new_buckets[bucket_index] != EMPTY_LOCATION_BUCKET {
+                bucket_index = (bucket_index + 1) & mask;
+            }
+            new_buckets[bucket_index] = location_index as u32;
+        }
+        self.loc_buckets = new_buckets;
+        self.loc_table_active = true;
+    }
+
+    fn activate_table(&mut self) {
+        self.loc_hashes.clear();
+        self.loc_hashes.reserve(self.locs.len());
+        for existing in &self.locs {
+            self.loc_hashes.push(hash_transport_loc(existing));
+        }
+        let needed_capacity = (self.locs.len() * 2)
+            .next_power_of_two()
+            .max(LOCATION_TABLE_INITIAL_CAPACITY);
+        if self.loc_buckets.len() >= needed_capacity {
+            self.loc_buckets.fill(EMPTY_LOCATION_BUCKET);
+            let mask = self.loc_buckets.len() - 1;
+            for (location_index, &hash) in self.loc_hashes.iter().enumerate() {
+                let mut bucket_index = transport_bucket_slot(hash, mask);
+                while self.loc_buckets[bucket_index] != EMPTY_LOCATION_BUCKET {
+                    bucket_index = (bucket_index + 1) & mask;
+                }
+                self.loc_buckets[bucket_index] = location_index as u32;
+            }
+            self.loc_table_active = true;
+        } else {
+            self.grow_buckets(needed_capacity);
+        }
+    }
+
+    fn find_bucket(&mut self, location: &DescriptorLocation) -> Result<u32, (u64, usize)> {
+        if (self.locs.len() + 1) * 2 > self.loc_buckets.len() {
+            let new_capacity = (self.loc_buckets.len() * 2).max(LOCATION_TABLE_INITIAL_CAPACITY);
+            self.grow_buckets(new_capacity);
+        }
+        let hash = hash_transport_loc(location);
+        let mask = self.loc_buckets.len() - 1;
+        let mut bucket_index = transport_bucket_slot(hash, mask);
+        loop {
+            let slot = self.loc_buckets[bucket_index];
+            if slot == EMPTY_LOCATION_BUCKET {
+                return Err((hash, bucket_index));
+            }
+            let entry_index = slot as usize;
+            if self.loc_hashes[entry_index] == hash && self.locs[entry_index] == *location {
+                return Ok(slot);
+            }
+            bucket_index = (bucket_index + 1) & mask;
+        }
+    }
+
+    #[inline]
+    fn intern(&mut self, loc: DescriptorLocation) -> u32 {
+        if !self.loc_table_active {
+            if let Some(id) = self.locs.iter().position(|existing| existing == &loc) {
+                return id as u32;
+            }
+            let id = self.locs.len() as u32;
+            self.loc_root_bits.push(root_bit(loc.root));
+            self.locs.push(loc);
+            if self.locs.len() > SMALL_LOC_LINEAR_LIMIT {
+                self.activate_table();
+            }
+            return id;
+        }
+        match self.find_bucket(&loc) {
+            Ok(existing_id) => existing_id,
+            Err((hash, bucket_index)) => {
+                let id = self.locs.len() as u32;
+                self.loc_root_bits.push(root_bit(loc.root));
+                self.loc_hashes.push(hash);
+                self.locs.push(loc);
+                self.loc_buckets[bucket_index] = id;
+                id
+            }
+        }
+    }
+
+    #[inline]
+    fn lookup(&self, loc: &DescriptorLocation) -> Option<u32> {
+        if !self.loc_table_active {
+            return self
+                .locs
+                .iter()
+                .position(|existing| existing == loc)
+                .map(|id| id as u32);
+        }
+        let hash = hash_transport_loc(loc);
+        let mask = self.loc_buckets.len() - 1;
+        let mut bucket_index = transport_bucket_slot(hash, mask);
+        loop {
+            let slot = self.loc_buckets[bucket_index];
+            if slot == EMPTY_LOCATION_BUCKET {
+                return None;
+            }
+            let entry_index = slot as usize;
+            if self.loc_hashes[entry_index] == hash && self.locs[entry_index] == *loc {
+                return Some(slot);
+            }
+            bucket_index = (bucket_index + 1) & mask;
+        }
     }
 }
 
 struct TransportScratch {
     pos_count: usize,
     stamp: u32,
-    locs: Vec<DescriptorLocation>,
-    loc_root_bits: Vec<u64>,
-    loc_ids: HashMap<DescriptorLocation, u32, BuildIndexHasher>,
+    loc_table: TransportLocTable,
     established: Vec<LocSet>,
     established_stamp: Vec<u32>,
     touched: Vec<u32>,
@@ -384,9 +524,7 @@ impl TransportScratch {
         Self {
             pos_count: 0,
             stamp: 0,
-            locs: Vec::new(),
-            loc_root_bits: Vec::new(),
-            loc_ids: HashMap::with_hasher(BuildIndexHasher),
+            loc_table: TransportLocTable::new(),
             established: Vec::new(),
             established_stamp: Vec::new(),
             touched: Vec::new(),
@@ -398,9 +536,7 @@ impl TransportScratch {
     }
 
     fn reset(&mut self, pos_count: usize) {
-        self.locs.clear();
-        self.loc_root_bits.clear();
-        self.loc_ids.clear();
+        self.loc_table.reset();
         self.touched.clear();
         self.must_seeds.clear();
         self.candidates.clear();
@@ -428,15 +564,8 @@ impl TransportScratch {
     }
 
     fn release_oversized(&mut self) {
-        self.locs.clear();
-        self.loc_root_bits.clear();
-        self.loc_ids.clear();
+        self.loc_table.release_oversized();
         self.candidates.clear();
-        if self.locs.capacity() > 16_384 {
-            self.locs = Vec::new();
-            self.loc_root_bits = Vec::new();
-            self.loc_ids = HashMap::with_hasher(BuildIndexHasher);
-        }
         if self.established.capacity() > 16_384 {
             self.pos_count = 0;
             self.stamp = 0;
@@ -499,9 +628,7 @@ fn transport_authority_mask(
     index: &FlowPredecessors<'_>,
     pos_idx: usize,
     before: &LocSet,
-    locs: &mut Vec<DescriptorLocation>,
-    loc_root_bits: &mut Vec<u64>,
-    loc_ids: &mut HashMap<DescriptorLocation, u32, BuildIndexHasher>,
+    loc_table: &mut TransportLocTable,
     candidates: &mut Vec<DescriptorLocation>,
     def_root_mask: u64,
     deriv_root_mask: u64,
@@ -512,10 +639,10 @@ fn transport_authority_mask(
         before.clone()
     } else {
         before.filter_bits(|id| {
-            if (def_root_mask & loc_root_bits[id as usize]) == 0 {
+            if (def_root_mask & loc_table.loc_root_bits[id as usize]) == 0 {
                 return true;
             }
-            let location = &locs[id as usize];
+            let location = &loc_table.locs[id as usize];
             !index.step_any_def_conflicts(pos_idx, location, invalidate_containers)
         })
     };
@@ -524,10 +651,10 @@ fn transport_authority_mask(
     }
     candidates.clear();
     before.for_each_bit(|id| {
-        if (deriv_root_mask & loc_root_bits[id as usize]) == 0 {
+        if (deriv_root_mask & loc_table.loc_root_bits[id as usize]) == 0 {
             return;
         }
-        let location = &locs[id as usize];
+        let location = &loc_table.locs[id as usize];
         index.step_for_each_auth_from(pos_idx, location, |source, destination| {
             if let Some(derived) = location.transported(source, destination) {
                 candidates.push(derived);
@@ -539,7 +666,7 @@ fn transport_authority_mask(
         // whose `source` is present in `before`, so the existential `may`
         // condition is already satisfied without re-scanning `derivations`.
         for candidate in candidates.drain(..) {
-            let id = intern_transport_loc(locs, loc_root_bits, loc_ids, candidate);
+            let id = loc_table.intern(candidate);
             after.insert(id);
         }
         return after;
@@ -554,8 +681,7 @@ fn transport_authority_mask(
         index.step_for_each_auth_to(pos_idx, &candidate, |source, destination| {
             if let Some(src) = candidate.transported(destination, source) {
                 any_source = true;
-                let present =
-                    lookup_transport_loc(locs, loc_ids, &src).is_some_and(|id| before.contains(id));
+                let present = loc_table.lookup(&src).is_some_and(|id| before.contains(id));
                 if !present {
                     ok = false;
                     return false;
@@ -564,7 +690,7 @@ fn transport_authority_mask(
             true
         });
         if any_source && ok {
-            let id = intern_transport_loc(locs, loc_root_bits, loc_ids, candidate);
+            let id = loc_table.intern(candidate);
             after.insert(id);
         }
     }
@@ -573,7 +699,7 @@ fn transport_authority_mask(
 
 fn snapshot_compact_loc_sets(
     scratch: &TransportScratch,
-    overflow: &BTreeMap<DescriptorPosition, LocSet>,
+    overflow: &OverflowLocations,
 ) -> CompactLocations {
     let mut by_pos = Vec::with_capacity(scratch.touched.len());
     for &pos_idx in &scratch.touched {
@@ -586,13 +712,13 @@ fn snapshot_compact_loc_sets(
         by_pos.sort_unstable_by_key(|&(pos_idx, _)| pos_idx);
     }
     let mut ov = Vec::with_capacity(overflow.len());
-    for (&pos, set) in overflow {
+    for (pos, set) in overflow {
         if !set.is_empty() {
-            ov.push((pos, set.clone()));
+            ov.push((*pos, set.clone()));
         }
     }
     CompactLocations {
-        locs: scratch.locs.clone(),
+        locs: scratch.loc_table.locs.clone(),
         by_pos,
         overflow: ov,
     }
@@ -600,7 +726,7 @@ fn snapshot_compact_loc_sets(
 
 fn take_compact_loc_sets(
     scratch: &mut TransportScratch,
-    overflow: BTreeMap<DescriptorPosition, LocSet>,
+    mut overflow: OverflowLocations,
 ) -> CompactLocations {
     let mut by_pos = Vec::with_capacity(scratch.touched.len());
     for &pos_idx in &scratch.touched {
@@ -612,17 +738,12 @@ fn take_compact_loc_sets(
     if by_pos.len() > 1 {
         by_pos.sort_unstable_by_key(|&(pos_idx, _)| pos_idx);
     }
-    let mut ov = Vec::with_capacity(overflow.len());
-    for (pos, set) in overflow {
-        if !set.is_empty() {
-            ov.push((pos, set));
-        }
-    }
-    let locs = std::mem::take(&mut scratch.locs);
+    overflow.retain(|(_, set)| !set.is_empty());
+    let locs = std::mem::take(&mut scratch.loc_table.locs);
     CompactLocations {
         locs,
         by_pos,
-        overflow: ov,
+        overflow,
     }
 }
 
@@ -680,7 +801,7 @@ pub(super) fn transported_locations_compact_with_predecessors(
 fn materialize_loc_sets(
     index: &FlowPredecessors<'_>,
     scratch: &TransportScratch,
-    overflow: &BTreeMap<DescriptorPosition, LocSet>,
+    overflow: &OverflowLocations,
     steps: &BTreeMap<DescriptorPosition, DescriptorFlowStep>,
     pad_empty_positions: bool,
 ) -> LocationsByPosition {
@@ -690,13 +811,13 @@ fn materialize_loc_sets(
         if !set.is_empty() {
             out.insert(
                 index.positions[pos_idx as usize],
-                set.to_btree_set(&scratch.locs),
+                set.to_btree_set(&scratch.loc_table.locs),
             );
         }
     }
-    for (&pos, set) in overflow {
+    for (pos, set) in overflow {
         if !set.is_empty() {
-            out.insert(pos, set.to_btree_set(&scratch.locs));
+            out.insert(*pos, set.to_btree_set(&scratch.loc_table.locs));
         }
     }
     if pad_empty_positions {
@@ -782,23 +903,18 @@ fn run_forward_may_pass(
     descriptor: &DescriptorLocation,
     start: DescriptorStart,
     invalidate_containers: bool,
-) -> (u32, Option<u32>, bool, BTreeMap<DescriptorPosition, LocSet>) {
+) -> (u32, Option<u32>, bool, OverflowLocations) {
     let pos_count = index.positions.len();
     scratch.reset(pos_count);
-    let desc_id = intern_transport_loc(
-        &mut scratch.locs,
-        &mut scratch.loc_root_bits,
-        &mut scratch.loc_ids,
-        descriptor.clone(),
-    );
+    let desc_id = scratch.loc_table.intern(descriptor.clone());
 
-    let mut overflow: BTreeMap<DescriptorPosition, LocSet> = BTreeMap::new();
+    let mut overflow = OverflowLocations::new();
     let birth_idx = index.position_index(birth);
     if start == DescriptorStart::AtEntry {
         if let Some(bi) = birth_idx {
             scratch.established_mut(bi).insert(desc_id);
         } else {
-            overflow.entry(birth).or_default().insert(desc_id);
+            overflow_entry_mut(&mut overflow, birth).insert(desc_id);
         }
     }
 
@@ -834,7 +950,7 @@ fn run_forward_may_pass(
         } else if let LocSet::Small(bits) = *before
             && bits.is_power_of_two()
             && ((masks.definitions | masks.authority_derivations)
-                & scratch.loc_root_bits[bits.trailing_zeros() as usize])
+                & scratch.loc_table.loc_root_bits[bits.trailing_zeros() as usize])
                 == 0
         {
             LocSet::Small(bits)
@@ -843,9 +959,7 @@ fn run_forward_may_pass(
                 index,
                 pos_idx as usize,
                 before,
-                &mut scratch.locs,
-                &mut scratch.loc_root_bits,
-                &mut scratch.loc_ids,
+                &mut scratch.loc_table,
                 &mut scratch.candidates,
                 masks.definitions,
                 masks.authority_derivations,
@@ -876,7 +990,7 @@ fn run_forward_may_pass(
                 }
                 let kept = if let Some(cutoff) = cutoff {
                     let filtered = after.filter_bits(|id| {
-                        !cutoff.stops_after(scratch.locs[id as usize].root, position)
+                        !cutoff.stops_after(scratch.loc_table.locs[id as usize].root, position)
                     });
                     if filtered.is_empty() {
                         continue;
@@ -897,7 +1011,7 @@ fn run_forward_may_pass(
                         scratch.worklist.push_back(target_idx);
                     }
                 } else {
-                    overflow.entry(edge.target).or_default().union_with(&kept);
+                    overflow_entry_mut(&mut overflow, edge.target).union_with(&kept);
                 }
                 continue;
             }
@@ -912,7 +1026,7 @@ fn run_forward_may_pass(
             } else {
                 let filtered = if let Some(cutoff) = cutoff {
                     after.filter_bits(|id| {
-                        !cutoff.stops_after(scratch.locs[id as usize].root, position)
+                        !cutoff.stops_after(scratch.loc_table.locs[id as usize].root, position)
                     })
                 } else {
                     after.clone()
@@ -920,16 +1034,11 @@ fn run_forward_may_pass(
                 if filtered.is_empty() {
                     LocSet::EMPTY
                 } else {
-                    let set = filtered.to_btree_set(&scratch.locs);
+                    let set = filtered.to_btree_set(&scratch.loc_table.locs);
                     let moved = edge.transport_locations(&set, invalidate_containers, true);
                     let mut mask = LocSet::EMPTY;
                     for loc in moved {
-                        let id = intern_transport_loc(
-                            &mut scratch.locs,
-                            &mut scratch.loc_root_bits,
-                            &mut scratch.loc_ids,
-                            loc,
-                        );
+                        let id = scratch.loc_table.intern(loc);
                         mask.insert(id);
                     }
                     mask
@@ -953,10 +1062,7 @@ fn run_forward_may_pass(
                     scratch.worklist.push_back(target_idx);
                 }
             } else {
-                overflow
-                    .entry(edge.target)
-                    .or_default()
-                    .union_with(&transported);
+                overflow_entry_mut(&mut overflow, edge.target).union_with(&transported);
             }
         }
     }
@@ -1015,7 +1121,7 @@ fn run_must_refinement_pass(
                 } else if let LocSet::Small(bits) = *before
                     && bits.is_power_of_two()
                     && ((masks.definitions | masks.authority_derivations)
-                        & scratch.loc_root_bits[bits.trailing_zeros() as usize])
+                        & scratch.loc_table.loc_root_bits[bits.trailing_zeros() as usize])
                         == 0
                 {
                     LocSet::Small(bits)
@@ -1024,9 +1130,7 @@ fn run_must_refinement_pass(
                         index,
                         pred_idx as usize,
                         before,
-                        &mut scratch.locs,
-                        &mut scratch.loc_root_bits,
-                        &mut scratch.loc_ids,
+                        &mut scratch.loc_table,
                         &mut scratch.candidates,
                         masks.definitions,
                         masks.authority_derivations,
@@ -1042,7 +1146,7 @@ fn run_must_refinement_pass(
                 } else if edge.is_plain_fallthrough() {
                     if let Some(cutoff) = cutoff {
                         after.filter_bits(|id| {
-                            !cutoff.stops_after(scratch.locs[id as usize].root, pred_pos)
+                            !cutoff.stops_after(scratch.loc_table.locs[id as usize].root, pred_pos)
                         })
                     } else {
                         after
@@ -1050,7 +1154,7 @@ fn run_must_refinement_pass(
                 } else {
                     let filtered = if let Some(cutoff) = cutoff {
                         after.filter_bits(|id| {
-                            !cutoff.stops_after(scratch.locs[id as usize].root, pred_pos)
+                            !cutoff.stops_after(scratch.loc_table.locs[id as usize].root, pred_pos)
                         })
                     } else {
                         after
@@ -1058,16 +1162,11 @@ fn run_must_refinement_pass(
                     if filtered.is_empty() {
                         LocSet::EMPTY
                     } else {
-                        let set = filtered.to_btree_set(&scratch.locs);
+                        let set = filtered.to_btree_set(&scratch.loc_table.locs);
                         let moved = edge.transport_locations(&set, invalidate_containers, false);
                         let mut mask = LocSet::EMPTY;
                         for loc in moved {
-                            let id = intern_transport_loc(
-                                &mut scratch.locs,
-                                &mut scratch.loc_root_bits,
-                                &mut scratch.loc_ids,
-                                loc,
-                            );
+                            let id = scratch.loc_table.intern(loc);
                             mask.insert(id);
                         }
                         mask
@@ -1221,14 +1320,18 @@ pub(super) fn transport_authority<'locations>(
         }
         return after;
     }
-    let candidates = before
+    let mut candidates = before
         .iter()
         .flat_map(|location| {
             derivations
                 .clone()
                 .filter_map(move |(source, destination)| location.transported(source, destination))
         })
-        .collect::<BTreeSet<_>>();
+        .collect::<Vec<_>>();
+    if candidates.len() > 1 {
+        candidates.sort_unstable();
+        candidates.dedup();
+    }
     for candidate in candidates {
         let mut any_source = false;
         let mut all_present = true;

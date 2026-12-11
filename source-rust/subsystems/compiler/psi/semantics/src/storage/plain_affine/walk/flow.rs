@@ -129,16 +129,14 @@ impl<'a> Analysis<'a> {
                 .ok_or(Error::unsupported(
                     "a captured home has no exact inline region",
                 ))?;
-            let live: Vec<_> = descriptor_residence_live_positions(
+            let live = descriptor_residence_live_positions(
                 &flow,
                 &rules,
                 birth,
                 &source,
                 at_entry,
                 |at, _: &DescriptorLocation| dispositions.binary_search(&at).is_ok(),
-            )
-            .into_iter()
-            .collect();
+            );
             if residences[raw].is_empty() {
                 residence_places.push(raw);
             }

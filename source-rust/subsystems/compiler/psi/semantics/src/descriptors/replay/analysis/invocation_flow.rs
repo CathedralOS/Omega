@@ -536,9 +536,7 @@ impl<'a> DescriptorAnalysis<'a> {
                         None => return Err(incomplete_step()),
                     };
                     if !is_view {
-                        rules
-                            .captures
-                            .insert((position, pair.0.clone(), pair.1.clone()));
+                        rules.insert_capture(position, pair.0.clone(), pair.1.clone());
                     }
                 }
                 step.derivations.push(pair.clone());

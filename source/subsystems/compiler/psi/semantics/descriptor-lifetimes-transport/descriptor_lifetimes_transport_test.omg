@@ -1,5 +1,6 @@
-use loc_set_and_arrivals.omg as lsa;
 use authority_transport.omg as at;
+use flat_interner_and_overflow.omg as fio;
+use loc_set_and_arrivals.omg as lsa;
 
 public trait DescriptorLifetimesTransportTests {
     machine run()
@@ -157,4 +158,76 @@ public machine test_occurrence_key_and_backward_liveness()
     };
     let live: u64 = |at|::backward_mark_live(g, 4u64);
     assert_true(live == 7u64);
+}
+
+public machine test_flat_transport_loc_table_overflow_and_captures()
+    satisfies DescriptorLifetimesTransportTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable locs: |fio|::FlatTransportLocTable;
+    let k0: |fio|::TransportLocKey = |fio|::TransportLocKey { root: 1u64, field: 0u64 };
+    let k1: |fio|::TransportLocKey = |fio|::TransportLocKey { root: 1u64, field: 1u64 };
+    let k2: |fio|::TransportLocKey = |fio|::TransportLocKey { root: 2u64, field: 0u64 };
+    let k3: |fio|::TransportLocKey = |fio|::TransportLocKey { root: 3u64, field: 2u64 };
+    let k4: |fio|::TransportLocKey = |fio|::TransportLocKey { root: 4u64, field: 0u64 };
+    let k5: |fio|::TransportLocKey = |fio|::TransportLocKey { root: 5u64, field: 1u64 };
+    let k6: |fio|::TransportLocKey = |fio|::TransportLocKey { root: 6u64, field: 0u64 };
+    let k7: |fio|::TransportLocKey = |fio|::TransportLocKey { root: 7u64, field: 3u64 };
+    let k8: |fio|::TransportLocKey = |fio|::TransportLocKey { root: 8u64, field: 0u64 };
+    let k9: |fio|::TransportLocKey = |fio|::TransportLocKey { root: 9u64, field: 4u64 };
+    let k_missing: |fio|::TransportLocKey = |fio|::TransportLocKey { root: 99u64, field: 7u64 };
+
+    // Linear mode (<= 8 entries) + dedup
+    let r0: |fio|::LocLookupResult = |fio|::loc_table_intern(@mutable locs, k0);
+    let r0_dup: |fio|::LocLookupResult = |fio|::loc_table_intern(@mutable locs, k0);
+    assert_true(r0.found && r0.id == 0u64 && r0_dup.found && r0_dup.id == 0u64);
+    assert_true(!locs.table_active);
+    _ = |fio|::loc_table_intern(@mutable locs, k1);
+    _ = |fio|::loc_table_intern(@mutable locs, k2);
+    _ = |fio|::loc_table_intern(@mutable locs, k3);
+    _ = |fio|::loc_table_intern(@mutable locs, k4);
+    _ = |fio|::loc_table_intern(@mutable locs, k5);
+    _ = |fio|::loc_table_intern(@mutable locs, k6);
+    _ = |fio|::loc_table_intern(@mutable locs, k7);
+    assert_true(locs.len == 8u64 && (!locs.table_active));
+
+    // 9th distinct entry activates open-addressing hash slab; 10th inserts via hash slab
+    let r8: |fio|::LocLookupResult = |fio|::loc_table_intern(@mutable locs, k8);
+    assert_true(r8.found && r8.id == 8u64 && locs.table_active);
+    let r9: |fio|::LocLookupResult = |fio|::loc_table_intern(@mutable locs, k9);
+    let r9_dup: |fio|::LocLookupResult = |fio|::loc_table_intern(@mutable locs, k9);
+    assert_true(r9.found && r9.id == 9u64 && r9_dup.found && r9_dup.id == 9u64);
+    assert_true(locs.len == 10u64);
+
+    let lk3: |fio|::LocLookupResult = |fio|::loc_table_lookup(@locs, k3);
+    let lk9: |fio|::LocLookupResult = |fio|::loc_table_lookup(@locs, k9);
+    let lk_miss: |fio|::LocLookupResult = |fio|::loc_table_lookup(@locs, k_missing);
+    assert_true(lk3.found && lk3.id == 3u64);
+    assert_true(lk9.found && lk9.id == 9u64);
+    assert_true(!lk_miss.found);
+
+    // FlatOverflowTable: out-of-order inserts, union mask on duplicate position, miss = 0
+    mutable ov: |fio|::FlatOverflowTable;
+    assert_true(|fio|::overflow_union_mask(@mutable ov, 3u64, 2u64, 4u64));
+    assert_true(|fio|::overflow_union_mask(@mutable ov, 1u64, 5u64, 1u64));
+    assert_true(|fio|::overflow_union_mask(@mutable ov, 1u64, 5u64, 2u64));
+    assert_true(ov.len == 2u64);
+    assert_true(ov.entries[0u64].block == 1u64 && ov.entries[0u64].ordinal == 5u64);
+    assert_true(|fio|::overflow_get_mask(ov, 1u64, 5u64) == 3u64);
+    assert_true(|fio|::overflow_get_mask(ov, 3u64, 2u64) == 4u64);
+    assert_true(|fio|::overflow_get_mask(ov, 2u64, 0u64) == 0u64);
+
+    // FlatResidenceCaptureTable: sorted insert, dedup, positive/negative contains
+    mutable caps: |fio|::FlatResidenceCaptureTable;
+    let c1: |fio|::ResidenceCaptureKey = |fio|::ResidenceCaptureKey { position: 2u64, source_id: 5u64, dest_id: 9u64 };
+    let c2: |fio|::ResidenceCaptureKey = |fio|::ResidenceCaptureKey { position: 1u64, source_id: 3u64, dest_id: 4u64 };
+    let c_miss: |fio|::ResidenceCaptureKey = |fio|::ResidenceCaptureKey { position: 2u64, source_id: 5u64, dest_id: 10u64 };
+    assert_true(|fio|::residence_capture_insert(@mutable caps, c1));
+    assert_true(|fio|::residence_capture_insert(@mutable caps, c2));
+    assert_true(|fio|::residence_capture_insert(@mutable caps, c1));
+    assert_true(caps.len == 2u64);
+    assert_true(|fio|::residence_capture_contains(caps, c1));
+    assert_true(|fio|::residence_capture_contains(caps, c2));
+    assert_true(!|fio|::residence_capture_contains(caps, c_miss));
 }

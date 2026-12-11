@@ -1,0 +1,533 @@
+// 1:1 Omega port of:
+// - `TransportLocTable` (zero-clone linear fast-path `<= 8` + open-addressing
+//   hash slab `> 8` for interning and lookup) and flat sorted
+//   `OverflowLocations` from `descriptors/descriptor_lifetimes/transport.rs`,
+// - `DescriptorResidenceRules` (`insert_capture`, zero-clone `contains_capture`)
+//   from `descriptors/descriptor_lifetimes/residences.rs`.
+
+public const LOC_LINEAR_LIMIT: u64 = 8u64;
+public const LOC_MAX_ENTRIES: u64 = 16u64;
+public const LOC_BUCKET_CAP: u64 = 32u64;
+public const LOC_EMPTY_BUCKET: u64 = 4294967295u64;
+
+public data TransportLocKey [copy] {
+    root: u64;
+    field: u64;
+}
+
+machine loc_key_eq(
+    a: TransportLocKey,
+    b: TransportLocKey
+) -> bool {
+    a.root == b.root && a.field == b.field
+}
+
+machine loc_key_hash(
+    k: TransportLocKey
+) -> u64 {
+    let f_low: u64 = k.field & 1048575u64;
+    let a: u64 = k.root ^ (f_low << 5u64) ^ (k.field >> 3u64);
+    a ^ (a >> 16u64) ^ (a >> 7u64)
+}
+
+public data FlatTransportLocTable [copy] {
+    locs: [TransportLocKey; 16];
+    hashes: [u64; 16];
+    len: u64;
+    buckets: [u64; 32];
+    table_active: bool;
+}
+
+public data LocLookupResult [copy] {
+    found: bool;
+    id: u64;
+}
+
+machine linear_find_loc(
+    locs: @[TransportLocKey],
+    idx: u64,
+    key: TransportLocKey
+) -> LocLookupResult
+    requires idx <= locs.length
+    reaches none
+    terminates by locs.length - idx
+{
+    transition (idx < locs.length) {
+        false -> LocLookupResult { found: false, id: 0u64 },
+        true -> {
+            transition (loc_key_eq(locs[idx], key)) {
+                true -> LocLookupResult { found: true, id: idx },
+                false -> linear_find_loc(locs, idx + 1u64, key)
+            }
+        }
+    }
+}
+
+machine clear_buckets(
+    tbl: @mutable FlatTransportLocTable,
+    idx: u64
+)
+    requires idx <= LOC_BUCKET_CAP
+    reaches none
+    terminates by LOC_BUCKET_CAP - idx
+{
+    transition (idx < LOC_BUCKET_CAP) {
+        false -> {
+        },
+        true -> {
+            tbl.buckets[idx] = LOC_EMPTY_BUCKET;
+            clear_buckets(tbl, idx + 1u64)
+        }
+    }
+}
+
+machine probe_insert_bucket(
+    tbl: @mutable FlatTransportLocTable,
+    slot: u64,
+    steps_left: u64,
+    entry_id: u64
+) -> bool
+    requires slot < LOC_BUCKET_CAP
+    reaches none
+    terminates by steps_left
+{
+    transition (steps_left == 0u64) {
+        true -> false,
+        false -> {
+            transition (tbl.buckets[slot] == LOC_EMPTY_BUCKET) {
+                true -> {
+                    tbl.buckets[slot] = entry_id;
+                    true
+                },
+                false -> probe_insert_bucket(tbl, (slot + 1u64) & 31u64, steps_left - 1u64, entry_id)
+            }
+        }
+    }
+}
+
+machine populate_buckets_loop(
+    tbl: @mutable FlatTransportLocTable,
+    idx: u64,
+    len: u64
+)
+    requires len <= LOC_MAX_ENTRIES && idx <= len
+    reaches none
+    terminates by len - idx
+{
+    transition (idx < len) {
+        false -> {
+        },
+        true -> {
+            let h: u64 = loc_key_hash(tbl.locs[idx]);
+            tbl.hashes[idx] = h;
+            let slot: u64 = h & 31u64;
+            _ = probe_insert_bucket(tbl, slot, LOC_BUCKET_CAP, idx);
+            populate_buckets_loop(tbl, idx + 1u64, len)
+        }
+    }
+}
+
+machine activate_loc_table(
+    tbl: @mutable FlatTransportLocTable
+) {
+    let len: u64 = tbl.len;
+    transition (len <= LOC_MAX_ENTRIES) {
+        false -> {
+        },
+        true -> {
+            clear_buckets(tbl, 0u64);
+            populate_buckets_loop(tbl, 0u64, len);
+            tbl.table_active = true;
+        }
+    }
+}
+
+public data BucketProbeResult [copy] {
+    found: bool;
+    id: u64;
+    empty_slot: u64;
+    has_empty: bool;
+}
+
+machine probe_lookup(
+    tbl: @FlatTransportLocTable,
+    key: TransportLocKey,
+    h: u64,
+    slot: u64,
+    steps_left: u64
+) -> BucketProbeResult
+    requires slot < LOC_BUCKET_CAP
+    reaches none
+    terminates by steps_left
+{
+    transition (steps_left == 0u64) {
+        true -> BucketProbeResult { found: false, id: 0u64, empty_slot: 0u64, has_empty: false },
+        false -> {
+            let entry: u64 = tbl.buckets[slot];
+            transition (entry == LOC_EMPTY_BUCKET) {
+                true -> BucketProbeResult { found: false, id: 0u64, empty_slot: slot, has_empty: true },
+                false -> {
+                    transition (entry < LOC_MAX_ENTRIES) {
+                        true -> {
+                            transition (tbl.hashes[entry] == h && loc_key_eq(tbl.locs[entry], key)) {
+                                true -> BucketProbeResult { found: true, id: entry, empty_slot: slot, has_empty: false },
+                                false -> probe_lookup(tbl, key, h, (slot + 1u64) & 31u64, steps_left - 1u64)
+                            }
+                        },
+                        false -> probe_lookup(tbl, key, h, (slot + 1u64) & 31u64, steps_left - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine loc_table_lookup(
+    tbl: @FlatTransportLocTable,
+    key: TransportLocKey
+) -> LocLookupResult {
+    let len: u64 = tbl.len;
+    transition (len <= LOC_MAX_ENTRIES) {
+        false -> LocLookupResult { found: false, id: 0u64 },
+        true -> {
+            transition (tbl.table_active) {
+                false -> linear_find_loc(tbl.locs[0u64..len], 0u64, key),
+                true -> {
+                    let h: u64 = loc_key_hash(key);
+                    let res: BucketProbeResult = probe_lookup(tbl, key, h, h & 31u64, LOC_BUCKET_CAP);
+                    LocLookupResult { found: res.found, id: res.id }
+                }
+            }
+        }
+    }
+}
+
+public machine loc_table_intern(
+    tbl: @mutable FlatTransportLocTable,
+    key: TransportLocKey
+) -> LocLookupResult {
+    let len: u64 = tbl.len;
+    transition (len <= LOC_MAX_ENTRIES) {
+        false -> LocLookupResult { found: false, id: 0u64 },
+        true -> {
+            transition (tbl.table_active) {
+                false -> {
+                    let hit: LocLookupResult = linear_find_loc(tbl.locs[0u64..len], 0u64, key);
+                    transition (hit.found) {
+                        true -> hit,
+                        false -> {
+                            transition (len < LOC_MAX_ENTRIES) {
+                                false -> LocLookupResult { found: false, id: 0u64 },
+                                true -> {
+                                    tbl.locs[len] = key;
+                                    let new_len: u64 = len + 1u64;
+                                    tbl.len = new_len;
+                                    transition (new_len > LOC_LINEAR_LIMIT) {
+                                        true -> {
+                                            activate_loc_table(tbl);
+                                            LocLookupResult { found: true, id: len }
+                                        },
+                                        false -> LocLookupResult { found: true, id: len }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                true -> {
+                    let h: u64 = loc_key_hash(key);
+                    let res: BucketProbeResult = probe_lookup(tbl, key, h, h & 31u64, LOC_BUCKET_CAP);
+                    transition (res.found) {
+                        true -> LocLookupResult { found: true, id: res.id },
+                        false -> {
+                            transition (res.has_empty && res.empty_slot < LOC_BUCKET_CAP && len < LOC_MAX_ENTRIES) {
+                                false -> LocLookupResult { found: false, id: 0u64 },
+                                true -> {
+                                    tbl.locs[len] = key;
+                                    tbl.hashes[len] = h;
+                                    tbl.buckets[res.empty_slot] = len;
+                                    tbl.len = len + 1u64;
+                                    LocLookupResult { found: true, id: len }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of flat sorted `OverflowLocations = Vec<(DescriptorPosition, LocSet)>`
+public data OverflowEntry [copy] {
+    block: u64;
+    ordinal: u64;
+    mask: u64;
+}
+
+public data FlatOverflowTable [copy] {
+    entries: [OverflowEntry; 16];
+    len: u64;
+}
+
+machine pos_lt(
+    ab: u64,
+    ao: u64,
+    bb: u64,
+    bo: u64
+) -> bool {
+    (ab < bb) || (ab == bb && ao < bo)
+}
+
+machine ov_lower_bound(
+    xs: @[OverflowEntry],
+    lo: u64,
+    span: u64,
+    block: u64,
+    ordinal: u64
+) -> u64
+    requires lo <= xs.length && span <= xs.length - lo
+    reaches none
+    terminates by span
+{
+    match (span == 0u64) {
+        true -> lo,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match (half <= span_m1 && half < xs.length - lo) {
+                true -> {
+                    let mid: u64 = lo + half;
+                    match (pos_lt(xs[mid].block, xs[mid].ordinal, block, ordinal)) {
+                        true -> ov_lower_bound(xs, mid + 1u64, span_m1 - half, block, ordinal),
+                        false -> ov_lower_bound(xs, lo, half, block, ordinal)
+                    }
+                },
+                false -> lo
+            }
+        }
+    }
+}
+
+machine ov_shift_right(
+    tbl: @mutable FlatOverflowTable,
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < 16u64
+    reaches none
+    terminates by cur - pos
+{
+    transition (cur > pos) {
+        false -> {
+        },
+        true -> {
+            let prev: u64 = cur - 1u64;
+            tbl.entries[cur] = tbl.entries[prev];
+            ov_shift_right(tbl, pos, prev)
+        }
+    }
+}
+
+machine ov_insert_new_at(
+    tbl: @mutable FlatOverflowTable,
+    pos: u64,
+    entry: OverflowEntry
+) -> bool {
+    let len: u64 = tbl.len;
+    transition (len < 16u64 && pos <= len) {
+        false -> false,
+        true -> {
+            ov_shift_right(tbl, pos, len);
+            tbl.entries[pos] = entry;
+            tbl.len = len + 1u64;
+            true
+        }
+    }
+}
+
+public machine overflow_union_mask(
+    tbl: @mutable FlatOverflowTable,
+    block: u64,
+    ordinal: u64,
+    mask: u64
+) -> bool {
+    let len: u64 = tbl.len;
+    let fresh: OverflowEntry = OverflowEntry { block: block, ordinal: ordinal, mask: mask };
+    transition (len <= 16u64) {
+        false -> false,
+        true -> {
+            let pos: u64 = ov_lower_bound(tbl.entries[0u64..len], 0u64, len, block, ordinal);
+            transition (pos < len) {
+                true -> {
+                    let cur: OverflowEntry = tbl.entries[pos];
+                    transition (cur.block == block && cur.ordinal == ordinal) {
+                        true -> {
+                            tbl.entries[pos] = OverflowEntry { block: block, ordinal: ordinal, mask: cur.mask | mask };
+                            true
+                        },
+                        false -> ov_insert_new_at(tbl, pos, fresh)
+                    }
+                },
+                false -> ov_insert_new_at(tbl, pos, fresh)
+            }
+        }
+    }
+}
+
+public machine overflow_get_mask(
+    tbl: FlatOverflowTable,
+    block: u64,
+    ordinal: u64
+) -> u64 {
+    let len: u64 = tbl.len;
+    transition (len <= 16u64) {
+        false -> 0u64,
+        true -> {
+            let pos: u64 = ov_lower_bound(tbl.entries[0u64..len], 0u64, len, block, ordinal);
+            transition (pos < len) {
+                true -> {
+                    let cur: OverflowEntry = tbl.entries[pos];
+                    match (cur.block == block && cur.ordinal == ordinal) {
+                        true -> cur.mask,
+                        false -> 0u64
+                    }
+                },
+                false -> 0u64
+            }
+        }
+    }
+}
+
+// 1:1 port of flat sorted `DescriptorResidenceRules::captures`
+// (`insert_capture`, zero-clone `contains_capture`).
+public data ResidenceCaptureKey [copy] {
+    position: u64;
+    source_id: u64;
+    dest_id: u64;
+}
+
+machine cap_eq(
+    a: ResidenceCaptureKey,
+    b: ResidenceCaptureKey
+) -> bool {
+    a.position == b.position && a.source_id == b.source_id && a.dest_id == b.dest_id
+}
+
+machine cap_lt(
+    a: ResidenceCaptureKey,
+    b: ResidenceCaptureKey
+) -> bool {
+    (a.position < b.position) || (a.position == b.position && a.source_id < b.source_id) || (a.position == b.position && a.source_id == b.source_id
+        && a.dest_id < b.dest_id)
+}
+
+public data FlatResidenceCaptureTable [copy] {
+    entries: [ResidenceCaptureKey; 16];
+    len: u64;
+}
+
+machine cap_lower_bound(
+    xs: @[ResidenceCaptureKey],
+    lo: u64,
+    span: u64,
+    key: ResidenceCaptureKey
+) -> u64
+    requires lo <= xs.length && span <= xs.length - lo
+    reaches none
+    terminates by span
+{
+    match (span == 0u64) {
+        true -> lo,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match (half <= span_m1 && half < xs.length - lo) {
+                true -> {
+                    let mid: u64 = lo + half;
+                    match (cap_lt(xs[mid], key)) {
+                        true -> cap_lower_bound(xs, mid + 1u64, span_m1 - half, key),
+                        false -> cap_lower_bound(xs, lo, half, key)
+                    }
+                },
+                false -> lo
+            }
+        }
+    }
+}
+
+machine cap_shift_right(
+    tbl: @mutable FlatResidenceCaptureTable,
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < 16u64
+    reaches none
+    terminates by cur - pos
+{
+    transition (cur > pos) {
+        false -> {
+        },
+        true -> {
+            let prev: u64 = cur - 1u64;
+            tbl.entries[cur] = tbl.entries[prev];
+            cap_shift_right(tbl, pos, prev)
+        }
+    }
+}
+
+machine cap_insert_new_at(
+    tbl: @mutable FlatResidenceCaptureTable,
+    pos: u64,
+    key: ResidenceCaptureKey
+) -> bool {
+    let len: u64 = tbl.len;
+    transition (len < 16u64 && pos <= len) {
+        false -> false,
+        true -> {
+            cap_shift_right(tbl, pos, len);
+            tbl.entries[pos] = key;
+            tbl.len = len + 1u64;
+            true
+        }
+    }
+}
+
+public machine residence_capture_insert(
+    tbl: @mutable FlatResidenceCaptureTable,
+    key: ResidenceCaptureKey
+) -> bool {
+    let len: u64 = tbl.len;
+    transition (len <= 16u64) {
+        false -> false,
+        true -> {
+            let pos: u64 = cap_lower_bound(tbl.entries[0u64..len], 0u64, len, key);
+            transition (pos < len) {
+                true -> {
+                    transition (cap_eq(tbl.entries[pos], key)) {
+                        true -> true,
+                        false -> cap_insert_new_at(tbl, pos, key)
+                    }
+                },
+                false -> cap_insert_new_at(tbl, pos, key)
+            }
+        }
+    }
+}
+
+public machine residence_capture_contains(
+    tbl: FlatResidenceCaptureTable,
+    key: ResidenceCaptureKey
+) -> bool {
+    let len: u64 = tbl.len;
+    transition (len <= 16u64) {
+        false -> false,
+        true -> {
+            let pos: u64 = cap_lower_bound(tbl.entries[0u64..len], 0u64, len, key);
+            transition (pos < len) {
+                true -> cap_eq(tbl.entries[pos], key),
+                false -> false
+            }
+        }
+    }
+}

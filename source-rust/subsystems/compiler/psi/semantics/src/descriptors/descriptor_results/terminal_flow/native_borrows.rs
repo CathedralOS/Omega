@@ -215,7 +215,7 @@ pub(crate) fn residence_rules(
                     if let Some(source) = capture(source, position)? {
                         let destination =
                             DescriptorLocation::whole(operation.result.structural()?.place);
-                        rules.captures.insert((position, source, destination));
+                        rules.insert_capture(position, source, destination);
                     }
                 }
                 OperationKind::BorrowAt { address, .. } => {
