@@ -502,3 +502,70 @@ fn dense_generation_fast_path_direct_iter_from_and_split_roundtrip() {
     assert!(!rows.eq_shared(&retired));
     assert_ne!(rows, retired);
 }
+
+#[test]
+fn eq_shared_skips_shared_prefix_across_mismatched_splits_and_append_to_span_clones_once() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[derive(Default, Debug)]
+    struct Counted {
+        value: u32,
+        comparisons: Arc<AtomicUsize>,
+        clones: Arc<AtomicUsize>,
+    }
+    impl Clone for Counted {
+        fn clone(&self) -> Self {
+            self.clones.fetch_add(1, Ordering::Relaxed);
+            Self {
+                value: self.value,
+                comparisons: Arc::clone(&self.comparisons),
+                clones: Arc::clone(&self.clones),
+            }
+        }
+    }
+    impl PartialEq for Counted {
+        fn eq(&self, other: &Self) -> bool {
+            self.comparisons.fetch_add(1, Ordering::Relaxed);
+            self.value == other.value
+        }
+    }
+    impl Eq for Counted {}
+
+    let comparisons = Arc::new(AtomicUsize::new(0));
+    let clones = Arc::new(AtomicUsize::new(0));
+    let make = |value: u32| Counted {
+        value,
+        comparisons: Arc::clone(&comparisons),
+        clones: Arc::clone(&clones),
+    };
+
+    let mut base = RetainedArena::<Counted>::new();
+    let mut span = base.insert_many((0..50u32).map(&make));
+    base.finish_append_page();
+    base.append(make(50));
+
+    // Fork seals `base.appended` when appending, creating mismatched page counts
+    // (`pages.len()` 2 vs 1) while sharing all 51 prefix slots.
+    let mut fork = base.clone();
+    fork.finish_append_page();
+    comparisons.store(0, Ordering::Relaxed);
+    assert!(base.eq_shared(&fork));
+    assert!(fork.eq_shared(&base));
+    assert_eq!(
+        comparisons.load(Ordering::Relaxed),
+        0,
+        "shared prefix + cross-append page must not compare elements"
+    );
+
+    // Extending a retained-page span clones each existing element once (no intermediate Vec).
+    clones.store(0, Ordering::Relaxed);
+    let appended_handle = fork.append_to_span(&mut span, make(99));
+    assert_eq!(clones.load(Ordering::Relaxed), 50);
+    assert_eq!(fork.get(appended_handle).value, 99);
+    assert_eq!(fork.span(span).unwrap().len(), 51);
+    assert_eq!(fork.span(span).unwrap()[50].value, 99);
+    assert_eq!(
+        fork.copy_span_pair(HandleSpan::empty(), HandleSpan::empty()),
+        HandleSpan::empty()
+    );
+}

@@ -679,6 +679,12 @@ public machine test_retained_arena_and_rows(
     let ng: |ret|::NextGenResult = |ret|::next_retired_generation(@pages[..], page_count, 3u32);
     require_true(ng.status == |ret|::RET_OK && ng.generation == 6u32);
 
+    // Cross-boundary shared page prefix skip (`shared_page_prefix_end`):
+    // left has 1 retained page (id=101, len=4) + appended (id=202); right sealed page 2 (id=202, len=3).
+    let skip_lr: u64 = |ret|::shared_page_prefix_end(@pages[..], 1u64, 4u64, 202u64, @pages[..], 2u64, 7u64, 303u64);
+    let skip_rl: u64 = |ret|::shared_page_prefix_end(@pages[..], 2u64, 7u64, 303u64, @pages[..], 1u64, 4u64, 202u64);
+    require_true(skip_lr == 7u64 && skip_rl == 7u64);
+
     mutable records: [|rrows|::RowEntry; 4] = [
         |rrows|::RowEntry {
             handle: |h|::handle_from_parts(1u32, 1u32),
