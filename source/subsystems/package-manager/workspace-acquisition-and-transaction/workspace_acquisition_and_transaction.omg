@@ -1,0 +1,324 @@
+// Git workspace catalog member projection/acquisition (`dependencies/source/workspace_acquisition.rs`)
+// and forward-completing two-file transaction publication (`lockfile/publication/transaction.rs`),
+// ported 1:1 from source-rust/subsystems/package-manager/.
+
+public const U64_MAX_VALUE: u64 = 18446744073709551615u64;
+
+public const NODE_DIR: u64 = 1u64;
+public const NODE_FILE: u64 = 2u64;
+public const NODE_SYMLINK: u64 = 3u64;
+
+public const PROJ_OK: u64 = 0u64;
+public const PROJ_ERR_NOT_AUTHENTICATED_DIR: u64 = 1u64;
+public const PROJ_ERR_CEILING_EXCEEDED: u64 = 2u64;
+
+public const ROSTER_OK: u64 = 0u64;
+public const ROSTER_ERR_MISMATCH: u64 = 1u64;
+public const ROSTER_ERR_NO_NAMED_SELECTION: u64 = 2u64;
+
+public const DECL_PACKAGE: u64 = 0u64;
+public const DECL_APPLICATION: u64 = 1u64;
+public const DECL_SHARED_LIBRARY: u64 = 2u64;
+public const DECL_WORKSPACE: u64 = 3u64;
+
+public const FILE_ABSENT: u64 = 0u64;
+
+public const REPLACE_ALREADY_APPLIED: u64 = 0u64;
+public const REPLACE_OVERWRITE: u64 = 1u64;
+public const REPLACE_WRITE_NEW: u64 = 2u64;
+public const REPLACE_ERR_CONCURRENT_EDIT: u64 = 3u64;
+
+public const APPLY_OK: u64 = 0u64;
+public const APPLY_ERR_CONCURRENT_EDIT: u64 = 1u64;
+
+public const INSPECT_READ_ONLY: u64 = 0u64;
+public const INSPECT_LOCKED: u64 = 1u64;
+public const INSPECT_ERR_BUSY: u64 = 2u64;
+public const INSPECT_ERR_IO: u64 = 3u64;
+
+public data CapturedTreeRow [copy] {
+    parent_dir_id: u64;
+    self_dir_id: u64;
+    node_kind: u64;
+    byte_len: u64;
+}
+
+public data MemberProjectionResult [copy] {
+    status: u64;
+    projected_count: u64;
+    total_entries: u64;
+    total_bytes: u64;
+    tree_scans: u64;
+}
+
+public data ApplyPlan [copy] {
+    status: u64;
+    build_action: u64;
+    lock_action: u64;
+    removes_proposal: bool;
+}
+
+machine cap_u64(
+    value: u64,
+    limit: u64
+) -> u64 {
+    transition (value > limit) {
+        true -> limit,
+        false -> value
+    }
+}
+
+machine project_member_scan_loop(
+    entries: @[CapturedTreeRow; 8],
+    count: u64,
+    idx: u64,
+    member_dir_id: u64,
+    found_dir: bool,
+    projected_count: u64,
+    member_bytes: u64,
+    overflowed: bool,
+    rem: u64
+) -> MemberProjectionResult
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= count || idx >= 8u64) {
+        true -> {
+            transition (found_dir) {
+                false ->
+                    MemberProjectionResult {
+                        status: PROJ_ERR_NOT_AUTHENTICATED_DIR,
+                        projected_count: 0u64,
+                        total_entries: 0u64,
+                        total_bytes: 0u64,
+                        tree_scans: 1u64
+                    },
+                true -> {
+                    transition (overflowed) {
+                        true ->
+                            MemberProjectionResult {
+                                status: PROJ_ERR_CEILING_EXCEEDED,
+                                projected_count: projected_count,
+                                total_entries: projected_count,
+                                total_bytes: member_bytes,
+                                tree_scans: 1u64
+                            },
+                        false ->
+                            MemberProjectionResult {
+                                status: PROJ_OK,
+                                projected_count: projected_count,
+                                total_entries: projected_count,
+                                total_bytes: member_bytes,
+                                tree_scans: 1u64
+                            }
+                    }
+                }
+            }
+        },
+        false -> {
+            let row: CapturedTreeRow = entries[idx];
+            let is_dir_match: bool = row.self_dir_id == member_dir_id && row.node_kind == NODE_DIR;
+            let next_found: bool = found_dir || is_dir_match;
+            let is_descendant: bool = row.parent_dir_id == member_dir_id && row.self_dir_id != member_dir_id;
+            transition (is_descendant) {
+                false -> project_member_scan_loop(entries, count, idx + 1u64, member_dir_id, next_found, projected_count, member_bytes, overflowed, rem - 1u64),
+                true -> {
+                    let add_bytes: u64 = transition_file_bytes(row.node_kind, row.byte_len);
+                    transition (overflowed || member_bytes > U64_MAX_VALUE - add_bytes) {
+                        true ->
+                            project_member_scan_loop(
+                                entries,
+                                count,
+                                idx + 1u64,
+                                member_dir_id,
+                                next_found,
+                                (projected_count & 255u64) + 1u64,
+                                U64_MAX_VALUE,
+                                true,
+                                rem - 1u64
+                            ),
+                        false ->
+                            project_member_scan_loop(
+                                entries,
+                                count,
+                                idx + 1u64,
+                                member_dir_id,
+                                next_found,
+                                (projected_count & 255u64) + 1u64,
+                                member_bytes + add_bytes,
+                                false,
+                                rem - 1u64
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine transition_file_bytes(
+    node_kind: u64,
+    byte_len: u64
+) -> u64 {
+    transition (node_kind == NODE_FILE) {
+        true -> byte_len,
+        false -> 0u64
+    }
+}
+
+public machine project_workspace_member_single_pass(
+    entries: @[CapturedTreeRow; 8],
+    raw_count: u64,
+    member_dir_id: u64,
+    prev_entries: u64,
+    prev_bytes: u64,
+    max_entries: u64,
+    max_bytes: u64
+) -> MemberProjectionResult {
+    let count: u64 = cap_u64(raw_count, 8u64);
+    let scan: MemberProjectionResult = project_member_scan_loop(entries, count, 0u64, member_dir_id, false, 0u64, 0u64, false, 8u64);
+    transition (scan.status != PROJ_OK) {
+        true -> scan,
+        false -> {
+            transition (prev_entries > U64_MAX_VALUE - scan.projected_count || prev_bytes > U64_MAX_VALUE - scan.total_bytes) {
+                true ->
+                    MemberProjectionResult {
+                        status: PROJ_ERR_CEILING_EXCEEDED,
+                        projected_count: scan.projected_count,
+                        total_entries: prev_entries,
+                        total_bytes: prev_bytes,
+                        tree_scans: 1u64
+                    },
+                false -> {
+                    let next_entries: u64 = prev_entries + scan.projected_count;
+                    let next_bytes: u64 = prev_bytes + scan.total_bytes;
+                    transition (next_entries > max_entries || next_bytes > max_bytes) {
+                        true ->
+                            MemberProjectionResult {
+                                status: PROJ_ERR_CEILING_EXCEEDED,
+                                projected_count: scan.projected_count,
+                                total_entries: next_entries,
+                                total_bytes: next_bytes,
+                                tree_scans: 1u64
+                            },
+                        false ->
+                            MemberProjectionResult {
+                                status: PROJ_OK,
+                                projected_count: scan.projected_count,
+                                total_entries: next_entries,
+                                total_bytes: next_bytes,
+                                tree_scans: 1u64
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_workspace_roster_alignment(
+    member_count: u64,
+    decl_count: u64,
+    all_captures_match: bool,
+    has_named_selection: bool
+) -> u64 {
+    transition (member_count != decl_count || !all_captures_match) {
+        true -> ROSTER_ERR_MISMATCH,
+        false -> {
+            transition (has_named_selection) {
+                false -> ROSTER_ERR_NO_NAMED_SELECTION,
+                true -> ROSTER_OK
+            }
+        }
+    }
+}
+
+public machine validate_workspace_member_declaration_kind(
+    decl_kind: u64
+) -> bool {
+    decl_kind == DECL_PACKAGE || decl_kind == DECL_APPLICATION || decl_kind == DECL_SHARED_LIBRARY
+}
+
+public machine plan_transaction_replace(
+    actual_state: u64,
+    before_state: u64,
+    after_state: u64
+) -> u64 {
+    transition (actual_state == after_state) {
+        true -> REPLACE_ALREADY_APPLIED,
+        false -> {
+            transition (actual_state != before_state) {
+                true -> REPLACE_ERR_CONCURRENT_EDIT,
+                false -> {
+                    transition (actual_state == FILE_ABSENT) {
+                        true -> REPLACE_WRITE_NEW,
+                        false -> REPLACE_OVERWRITE
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine plan_transaction_apply(
+    has_proposal: bool,
+    build_actual: u64,
+    lock_actual: u64,
+    build_before: u64,
+    build_after: u64,
+    lock_before: u64,
+    lock_after: u64
+) -> ApplyPlan {
+    let build_ok: bool = build_actual == build_before || build_actual == build_after;
+    let lock_ok: bool = lock_actual == lock_before || lock_actual == lock_after;
+    transition (!build_ok || !lock_ok) {
+        true ->
+            ApplyPlan {
+                status: APPLY_ERR_CONCURRENT_EDIT,
+                build_action: REPLACE_ERR_CONCURRENT_EDIT,
+                lock_action: REPLACE_ERR_CONCURRENT_EDIT,
+                removes_proposal: false
+            },
+        false -> {
+            transition (!has_proposal && (build_actual != build_after || lock_actual != lock_after)) {
+                true ->
+                    ApplyPlan {
+                        status: APPLY_ERR_CONCURRENT_EDIT,
+                        build_action: REPLACE_ERR_CONCURRENT_EDIT,
+                        lock_action: REPLACE_ERR_CONCURRENT_EDIT,
+                        removes_proposal: false
+                    },
+                false -> {
+                    let b_act: u64 = plan_transaction_replace(build_actual, build_before, build_after);
+                    let l_act: u64 = plan_transaction_replace(lock_actual, lock_before, lock_after);
+                    ApplyPlan {
+                        status: APPLY_OK,
+                        build_action: b_act,
+                        lock_action: l_act,
+                        removes_proposal: has_proposal
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine plan_inspection_open(
+    state_dir_exists: bool,
+    state_dir_io_err: bool,
+    lock_acquired: bool
+) -> u64 {
+    transition (state_dir_io_err) {
+        true -> INSPECT_ERR_IO,
+        false -> {
+            transition (state_dir_exists) {
+                false -> INSPECT_READ_ONLY,
+                true -> {
+                    transition (lock_acquired) {
+                        true -> INSPECT_LOCKED,
+                        false -> INSPECT_ERR_BUSY
+                    }
+                }
+            }
+        }
+    }
+}

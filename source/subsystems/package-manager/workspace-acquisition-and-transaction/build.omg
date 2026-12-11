@@ -1,0 +1,10 @@
+use workspace_acquisition_and_transaction_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package {
+        name: "package_manager_workspace_acquisition_and_transaction"
+    };
+    _ = builder.tests.group::<|tests|::WorkspaceAcquisitionAndTransactionTests::run>();
+}
