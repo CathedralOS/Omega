@@ -784,109 +784,138 @@ fn count_cache_state_clean(clean: &str) -> usize {
     }
     let bytes = clean.as_bytes();
     let mut count = 0;
-    let mut i = 0;
-    while i < bytes.len() {
+    let mut scan_byte_index = 0;
+    while scan_byte_index < bytes.len() {
         // Branch 1: `\blet\s+(?:mut\s+)?{CACHE_NAME}\b`
-        if (i == 0 || !is_ident_byte(bytes[i - 1]))
-            && bytes[i..].starts_with(b"let")
-            && bytes.get(i + 3).is_some_and(|b| b.is_ascii_whitespace())
+        if (scan_byte_index == 0 || !is_ident_byte(bytes[scan_byte_index - 1]))
+            && bytes[scan_byte_index..].starts_with(b"let")
+            && bytes
+                .get(scan_byte_index + 3)
+                .is_some_and(|b| b.is_ascii_whitespace())
         {
-            let mut pos = i + 3;
-            while pos < bytes.len() && bytes[pos].is_ascii_whitespace() {
-                pos += 1;
-            }
-            if bytes[pos..].starts_with(b"mut")
-                && bytes.get(pos + 3).is_some_and(|b| b.is_ascii_whitespace())
+            let mut lookahead_byte_index = scan_byte_index + 3;
+            while lookahead_byte_index < bytes.len()
+                && bytes[lookahead_byte_index].is_ascii_whitespace()
             {
-                pos += 3;
-                while pos < bytes.len() && bytes[pos].is_ascii_whitespace() {
-                    pos += 1;
+                lookahead_byte_index += 1;
+            }
+            if bytes[lookahead_byte_index..].starts_with(b"mut")
+                && bytes
+                    .get(lookahead_byte_index + 3)
+                    .is_some_and(|b| b.is_ascii_whitespace())
+            {
+                lookahead_byte_index += 3;
+                while lookahead_byte_index < bytes.len()
+                    && bytes[lookahead_byte_index].is_ascii_whitespace()
+                {
+                    lookahead_byte_index += 1;
                 }
             }
-            let id_start = pos;
-            while pos < bytes.len() && is_ident_byte(bytes[pos]) {
-                pos += 1;
+            let identifier_start_index = lookahead_byte_index;
+            while lookahead_byte_index < bytes.len() && is_ident_byte(bytes[lookahead_byte_index]) {
+                lookahead_byte_index += 1;
             }
-            if pos > id_start && is_cache_name(&clean[id_start..pos]) {
+            if lookahead_byte_index > identifier_start_index
+                && is_cache_name(&clean[identifier_start_index..lookahead_byte_index])
+            {
                 count += 1;
-                i = pos;
+                scan_byte_index = lookahead_byte_index;
                 continue;
             }
         }
         // Branch 2: `\b{CACHE_NAME}\s*:(?!:)`
         // Branch 4: `\b(?:OwnedIndex|KeyedRows)\b`
-        if (i == 0 || !is_ident_byte(bytes[i - 1])) && is_ident_byte(bytes[i]) {
-            let mut pos = i;
-            while pos < bytes.len() && is_ident_byte(bytes[pos]) {
-                pos += 1;
+        if (scan_byte_index == 0 || !is_ident_byte(bytes[scan_byte_index - 1]))
+            && is_ident_byte(bytes[scan_byte_index])
+        {
+            let mut lookahead_byte_index = scan_byte_index;
+            while lookahead_byte_index < bytes.len() && is_ident_byte(bytes[lookahead_byte_index]) {
+                lookahead_byte_index += 1;
             }
-            let ident = &clean[i..pos];
-            if is_cache_name(ident) {
-                let mut colon_pos = pos;
-                while colon_pos < bytes.len() && bytes[colon_pos].is_ascii_whitespace() {
-                    colon_pos += 1;
+            let identifier = &clean[scan_byte_index..lookahead_byte_index];
+            if is_cache_name(identifier) {
+                let mut field_colon_index = lookahead_byte_index;
+                while field_colon_index < bytes.len()
+                    && bytes[field_colon_index].is_ascii_whitespace()
+                {
+                    field_colon_index += 1;
                 }
-                if colon_pos < bytes.len()
-                    && bytes[colon_pos] == b':'
-                    && bytes.get(colon_pos + 1) != Some(&b':')
+                if field_colon_index < bytes.len()
+                    && bytes[field_colon_index] == b':'
+                    && bytes.get(field_colon_index + 1) != Some(&b':')
                 {
                     count += 1;
-                    i = colon_pos + 1;
+                    scan_byte_index = field_colon_index + 1;
                     continue;
                 }
             }
-            if matches!(ident, "OwnedIndex" | "KeyedRows") {
+            if matches!(identifier, "OwnedIndex" | "KeyedRows") {
                 count += 1;
-                i = pos;
+                scan_byte_index = lookahead_byte_index;
                 continue;
             }
         }
         // Branch 3: `(?<!:):(?!:)\s*&?\s*(?:mut\s+)?(?:\w+::)*\w*(?:Cache|Memo(?!r))\w*\b`
-        if bytes[i] == b':' && (i == 0 || bytes[i - 1] != b':') && bytes.get(i + 1) != Some(&b':') {
-            let mut pos = i + 1;
-            while pos < bytes.len() && bytes[pos].is_ascii_whitespace() {
-                pos += 1;
+        if bytes[scan_byte_index] == b':'
+            && (scan_byte_index == 0 || bytes[scan_byte_index - 1] != b':')
+            && bytes.get(scan_byte_index + 1) != Some(&b':')
+        {
+            let mut lookahead_byte_index = scan_byte_index + 1;
+            while lookahead_byte_index < bytes.len()
+                && bytes[lookahead_byte_index].is_ascii_whitespace()
+            {
+                lookahead_byte_index += 1;
             }
-            if pos < bytes.len() && bytes[pos] == b'&' {
-                pos += 1;
-                while pos < bytes.len() && bytes[pos].is_ascii_whitespace() {
-                    pos += 1;
+            if lookahead_byte_index < bytes.len() && bytes[lookahead_byte_index] == b'&' {
+                lookahead_byte_index += 1;
+                while lookahead_byte_index < bytes.len()
+                    && bytes[lookahead_byte_index].is_ascii_whitespace()
+                {
+                    lookahead_byte_index += 1;
                 }
             }
-            if bytes[pos..].starts_with(b"mut")
-                && bytes.get(pos + 3).is_some_and(|b| b.is_ascii_whitespace())
+            if bytes[lookahead_byte_index..].starts_with(b"mut")
+                && bytes
+                    .get(lookahead_byte_index + 3)
+                    .is_some_and(|b| b.is_ascii_whitespace())
             {
-                pos += 3;
-                while pos < bytes.len() && bytes[pos].is_ascii_whitespace() {
-                    pos += 1;
+                lookahead_byte_index += 3;
+                while lookahead_byte_index < bytes.len()
+                    && bytes[lookahead_byte_index].is_ascii_whitespace()
+                {
+                    lookahead_byte_index += 1;
                 }
             }
             // Match `(?:\w+::)*\w*(?:Cache|Memo(?!r))\w*\b`
-            let mut seg_pos = pos;
-            let mut last_match_end = None;
+            let mut type_segment_end = lookahead_byte_index;
+            let mut matched_type_end = None;
             loop {
-                let s = seg_pos;
-                while seg_pos < bytes.len() && is_ident_byte(bytes[seg_pos]) {
-                    seg_pos += 1;
+                let type_segment_start = type_segment_end;
+                while type_segment_end < bytes.len() && is_ident_byte(bytes[type_segment_end]) {
+                    type_segment_end += 1;
                 }
-                if seg_pos > s && is_cache_type(&clean[s..seg_pos]) {
-                    last_match_end = Some(seg_pos);
+                if type_segment_end > type_segment_start
+                    && is_cache_type(&clean[type_segment_start..type_segment_end])
+                {
+                    matched_type_end = Some(type_segment_end);
                 }
-                if seg_pos > s && bytes[seg_pos..].starts_with(b"::") {
-                    seg_pos += 2;
+                if type_segment_end > type_segment_start
+                    && bytes[type_segment_end..].starts_with(b"::")
+                {
+                    type_segment_end += 2;
                     continue;
                 }
                 break;
             }
-            if let Some(end) = last_match_end {
+            if let Some(end) = matched_type_end {
                 count += 1;
-                i = end;
+                scan_byte_index = end;
             } else {
-                i += 1;
+                scan_byte_index += 1;
             }
             continue;
         }
-        i += 1;
+        scan_byte_index += 1;
     }
     count
 }
@@ -1206,8 +1235,8 @@ pub(super) fn compute_all_ratchet_counts(
 
     for res in rs_results {
         let (local_maps, local_interior) = res?;
-        for idx in [0, 2, 3, 4] {
-            all_counts[idx].extend(local_maps[idx].clone());
+        for ratchet_index in [0, 2, 3, 4] {
+            all_counts[ratchet_index].extend(local_maps[ratchet_index].clone());
         }
         if let Some(&cr) = local_maps[5].get(CLAUSE_READER_ROOT) {
             *all_counts[5]
