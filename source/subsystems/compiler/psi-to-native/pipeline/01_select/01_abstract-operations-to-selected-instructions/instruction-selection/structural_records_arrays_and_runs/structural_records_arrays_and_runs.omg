@@ -1,0 +1,395 @@
+public data ByteRange [copy] {
+    start: u64;
+    end: u64;
+}
+
+public data SplitRunResult [copy] {
+    left_base: u64;
+    left_length: u64;
+    left_count: u64;
+    right_base: u64;
+    right_length: u64;
+    right_count: u64;
+}
+
+public data MergeRunResult [copy] {
+    base: u64;
+    length: u64;
+    count: u64;
+}
+
+public data ByteSliceAliasResult [copy] {
+    matched: bool;
+    sequence_id: u64;
+    base_offset: u64;
+}
+
+public data ReadElementSpec [copy] {
+    sequence_id: u64;
+    byte_offset: u64;
+}
+
+machine clamp_and_merge_sorted_loop(
+    sorted_ranges: @[ByteRange],
+    idx: u64,
+    byte_size: u64,
+    out: @mutable [ByteRange],
+    out_len: u64
+) -> u64
+    requires idx <= sorted_ranges.length
+    requires out_len <= out.length
+    requires out_len <= idx
+    requires sorted_ranges.length <= out.length
+    ensures result <= out.length
+    terminates by sorted_ranges.length - idx
+{
+    match idx >= sorted_ranges.length {
+        true -> out_len,
+        false -> {
+            let s: u64 = sorted_ranges[idx].start;
+            let raw_e: u64 = sorted_ranges[idx].end;
+            let e: u64 = match raw_e <= byte_size {
+                true -> raw_e,
+                false -> byte_size
+            };
+            match s < e {
+                false -> clamp_and_merge_sorted_loop(sorted_ranges, idx + 1u64, byte_size, out, out_len),
+                true ->
+                    match out_len > 0u64 {
+                        true -> {
+                            let last_idx: u64 = out_len - 1u64;
+                            let prev_end: u64 = out[last_idx].end;
+                            match s <= prev_end {
+                                true -> {
+                                    match e > prev_end {
+                                        true -> {
+                                            out[last_idx] = ByteRange { start: out[last_idx].start, end: e };
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                    clamp_and_merge_sorted_loop(sorted_ranges, idx + 1u64, byte_size, out, out_len)
+                                },
+                                false -> {
+                                    out[out_len] = ByteRange { start: s, end: e };
+                                    clamp_and_merge_sorted_loop(sorted_ranges, idx + 1u64, byte_size, out, out_len + 1u64)
+                                }
+                            }
+                        },
+                        false -> {
+                            out[0u64] = ByteRange { start: s, end: e };
+                            clamp_and_merge_sorted_loop(sorted_ranges, idx + 1u64, byte_size, out, 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine merge_sorted_covered_ranges(
+    sorted_ranges: @[ByteRange],
+    byte_size: u64,
+    out: @mutable [ByteRange]
+) -> u64
+    requires sorted_ranges.length <= out.length
+    ensures result <= out.length
+{
+    match byte_size == 0u64 {
+        true -> 0u64,
+        false -> clamp_and_merge_sorted_loop(sorted_ranges, 0u64, byte_size, out, 0u64)
+    }
+}
+
+public machine is_whole_shape_covered(
+    merged: @[ByteRange],
+    merged_len: u64,
+    byte_size: u64
+) -> bool
+    requires merged_len <= merged.length
+{
+    match byte_size == 0u64 {
+        true -> true,
+        false ->
+            match merged_len == 1u64 {
+                true -> merged[0u64].start == 0u64 && merged[0u64].end >= byte_size,
+                false -> false
+            }
+    }
+}
+
+machine advance_cursor_loop(
+    merged: @[ByteRange],
+    merged_len: u64,
+    cursor: u64,
+    offset: u64
+) -> u64
+    requires merged_len <= merged.length
+    requires cursor <= merged_len
+    ensures result <= merged_len
+    terminates by merged_len - cursor
+{
+    match cursor >= merged_len {
+        true -> cursor,
+        false ->
+            match merged[cursor].end <= offset {
+                true -> advance_cursor_loop(merged, merged_len, cursor + 1u64, offset),
+                false -> cursor
+            }
+    }
+}
+
+public machine natural_chunk_width(
+    remaining: u64,
+    offset: u64
+) -> u64
+    requires remaining >= 1u64
+    ensures result >= 1u64
+    ensures result <= remaining
+{
+    match remaining >= 8u64 && (offset % 8u64) == 0u64 {
+        true -> 8u64,
+        false ->
+            match remaining >= 4u64 && (offset % 4u64) == 0u64 {
+                true -> 4u64,
+                false ->
+                    match remaining >= 2u64 && (offset % 2u64) == 0u64 {
+                        true -> 2u64,
+                        false -> 1u64
+                    }
+            }
+    }
+}
+
+machine count_uncovered_chunks_loop(
+    byte_size: u64,
+    offset: u64,
+    merged: @[ByteRange],
+    merged_len: u64,
+    cursor: u64,
+    acc: u64
+) -> u64
+    requires offset <= byte_size
+    requires byte_size <= 65536u64
+    requires merged_len <= merged.length
+    requires cursor <= merged_len
+    requires acc <= offset
+    terminates by byte_size - offset
+{
+    match offset < byte_size {
+        false -> acc,
+        true -> {
+            let rem: u64 = byte_size - offset;
+            let width: u64 = match rem >= 8u64 && (offset % 8u64) == 0u64 {
+                true -> 8u64,
+                false ->
+                    match rem >= 4u64 && (offset % 4u64) == 0u64 {
+                        true -> 4u64,
+                        false ->
+                            match rem >= 2u64 && (offset % 2u64) == 0u64 {
+                                true -> 2u64,
+                                false -> 1u64
+                            }
+                    }
+            };
+            let end: u64 = offset + width;
+            let next_cursor: u64 = advance_cursor_loop(merged, merged_len, cursor, offset);
+            let covered: bool = match next_cursor < merged_len {
+                true -> merged[next_cursor].start <= offset && end <= merged[next_cursor].end,
+                false -> false
+            };
+            let next_acc: u64 = match covered {
+                true -> acc,
+                false -> acc + 1u64
+            };
+            count_uncovered_chunks_loop(byte_size, end, merged, merged_len, next_cursor, next_acc)
+        }
+    }
+}
+
+public machine count_uncovered_zero_chunks(
+    byte_size: u64,
+    merged: @[ByteRange],
+    merged_len: u64
+) -> u64
+    requires byte_size <= 65536u64
+    requires merged_len <= merged.length
+{
+    count_uncovered_chunks_loop(byte_size, 0u64, merged, merged_len, 0u64, 0u64)
+}
+
+public machine can_establish_record_in_fragments(
+    byte_size: u64,
+    has_claims: bool,
+    has_qualifications: bool,
+    is_unrestricted_or_affine: bool,
+    is_view_descriptor: bool,
+    is_fragment_eligible: bool,
+    field_count: u64
+) -> bool {
+    byte_size > 0u64 && byte_size <= 16u64 && !has_claims && !has_qualifications && is_unrestricted_or_affine && !is_view_descriptor && is_fragment_eligible
+        && field_count > 0u64
+}
+
+public machine fragment_field_fits_single_bucket(
+    offset: u64,
+    field_bytes: u64,
+    record_bytes: u64
+) -> bool
+    requires offset <= 16u64
+    requires field_bytes <= 16u64
+    requires record_bytes <= 16u64
+{
+    match field_bytes == 0u64 || offset + field_bytes > record_bytes {
+        true -> false,
+        false -> {
+            let end: u64 = offset + field_bytes;
+            (offset / 8u64) == ((end - 1u64) / 8u64)
+        }
+    }
+}
+
+public machine can_pool_byte_literal(
+    literal_place_matches: bool,
+    literal_bytes_len: u64,
+    shape_byte_size: u64,
+    literal_alignment: u64,
+    shape_alignment: u64
+) -> bool {
+    literal_place_matches && literal_bytes_len == shape_byte_size && literal_alignment >= shape_alignment
+}
+
+machine match_contiguous_reads_loop(
+    reads: @[ReadElementSpec],
+    idx: u64,
+    seq_id: u64,
+    base_offset: u64
+) -> bool
+    requires idx <= reads.length
+    requires base_offset <= 1073741824u64
+    requires reads.length <= 1048576u64
+    terminates by reads.length - idx
+{
+    match idx >= reads.length {
+        true -> true,
+        false ->
+            match reads[idx].sequence_id == seq_id && reads[idx].byte_offset == base_offset + idx {
+                true -> match_contiguous_reads_loop(reads, idx + 1u64, seq_id, base_offset),
+                false -> false
+            }
+    }
+}
+
+public machine match_byte_slice_array_alias(
+    reads: @[ReadElementSpec]
+) -> ByteSliceAliasResult
+    requires reads.length <= 1048576u64
+{
+    match reads.length == 0u64 {
+        true -> ByteSliceAliasResult { matched: false, sequence_id: 0u64, base_offset: 0u64 },
+        false -> {
+            let seq: u64 = reads[0u64].sequence_id;
+            let base: u64 = reads[0u64].byte_offset;
+            match base <= 1073741824u64 {
+                false -> ByteSliceAliasResult { matched: false, sequence_id: 0u64, base_offset: 0u64 },
+                true ->
+                    match match_contiguous_reads_loop(reads, 1u64, seq, base) {
+                        true -> ByteSliceAliasResult { matched: true, sequence_id: seq, base_offset: base },
+                        false -> ByteSliceAliasResult { matched: false, sequence_id: 0u64, base_offset: 0u64 }
+                    }
+            }
+        }
+    }
+}
+
+public machine compute_split_run(
+    base: u64,
+    length: u64,
+    count: u64,
+    cut: u64
+) -> SplitRunResult
+    requires cut <= count
+    requires count <= 1073741824u64
+    requires length <= 1073741824u64
+    requires base <= 1073741824u64
+{
+    let safe_count: u64 = match count == 0u64 {
+        true -> 1u64,
+        false -> count
+    };
+    let stride: u64 = length / safe_count;
+    let prod: u64 = match stride <= length {
+        true -> stride * cut,
+        false -> length
+    };
+    let left_len: u64 = match count == 0u64 {
+        true -> 0u64,
+        false ->
+            match prod <= length {
+                true -> prod,
+                false -> length
+            }
+    };
+    let right_len: u64 = length - left_len;
+    let right_count: u64 = count - cut;
+    let offset_add: u64 = match right_len != 0u64 {
+        true -> left_len,
+        false -> 0u64
+    };
+    SplitRunResult {
+        left_base: base,
+        left_length: left_len,
+        left_count: cut,
+        right_base: base + offset_add,
+        right_length: right_len,
+        right_count: right_count
+    }
+}
+
+public machine compute_merge_run(
+    left_base: u64,
+    left_len: u64,
+    left_count: u64,
+    right_base: u64,
+    right_len: u64,
+    right_count: u64
+) -> MergeRunResult
+    requires left_len <= 1073741824u64
+    requires right_len <= 1073741824u64
+    requires left_count <= 1073741824u64
+    requires right_count <= 1073741824u64
+{
+    let merged_base: u64 = match left_len == 0u64 {
+        true -> right_base,
+        false -> left_base
+    };
+    MergeRunResult {
+        base: merged_base,
+        length: left_len + right_len,
+        count: left_count + right_count
+    }
+}
+
+public machine compute_init_byte_run_count(
+    base: u64,
+    length: u64,
+    has_element_layout: bool,
+    elem_size: u64,
+    elem_align: u64
+) -> u64
+    requires elem_align >= 1u64
+{
+    match has_element_layout {
+        false -> length,
+        true -> {
+            let size_ok: bool = elem_size <= length;
+            let align_ok: bool = match elem_align > 1u64 {
+                true -> (base & (elem_align - 1u64)) == 0u64,
+                false -> true
+            };
+            match size_ok && align_ok {
+                true -> 1u64,
+                false -> 0u64
+            }
+        }
+    }
+}

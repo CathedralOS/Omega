@@ -10,12 +10,11 @@ fn is_zero_flag(
     row: &LegalizedScalarInstruction,
     place: PlaceId,
     value: VirtualRegisterId,
-    zero: VirtualRegisterId,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
     builder.emit(
-        SelectedInstructionKind::CompareI64,
-        builder.constraints.keys.compare_i64,
-        &[value, zero],
+        SelectedInstructionKind::CompareI64Zero,
+        builder.constraints.keys.compare_i64_zero,
+        &[value],
         provenance(row),
     )?;
     let flag = transport_register(builder, place, 0)?;
@@ -81,8 +80,7 @@ pub(crate) fn emit(
             let base = load_field(builder, row, result.place, src_ptr, *source_base_offset)?;
             let length = load_field(builder, row, result.place, src_ptr, *source_length_offset)?;
             let count = load_field(builder, row, result.place, src_ptr, *source_count_offset)?;
-            let zero = super::super::fragmented_scalar::constant(builder, row, result.place, 0)?;
-            let is_count_zero = is_zero_flag(builder, row, result.place, count, zero)?;
+            let is_count_zero = is_zero_flag(builder, row, result.place, count)?;
             let safe_count = super::super::fragmented_scalar::binary(
                 builder,
                 row,
@@ -134,24 +132,15 @@ pub(crate) fn emit(
                 count,
                 cut_reg,
             )?;
-            let is_right_zero = is_zero_flag(builder, row, result.place, right_len, zero)?;
-            let right_zero_mask = super::super::fragmented_scalar::binary(
-                builder,
-                row,
-                result.place,
-                SelectedInstructionKind::WrappingSubtractI64,
-                zero,
-                is_right_zero,
-            )?;
-            let all_ones =
-                super::super::fragmented_scalar::constant(builder, row, result.place, u64::MAX)?;
+            let is_right_zero = is_zero_flag(builder, row, result.place, right_len)?;
+            let one = super::super::fragmented_scalar::constant(builder, row, result.place, 1)?;
             let right_nonzero_mask = super::super::fragmented_scalar::binary(
                 builder,
                 row,
                 result.place,
-                SelectedInstructionKind::BitwiseXorI64,
-                right_zero_mask,
-                all_ones,
+                SelectedInstructionKind::WrappingSubtractI64,
+                is_right_zero,
+                one,
             )?;
             let offset_add = super::super::fragmented_scalar::binary(
                 builder,
@@ -247,7 +236,7 @@ pub(crate) fn emit(
                 right_len,
             )?;
             let zero = super::super::fragmented_scalar::constant(builder, row, result.place, 0)?;
-            let is_left_zero = is_zero_flag(builder, row, result.place, left_len, zero)?;
+            let is_left_zero = is_zero_flag(builder, row, result.place, left_len)?;
             let mask = super::super::fragmented_scalar::binary(
                 builder,
                 row,
@@ -362,8 +351,6 @@ pub(crate) fn emit(
                         result.place,
                         u64::from(elem_align - 1),
                     )?;
-                    let zero =
-                        super::super::fragmented_scalar::constant(builder, row, result.place, 0)?;
                     let rem = super::super::fragmented_scalar::binary(
                         builder,
                         row,
@@ -372,7 +359,7 @@ pub(crate) fn emit(
                         base,
                         align_mask,
                     )?;
-                    let align_ok = is_zero_flag(builder, row, result.place, rem, zero)?;
+                    let align_ok = is_zero_flag(builder, row, result.place, rem)?;
                     super::super::fragmented_scalar::binary(
                         builder,
                         row,

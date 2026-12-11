@@ -651,7 +651,10 @@ pub(crate) fn covered_field_ranges(
 }
 
 fn merge_covered_ranges(ranges: &[(u32, u32)], byte_size: u32) -> Vec<(u32, u32)> {
-    let mut filtered: Vec<(u32, u32)> = ranges
+    if ranges.is_empty() || byte_size == 0 {
+        return Vec::new();
+    }
+    let mut merged: Vec<(u32, u32)> = ranges
         .iter()
         .copied()
         .filter_map(|(start, end)| {
@@ -659,34 +662,42 @@ fn merge_covered_ranges(ranges: &[(u32, u32)], byte_size: u32) -> Vec<(u32, u32)
             (start < clamped_end).then_some((start, clamped_end))
         })
         .collect();
-    if filtered.is_empty() {
-        return filtered;
+    if merged.len() <= 1 {
+        return merged;
     }
-    filtered.sort_unstable();
-    let mut merged: Vec<(u32, u32)> = Vec::with_capacity(filtered.len());
-    for (start, end) in filtered {
-        if let Some(last) = merged.last_mut()
-            && start <= last.1
-        {
-            last.1 = last.1.max(end);
+    merged.sort_unstable();
+    let mut write = 0usize;
+    for read in 1..merged.len() {
+        let (start, end) = merged[read];
+        if start <= merged[write].1 {
+            merged[write].1 = merged[write].1.max(end);
         } else {
-            merged.push((start, end));
+            write += 1;
+            merged[write] = (start, end);
         }
     }
+    merged.truncate(write + 1);
     merged
 }
 
 fn is_fully_covered(merged: &[(u32, u32)], start: u32, end: u32) -> bool {
-    merged.iter().any(|&(s, e)| s <= start && end <= e)
+    let idx = merged.partition_point(|&(s, _)| s <= start);
+    idx > 0 && merged[idx - 1].1 >= end
 }
 
 fn uncovered_zero_chunks(byte_size: u32, merged: &[(u32, u32)]) -> Vec<(u32, u8)> {
     let mut chunks = Vec::new();
     let mut offset = 0u32;
+    let mut cursor = 0usize;
     while offset < byte_size {
         let width = chunk(byte_size - offset, offset, offset);
         let end = offset + u32::from(width);
-        if !is_fully_covered(merged, offset, end) {
+        while cursor < merged.len() && merged[cursor].1 <= offset {
+            cursor += 1;
+        }
+        let covered =
+            cursor < merged.len() && merged[cursor].0 <= offset && end <= merged[cursor].1;
+        if !covered {
             chunks.push((offset, width));
         }
         offset = end;
