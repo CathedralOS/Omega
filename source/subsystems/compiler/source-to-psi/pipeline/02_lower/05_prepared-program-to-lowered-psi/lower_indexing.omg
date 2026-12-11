@@ -7717,6 +7717,116 @@ public machine is_content_module_import(
     is_bundled_core_import(src, program, owner_file, alias_start, alias_length, "language/core/memory/content.omg", "memory/content.omg")
 }
 
+public machine is_core_integer_import(
+    source: @[u8],
+    program: @|pops|::ProgramArena,
+    owner_file: u64,
+    alias_start: u64,
+    alias_length: u64
+) -> bool
+    terminates?
+{
+    is_bundled_core_import(source, program, owner_file, alias_start, alias_length, "language/core/numeric/integer.omg", "numeric/integer.omg")
+}
+
+public const INTEGER_QUERY_NONE: u8 = 0;
+public const INTEGER_QUERY_MINIMUM: u8 = 1;
+public const INTEGER_QUERY_MAXIMUM: u8 = 2;
+public const INTEGER_QUERY_WIDTH: u8 = 3;
+public const INTEGER_QUERY_SIGNED: u8 = 4;
+
+public machine core_integer_query_kind(
+    source: @[u8],
+    name_start: u64,
+    name_length: u64
+) -> u8
+    terminates?
+{
+    transition {
+        |lcor|::span_eq(source, name_start, name_length, "min") -> INTEGER_QUERY_MINIMUM,
+        |lcor|::span_eq(source, name_start, name_length, "max") -> INTEGER_QUERY_MAXIMUM,
+        |lcor|::span_eq(source, name_start, name_length, "width_bits") -> INTEGER_QUERY_WIDTH,
+        |lcor|::span_eq(source, name_start, name_length, "is_signed") -> INTEGER_QUERY_SIGNED,
+        _ -> INTEGER_QUERY_NONE
+    }
+}
+
+// The bundled scalar queries require an unqualified, fixed-width integer.
+// Materialize the corresponding endpoint or carrier field as a typed value.
+public machine lower_core_integer_query(
+    program: @|pops|::ProgramArena,
+    query: u8,
+    carrier: u16,
+    expected_type: u16,
+    next_token: u64,
+    position: u64,
+    body: @mutable |psi|::TerminalMachine
+) -> |lcor|::ExprResult
+    terminates?
+{
+    let width: u64 = |psi|::int_bit_width(carrier);
+    let result_type: u16 = match query {
+        INTEGER_QUERY_WIDTH -> |psi|::TY_U64,
+        INTEGER_QUERY_SIGNED -> |psi|::TY_BOOL,
+        _ -> carrier
+    };
+    transition {
+        width > 0 && width <= 64 && |lcor|::is_int_type(carrier) && |psi|::type_domain_mask(program, carrier) == 0 && query > INTEGER_QUERY_NONE && query <= INTEGER_QUERY_SIGNED && (expected_type == |psi|::TY_NONE || expected_type == result_type) ->
+            materialize_query(query, carrier, result_type, width, next_token, position, body),
+        _ -> |lcor|::err_expr_d(body, 112, position)
+    }
+
+    machine materialize_query(
+        query: u8,
+        carrier: u16,
+        result_type: u16,
+        width: u64,
+        next_token: u64,
+        position: u64,
+        body: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::ExprResult
+        requires width > 0, width <= 64
+        terminates?
+    {
+        let signed: bool = |psi|::is_signed_type(carrier);
+        let negative: bool = query == INTEGER_QUERY_MINIMUM && signed;
+        let magnitude: u64 = match query {
+            INTEGER_QUERY_WIDTH -> width,
+            INTEGER_QUERY_SIGNED ->
+                match signed {
+                    true -> 1,
+                    false -> 0
+                },
+            INTEGER_QUERY_MINIMUM ->
+                match signed {
+                    true -> 1u64 << (width - 1),
+                    false -> 0
+                },
+            _ ->
+                match signed {
+                    true -> (1u64 << (width - 1)) - 1,
+                    false -> 0xFFFF_FFFF_FFFF_FFFFu64 >>(64 - width)
+                }
+        };
+        let value: u64 = |lcor|::emit_val_inst_local(
+            |psi|::OP_CONST_INT,
+            result_type,
+            match negative {
+                true -> 1,
+                false -> 0
+            },
+            0,
+            magnitude,
+            position,
+            body
+        );
+        transition value > 0 {
+            true -> |lcor|::ExprResult { val_id: value, type_id: result_type, next_tok: next_token },
+            false -> |lcor|::err_expr_d(body, 112, position)
+        }
+    }
+}
+
 machine is_bundled_core_import(
     src: @[u8],
     program: @|pops|::ProgramArena,

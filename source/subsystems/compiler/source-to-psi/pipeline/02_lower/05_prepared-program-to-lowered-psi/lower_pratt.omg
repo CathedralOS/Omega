@@ -1600,7 +1600,23 @@ public machine lower_qualified_atom(
             true -> |lcor|::tok_kind(ts, ac.next_tok),
             _ -> 0
         };
+        let integer_query: u8 = match ok_g && nk == |lex|::TOK_LPAREN && |lcor|::tok_kind(ts, ac.next_tok + 1) == |lex|::TOK_RPAREN && |lidx|::is_core_integer_import(
+                src,
+                prog,
+                cur_fid,
+                a_s,
+                a_l
+            ) {
+            true -> |lidx|::core_integer_query_kind(src, n_s, n_l),
+            false -> |lidx|::INTEGER_QUERY_NONE
+        };
         transition {
+            integer_query != |lidx|::INTEGER_QUERY_NONE && ac.next_tok < 4094 && args_s < ac.end_byte && ac.end_byte <= src.length -> {
+                let substitution: |mcor|::TypeSubst = mono.cur_subst;
+                let depth: u64 = mono.cur_depth;
+                let carrier: |lcor|::ParamTypeInfo = |lcor|::resolve_type_subst(src, prog, mono, args_s, ac.end_byte - args_s, @substitution, depth);
+                |lidx|::lower_core_integer_query(prog, integer_query, carrier.type_id, expected_ty, ac.next_tok + 2, pos, ir)
+            },
             ok_g && nk == |lex|::TOK_COLON2 && ac.next_tok < 4089 && |lcor|::is_field_name_tok(|lcor|::tok_kind(ts, ac.next_tok + 1)) && |lcor|::tok_kind(ts, ac.next_tok + 2) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, ac.next_tok + 3) == |lex|::TOK_LT && ac.end_byte <= src.length -> {
                 let sat_did: u64 = |lcor|::lookup_qualified_decl(src, prog, cur_fid, a_s, a_l, n_s, n_l, |arena|::DECL_SATISFIES);
                 let boundary: u64 = |lcor|::lookup_qualified_decl(src, prog, cur_fid, a_s, a_l, n_s, n_l, |arena|::DECL_BOUNDARY);
