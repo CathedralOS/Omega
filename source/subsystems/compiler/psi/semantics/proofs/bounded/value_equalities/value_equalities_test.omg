@@ -1,0 +1,268 @@
+// Unit & parity tests for `value_equalities.omg`.
+
+use value_equalities.omg as ve;
+
+public data VeTestBufs {
+    eqs: |ve|::ValueEqualities;
+    bitset: |ve|::DenseIndexSet;
+    memo: |ve|::ReplacementMemo;
+}
+
+public trait ValueEqualitiesTests {
+    machine run(
+        bufs: @mutable VeTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data VeTestFn = machine(bufs: @mutable VeTestBufs) crashes? Trap terminates?;
+
+public machine with_ve_bufs<const Test: VeTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: VeTestBufs;
+    Test(@mutable bufs);
+}
+
+machine assert_check(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_value_equalities_sorted_values_and_subject_filter(
+    bufs: @mutable VeTestBufs
+)
+    satisfies ValueEqualitiesTests::run
+    crashes? Trap
+    terminates?
+{
+    |ve|::ve_init(@mutable bufs.eqs);
+
+    // Subject filter: literals and arithmetic are rejected; Value..ByteSeqPredicate accepted.
+    assert_check(!|ve|::is_definition_subject(|ve|::SCALAR_LITERAL));
+    assert_check(!|ve|::is_definition_subject(|ve|::SCALAR_ARITHMETIC));
+    assert_check(|ve|::is_definition_subject(|ve|::SCALAR_VALUE));
+    assert_check(|ve|::is_definition_subject(|ve|::SCALAR_BYTE_SEQ_PREDICATE));
+
+    let v10_i32: |ve|::ScalarKey = |ve|::ScalarKey {
+        kind: |ve|::SCALAR_VALUE,
+        value_id: 10u64,
+        type_tag: 1u32,
+        payload: 0u64
+    };
+    let v10_u64: |ve|::ScalarKey = |ve|::ScalarKey {
+        kind: |ve|::SCALAR_VALUE,
+        value_id: 10u64,
+        type_tag: 2u32,
+        payload: 0u64
+    };
+    let v3: |ve|::ScalarKey = |ve|::ScalarKey {
+        kind: |ve|::SCALAR_VALUE,
+        value_id: 3u64,
+        type_tag: 1u32,
+        payload: 0u64
+    };
+    let lit1: |ve|::ScalarKey = |ve|::ScalarKey {
+        kind: |ve|::SCALAR_LITERAL,
+        value_id: 0u64,
+        type_tag: 1u32,
+        payload: 100u64
+    };
+    let lit2: |ve|::ScalarKey = |ve|::ScalarKey {
+        kind: |ve|::SCALAR_LITERAL,
+        value_id: 0u64,
+        type_tag: 2u32,
+        payload: 200u64
+    };
+    let lit3: |ve|::ScalarKey = |ve|::ScalarKey {
+        kind: |ve|::SCALAR_LITERAL,
+        value_id: 0u64,
+        type_tag: 1u32,
+        payload: 300u64
+    };
+
+    // Out-of-order insertion + same ValueId with different type_tag + trivial self-equality + duplicate ignored.
+    assert_check(|ve|::ve_add_equality(@mutable bufs.eqs, lit1, lit2) == |ve|::VE_OK);
+    assert_check(|ve|::ve_add_equality(@mutable bufs.eqs, v10_i32, v10_i32) == |ve|::VE_OK);
+    assert_check(|ve|::ve_add_equality(@mutable bufs.eqs, v10_i32, lit1) == |ve|::VE_OK);
+    assert_check(|ve|::ve_add_equality(@mutable bufs.eqs, v10_i32, lit2) == |ve|::VE_OK);
+    assert_check(|ve|::ve_add_equality(@mutable bufs.eqs, v10_u64, lit2) == |ve|::VE_OK);
+    assert_check(|ve|::ve_add_equality(@mutable bufs.eqs, v3, lit3) == |ve|::VE_OK);
+    assert_check(bufs.eqs.def_len == 3u64 && bufs.eqs.value_def_len == 3u64);
+
+    let r1: |ve|::LookupDefResult = |ve|::ve_lookup(@bufs.eqs, v10_i32);
+    let r2: |ve|::LookupDefResult = |ve|::ve_lookup(@bufs.eqs, v10_u64);
+    let r3: |ve|::LookupDefResult = |ve|::ve_lookup(@bufs.eqs, v3);
+    assert_check(r1.found && r1.right.payload == 100u64);
+    assert_check(r2.found && r2.right.payload == 200u64);
+    assert_check(r3.found && r3.right.payload == 300u64);
+    // Negative twin: missing ValueId and non-subject literal return not found.
+    assert_check(!|ve|::ve_lookup(@bufs.eqs, lit1).found);
+    assert_check(!|ve|::ve_lookup(@bufs.eqs, |ve|::ScalarKey { kind: |ve|::SCALAR_VALUE, value_id: 99u64, type_tag: 1u32, payload: 0u64 }).found);
+}
+
+public machine test_other_subjects_spill_to_open_addressed_index(
+    bufs: @mutable VeTestBufs
+)
+    satisfies ValueEqualitiesTests::run
+    crashes? Trap
+    terminates?
+{
+    |ve|::ve_init(@mutable bufs.eqs);
+    // Insert 12 non-Value subjects (> VE_HASH_THRESHOLD = 8) to activate open-addressed buckets.
+    insert_fields(@mutable bufs.eqs, 0u64);
+    assert_check(bufs.eqs.index_active && bufs.eqs.other_def_len == 12u64 && bufs.eqs.index_len == 12u64);
+
+    // Duplicate insertion after bucket activation must be ignored.
+    let dup_k: |ve|::ScalarKey = |ve|::ScalarKey {
+        kind: |ve|::SCALAR_INTEGER_FIELD,
+        value_id: 5u64,
+        type_tag: 1u32,
+        payload: 50u64
+    };
+    let alt_r: |ve|::ScalarKey = |ve|::ScalarKey {
+        kind: |ve|::SCALAR_LITERAL,
+        value_id: 0u64,
+        type_tag: 1u32,
+        payload: 999u64
+    };
+    assert_check(|ve|::ve_add_equality(@mutable bufs.eqs, dup_k, alt_r) == |ve|::VE_OK);
+    assert_check(bufs.eqs.other_def_len == 12u64);
+
+    // Verify all 12 resolve cleanly via buckets, and absent subject misses.
+    verify_fields(@bufs.eqs, 0u64);
+    assert_check(!|ve|::ve_lookup(@bufs.eqs, |ve|::ScalarKey { kind: |ve|::SCALAR_INTEGER_FIELD, value_id: 77u64, type_tag: 1u32, payload: 770u64 }).found);
+
+    machine insert_fields(
+        eqs: @mutable |ve|::ValueEqualities,
+        i: u64
+    )
+        requires i <= 12u64
+        crashes? Trap
+        terminates?
+    {
+        transition i < 12u64 {
+            true -> {
+                let k: |ve|::ScalarKey = |ve|::ScalarKey {
+                    kind: |ve|::SCALAR_INTEGER_FIELD,
+                    value_id: i,
+                    type_tag: 1u32,
+                    payload: i * 10u64
+                };
+                let r: |ve|::ScalarKey = |ve|::ScalarKey {
+                    kind: |ve|::SCALAR_LITERAL,
+                    value_id: 0u64,
+                    type_tag: 1u32,
+                    payload: 1000u64 + i
+                };
+                assert_check(|ve|::ve_add_equality(eqs, k, r) == |ve|::VE_OK);
+                insert_fields(eqs, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine verify_fields(
+        eqs: @|ve|::ValueEqualities,
+        i: u64
+    )
+        requires i <= 12u64
+        crashes? Trap
+        terminates?
+    {
+        transition i < 12u64 {
+            true -> {
+                let k: |ve|::ScalarKey = |ve|::ScalarKey {
+                    kind: |ve|::SCALAR_INTEGER_FIELD,
+                    value_id: i,
+                    type_tag: 1u32,
+                    payload: i * 10u64
+                };
+                let res: |ve|::LookupDefResult = |ve|::ve_lookup(eqs, k);
+                assert_check(res.found && res.right.payload == 1000u64 + i);
+                verify_fields(eqs, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine test_dense_index_set_and_replacement_memo_spill(
+    bufs: @mutable VeTestBufs
+)
+    satisfies ValueEqualitiesTests::run
+    crashes? Trap
+    terminates?
+{
+    |ve|::dis_clear(@mutable bufs.bitset);
+    assert_check(|ve|::dis_insert(@mutable bufs.bitset, 0u32));
+    assert_check(!|ve|::dis_insert(@mutable bufs.bitset, 0u32));
+    assert_check(|ve|::dis_insert(@mutable bufs.bitset, 63u32));
+    assert_check(|ve|::dis_insert(@mutable bufs.bitset, 64u32));
+    assert_check(|ve|::dis_insert(@mutable bufs.bitset, 511u32));
+    assert_check(|ve|::dis_contains(@bufs.bitset, 0u32));
+    assert_check(|ve|::dis_contains(@bufs.bitset, 63u32));
+    assert_check(|ve|::dis_contains(@bufs.bitset, 64u32));
+    assert_check(|ve|::dis_contains(@bufs.bitset, 511u32));
+    assert_check(!|ve|::dis_contains(@bufs.bitset, 62u32));
+    assert_check(!|ve|::dis_contains(@bufs.bitset, 1024u32));
+
+    // ReplacementMemo: insert 12 (arena_index, depth) entries (> 8) so buckets activate.
+    |ve|::rmemo_init(@mutable bufs.memo);
+    fill_memo(@mutable bufs.memo, 0u32);
+    assert_check(bufs.memo.buckets_active && bufs.memo.entry_len == 12u64);
+    check_memo(@bufs.memo, 0u32);
+    // Depth distinguishes the same arena_index!
+    assert_check(!|ve|::rmemo_get(@bufs.memo, 3u32, 99u32).found);
+
+    machine fill_memo(
+        memo: @mutable |ve|::ReplacementMemo,
+        i: u32
+    )
+        requires i <= 12u32
+        crashes? Trap
+        terminates?
+    {
+        transition i < 12u32 {
+            true -> {
+                assert_check(|ve|::rmemo_insert(memo, i, i % 3u32, 100u32 + i, 200u32 + i) == |ve|::VE_OK);
+                fill_memo(memo, i + 1u32)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine check_memo(
+        memo: @|ve|::ReplacementMemo,
+        i: u32
+    )
+        requires i <= 12u32
+        crashes? Trap
+        terminates?
+    {
+        transition i < 12u32 {
+            true -> {
+                let got: |ve|::ReplacementMemoLookup = |ve|::rmemo_get(memo, i, i % 3u32);
+                assert_check(got.found && got.rewritten == 100u32 + i && got.context == 200u32 + i);
+                check_memo(memo, i + 1u32)
+            },
+            _ -> {
+            }
+        }
+    }
+}

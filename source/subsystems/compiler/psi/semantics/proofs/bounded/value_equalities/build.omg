@@ -1,0 +1,8 @@
+use value_equalities_test.omg as vetest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "proof_admission_value_equalities" };
+    _ = builder.tests.group::<|vetest|::ValueEqualitiesTests::run, |vetest|::with_ve_bufs>();
+}

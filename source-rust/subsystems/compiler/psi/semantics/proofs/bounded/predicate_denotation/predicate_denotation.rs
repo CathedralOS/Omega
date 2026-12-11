@@ -280,7 +280,7 @@ fn checked_value_equalities<'input>(
     budget: &mut Budget,
 ) -> Result<value_equalities::ValueEqualities<'input>, PredicateDenotationError> {
     let equations = equations.into_iter();
-    let mut checked_equations = Vec::with_capacity(equations.size_hint().0);
+    let mut checked_equations = Vec::with_capacity(equations.size_hint().0.min(1024));
     for equation in equations {
         budget.proposition(equation, 0)?;
         context

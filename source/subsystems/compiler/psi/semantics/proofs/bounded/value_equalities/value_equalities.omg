@@ -1,0 +1,820 @@
+// Value-equality definition index, open-addressed non-Value subject index,
+// dense handle-index reachability bitset, and replacement-context memo table
+// with zero heap allocation.
+// Mirrors `source-rust/subsystems/compiler/psi/semantics/proofs/bounded/
+// {predicate_denotation/value_equalities.rs,
+//  bounded_denotation/propositions/equality/transport.rs}` 1:1.
+
+public const VE_OK: u8 = 0u8;
+public const VE_ERR_FULL: u8 = 1u8;
+
+// ScalarTerm subject kinds matching `is_definition_subject` 1:1.
+public const SCALAR_LITERAL: u8 = 0u8;
+public const SCALAR_VALUE: u8 = 1u8;
+public const SCALAR_APPLICATION: u8 = 2u8;
+public const SCALAR_INTEGER_FIELD: u8 = 3u8;
+public const SCALAR_BOOLEAN_FIELD: u8 = 4u8;
+public const SCALAR_IEEE_FLOAT_FIELD: u8 = 5u8;
+public const SCALAR_VIEW_EXTENT: u8 = 6u8;
+public const SCALAR_STRUCTURAL_READ: u8 = 7u8;
+public const SCALAR_BYTE_SEQ_PREDICATE: u8 = 8u8;
+public const SCALAR_ARITHMETIC: u8 = 9u8;
+
+public const VE_HASH_THRESHOLD: u64 = 8u64;
+public const VE_MAX_DEFS: u64 = 32u64;
+public const VE_BUCKET_CAP: u64 = 64u64;
+public const VE_BUCKET_MASK: u64 = 63u64;
+
+public const DIS_WORD_CAP: u64 = 16u64;
+public const DIS_MAX_BITS: u32 = 1024u32;
+
+public const RMEMO_LINEAR_LIMIT: u64 = 8u64;
+public const RMEMO_MAX_ENTRIES: u64 = 32u64;
+public const RMEMO_BUCKET_CAP: u64 = 64u64;
+public const RMEMO_BUCKET_MASK: u64 = 63u64;
+
+public data ScalarKey [copy] {
+    kind: u8;
+    value_id: u64;
+    type_tag: u32;
+    payload: u64;
+}
+
+public data ScalarDef [copy] {
+    left: ScalarKey;
+    right: ScalarKey;
+}
+
+public data ValueDefEntry [copy] {
+    value_id: u64;
+    pos: u64;
+}
+
+public data TermBucketEntry [copy] {
+    hash: u64;
+    pos: u64;
+}
+
+public data LookupDefResult [copy] {
+    found: bool;
+    pos: u64;
+    right: ScalarKey;
+}
+
+public data ValueEqualities {
+    def_len: u64;
+    defs: [ScalarDef; 32];
+    value_def_len: u64;
+    value_defs: [ValueDefEntry; 32];
+    other_def_len: u64;
+    other_defs: [u64; 32];
+    index_active: bool;
+    index_len: u64;
+    index_entries: [TermBucketEntry; 32];
+    index_buckets: [u32; 64];
+}
+
+public data DenseIndexSet {
+    words: [u64; 16];
+}
+
+public data ReplacementMemoEntry [copy] {
+    arena_index: u32;
+    depth: u32;
+    rewritten: u32;
+    context: u32;
+}
+
+public data ReplacementMemoLookup [copy] {
+    found: bool;
+    rewritten: u32;
+    context: u32;
+}
+
+public data ReplacementMemo {
+    entry_len: u64;
+    entries: [ReplacementMemoEntry; 32];
+    buckets_active: bool;
+    buckets: [u32; 64];
+}
+
+// Mirrors `value_equalities.rs::is_definition_subject` 1:1.
+public machine is_definition_subject(
+    kind: u8
+) -> bool {
+    kind >= SCALAR_VALUE && kind <= SCALAR_BYTE_SEQ_PREDICATE
+}
+
+public machine scalar_key_eq(
+    a: ScalarKey,
+    b: ScalarKey
+) -> bool {
+    a.kind == b.kind && a.value_id == b.value_id && a.type_tag == b.type_tag && a.payload == b.payload
+}
+
+public machine scalar_key_hash(
+    k: ScalarKey
+) -> u64 {
+    let a: u64 = ((k.kind as u64) << 32u64) | (k.type_tag as u64);
+    let h: u64 = (a *% 11400714819323198485u64) ^ (k.value_id *% 5871781006564002453u64) ^ (k.payload *% 13787848793156543929u64);
+    h ^ (h >> 32u64)
+}
+
+public machine ve_init(
+    ve: @mutable ValueEqualities
+)
+    terminates?
+{
+    ve.def_len = 0u64;
+    ve.value_def_len = 0u64;
+    ve.other_def_len = 0u64;
+    ve.index_active = false;
+    ve.index_len = 0u64;
+    zero_u32s(@mutable ve.index_buckets[..], 0u64);
+
+    machine zero_u32s(
+        buckets: @mutable [u32],
+        i: u64
+    )
+        requires buckets.length == VE_BUCKET_CAP && i <= VE_BUCKET_CAP
+        terminates?
+    {
+        transition i < VE_BUCKET_CAP {
+            true -> {
+                buckets[i] = 0u32;
+                zero_u32s(buckets, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine value_defs_lower_bound(
+    rows: @[ValueDefEntry],
+    len: u64,
+    value_id: u64
+) -> u64
+    requires len <= rows.length
+    ensures result <= len
+    terminates?
+{
+    search(rows, len, value_id, 0u64, len)
+
+    machine search(
+        rows: @[ValueDefEntry],
+        len: u64,
+        value_id: u64,
+        lo: u64,
+        hi: u64
+    ) -> u64
+        requires len <= rows.length && lo <= hi && hi <= len
+        ensures result <= len
+        terminates?
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + ((hi - lo) / 2u64);
+                match rows[mid].value_id < value_id {
+                    true -> search(rows, len, value_id, mid + 1u64, hi),
+                    _ -> search(rows, len, value_id, lo, mid)
+                }
+            },
+            _ -> lo
+        }
+    }
+}
+
+machine probe_other_index(
+    ve: @ValueEqualities,
+    target: ScalarKey,
+    hash: u64,
+    slot: u64,
+    steps: u64
+) -> u64
+    requires slot < VE_BUCKET_CAP && steps <= VE_BUCKET_CAP
+    ensures result <= VE_MAX_DEFS
+    terminates?
+{
+    transition steps < VE_BUCKET_CAP {
+        true -> {
+            let raw: u32 = ve.index_buckets[slot];
+            match raw == 0u32 {
+                true -> VE_MAX_DEFS,
+                _ -> {
+                    let e_idx: u64 = (raw - 1u32) as u64;
+                    match e_idx < VE_MAX_DEFS && e_idx < ve.index_len {
+                        true -> {
+                            let e: TermBucketEntry = ve.index_entries[e_idx];
+                            match e.hash == hash && e.pos < VE_MAX_DEFS && e.pos < ve.def_len && scalar_key_eq(ve.defs[e.pos].left, target) {
+                                true -> e.pos,
+                                _ -> probe_other_index(ve, target, hash, (slot + 1u64) & VE_BUCKET_MASK, steps + 1u64)
+                            }
+                        },
+                        _ -> VE_MAX_DEFS
+                    }
+                }
+            }
+        },
+        _ -> VE_MAX_DEFS
+    }
+}
+
+machine insert_into_other_index(
+    ve: @mutable ValueEqualities,
+    hash: u64,
+    pos: u64
+) -> u8
+    terminates?
+{
+    let n: u64 = ve.index_len;
+    match n >= VE_MAX_DEFS {
+        true -> VE_ERR_FULL,
+        _ -> find_empty(ve, hash, pos, n, hash & VE_BUCKET_MASK, 0u64)
+    }
+
+    machine find_empty(
+        ve: @mutable ValueEqualities,
+        hash: u64,
+        pos: u64,
+        n: u64,
+        slot: u64,
+        steps: u64
+    ) -> u8
+        requires n < VE_MAX_DEFS && slot < VE_BUCKET_CAP && steps <= VE_BUCKET_CAP
+        terminates?
+    {
+        transition steps < VE_BUCKET_CAP {
+            true ->
+                match ve.index_buckets[slot] == 0u32 {
+                    true -> {
+                        ve.index_entries[n] = TermBucketEntry { hash: hash, pos: pos };
+                        ve.index_len = n + 1u64;
+                        ve.index_buckets[slot] = (n + 1u64) as u32;
+                        VE_OK
+                    },
+                    _ -> find_empty(ve, hash, pos, n, (slot + 1u64) & VE_BUCKET_MASK, steps + 1u64)
+                },
+            _ -> VE_ERR_FULL
+        }
+    }
+}
+
+public machine ve_lookup(
+    ve: @ValueEqualities,
+    original: ScalarKey
+) -> LookupDefResult
+    terminates?
+{
+    let def_n: u64 = match ve.def_len <= VE_MAX_DEFS {
+        true -> ve.def_len,
+        _ -> VE_MAX_DEFS
+    };
+    match original.kind == SCALAR_VALUE {
+        true -> {
+            let vn: u64 = match ve.value_def_len <= VE_MAX_DEFS {
+                true -> ve.value_def_len,
+                _ -> VE_MAX_DEFS
+            };
+            let start: u64 = value_defs_lower_bound(@ve.value_defs[..], vn, original.value_id);
+            scan_value_run(ve, def_n, vn, original, start)
+        },
+        _ ->
+            match !is_definition_subject(original.kind) {
+                true -> LookupDefResult {
+                        found: false,
+                        pos: 0u64,
+                        right: ScalarKey { kind: 0u8, value_id: 0u64, type_tag: 0u32, payload: 0u64 }
+                    },
+                _ ->
+                    match ve.index_active {
+                        true -> {
+                            let h: u64 = scalar_key_hash(original);
+                            let pos: u64 = probe_other_index(ve, original, h, h & VE_BUCKET_MASK, 0u64);
+                            match pos < def_n {
+                                true -> LookupDefResult { found: true, pos: pos, right: ve.defs[pos].right },
+                                _ -> LookupDefResult {
+                                        found: false,
+                                        pos: 0u64,
+                                        right: ScalarKey { kind: 0u8, value_id: 0u64, type_tag: 0u32, payload: 0u64 }
+                                    }
+                            }
+                        },
+                        _ -> {
+                            let on: u64 = match ve.other_def_len <= VE_MAX_DEFS {
+                                true -> ve.other_def_len,
+                                _ -> VE_MAX_DEFS
+                            };
+                            scan_other(ve, def_n, on, original, 0u64)
+                        }
+                    }
+            }
+    }
+
+    machine scan_value_run(
+        ve: @ValueEqualities,
+        def_n: u64,
+        vn: u64,
+        original: ScalarKey,
+        i: u64
+    ) -> LookupDefResult
+        requires def_n <= VE_MAX_DEFS && vn <= VE_MAX_DEFS && i <= vn
+        terminates?
+    {
+        transition i < vn {
+            true -> {
+                let entry: ValueDefEntry = ve.value_defs[i];
+                match entry.value_id != original.value_id {
+                    true -> LookupDefResult {
+                            found: false,
+                            pos: 0u64,
+                            right: ScalarKey { kind: 0u8, value_id: 0u64, type_tag: 0u32, payload: 0u64 }
+                        },
+                    _ ->
+                        match entry.pos < def_n && scalar_key_eq(ve.defs[entry.pos].left, original) {
+                            true -> LookupDefResult { found: true, pos: entry.pos, right: ve.defs[entry.pos].right },
+                            _ -> scan_value_run(ve, def_n, vn, original, i + 1u64)
+                        }
+                }
+            },
+            _ -> LookupDefResult {
+                    found: false,
+                    pos: 0u64,
+                    right: ScalarKey { kind: 0u8, value_id: 0u64, type_tag: 0u32, payload: 0u64 }
+                }
+        }
+    }
+
+    machine scan_other(
+        ve: @ValueEqualities,
+        def_n: u64,
+        on: u64,
+        original: ScalarKey,
+        i: u64
+    ) -> LookupDefResult
+        requires def_n <= VE_MAX_DEFS && on <= VE_MAX_DEFS && i <= on
+        terminates?
+    {
+        transition i < on {
+            true -> {
+                let pos: u64 = ve.other_defs[i];
+                match pos < def_n && scalar_key_eq(ve.defs[pos].left, original) {
+                    true -> LookupDefResult { found: true, pos: pos, right: ve.defs[pos].right },
+                    _ -> scan_other(ve, def_n, on, original, i + 1u64)
+                }
+            },
+            _ -> LookupDefResult {
+                    found: false,
+                    pos: 0u64,
+                    right: ScalarKey { kind: 0u8, value_id: 0u64, type_tag: 0u32, payload: 0u64 }
+                }
+        }
+    }
+}
+
+// Mirrors `ValueEqualities::from_semantic_axioms` per-axiom insertion.
+public machine ve_add_equality(
+    ve: @mutable ValueEqualities,
+    left: ScalarKey,
+    right: ScalarKey
+) -> u8
+    terminates?
+{
+    match !is_definition_subject(left.kind) || scalar_key_eq(left, right) {
+        true -> VE_OK,
+        _ ->
+            match ve_lookup(ve, left).found {
+                true -> VE_OK,
+                _ -> {
+                    let pos: u64 = ve.def_len;
+                    match pos >= VE_MAX_DEFS {
+                        true -> VE_ERR_FULL,
+                        _ ->
+                            match left.kind == SCALAR_VALUE {
+                                true -> {
+                                    let vn: u64 = ve.value_def_len;
+                                    match vn >= VE_MAX_DEFS {
+                                        true -> VE_ERR_FULL,
+                                        _ -> {
+                                            ve.defs[pos] = ScalarDef { left: left, right: right };
+                                            ve.def_len = pos + 1u64;
+                                            let slot: u64 = value_defs_lower_bound(@ve.value_defs[..], vn, left.value_id);
+                                            shift_value_defs(@mutable ve.value_defs[..], slot, vn);
+                                            ve.value_defs[slot] = ValueDefEntry { value_id: left.value_id, pos: pos };
+                                            ve.value_def_len = vn + 1u64;
+                                            VE_OK
+                                        }
+                                    }
+                                },
+                                _ -> {
+                                    let on: u64 = ve.other_def_len;
+                                    match on >= VE_MAX_DEFS {
+                                        true -> VE_ERR_FULL,
+                                        _ -> {
+                                            ve.defs[pos] = ScalarDef { left: left, right: right };
+                                            ve.def_len = pos + 1u64;
+                                            ve.other_defs[on] = pos;
+                                            ve.other_def_len = on + 1u64;
+                                            match ve.index_active {
+                                                true -> insert_into_other_index(ve, scalar_key_hash(left), pos),
+                                                _ ->
+                                                    match on + 1u64 >= VE_HASH_THRESHOLD {
+                                                        true -> {
+                                                            ve.index_active = true;
+                                                            build_index_loop(ve, on + 1u64, 0u64)
+                                                        },
+                                                        _ -> VE_OK
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+
+    machine shift_value_defs(
+        rows: @mutable [ValueDefEntry],
+        slot: u64,
+        idx: u64
+    )
+        requires rows.length == VE_MAX_DEFS && slot <= idx && idx < VE_MAX_DEFS
+        terminates?
+    {
+        transition idx > slot {
+            true -> {
+                let prev: u64 = idx - 1u64;
+                rows[idx] = rows[prev];
+                shift_value_defs(rows, slot, prev)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine build_index_loop(
+        ve: @mutable ValueEqualities,
+        count: u64,
+        i: u64
+    ) -> u8
+        requires count <= VE_MAX_DEFS && i <= count
+        terminates?
+    {
+        transition i < count {
+            true -> {
+                let p: u64 = ve.other_defs[i];
+                match p < VE_MAX_DEFS {
+                    true -> {
+                        let h: u64 = scalar_key_hash(ve.defs[p].left);
+                        let st: u8 = insert_into_other_index(ve, h, p);
+                        match st != VE_OK {
+                            true -> st,
+                            _ -> build_index_loop(ve, count, i + 1u64)
+                        }
+                    },
+                    _ -> VE_ERR_FULL
+                }
+            },
+            _ -> VE_OK
+        }
+    }
+}
+
+// Mirrors `transport.rs::DenseIndexSet` 1:1.
+public machine dis_clear(
+    set: @mutable DenseIndexSet
+)
+    terminates?
+{
+    zero_words(@mutable set.words[..], 0u64);
+
+    machine zero_words(
+        words: @mutable [u64],
+        i: u64
+    )
+        requires words.length == DIS_WORD_CAP && i <= DIS_WORD_CAP
+        terminates?
+    {
+        transition i < DIS_WORD_CAP {
+            true -> {
+                words[i] = 0u64;
+                zero_words(words, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine dis_insert(
+    set: @mutable DenseIndexSet,
+    index: u32
+) -> bool {
+    match index < DIS_MAX_BITS {
+        true -> {
+            let word: u64 = (index >> 6u32) as u64;
+            let bit: u64 = 1u64 << ((index & 63u32) as u64);
+            let cur: u64 = set.words[word];
+            let was_unset: bool = (cur & bit) == 0u64;
+            set.words[word] = cur | bit;
+            was_unset
+        },
+        _ -> false
+    }
+}
+
+public machine dis_contains(
+    set: @DenseIndexSet,
+    index: u32
+) -> bool {
+    match index < DIS_MAX_BITS {
+        true -> {
+            let word: u64 = (index >> 6u32) as u64;
+            let bit: u64 = 1u64 << ((index & 63u32) as u64);
+            (set.words[word] & bit) != 0u64
+        },
+        _ -> false
+    }
+}
+
+// Mirrors `transport.rs::ReplacementMemo` 1:1.
+public machine rmemo_init(
+    memo: @mutable ReplacementMemo
+)
+    terminates?
+{
+    memo.entry_len = 0u64;
+    memo.buckets_active = false;
+    zero_b(@mutable memo.buckets[..], 0u64);
+
+    machine zero_b(
+        buckets: @mutable [u32],
+        i: u64
+    )
+        requires buckets.length == RMEMO_BUCKET_CAP && i <= RMEMO_BUCKET_CAP
+        terminates?
+    {
+        transition i < RMEMO_BUCKET_CAP {
+            true -> {
+                buckets[i] = 0u32;
+                zero_b(buckets, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine rmemo_hash(
+    arena_index: u32,
+    depth: u32
+) -> u64 {
+    let packed: u64 = (arena_index as u64) | ((depth as u64) << 32u64);
+    let mixed: u64 = packed *% 11400714819323198485u64;
+    mixed ^ (mixed >> 32u64)
+}
+
+public machine rmemo_get(
+    memo: @ReplacementMemo,
+    arena_index: u32,
+    depth: u32
+) -> ReplacementMemoLookup
+    terminates?
+{
+    let n: u64 = match memo.entry_len <= RMEMO_MAX_ENTRIES {
+        true -> memo.entry_len,
+        _ -> RMEMO_MAX_ENTRIES
+    };
+    match memo.buckets_active {
+        false -> linear_scan(@memo.entries[..], n, arena_index, depth, 0u64),
+        true -> probe_memo(memo, n, arena_index, depth, rmemo_hash(arena_index, depth) & RMEMO_BUCKET_MASK, 0u64)
+    }
+
+    machine linear_scan(
+        rows: @[ReplacementMemoEntry],
+        n: u64,
+        arena_index: u32,
+        depth: u32,
+        i: u64
+    ) -> ReplacementMemoLookup
+        requires n <= rows.length && i <= n
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                let e: ReplacementMemoEntry = rows[i];
+                match e.arena_index == arena_index && e.depth == depth {
+                    true -> ReplacementMemoLookup { found: true, rewritten: e.rewritten, context: e.context },
+                    _ -> linear_scan(rows, n, arena_index, depth, i + 1u64)
+                }
+            },
+            _ -> ReplacementMemoLookup { found: false, rewritten: 0u32, context: 0u32 }
+        }
+    }
+
+    machine probe_memo(
+        memo: @ReplacementMemo,
+        n: u64,
+        arena_index: u32,
+        depth: u32,
+        slot: u64,
+        steps: u64
+    ) -> ReplacementMemoLookup
+        requires n <= RMEMO_MAX_ENTRIES && slot < RMEMO_BUCKET_CAP && steps <= RMEMO_BUCKET_CAP
+        terminates?
+    {
+        transition steps < RMEMO_BUCKET_CAP {
+            true -> {
+                let raw: u32 = memo.buckets[slot];
+                match raw == 0u32 {
+                    true -> ReplacementMemoLookup { found: false, rewritten: 0u32, context: 0u32 },
+                    _ -> {
+                        let e_idx: u64 = (raw - 1u32) as u64;
+                        match e_idx < n {
+                            true -> {
+                                let e: ReplacementMemoEntry = memo.entries[e_idx];
+                                match e.arena_index == arena_index && e.depth == depth {
+                                    true -> ReplacementMemoLookup { found: true, rewritten: e.rewritten, context: e.context },
+                                    _ -> probe_memo(memo, n, arena_index, depth, (slot + 1u64) & RMEMO_BUCKET_MASK, steps + 1u64)
+                                }
+                            },
+                            _ -> ReplacementMemoLookup { found: false, rewritten: 0u32, context: 0u32 }
+                        }
+                    }
+                }
+            },
+            _ -> ReplacementMemoLookup { found: false, rewritten: 0u32, context: 0u32 }
+        }
+    }
+}
+
+public machine rmemo_insert(
+    memo: @mutable ReplacementMemo,
+    arena_index: u32,
+    depth: u32,
+    rewritten: u32,
+    context: u32
+) -> u8
+    terminates?
+{
+    let n: u64 = match memo.entry_len <= RMEMO_MAX_ENTRIES {
+        true -> memo.entry_len,
+        _ -> RMEMO_MAX_ENTRIES
+    };
+    match memo.buckets_active {
+        false -> {
+            let existing: u64 = find_linear(@memo.entries[..], n, arena_index, depth, 0u64);
+            match existing < n {
+                true -> {
+                    memo.entries[existing].rewritten = rewritten;
+                    memo.entries[existing].context = context;
+                    VE_OK
+                },
+                _ ->
+                    match n >= RMEMO_MAX_ENTRIES {
+                        true -> VE_ERR_FULL,
+                        _ -> {
+                            memo.entries[n] = ReplacementMemoEntry {
+                                arena_index: arena_index,
+                                depth: depth,
+                                rewritten: rewritten,
+                                context: context
+                            };
+                            memo.entry_len = n + 1u64;
+                            match n + 1u64 >= RMEMO_LINEAR_LIMIT {
+                                true -> {
+                                    memo.buckets_active = true;
+                                    rehash_all(memo, n + 1u64, 0u64)
+                                },
+                                _ -> VE_OK
+                            }
+                        }
+                    }
+            }
+        },
+        true -> insert_bucketed(memo, n, arena_index, depth, rewritten, context, rmemo_hash(arena_index, depth) & RMEMO_BUCKET_MASK, 0u64)
+    }
+
+    machine find_linear(
+        rows: @[ReplacementMemoEntry],
+        n: u64,
+        arena_index: u32,
+        depth: u32,
+        i: u64
+    ) -> u64
+        requires n <= rows.length && i <= n
+        ensures result <= n
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                let e: ReplacementMemoEntry = rows[i];
+                match e.arena_index == arena_index && e.depth == depth {
+                    true -> i,
+                    _ -> find_linear(rows, n, arena_index, depth, i + 1u64)
+                }
+            },
+            _ -> n
+        }
+    }
+
+    machine place_in_bucket(
+        memo: @mutable ReplacementMemo,
+        idx: u64,
+        slot: u64,
+        steps: u64
+    ) -> u8
+        requires idx < RMEMO_MAX_ENTRIES && slot < RMEMO_BUCKET_CAP && steps <= RMEMO_BUCKET_CAP
+        terminates?
+    {
+        transition steps < RMEMO_BUCKET_CAP {
+            true ->
+                match memo.buckets[slot] == 0u32 {
+                    true -> {
+                        memo.buckets[slot] = (idx + 1u64) as u32;
+                        VE_OK
+                    },
+                    _ -> place_in_bucket(memo, idx, (slot + 1u64) & RMEMO_BUCKET_MASK, steps + 1u64)
+                },
+            _ -> VE_ERR_FULL
+        }
+    }
+
+    machine rehash_all(
+        memo: @mutable ReplacementMemo,
+        count: u64,
+        i: u64
+    ) -> u8
+        requires count <= RMEMO_MAX_ENTRIES && i <= count
+        terminates?
+    {
+        transition i < count {
+            true -> {
+                let e: ReplacementMemoEntry = memo.entries[i];
+                let st: u8 = place_in_bucket(memo, i, rmemo_hash(e.arena_index, e.depth) & RMEMO_BUCKET_MASK, 0u64);
+                match st != VE_OK {
+                    true -> st,
+                    _ -> rehash_all(memo, count, i + 1u64)
+                }
+            },
+            _ -> VE_OK
+        }
+    }
+
+    machine insert_bucketed(
+        memo: @mutable ReplacementMemo,
+        n: u64,
+        arena_index: u32,
+        depth: u32,
+        rewritten: u32,
+        context: u32,
+        slot: u64,
+        steps: u64
+    ) -> u8
+        requires n <= RMEMO_MAX_ENTRIES && slot < RMEMO_BUCKET_CAP && steps <= RMEMO_BUCKET_CAP
+        terminates?
+    {
+        transition steps < RMEMO_BUCKET_CAP {
+            true -> {
+                let raw: u32 = memo.buckets[slot];
+                match raw == 0u32 {
+                    true ->
+                        match n >= RMEMO_MAX_ENTRIES {
+                            true -> VE_ERR_FULL,
+                            _ -> {
+                                memo.entries[n] = ReplacementMemoEntry {
+                                    arena_index: arena_index,
+                                    depth: depth,
+                                    rewritten: rewritten,
+                                    context: context
+                                };
+                                memo.entry_len = n + 1u64;
+                                memo.buckets[slot] = (n + 1u64) as u32;
+                                VE_OK
+                            }
+                        },
+                    _ -> {
+                        let e_idx: u64 = (raw - 1u32) as u64;
+                        match e_idx < n {
+                            true -> {
+                                let e: ReplacementMemoEntry = memo.entries[e_idx];
+                                match e.arena_index == arena_index && e.depth == depth {
+                                    true -> {
+                                        memo.entries[e_idx].rewritten = rewritten;
+                                        memo.entries[e_idx].context = context;
+                                        VE_OK
+                                    },
+                                    _ -> insert_bucketed(memo, n, arena_index, depth, rewritten, context, (slot + 1u64) & RMEMO_BUCKET_MASK, steps + 1u64)
+                                }
+                            },
+                            _ -> VE_ERR_FULL
+                        }
+                    }
+                }
+            },
+            _ -> VE_ERR_FULL
+        }
+    }
+}
