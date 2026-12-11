@@ -4,12 +4,15 @@ use terminal_psi::OperationResult;
 
 pub(crate) fn validate(rows: &DescriptorRowSource<'_, '_>) -> Result<(), &'static str> {
     let module = rows.module();
+    let mut consumes_snapshots = false;
+    let mut observing_callers = arena::IdSet::<MachineId>::new();
     for invocation in &module.proofs.proof_output_calls {
-        if invocation
-            .runtime_call
-            .is_some_and(|call| matches!(call.site, InvocationSite::ExternalCompletion(_)))
-        {
-            return Err("ordinary evidence invocation names an external completion");
+        if let Some(call) = invocation.runtime_call {
+            if matches!(call.site, InvocationSite::ExternalCompletion(_)) {
+                return Err("ordinary evidence invocation names an external completion");
+            }
+            consumes_snapshots = true;
+            observing_callers.insert(invocation.caller);
         }
         let no_normal =
             invocation.runtime_result == Some(terminal_psi::ProofOutputRuntimeResult::NoNormal);
@@ -37,11 +40,6 @@ pub(crate) fn validate(rows: &DescriptorRowSource<'_, '_>) -> Result<(), &'stati
             }
         }
     }
-    let consumes_snapshots = module
-        .proofs
-        .proof_output_calls
-        .iter()
-        .any(|call| call.runtime_call.is_some());
     if module.proofs.evidence_contract_lanes.is_empty() && !consumes_snapshots {
         return Ok(());
     }
@@ -59,11 +57,7 @@ pub(crate) fn validate(rows: &DescriptorRowSource<'_, '_>) -> Result<(), &'stati
     };
     let mut bodies = Vec::with_capacity(module.machines.len());
     for machine in &module.machines {
-        let observes = module
-            .proofs
-            .proof_output_calls
-            .iter()
-            .any(|call| call.caller == machine.id && call.runtime_call.is_some());
+        let observes = observing_callers.contains(machine.id);
         let mut calls = Vec::new();
         for block in machine.blocks.iter().filter(|_| checks_calls) {
             for (index, operation) in block.operations.iter().enumerate() {

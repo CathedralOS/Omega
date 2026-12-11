@@ -1,0 +1,345 @@
+// 1:1 Omega port of `invocations/calls/evidence_calls/{evidence_calls.rs, terminal_inputs.rs}`:
+// - `terminal_inputs::validate` (external completion guard, nonreturning edge/output match)
+// - `validate_subject_rosters` (positional completeness, formal bounds, Requires != Result)
+// - `validate_runtime_evidence_inputs_in` (role/result matrix, sorted-slice lane lookup,
+//   ArgumentValue closed/scalar correspondence with entry vs value capture tracking)
+// - `validate_output_roster` (forwarded input vs direct producer lane checks)
+// - `source_arguments` (guarded subject reconstruction, use cardinality, producer ordinal scope)
+
+public const SITE_OPERATION: u8 = 0u8;
+public const SITE_INVOKE_NO_NORMAL: u8 = 1u8;
+public const SITE_EXTERNAL_COMPLETION: u8 = 2u8;
+
+public const LANE_REQUIRES: u8 = 0u8;
+public const LANE_ENSURES: u8 = 1u8;
+
+public const ROLE_NO_NORMAL: u8 = 0u8;
+public const ROLE_UNIT: u8 = 1u8;
+public const ROLE_SCALAR: u8 = 2u8;
+public const ROLE_STRUCTURAL: u8 = 3u8;
+
+public const SUBJ_CLOSED: u8 = 0u8;
+public const SUBJ_UNKNOWN: u8 = 1u8;
+public const SUBJ_PARAMETER_SCALAR: u8 = 2u8;
+public const SUBJ_PARAMETER_STRUCTURAL: u8 = 3u8;
+public const SUBJ_RESULT: u8 = 4u8;
+
+public const ARG_VAL_CLOSED: u8 = 0u8;
+public const ARG_VAL_SCALAR: u8 = 1u8;
+
+public const TERM_CALL_OK: u8 = 0u8;
+public const TERM_CALL_ERR_EXTERNAL: u8 = 1u8;
+public const TERM_CALL_ERR_NONRETURNING_SHAPE: u8 = 2u8;
+public const TERM_CALL_ERR_NO_EXACT_EDGE: u8 = 3u8;
+
+public const ROSTER_OK: u8 = 0u8;
+public const ROSTER_ERR_INCOMPLETE_SUBJECTS: u8 = 1u8;
+public const ROSTER_ERR_ABSENT_FORMAL: u8 = 2u8;
+public const ROSTER_ERR_REQUIRES_RESULT: u8 = 3u8;
+
+public const CORR_OK: u8 = 0u8;
+public const CORR_ERR_ARITY: u8 = 1u8;
+public const CORR_ERR_VALUE_MISMATCH: u8 = 2u8;
+public const CORR_ERR_SNAPSHOT_KIND: u8 = 3u8;
+
+public data TerminalProofCallSpec [copy] {
+    has_runtime_call: bool;
+    runtime_site_kind: u8;
+    runtime_result_is_no_normal: bool;
+    output_count: u64;
+    matching_edge_count: u64;
+    edge_target_matches: bool;
+}
+
+// 1:1 port of the top validation loop in `terminal_inputs::validate`.
+public machine validate_terminal_proof_output_call(
+    spec: TerminalProofCallSpec
+) -> u8 {
+    match spec.has_runtime_call && spec.runtime_site_kind == SITE_EXTERNAL_COMPLETION {
+        true -> TERM_CALL_ERR_EXTERNAL,
+        false -> {
+            let is_edge: bool = spec.has_runtime_call && spec.runtime_site_kind == SITE_INVOKE_NO_NORMAL;
+            match spec.runtime_result_is_no_normal || is_edge {
+                false -> TERM_CALL_OK,
+                true -> {
+                    match !spec.runtime_result_is_no_normal || !is_edge || spec.output_count > 0u64 {
+                        true -> TERM_CALL_ERR_NONRETURNING_SHAPE,
+                        false -> {
+                            match spec.matching_edge_count == 1u64 && spec.edge_target_matches {
+                                true -> TERM_CALL_OK,
+                                false -> TERM_CALL_ERR_NO_EXACT_EDGE
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data SubjectSpec [copy] {
+    kind: u8;
+    argument_position: u32;
+    parameter_position: u32;
+}
+
+machine validate_subjects_loop(
+    subjects: @[SubjectSpec],
+    lane_kind: u8,
+    scalar_param_count: u64,
+    structural_param_count: u64,
+    idx: u64
+) -> u8
+    requires idx <= subjects.length
+    terminates by subjects.length - idx
+{
+    match idx < subjects.length {
+        false -> ROSTER_OK,
+        true -> {
+            let s: SubjectSpec = subjects[idx];
+            match (s.argument_position as u64) != idx {
+                true -> ROSTER_ERR_INCOMPLETE_SUBJECTS,
+                false -> {
+                    match s.kind {
+                        2u8 -> {
+                            match (s.parameter_position as u64) < scalar_param_count {
+                                false -> ROSTER_ERR_ABSENT_FORMAL,
+                                true -> validate_subjects_loop(subjects, lane_kind, scalar_param_count, structural_param_count, idx + 1u64)
+                            }
+                        },
+                        3u8 -> {
+                            match (s.parameter_position as u64) < structural_param_count {
+                                false -> ROSTER_ERR_ABSENT_FORMAL,
+                                true -> validate_subjects_loop(subjects, lane_kind, scalar_param_count, structural_param_count, idx + 1u64)
+                            }
+                        },
+                        4u8 -> {
+                            match lane_kind == LANE_REQUIRES {
+                                true -> ROSTER_ERR_REQUIRES_RESULT,
+                                false -> validate_subjects_loop(subjects, lane_kind, scalar_param_count, structural_param_count, idx + 1u64)
+                            }
+                        },
+                        _ -> validate_subjects_loop(subjects, lane_kind, scalar_param_count, structural_param_count, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `validate_subject_rosters` for one lane.
+public machine validate_subject_roster(
+    interface_matches: bool,
+    application_arg_count: u64,
+    lane_kind: u8,
+    scalar_param_count: u64,
+    structural_param_count: u64,
+    subjects: @[SubjectSpec]
+) -> u8 {
+    match !interface_matches || subjects.length != application_arg_count {
+        true -> ROSTER_ERR_INCOMPLETE_SUBJECTS,
+        false -> validate_subjects_loop(subjects, lane_kind, scalar_param_count, structural_param_count, 0u64)
+    }
+}
+
+// 1:1 port of the runtime result role check in `validate_runtime_evidence_inputs_in`.
+public machine validate_runtime_result_role(
+    call_role: u8,
+    has_runtime_result: bool,
+    runtime_result_role: u8,
+    runtime_result_type_id: u32,
+    op_result_role: u8,
+    op_result_type_id: u32
+) -> bool {
+    match !has_runtime_result || call_role != runtime_result_role || call_role != op_result_role {
+        true -> false,
+        false -> {
+            match call_role {
+                0u8 -> true,
+                1u8 -> true,
+                2u8 -> runtime_result_type_id == op_result_type_id,
+                3u8 -> runtime_result_type_id == op_result_type_id,
+                _ -> false
+            }
+        }
+    }
+}
+
+public data OutputLaneSpec [copy] {
+    position: u32;
+    field_hash: u64;
+    term_id: u32;
+    proposition_id: u32;
+    interface_id: u32;
+    subjects_hash: u64;
+}
+
+public data CallOutputSpec [copy] {
+    output_position: u32;
+    field_hash: u64;
+    callee_proposition: u32;
+    same_head_ok: bool;
+    has_forwarded_input: bool;
+    forwarded_input_idx: u32;
+    has_callee_output: bool;
+    callee_output_term: u32;
+    has_receiving_term: bool;
+    receiving_prop_matches: bool;
+    receiving_iface_matches: bool;
+}
+
+machine validate_outputs_loop(
+    outputs: @[CallOutputSpec],
+    ensures_lanes: @[OutputLaneSpec],
+    requires_lanes: @[OutputLaneSpec],
+    idx: u64
+) -> bool
+    requires outputs.length == ensures_lanes.length
+    requires idx <= outputs.length
+    terminates by outputs.length - idx
+{
+    match idx < outputs.length {
+        false -> true,
+        true -> {
+            let o: CallOutputSpec = outputs[idx];
+            let lane: OutputLaneSpec = ensures_lanes[idx];
+            let header_ok: bool = (lane.position as u64) == idx && o.output_position == lane.position && o.field_hash == lane.field_hash && o.callee_proposition == lane.proposition_id
+                && o.same_head_ok;
+            match header_ok {
+                false -> false,
+                true -> {
+                    let producer_ok: bool = match o.has_forwarded_input {
+                        true -> {
+                            let fi: u64 = o.forwarded_input_idx as u64;
+                            match fi < requires_lanes.length {
+                                false -> false,
+                                true -> {
+                                    let inp: OutputLaneSpec = requires_lanes[fi];
+                                    !o.has_callee_output && inp.proposition_id == lane.proposition_id && inp.interface_id == lane.interface_id
+                                        && inp.subjects_hash == lane.subjects_hash
+                                }
+                            }
+                        },
+                        false -> o.has_callee_output && o.callee_output_term == lane.term_id
+                    };
+                    let recv_ok: bool = !o.has_receiving_term || (o.receiving_prop_matches && o.receiving_iface_matches);
+                    match producer_ok && recv_ok {
+                        false -> false,
+                        true -> validate_outputs_loop(outputs, ensures_lanes, requires_lanes, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `validate_output_roster` using pre-sorted Ensures and Requires lane slices.
+public machine validate_output_roster(
+    outputs: @[CallOutputSpec],
+    ensures_lanes: @[OutputLaneSpec],
+    requires_lanes: @[OutputLaneSpec]
+) -> bool {
+    match outputs.length == ensures_lanes.length {
+        false -> false,
+        true -> validate_outputs_loop(outputs, ensures_lanes, requires_lanes, 0u64)
+    }
+}
+
+public data ObservedArgValue [copy] {
+    kind: u8;
+    closed_hash: u64;
+    has_entry: bool;
+    entry_hash: u64;
+    has_value: bool;
+    value_hash: u64;
+}
+
+public data CorrespondenceResult [copy] {
+    status: u8;
+    needs_capture_count: u64;
+}
+
+machine match_arg_values_loop(
+    sources: @[ObservedArgValue],
+    targets: @[ObservedArgValue],
+    idx: u64,
+    captures: u64
+) -> CorrespondenceResult
+    requires sources.length == targets.length
+    requires idx <= sources.length
+    requires captures <= idx
+    terminates by sources.length - idx
+{
+    match idx < sources.length {
+        false -> CorrespondenceResult { status: CORR_OK, needs_capture_count: captures },
+        true -> {
+            let s: ObservedArgValue = sources[idx];
+            let t: ObservedArgValue = targets[idx];
+            match s.kind == t.kind {
+                false -> CorrespondenceResult { status: CORR_ERR_SNAPSHOT_KIND, needs_capture_count: 0u64 },
+                true -> {
+                    match s.kind {
+                        0u8 -> {
+                            match s.closed_hash == t.closed_hash {
+                                true -> match_arg_values_loop(sources, targets, idx + 1u64, captures),
+                                false -> CorrespondenceResult { status: CORR_ERR_SNAPSHOT_KIND, needs_capture_count: 0u64 }
+                            }
+                        },
+                        1u8 -> {
+                            let entry_eq: bool = s.has_entry && t.has_entry && s.entry_hash == t.entry_hash;
+                            let value_eq: bool = s.has_value && t.has_value && s.value_hash == t.value_hash;
+                            match !entry_eq && !value_eq {
+                                true -> CorrespondenceResult { status: CORR_ERR_VALUE_MISMATCH, needs_capture_count: 0u64 },
+                                false -> {
+                                    let next_cap: u64 = match !entry_eq && s.has_value {
+                                        true -> captures + 1u64,
+                                        false -> captures
+                                    };
+                                    match_arg_values_loop(sources, targets, idx + 1u64, next_cap)
+                                }
+                            }
+                        },
+                        _ -> CorrespondenceResult { status: CORR_ERR_SNAPSHOT_KIND, needs_capture_count: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of the `ArgumentValue` correspondence check in `validate_runtime_evidence_inputs_in`.
+public machine validate_argument_correspondence(
+    sources: @[ObservedArgValue],
+    targets: @[ObservedArgValue]
+) -> CorrespondenceResult {
+    match sources.length == targets.length {
+        false -> CorrespondenceResult { status: CORR_ERR_ARITY, needs_capture_count: 0u64 },
+        true -> match_arg_values_loop(sources, targets, 0u64, 0u64)
+    }
+}
+
+// 1:1 port of guarded use cardinality & producer output scope check in `source_arguments`.
+public machine validate_guarded_use_cardinality(
+    direct_uses: u64,
+    runtime_uses: u64,
+    expected_use_count: u32
+) -> bool {
+    match direct_uses <= 18446744073709551615u64 - runtime_uses {
+        false -> false,
+        true -> (direct_uses + runtime_uses) == (expected_use_count as u64)
+    }
+}
+
+public machine validate_producer_output_scope(
+    producer_count: u64,
+    duplicate_output_in_call: bool,
+    has_static_dispatch: bool,
+    prop_matches: bool,
+    producer_ordinal: u64,
+    consumer_ordinal: u64,
+    has_runtime_call: bool,
+    target_matches: bool
+) -> bool {
+    producer_count == 1u64 && !duplicate_output_in_call && !has_static_dispatch && prop_matches && producer_ordinal < consumer_ordinal && has_runtime_call
+        && target_matches
+}
