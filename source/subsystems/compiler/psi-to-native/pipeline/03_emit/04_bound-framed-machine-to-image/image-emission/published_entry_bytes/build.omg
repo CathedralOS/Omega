@@ -1,0 +1,8 @@
+use published_entry_bytes_test.omg as pebtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "image_emission_published_entry_bytes" };
+    _ = builder.tests.group::<|pebtest|::PublishedEntryBytesTests::run>();
+}

@@ -63,6 +63,7 @@ pub(crate) fn verify_stack_switch_bytes(
         return Err(changed());
     }
     let mut cursor = 0;
+    let mut any_fixup_changed = false;
     for (_, fixup) in switch.fixups.iter() {
         let end = fixup.field.checked_add(4).ok_or_else(changed)?;
         if cursor > fixup.field
@@ -70,6 +71,9 @@ pub(crate) fn verify_stack_switch_bytes(
             || bytes[cursor..fixup.field] != switch.bytes[cursor..fixup.field]
         {
             return Err(changed());
+        }
+        if !any_fixup_changed && bytes[fixup.field..end] != switch.bytes[fixup.field..end] {
+            any_fixup_changed = true;
         }
         cursor = end;
     }
@@ -81,6 +85,14 @@ pub(crate) fn verify_stack_switch_bytes(
     let expected =
         target_x86_64::decode_x86_64_generated_entry(&switch.bytes, Some(switch.body_call))
             .map_err(|error| invalid(&error))?;
+    if !any_fixup_changed {
+        if expected.effects != switch.effects {
+            return Err(invalid(
+                "physical entry instruction/state evidence fails exact target replay",
+            ));
+        }
+        return Ok(());
+    }
     let actual = target_x86_64::decode_x86_64_generated_entry(bytes, Some(switch.body_call))
         .map_err(|error| invalid(&error))?;
     if actual != expected || actual.effects != switch.effects {

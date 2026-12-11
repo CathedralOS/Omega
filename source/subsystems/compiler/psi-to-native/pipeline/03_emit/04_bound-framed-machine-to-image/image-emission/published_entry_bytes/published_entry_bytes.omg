@@ -1,0 +1,259 @@
+// Published entry byte-envelope replay and callable call-site owner mapping.
+// 1:1 port of image-emission/src/{published_entry_bytes,callable_calls}.rs.
+
+public const MAX_U64: u64 = 0xffffffffffffffffu64;
+
+public const ARCH_X86_64: u64 = 1u64;
+public const ARCH_AARCH64: u64 = 2u64;
+public const ARCH_WASM32: u64 = 3u64;
+public const ARCH_WASM64: u64 = 4u64;
+
+public const STATUS_OK: u64 = 0u64;
+public const ERR_REPLAY_MISMATCH: u64 = 1u64;
+public const ERR_FRAME_OVERFLOW: u64 = 2u64;
+public const ERR_INSTALLED_CALL: u64 = 3u64;
+
+public const OWNER_OPERATION: u64 = 0u64;
+public const OWNER_INVOKE_NO_NORMAL: u64 = 1u64;
+public const OWNER_EXTERNAL_COMPLETION: u64 = 2u64;
+public const OWNER_CLEANUP_ACTION: u64 = 3u64;
+public const OWNER_INSTALLATION: u64 = 4u64;
+
+public const SITE_INVOCATION_OPERATION: u64 = 0u64;
+public const SITE_INVOCATION_NO_NORMAL: u64 = 1u64;
+public const SITE_INVOCATION_EXTERNAL: u64 = 2u64;
+public const SITE_CLEANUP_ACTION: u64 = 3u64;
+
+public data StackSwitchEnvelopeResult [copy] {
+    status: u64;
+    any_fixup_changed: bool;
+}
+
+public data CallSiteOwner [copy] {
+    kind: u64;
+    primary_id: u64;
+    action_ordinal: u64;
+}
+
+public data CallableInvocationSiteResult [copy] {
+    status: u64;
+    site_kind: u64;
+    primary_id: u64;
+    action_ordinal: u64;
+}
+
+data U32Result [copy] {
+    ok: bool;
+    value: u32;
+}
+
+data FixupScanState [copy] {
+    ok: bool;
+    cursor: u64;
+    any_fixup_changed: bool;
+}
+
+machine u32_at(
+    bytes: @[u8],
+    offset: u64
+) -> U32Result {
+    match offset <= MAX_U64 - 4u64 {
+        false -> U32Result { ok: false, value: 0u32 },
+        true ->
+            match offset + 4u64 <= bytes.length {
+                false -> U32Result { ok: false, value: 0u32 },
+                true -> {
+                    let b0: u32 = bytes[offset] as u32;
+                    let b1: u32 = bytes[offset + 1u64] as u32;
+                    let b2: u32 = bytes[offset + 2u64] as u32;
+                    let b3: u32 = bytes[offset + 3u64] as u32;
+                    U32Result {
+                        ok: true,
+                        value: b0 | (b1 << 8u32) | (b2 << 16u32) | (b3 << 24u32)
+                    }
+                }
+            }
+    }
+}
+
+machine range_equal_loop(
+    a: @[u8],
+    b: @[u8],
+    start: u64,
+    end: u64
+) -> bool
+    requires start <= end
+    requires end <= a.length
+    requires end <= b.length
+    terminates by end - start
+{
+    match start >= end {
+        true -> true,
+        false ->
+            match a[start] == b[start] {
+                false -> false,
+                true -> range_equal_loop(a, b, start + 1u64, end)
+            }
+    }
+}
+
+public machine verify_entry_bridge_envelope(
+    arch: u64,
+    planned: @[u8],
+    actual: @[u8],
+    call_field_offset: u64
+) -> u64 {
+    match actual.length != planned.length || call_field_offset > MAX_U64 - 4u64 {
+        true -> ERR_REPLAY_MISMATCH,
+        false -> {
+            let end: u64 = call_field_offset + 4u64;
+            match end > planned.length {
+                true -> ERR_REPLAY_MISMATCH,
+                false ->
+                    match !range_equal_loop(actual, planned, 0u64, call_field_offset) || !range_equal_loop(actual, planned, end, planned.length) {
+                        true -> ERR_REPLAY_MISMATCH,
+                        false -> {
+                            let arch_ok: bool = match arch == ARCH_AARCH64 {
+                                true -> {
+                                    let w: U32Result = u32_at(actual, call_field_offset);
+                                    w.ok && (w.value & 0xfc000000u32) == 0x94000000u32
+                                },
+                                false -> arch == ARCH_X86_64
+                            };
+                            match !arch_ok {
+                                true -> ERR_REPLAY_MISMATCH,
+                                false ->
+                                    match call_field_offset > 0xffffffffu64 {
+                                        true -> ERR_FRAME_OVERFLOW,
+                                        false -> STATUS_OK
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine verify_stack_switch_loop(
+    planned: @[u8],
+    actual: @[u8],
+    fixup_fields: @[u64],
+    index: u64,
+    state: FixupScanState
+) -> FixupScanState
+    requires planned.length == actual.length
+    requires state.cursor <= planned.length
+    requires index <= fixup_fields.length
+    terminates by fixup_fields.length - index
+{
+    match !state.ok || index >= fixup_fields.length {
+        true -> state,
+        false -> {
+            let field: u64 = fixup_fields[index];
+            match field > MAX_U64 - 4u64 {
+                true -> FixupScanState { ok: false, cursor: state.cursor, any_fixup_changed: false },
+                false -> {
+                    let end: u64 = field + 4u64;
+                    match state.cursor > field || field > planned.length || end > planned.length {
+                        true -> FixupScanState { ok: false, cursor: state.cursor, any_fixup_changed: false },
+                        false ->
+                            match !range_equal_loop(actual, planned, state.cursor, field) {
+                                true -> FixupScanState { ok: false, cursor: state.cursor, any_fixup_changed: false },
+                                false -> {
+                                    let changed_here: bool = match
+                                    state.any_fixup_changed {
+                                        true -> true, false -> !range_equal_loop(actual, planned, field, end)
+                                    }
+                                    ;
+                                    verify_stack_switch_loop(
+                                        planned,
+                                        actual,
+                                        fixup_fields,
+                                        index + 1u64,
+                                        FixupScanState { ok: true, cursor: end, any_fixup_changed: changed_here }
+                                    )
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine verify_stack_switch_envelope(
+    planned: @[u8],
+    actual: @[u8],
+    fixup_fields: @[u64]
+) -> StackSwitchEnvelopeResult {
+    match actual.length != planned.length {
+        true -> StackSwitchEnvelopeResult { status: ERR_REPLAY_MISMATCH, any_fixup_changed: false },
+        false -> {
+            let scan: FixupScanState = verify_stack_switch_loop(
+                planned,
+                actual,
+                fixup_fields,
+                0u64,
+                FixupScanState { ok: true, cursor: 0u64, any_fixup_changed: false }
+            );
+            match !scan.ok || scan.cursor > planned.length {
+                true -> StackSwitchEnvelopeResult { status: ERR_REPLAY_MISMATCH, any_fixup_changed: false },
+                false ->
+                    match !range_equal_loop(actual, planned, scan.cursor, planned.length) {
+                        true -> StackSwitchEnvelopeResult { status: ERR_REPLAY_MISMATCH, any_fixup_changed: false },
+                        false -> StackSwitchEnvelopeResult { status: STATUS_OK, any_fixup_changed: scan.any_fixup_changed }
+                    }
+            }
+        }
+    }
+}
+
+public machine map_call_site_owner(
+    owner: CallSiteOwner
+) -> CallableInvocationSiteResult {
+    match owner.kind == OWNER_OPERATION {
+        true -> CallableInvocationSiteResult {
+                status: STATUS_OK,
+                site_kind: SITE_INVOCATION_OPERATION,
+                primary_id: owner.primary_id,
+                action_ordinal: 0u64
+            },
+        false ->
+            match owner.kind == OWNER_INVOKE_NO_NORMAL {
+                true ->
+                    CallableInvocationSiteResult {
+                        status: STATUS_OK,
+                        site_kind: SITE_INVOCATION_NO_NORMAL,
+                        primary_id: owner.primary_id,
+                        action_ordinal: 0u64
+                    },
+                false ->
+                    match owner.kind == OWNER_EXTERNAL_COMPLETION {
+                        true ->
+                            CallableInvocationSiteResult {
+                                status: STATUS_OK,
+                                site_kind: SITE_INVOCATION_EXTERNAL,
+                                primary_id: owner.primary_id,
+                                action_ordinal: 0u64
+                            },
+                        false ->
+                            match owner.kind == OWNER_CLEANUP_ACTION {
+                                true ->
+                                    CallableInvocationSiteResult {
+                                        status: STATUS_OK,
+                                        site_kind: SITE_CLEANUP_ACTION,
+                                        primary_id: owner.primary_id,
+                                        action_ordinal: owner.action_ordinal
+                                    },
+                                false -> CallableInvocationSiteResult {
+                                        status: ERR_INSTALLED_CALL,
+                                        site_kind: 0u64,
+                                        primary_id: 0u64,
+                                        action_ordinal: 0u64
+                                    }
+                            }
+                    }
+            }
+    }
+}
