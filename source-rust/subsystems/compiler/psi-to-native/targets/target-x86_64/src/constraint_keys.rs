@@ -388,6 +388,18 @@ fn build_x86_64_selected_constraint_keys(
             packed_sub_f32x8_reg: Some(crate::X86_64_PACKED_SUB_F32X8_REG),
             packed_mul_f32x8_reg: Some(crate::X86_64_PACKED_MUL_F32X8_REG),
             packed_fma_f32x8_reg: Some(crate::X86_64_PACKED_FMA_F32X8_REG),
+            packed_sdot_add_i8x32_to_i32x8_reg: Some(
+                crate::X86_64_PACKED_SDOT_ADD_I8X32_TO_I32X8_REG,
+            ),
+            packed_usdot_add_u8_i8x32_to_i32x8_reg: Some(
+                crate::X86_64_PACKED_USDOT_ADD_U8_I8X32_TO_I32X8_REG,
+            ),
+            packed_convert_f16x8_to_f32x8_reg: Some(
+                crate::X86_64_PACKED_CONVERT_F16X8_TO_F32X8_REG,
+            ),
+            packed_convert_f32x8_to_f16x8_reg: Some(
+                crate::X86_64_PACKED_CONVERT_F32X8_TO_F16X8_REG,
+            ),
             packed_hsum_f32x8_to_f32_reg: Some(crate::X86_64_PACKED_HSUM_F32X8_TO_F32_REG),
             packed_sub_f32x4_reg: Some(crate::X86_64_PACKED_SUB_F32X4_REG),
             packed_mul_f32x4_reg: Some(crate::X86_64_PACKED_MUL_F32X4_REG),

@@ -75,6 +75,10 @@ pub(super) fn handles(kind: Kind) -> bool {
             | Kind::PackedSubF32x8Reg
             | Kind::PackedMulF32x8Reg
             | Kind::PackedFmaF32x8Reg
+            | Kind::PackedSdotAddI8x32ToI32x8Reg
+            | Kind::PackedUsdotAddU8I8x32ToI32x8Reg
+            | Kind::PackedConvertF16x8ToF32x8Reg
+            | Kind::PackedConvertF32x8ToF16x8Reg
             | Kind::PackedHsumF32x8ToF32Reg
             | Kind::PackedAddI16x16Reg
             | Kind::PackedSubI16x16Reg
@@ -667,7 +671,11 @@ fn spec(
             ))
         }
         Kind::PackedMulHighRoundScaleI16x16Reg => {
-            check_alt(physical, alternative, Family::PackedMulHighRoundScaleI16x16Reg)?;
+            check_alt(
+                physical,
+                alternative,
+                Family::PackedMulHighRoundScaleI16x16Reg,
+            )?;
             let &[lhs_id, rhs_id, dst_id] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
@@ -852,6 +860,122 @@ fn spec(
                 vec![0],
                 vec![1],
             ))
+        }
+        Kind::PackedSdotAddI8x32ToI32x8Reg | Kind::PackedUsdotAddU8I8x32ToI32x8Reg => {
+            let signed = kind == Kind::PackedSdotAddI8x32ToI32x8Reg;
+            let family = if signed {
+                Family::PackedSdotAddI8x32ToI32x8Reg
+            } else {
+                Family::PackedUsdotAddU8I8x32ToI32x8Reg
+            };
+            check_alt(physical, alternative, family)?;
+            let &[a_id, b_id, acc_id, dst_id, low_id, high_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let a = resolve_ymm(physical, a_id)?;
+            let b = resolve_ymm(physical, b_id)?;
+            let acc = resolve_ymm(physical, acc_id)?;
+            let d = resolve_ymm(physical, dst_id)?;
+            let low = resolve_ymm(physical, low_id)?;
+            let high = resolve_ymm(physical, high_id)?;
+            // Each adjacent pair fits i16, even 2 * 128 * -128. The high-bit
+            // contribution is negative only when the left input is signed.
+            let mut insns = vec![
+                Insn::VpcmpeqwYmm {
+                    destination_ymm: d,
+                    left_ymm: d,
+                    right_ymm: d,
+                },
+                Insn::VpsrlwImmYmm {
+                    destination_ymm: low,
+                    source_ymm: d,
+                    count: 9,
+                },
+                Insn::VpackuswbYmm {
+                    destination_ymm: low,
+                    left_ymm: low,
+                    right_ymm: low,
+                },
+                Insn::VpandYmm {
+                    destination_ymm: low,
+                    left_ymm: a,
+                    right_ymm: low,
+                },
+                Insn::VpxorYmm {
+                    destination_ymm: high,
+                    left_ymm: a,
+                    right_ymm: low,
+                },
+                Insn::VpmaddubswYmm {
+                    destination_ymm: low,
+                    left_ymm: low,
+                    right_ymm: b,
+                },
+                Insn::VpmaddubswYmm {
+                    destination_ymm: high,
+                    left_ymm: high,
+                    right_ymm: b,
+                },
+                Insn::VpsrlwImmYmm {
+                    destination_ymm: d,
+                    source_ymm: d,
+                    count: 15,
+                },
+                Insn::VpmaddwdYmm {
+                    destination_ymm: low,
+                    left_ymm: low,
+                    right_ymm: d,
+                },
+                Insn::VpmaddwdYmm {
+                    destination_ymm: high,
+                    left_ymm: high,
+                    right_ymm: d,
+                },
+            ];
+            insns.push(if signed {
+                Insn::VpsubdYmm {
+                    destination_ymm: low,
+                    left_ymm: low,
+                    right_ymm: high,
+                }
+            } else {
+                Insn::VpadddYmm {
+                    destination_ymm: low,
+                    left_ymm: low,
+                    right_ymm: high,
+                }
+            });
+            insns.push(Insn::VpadddYmm {
+                destination_ymm: d,
+                left_ymm: acc,
+                right_ymm: low,
+            });
+            Ok(pure(
+                insns,
+                vec![a_id, b_id, acc_id],
+                vec![dst_id, low_id, high_id],
+                vec![0, 1, 2],
+                vec![3, 4, 5],
+            ))
+        }
+        Kind::PackedConvertF16x8ToF32x8Reg | Kind::PackedConvertF32x8ToF16x8Reg => {
+            let &[src, dst] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let insn = if kind == Kind::PackedConvertF16x8ToF32x8Reg {
+                check_alt(physical, alternative, Family::PackedConvertF16x8ToF32x8Reg)?;
+                Insn::Vcvtph2psYmm {
+                    destination_ymm: resolve_ymm(physical, dst)?,
+                    source_xmm: resolve_xmm(physical, src)?,
+                }
+            } else {
+                check_alt(physical, alternative, Family::PackedConvertF32x8ToF16x8Reg)?;
+                Insn::Vcvtps2phYmm {
+                    destination_xmm: resolve_xmm(physical, dst)?,
+                    source_ymm: resolve_ymm(physical, src)?,
+                }
+            };
+            Ok(pure(vec![insn], vec![src], vec![dst], vec![0], vec![1]))
         }
         Kind::PackedFmaF32x8Reg => {
             check_alt(physical, alternative, Family::PackedFmaF32x8Reg)?;

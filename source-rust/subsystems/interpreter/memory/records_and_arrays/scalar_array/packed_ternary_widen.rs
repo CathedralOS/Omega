@@ -202,6 +202,56 @@ impl TerminalExecution<'_> {
                 )?;
                 self.scalar_array_values.publish(result.place, snapshot)
             }
+            PackedIntegerTernaryOperation::SdotAddI8x32ToI32x8
+            | PackedIntegerTernaryOperation::UsdotAddU8I8x32ToI32x8 => {
+                let third_check = |ty| {
+                    terminal_semantics::packed_integer_ternary_array_type(
+                        types.values(),
+                        ty,
+                        op,
+                        PackedArrayRole::ThirdInput,
+                    )
+                };
+                let right_check = |ty| {
+                    terminal_semantics::packed_integer_ternary_array_type(
+                        types.values(),
+                        ty,
+                        op,
+                        PackedArrayRole::RightInput,
+                    )
+                };
+                let av = if op == PackedIntegerTernaryOperation::UsdotAddU8I8x32ToI32x8 {
+                    self.packed_input_u64_lanes::<32>(a, input_check)?
+                        .map(|lane| i32::from(lane as u8))
+                } else {
+                    self.packed_input_i64_lanes::<32>(a, input_check)?
+                        .map(|lane| i32::from(lane as i8))
+                };
+                let bv = self
+                    .packed_input_i64_lanes::<32>(b, right_check)?
+                    .map(|lane| i32::from(lane as i8));
+                let cv: [i64; 8] = self.packed_input_i64_lanes(c, third_check)?;
+                let elements = (0..8).map(|lane| {
+                    let base = lane * 4;
+                    let mut sum = cv[lane] as i32;
+                    for k in 0..4 {
+                        let prod = av[base + k] * bv[base + k];
+                        sum = sum.wrapping_add(prod);
+                    }
+                    Ok(TerminalScalarValue::Integer {
+                        scalar_type: result_int,
+                        value: IntegerValue::Signed(i128::from(sum)),
+                    })
+                });
+                let snapshot = TerminalScalarArrayValue::collect(
+                    result.structural_type,
+                    Vec::new(),
+                    8,
+                    elements,
+                    self.account.as_ref(),
+                )?;
+                self.scalar_array_values.publish(result.place, snapshot)
+            }
         }
     }
 
@@ -690,14 +740,12 @@ impl TerminalExecution<'_> {
             | PackedIntegerBinaryOperation::UnpackHighBytesInLanesU8x32 => {
                 let l: [u64; 32] = self.packed_input_u64_lanes(left, input_check)?;
                 let r: [u64; 32] = self.packed_input_u64_lanes(right, input_check)?;
-                let start = if matches!(
-                    op,
-                    PackedIntegerBinaryOperation::UnpackLowBytesInLanesU8x32
-                ) {
-                    0usize
-                } else {
-                    8usize
-                };
+                let start =
+                    if matches!(op, PackedIntegerBinaryOperation::UnpackLowBytesInLanesU8x32) {
+                        0usize
+                    } else {
+                        8usize
+                    };
                 let mut out = Vec::with_capacity(32);
                 for half in [0usize, 16usize] {
                     for k in start..(start + 8) {
@@ -715,14 +763,12 @@ impl TerminalExecution<'_> {
             | PackedIntegerBinaryOperation::UnpackHighWordsInLanesU8x32 => {
                 let l: [u64; 32] = self.packed_input_u64_lanes(left, input_check)?;
                 let r: [u64; 32] = self.packed_input_u64_lanes(right, input_check)?;
-                let start = if matches!(
-                    op,
-                    PackedIntegerBinaryOperation::UnpackLowWordsInLanesU8x32
-                ) {
-                    0usize
-                } else {
-                    8usize
-                };
+                let start =
+                    if matches!(op, PackedIntegerBinaryOperation::UnpackLowWordsInLanesU8x32) {
+                        0usize
+                    } else {
+                        8usize
+                    };
                 let mut out = Vec::with_capacity(32);
                 for half in [0usize, 16usize] {
                     for k in (start..(start + 8)).step_by(2) {
@@ -1068,6 +1114,8 @@ impl TerminalExecution<'_> {
                 | StoreLeF64x2
                 | ConvertF16x4ToF32x4
                 | ConvertF32x4ToF16x4
+                | ConvertF16x8ToF32x8
+                | ConvertF32x8ToF16x8
         ) {
             return None;
         }
@@ -1119,6 +1167,35 @@ impl TerminalExecution<'_> {
                     return Err(malformed());
                 };
                 let lanes = self.packed_input_f32_vec(source, 4, input_check)?;
+                lanes
+                    .into_iter()
+                    .map(|lane| TerminalScalarValue::Integer {
+                        scalar_type: result_int,
+                        value: IntegerValue::Unsigned(u128::from(single_to_half(lane.to_bits()))),
+                    })
+                    .collect()
+            }
+            ConvertF16x8ToF32x8 => {
+                let lanes: [u64; 8] = self.packed_input_u64_lanes(source, |ty| {
+                    let semantic_vocabulary::ScalarType::Integer(integer) = input_check(ty)? else {
+                        return None;
+                    };
+                    Some(integer)
+                })?;
+                lanes
+                    .into_iter()
+                    .map(|lane| {
+                        TerminalScalarValue::IeeeFloat(IeeeFloatValue::Binary32(half_to_single(
+                            lane as u16,
+                        )))
+                    })
+                    .collect()
+            }
+            ConvertF32x8ToF16x8 => {
+                let semantic_vocabulary::ScalarType::Integer(result_int) = result_scalar else {
+                    return Err(malformed());
+                };
+                let lanes = self.packed_input_f32_vec(source, 8, input_check)?;
                 lanes
                     .into_iter()
                     .map(|lane| TerminalScalarValue::Integer {

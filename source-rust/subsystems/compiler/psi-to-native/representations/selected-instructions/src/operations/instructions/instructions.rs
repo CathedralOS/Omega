@@ -773,6 +773,10 @@ pub enum SelectedInstructionKind {
     PackedSubF32x8Reg,
     PackedMulF32x8Reg,
     PackedFmaF32x8Reg,
+    PackedSdotAddI8x32ToI32x8Reg,
+    PackedUsdotAddU8I8x32ToI32x8Reg,
+    PackedConvertF16x8ToF32x8Reg,
+    PackedConvertF32x8ToF16x8Reg,
     PackedHsumF32x8ToF32Reg,
     PackedAddI16x16Reg,
     PackedSubI16x16Reg,
@@ -1640,6 +1644,10 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedSubF32x8Reg
             | $crate::SelectedInstructionKind::PackedMulF32x8Reg
             | $crate::SelectedInstructionKind::PackedFmaF32x8Reg
+            | $crate::SelectedInstructionKind::PackedSdotAddI8x32ToI32x8Reg
+            | $crate::SelectedInstructionKind::PackedUsdotAddU8I8x32ToI32x8Reg
+            | $crate::SelectedInstructionKind::PackedConvertF16x8ToF32x8Reg
+            | $crate::SelectedInstructionKind::PackedConvertF32x8ToF16x8Reg
             | $crate::SelectedInstructionKind::PackedHsumF32x8ToF32Reg
             | $crate::SelectedInstructionKind::PackedAddI16x16Reg
             | $crate::SelectedInstructionKind::PackedSubI16x16Reg

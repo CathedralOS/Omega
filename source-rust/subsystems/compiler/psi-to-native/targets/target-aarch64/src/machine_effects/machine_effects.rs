@@ -1990,6 +1990,10 @@ fn encoded_effects(
         | S::PackedSubF32x8Reg
         | S::PackedMulF32x8Reg
         | S::PackedFmaF32x8Reg
+        | S::PackedSdotAddI8x32ToI32x8Reg
+        | S::PackedUsdotAddU8I8x32ToI32x8Reg
+        | S::PackedConvertF16x8ToF32x8Reg
+        | S::PackedConvertF32x8ToF16x8Reg
         | S::PackedHsumF32x8ToF32Reg
         | S::PackedAddI16x16Reg
         | S::PackedSubI16x16Reg

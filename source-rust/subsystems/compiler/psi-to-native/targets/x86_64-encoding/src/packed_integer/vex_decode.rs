@@ -338,6 +338,34 @@ impl Instruction {
                         },
                         after_modrm,
                     ),
+                    (2, 1, false, 0x04) => (
+                        Self::VpmaddubswYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (2, 1, false, 0x13) if vvvv == 0 => (
+                        Self::Vcvtph2psYmm {
+                            destination_ymm: reg,
+                            source_xmm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (3, 1, false, 0x1d) if vvvv == 0 => {
+                        let (&rounding, tail) = after_modrm.split_first()?;
+                        if rounding != 0 {
+                            return None;
+                        }
+                        (
+                            Self::Vcvtps2phYmm {
+                                destination_xmm: rm,
+                                source_ymm: reg,
+                            },
+                            tail,
+                        )
+                    }
                     (1, 1, false, 0xf5) => (
                         Self::VpmaddwdYmm {
                             destination_ymm: reg,

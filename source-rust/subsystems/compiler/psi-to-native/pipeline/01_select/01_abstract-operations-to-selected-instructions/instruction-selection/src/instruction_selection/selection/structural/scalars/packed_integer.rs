@@ -1411,6 +1411,10 @@ pub(crate) fn emit(
                         .packed_convert_i32x4_to_f32x4
                         .ok_or_else(invalid)?,
                 ),
+                semantic_vocabulary::PackedFloatUnaryOperation::ConvertF16x8ToF32x8
+                | semantic_vocabulary::PackedFloatUnaryOperation::ConvertF32x8ToF16x8 => {
+                    unreachable!("handled by emit_int256")
+                }
                 semantic_vocabulary::PackedFloatUnaryOperation::ConvertF16x4ToF32x4 => (
                     SelectedInstructionKind::PackedConvertF16x4ToF32x4Reg,
                     builder
@@ -1568,6 +1572,10 @@ pub(crate) fn emit(
                         .ok_or_else(invalid)?,
                     vec![(a, 16), (b, 16), (c, 16)],
                 ),
+                semantic_vocabulary::PackedIntegerTernaryOperation::SdotAddI8x32ToI32x8
+                | semantic_vocabulary::PackedIntegerTernaryOperation::UsdotAddU8I8x32ToI32x8 => {
+                    unreachable!("handled by emit_int256")
+                }
                 semantic_vocabulary::PackedIntegerTernaryOperation::UsdotAddU8I8x16ToI32x4 => (
                     SelectedInstructionKind::PackedUsdotAddU8I8x16ToI32x4,
                     builder
