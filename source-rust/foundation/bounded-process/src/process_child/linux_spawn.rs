@@ -13,7 +13,6 @@ use crate::process_child::ProcessResourceUsage;
 use crate::process_child::resource_usage;
 use rustix::fs::{Mode, OFlags, open};
 use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags, sendmsg};
-use std::collections::BTreeMap;
 use std::ffi::{CString, OsString};
 use std::io::{self, IoSlice, Read, Write};
 use std::mem::MaybeUninit;
@@ -70,32 +69,27 @@ impl LinuxLaunchSpec {
         retained_descriptors: Vec<(RawFd, OwnedFd)>,
         private_root: Option<(LinuxPrivateRoot, OsString)>,
     ) -> io::Result<Self> {
-        let mut env_map = BTreeMap::<OsString, OsString>::new();
-        if !env_cleared {
-            for (name, value) in std::env::vars_os() {
-                env_map.insert(name, value);
-            }
-        }
-        for (name, value) in env_entries {
-            match value {
-                Some(override_value) => {
-                    env_map.insert(name, override_value);
-                }
-                None => {
-                    env_map.remove(&name);
-                }
-            }
-        }
-        let path_value = env_map
-            .get(std::ffi::OsStr::new("PATH"))
-            .cloned()
+        let env_vars = if env_cleared {
+            build_sorted_env(std::iter::empty(), env_entries)
+        } else {
+            build_sorted_env(std::env::vars_os(), env_entries)
+        };
+        let path_value = env_vars
+            .binary_search_by(|(existing_name, _)| {
+                existing_name.as_os_str().cmp(std::ffi::OsStr::new("PATH"))
+            })
+            .ok()
+            .map(|entry_index| env_vars[entry_index].1.clone())
             .or_else(|| std::env::var_os("PATH"));
 
-        let mut envp = Vec::with_capacity(env_map.len());
-        for (name, value) in env_map {
-            let mut entry = name.as_bytes().to_vec();
+        let mut envp = Vec::with_capacity(env_vars.len());
+        for (name, value) in env_vars {
+            let name_bytes = name.as_bytes();
+            let value_bytes = value.as_bytes();
+            let mut entry = Vec::with_capacity(name_bytes.len() + 1 + value_bytes.len());
+            entry.extend_from_slice(name_bytes);
             entry.push(b'=');
-            entry.extend_from_slice(value.as_bytes());
+            entry.extend_from_slice(value_bytes);
             envp.push(CString::new(entry)?);
         }
 
@@ -684,4 +678,121 @@ fn send_launch_spec(control_stream: &mut UnixStream, spec: &LinuxLaunchSpec) -> 
     }
 
     Ok(())
+}
+
+fn build_sorted_env(
+    inherited: impl IntoIterator<Item = (OsString, OsString)>,
+    env_entries: Vec<(OsString, Option<OsString>)>,
+) -> Vec<(OsString, OsString)> {
+    let mut env_vars: Vec<(OsString, OsString)> = inherited.into_iter().collect();
+    if env_vars.len() > 1 {
+        let mut is_strictly_sorted = true;
+        for pair in env_vars.windows(2) {
+            if pair[0].0 >= pair[1].0 {
+                is_strictly_sorted = false;
+                break;
+            }
+        }
+        if !is_strictly_sorted {
+            // Stable sort preserves arrival order among duplicate keys so the
+            // last occurrence wins, matching `BTreeMap::insert`.
+            env_vars.sort_by(|left, right| left.0.cmp(&right.0));
+            let mut write_index = 0usize;
+            for read_index in 0..env_vars.len() {
+                if write_index > 0 && env_vars[write_index - 1].0 == env_vars[read_index].0 {
+                    env_vars[write_index - 1] = std::mem::take(&mut env_vars[read_index]);
+                } else {
+                    if write_index != read_index {
+                        env_vars.swap(write_index, read_index);
+                    }
+                    write_index += 1;
+                }
+            }
+            env_vars.truncate(write_index);
+        }
+    }
+    for (name, value) in env_entries {
+        match value {
+            Some(override_value) => {
+                if env_vars
+                    .last()
+                    .is_none_or(|(last_name, _)| last_name.as_os_str() < name.as_os_str())
+                {
+                    env_vars.push((name, override_value));
+                } else {
+                    match env_vars.binary_search_by(|(existing_name, _)| {
+                        existing_name.as_os_str().cmp(name.as_os_str())
+                    }) {
+                        Ok(existing_index) => env_vars[existing_index].1 = override_value,
+                        Err(insert_index) => env_vars.insert(insert_index, (name, override_value)),
+                    }
+                }
+            }
+            None => {
+                if let Ok(existing_index) = env_vars.binary_search_by(|(existing_name, _)| {
+                    existing_name.as_os_str().cmp(name.as_os_str())
+                }) {
+                    env_vars.remove(existing_index);
+                }
+            }
+        }
+    }
+    env_vars
+}
+
+#[cfg(test)]
+mod tests {
+    use super::build_sorted_env;
+    use std::ffi::OsString;
+
+    fn pair(name: &str, value: &str) -> (OsString, OsString) {
+        (OsString::from(name), OsString::from(value))
+    }
+
+    fn set(name: &str, value: &str) -> (OsString, Option<OsString>) {
+        (OsString::from(name), Some(OsString::from(value)))
+    }
+
+    fn unset(name: &str) -> (OsString, Option<OsString>) {
+        (OsString::from(name), None)
+    }
+
+    #[test]
+    fn build_sorted_env_keeps_last_duplicate_and_applies_overrides_and_removals() {
+        let env_vars = build_sorted_env(
+            vec![
+                pair("PATH", "/usr/bin"),
+                pair("ALPHA", "first"),
+                pair("BETA", "one"),
+                pair("ALPHA", "second"),
+            ],
+            vec![
+                set("ZETA", "tail"),
+                set("BETA", "two"),
+                unset("ALPHA"),
+                unset("MISSING"),
+                set("GAMMA", "mid"),
+                set("ALPHA", "restored"),
+            ],
+        );
+        assert_eq!(
+            env_vars,
+            vec![
+                pair("ALPHA", "restored"),
+                pair("BETA", "two"),
+                pair("GAMMA", "mid"),
+                pair("PATH", "/usr/bin"),
+                pair("ZETA", "tail"),
+            ]
+        );
+    }
+
+    #[test]
+    fn build_sorted_env_handles_cleared_environment() {
+        let env_vars = build_sorted_env(
+            std::iter::empty(),
+            vec![set("B", "2"), set("A", "1"), unset("B"), set("C", "3")],
+        );
+        assert_eq!(env_vars, vec![pair("A", "1"), pair("C", "3")]);
+    }
 }
