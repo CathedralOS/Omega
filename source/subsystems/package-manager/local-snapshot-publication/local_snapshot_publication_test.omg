@@ -1,0 +1,158 @@
+use local_snapshot_publication.omg as lsp;
+
+public trait LocalSnapshotPublicationTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+    terminates?
+{
+    transition (actual == expected) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_topology_short_circuit_and_finalize_precedence()
+    satisfies LocalSnapshotPublicationTests::run
+    crashes? Trap
+    terminates?
+{
+    // Disjoint live root and cache store skips joining LOCAL_CACHE_SNAPSHOTS
+    let disjoint: |lsp|::TopologyOutcome = |lsp|::validate_snapshot_topology(false, false, false);
+    assert_eq_u64(disjoint.status, |lsp|::TOPOLOGY_OK);
+    assert_true(!disjoint.joined_collection_path);
+
+    // Store inside live root rejected without joining
+    let inside_live: |lsp|::TopologyOutcome = |lsp|::validate_snapshot_topology(true, false, false);
+    assert_eq_u64(inside_live.status, |lsp|::TOPOLOGY_ERR_OVERLAP);
+    assert_true(!inside_live.joined_collection_path);
+
+    // Live root under store sibling (not under snapshots/) joins and passes
+    let sibling: |lsp|::TopologyOutcome = |lsp|::validate_snapshot_topology(false, true, false);
+    assert_eq_u64(sibling.status, |lsp|::TOPOLOGY_OK);
+    assert_true(sibling.joined_collection_path);
+
+    // Live root under store/snapshots/ rejected
+    let under_snaps: |lsp|::TopologyOutcome = |lsp|::validate_snapshot_topology(false, true, true);
+    assert_eq_u64(under_snaps.status, |lsp|::TOPOLOGY_ERR_OVERLAP);
+    assert_true(under_snaps.joined_collection_path);
+
+    let a: |lsp|::SourceIdentitySummary = |lsp|::SourceIdentitySummary {
+        file_count: 5u64,
+        byte_count: 1024u64,
+        content_digest: 777u64
+    };
+    let b: |lsp|::SourceIdentitySummary = |lsp|::SourceIdentitySummary {
+        file_count: 5u64,
+        byte_count: 1024u64,
+        content_digest: 888u64
+    };
+
+    // Finalize exact precedence and single custody pass
+    let ok: |lsp|::FinalizeOutcome = |lsp|::plan_finalize_local_tree(true, true, true, a, a);
+    assert_eq_u64(ok.status, |lsp|::FINALIZE_OK);
+    assert_eq_u64(ok.custody_passes, 1u64);
+
+    assert_eq_u64(|lsp|::plan_finalize_local_tree(false, false, false, a, b).status, |lsp|::FINALIZE_ERR_OUTER_CUSTODY);
+    assert_eq_u64(|lsp|::plan_finalize_local_tree(true, false, false, a, b).status, |lsp|::FINALIZE_ERR_REQUESTED_ROOT_CHANGED);
+    assert_eq_u64(|lsp|::plan_finalize_local_tree(true, true, false, a, b).status, |lsp|::FINALIZE_ERR_CACHE_CUSTODY);
+    assert_eq_u64(|lsp|::plan_finalize_local_tree(true, true, true, a, b).status, |lsp|::FINALIZE_ERR_IDENTITY_MISMATCH);
+}
+
+public machine test_stage_allocation_retries_and_lazy_path_join()
+    satisfies LocalSnapshotPublicationTests::run
+    crashes? Trap
+    terminates?
+{
+    let retries: [u64; 8] = [
+        |lsp|::CREATE_DIR_ALREADY_EXISTS,
+        |lsp|::CREATE_DIR_ALREADY_EXISTS,
+        |lsp|::CREATE_DIR_OK,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let ok: |lsp|::StageAllocationPlan = |lsp|::plan_pending_stage_allocation(@retries, 8u64, true, true);
+    assert_eq_u64(ok.status, |lsp|::STAGE_ALLOC_OK);
+    assert_eq_u64(ok.attempts, 3u64);
+    assert_eq_u64(ok.path_joins, 1u64);
+
+    let drifted: |lsp|::StageAllocationPlan = |lsp|::plan_pending_stage_allocation(@retries, 8u64, true, false);
+    assert_eq_u64(drifted.status, |lsp|::STAGE_ALLOC_ERR_CHANGED);
+    assert_eq_u64(drifted.attempts, 3u64);
+
+    let all_exist: [u64; 8] = [
+        |lsp|::CREATE_DIR_ALREADY_EXISTS,
+        |lsp|::CREATE_DIR_ALREADY_EXISTS,
+        |lsp|::CREATE_DIR_ALREADY_EXISTS,
+        |lsp|::CREATE_DIR_ALREADY_EXISTS,
+        |lsp|::CREATE_DIR_ALREADY_EXISTS,
+        |lsp|::CREATE_DIR_ALREADY_EXISTS,
+        |lsp|::CREATE_DIR_ALREADY_EXISTS,
+        |lsp|::CREATE_DIR_ALREADY_EXISTS
+    ];
+    let exhausted: |lsp|::StageAllocationPlan = |lsp|::plan_pending_stage_allocation(@all_exist, 8u64, true, true);
+    assert_eq_u64(exhausted.status, |lsp|::STAGE_ALLOC_ERR_EXHAUSTED);
+    assert_eq_u64(exhausted.path_joins, 0u64);
+}
+
+public machine test_publication_lifecycle_and_snapshot_flow()
+    satisfies LocalSnapshotPublicationTests::run
+    crashes? Trap
+    terminates?
+{
+    // Unix publication happy path marks published & disables drop cleanup
+    let pub_unix: |lsp|::PublicationOutcome = |lsp|::plan_snapshot_publication(true, true, true, false, true, true);
+    assert_eq_u64(pub_unix.status, |lsp|::PUB_OK);
+    assert_true(pub_unix.published);
+    assert_true(pub_unix.rebased_to_publication);
+    assert_true(!pub_unix.cleanup_on_drop);
+
+    // Post-rename mode failure keeps rebased path and triggers drop cleanup
+    let pub_bad_mode: |lsp|::PublicationOutcome = |lsp|::plan_snapshot_publication(true, true, true, false, false, true);
+    assert_eq_u64(pub_bad_mode.status, |lsp|::PUB_ERR_POST_MODES);
+    assert_true(!pub_bad_mode.published);
+    assert_true(pub_bad_mode.rebased_to_publication);
+    assert_true(pub_bad_mode.cleanup_on_drop);
+
+    // Stage drift fails before rename
+    let pub_drift: |lsp|::PublicationOutcome = |lsp|::plan_snapshot_publication(false, true, true, false, true, true);
+    assert_eq_u64(pub_drift.status, |lsp|::PUB_ERR_STAGE_DRIFT);
+    assert_true(!pub_drift.rebased_to_publication);
+    assert_true(pub_drift.cleanup_on_drop);
+
+    // End-to-end local snapshot flow
+    assert_eq_u64(|lsp|::plan_local_snapshot_flow(false, |lsp|::EXISTING_ABSENT, true, true, true, true), |lsp|::FLOW_ERR_TOPOLOGY);
+    assert_eq_u64(|lsp|::plan_local_snapshot_flow(true, |lsp|::EXISTING_NON_CONCRETE_DIR, true, true, true, true), |lsp|::FLOW_ERR_NOT_CONCRETE_DIR);
+    assert_eq_u64(|lsp|::plan_local_snapshot_flow(true, |lsp|::EXISTING_DIR, true, true, true, true), |lsp|::FLOW_REUSED);
+    assert_eq_u64(|lsp|::plan_local_snapshot_flow(true, |lsp|::EXISTING_ABSENT, true, false, true, true), |lsp|::FLOW_ERR_STAGED_MISMATCH);
+    assert_eq_u64(|lsp|::plan_local_snapshot_flow(true, |lsp|::EXISTING_ABSENT, true, true, false, true), |lsp|::FLOW_ERR_LIVE_CHANGED);
+    assert_eq_u64(|lsp|::plan_local_snapshot_flow(true, |lsp|::EXISTING_ABSENT, true, true, true, true), |lsp|::FLOW_MATERIALIZED);
+}

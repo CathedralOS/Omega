@@ -39,10 +39,19 @@ impl PendingMaterializedSnapshot {
         snapshots: &Path,
         prefix: &str,
     ) -> Result<Self, SourceResolveError> {
+        Self::create_args(kind, snapshots, format_args!("{prefix}"))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn create_args(
+        kind: StorageCustodyKind,
+        snapshots: &Path,
+        prefix: std::fmt::Arguments<'_>,
+    ) -> Result<Self, SourceResolveError> {
         verify_cache_custody_root(snapshots, kind)?;
         let parent = open_absolute_directory_nofollow(snapshots)
             .map_err(|error| cache_custody_invalid(kind, snapshots, error.to_string()))?;
-        Self::create_from_open_parent(kind, snapshots, &parent, prefix)
+        Self::create_from_open_parent_args(kind, snapshots, &parent, prefix)
     }
 
     pub(crate) fn create_from_open_parent(
@@ -51,13 +60,28 @@ impl PendingMaterializedSnapshot {
         retained_parent: &CapabilityDirectory,
         prefix: &str,
     ) -> Result<Self, SourceResolveError> {
+        Self::create_from_open_parent_args(
+            kind,
+            snapshots,
+            retained_parent,
+            format_args!("{prefix}"),
+        )
+    }
+
+    pub(crate) fn create_from_open_parent_args(
+        kind: StorageCustodyKind,
+        snapshots: &Path,
+        retained_parent: &CapabilityDirectory,
+        prefix: std::fmt::Arguments<'_>,
+    ) -> Result<Self, SourceResolveError> {
         let parent = retained_parent.try_clone().at(snapshots)?;
+        let pid = std::process::id();
         for _ in 0..128 {
             let sequence = STAGING_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-            let stage_name = OsString::from(format!("{prefix}-{}-{sequence}", std::process::id()));
-            let root = snapshots.join(&stage_name);
+            let stage_name = OsString::from(format!("{prefix}-{pid}-{sequence}"));
             match parent.create_dir(&stage_name) {
                 Ok(()) => {
+                    let root = snapshots.join(&stage_name);
                     let classified = parent.symlink_metadata(&stage_name).at(&root)?;
                     let directory = parent
                         .open_dir_nofollow(&stage_name)
@@ -81,7 +105,7 @@ impl PendingMaterializedSnapshot {
                     });
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-                Err(error) => return Err(io_error(&root, error)),
+                Err(error) => return Err(io_error(&snapshots.join(&stage_name), error)),
             }
         }
         Err(cache_custody_invalid(
