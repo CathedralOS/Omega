@@ -3,11 +3,12 @@
 
 use {compiler_foundation}/language-core/native_arch.omg as na;
 
-// FrameProtocolEffect kinds (0..=3).
+// FrameProtocolEffect kinds (0..=4).
 public const FRAME_EFF_ADJUST_STACK: u8 = 0u8;
 public const FRAME_EFF_REGISTER: u8 = 1u8;
 public const FRAME_EFF_REGISTER_PAIR: u8 = 2u8;
 public const FRAME_EFF_UNCHANGED: u8 = 3u8;
+public const FRAME_EFF_PUSH_POP_REGISTER: u8 = 4u8;
 
 public data FrameProtocolEffect [copy] {
     kind: u8;
@@ -63,6 +64,17 @@ public machine effect_register_pair(
     }
 }
 
+public machine effect_push_pop_register(
+    reg: |na|::MachineRegister
+) -> FrameProtocolEffect {
+    FrameProtocolEffect {
+        kind: FRAME_EFF_PUSH_POP_REGISTER,
+        bytes_or_offset: 0u32,
+        first: reg,
+        second: |na|::reg_x86_gpr(0u8)
+    }
+}
+
 public machine effect_unchanged(
 ) -> FrameProtocolEffect {
     FrameProtocolEffect {
@@ -75,22 +87,20 @@ public machine effect_unchanged(
 
 public machine unwind_is_frameless(
     prologue: @[FrameProtocolStep]
-) -> bool
-    terminates?
-{
+) -> bool {
     walk(prologue, 0u64)
 
     machine walk(
         steps: @[FrameProtocolStep],
-        i: u64
+        step_index: u64
     ) -> bool
-        requires i <= steps.length
-        terminates?
+        requires step_index <= steps.length
+        terminates by steps.length - step_index
     {
-        transition i < steps.length {
+        transition step_index < steps.length {
             true -> {
-                transition steps[i].effect.kind == FRAME_EFF_UNCHANGED {
-                    true -> walk(steps, i + 1u64),
+                transition steps[step_index].effect.kind == FRAME_EFF_UNCHANGED {
+                    true -> walk(steps, step_index + 1u64),
                     _ -> false
                 }
             },
