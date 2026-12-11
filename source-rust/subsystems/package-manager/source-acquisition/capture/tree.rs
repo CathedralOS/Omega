@@ -132,6 +132,22 @@ impl CapturedSourceTree {
             .map(|(path, node)| (path.as_path(), node))
     }
 
+    pub fn entries_under<'a>(
+        &'a self,
+        prefix: &'a Path,
+    ) -> impl Iterator<Item = (&'a Path, &'a CapturedSourceNode)> {
+        let start = if prefix.as_os_str().is_empty() {
+            0
+        } else {
+            self.entries
+                .partition_point(|(path, _)| path.as_path() < prefix)
+        };
+        self.entries[start..]
+            .iter()
+            .take_while(move |(path, _)| prefix.as_os_str().is_empty() || path.starts_with(prefix))
+            .map(|(path, node)| (path.as_path(), node))
+    }
+
     pub fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
         if path.as_os_str().is_empty() {
             return Ok(PathBuf::new());

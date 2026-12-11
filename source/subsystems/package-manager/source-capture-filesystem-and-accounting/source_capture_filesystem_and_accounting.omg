@@ -280,3 +280,200 @@ public machine record_source_file_read(
         total_bytes: (state.total_bytes & 1073741823u64) + (bytes & 1048575u64)
     }
 }
+
+public data SortedCaptureEntry [copy] {
+    root_id: u64;
+    tree_hash: u64;
+}
+
+public data JoinCapturesOutcome [copy] {
+    status: u64;
+    merged_count: u64;
+}
+
+machine check_sorted_capture_conflicts_loop(
+    existing: @[SortedCaptureEntry; 8],
+    existing_count: u64,
+    existing_index: u64,
+    supplied: @[SortedCaptureEntry; 8],
+    supplied_count: u64,
+    supplied_index: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem == 0u64 || existing_index >= existing_count || existing_index >= 8u64 || supplied_index >= supplied_count || supplied_index >= 8u64) {
+        true -> STATUS_OK,
+        false -> {
+            let left: SortedCaptureEntry = existing[existing_index];
+            let right: SortedCaptureEntry = supplied[supplied_index];
+            transition (left.root_id < right.root_id) {
+                true ->
+                    check_sorted_capture_conflicts_loop(existing, existing_count, existing_index + 1u64, supplied, supplied_count, supplied_index, rem - 1u64),
+                false -> {
+                    transition (left.root_id > right.root_id) {
+                        true ->
+                            check_sorted_capture_conflicts_loop(
+                                existing,
+                                existing_count,
+                                existing_index,
+                                supplied,
+                                supplied_count,
+                                supplied_index + 1u64,
+                                rem - 1u64
+                            ),
+                        false -> {
+                            transition (left.tree_hash != right.tree_hash) {
+                                true -> ERR_CAPTURE_DISAGREES,
+                                false ->
+                                    check_sorted_capture_conflicts_loop(
+                                        existing,
+                                        existing_count,
+                                        existing_index + 1u64,
+                                        supplied,
+                                        supplied_count,
+                                        supplied_index + 1u64,
+                                        rem - 1u64
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine merge_sorted_captures_loop(
+    existing: @[SortedCaptureEntry; 8],
+    existing_count: u64,
+    existing_index: u64,
+    supplied: @[SortedCaptureEntry; 8],
+    supplied_count: u64,
+    supplied_index: u64,
+    merged: @mutable [SortedCaptureEntry; 16],
+    write_index: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem == 0u64 || write_index >= 16u64) {
+        true -> write_index,
+        false -> {
+            let has_left: bool = existing_index < existing_count && existing_index < 8u64;
+            let has_right: bool = supplied_index < supplied_count && supplied_index < 8u64;
+            transition (has_left && has_right) {
+                true -> {
+                    let left: SortedCaptureEntry = existing[existing_index];
+                    let right: SortedCaptureEntry = supplied[supplied_index];
+                    transition (left.root_id < right.root_id) {
+                        true -> {
+                            merged[write_index] = left;
+                            merge_sorted_captures_loop(
+                                existing,
+                                existing_count,
+                                existing_index + 1u64,
+                                supplied,
+                                supplied_count,
+                                supplied_index,
+                                merged,
+                                write_index + 1u64,
+                                rem - 1u64
+                            )
+                        },
+                        false -> {
+                            transition (left.root_id > right.root_id) {
+                                true -> {
+                                    merged[write_index] = right;
+                                    merge_sorted_captures_loop(
+                                        existing,
+                                        existing_count,
+                                        existing_index,
+                                        supplied,
+                                        supplied_count,
+                                        supplied_index + 1u64,
+                                        merged,
+                                        write_index + 1u64,
+                                        rem - 1u64
+                                    )
+                                },
+                                false -> {
+                                    merged[write_index] = left;
+                                    merge_sorted_captures_loop(
+                                        existing,
+                                        existing_count,
+                                        existing_index + 1u64,
+                                        supplied,
+                                        supplied_count,
+                                        supplied_index + 1u64,
+                                        merged,
+                                        write_index + 1u64,
+                                        rem - 1u64
+                                    )
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition (has_left) {
+                        true -> {
+                            merged[write_index] = existing[existing_index];
+                            merge_sorted_captures_loop(
+                                existing,
+                                existing_count,
+                                existing_index + 1u64,
+                                supplied,
+                                supplied_count,
+                                supplied_index,
+                                merged,
+                                write_index + 1u64,
+                                rem - 1u64
+                            )
+                        },
+                        false -> {
+                            transition (has_right) {
+                                true -> {
+                                    merged[write_index] = supplied[supplied_index];
+                                    merge_sorted_captures_loop(
+                                        existing,
+                                        existing_count,
+                                        existing_index,
+                                        supplied,
+                                        supplied_count,
+                                        supplied_index + 1u64,
+                                        merged,
+                                        write_index + 1u64,
+                                        rem - 1u64
+                                    )
+                                },
+                                false -> write_index
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `filesystem.rs::SourceFileSystem::join_captures`: O(N + M) sorted two-pointer
+// conflict check followed by an atomic sorted merge that leaves `merged` untouched on conflict.
+public machine join_sorted_captures(
+    existing: @[SortedCaptureEntry; 8],
+    existing_count: u64,
+    supplied: @[SortedCaptureEntry; 8],
+    supplied_count: u64,
+    merged: @mutable [SortedCaptureEntry; 16]
+) -> JoinCapturesOutcome {
+    let capped_existing: u64 = min_u64(existing_count, 8u64);
+    let capped_supplied: u64 = min_u64(supplied_count, 8u64);
+    let conflict_status: u64 = check_sorted_capture_conflicts_loop(existing, capped_existing, 0u64, supplied, capped_supplied, 0u64, 16u64);
+    transition (conflict_status != STATUS_OK) {
+        true -> JoinCapturesOutcome { status: conflict_status, merged_count: 0u64 },
+        false -> {
+            let count: u64 = merge_sorted_captures_loop(existing, capped_existing, 0u64, supplied, capped_supplied, 0u64, merged, 0u64, 16u64);
+            JoinCapturesOutcome { status: STATUS_OK, merged_count: count }
+        }
+    }
+}

@@ -59,16 +59,28 @@ impl SourceCaptureRequest {
     pub fn new(
         entries: impl IntoIterator<Item = (Vec<u8>, SourceCaptureObligation)>,
     ) -> Result<Self, String> {
-        let mut request: Vec<(Vec<u8>, SourceCaptureObligation)> = Vec::new();
+        let entries = entries.into_iter();
+        let mut request: Vec<(Vec<u8>, SourceCaptureObligation)> =
+            Vec::with_capacity(entries.size_hint().0);
+        let mut sorted = true;
         for (relative_path, obligation) in entries {
             if !source_snapshot_path_is_canonical(&relative_path, false) {
                 return Err(format!(
                     "source capture entry must be a normalized relative path: {relative_path:?}"
                 ));
             }
-            match request.binary_search_by(|(existing, _)| existing.cmp(&relative_path)) {
-                Ok(_) => return Err(format!("duplicate source entry: {relative_path:?}")),
-                Err(index) => request.insert(index, (relative_path, obligation)),
+            if request
+                .last()
+                .is_some_and(|(last, _)| last.as_slice() >= relative_path.as_slice())
+            {
+                sorted = false;
+            }
+            request.push((relative_path, obligation));
+        }
+        if !sorted {
+            request.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+            if let Some(pair) = request.windows(2).find(|pair| pair[0].0 == pair[1].0) {
+                return Err(format!("duplicate source entry: {:?}", pair[1].0));
             }
         }
         for (relative_path, _) in &request {

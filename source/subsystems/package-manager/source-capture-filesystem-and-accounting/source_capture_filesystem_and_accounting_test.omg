@@ -190,3 +190,70 @@ public machine test_read_accounting_monotonic_counter()
     assert_eq_u64(s2.read_count, 2u64);
     assert_eq_u64(s2.total_bytes, 40u64);
 }
+
+public machine test_sorted_capture_join_merge_and_atomic_conflict_refusal()
+    satisfies SourceCaptureFilesystemAndAccountingTests::run
+    crashes? Trap
+{
+    let empty_entry: |scfa|::SortedCaptureEntry = |scfa|::SortedCaptureEntry { root_id: 0u64, tree_hash: 0u64 };
+    let existing: [|scfa|::SortedCaptureEntry; 8] = [
+        |scfa|::SortedCaptureEntry { root_id: 10u64, tree_hash: 111u64 },
+        |scfa|::SortedCaptureEntry { root_id: 30u64, tree_hash: 333u64 },
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry
+    ];
+    let supplied_ok: [|scfa|::SortedCaptureEntry; 8] = [
+        |scfa|::SortedCaptureEntry { root_id: 20u64, tree_hash: 222u64 },
+        |scfa|::SortedCaptureEntry { root_id: 30u64, tree_hash: 333u64 },
+        |scfa|::SortedCaptureEntry { root_id: 40u64, tree_hash: 444u64 },
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry
+    ];
+    mutable merged: [|scfa|::SortedCaptureEntry; 16] = [
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry
+    ];
+    let ok_join: |scfa|::JoinCapturesOutcome = |scfa|::join_sorted_captures(@existing, 2u64, @supplied_ok, 3u64, @mutable merged);
+    assert_eq_u64(ok_join.status, |scfa|::STATUS_OK);
+    assert_eq_u64(ok_join.merged_count, 4u64);
+    assert_eq_u64(merged[0u64].root_id, 10u64);
+    assert_eq_u64(merged[1u64].root_id, 20u64);
+    assert_eq_u64(merged[2u64].root_id, 30u64);
+    assert_eq_u64(merged[3u64].root_id, 40u64);
+
+    // Disagreeing tree_hash at root 30 rejects atomically without modifying `merged`.
+    let supplied_conflict: [|scfa|::SortedCaptureEntry; 8] = [
+        |scfa|::SortedCaptureEntry { root_id: 5u64, tree_hash: 55u64 },
+        |scfa|::SortedCaptureEntry { root_id: 30u64, tree_hash: 999u64 },
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry
+    ];
+    let bad_join: |scfa|::JoinCapturesOutcome = |scfa|::join_sorted_captures(@existing, 2u64, @supplied_conflict, 2u64, @mutable merged);
+    assert_eq_u64(bad_join.status, |scfa|::ERR_CAPTURE_DISAGREES);
+    assert_eq_u64(merged[0u64].root_id, 10u64);
+}
