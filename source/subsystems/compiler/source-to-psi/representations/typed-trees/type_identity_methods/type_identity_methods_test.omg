@@ -1,0 +1,187 @@
+// Requirement-based tests for `source/subsystems/compiler/source-to-psi/representations/typed-trees/type_identity_methods/`.
+
+use type_identity_methods.omg as tim;
+
+public trait TypeIdentityMethodsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_field_owner_unwrapping_and_formal_domain_restatement()
+    satisfies TypeIdentityMethodsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Node 0: Constrained(dom 50/500, Declared) -> Node 1
+    // Node 1: LayoutStorage -> Node 2
+    // Node 2: Leaf (closed data 77)
+    // Node 3: Reference -> Node 0
+    // Node 4: Constrained(cycle -> Node 4)
+    let nodes: [|tim|::TypeWrapperNode; 5] = [
+        |tim|::TypeWrapperNode {
+            kind: |tim|::WRAP_CONSTRAINED,
+            inner_index: 1u64,
+            has_inner: true,
+            is_closed_data: false,
+            data_symbol: 0u32,
+            constraint_domain_symbol: 50u32,
+            constraint_semantic_id: 500u32,
+            constraint_is_declared: true
+        },
+        |tim|::TypeWrapperNode {
+            kind: |tim|::WRAP_LAYOUT_STORAGE,
+            inner_index: 2u64,
+            has_inner: true,
+            is_closed_data: false,
+            data_symbol: 0u32,
+            constraint_domain_symbol: 0u32,
+            constraint_semantic_id: 0u32,
+            constraint_is_declared: false
+        },
+        |tim|::TypeWrapperNode {
+            kind: |tim|::WRAP_LEAF,
+            inner_index: 0u64,
+            has_inner: false,
+            is_closed_data: true,
+            data_symbol: 77u32,
+            constraint_domain_symbol: 0u32,
+            constraint_semantic_id: 0u32,
+            constraint_is_declared: false
+        },
+        |tim|::TypeWrapperNode {
+            kind: |tim|::WRAP_REFERENCE,
+            inner_index: 0u64,
+            has_inner: true,
+            is_closed_data: false,
+            data_symbol: 0u32,
+            constraint_domain_symbol: 0u32,
+            constraint_semantic_id: 0u32,
+            constraint_is_declared: false
+        },
+        |tim|::TypeWrapperNode {
+            kind: |tim|::WRAP_CONSTRAINED,
+            inner_index: 4u64,
+            has_inner: true,
+            is_closed_data: false,
+            data_symbol: 0u32,
+            constraint_domain_symbol: 50u32,
+            constraint_semantic_id: 500u32,
+            constraint_is_declared: false
+        }
+    ];
+
+    let unwrapped: |tim|::FieldOwnerResult = |tim|::unwrap_closed_field_owner(@nodes[..], 0u64);
+    let cyc: |tim|::FieldOwnerResult = |tim|::unwrap_closed_field_owner(@nodes[..], 4u64);
+    let oob: |tim|::FieldOwnerResult = |tim|::unwrap_closed_field_owner(@nodes[..], 9u64);
+    require_true(unwrapped.ok && unwrapped.type_index == 2u64 && unwrapped.data_symbol == 77u32);
+    require_true(!cyc.ok);
+    require_true(!oob.ok);
+
+    // Formal domain restatement unwraps Reference -> Constrained(Declared) and rejects non-declared / cycles.
+    require_true(|tim|::formal_type_restates_domain(@nodes[..], 3u64, 50u32, 500u32));
+    require_true(!|tim|::formal_type_restates_domain(@nodes[..], 3u64, 50u32, 501u32));
+    require_true(!|tim|::formal_type_restates_domain(@nodes[..], 4u64, 50u32, 500u32));
+}
+
+machine test_generic_instances_member_correspondence_and_lifetimes()
+    satisfies TypeIdentityMethodsTests::run
+    crashes? Trap
+    terminates?
+{
+    let rows: [|tim|::GenericInstanceRow; 4] = [
+        |tim|::GenericInstanceRow {
+            symbol: 101u32,
+            has_origin: true,
+            origin_base_symbol: 10u32,
+            origin_has_lifetimes: false,
+            origin_identity: 900u32,
+            lifetime_param_count: 1u32,
+            type_param_count: 0u32
+        },
+        |tim|::GenericInstanceRow {
+            symbol: 102u32,
+            has_origin: true,
+            origin_base_symbol: 10u32,
+            origin_has_lifetimes: false,
+            origin_identity: 901u32,
+            lifetime_param_count: 1u32,
+            type_param_count: 0u32
+        },
+        |tim|::GenericInstanceRow {
+            symbol: 103u32,
+            has_origin: true,
+            origin_base_symbol: 10u32,
+            origin_has_lifetimes: false,
+            origin_identity: 901u32,
+            lifetime_param_count: 1u32,
+            type_param_count: 0u32
+        },
+        |tim|::GenericInstanceRow {
+            symbol: 104u32,
+            has_origin: true,
+            origin_base_symbol: 10u32,
+            origin_has_lifetimes: false,
+            origin_identity: 902u32,
+            lifetime_param_count: 1u32,
+            type_param_count: 1u32
+        }
+    ];
+    let r_ok: |tim|::GenericInstanceResult = |tim|::select_unique_generic_instance(@rows[..], 10u32, 1u32, 900u32);
+    let r_ambig: |tim|::GenericInstanceResult = |tim|::select_unique_generic_instance(@rows[..], 10u32, 1u32, 901u32);
+    let r_open: |tim|::GenericInstanceResult = |tim|::select_unique_generic_instance(@rows[..], 10u32, 1u32, 902u32);
+    let r_lt_mismatch: |tim|::GenericInstanceResult = |tim|::select_unique_generic_instance(@rows[..], 10u32, 2u32, 900u32);
+
+    require_true(r_ok.status == |tim|::INST_UNIQUE && r_ok.symbol == 101u32);
+    require_true(r_ambig.status == |tim|::INST_AMBIGUOUS);
+    require_true(r_open.status == |tim|::INST_NONE);
+    require_true(r_lt_mismatch.status == |tim|::INST_NONE);
+
+    // Member correspondence.
+    let orig: |tim|::MemberCoord = |tim|::MemberCoord {
+        symbol: 1u32,
+        name_id: 10u32,
+        identity_id: 20u32,
+        relevance: 1u8,
+        package_id: 7u32,
+        type_valid: true
+    };
+    let sel_ok: |tim|::MemberCoord = |tim|::MemberCoord {
+        symbol: 2u32,
+        name_id: 10u32,
+        identity_id: 20u32,
+        relevance: 1u8,
+        package_id: 7u32,
+        type_valid: true
+    };
+    let sel_bad_pkg: |tim|::MemberCoord = |tim|::MemberCoord {
+        symbol: 2u32,
+        name_id: 10u32,
+        identity_id: 20u32,
+        relevance: 1u8,
+        package_id: 8u32,
+        type_valid: true
+    };
+    require_true(|tim|::verify_member_correspondence(orig, sel_ok));
+    require_true(!|tim|::verify_member_correspondence(orig, sel_bad_pkg));
+
+    // Lifetime binder owner attribution.
+    require_true(|tim|::resolve_lifetime_binder_owner(20u32, 10u32, 2u64, 0u64) == 10u32);
+    require_true(|tim|::resolve_lifetime_binder_owner(20u32, 10u32, 2u64, 1u64) == 10u32);
+    require_true(|tim|::resolve_lifetime_binder_owner(20u32, 10u32, 2u64, 2u64) == 20u32);
+}

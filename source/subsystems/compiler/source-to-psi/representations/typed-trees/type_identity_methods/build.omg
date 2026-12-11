@@ -1,0 +1,8 @@
+use type_identity_methods_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_type_identity_methods" };
+    _ = builder.tests.group::<|tests|::TypeIdentityMethodsTests::run>();
+}
