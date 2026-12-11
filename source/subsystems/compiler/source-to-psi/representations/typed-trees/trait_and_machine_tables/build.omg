@@ -1,0 +1,8 @@
+use trait_and_machine_tables_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_trait_and_machine_tables" };
+    _ = builder.tests.group::<|tests|::TraitAndMachineTablesTests::run>();
+}

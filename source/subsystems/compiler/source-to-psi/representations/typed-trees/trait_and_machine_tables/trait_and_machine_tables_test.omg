@@ -1,0 +1,102 @@
+use trait_and_machine_tables.omg as tables;
+
+public trait TraitAndMachineTablesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    reaches none
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine test_implementation_value_identity_helpers()
+    satisfies TraitAndMachineTablesTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(|tables|::row_is_value_transparent(|tables|::ROW_REFERENCE));
+    require_true(|tables|::row_is_value_transparent(|tables|::ROW_TRAIT_DEFAULT));
+    require_true(!|tables|::row_is_value_transparent(|tables|::ROW_INLINE));
+    require_true(!|tables|::row_is_value_transparent(|tables|::ROW_SYNTHESIZED));
+
+    // First-appearance order: 2, 0, 2 -> canonical ordinals 0, 1, 0; unused of 4 binders = [F, T, F, T].
+    mutable seen: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let r1: |tables|::AppearanceOutcome = |tables|::record_first_appearance(@mutable seen[..], 0u64, 2u64);
+    require_true(r1.canonical_ordinal == 0u64 && r1.new_len == 1u64);
+    let r2: |tables|::AppearanceOutcome = |tables|::record_first_appearance(@mutable seen[..], 1u64, 0u64);
+    require_true(r2.canonical_ordinal == 1u64 && r2.new_len == 2u64);
+    let r3: |tables|::AppearanceOutcome = |tables|::record_first_appearance(@mutable seen[..], 2u64, 2u64);
+    require_true(r3.canonical_ordinal == 0u64 && r3.new_len == 2u64);
+
+    mutable unused: [bool; 4] = [false, false, false, false];
+    let _: u64 = |tables|::compute_unused_binders(@seen[..], 2u64, @mutable unused[..]);
+    require_true(!unused[0u64] && unused[1u64] && !unused[2u64] && unused[3u64]);
+
+    let row_a: |tables|::ConformanceRowKey = |tables|::ConformanceRowKey {
+        source: |tables|::ROW_REFERENCE,
+        declaring_trait: 1u64,
+        requirement: 10u64,
+        realization_machine: 100u64,
+        realization_state: 101u64
+    };
+    let row_b: |tables|::ConformanceRowKey = |tables|::ConformanceRowKey {
+        source: |tables|::ROW_TRAIT_DEFAULT,
+        declaring_trait: 1u64,
+        requirement: 11u64,
+        realization_machine: 200u64,
+        realization_state: 201u64
+    };
+    let row_b_diff_impl: |tables|::ConformanceRowKey = |tables|::ConformanceRowKey {
+        source: |tables|::ROW_TRAIT_DEFAULT,
+        declaring_trait: 1u64,
+        requirement: 11u64,
+        realization_machine: 999u64,
+        realization_state: 999u64
+    };
+    let left: [|tables|::ConformanceRowKey; 2] = [row_a, row_b];
+    let right: [|tables|::ConformanceRowKey; 2] = [row_b_diff_impl, row_a];
+    require_true(|tables|::conformance_rows_equivalent(@left[..], @right[..]));
+}
+
+machine test_machine_holding_state_selection()
+    satisfies TraitAndMachineTablesTests::run
+    crashes? Trap
+    terminates?
+{
+    let candidates: [|tables|::StateCandidate; 3] = [
+        |tables|::StateCandidate {
+            machine_offset: 5u64,
+            machine_symbol: 50u64,
+            live_in_machine: true
+        },
+        |tables|::StateCandidate {
+            machine_offset: 2u64,
+            machine_symbol: 20u64,
+            live_in_machine: true
+        },
+        |tables|::StateCandidate {
+            machine_offset: 1u64,
+            machine_symbol: 10u64,
+            live_in_machine: false
+        }
+    ];
+
+    // Prefers exact parent machine offset when present.
+    require_true(|tables|::select_machine_holding_state(@candidates[..], 50u64, true, 5u64, true) == 5u64);
+    // Otherwise chooses lowest live non-parent offset when stored state is allowed.
+    require_true(|tables|::select_machine_holding_state(@candidates[..], 99u64, false, 0u64, true) == 2u64);
+    // Rejects when no parent match and stored state is disallowed.
+    require_true(|tables|::select_machine_holding_state(@candidates[..], 99u64, false, 0u64, false) == |tables|::NO_OFFSET);
+}
