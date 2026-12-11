@@ -58,24 +58,24 @@ impl Denotation {
 
         // Unpack `defs` into `(opt_lit, def)` pairs matching `witness.literal_axioms`.
         let mut raw_steps = Vec::with_capacity(witness.definition_axioms.len());
-        let mut idx = 0;
-        for opt_lit in &witness.literal_axioms {
-            let lit = if opt_lit.is_some() {
-                let Some(entry) = defs.get(idx) else {
+        let mut evidence_index = 0;
+        for literal_axiom in &witness.literal_axioms {
+            let literal_evidence = if literal_axiom.is_some() {
+                let Some(evidence) = defs.get(evidence_index) else {
                     return Ok(None);
                 };
-                idx += 1;
-                Some(entry)
+                evidence_index += 1;
+                Some(evidence)
             } else {
                 None
             };
-            let Some(def) = defs.get(idx) else {
+            let Some(definition_evidence) = defs.get(evidence_index) else {
                 return Ok(None);
             };
-            idx += 1;
-            raw_steps.push((lit, def));
+            evidence_index += 1;
+            raw_steps.push((literal_evidence, definition_evidence));
         }
-        if idx != defs.len() {
+        if evidence_index != defs.len() {
             return Ok(None);
         }
 

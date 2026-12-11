@@ -58,32 +58,32 @@ fn big_trailing_ones(n: &BigInt) -> usize {
 /// Count nonzero digits in the Non-Adjacent Form (NAF) of `n`'s magnitude.
 /// This estimates the addition count of `rem_eval_mul_applied_big_inner` when
 /// runs of consecutive `1` bits are collapsed via `(n + 1) * b = r + b`.
-fn big_naf_weight(n: &BigInt) -> usize {
-    let words = n.magnitude_words();
+fn big_naf_weight(integer: &BigInt) -> usize {
+    let words = integer.magnitude_words();
     if words.is_empty() {
         return 0;
     }
-    let total_bits = n.bit_length();
-    let bit_at = |i: usize| -> u8 {
-        let w = i / 64;
-        if w >= words.len() {
+    let total_bits = integer.bit_length();
+    let bit_at = |bit_index: usize| -> u8 {
+        let word_index = bit_index / 64;
+        if word_index >= words.len() {
             0
         } else {
-            ((words[w] >> (i % 64)) & 1) as u8
+            ((words[word_index] >> (bit_index % 64)) & 1) as u8
         }
     };
     let mut weight = 0usize;
     let mut carry = 0u8;
-    let mut i = 0usize;
-    while i < total_bits || carry != 0 {
-        let b0 = bit_at(i) + carry;
-        if b0 == 0 || b0 == 2 {
-            carry = b0 >> 1;
+    let mut bit_index = 0usize;
+    while bit_index < total_bits || carry != 0 {
+        let bit_with_carry = bit_at(bit_index) + carry;
+        if bit_with_carry == 0 || bit_with_carry == 2 {
+            carry = bit_with_carry >> 1;
         } else {
             weight += 1;
-            carry = bit_at(i + 1);
+            carry = bit_at(bit_index + 1);
         }
-        i += 1;
+        bit_index += 1;
     }
     weight
 }
