@@ -54,6 +54,21 @@ impl<Id: Copy + Ord> NormalizedIdentitySet<Id> {
         if other.0.is_empty() {
             return self.clone();
         }
+        if self.0.len() == other.0.len() && self.0 == other.0 {
+            return self.clone();
+        }
+        if self.0[self.0.len() - 1] < other.0[0] {
+            let mut merged = Vec::with_capacity(self.0.len() + other.0.len());
+            merged.extend_from_slice(&self.0);
+            merged.extend_from_slice(&other.0);
+            return Self(merged);
+        }
+        if other.0[other.0.len() - 1] < self.0[0] {
+            let mut merged = Vec::with_capacity(self.0.len() + other.0.len());
+            merged.extend_from_slice(&other.0);
+            merged.extend_from_slice(&self.0);
+            return Self(merged);
+        }
         let mut merged = Vec::with_capacity(self.0.len() + other.0.len());
         let (mut left_index, mut right_index) = (0usize, 0usize);
         while left_index < self.0.len() && right_index < other.0.len() {
@@ -90,6 +105,13 @@ impl<Id: Copy + Ord> NormalizedIdentitySet<Id> {
         }
         if required.0.len() > self.0.len() {
             return false;
+        }
+        if required.0[0] < self.0[0] || required.0[required.0.len() - 1] > self.0[self.0.len() - 1]
+        {
+            return false;
+        }
+        if required.0.len() == 1 {
+            return self.0.binary_search(&required.0[0]).is_ok();
         }
         let mut superset_index = 0usize;
         let mut remaining_required = required.0.len();
@@ -135,5 +157,21 @@ mod tests {
         assert!(left_set.contains(&NormalizedIdentitySet::none()));
         assert_eq!(left_set.union(&NormalizedIdentitySet::none()), left_set);
         assert_eq!(NormalizedIdentitySet::none().union(&right_set), right_set);
+        // Equal-set, disjoint-range, singleton binary-search, and min/max bound fast paths.
+        assert_eq!(left_set.union(&left_set), left_set);
+        let low = NormalizedIdentitySet::from_normalized_identities([1u32, 2, 3]);
+        let high = NormalizedIdentitySet::from_normalized_identities([10u32, 20, 30]);
+        assert_eq!(
+            low.union(&high).identities().collect::<Vec<_>>(),
+            vec![1, 2, 3, 10, 20, 30]
+        );
+        assert_eq!(
+            high.union(&low).identities().collect::<Vec<_>>(),
+            vec![1, 2, 3, 10, 20, 30]
+        );
+        assert!(union.contains(&NormalizedIdentitySet::from_normalized_identities([5u32])));
+        assert!(!union.contains(&NormalizedIdentitySet::from_normalized_identities([4u32])));
+        assert!(!union.contains(&NormalizedIdentitySet::from_normalized_identities([0u32])));
+        assert!(!union.contains(&NormalizedIdentitySet::from_normalized_identities([99u32])));
     }
 }

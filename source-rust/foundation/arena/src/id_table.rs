@@ -136,6 +136,7 @@ impl<Id: NumericId, T> IdTable<Id, T> {
         self.values.pop()
     }
 
+    #[inline]
     fn position(&self, identity: Id) -> Option<usize> {
         let offset = identity.get().checked_sub(self.first)?;
         usize::try_from(offset)
@@ -143,20 +144,24 @@ impl<Id: NumericId, T> IdTable<Id, T> {
             .filter(|position| *position < self.values.len())
     }
 
+    #[inline]
     pub fn get(&self, identity: Id) -> Option<&T> {
         self.position(identity)
             .map(|position| &self.values[position])
     }
 
+    #[inline]
     pub fn get_mut(&mut self, identity: Id) -> Option<&mut T> {
         self.position(identity)
             .map(|position| &mut self.values[position])
     }
 
+    #[inline]
     pub fn len(&self) -> usize {
         self.values.len()
     }
 
+    #[inline]
     pub fn capacity(&self) -> usize {
         self.values.capacity()
     }
@@ -252,6 +257,7 @@ impl<Id: NumericId> IdSet<Id> {
         Self::default()
     }
 
+    #[inline]
     fn coordinate(identity: Id) -> (usize, u64) {
         let bit = identity.get();
         (
@@ -260,11 +266,13 @@ impl<Id: NumericId> IdSet<Id> {
         )
     }
 
+    #[inline]
     pub fn contains(&self, identity: Id) -> bool {
         let (word, mask) = Self::coordinate(identity);
         self.words.get(word).is_some_and(|bits| bits & mask != 0)
     }
 
+    #[inline]
     pub fn insert(&mut self, identity: Id) -> bool {
         let (word, mask) = Self::coordinate(identity);
         if word >= self.words.len() {
@@ -293,6 +301,7 @@ impl<Id: NumericId> IdSet<Id> {
         }
     }
 
+    #[inline]
     pub fn remove(&mut self, identity: Id) -> bool {
         let (word, mask) = Self::coordinate(identity);
         let Some(bits) = self.words.get_mut(word) else {
