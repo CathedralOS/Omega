@@ -1,0 +1,367 @@
+// Cache custody limits/ancestry checks (`custody/tree.rs`), private directory
+// retention fast path & direct-child validation (`custody/publication.rs`), and
+// local snapshot addressing (`local/snapshot/address.rs`), ported 1:1 from
+// source-rust/subsystems/package-manager/source-acquisition/.
+
+public const CACHE_CUSTODY_ENTRY_LIMIT: u64 = 65536u64;
+public const CACHE_CUSTODY_DEPTH_LIMIT: u64 = 260u64;
+public const CACHE_CUSTODY_FIXED_BYTE_ALLOWANCE: u64 = 67108864u64;
+public const GIT_CACHE_CUSTODY_ABSOLUTE_BYTE_LIMIT: u64 = 1073741824u64;
+public const LOCAL_CACHE_CUSTODY_ABSOLUTE_BYTE_LIMIT: u64 = 536870912u64;
+
+public const ANCESTOR_OK: u64 = 0u64;
+public const ANCESTOR_NOT_DIR: u64 = 1u64;
+public const ANCESTOR_UNRELATED_OWNER: u64 = 2u64;
+public const ANCESTOR_WRITABLE_NO_STICKY: u64 = 3u64;
+
+public const RETAIN_OK: u64 = 0u64;
+public const RETAIN_CHANGED: u64 = 1u64;
+public const RETAIN_BAD_MODE: u64 = 2u64;
+
+public data SnapshotNameResult [copy] {
+    bytes: [u8; 80];
+    len: u64;
+    heap_allocs: u64;
+}
+
+public data RetainPrivateDirResult [copy] {
+    err: u64;
+    skipped_chmod_and_recheck: bool;
+    extra_syscalls: u64;
+}
+
+public machine zero80(
+) -> [u8; 80] {
+    [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ]
+}
+
+machine copy_identity_into_80(
+    id: @[u8; 64],
+    id_len: u64,
+    pos: u64,
+    dst: @mutable [u8; 80],
+    dst_base: u64,
+    rem: u64
+)
+    terminates by rem
+{
+    transition (rem == 0u64 || pos >= id_len || pos >= 64u64 || dst_base >= 80u64) {
+        true -> {
+        },
+        false -> {
+            let out_idx: u64 = dst_base + pos;
+            transition (out_idx < 80u64) {
+                true -> {
+                    dst[out_idx] = id[pos];
+                    copy_identity_into_80(id, id_len, pos + 1u64, dst, dst_base, rem - 1u64)
+                },
+                false -> {
+                }
+            }
+        }
+    }
+}
+
+machine write_source_v2_prefix(
+    dst: @mutable [u8; 80]
+) {
+    // "source-v2-" = [115, 111, 117, 114, 99, 101, 45, 118, 50, 45]
+    dst[0u64] = 115u8;
+    dst[1u64] = 111u8;
+    dst[2u64] = 117u8;
+    dst[3u64] = 114u8;
+    dst[4u64] = 99u8;
+    dst[5u64] = 101u8;
+    dst[6u64] = 45u8;
+    dst[7u64] = 118u8;
+    dst[8u64] = 50u8;
+    dst[9u64] = 45u8;
+}
+
+public machine snapshot_publication_name(
+    custody_id: @[u8; 64],
+    id_len: u64
+) -> SnapshotNameResult {
+    mutable out: [u8; 80] = zero80();
+    transition (id_len > 64u64) {
+        true -> SnapshotNameResult { bytes: out, len: 0u64, heap_allocs: 0u64 },
+        false -> {
+            write_source_v2_prefix(@mutable out);
+            copy_identity_into_80(custody_id, id_len, 0u64, @mutable out, 10u64, id_len);
+            SnapshotNameResult { bytes: out, len: 10u64 + id_len, heap_allocs: 1u64 }
+        }
+    }
+}
+
+machine write_dot_lock_suffix(
+    dst: @mutable [u8; 80],
+    base: u64
+) {
+    transition (base <= 75u64) {
+        true -> {
+            // ".lock" = [46, 108, 111, 99, 107]
+            dst[base] = 46u8;
+            dst[base + 1u64] = 108u8;
+            dst[base + 2u64] = 111u8;
+            dst[base + 3u64] = 99u8;
+            dst[base + 4u64] = 107u8;
+        },
+        false -> {
+        }
+    }
+}
+
+public machine snapshot_lock_name(
+    custody_id: @[u8; 64],
+    id_len: u64
+) -> SnapshotNameResult {
+    mutable out: [u8; 80] = zero80();
+    transition (id_len > 64u64) {
+        true -> SnapshotNameResult { bytes: out, len: 0u64, heap_allocs: 0u64 },
+        false -> {
+            write_source_v2_prefix(@mutable out);
+            copy_identity_into_80(custody_id, id_len, 0u64, @mutable out, 10u64, id_len);
+            let suffix_start: u64 = 10u64 + id_len;
+            write_dot_lock_suffix(@mutable out, suffix_start);
+            SnapshotNameResult { bytes: out, len: suffix_start + 5u64, heap_allocs: 1u64 }
+        }
+    }
+}
+
+public machine git_cache_custody_byte_limit(
+    max_bytes: u64
+) -> u64 {
+    // saturating_mul(3).saturating_add(64 MiB).min(1024 MiB)
+    let cap_before_mul: u64 = 357913941u64;
+    transition (max_bytes > cap_before_mul) {
+        true -> GIT_CACHE_CUSTODY_ABSOLUTE_BYTE_LIMIT,
+        false -> {
+            let scaled: u64 = max_bytes * 3u64 + CACHE_CUSTODY_FIXED_BYTE_ALLOWANCE;
+            transition (scaled > GIT_CACHE_CUSTODY_ABSOLUTE_BYTE_LIMIT) {
+                true -> GIT_CACHE_CUSTODY_ABSOLUTE_BYTE_LIMIT,
+                false -> scaled
+            }
+        }
+    }
+}
+
+public machine local_cache_custody_byte_limit(
+    max_bytes: u64
+) -> u64 {
+    // saturating_add(64 MiB).min(512 MiB)
+    transition (max_bytes > LOCAL_CACHE_CUSTODY_ABSOLUTE_BYTE_LIMIT) {
+        true -> LOCAL_CACHE_CUSTODY_ABSOLUTE_BYTE_LIMIT,
+        false -> {
+            let scaled: u64 = max_bytes + CACHE_CUSTODY_FIXED_BYTE_ALLOWANCE;
+            transition (scaled > LOCAL_CACHE_CUSTODY_ABSOLUTE_BYTE_LIMIT) {
+                true -> LOCAL_CACHE_CUSTODY_ABSOLUTE_BYTE_LIMIT,
+                false -> scaled
+            }
+        }
+    }
+}
+
+public machine cache_custody_has_capacity(
+    observed: u64,
+    pending: u64
+) -> bool {
+    transition (observed >= CACHE_CUSTODY_ENTRY_LIMIT || pending >= CACHE_CUSTODY_ENTRY_LIMIT) {
+        true -> false,
+        false -> {
+            observed + pending < CACHE_CUSTODY_ENTRY_LIMIT
+        }
+    }
+}
+
+public machine verify_unix_ancestor_custody(
+    is_symlink: bool,
+    is_dir: bool,
+    uid: u64,
+    effective_user: u64,
+    mode: u64
+) -> u64 {
+    transition (is_symlink || !is_dir) {
+        true -> ANCESTOR_NOT_DIR,
+        false -> {
+            transition (uid != effective_user && uid != 0u64) {
+                true -> ANCESTOR_UNRELATED_OWNER,
+                false -> {
+                    // 0o022 = 18, 0o1000 = 512
+                    let ext_writable: bool = (mode & 18u64) != 0u64;
+                    let has_sticky: bool = (mode & 512u64) != 0u64;
+                    transition (ext_writable && !has_sticky) {
+                        true -> ANCESTOR_WRITABLE_NO_STICKY,
+                        false -> ANCESTOR_OK
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine retain_private_cache_directory_plan(
+    classified_is_dir: bool,
+    initial_identity_matches: bool,
+    opened_mode: u64,
+    after_chmod_identity_matches: bool,
+    after_chmod_mode: u64
+) -> RetainPrivateDirResult {
+    transition (!classified_is_dir || !initial_identity_matches) {
+        true -> RetainPrivateDirResult {
+                err: RETAIN_CHANGED,
+                skipped_chmod_and_recheck: false,
+                extra_syscalls: 0u64
+            },
+        false -> {
+            // 0o777 = 511, 0o700 = 448
+            transition ((opened_mode & 511u64) == 448u64) {
+                true -> RetainPrivateDirResult {
+                        err: RETAIN_OK,
+                        skipped_chmod_and_recheck: true,
+                        extra_syscalls: 0u64
+                    },
+                false -> {
+                    transition (!after_chmod_identity_matches) {
+                        true -> RetainPrivateDirResult {
+                                err: RETAIN_CHANGED,
+                                skipped_chmod_and_recheck: false,
+                                extra_syscalls: 2u64
+                            },
+                        false -> {
+                            transition ((after_chmod_mode & 511u64) == 448u64) {
+                                true -> RetainPrivateDirResult {
+                                        err: RETAIN_OK,
+                                        skipped_chmod_and_recheck: false,
+                                        extra_syscalls: 3u64
+                                    },
+                                false -> RetainPrivateDirResult {
+                                        err: RETAIN_BAD_MODE,
+                                        skipped_chmod_and_recheck: false,
+                                        extra_syscalls: 3u64
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine has_no_slash_loop(
+    buf: @[u8; 64],
+    pos: u64,
+    len: u64,
+    rem: u64
+) -> bool
+    terminates by rem
+{
+    transition (rem == 0u64 || pos >= len || pos >= 64u64) {
+        true -> true,
+        false -> {
+            let b: u8 = buf[pos];
+            transition (b == 47u8 || b == 92u8 || b == 0u8) {
+                true -> false,
+                false -> has_no_slash_loop(buf, pos + 1u64, len, rem - 1u64)
+            }
+        }
+    }
+}
+
+public machine is_direct_cache_child_name(
+    rel: @[u8; 64],
+    len: u64
+) -> bool {
+    transition (len == 0u64 || len > 64u64) {
+        true -> false,
+        false -> {
+            let is_dot: bool = len == 1u64 && rel[0u64] == 46u8;
+            let is_dotdot: bool = len == 2u64 && rel[0u64] == 46u8 && rel[1u64] == 46u8;
+            transition (is_dot || is_dotdot) {
+                true -> false,
+                false -> has_no_slash_loop(rel, 0u64, len, len)
+            }
+        }
+    }
+}

@@ -369,11 +369,11 @@ pub(crate) fn verify_cache_custody_from_open_root(
         let children = directory.entries().at(&path)?;
         for child in children {
             let child = child.at(&path)?;
-            let name = child.file_name();
-            let child_path = path.join(&name);
             if !cache_custody_has_capacity(observed, pending.len()) {
                 return Err(entry_ceiling_exceeded(kind, root));
             }
+            let name = child.file_name();
+            let child_path = path.join(&name);
             let metadata = directory.symlink_metadata(&name).at(&child_path)?;
             verify_capability_cache_node_owner_and_mode(kind, &child_path, &metadata)?;
             let file_type = metadata.file_type();
