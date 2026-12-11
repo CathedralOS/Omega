@@ -12,11 +12,119 @@ use crate::descriptor_lifetimes::{
     DescriptorLocation, DescriptorPathSegment, DescriptorPosition,
 };
 use arena::BuildIndexHasher;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::BTreeMap;
+use std::hash::{BuildHasher, Hash};
 use terminal_psi::StructuralAccess;
 
-type SingleMasks = HashMap<DescriptorLocation, u64, BuildIndexHasher>;
-type PairMasks = HashMap<(DescriptorLocation, DescriptorLocation, u8), u64, BuildIndexHasher>;
+pub(crate) type FlatLocationMap = Vec<(DescriptorPosition, Vec<DescriptorLocation>)>;
+
+struct MaskAccumulator<K> {
+    entries: Vec<(K, u64)>,
+}
+
+impl<K: Ord> MaskAccumulator<K> {
+    fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+        }
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    fn record(&mut self, key: K, bit: u64) {
+        self.entries.push((key, bit));
+    }
+
+    fn flush(&mut self, mut on_mask: impl FnMut(u64)) {
+        if self.entries.is_empty() {
+            return;
+        }
+        if self.entries.len() == 1 {
+            on_mask(self.entries[0].1);
+            return;
+        }
+        self.entries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        let mut current = 0;
+        let mut combined = self.entries[0].1;
+        for idx in 1..self.entries.len() {
+            if self.entries[idx].0 == self.entries[current].0 {
+                combined |= self.entries[idx].1;
+            } else {
+                on_mask(combined);
+                current = idx;
+                combined = self.entries[idx].1;
+            }
+        }
+        on_mask(combined);
+    }
+}
+
+type SingleMasks = MaskAccumulator<DescriptorLocation>;
+type PairMasks = MaskAccumulator<(DescriptorLocation, DescriptorLocation, u8)>;
+
+/// Small flat open-addressed linear-probing table mapping keys to dense group indices.
+struct FlatGroupIndex<K> {
+    slots: Vec<Option<(K, usize)>>,
+    len: usize,
+}
+
+impl<K: Eq + Hash> FlatGroupIndex<K> {
+    fn new() -> Self {
+        Self {
+            slots: Vec::new(),
+            len: 0,
+        }
+    }
+
+    fn hash_key(key: &K) -> usize {
+        BuildIndexHasher.hash_one(key) as usize
+    }
+
+    fn get(&self, key: &K) -> Option<usize> {
+        if self.slots.is_empty() {
+            return None;
+        }
+        let mask = self.slots.len() - 1;
+        let mut idx = Self::hash_key(key) & mask;
+        while let Some((existing, value)) = &self.slots[idx] {
+            if existing == key {
+                return Some(*value);
+            }
+            idx = (idx + 1) & mask;
+        }
+        None
+    }
+
+    fn insert(&mut self, key: K, value: usize) {
+        if self.slots.is_empty() || (self.len + 1) * 10 >= self.slots.len() * 7 {
+            self.grow();
+        }
+        let mask = self.slots.len() - 1;
+        let mut idx = Self::hash_key(&key) & mask;
+        while self.slots[idx].is_some() {
+            idx = (idx + 1) & mask;
+        }
+        self.slots[idx] = Some((key, value));
+        self.len += 1;
+    }
+
+    fn grow(&mut self) {
+        let new_cap = (self.slots.len() * 2).max(8);
+        let mut next: Vec<Option<(K, usize)>> = Vec::with_capacity(new_cap);
+        next.resize_with(new_cap, || None);
+        let mask = new_cap - 1;
+        for entry in self.slots.drain(..).flatten() {
+            let mut idx = Self::hash_key(&entry.0) & mask;
+            while next[idx].is_some() {
+                idx = (idx + 1) & mask;
+            }
+            next[idx] = Some(entry);
+        }
+        self.slots = next;
+    }
+}
 
 pub(crate) struct FixedIndexSymmetry {
     /// Disjoint non-empty bitmasks partitioning `0..64` in `classes[..class_count]`.
@@ -53,8 +161,8 @@ impl FixedIndexSymmetry {
             touched_large: Vec::new(),
             touched_large_range: false,
         };
-        let mut single_masks = SingleMasks::default();
-        let mut pair_masks = PairMasks::default();
+        let mut single_masks = SingleMasks::new();
+        let mut pair_masks = PairMasks::new();
 
         for step in flow.values() {
             this.record_single_iter(step.observed_inputs(), &mut single_masks);
@@ -254,16 +362,12 @@ impl FixedIndexSymmetry {
                 SegmentsScan::One { index, offset } => {
                     if !self.all_singletons() {
                         let key = wildcard_location(loc, offset);
-                        *masks.entry(key).or_insert(0) |= 1u64 << index;
+                        masks.record(key, 1u64 << index);
                     }
                 }
             }
         }
-        if !masks.is_empty() {
-            for &mask in masks.values() {
-                self.refine_mask(mask);
-            }
-        }
+        masks.flush(|mask| self.refine_mask(mask));
     }
 
     fn record_pair_slice(
@@ -279,11 +383,7 @@ impl FixedIndexSymmetry {
         for (src, dst) in pairs {
             self.record_pair(src, dst, tag, masks);
         }
-        if !masks.is_empty() {
-            for &mask in masks.values() {
-                self.refine_mask(mask);
-            }
-        }
+        masks.flush(|mask| self.refine_mask(mask));
     }
 
     fn record_pair(
@@ -302,11 +402,11 @@ impl FixedIndexSymmetry {
             (SegmentsScan::Zero, SegmentsScan::Zero) => {}
             (SegmentsScan::One { index, offset }, SegmentsScan::Zero) => {
                 let key = (wildcard_location(src, offset), dst.clone(), tag);
-                *masks.entry(key).or_insert(0) |= 1u64 << index;
+                masks.record(key, 1u64 << index);
             }
             (SegmentsScan::Zero, SegmentsScan::One { index, offset }) => {
                 let key = (src.clone(), wildcard_location(dst, offset), tag);
-                *masks.entry(key).or_insert(0) |= 1u64 << index;
+                masks.record(key, 1u64 << index);
             }
             (
                 SegmentsScan::One {
@@ -324,7 +424,7 @@ impl FixedIndexSymmetry {
                         wildcard_location(dst, dst_offset),
                         tag,
                     );
-                    *masks.entry(key).or_insert(0) |= 1u64 << src_index;
+                    masks.record(key, 1u64 << src_index);
                 } else {
                     self.split_singletons((1u64 << src_index) | (1u64 << dst_index));
                 }
@@ -364,11 +464,7 @@ impl FixedIndexSymmetry {
             let tag = binding_tag(binding);
             self.record_pair(&src_obs, &binding.parameter, tag, masks);
         }
-        if !masks.is_empty() {
-            for &mask in masks.values() {
-                self.refine_mask(mask);
-            }
-        }
+        masks.flush(|mask| self.refine_mask(mask));
     }
 
     fn split_contents_query(
@@ -500,7 +596,7 @@ impl<'t> SlotSymmetryExpansion<'t> {
     pub(crate) fn matches_input(
         &self,
         input: &DescriptorLocation,
-        authorities: &BTreeSet<DescriptorLocation>,
+        authorities: &[DescriptorLocation],
     ) -> bool {
         match self {
             Self::UnusedTail {
@@ -508,13 +604,17 @@ impl<'t> SlotSymmetryExpansion<'t> {
                 extra_tails,
             } => extra_tails.iter().any(|&extra_tail| {
                 input.path.ends_with(extra_tail)
-                    && authorities.contains(&substitute_tail(input, extra_tail, rep_tail))
+                    && authorities
+                        .binary_search(&substitute_tail(input, extra_tail, rep_tail))
+                        .is_ok()
             }),
             Self::IndexSwap {
                 rep_index,
                 extra_indices,
             } => extra_indices.iter().any(|&extra_index| {
-                authorities.contains(&swap_fixed_index(input, extra_index, *rep_index))
+                authorities
+                    .binary_search(&swap_fixed_index(input, extra_index, *rep_index))
+                    .is_ok()
             }),
         }
     }
@@ -522,12 +622,12 @@ impl<'t> SlotSymmetryExpansion<'t> {
     pub(crate) fn for_each_matching_parent(
         &self,
         input: &DescriptorLocation,
-        authorities: &BTreeSet<DescriptorLocation>,
-        rep_authorized: &BTreeMap<DescriptorPosition, BTreeSet<DescriptorLocation>>,
-        rep_surviving: &BTreeMap<DescriptorPosition, BTreeSet<DescriptorLocation>>,
+        authorities: &[DescriptorLocation],
+        rep_authorized: &[(DescriptorPosition, Vec<DescriptorLocation>)],
+        rep_surviving: &[(DescriptorPosition, Vec<DescriptorLocation>)],
         mut on_match: impl FnMut(
-            &BTreeMap<DescriptorPosition, BTreeSet<DescriptorLocation>>,
-            &BTreeMap<DescriptorPosition, BTreeSet<DescriptorLocation>>,
+            &[(DescriptorPosition, Vec<DescriptorLocation>)],
+            &[(DescriptorPosition, Vec<DescriptorLocation>)],
         ),
     ) {
         match self {
@@ -538,7 +638,7 @@ impl<'t> SlotSymmetryExpansion<'t> {
                 for &extra_tail in extra_tails {
                     if input.path.ends_with(extra_tail) {
                         let canonical_input = substitute_tail(input, extra_tail, rep_tail);
-                        if authorities.contains(&canonical_input) {
+                        if authorities.binary_search(&canonical_input).is_ok() {
                             let mapped_auth =
                                 substitute_map_tail(rep_authorized, rep_tail, extra_tail);
                             let mapped_surv =
@@ -554,7 +654,7 @@ impl<'t> SlotSymmetryExpansion<'t> {
             } => {
                 for &extra_index in extra_indices {
                     let canonical_input = swap_fixed_index(input, extra_index, *rep_index);
-                    if authorities.contains(&canonical_input) {
+                    if authorities.binary_search(&canonical_input).is_ok() {
                         let mapped_auth =
                             swap_map_fixed_index(rep_authorized, *rep_index, extra_index);
                         let mapped_surv =
@@ -577,10 +677,8 @@ pub(crate) fn group_symmetric_slots<'t>(
     symmetry: &FixedIndexSymmetry,
 ) -> Vec<SlotSymmetryGroup<'t>> {
     let mut groups: Vec<SlotSymmetryGroup<'t>> = Vec::with_capacity(slots.len());
-    let mut by_swap_key: HashMap<(Vec<DescriptorPathSegment>, u8), usize, BuildIndexHasher> =
-        HashMap::default();
-    let mut by_tail_key: HashMap<Vec<DescriptorPathSegment>, usize, BuildIndexHasher> =
-        HashMap::default();
+    let mut by_swap_key: FlatGroupIndex<(Vec<DescriptorPathSegment>, u8)> = FlatGroupIndex::new();
+    let mut by_tail_key: FlatGroupIndex<Vec<DescriptorPathSegment>> = FlatGroupIndex::new();
 
     for path in slots {
         let mut index_count = 0usize;
@@ -623,7 +721,7 @@ pub(crate) fn group_symmetric_slots<'t>(
             let mut key_path = path.clone();
             key_path[single_offset] = DescriptorPathSegment::FixedIndex(u64::MAX);
             let key = (key_path, class_id);
-            if let Some(&group_idx) = by_swap_key.get(&key) {
+            if let Some(group_idx) = by_swap_key.get(&key) {
                 if let SlotSymmetryExpansion::IndexSwap { extra_indices, .. } =
                     &mut groups[group_idx].expansion
                 {
@@ -665,7 +763,7 @@ pub(crate) fn group_symmetric_slots<'t>(
                 other => other,
             })
             .collect();
-        if let Some(&group_idx) = by_tail_key.get(&key) {
+        if let Some(group_idx) = by_tail_key.get(&key) {
             if let SlotSymmetryExpansion::UnusedTail { extra_tails, .. } =
                 &mut groups[group_idx].expansion
             {
@@ -706,17 +804,19 @@ fn substitute_tail(
 }
 
 fn substitute_map_tail(
-    map: &BTreeMap<DescriptorPosition, BTreeSet<DescriptorLocation>>,
+    map: &[(DescriptorPosition, Vec<DescriptorLocation>)],
     from_tail: &[DescriptorPathSegment],
     to_tail: &[DescriptorPathSegment],
-) -> BTreeMap<DescriptorPosition, BTreeSet<DescriptorLocation>> {
+) -> FlatLocationMap {
     map.iter()
-        .map(|(&pos, locs)| {
-            let mapped = locs
+        .map(|(pos, locs)| {
+            let mut mapped: Vec<DescriptorLocation> = locs
                 .iter()
                 .map(|loc| substitute_tail(loc, from_tail, to_tail))
                 .collect();
-            (pos, mapped)
+            mapped.sort_unstable();
+            mapped.dedup();
+            (*pos, mapped)
         })
         .collect()
 }
@@ -737,14 +837,17 @@ fn swap_fixed_index(loc: &DescriptorLocation, a: u64, b: u64) -> DescriptorLocat
 }
 
 fn swap_map_fixed_index(
-    map: &BTreeMap<DescriptorPosition, BTreeSet<DescriptorLocation>>,
+    map: &[(DescriptorPosition, Vec<DescriptorLocation>)],
     a: u64,
     b: u64,
-) -> BTreeMap<DescriptorPosition, BTreeSet<DescriptorLocation>> {
+) -> FlatLocationMap {
     map.iter()
-        .map(|(&pos, locs)| {
-            let mapped = locs.iter().map(|loc| swap_fixed_index(loc, a, b)).collect();
-            (pos, mapped)
+        .map(|(pos, locs)| {
+            let mut mapped: Vec<DescriptorLocation> =
+                locs.iter().map(|loc| swap_fixed_index(loc, a, b)).collect();
+            mapped.sort_unstable();
+            mapped.dedup();
+            (*pos, mapped)
         })
         .collect()
 }
