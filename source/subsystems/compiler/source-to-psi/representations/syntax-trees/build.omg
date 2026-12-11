@@ -1,6 +1,7 @@
 use syntax_trees_test.omg as sttest;
 use owner_test.omg as owntest;
 use float_spelling_test.omg as fstest;
+use type_preparation_test.omg as tptest;
 
 machine build(
     builder: @mutable BuildPlan
@@ -9,4 +10,5 @@ machine build(
     _ = builder.tests.group::<|sttest|::SyntaxTreesTests::run, |sttest|::with_syntax_trees_bufs>();
     _ = builder.tests.group::<|owntest|::OwnerTests::run, |owntest|::with_owner_bufs>();
     _ = builder.tests.group::<|fstest|::FloatSpellingTests::run, |fstest|::with_float_spelling_bufs>();
+    _ = builder.tests.group::<|tptest|::TypePreparationTests::run, |tptest|::with_type_prep_bufs>();
 }
