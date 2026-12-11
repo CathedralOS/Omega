@@ -1,0 +1,256 @@
+// Installed-stack fault-surface resolution, closure checks, and root reserve validation.
+// 1:1 port of image-emission/src/object_artifact/installed_stack/{faults,installed_stack}.rs.
+
+public const STATUS_OK: u64 = 0u64;
+public const ERR_MISSING_EFFECTS: u64 = 1u64;
+public const ERR_COMPETING_EFFECTS: u64 = 2u64;
+public const ERR_DYNAMIC_CALL: u64 = 3u64;
+public const ERR_CALLEE_OUTSIDE_CLOSURE: u64 = 4u64;
+public const ERR_UNDISCHARGED_FAULT: u64 = 5u64;
+public const ERR_RETAINED_TRAP: u64 = 6u64;
+public const ERR_ADAPTER_MISMATCH: u64 = 7u64;
+public const ERR_ARRIVAL_MISMATCH: u64 = 8u64;
+public const ERR_MISSING_PHYSICAL_PROVISION: u64 = 9u64;
+
+public const BRANCH_NONE: u64 = 0u64;
+public const BRANCH_CONDITIONAL: u64 = 1u64;
+public const BRANCH_JUMP: u64 = 2u64;
+
+public const SOURCE_ENCODED: u64 = 1u64;
+public const SOURCE_CONDITIONAL_BRANCH: u64 = 2u64;
+public const SOURCE_JUMP_BRANCH: u64 = 3u64;
+
+public const OP_OTHER: u64 = 0u64;
+public const OP_MEMORY_OR_STACK: u64 = 1u64;
+public const OP_PRIVILEGED: u64 = 2u64;
+public const OP_CALL: u64 = 3u64;
+
+public const TRAP_NEVER: u64 = 0u64;
+public const TRAP_MAY_ARCHITECTURAL_FAULT: u64 = 1u64;
+public const TRAP_HOSTED_OR_EXPLICIT: u64 = 2u64;
+
+public data EffectsResolution [copy] {
+    status: u64;
+    source_kind: u64;
+    trap_behavior: u64;
+}
+
+public data ArrivalReserveRow [copy] {
+    is_root_source_body: bool;
+    has_arrival: bool;
+    arrival_semantic_entry: u64;
+    arrival_adapter: u64;
+    psi_id: u64;
+    target_id: u64;
+    root_reserve_bytes: u64;
+}
+
+public data ReserveResult [copy] {
+    status: u64;
+    reserve_bytes: u64;
+}
+
+public machine resolve_instruction_effects(
+    has_encoded: bool,
+    encoded_trap: u64,
+    branch_kind: u64,
+    branch_trap: u64
+) -> EffectsResolution {
+    let has_branch: bool = branch_kind == BRANCH_CONDITIONAL || branch_kind == BRANCH_JUMP;
+    match has_encoded && !has_branch {
+        true -> EffectsResolution {
+                status: STATUS_OK,
+                source_kind: SOURCE_ENCODED,
+                trap_behavior: encoded_trap
+            },
+        false ->
+            match !has_encoded && branch_kind == BRANCH_CONDITIONAL {
+                true -> EffectsResolution {
+                        status: STATUS_OK,
+                        source_kind: SOURCE_CONDITIONAL_BRANCH,
+                        trap_behavior: branch_trap
+                    },
+                false ->
+                    match !has_encoded && branch_kind == BRANCH_JUMP {
+                        true -> EffectsResolution {
+                                status: STATUS_OK,
+                                source_kind: SOURCE_JUMP_BRANCH,
+                                trap_behavior: branch_trap
+                            },
+                        false ->
+                            match has_encoded && has_branch {
+                                true -> EffectsResolution {
+                                        status: ERR_COMPETING_EFFECTS,
+                                        source_kind: 0u64,
+                                        trap_behavior: 0u64
+                                    },
+                                false -> EffectsResolution {
+                                        status: ERR_MISSING_EFFECTS,
+                                        source_kind: 0u64,
+                                        trap_behavior: 0u64
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine strictly_sorted_loop(
+    ids: @[u64],
+    index: u64
+) -> bool
+    requires index <= ids.length
+    terminates by ids.length - index
+{
+    match index >= ids.length {
+        true -> true,
+        false ->
+            match index == 0u64 {
+                true -> strictly_sorted_loop(ids, index + 1u64),
+                false ->
+                    match ids[index - 1u64] < ids[index] {
+                        false -> false,
+                        true -> strictly_sorted_loop(ids, index + 1u64)
+                    }
+            }
+    }
+}
+
+public machine check_unique_strictly_sorted(
+    ids: @[u64]
+) -> bool {
+    strictly_sorted_loop(ids, 0u64)
+}
+
+machine binary_search_u64_loop(
+    sorted: @[u64],
+    target: u64,
+    lo: u64,
+    hi: u64
+) -> bool
+    requires lo <= hi
+    requires hi <= sorted.length
+    terminates by hi - lo
+{
+    match lo >= hi {
+        true -> false,
+        false -> {
+            let half: u64 = (hi - lo) / 2u64;
+            let mid: u64 = lo + half;
+            let cur: u64 = sorted[mid];
+            match cur == target {
+                true -> true,
+                false ->
+                    match cur < target {
+                        true ->
+                            match hi - (mid + 1u64) < hi - lo {
+                                true -> binary_search_u64_loop(sorted, target, mid + 1u64, hi),
+                                false -> false
+                            },
+                        false ->
+                            match mid - lo < hi - lo {
+                                true -> binary_search_u64_loop(sorted, target, lo, mid),
+                                false -> false
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine check_installed_fault_surface(
+    sorted_machines: @[u64],
+    op_kind: u64,
+    call_has_machine: bool,
+    call_target_machine: u64,
+    trap_behavior: u64,
+    is_relative_branch: bool
+) -> u64 {
+    let call_status: u64 = match op_kind == OP_CALL {
+        false -> STATUS_OK,
+        true ->
+            match !call_has_machine {
+                true -> ERR_DYNAMIC_CALL,
+                false ->
+                    match binary_search_u64_loop(sorted_machines, call_target_machine, 0u64, sorted_machines.length) {
+                        false -> ERR_CALLEE_OUTSIDE_CLOSURE,
+                        true -> STATUS_OK
+                    }
+            }
+    };
+    match call_status != STATUS_OK {
+        true -> call_status,
+        false ->
+            match trap_behavior == TRAP_NEVER {
+                true -> STATUS_OK,
+                false ->
+                    match trap_behavior == TRAP_MAY_ARCHITECTURAL_FAULT {
+                        false -> ERR_RETAINED_TRAP,
+                        true ->
+                            match op_kind == OP_MEMORY_OR_STACK || op_kind == OP_PRIVILEGED || op_kind == OP_CALL || is_relative_branch {
+                                true -> STATUS_OK,
+                                false -> ERR_UNDISCHARGED_FAULT
+                            }
+                    }
+            }
+    }
+}
+
+machine root_reserve_loop(
+    expected_semantic_entry: u64,
+    expected_adapter: u64,
+    expected_psi: u64,
+    expected_target: u64,
+    rows: @[ArrivalReserveRow],
+    index: u64,
+    current_max: u64
+) -> ReserveResult
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    match index >= rows.length {
+        true -> ReserveResult { status: STATUS_OK, reserve_bytes: current_max },
+        false -> {
+            let row: ArrivalReserveRow = rows[index];
+            match !row.has_arrival {
+                true -> root_reserve_loop(expected_semantic_entry, expected_adapter, expected_psi, expected_target, rows, index + 1u64, current_max),
+                false ->
+                    match !row.is_root_source_body || row.arrival_semantic_entry != expected_semantic_entry || row.arrival_adapter != expected_adapter
+                            || row.psi_id != expected_psi || row.target_id != expected_target {
+                        true -> ReserveResult { status: ERR_ARRIVAL_MISMATCH, reserve_bytes: 0u64 },
+                        false -> {
+                            let next_max: u64 = match row.root_reserve_bytes > current_max {
+                                true -> row.root_reserve_bytes,
+                                false -> current_max
+                            };
+                            root_reserve_loop(expected_semantic_entry, expected_adapter, expected_psi, expected_target, rows, index + 1u64, next_max)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine compute_root_reserve(
+    artifact_adapter: u64,
+    expected_semantic_entry: u64,
+    expected_adapter: u64,
+    expected_psi: u64,
+    expected_target: u64,
+    rows: @[ArrivalReserveRow]
+) -> ReserveResult {
+    match artifact_adapter != expected_adapter {
+        true -> ReserveResult { status: ERR_ADAPTER_MISMATCH, reserve_bytes: 0u64 },
+        false -> root_reserve_loop(expected_semantic_entry, expected_adapter, expected_psi, expected_target, rows, 0u64, 0u64)
+    }
+}
+
+public machine check_root_provision(
+    any_arrival: bool,
+    has_physical_entry_binding: bool
+) -> u64 {
+    match any_arrival && !has_physical_entry_binding {
+        true -> ERR_MISSING_PHYSICAL_PROVISION,
+        false -> STATUS_OK
+    }
+}

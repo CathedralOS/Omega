@@ -40,7 +40,9 @@ pub(super) fn derive(body: &ObjectArtifact) -> Result<Option<InstalledBodyFaultP
         .iter()
         .map(|function| function.machine)
         .collect();
-    machines.sort_unstable();
+    if !machines.is_sorted() {
+        machines.sort_unstable();
+    }
     if machines.windows(2).any(|pair| pair[0] == pair[1]) {
         return Err(Error::Mismatch(
             "installed fault analysis changed its exact function roster",
@@ -61,6 +63,7 @@ pub(super) fn derive(body: &ObjectArtifact) -> Result<Option<InstalledBodyFaultP
     )?
     .require_without_floating_state()?;
     let mut encoded = current.instruction_effects.iter();
+    let mut layout_rows = Vec::new();
     for function in &origins.functions {
         let mut placements = body
             .functions()
@@ -103,12 +106,16 @@ pub(super) fn derive(body: &ObjectArtifact) -> Result<Option<InstalledBodyFaultP
                 "installed function has multiple layout placements",
             ));
         }
-        let mut layout_rows: Vec<_> = layout_function
-            .blocks
-            .iter()
-            .flat_map(|block| &block.instructions)
-            .collect();
-        layout_rows.sort_unstable_by_key(|row| row.instruction);
+        layout_rows.clear();
+        layout_rows.extend(
+            layout_function
+                .blocks
+                .iter()
+                .flat_map(|block| &block.instructions),
+        );
+        if !layout_rows.is_sorted_by_key(|row| row.instruction) {
+            layout_rows.sort_unstable_by_key(|row| row.instruction);
+        }
         if layout_rows
             .windows(2)
             .any(|pair| pair[0].instruction == pair[1].instruction)
