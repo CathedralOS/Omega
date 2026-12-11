@@ -2,6 +2,7 @@ use block_lookup_and_privacy.omg as flow_core;
 use native_borrows.omg as borrows;
 use storage_and_writes.omg as storage_writes;
 use terminators.omg as term_flow;
+use calls.omg as call_flow;
 
 public trait PsiSemanticsDescriptorTerminalFlowTests {
     machine run()
@@ -424,4 +425,124 @@ public machine test_terminators_process_exit_arrivals_returns_and_handbacks()
     require_true(|term_flow|::validate_normal_exit_unknown_contents(true, @valid_handback[..]));
     require_true(!|term_flow|::validate_normal_exit_unknown_contents(true, @referent_handback[..]));
     require_true(|term_flow|::validate_normal_exit_unknown_contents(false, @referent_handback[..]));
+}
+
+public machine test_calls_selection_realizations_restorations_and_opaque_occupancy()
+    satisfies PsiSemanticsDescriptorTerminalFlowTests::run
+    crashes? Trap
+{
+    // 1. Boundary selection resolution: none, unique, and ambiguous.
+    let selections: [|call_flow|::BoundarySelectionRow; 3] = [
+        |call_flow|::BoundarySelectionRow { boundary_id: 1u32, callee_machine_id: 10u32 },
+        |call_flow|::BoundarySelectionRow { boundary_id: 2u32, callee_machine_id: 20u32 },
+        |call_flow|::BoundarySelectionRow { boundary_id: 2u32, callee_machine_id: 21u32 }
+    ];
+    let sel_unique: |call_flow|::BoundarySelectionOutcome = |call_flow|::resolve_boundary_call_selection(@selections[..], 1u32);
+    let sel_ambig: |call_flow|::BoundarySelectionOutcome = |call_flow|::resolve_boundary_call_selection(@selections[..], 2u32);
+    let sel_none: |call_flow|::BoundarySelectionOutcome = |call_flow|::resolve_boundary_call_selection(@selections[..], 3u32);
+    require_true(sel_unique.status == |call_flow|::BOUNDARY_SELECTION_UNIQUE && sel_unique.callee_machine_id == 10u32);
+    require_true(sel_ambig.status == |call_flow|::BOUNDARY_SELECTION_AMBIGUOUS);
+    require_true(sel_none.status == |call_flow|::BOUNDARY_SELECTION_NONE);
+
+    // 2. Closed callable realization roster: deduplicates matching realized machines,
+    // rejects self-recursion or bodiless descriptors as open.
+    let closed_descriptors: [|call_flow|::CallableDescriptorRow; 4] = [
+        |call_flow|::CallableDescriptorRow {
+            contract_id: 5u32,
+            machine_id: 100u32,
+            has_nonempty_body: true
+        },
+        |call_flow|::CallableDescriptorRow {
+            contract_id: 9u32,
+            machine_id: 50u32,
+            has_nonempty_body: false
+        },
+        |call_flow|::CallableDescriptorRow {
+            contract_id: 5u32,
+            machine_id: 100u32,
+            has_nonempty_body: true
+        },
+        |call_flow|::CallableDescriptorRow {
+            contract_id: 5u32,
+            machine_id: 101u32,
+            has_nonempty_body: true
+        }
+    ];
+    mutable realizations: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let closed_roster: |call_flow|::ClosedRealizationRoster = |call_flow|::collect_closed_callable_realizations(
+        @closed_descriptors[..],
+        5u32,
+        1u32,
+        @mutable realizations[..]
+    );
+    require_true(closed_roster.is_closed && closed_roster.realization_count == 2u64);
+    require_true(realizations[0u64] == 100u32 && realizations[1u64] == 101u32);
+
+    let recursive_roster: |call_flow|::ClosedRealizationRoster = |call_flow|::collect_closed_callable_realizations(
+        @closed_descriptors[..],
+        5u32,
+        100u32,
+        @mutable realizations[..]
+    );
+    require_true(!recursive_roster.is_closed && recursive_roster.realization_count == 0u64);
+
+    // 3. Single-pass mutable call restoration path classification.
+    let exact_field_index: [u8; 2] = [
+        |call_flow|::RESTORE_SEGMENT_FIELD,
+        |call_flow|::RESTORE_SEGMENT_FIXED_INDEX
+    ];
+    let runtime_tail: [u8; 2] = [
+        |call_flow|::RESTORE_SEGMENT_FIELD,
+        |call_flow|::RESTORE_SEGMENT_RUNTIME_INDEX
+    ];
+    let nested_runtime: [u8; 2] = [
+        |call_flow|::RESTORE_SEGMENT_RUNTIME_INDEX,
+        |call_flow|::RESTORE_SEGMENT_FIXED_INDEX
+    ];
+    let forbidden_path: [u8; 2] = [
+        |call_flow|::RESTORE_SEGMENT_FIELD,
+        |call_flow|::RESTORE_SEGMENT_FORBIDDEN
+    ];
+
+    let exact_and_prefix: |call_flow|::MutableRestorationPathDecision = |call_flow|::classify_mutable_call_restoration_path(
+        |storage_writes|::ACCESS_MUTABLE_BORROW,
+        |storage_writes|::ACCESS_MUTABLE_BORROW,
+        true,
+        @exact_field_index[..],
+        true
+    );
+    require_true(exact_and_prefix.eligible && exact_and_prefix.has_exact_path && exact_and_prefix.has_fixed_array_prefix && exact_and_prefix.prefix_length == 1u64);
+
+    let prefix_only: |call_flow|::MutableRestorationPathDecision = |call_flow|::classify_mutable_call_restoration_path(
+        |storage_writes|::ACCESS_MUTABLE_BORROW,
+        |storage_writes|::ACCESS_MUTABLE_BORROW,
+        true,
+        @runtime_tail[..],
+        true
+    );
+    require_true(prefix_only.eligible && !prefix_only.has_exact_path && prefix_only.has_fixed_array_prefix && prefix_only.prefix_length == 1u64);
+
+    let nested_rejected: |call_flow|::MutableRestorationPathDecision = |call_flow|::classify_mutable_call_restoration_path(
+        |storage_writes|::ACCESS_MUTABLE_BORROW,
+        |storage_writes|::ACCESS_MUTABLE_BORROW,
+        true,
+        @nested_runtime[..],
+        true
+    );
+    require_true(!nested_rejected.eligible);
+
+    let forbidden_rejected: |call_flow|::MutableRestorationPathDecision = |call_flow|::classify_mutable_call_restoration_path(
+        |storage_writes|::ACCESS_MUTABLE_BORROW,
+        |storage_writes|::ACCESS_MUTABLE_BORROW,
+        true,
+        @forbidden_path[..],
+        true
+    );
+    require_true(!forbidden_rejected.eligible);
+
+    // 4. Opaque call occupancy borrowed-view skip rule.
+    require_true(|call_flow|::opaque_call_skips_slot_overwrite(|storage_writes|::ACCESS_SHARED_BORROW, false, false, false, false, false));
+    require_true(|call_flow|::opaque_call_skips_slot_overwrite(|storage_writes|::ACCESS_MUTABLE_BORROW, true, false, false, false, false));
+    require_true(|call_flow|::opaque_call_skips_slot_overwrite(|storage_writes|::ACCESS_MUTABLE_BORROW, false, true, false, true, true));
+    require_true(!|call_flow|::opaque_call_skips_slot_overwrite(|storage_writes|::ACCESS_OWNED, true, true, true, true, true));
 }

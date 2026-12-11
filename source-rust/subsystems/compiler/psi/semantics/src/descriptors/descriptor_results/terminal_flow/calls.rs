@@ -72,18 +72,19 @@ impl FlowAdapter<'_> {
         // When the module provides a closed finite roster of realized
         // descriptors for this contract, replay joins their summaries instead
         // of retiring every writable argument slot.
+        let has_realizations = !realizations.is_empty();
         let call = public_invocation_indexed(
             operation.id,
             self.zeroed_cases.types(),
             self.slot_kind,
             &contract,
-            realizations.clone(),
+            realizations,
             structural_arguments,
             result,
             &self.graph.place_types,
         )?;
         let complete_contents = call.argument_contents.iter().all(Option::is_some);
-        let has_stored_effects = complete_contents && !realizations.is_empty();
+        let has_stored_effects = complete_contents && has_realizations;
         if !has_stored_effects {
             for actual in structural_arguments
                 .iter()
@@ -702,34 +703,41 @@ impl FlowAdapter<'_> {
             {
                 continue;
             }
-            if actual.path.iter().any(|segment| {
-                matches!(
-                    segment,
+            let mut has_forbidden_segment = false;
+            let mut has_runtime_index = false;
+            let mut prefix_has_runtime_index = false;
+            let last_index = actual.path.len().saturating_sub(1);
+            for (segment_index, segment) in actual.path.iter().enumerate() {
+                match segment {
                     StructuralPathSegment::Referent
-                        | StructuralPathSegment::AllElements
-                        | StructuralPathSegment::FixedRange { .. }
-                        | StructuralPathSegment::RepresentationView { .. }
-                )
-            }) {
+                    | StructuralPathSegment::AllElements
+                    | StructuralPathSegment::FixedRange { .. }
+                    | StructuralPathSegment::RepresentationView { .. } => {
+                        has_forbidden_segment = true;
+                        break;
+                    }
+                    StructuralPathSegment::RuntimeIndex { .. } => {
+                        has_runtime_index = true;
+                        if segment_index < last_index {
+                            prefix_has_runtime_index = true;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if has_forbidden_segment {
                 continue;
             }
             let Some(&root_type) = self.graph.place_types.get(&actual.place) else {
                 continue;
             };
-            let has_runtime_index = actual
-                .path
-                .iter()
-                .any(|segment| matches!(segment, StructuralPathSegment::RuntimeIndex { .. }));
             let exact_path = (!has_runtime_index).then(|| actual.path.clone());
             let fixed_array_prefix = match actual.path.split_last() {
                 Some((
                     StructuralPathSegment::FixedIndex(_)
                     | StructuralPathSegment::RuntimeIndex { .. },
                     prefix,
-                )) if !prefix.iter().any(|segment| {
-                    matches!(segment, StructuralPathSegment::RuntimeIndex { .. })
-                }) =>
-                {
+                )) if !prefix_has_runtime_index => {
                     crate::runtime_structural_path_tip(types, root_type, prefix)
                         .is_some_and(|tip| {
                             matches!(tip.shape, StructuralTypeShape::FixedArray { .. })
@@ -829,56 +837,57 @@ impl FlowAdapter<'_> {
                 continue;
             }
             let root_type = *self.graph.place_types.get(&actual.place)?;
-            let is_borrowed_view_shape = |ty: StructuralTypeId| {
-                indexed.find(ty).is_some_and(|decl| {
-                    matches!(
-                        decl.shape,
-                        StructuralTypeShape::ByteSequence(
-                            terminal_psi::ByteSequenceCarrier::BorrowedView { access: None }
-                                | terminal_psi::ByteSequenceCarrier::BoundedView {
-                                    access: None,
-                                    ..
-                                }
-                        ) | StructuralTypeShape::ElementView { access: None, .. }
-                    )
-                })
-            };
-            let indexes_behind_view =
-                actual.path.iter().enumerate().any(|(path_index, segment)| {
-                    matches!(
-                        segment,
-                        terminal_psi::StructuralPathSegment::RuntimeIndex { .. }
-                            | terminal_psi::StructuralPathSegment::FixedIndex(_)
-                    ) && crate::runtime_structural_path_tip(
-                        indexed,
-                        root_type,
-                        &actual.path[..path_index],
-                    )
-                    .is_some_and(|prefix| {
-                        matches!(
-                            prefix.shape,
-                            StructuralTypeShape::ElementView { .. }
-                                | StructuralTypeShape::ByteSequence(_)
-                        )
-                    })
-                });
             // A borrowed view formal (`@mutable [T]`) or an element borrowed
             // behind a view (`@mutable view[i]`) lends only the elements
             // behind the view, never the caller's view descriptor slot itself
             // (matching `DescriptorSlotKind::writable_inventory_indexed`).
             // Writes to descriptors inside those elements are already recorded
             // by `may_write_indirect_contents_indexed` above.
-            if actual.access != StructuralAccess::Owned
-                && (indexes_behind_view
+            if actual.access != StructuralAccess::Owned {
+                let is_borrowed_view_shape = |ty: StructuralTypeId| {
+                    indexed.find(ty).is_some_and(|decl| {
+                        matches!(
+                            decl.shape,
+                            StructuralTypeShape::ByteSequence(
+                                terminal_psi::ByteSequenceCarrier::BorrowedView { access: None }
+                                    | terminal_psi::ByteSequenceCarrier::BoundedView {
+                                        access: None,
+                                        ..
+                                    }
+                            ) | StructuralTypeShape::ElementView { access: None, .. }
+                        )
+                    })
+                };
+                let indexes_behind_view =
+                    actual.path.iter().enumerate().any(|(path_index, segment)| {
+                        matches!(
+                            segment,
+                            terminal_psi::StructuralPathSegment::RuntimeIndex { .. }
+                                | terminal_psi::StructuralPathSegment::FixedIndex(_)
+                        ) && crate::runtime_structural_path_tip(
+                            indexed,
+                            root_type,
+                            &actual.path[..path_index],
+                        )
+                        .is_some_and(|prefix| {
+                            matches!(
+                                prefix.shape,
+                                StructuralTypeShape::ElementView { .. }
+                                    | StructuralTypeShape::ByteSequence(_)
+                            )
+                        })
+                    });
+                if indexes_behind_view
                     || (self.slot_kind.tracks_views()
                         && (is_borrowed_view_shape(root_type)
                             || (actual.path.is_empty()
                                 && formals.get(index).is_some_and(|formal| {
                                     formal.access == actual.access
                                         && is_borrowed_view_shape(formal.structural_type)
-                                })))))
-            {
-                continue;
+                                }))))
+                {
+                    continue;
+                }
             }
             let slots = self
                 .slot_kind
