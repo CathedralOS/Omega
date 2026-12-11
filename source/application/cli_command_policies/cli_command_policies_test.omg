@@ -1,0 +1,150 @@
+use cli_command_policies.omg as ccp;
+
+public trait CliCommandPoliciesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_package_and_rewrite_exit_policies()
+    satisfies CliCommandPoliciesTests::run
+    crashes? Trap
+{
+    assert_true(|ccp|::package_command_exit_status(|ccp|::PackageCommandStatusKind::Published) == 0i32);
+    assert_true(|ccp|::package_command_exit_status(|ccp|::PackageCommandStatusKind::ReviewDiscarded) == 0i32);
+    assert_true(|ccp|::package_command_exit_status(|ccp|::PackageCommandStatusKind::ReviewRequired) == 3i32);
+
+    assert_true(|ccp|::package_audit_exit_status(true, false) == 0i32);
+    assert_true(|ccp|::package_audit_exit_status(true, true) == 3i32);
+    assert_true(|ccp|::package_audit_exit_status(false, false) == 1i32);
+
+    assert_true(|ccp|::should_continue_accept_all(true, |ccp|::PackageCommandStatusKind::ReviewRequired, 3u64));
+    assert_true(!|ccp|::should_continue_accept_all(true, |ccp|::PackageCommandStatusKind::ReviewRequired, 4u64));
+    assert_true(!|ccp|::should_continue_accept_all(false, |ccp|::PackageCommandStatusKind::ReviewRequired, 0u64));
+
+    assert_true(|ccp|::rewrite_compiler_failure_exit(1i32) == |ccp|::REWRITE_FAILURE_EXIT);
+    assert_true(|ccp|::rewrite_compiler_failure_exit(2i32) == |ccp|::REWRITE_FAILURE_EXIT);
+    assert_true(|ccp|::rewrite_compiler_failure_exit(3i32) == 3i32);
+
+    assert_true(|ccp|::rewrite_outcome_exit(true, 2u64) == 1i32);
+    assert_true(|ccp|::rewrite_outcome_exit(false, 2u64) == 0i32);
+    assert_true(|ccp|::rewrite_outcome_exit(true, 0u64) == 0i32);
+
+    assert_true(|ccp|::inspection_artifact_error_exit(true, 2i32) == 2i32);
+    assert_true(|ccp|::inspection_artifact_error_exit(false, 2i32) == 1i32);
+}
+
+public machine test_rewrite_query_and_pending_decision_scan()
+    satisfies CliCommandPoliciesTests::run
+    crashes? Trap
+{
+    let rules: [|ccp|::RewriteRuleKind; 2] = [
+        |ccp|::RewriteRuleKind::RedundantCallMarkers,
+        |ccp|::RewriteRuleKind::RedundantInvokes
+    ];
+    let q: |ccp|::RewriteQueryFlags = |ccp|::build_rewrite_query(@rules[..]);
+    assert_true(q.redundant_call_markers && !q.redundant_terminates && !q.redundant_effect_clauses && q.redundant_invokes);
+
+    match |ccp|::finding_rule_for_kind(|ccp|::RewriteFindingKind::MachineBlocksOptOut) {
+        |ccp|::RewriteRuleKind::RedundantEffectClauses -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    // "hdr\r\ndecision a pending\r\nplain\ndecision b pending" (49 bytes)
+    let review: [u8; 49] = [
+        104u8,
+        100u8,
+        114u8,
+        13u8,
+        10u8,
+        100u8,
+        101u8,
+        99u8,
+        105u8,
+        115u8,
+        105u8,
+        111u8,
+        110u8,
+        32u8,
+        97u8,
+        32u8,
+        112u8,
+        101u8,
+        110u8,
+        100u8,
+        105u8,
+        110u8,
+        103u8,
+        13u8,
+        10u8,
+        112u8,
+        108u8,
+        97u8,
+        105u8,
+        110u8,
+        10u8,
+        100u8,
+        101u8,
+        99u8,
+        105u8,
+        115u8,
+        105u8,
+        111u8,
+        110u8,
+        32u8,
+        98u8,
+        32u8,
+        112u8,
+        101u8,
+        110u8,
+        100u8,
+        105u8,
+        110u8,
+        103u8
+    ];
+    let scan: |ccp|::PendingDecisionScan = |ccp|::scan_pending_decisions(@review[..]);
+    assert_true(scan.pending_count == 2u64);
+    assert_true(scan.crlf_count == 2u64);
+    assert_true(scan.lf_count == 1u64);
+
+    // "decision a accept\n" (18 bytes)
+    let accepted: [u8; 18] = [
+        100u8,
+        101u8,
+        99u8,
+        105u8,
+        115u8,
+        105u8,
+        111u8,
+        110u8,
+        32u8,
+        97u8,
+        32u8,
+        97u8,
+        99u8,
+        99u8,
+        101u8,
+        112u8,
+        116u8,
+        10u8
+    ];
+    let scan2: |ccp|::PendingDecisionScan = |ccp|::scan_pending_decisions(@accepted[..]);
+    assert_true(scan2.pending_count == 0u64);
+    assert_true(scan2.lf_count == 1u64);
+}

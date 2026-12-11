@@ -80,17 +80,19 @@ pub(crate) fn run(arguments: InspectTerminalArguments, diagnostics: DiagnosticOu
         "{}",
         terminal_summary(&selected, inspection.artifact.semantic_module())
     );
-    print!("psi program_fingerprint=");
-    for byte in inspection
-        .artifact
-        .view()
-        .identity()
-        .program_fingerprint
-        .as_bytes()
-    {
-        print!("{byte:02x}");
-    }
-    println!();
+    let fingerprint = std::fmt::from_fn(|formatter| {
+        for byte in inspection
+            .artifact
+            .view()
+            .identity()
+            .program_fingerprint
+            .as_bytes()
+        {
+            write!(formatter, "{byte:02x}")?;
+        }
+        Ok(())
+    });
+    println!("psi program_fingerprint={fingerprint}");
 }
 
 fn read_artifact_or_exit(path: &Path, max_bytes: Option<u64>) -> Vec<u8> {

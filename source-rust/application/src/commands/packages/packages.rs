@@ -28,12 +28,12 @@ from spinning forever.
 use crate::arguments::USAGE_ERROR_EXIT;
 use crate::arguments::audit::SourceArguments;
 mod transaction;
+use build_consent::source_acquisition::PrimaryGitChoices;
 use package_manager::operations::PackageInspectionOptions;
 use package_manager::{
     PackageBuildSession, PackageCommand, PackageCommandError, PackageCommandKind,
     PackageCommandOptions, PackageCommandOutcome, PackageCommandStatus, discard_package_review,
 };
-use build_consent::source_acquisition::PrimaryGitChoices;
 use std::path::Path;
 use transaction::{execute_package_command, inspect_packages};
 
@@ -144,14 +144,15 @@ pub(crate) fn run_source_audit(arguments: SourceArguments) {
             std::process::exit(i32::from(USAGE_ERROR_EXIT));
         }
     };
-    let storage =
-        match build_consent::source_acquisition::SourceResolver::for_current_user(PrimaryGitChoices::default()) {
-            Ok(storage) => storage,
-            Err(error) => {
-                eprintln!("cannot open private source resolver storage: {error}");
-                std::process::exit(1);
-            }
-        };
+    let storage = match build_consent::source_acquisition::SourceResolver::for_current_user(
+        PrimaryGitChoices::default(),
+    ) {
+        Ok(storage) => storage,
+        Err(error) => {
+            eprintln!("cannot open private source resolver storage: {error}");
+            std::process::exit(1);
+        }
+    };
     match package_manager::operations::inspect_source::inspect_package_source(
         request,
         &storage,
@@ -180,6 +181,9 @@ fn report(outcome: &PackageCommandOutcome) {
 fn accept_pending_decisions(path: &Path) -> Result<usize, PackageCommandError> {
     let text = std::fs::read_to_string(path)
         .map_err(|error| format!("failed to read review {}: {error}", path.display()))?;
+    if !text.contains(" pending") {
+        return Ok(0);
+    }
     let mut accepted = 0;
     let mut rewritten = String::with_capacity(text.len());
     for line in text.split_inclusive('\n') {
