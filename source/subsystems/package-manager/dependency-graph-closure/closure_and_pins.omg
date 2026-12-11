@@ -805,22 +805,37 @@ machine insert_sorted_u32(
 {
     match len >= MAX_NODES {
         true -> len,
-        false -> shift_step(out, len, val)
+        false ->
+            match len == 0u64 {
+                true -> {
+                    out[0u64] = val;
+                    1u64
+                },
+                false ->
+                    match out[len - 1u64] <= val {
+                        true -> {
+                            out[len] = val;
+                            len + 1u64
+                        },
+                        false -> {
+                            shift_step(out, len, val);
+                            len + 1u64
+                        }
+                    }
+            }
     }
 
     machine shift_step(
         out: @mutable [u32; 16],
         j: u64,
         val: u32
-    ) -> u64
+    )
         requires j < MAX_NODES
-        ensures result <= MAX_NODES
         terminates by j
     {
         transition j == 0u64 {
             true -> {
                 out[0u64] = val;
-                1u64
             },
             false -> {
                 let prev: u32 = out[j - 1u64];
@@ -831,7 +846,6 @@ machine insert_sorted_u32(
                     },
                     false -> {
                         out[j] = val;
-                        j + 1u64
                     }
                 }
             }
@@ -842,6 +856,7 @@ machine insert_sorted_u32(
 machine collect_reachable_keys_loop(
     nodes: @[ClosureNode],
     reachable: @[bool; 16],
+    strictly_sorted: bool,
     idx: u64,
     node_count: u64,
     out_keys: @mutable [u32; 16],
@@ -856,10 +871,16 @@ machine collect_reachable_keys_loop(
         false ->
             match reachable[idx] && out_len < MAX_NODES {
                 true -> {
-                    _ = insert_sorted_u32(out_keys, out_len, nodes[idx].key_id);
-                    collect_reachable_keys_loop(nodes, reachable, idx + 1u64, node_count, out_keys, out_len + 1u64)
+                    let next_len: u64 = match strictly_sorted {
+                        true -> {
+                            out_keys[out_len] = nodes[idx].key_id;
+                            out_len + 1u64
+                        },
+                        false -> insert_sorted_u32(out_keys, out_len, nodes[idx].key_id)
+                    };
+                    collect_reachable_keys_loop(nodes, reachable, strictly_sorted, idx + 1u64, node_count, out_keys, next_len)
                 },
-                false -> collect_reachable_keys_loop(nodes, reachable, idx + 1u64, node_count, out_keys, out_len)
+                false -> collect_reachable_keys_loop(nodes, reachable, strictly_sorted, idx + 1u64, node_count, out_keys, out_len)
             }
     }
 }
@@ -893,7 +914,7 @@ public machine reachable_packages(
             reachable[root_pos] = true;
             queue[0u64] = root_pos;
             mark_reachable_bfs_loop(nodes, node_count, edges, @resolved_targets, purpose_filter, @mutable reachable, @mutable queue, 0u64, 1u64);
-            collect_reachable_keys_loop(nodes, @reachable, 0u64, node_count, out_keys, 0u64)
+            collect_reachable_keys_loop(nodes, @reachable, strictly_sorted, 0u64, node_count, out_keys, 0u64)
         }
     }
 }
