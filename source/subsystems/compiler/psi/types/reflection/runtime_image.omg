@@ -35,9 +35,7 @@ machine put_word(
     buf: @mutable [u8],
     slot: u64,
     value: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match slot <= 1048576u64 {
         true -> {
             let res: |cb|::WriteResult = |cb|::write_u64(buf, slot * 8u64, value);
@@ -50,9 +48,7 @@ machine put_word(
 machine get_word(
     buf: @[u8],
     slot: u64
-) -> |cb|::OptU64
-    terminates?
-{
+) -> |cb|::OptU64 {
     match slot <= 1048576u64 {
         true -> |cb|::u64_at(buf, slot * 8u64),
         _ -> |cb|::OptU64 { some: false, value: 0u64 }
@@ -61,13 +57,11 @@ machine get_word(
 
 machine zero_prefix(
     buf: @mutable [u8],
-    n: u64
-) -> bool
-    terminates?
-{
-    match n <= buf.length {
+    byte_count: u64
+) -> bool {
+    match byte_count <= buf.length {
         true -> {
-            walk(buf, 0u64, n);
+            walk(buf, 0u64, byte_count);
             true
         },
         _ -> false
@@ -75,16 +69,16 @@ machine zero_prefix(
 
     machine walk(
         buf: @mutable [u8],
-        i: u64,
-        n: u64
+        byte_index: u64,
+        byte_count: u64
     )
-        requires i <= n && n <= buf.length
-        terminates?
+        requires byte_index <= byte_count && byte_count <= buf.length
+        terminates by byte_count - byte_index
     {
-        transition i < n {
+        transition byte_index < byte_count {
             true -> {
-                buf[i] = 0u8;
-                walk(buf, i + 1u64, n)
+                buf[byte_index] = 0u8;
+                walk(buf, byte_index + 1u64, byte_count)
             },
             _ -> {
             }
@@ -96,9 +90,7 @@ machine append_bytes(
     buf: @mutable [u8],
     len: @mutable u64,
     src: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     let cur: u64 = $len;
     match cur <= buf.length && src.length <= buf.length - cur {
         true -> {
@@ -113,15 +105,15 @@ machine append_bytes(
         buf: @mutable [u8],
         src: @[u8],
         base: u64,
-        i: u64
+        byte_index: u64
     )
-        requires i <= src.length && base <= buf.length && src.length <= buf.length - base
-        terminates?
+        requires byte_index <= src.length && base <= buf.length && src.length <= buf.length - base
+        terminates by src.length - byte_index
     {
-        transition i < src.length {
+        transition byte_index < src.length {
             true -> {
-                buf[base + i] = src[i];
-                copy(buf, src, base, i + 1u64)
+                buf[base + byte_index] = src[byte_index];
+                copy(buf, src, base, byte_index + 1u64)
             },
             _ -> {
             }
@@ -137,7 +129,6 @@ machine write_text_span(
     sp: |n|::TextSpan
 ) -> bool
     requires slot < 1048576u64
-    terminates?
 {
     let start: u64 = $len;
     let st: u64 = sp.start as u64;
@@ -161,14 +152,13 @@ machine write_handle_span(
     len: @mutable u64,
     slot: u64,
     g: @|n|::SchemaGraph,
-    r: |n|::RangeSpan
+    range: |n|::RangeSpan
 ) -> bool
     requires slot < 1048576u64
-    terminates?
 {
     let start: u64 = $len;
-    let st: u64 = r.start as u64;
-    let ln: u64 = r.len as u64;
+    let st: u64 = range.start as u64;
+    let ln: u64 = range.len as u64;
     let ok: bool = match st <= |n|::SCHEMA_MAX_HANDLES && ln <= |n|::SCHEMA_MAX_HANDLES - st {
         true -> walk(buf, len, g, st, ln, 0u64),
         _ -> false
@@ -186,16 +176,16 @@ machine write_handle_span(
         g: @|n|::SchemaGraph,
         st: u64,
         ln: u64,
-        i: u64
+        handle_index: u64
     ) -> bool
-        requires i <= ln && st <= |n|::SCHEMA_MAX_HANDLES && ln <= |n|::SCHEMA_MAX_HANDLES - st
-        terminates?
+        requires handle_index <= ln && st <= |n|::SCHEMA_MAX_HANDLES && ln <= |n|::SCHEMA_MAX_HANDLES - st
+        terminates by ln - handle_index
     {
-        transition i < ln {
+        transition handle_index < ln {
             true -> {
-                let w: [u8; 8] = |cb|::u64_to_le_bytes(g.handles[st + i] as u64);
+                let w: [u8; 8] = |cb|::u64_to_le_bytes(g.handles[st + handle_index] as u64);
                 match append_bytes(buf, len, @w[..]) {
-                    true -> walk(buf, len, g, st, ln, i + 1u64),
+                    true -> walk(buf, len, g, st, ln, handle_index + 1u64),
                     _ -> false
                 }
             },
@@ -209,14 +199,13 @@ machine write_u64_span(
     len: @mutable u64,
     slot: u64,
     g: @|n|::SchemaGraph,
-    r: |n|::RangeSpan
+    range: |n|::RangeSpan
 ) -> bool
     requires slot < 1048576u64
-    terminates?
 {
     let start: u64 = $len;
-    let st: u64 = r.start as u64;
-    let ln: u64 = r.len as u64;
+    let st: u64 = range.start as u64;
+    let ln: u64 = range.len as u64;
     let ok: bool = match st <= |n|::SCHEMA_MAX_U64S && ln <= |n|::SCHEMA_MAX_U64S - st {
         true -> walk(buf, len, g, st, ln, 0u64),
         _ -> false
@@ -234,16 +223,16 @@ machine write_u64_span(
         g: @|n|::SchemaGraph,
         st: u64,
         ln: u64,
-        i: u64
+        value_index: u64
     ) -> bool
-        requires i <= ln && st <= |n|::SCHEMA_MAX_U64S && ln <= |n|::SCHEMA_MAX_U64S - st
-        terminates?
+        requires value_index <= ln && st <= |n|::SCHEMA_MAX_U64S && ln <= |n|::SCHEMA_MAX_U64S - st
+        terminates by ln - value_index
     {
-        transition i < ln {
+        transition value_index < ln {
             true -> {
-                let w: [u8; 8] = |cb|::u64_to_le_bytes(g.u64s[st + i]);
+                let w: [u8; 8] = |cb|::u64_to_le_bytes(g.u64s[st + value_index]);
                 match append_bytes(buf, len, @w[..]) {
-                    true -> walk(buf, len, g, st, ln, i + 1u64),
+                    true -> walk(buf, len, g, st, ln, value_index + 1u64),
                     _ -> false
                 }
             },
@@ -256,9 +245,7 @@ machine encode_node_record(
     g: @|n|::SchemaGraph,
     nd: |n|::SchemaNode,
     scratch: @mutable [u8]
-) -> ImageEncodeResult
-    terminates?
-{
+) -> ImageEncodeResult {
     let hdr_bytes: u64 = SCHEMA_NODE_WORDS * 8u64;
     match !zero_prefix(scratch, hdr_bytes) {
         true -> ImageEncodeResult { ok: false, len: 0u64 },
@@ -366,36 +353,37 @@ machine encode_node_record(
 // across every node record (zero per-node allocation).
 public machine schema_encode_image(
     g: @|n|::SchemaGraph,
-    out: @mutable [u8],
+    output: @mutable [u8],
     scratch: @mutable [u8]
-) -> ImageEncodeResult
-    terminates?
-{
-    let nc: u64 = match g.node_count <= |n|::SCHEMA_MAX_NODES {
+) -> ImageEncodeResult {
+    let node_count: u64 = match g.node_count <= |n|::SCHEMA_MAX_NODES {
         true -> g.node_count,
         _ -> |n|::SCHEMA_MAX_NODES
     };
-    let table_bytes: u64 = (SCHEMA_HEADER_WORDS * 8u64) + (nc * 16u64);
-    match !zero_prefix(out, table_bytes) {
+    let table_bytes: u64 = (SCHEMA_HEADER_WORDS * 8u64) + (node_count * 16u64);
+    match !zero_prefix(output, table_bytes) {
         true -> ImageEncodeResult { ok: false, len: 0u64 },
         _ -> {
             mutable len: u64 = table_bytes;
-            let hdr_ok: bool = put_word(out, 0u64, SCHEMA_IMAGE_VERSION) && put_word(out, 1u64, nc) && put_word(out, 2u64, g.root as u64) && put_word(
-                out,
-                3u64,
-                g.revision
-            ) && put_word(out, 4u64, g.authority_kind as u64) && write_text_span(out, @mutable len, 5u64, g, g.requester);
-            let nodes_ok: bool = hdr_ok && write_nodes(g, out, @mutable len, scratch, 0u64, nc);
+            let hdr_ok: bool = put_word(output, 0u64, SCHEMA_IMAGE_VERSION) && put_word(output, 1u64, node_count) && put_word(output, 2u64, g.root as u64)
+                && put_word(output, 3u64, g.revision) && put_word(output, 4u64, g.authority_kind as u64) && write_text_span(
+                output,
+                @mutable len,
+                5u64,
+                g,
+                g.requester
+            );
+            let nodes_ok: bool = hdr_ok && write_nodes(g, output, @mutable len, scratch, 0u64, node_count);
             let sr_len: u64 = match g.source_revision.some {
                 true -> g.source_revision.len as u64,
                 _ -> 0u64
             };
             let sr_st: u64 = g.source_revision.start as u64;
-            let sr_ok: bool = nodes_ok && put_word(out, 7u64, sr_len) && match sr_len == 0u64 {
+            let sr_ok: bool = nodes_ok && put_word(output, 7u64, sr_len) && match sr_len == 0u64 {
                 true -> true,
                 _ ->
                     match sr_st <= |n|::SCHEMA_MAX_BYTES && sr_len <= |n|::SCHEMA_MAX_BYTES - sr_st {
-                        true -> append_bytes(out, @mutable len, @g.bytes[sr_st..(sr_st + sr_len)]),
+                        true -> append_bytes(output, @mutable len, @g.bytes[sr_st..(sr_st + sr_len)]),
                         _ -> false
                     }
             };
@@ -405,26 +393,26 @@ public machine schema_encode_image(
 
     machine write_nodes(
         g: @|n|::SchemaGraph,
-        out: @mutable [u8],
+        output: @mutable [u8],
         len: @mutable u64,
         scratch: @mutable [u8],
-        i: u64,
-        nc: u64
+        node_index: u64,
+        node_count: u64
     ) -> bool
-        requires i <= nc && nc <= |n|::SCHEMA_MAX_NODES
-        terminates?
+        requires node_index <= node_count && node_count <= |n|::SCHEMA_MAX_NODES
+        terminates by node_count - node_index
     {
-        transition i < nc {
+        transition node_index < node_count {
             true -> {
-                let rec: ImageEncodeResult = encode_node_record(g, g.nodes[i], scratch);
+                let rec: ImageEncodeResult = encode_node_record(g, g.nodes[node_index], scratch);
                 let start: u64 = $len;
-                let ok: bool = rec.ok && rec.len <= scratch.length && append_bytes(out, len, @scratch[0u64..rec.len]) && put_word(
-                    out,
-                    SCHEMA_HEADER_WORDS + (i * 2u64),
+                let ok: bool = rec.ok && rec.len <= scratch.length && append_bytes(output, len, @scratch[0u64..rec.len]) && put_word(
+                    output,
+                    SCHEMA_HEADER_WORDS + (node_index * 2u64),
                     start
-                ) && put_word(out, SCHEMA_HEADER_WORDS + (i * 2u64) + 1u64, rec.len);
+                ) && put_word(output, SCHEMA_HEADER_WORDS + (node_index * 2u64) + 1u64, rec.len);
                 match ok {
-                    true -> write_nodes(g, out, len, scratch, i + 1u64, nc),
+                    true -> write_nodes(g, output, len, scratch, node_index + 1u64, node_count),
                     _ -> false
                 }
             },
@@ -437,9 +425,7 @@ public machine schema_encode_image(
 // carry-policy slot (word 22 must have length 0), and source revision suffix.
 public machine schema_validate_image(
     bytes: @[u8]
-) -> ImageHeaderInfo
-    terminates?
-{
+) -> ImageHeaderInfo {
     let w0: |cb|::OptU64 = get_word(bytes, 0u64);
     let w1: |cb|::OptU64 = get_word(bytes, 1u64);
     let w2: |cb|::OptU64 = get_word(bytes, 2u64);
@@ -524,16 +510,16 @@ public machine schema_validate_image(
 
     machine check_nodes(
         bytes: @[u8],
-        nc: u64,
-        i: u64
+        node_count: u64,
+        node_index: u64
     ) -> u8
-        requires i <= nc && nc <= 262144u64
-        terminates?
+        requires node_index <= node_count && node_count <= 262144u64
+        terminates by node_count - node_index
     {
-        transition i < nc {
+        transition node_index < node_count {
             true -> {
-                let off_w: |cb|::OptU64 = get_word(bytes, SCHEMA_HEADER_WORDS + (i * 2u64));
-                let len_w: |cb|::OptU64 = get_word(bytes, SCHEMA_HEADER_WORDS + (i * 2u64) + 1u64);
+                let off_w: |cb|::OptU64 = get_word(bytes, SCHEMA_HEADER_WORDS + (node_index * 2u64));
+                let len_w: |cb|::OptU64 = get_word(bytes, SCHEMA_HEADER_WORDS + (node_index * 2u64) + 1u64);
                 match !off_w.some || !len_w.some || off_w.value > bytes.length || len_w.value > bytes.length - off_w.value || len_w.value < SCHEMA_NODE_WORDS * 8u64 {
                     true -> IMG_ERR_SPAN,
                     _ -> {
@@ -547,10 +533,10 @@ public machine schema_validate_image(
                                         let carry_len: |cb|::OptU64 = get_word(node_slice, 23u64);
                                         match !carry_len.some || carry_len.value != 0u64 {
                                             true -> IMG_ERR_CARRY_POLICY,
-                                            _ -> check_nodes(bytes, nc, i + 1u64)
+                                            _ -> check_nodes(bytes, node_count, node_index + 1u64)
                                         }
                                     },
-                                    _ -> check_nodes(bytes, nc, i + 1u64)
+                                    _ -> check_nodes(bytes, node_count, node_index + 1u64)
                                 }
                         }
                     }

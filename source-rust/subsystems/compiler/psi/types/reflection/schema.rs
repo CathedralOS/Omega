@@ -78,6 +78,7 @@ impl SemanticSchemaGraph {
             );
         }
         let mut parameter_count = 0;
+        let mut positions = Vec::new();
         for node in &nodes {
             if matches!(node, SchemaNode::ParameterReference(_)) {
                 parameter_count += 1;
@@ -85,7 +86,7 @@ impl SemanticSchemaGraph {
             let SchemaNode::Declaration(declaration) = node else {
                 continue;
             };
-            let mut positions = Vec::with_capacity(declaration.parameter_references.len());
+            positions.clear();
             for &parameter in &declaration.parameter_references {
                 let Some(SchemaNode::ParameterReference(binder)) = nodes
                     .get(parameter.index())
@@ -106,7 +107,9 @@ impl SemanticSchemaGraph {
                 positions.push((&binder.declaring_owner, binder.declaration_position));
             }
             if positions.len() > 1 {
-                positions.sort_unstable();
+                if !positions.is_sorted() {
+                    positions.sort_unstable();
+                }
                 if positions.windows(2).any(|pair| pair[0] == pair[1]) {
                     return Err("schema application repeats a type parameter".into());
                 }
@@ -222,7 +225,9 @@ impl SemanticSchemaGraph {
             }
         }
         if fields.len() > 1 {
-            fields.sort_unstable_by_key(|(handle, _)| *handle);
+            if !fields.is_sorted_by_key(|(handle, _)| *handle) {
+                fields.sort_unstable_by_key(|(handle, _)| *handle);
+            }
             if fields.windows(2).any(|pair| pair[0].0 == pair[1].0) {
                 return Err("schema repeats a governed field".into());
             }
