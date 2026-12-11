@@ -85,6 +85,8 @@ fn keys() -> SelectedConstraintKeys {
             data_segment_reload: Some(instruction(910)),
             segment_selector_read: Some(instruction(911)),
             memory_fence: Some(instruction(812)),
+            cpu_pause: Some(instruction(1905)),
+            prefetch_read: Some(instruction(1906)),
             atomic_fence: Some(instruction(800)),
             access_read: Some(instruction(806)),
             access_write: Some(instruction(807)),
@@ -406,6 +408,7 @@ fn keys() -> SelectedConstraintKeys {
             packed_neg_f32x4_reg: Some(instruction(1233)),
             packed_bit_select_f32x4_reg: Some(instruction(1234)),
             copy_bytes: Some(instruction(40)),
+            streaming_copy: Some(instruction(1907)),
             zero_bytes: Some(instruction(60)),
             scan_byte_sequence: Some(instruction(41)),
             load_encoded_scalar: Some(instruction(61)),
@@ -1103,7 +1106,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 579] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 582] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::CpuPause, 1902),
