@@ -23,8 +23,6 @@ pub(crate) fn build(
     let invalid = || SelectedInstructionError::unsupported_shape(function);
     let constraints = builder.constraints;
     let keys = &constraints.keys;
-    let absorbed_constants =
-        branch_absorbed_constants(source, block, |v| builder.required_values.contains(&v));
     match &block.terminator {
         LegalizedScalarTerminator::InvokeNoNormal { .. } => {
             super::super::no_normal::build(function, source, block, builder, environment)
@@ -289,7 +287,7 @@ pub(crate) fn build(
                     environment,
                 )?;
             }
-            let (kind, key, operands, values) = if let Some((value, scalar_type)) = scalar {
+            let (kind, key, operand, values) = if let Some((value, scalar_type)) = scalar {
                 let result = source.call_plan.result.as_ref().ok_or_else(invalid)?;
                 let [
                     ValueLocation::Register {
@@ -400,14 +398,14 @@ pub(crate) fn build(
                 (
                     SelectedInstructionKind::ReturnScalar,
                     key,
-                    vec![output],
+                    Some(output),
                     vec![value],
                 )
             } else {
                 (
                     SelectedInstructionKind::ReturnUnit,
                     keys.return_unit,
-                    Vec::new(),
+                    None,
                     Vec::new(),
                 )
             };
@@ -415,7 +413,7 @@ pub(crate) fn build(
                 builder,
                 kind,
                 key,
-                &operands,
+                operand.as_slice(),
                 SelectedInstructionProvenance::from_data(
                     selected_instructions::SelectedInstructionProvenanceData {
                         values,
@@ -452,6 +450,8 @@ pub(crate) fn build(
             when_false,
             ..
         } => {
+            let absorbed_constants =
+                branch_absorbed_constants(source, block, |v| builder.required_values.contains(&v));
             let mut base = *condition;
             let mut suffix_start = block.instructions.len();
             let mut inverted = false;
@@ -534,10 +534,29 @@ pub(crate) fn build(
                 if let Some((decided, compare_provenance)) = builder.static_branch_result.take() {
                     let taken = decided ^ inverted;
                     let chosen = if taken { when_true } else { when_false };
-                    let successor = successor_with_known_condition(source, selected_positions, builder, chosen, Some((*condition, taken)))?;
-                    let provenance = super::super::boolean_value::merge_static_branch_provenance(compare_provenance, &not_rows, *condition);
-                    let instruction = terminal(builder, SelectedInstructionKind::Jump, keys.jump, &[], provenance)?;
-                    return Ok(SelectedTerminator::Jump { instruction, successor });
+                    let successor = successor_with_known_condition(
+                        source,
+                        selected_positions,
+                        builder,
+                        chosen,
+                        Some((*condition, taken)),
+                    )?;
+                    let provenance = super::super::boolean_value::merge_static_branch_provenance(
+                        compare_provenance,
+                        &not_rows,
+                        *condition,
+                    );
+                    let instruction = terminal(
+                        builder,
+                        SelectedInstructionKind::Jump,
+                        keys.jump,
+                        &[],
+                        provenance,
+                    )?;
+                    return Ok(SelectedTerminator::Jump {
+                        instruction,
+                        successor,
+                    });
                 }
                 inverted ^= std::mem::take(&mut builder.branch_compare_inverted);
                 let branch_predicate = match predicate {

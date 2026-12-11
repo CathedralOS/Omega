@@ -1,0 +1,78 @@
+use control_flow_and_terminators.omg as cft;
+
+public trait ControlFlowAndTerminatorsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_float_and_integer_conditional_branches()
+    satisfies ControlFlowAndTerminatorsTests::run
+    crashes? Trap
+{
+    // AArch64 fcmp LessOrEqual -> U64LessOrEqual (b.ls), non-inverted -> taken=10, fallthrough=20.
+    let arm_le: |cft|::FloatBranchPred = |cft|::lower_float_branch_predicate(|cft|::ARCH_AARCH64, |cft|::FLOAT_CMP_LE);
+    assert_true(arm_le.ok && arm_le.predicate == |cft|::BPRED_U64_LESS_OR_EQUAL && !arm_le.flip_invert);
+    let arm_sel: |cft|::BranchSelection = |cft|::select_conditional_branch(arm_le.predicate, false, arm_le.flip_invert, 10u64, 20u64);
+    assert_true(arm_sel.branch_kind == |cft|::BR_U64_LE && arm_sel.taken_target == 10u64 && arm_sel.fallthrough_target == 20u64);
+
+    // x86-64 vucomisd Less -> inverted U64LessOrEqual -> U64GreaterThan (ja) taken=10, fallthrough=20!
+    let x64_lt: |cft|::FloatBranchPred = |cft|::lower_float_branch_predicate(|cft|::ARCH_X86_64, |cft|::FLOAT_CMP_LT);
+    assert_true(x64_lt.ok && x64_lt.predicate == |cft|::BPRED_U64_LESS_OR_EQUAL && x64_lt.flip_invert);
+    let x64_sel: |cft|::BranchSelection = |cft|::select_conditional_branch(x64_lt.predicate, false, x64_lt.flip_invert, 10u64, 20u64);
+    assert_true(x64_sel.branch_kind == |cft|::BR_U64_GT && x64_sel.taken_target == 10u64 && x64_sel.fallthrough_target == 20u64);
+
+    // Integer Equal: non-inverted takes BR_ZERO -> 10; inverted takes BR_NONZERO -> 10 (orig_true always taken!).
+    let eq_ok: |cft|::BranchSelection = |cft|::select_conditional_branch(|cft|::BPRED_EQUAL, false, false, 10u64, 20u64);
+    assert_true(eq_ok.branch_kind == |cft|::BR_ZERO && eq_ok.taken_target == 10u64 && eq_ok.fallthrough_target == 20u64);
+    let eq_inv: |cft|::BranchSelection = |cft|::select_conditional_branch(|cft|::BPRED_EQUAL, false, true, 10u64, 20u64);
+    assert_true(eq_inv.branch_kind == |cft|::BR_NONZERO && eq_inv.taken_target == 10u64 && eq_inv.fallthrough_target == 20u64);
+
+    // Signed LessOrEqual (swapped cmp rhs,lhs): non-inverted takes BR_I64_GE -> 10; inverted takes BR_I64_LT -> 10!
+    let le_s: |cft|::BranchSelection = |cft|::select_conditional_branch(|cft|::BPRED_LESS_OR_EQUAL, true, false, 10u64, 20u64);
+    assert_true(le_s.branch_kind == |cft|::BR_I64_GE && le_s.taken_target == 10u64 && le_s.fallthrough_target == 20u64);
+    let le_si: |cft|::BranchSelection = |cft|::select_conditional_branch(|cft|::BPRED_LESS_OR_EQUAL, true, true, 10u64, 20u64);
+    assert_true(le_si.branch_kind == |cft|::BR_I64_LT && le_si.taken_target == 10u64 && le_si.fallthrough_target == 20u64);
+
+    // PrivilegeExit validation.
+    assert_true(|cft|::validate_privilege_exit(true, true, true, true, false));
+    assert_true(!|cft|::validate_privilege_exit(true, false, true, true, false));
+    assert_true(!|cft|::validate_privilege_exit(true, true, true, true, true));
+}
+
+public machine test_op_control_process_exit_and_no_normal()
+    satisfies ControlFlowAndTerminatorsTests::run
+    crashes? Trap
+{
+    let w: |cft|::OpControlRegion = |cft|::plan_when_nonzero_blocks(1u64, 5u64);
+    assert_true(w.ok && w.body_block == 5u64 && w.continuation_block == 6u64 && w.next_block == 7u64);
+
+    let lp: |cft|::OpControlRegion = |cft|::plan_while_nonzero_blocks(1u64, 7u64);
+    assert_true(lp.ok && lp.test_block == 7u64 && lp.body_block == 8u64 && lp.continuation_block == 9u64 && lp.next_block == 10u64);
+
+    // ProcessExit routing.
+    assert_true(|cft|::classify_process_exit_route(true, 1u64, true, 0u64, true, false, false, false, false) == |cft|::EXIT_ROUTE_CHECKED_CALL);
+    assert_true(|cft|::classify_process_exit_route(true, 1u64, true, 0u64, false, true, true, true, false) == |cft|::EXIT_ROUTE_NORMALIZED_FOREIGN);
+    assert_true(|cft|::classify_process_exit_route(true, 1u64, true, 0u64, false, true, true, false, true) == |cft|::EXIT_ROUTE_HOSTED_BUILTIN);
+    assert_true(|cft|::classify_process_exit_route(true, 1u64, false, 0u64, true, true, true, false, true) == |cft|::EXIT_ROUTE_INVALID);
+
+    // InvokeNoNormal result operand planning.
+    let ind: |cft|::NoNormalResultPlan = |cft|::plan_no_normal_result_operands(true, true, false, 0u64, true);
+    assert_true(ind.ok && ind.adds_local_slot && ind.extra_operands == 1u64);
+    assert_true(!|cft|::plan_no_normal_result_operands(true, true, true, 0u64, true).ok);
+    let reg: |cft|::NoNormalResultPlan = |cft|::plan_no_normal_result_operands(true, false, false, 2u64, true);
+    assert_true(reg.ok && !reg.adds_local_slot && reg.extra_operands == 2u64);
+}

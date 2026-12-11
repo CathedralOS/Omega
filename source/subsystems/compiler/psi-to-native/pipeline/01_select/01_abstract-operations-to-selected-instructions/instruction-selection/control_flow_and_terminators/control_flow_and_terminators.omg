@@ -1,0 +1,324 @@
+// 1:1 port of instruction-selection `selection/scalar_graph/control_flow/`:
+//   - `control.rs`: AArch64/x86-64 float branch predicate lowering, integer
+//     conditional branch selection & fallthrough polarity preservation, and
+//     PrivilegeExit / ReturnCleanup admission.
+//   - `operation_control.rs`: structured intra-operation control-flow block
+//     allocation (`when_nonzero`, `while_nonzero`, `refusal_region`).
+//   - `process_exit.rs`: ProcessExit completion admission & realization routing.
+//   - `no_normal.rs`: InvokeNoNormal indirect-slot vs register-Def result setup.
+
+public const ARCH_AARCH64: u64 = 0u64;
+public const ARCH_X86_64: u64 = 1u64;
+
+public const FLOAT_CMP_EQ: u64 = 0u64;
+public const FLOAT_CMP_NE: u64 = 1u64;
+public const FLOAT_CMP_LT: u64 = 2u64;
+public const FLOAT_CMP_GT: u64 = 3u64;
+public const FLOAT_CMP_LE: u64 = 4u64;
+public const FLOAT_CMP_GE: u64 = 5u64;
+
+public const BPRED_EQUAL: u64 = 0u64;
+public const BPRED_LESS_THAN: u64 = 1u64;
+public const BPRED_LESS_OR_EQUAL: u64 = 2u64;
+public const BPRED_U64_LESS_OR_EQUAL: u64 = 3u64;
+
+public const BR_ZERO: u64 = 0u64;
+public const BR_NONZERO: u64 = 1u64;
+public const BR_U64_LE: u64 = 2u64;
+public const BR_U64_GT: u64 = 3u64;
+public const BR_I64_GE: u64 = 4u64;
+public const BR_U64_GE: u64 = 5u64;
+public const BR_I64_LT: u64 = 6u64;
+public const BR_U64_LT: u64 = 7u64;
+
+public const EXIT_ROUTE_INVALID: u64 = 0u64;
+public const EXIT_ROUTE_CHECKED_CALL: u64 = 1u64;
+public const EXIT_ROUTE_NORMALIZED_FOREIGN: u64 = 2u64;
+public const EXIT_ROUTE_HOSTED_BUILTIN: u64 = 3u64;
+
+// ============================================================================
+// Part 1: control.rs — Float & integer conditional branch lowering
+// ============================================================================
+
+public data FloatBranchPred [copy] {
+    ok: bool;
+    predicate: u64;
+    flip_invert: bool;
+}
+
+public machine lower_float_branch_predicate(
+    arch: u64,
+    float_cmp: u64
+) -> FloatBranchPred {
+    match arch == ARCH_AARCH64 {
+        true ->
+            match float_cmp == FLOAT_CMP_EQ {
+                true -> FloatBranchPred { ok: true, predicate: BPRED_EQUAL, flip_invert: false },
+                false ->
+                    match float_cmp == FLOAT_CMP_NE {
+                        true -> FloatBranchPred { ok: true, predicate: BPRED_EQUAL, flip_invert: true },
+                        false ->
+                            match float_cmp == FLOAT_CMP_LT || float_cmp == FLOAT_CMP_GT {
+                                true -> FloatBranchPred { ok: true, predicate: BPRED_LESS_THAN, flip_invert: false },
+                                false ->
+                                    match float_cmp == FLOAT_CMP_LE || float_cmp == FLOAT_CMP_GE {
+                                        true -> FloatBranchPred {
+                                                ok: true,
+                                                predicate: BPRED_U64_LESS_OR_EQUAL,
+                                                flip_invert: false
+                                            },
+                                        false -> FloatBranchPred { ok: false, predicate: 0u64, flip_invert: false }
+                                    }
+                            }
+                    }
+            },
+        false ->
+            match arch == ARCH_X86_64 {
+                false -> FloatBranchPred { ok: false, predicate: 0u64, flip_invert: false },
+                true ->
+                    match float_cmp == FLOAT_CMP_LT || float_cmp == FLOAT_CMP_GT {
+                        true -> FloatBranchPred {
+                                ok: true,
+                                predicate: BPRED_U64_LESS_OR_EQUAL,
+                                flip_invert: true
+                            },
+                        false ->
+                            match float_cmp == FLOAT_CMP_LE || float_cmp == FLOAT_CMP_GE {
+                                true -> FloatBranchPred { ok: true, predicate: BPRED_LESS_THAN, flip_invert: true },
+                                false -> FloatBranchPred { ok: false, predicate: 0u64, flip_invert: false }
+                            }
+                    }
+            }
+    }
+}
+
+public data BranchSelection [copy] {
+    branch_kind: u64;
+    taken_target: u64;
+    fallthrough_target: u64;
+}
+
+public machine select_conditional_branch(
+    predicate: u64,
+    signed: bool,
+    inverted: bool,
+    orig_true: u64,
+    orig_false: u64
+) -> BranchSelection {
+    let when_true: u64 = match inverted {
+        true -> orig_false,
+        false -> orig_true
+    };
+    let when_false: u64 = match inverted {
+        true -> orig_true,
+        false -> orig_false
+    };
+    match predicate == BPRED_EQUAL {
+        true ->
+            match !inverted {
+                true -> BranchSelection {
+                        branch_kind: BR_ZERO,
+                        taken_target: when_true,
+                        fallthrough_target: when_false
+                    },
+                false -> BranchSelection {
+                        branch_kind: BR_NONZERO,
+                        taken_target: when_false,
+                        fallthrough_target: when_true
+                    }
+            },
+        false ->
+            match predicate == BPRED_U64_LESS_OR_EQUAL {
+                true ->
+                    match inverted {
+                        true -> BranchSelection {
+                                branch_kind: BR_U64_GT,
+                                taken_target: when_false,
+                                fallthrough_target: when_true
+                            },
+                        false -> BranchSelection {
+                                branch_kind: BR_U64_LE,
+                                taken_target: when_true,
+                                fallthrough_target: when_false
+                            }
+                    },
+                false -> {
+                    let is_le: bool = predicate == BPRED_LESS_OR_EQUAL;
+                    let prefer_ge: bool = is_le != inverted;
+                    let when_less: u64 = match is_le {
+                        true -> when_false,
+                        false -> when_true
+                    };
+                    let when_not_less: u64 = match is_le {
+                        true -> when_true,
+                        false -> when_false
+                    };
+                    match prefer_ge {
+                        true ->
+                            BranchSelection {
+                                branch_kind: match signed {
+                                    true -> BR_I64_GE,
+                                    false -> BR_U64_GE
+                                },
+                                taken_target: when_not_less,
+                                fallthrough_target: when_less
+                            },
+                        false ->
+                            BranchSelection {
+                                branch_kind: match signed {
+                                    true -> BR_I64_LT,
+                                    false -> BR_U64_LT
+                                },
+                                taken_target: when_less,
+                                fallthrough_target: when_not_less
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine validate_privilege_exit(
+    kind_restores_block: bool,
+    has_restored_regs: bool,
+    all_operands_u64_non_addr: bool,
+    indices_match: bool,
+    has_scalar_descriptor_slot: bool
+) -> bool {
+    kind_restores_block == has_restored_regs && all_operands_u64_non_addr && (!has_restored_regs || (indices_match && !has_scalar_descriptor_slot))
+}
+
+// ============================================================================
+// Part 2: operation_control.rs — Structured intra-operation block allocation
+// ============================================================================
+
+public data OpControlRegion [copy] {
+    ok: bool;
+    entry_block: u64;
+    body_block: u64;
+    test_block: u64;
+    continuation_block: u64;
+    next_block: u64;
+}
+
+public machine plan_when_nonzero_blocks(
+    current_block: u64,
+    next_block: u64
+) -> OpControlRegion {
+    match next_block <= 1000000000u64 {
+        false -> OpControlRegion {
+                ok: false,
+                entry_block: 0u64,
+                body_block: 0u64,
+                test_block: 0u64,
+                continuation_block: 0u64,
+                next_block: next_block
+            },
+        true ->
+            OpControlRegion {
+                ok: true,
+                entry_block: current_block,
+                body_block: next_block,
+                test_block: current_block,
+                continuation_block: next_block + 1u64,
+                next_block: next_block + 2u64
+            }
+    }
+}
+
+public machine plan_while_nonzero_blocks(
+    current_block: u64,
+    next_block: u64
+) -> OpControlRegion {
+    match next_block <= 1000000000u64 {
+        false -> OpControlRegion {
+                ok: false,
+                entry_block: 0u64,
+                body_block: 0u64,
+                test_block: 0u64,
+                continuation_block: 0u64,
+                next_block: next_block
+            },
+        true ->
+            OpControlRegion {
+                ok: true,
+                entry_block: current_block,
+                test_block: next_block,
+                body_block: next_block + 1u64,
+                continuation_block: next_block + 2u64,
+                next_block: next_block + 3u64
+            }
+    }
+}
+
+// ============================================================================
+// Part 3: process_exit.rs & no_normal.rs
+// ============================================================================
+
+public machine classify_process_exit_route(
+    is_process_exit: bool,
+    arg_count: u64,
+    arg_is_i32_signed: bool,
+    structural_arg_count: u64,
+    has_checked_call: bool,
+    boundary_matches: bool,
+    execution_admitted: bool,
+    is_normalized_foreign: bool,
+    is_hosted_builtin: bool
+) -> u64 {
+    match !is_process_exit || arg_count != 1u64 || !arg_is_i32_signed || structural_arg_count != 0u64 {
+        true -> EXIT_ROUTE_INVALID,
+        false ->
+            match has_checked_call {
+                true -> EXIT_ROUTE_CHECKED_CALL,
+                false ->
+                    match !boundary_matches || !execution_admitted {
+                        true -> EXIT_ROUTE_INVALID,
+                        false ->
+                            match is_normalized_foreign {
+                                true -> EXIT_ROUTE_NORMALIZED_FOREIGN,
+                                false ->
+                                    match is_hosted_builtin {
+                                        true -> EXIT_ROUTE_HOSTED_BUILTIN,
+                                        false -> EXIT_ROUTE_INVALID
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public data NoNormalResultPlan [copy] {
+    ok: bool;
+    adds_local_slot: bool;
+    extra_operands: u64;
+}
+
+public machine plan_no_normal_result_operands(
+    has_result_placement: bool,
+    is_indirect_result: bool,
+    duplicate_local_slot: bool,
+    location_count: u64,
+    all_defs_valid: bool
+) -> NoNormalResultPlan {
+    match !has_result_placement {
+        true -> NoNormalResultPlan { ok: true, adds_local_slot: false, extra_operands: 0u64 },
+        false ->
+            match is_indirect_result {
+                true ->
+                    match duplicate_local_slot {
+                        true -> NoNormalResultPlan { ok: false, adds_local_slot: false, extra_operands: 0u64 },
+                        false -> NoNormalResultPlan { ok: true, adds_local_slot: true, extra_operands: 1u64 }
+                    },
+                false ->
+                    match all_defs_valid {
+                        true -> NoNormalResultPlan {
+                                ok: true,
+                                adds_local_slot: false,
+                                extra_operands: location_count
+                            },
+                        false -> NoNormalResultPlan { ok: false, adds_local_slot: false, extra_operands: 0u64 }
+                    }
+            }
+    }
+}
