@@ -1,0 +1,241 @@
+use domain_predicate_forms.omg as dpf;
+use numeric_contracts.omg as nc;
+
+public trait Stage05DomainPredicatesAndNumericContractsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_bound_scalar_and_carrier_admission()
+    satisfies Stage05DomainPredicatesAndNumericContractsTests::run
+    crashes? Trap
+    terminates?
+{
+    let header: |dpf|::DomainHeaderRow = |dpf|::DomainHeaderRow {
+        symbol: 10u64,
+        subject_symbol: 11u64,
+        carrier_binding: |dpf|::CARRIER_BINDING_NONE,
+        has_direct_index_telescope: true,
+        index_param_count: 1u64,
+        has_access_policy: false,
+        content_projection_count: 0u64,
+        has_cleanup_selection: false,
+        operator_count: 0u64,
+        has_alias: false,
+        has_classification: false,
+        has_semantic_roles: false,
+        target_is_scalar: true
+    };
+    let binders: [|dpf|::DomainBinderRow; 1] = [|dpf|::DomainBinderRow { symbol: 12u64, parent_symbol: 10u64, is_const: true, has_bounds: false, scalar_type_tag: 1u64 }];
+    let facts_read: [|dpf|::DomainFactRow; 1] = [|dpf|::DomainFactRow { kind: |dpf|::FACT_EXPRESSION, reads_any_binder: true }];
+    let facts_unread: [|dpf|::DomainFactRow; 1] = [|dpf|::DomainFactRow { kind: |dpf|::FACT_EXPRESSION, reads_any_binder: false }];
+    require_ok(|dpf|::has_bound_scalar_predicate(header, @binders[..], @facts_read[..]));
+    require_ok(!|dpf|::has_bound_scalar_predicate(header, @binders[..], @facts_unread[..]));
+
+    // Width carrier admits facts even without explicit binder read.
+    let width_header: |dpf|::DomainHeaderRow = |dpf|::DomainHeaderRow {
+        symbol: 10u64,
+        subject_symbol: 11u64,
+        carrier_binding: |dpf|::CARRIER_BINDING_INTEGER_WIDTH,
+        has_direct_index_telescope: true,
+        index_param_count: 1u64,
+        has_access_policy: false,
+        content_projection_count: 0u64,
+        has_cleanup_selection: false,
+        operator_count: 0u64,
+        has_alias: false,
+        has_classification: false,
+        has_semantic_roles: false,
+        target_is_scalar: false
+    };
+    require_ok(|dpf|::has_bound_scalar_predicate(width_header, @binders[..], @facts_unread[..]));
+
+    let generic_header: |dpf|::DomainHeaderRow = |dpf|::DomainHeaderRow {
+        symbol: 20u64,
+        subject_symbol: 21u64,
+        carrier_binding: |dpf|::CARRIER_BINDING_GENERIC_TYPE,
+        has_direct_index_telescope: true,
+        index_param_count: 0u64,
+        has_access_policy: false,
+        content_projection_count: 0u64,
+        has_cleanup_selection: false,
+        operator_count: 0u64,
+        has_alias: false,
+        has_classification: false,
+        has_semantic_roles: false,
+        target_is_scalar: false
+    };
+    let adm_int: |dpf|::CarrierAdmissionResult = |dpf|::classify_admitted_carrier_families(generic_header, @binders[..], @facts_read[..], true);
+    require_ok(adm_int.admitted && adm_int.use_integer_families);
+    let adm_other: |dpf|::CarrierAdmissionResult = |dpf|::classify_admitted_carrier_families(generic_header, @binders[..], @facts_read[..], false);
+    require_ok(adm_other.admitted && !adm_other.use_integer_families);
+}
+
+public machine test_flatten_and_conjuncts()
+    satisfies Stage05DomainPredicatesAndNumericContractsTests::run
+    crashes? Trap
+    terminates?
+{
+    let nodes: [|dpf|::ExprNodeRow; 5] = [
+        |dpf|::ExprNodeRow {
+            kind: |dpf|::EXPR_AND,
+            has_clause_truth: false,
+            left_idx: 1u64,
+            right_idx: 2u64
+        },
+        |dpf|::ExprNodeRow {
+            kind: |dpf|::EXPR_AND,
+            has_clause_truth: false,
+            left_idx: 3u64,
+            right_idx: 4u64
+        },
+        |dpf|::ExprNodeRow {
+            kind: |dpf|::EXPR_OTHER,
+            has_clause_truth: false,
+            left_idx: 0u64,
+            right_idx: 0u64
+        },
+        |dpf|::ExprNodeRow {
+            kind: |dpf|::EXPR_OTHER,
+            has_clause_truth: false,
+            left_idx: 0u64,
+            right_idx: 0u64
+        },
+        |dpf|::ExprNodeRow {
+            kind: |dpf|::EXPR_OTHER,
+            has_clause_truth: false,
+            left_idx: 0u64,
+            right_idx: 0u64
+        }
+    ];
+    mutable out: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+
+    // Single leaf hits zero-stack fast path.
+    let single: |dpf|::FlattenResult = |dpf|::flatten_and_conjuncts(@nodes[..], 2u64, @mutable out[..]);
+    require_ok(single.status == |dpf|::STATUS_OK && single.count == 1u64 && !single.used_stack && out[0u64] == 2u64);
+
+    // Nested And flattens left-to-right: 3, 4, 2.
+    let nested: |dpf|::FlattenResult = |dpf|::flatten_and_conjuncts(@nodes[..], 0u64, @mutable out[..]);
+    require_ok(nested.status == |dpf|::STATUS_OK && nested.count == 3u64 && nested.used_stack && out[0u64] == 3u64 && out[1u64] == 4u64 && out[2u64] == 2u64);
+}
+
+public machine test_register_domain_predicate_inputs()
+    satisfies Stage05DomainPredicatesAndNumericContractsTests::run
+    crashes? Trap
+    terminates?
+{
+    let binders_ok: [|dpf|::DomainBinderRow; 2] = [
+        |dpf|::DomainBinderRow {
+            symbol: 101u64,
+            parent_symbol: 10u64,
+            is_const: true,
+            has_bounds: false,
+            scalar_type_tag: 2u64
+        },
+        |dpf|::DomainBinderRow {
+            symbol: 102u64,
+            parent_symbol: 10u64,
+            is_const: true,
+            has_bounds: false,
+            scalar_type_tag: 3u64
+        }
+    ];
+    mutable out_params: [|dpf|::PredicateParamOut; 4] = [
+        |dpf|::PredicateParamOut { symbol: 0u64, value_id: 0u64, scalar_type_tag: 0u64 },
+        |dpf|::PredicateParamOut { symbol: 0u64, value_id: 0u64, scalar_type_tag: 0u64 },
+        |dpf|::PredicateParamOut { symbol: 0u64, value_id: 0u64, scalar_type_tag: 0u64 },
+        |dpf|::PredicateParamOut { symbol: 0u64, value_id: 0u64, scalar_type_tag: 0u64 }
+    ];
+    let ok_res: |dpf|::RegisterInputsResult = |dpf|::register_domain_predicate_inputs(10u64, 100u64, 10u64, 1u64, @binders_ok[..], @mutable out_params[..]);
+    require_ok(ok_res.status == |dpf|::STATUS_OK && ok_res.count == 3u64 && out_params[0u64].value_id == 1u64 && out_params[1u64].value_id == 2u64
+        && out_params[2u64].value_id == 3u64);
+
+    // Duplicate symbol refuses as Foreign.
+    let binders_dup: [|dpf|::DomainBinderRow; 1] = [|dpf|::DomainBinderRow { symbol: 100u64, parent_symbol: 10u64, is_const: true, has_bounds: false, scalar_type_tag: 2u64 }];
+    let dup_res: |dpf|::RegisterInputsResult = |dpf|::register_domain_predicate_inputs(10u64, 100u64, 10u64, 1u64, @binders_dup[..], @mutable out_params[..]);
+    require_ok(dup_res.status == |dpf|::STATUS_FOREIGN);
+}
+
+public machine test_numeric_contract_sources_validation()
+    satisfies Stage05DomainPredicatesAndNumericContractsTests::run
+    crashes? Trap
+    terminates?
+{
+    let empty_only_ensures: [|nc|::NumericContractRow; 1] = [|nc|::NumericContractRow { kind: |nc|::CONTRACT_ENSURES, has_binding: false, facts_span_valid: true, fact_count: 1u64, cause_id: 0u64, clauses_hash: 0u64 }];
+    let fast_input: |nc|::NumericSourceInput = |nc|::NumericSourceInput {
+        has_scalar_result: true,
+        has_contract_roster: true,
+        catalog_requires_count: 0u64,
+        catalog_requires_hash: 0u64,
+        crash_ceiling_kind: |nc|::CRASH_CEILING_DECLARED_NONE,
+        catalog_routes_count: 0u64,
+        catalog_routes_hash: 0u64
+    };
+    let r_fast: |nc|::NumericValidationResult = |nc|::validate_numeric_contract_sources(fast_input, @empty_only_ensures[..]);
+    require_ok(r_fast.status == |dpf|::STATUS_OK && r_fast.ensures_checked == 1u64 && r_fast.skipped_empty_requires_canon && r_fast.skipped_empty_routes_canon);
+
+    let full_contracts: [|nc|::NumericContractRow; 3] = [
+        |nc|::NumericContractRow {
+            kind: |nc|::CONTRACT_REQUIRES,
+            has_binding: false,
+            facts_span_valid: true,
+            fact_count: 1u64,
+            cause_id: 0u64,
+            clauses_hash: 55u64
+        },
+        |nc|::NumericContractRow {
+            kind: |nc|::CONTRACT_CRASHES,
+            has_binding: false,
+            facts_span_valid: true,
+            fact_count: 0u64,
+            cause_id: 7u64,
+            clauses_hash: 0u64
+        },
+        |nc|::NumericContractRow {
+            kind: |nc|::CONTRACT_ENSURES,
+            has_binding: false,
+            facts_span_valid: true,
+            fact_count: 2u64,
+            cause_id: 0u64,
+            clauses_hash: 0u64
+        }
+    ];
+    let full_input: |nc|::NumericSourceInput = |nc|::NumericSourceInput {
+        has_scalar_result: true,
+        has_contract_roster: true,
+        catalog_requires_count: 1u64,
+        catalog_requires_hash: 55u64,
+        crash_ceiling_kind: |nc|::CRASH_CEILING_AUTHORED,
+        catalog_routes_count: 1u64,
+        catalog_routes_hash: 7u64
+    };
+    let r_full: |nc|::NumericValidationResult = |nc|::validate_numeric_contract_sources(full_input, @full_contracts[..]);
+    require_ok(r_full.status == |dpf|::STATUS_OK && r_full.routes_count == 1u64 && r_full.ensures_checked == 2u64);
+
+    // Open crash ceiling refuses as Foreign.
+    let inferred_input: |nc|::NumericSourceInput = |nc|::NumericSourceInput {
+        has_scalar_result: true,
+        has_contract_roster: true,
+        catalog_requires_count: 1u64,
+        catalog_requires_hash: 55u64,
+        crash_ceiling_kind: |nc|::CRASH_CEILING_INFERRED,
+        catalog_routes_count: 0u64,
+        catalog_routes_hash: 0u64
+    };
+    require_ok(|nc|::validate_numeric_contract_sources(inferred_input, @full_contracts[..]).status == |dpf|::STATUS_FOREIGN);
+}
