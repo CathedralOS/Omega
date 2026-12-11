@@ -62,7 +62,7 @@ pub(crate) fn run(mut arguments: RunArguments, output: DiagnosticOutput) -> ! {
             psi_work_budget: arguments.psi_work_budget,
             keep_artifacts: arguments.keep,
             stream_output: arguments.outputs.is_none() && !arguments.keep,
-            run_tests: arguments.run_tests,
+            test_selection: arguments.test_selection,
         },
         |row| eprintln!("{row}"),
     ) {

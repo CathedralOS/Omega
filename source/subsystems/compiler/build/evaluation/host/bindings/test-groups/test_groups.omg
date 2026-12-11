@@ -1,5 +1,13 @@
-// Build host test-group engine configuration decoding and sorted target upsert.
+// Build host test-group tag validation, engine configuration decoding, and sorted target upsert.
 // Mirrors `source-rust/subsystems/compiler/build/evaluation/host/bindings/test_groups.rs` 1:1.
+
+use {omega}/core/collections/byte_observation.omg as bytes;
+
+public machine valid_test_group_tag(
+    tag: @[u8]
+) -> bool {
+    |bytes|::non_empty(tag) && |bytes|::valid_utf8(tag) && |bytes|::no_nul(tag)
+}
 
 public const ENGINE_POLICY_IF_AVAILABLE: u8 = 0u8;
 public const ENGINE_POLICY_REQUIRED: u8 = 1u8;

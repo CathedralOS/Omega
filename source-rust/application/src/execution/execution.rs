@@ -75,7 +75,7 @@ pub struct RunRequest {
     pub psi_work_budget: Option<std::num::NonZeroU64>, // None means unbounded for trusted source runs.
     pub keep_artifacts: bool,
     pub stream_output: bool,
-    pub run_tests: bool,
+    pub test_selection: Option<compiler::TestSelection>,
 }
 
 pub struct RunOutcome {
@@ -155,11 +155,11 @@ pub fn run_project(
             build_directory: build_dir.clone(),
             build_snapshot: request.build_snapshot,
             target_name: request.target_name,
-            plan_tests: request.run_tests,
+            test_selection: request.test_selection.as_ref(),
         },
         present_test,
     )?;
-    if request.run_tests {
+    if request.test_selection.is_some() {
         return Ok(RunOutcome {
             build_dir,
             execution: TerminalOutcome::Completed(terminal_runtime::TerminalRuntimeObservation {

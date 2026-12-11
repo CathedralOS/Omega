@@ -261,6 +261,7 @@ pub enum ExecutedBuildSelection {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TestGroupConfiguration {
     pub disabled: bool,
+    pub tags: Vec<String>,
     /// Ordinary provider choices made with this registration's issued handle.
     pub providers: Vec<ExecutedProductSelection>,
     pub inputs: TestInvocationInputs,

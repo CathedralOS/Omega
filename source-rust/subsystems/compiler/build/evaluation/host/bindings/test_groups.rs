@@ -1,6 +1,7 @@
 //! A registration lends the Build its own mutable configuration. The guest writes
 //! the ordinary settings, and normal Build return reads the same cells.
 use super::*;
+use build_model::accounting::EvaluationStorageLease;
 use semantic_vocabulary::{
     CanonicalStructuralPathSegment, ScalarType, StructuralFieldId, StructuralTypeId,
 };
@@ -13,6 +14,7 @@ use terminal_interpreter::{
 
 pub(super) struct RegisteredTestGroup {
     selection: ExecutedProductSelection,
+    tags: Vec<(String, Option<EvaluationStorageLease>)>,
     providers: Vec<ExecutedProductSelection>,
     engines: Vec<(
         TestTargetEngines,
@@ -56,8 +58,14 @@ impl RegisteredTestGroup {
             account
                 .charge_result_custody(rows, rows * std::mem::size_of::<TestTargetEngines>() as u64)
                 .map_err(|e| e.to_string())?;
+            for (tag, _) in &self.tags {
+                account
+                    .charge_result_custody(1, tag.len() as u64)
+                    .map_err(|error| error.to_string())?;
+            }
         }
         self.selection.test_group = Some(TestGroupConfiguration {
+            tags: self.tags.into_iter().map(|(tag, _lease)| tag).collect(),
             engines: self.engines.into_iter().map(|(row, _lease)| row).collect(),
             expected,
             disabled: boolean(&self.disabled)?,
@@ -206,6 +214,7 @@ impl TerminalBuildBindingHost {
                     composition: None,
                 },
                 providers: Vec::new(),
+                tags: Vec::new(),
                 engines: Vec::new(),
                 fixture: Default::default(),
                 disabled,
@@ -245,6 +254,62 @@ fn decode_test_engine_config(
 }
 
 impl TerminalBuildBindingAdapter {
+    pub(super) fn configure_test_tag(
+        &mut self,
+        registration: usize,
+        effect: &TerminalEffect,
+    ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+        let refuse = TerminalEffectRejection::new;
+        let TerminalEffect::BoundaryCall {
+            arguments,
+            byte_sequence_arguments,
+            result,
+            ..
+        } = effect
+        else {
+            return Err(refuse("test tag configuration requires a boundary call"));
+        };
+        let [None, Some(bytes)] = byte_sequence_arguments.as_slice() else {
+            return Err(refuse("test tag configuration lost its group or tag"));
+        };
+        if !arguments.is_empty() || *result != terminal_psi::BoundaryMachineResult::Unit {
+            return Err(refuse(
+                "test tag configuration requires only a group and tag and must return to the Build",
+            ));
+        }
+        let tag = std::str::from_utf8(bytes).map_err(|_| refuse("test tag must be UTF-8"))?;
+        if tag.is_empty() || tag.contains('\0') {
+            return Err(refuse("test tag must be nonempty and cannot contain NUL"));
+        }
+        let mut state = lock_state(&self.host.state).map_err(refuse)?;
+        let Some(ActivationSelection::TestGroup(group)) = state.executed.get_mut(registration)
+        else {
+            return Err(refuse("test tag configuration lost its registered group"));
+        };
+        if !group.tags.iter().any(|(existing, _)| existing == tag) {
+            let storage = self
+                .host
+                .account
+                .as_ref()
+                .map(|account| account.reserve_storage(1, tag.len() as u64))
+                .transpose()
+                .map_err(|error| {
+                    TerminalEffectRejection::new(format!("test tag storage: {error}"))
+                })?;
+            group
+                .tags
+                .try_reserve(1)
+                .map_err(|_| refuse("cannot retain test tag"))?;
+            let mut retained = String::new();
+            retained
+                .try_reserve_exact(tag.len())
+                .map_err(|_| refuse("cannot retain test tag bytes"))?;
+            retained.push_str(tag);
+            group.tags.push((retained, storage));
+        }
+        Ok(TerminalEffectResult::Unit)
+    }
+
     pub(super) fn configure_test_engine(
         &mut self,
         registration: usize,

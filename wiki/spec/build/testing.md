@@ -42,7 +42,7 @@ requirement application rejects. One trait may declare several independent group
 requirements with distinct contracts. There is no privileged `run`, `default`,
 `Test`, or test attribute.
 
-`TestGroup::tag(group, tag)` attaches a nonempty UTF-8 string to a group in the
+`TestGroup::tag(group, tag)` attaches a nonempty, NUL-free UTF-8 string to a group in the
 same Build activation. A group starts with no tags. Each call adds one tag, and
 repeated calls with the same exact string have no additional effect.
 
@@ -155,8 +155,8 @@ body runs. Fixtures and callees share writes within one invocation, while
 parallel tests and the other engine see isolated state. The provider implements
 the full selected filesystem contract over that state (including directories,
 metadata, and errors). Benign private backing and captured output need no extra
-approval, and groups using no filesystem need no setup. Disabled groups still
-undergo source checking, get no execution grant, and report as disabled.
+approval, and groups using no filesystem need no setup. A selected disabled
+group reports as disabled and gets no execution grant.
 
 [Build attenuation](scoped_execution.md#inputs-and-default-filesystem) applies
 across the test's provider and dependency closure. Children may forward or

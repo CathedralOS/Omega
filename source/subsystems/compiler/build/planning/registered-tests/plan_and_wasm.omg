@@ -15,6 +15,33 @@ public const EXECUTION_MODE_INTERPRET: u8 = 0u8;
 public const EXECUTION_MODE_AVAILABLE: u8 = 1u8;
 public const EXECUTION_MODE_COMPARE: u8 = 2u8;
 
+// Each bit names one exact selector in the caller's operand table. Discovery
+// sets a group's bits only after comparing its canonical name and retained tags.
+public data TestSelectorMasks [copy] {
+    groups: u32;
+    tags: u32;
+    excluded_tags: u32;
+}
+
+public machine unknown_test_selectors(
+    requested: TestSelectorMasks,
+    registered: TestSelectorMasks
+) -> TestSelectorMasks {
+    TestSelectorMasks {
+        groups: requested.groups & ~registered.groups,
+        tags: requested.tags & ~registered.tags,
+        excluded_tags: requested.excluded_tags & ~registered.excluded_tags
+    }
+}
+
+public machine test_group_selected(
+    requested: TestSelectorMasks,
+    matched: TestSelectorMasks
+) -> bool {
+    (requested.groups == 0u32 || (requested.groups & matched.groups) != 0u32) && (requested.tags == 0u32 || (requested.tags & matched.tags) != 0u32)
+        && (requested.excluded_tags & matched.excluded_tags) == 0u32
+}
+
 public const TARGET_PROFILE_LINUX_X64: u8 = 0u8;
 public const TARGET_PROFILE_LINUX_ARM64: u8 = 1u8;
 public const TARGET_PROFILE_MACOS_ARM64: u8 = 2u8;

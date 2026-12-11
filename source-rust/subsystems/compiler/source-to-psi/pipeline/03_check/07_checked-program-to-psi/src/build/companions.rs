@@ -619,6 +619,7 @@ fn request_operation(name: &str) -> Result<TerminalBuildRequestOperation, &str> 
         "write_log" => Request::LogLine,
         "configure_test_fixture" => Request::ConfigureTestFixture,
         "configure_test_engine" => Request::ConfigureTestEngine,
+        "configure_test_tag" => Request::ConfigureTestTag,
         other => return Err(other),
     })
 }

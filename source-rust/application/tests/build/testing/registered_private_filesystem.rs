@@ -217,7 +217,7 @@ mod windows_tests {
         const CONFIG: &str = include_str!("../../fixtures/build/run/registered_files/build.omg");
         const SOURCE: &str = include_str!("../../fixtures/build/run/registered_files/main.omg");
 
-        let available = run_with(CONFIG, SOURCE, "linux_x86_64", &[]);
+        let available = run_with(CONFIG, SOURCE, "linux_x86_64", &["--tests"]);
         let report = String::from_utf8_lossy(&available.stderr);
         assert!(available.status.success(), "{report}");
         for test in ["first_file", "second_file"] {
@@ -260,7 +260,7 @@ mod windows_tests {
                 r#"expect_file(group, "note.txt", "Z")"#,
                 r#"expect_file(group, "note.txt", "X")"#,
             );
-        let wrong = run_with(&negative, SOURCE, "linux_x86_64", &[]);
+        let wrong = run_with(&negative, SOURCE, "linux_x86_64", &["--tests"]);
         let wrong_report = String::from_utf8_lossy(&wrong.stderr);
         assert!(!wrong.status.success(), "{wrong_report}");
         for test in ["first_file", "second_file"] {
@@ -435,7 +435,7 @@ machine main() {}
             result
         };
 
-        let available = run_windows_private(WIN_BUILD, &[]);
+        let available = run_windows_private(WIN_BUILD, &["--tests"]);
         let report = String::from_utf8_lossy(&available.stderr);
         assert!(available.status.success(), "{report}");
         for test in ["first_file", "second_file"] {
@@ -776,6 +776,9 @@ terminates?
         std::fs::write(root.join("fs_tests.omg"), tests_src).unwrap();
         std::fs::write(root.join("note.txt"), b"host sentinel").unwrap();
         let mut args = vec!["build"];
+        if !extra_flags.contains(&"--compare-tests") {
+            args.push("--tests");
+        }
         args.extend(extra_flags);
         args.extend(["--target", target, "build.omg"]);
         let result = Command::new(env!("CARGO_BIN_EXE_omega"))

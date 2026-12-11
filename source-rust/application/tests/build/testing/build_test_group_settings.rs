@@ -41,7 +41,7 @@ fn build(product: &str, configuration: &str) -> (bool, String) {
     let package = project::stage("group-settings", &files);
     let result = project::omega(
         package.path(),
-        &["build", "--target", "linux_x86_64", "build.omg"],
+        &["build", "--tests", "--target", "linux_x86_64", "build.omg"],
     );
     (
         result.status.success(),

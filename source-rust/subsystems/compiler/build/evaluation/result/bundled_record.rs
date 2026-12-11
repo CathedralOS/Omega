@@ -324,7 +324,11 @@ fn write_test_group_config(
     output: &mut RecordWriter,
 ) -> Result<(), RecordError> {
     output.record(|output| {
-        config.disabled.write(output)?;
+        let flags = u8::from(config.disabled) | (u8::from(!config.tags.is_empty()) << 1);
+        flags.write(output)?;
+        if !config.tags.is_empty() {
+            config.tags.write(output)?;
+        }
         write_slice_with(&config.providers, output, write_executed_product_selection)?;
         config.inputs.private_filesystem.write(output)?;
         config.inputs.stdin.write(output)?;
@@ -362,7 +366,18 @@ fn read_test_group_config<Context>(
     input: &mut RecordReader<'_, Context>,
 ) -> Result<TestGroupConfiguration, RecordError> {
     input.record(|input| {
-        let disabled = bool::read(input)?;
+        // The original disabled byte used only bit zero. Untagged records keep
+        // their encoding so existing bundled packages can still be read.
+        let flags = u8::read(input)?;
+        if flags > 3 {
+            return Err(input.error("unknown test group configuration flags"));
+        }
+        let disabled = flags & 1 != 0;
+        let tags = if flags & 2 != 0 {
+            Vec::<String>::read(input)?
+        } else {
+            Vec::new()
+        };
         let providers = read_vec_with(input, read_executed_product_selection)?;
         let private_filesystem = bool::read(input)?;
         let stdin = Option::<Arc<[u8]>>::read(input)?;
@@ -400,6 +415,7 @@ fn read_test_group_config<Context>(
         })?;
         Ok(TestGroupConfiguration {
             disabled,
+            tags,
             providers,
             inputs: TestInvocationInputs {
                 private_filesystem,
@@ -911,6 +927,7 @@ mod tests {
             TestFileExpectation::Bytes(Arc::from(b"payload".as_slice())),
         );
         let original = TestGroupConfiguration {
+            tags: vec!["unit".into(), "streams".into()],
             disabled: false,
             providers: Vec::new(),
             inputs: TestInvocationInputs {

@@ -1,0 +1,20 @@
+use main.omg as app;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Application { name: "selected_tests" };
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    let arithmetic: TestGroup = builder.tests.group::<|app|::Suite::arithmetic>();
+    TestGroup::tag(arithmetic, "unit");
+    TestGroup::tag(arithmetic, "unit");
+    let storage: TestGroup = builder.tests.group::<|app|::Suite::storage>();
+    TestGroup::tag(storage, "memory");
+    let recursive: TestGroup = builder.tests.group::<|app|::Suite::recursive>();
+    TestGroup::tag(recursive, "unit");
+    TestGroup::tag(recursive, "slow");
+    let integration: TestGroup = builder.tests.group::<|app|::Suite::integration>();
+    TestGroup::tag(integration, "memory");
+    TestGroup::tag(integration, "integration");
+    _ = builder.tests.group::<|app|::Suite::untagged>();
+}

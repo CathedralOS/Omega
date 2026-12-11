@@ -23,6 +23,7 @@ pub(crate) struct CompileArguments {
     pub(crate) check_only: bool,
     pub(crate) floor_only: bool,
     pub(crate) compare_tests: bool,
+    pub(crate) test_selection: Option<compiler::TestSelection>,
     pub(crate) emit_psi: Option<PathBuf>,
     pub(crate) trusted_artifact: Option<String>,
     pub(crate) max_psi_input_bytes: Option<u64>,
@@ -46,9 +47,9 @@ pub(crate) struct CompileArguments {
 
 pub(super) const USAGE: &str = concat!(
     "usage: omega --check [--floor-only] [<root.omg>]\n       omega [--check] [--floor-only] [--verify] [--offline] [--timings] [--timings-tsv] [--stats] [--no-opt] [--dump-psi] [--dump-checked] [--dump-psi-opt] [--dump-published] [--report-file <path>] [--bootstrap-assumptions <review-record>] [--interrupt-delivery-assumptions <review-record>] [--build-dir <dir>] [--build-input <path>]... [--optional-build-input <path>]... [--target <name>]... [--disable-optimization <ExactName>]... [--validator <ExactName>]... [--every-validator] <root.omg>\n       ",
-    "omega build [--build-directories-readonly <host::/guest>]... [--build-directories-readwrite <host::/guest>]... [--allow Network] [--network-peer <ip:port> [--network-max-datagram <bytes>]] [--allow ProgramLaunch] [--program <logical-path> <executable> [--program-read <path>]... [--program-write <path>]... [--program-timeout <ms>]]... [--compare-tests] <root.omg>\n       omega --emit-psi <program.psi> [--max-psi-output-bytes <bytes>] [--target <name>]... <root.omg>\n       omega --trusted-artifact <manifest-id> [--max-psi-input-bytes <bytes>] [--target <name>] [--build-dir <dir>] <program.psi>\n       ",
+    "omega build [--build-directories-readonly <host::/guest>]... [--build-directories-readwrite <host::/guest>]... [--allow Network] [--network-peer <ip:port> [--network-max-datagram <bytes>]] [--allow ProgramLaunch] [--program <logical-path> <executable> [--program-read <path>]... [--program-write <path>]... [--program-timeout <ms>]]... [--tests | --compare-tests] [--group <ExactGroup>]... [--tag <ExactTag>]... [--exclude-tag <ExactTag>]... <root.omg>\n       omega --emit-psi <program.psi> [--max-psi-output-bytes <bytes>] [--target <name>]... <root.omg>\n       omega --trusted-artifact <manifest-id> [--max-psi-input-bytes <bytes>] [--target <name>] [--build-dir <dir>] <program.psi>\n       ",
     super::run::run_help!(synopsis),
-    "\n       omega psi inspect --machine <qualified> [--target <name>] [--output <file>] <root.omg>\n       omega psi inspect --artifact <file> [--max-psi-input-bytes <bytes>] [--emit-observation-profile <new-file> | --verify-observation-profile <file>]\n       omega source parse [--] <file>\n       omega source format [--check] [--] <path>...\n       omega source rewrite <ExactRule>... [--target <name>] [--check] <root.omg>\n       omega packages audit --kind <local|git> <locator> [--rev <rev>]\n       omega packages audit [--project <dir>] [--target <name>]... [--details] [--offline] [--build-input <path>]... [--optional-build-input <path>]...\n       omega packages install <source> [--rev <revision>] [--package <declared-name>] [--as <alias>] [--target <name>]... [--project <dir>] [--offline] [--build-input <path>]... [--optional-build-input <path>]...\n       omega packages update [package-or-alias...] [--to <revision>] [--target <name>]... [--project <dir>] [--offline] [--build-input <path>]... [--optional-build-input <path>]...\n       omega packages <install|update> --resume [--project <dir>] [--offline]\n       omega packages <install|update> --discard-review [--project <dir>] [--offline]\n       omega --version\n--compare-tests compares interpreted registered tests with their compiled executables.\nomega build <root.omg> evaluates the staged Build with the invocation's grants.\nThe version 4 compilation route, omega <root.omg>, consumes adjacent lock decisions when present.\n--floor-only requires --check. It restricts automatic proof discharge to the required automatic floor.\n--verify requires --check. Source checking re-verifies the captured package sources under their locked pins.\n--offline disables package source network acquisition for this invocation.\nrun and psi inspect do not support --offline.\nFor omega run, --target selects the target environment for interpretation.\n",
+    "\n       omega psi inspect --machine <qualified> [--target <name>] [--output <file>] <root.omg>\n       omega psi inspect --artifact <file> [--max-psi-input-bytes <bytes>] [--emit-observation-profile <new-file> | --verify-observation-profile <file>]\n       omega source parse [--] <file>\n       omega source format [--check] [--] <path>...\n       omega source rewrite <ExactRule>... [--target <name>] [--check] <root.omg>\n       omega packages audit --kind <local|git> <locator> [--rev <rev>]\n       omega packages audit [--project <dir>] [--target <name>]... [--details] [--offline] [--build-input <path>]... [--optional-build-input <path>]...\n       omega packages install <source> [--rev <revision>] [--package <declared-name>] [--as <alias>] [--target <name>]... [--project <dir>] [--offline] [--build-input <path>]... [--optional-build-input <path>]...\n       omega packages update [package-or-alias...] [--to <revision>] [--target <name>]... [--project <dir>] [--offline] [--build-input <path>]... [--optional-build-input <path>]...\n       omega packages <install|update> --resume [--project <dir>] [--offline]\n       omega packages <install|update> --discard-review [--project <dir>] [--offline]\n       omega --version\n--tests runs registered test groups. --compare-tests also compares interpreted tests with their compiled executables.\n--group, --tag, and --exclude-tag select exact names and may be repeated in test mode.\nomega build <root.omg> evaluates the staged Build with the invocation's grants.\nThe version 4 compilation route, omega <root.omg>, consumes adjacent lock decisions when present.\n--floor-only requires --check. It restricts automatic proof discharge to the required automatic floor.\n--verify requires --check. Source checking re-verifies the captured package sources under their locked pins.\n--offline disables package source network acquisition for this invocation.\nrun and psi inspect do not support --offline.\nFor omega run, --target selects the target environment for interpretation.\n",
     super::run::run_help!(work_budget),
     "\n",
     super::run::run_help!(host_packages),
@@ -65,6 +66,8 @@ pub(super) fn parse_arguments(
     let mut check_only = false;
     let mut floor_only = false;
     let mut compare_tests = false;
+    let mut run_tests = false;
+    let mut test_selection = compiler::TestSelection::default();
     let mut emit_psi = None;
     let mut trusted_artifact = None;
     let mut max_psi_input_bytes = None;
@@ -98,6 +101,10 @@ pub(super) fn parse_arguments(
             Some(flag @ ("--help" | "-h")) => super::set_flag(&mut help, flag)?,
             Some("--offline") => super::set_flag(&mut offline, "--offline")?,
             Some("--compare-tests") => super::set_flag(&mut compare_tests, "--compare-tests")?,
+            Some("--tests") => super::set_flag(&mut run_tests, "--tests")?,
+            Some(flag @ ("--group" | "--tag" | "--exclude-tag")) => {
+                super::test_selection::push(&mut test_selection, flag, arguments)?;
+            }
             Some("--check") => super::set_flag(&mut check_only, "--check")?,
             Some("--floor-only") => super::set_flag(&mut floor_only, "--floor-only")?,
             Some("--verify") => super::set_flag(&mut verify, "--verify")?,
@@ -260,11 +267,21 @@ pub(super) fn parse_arguments(
     let saved = root_path
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("psi"));
-    if compare_tests && (check_only || emit_psi.is_some() || saved) {
-        return Err(
-            "--compare-tests requires a source build that runs its registered tests".into(),
-        );
+    if (run_tests || compare_tests) && (check_only || emit_psi.is_some() || saved) {
+        let flag = if compare_tests {
+            "--compare-tests"
+        } else {
+            "--tests"
+        };
+        return Err(format!(
+            "{flag} requires a source build that runs its registered tests"
+        ));
     }
+    let test_selection = super::test_selection::finish(
+        test_selection,
+        run_tests || compare_tests,
+        "--tests or --compare-tests",
+    )?;
     if max_psi_output_bytes.is_some() && emit_psi.is_none() {
         return Err("--max-psi-output-bytes requires --emit-psi".into());
     }
@@ -327,6 +344,7 @@ pub(super) fn parse_arguments(
         check_only,
         floor_only,
         compare_tests,
+        test_selection,
         offline,
         timings,
         timings_tsv,

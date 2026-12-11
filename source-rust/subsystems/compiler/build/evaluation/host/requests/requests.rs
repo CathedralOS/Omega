@@ -14,8 +14,10 @@ carries its own storage lease, and `BuildLog` retains its line leases until
 normal-return settlement charges result custody and publishes the log bytes.
 */
 
-use package_compilation::build_declarations::{BuildDependencySource, BuildRequest, DependencyPurpose, ProjectName};
 use build_model::accounting::{EvaluationInvocationAccount, EvaluationStorageLease};
+use package_compilation::build_declarations::{
+    BuildDependencySource, BuildRequest, DependencyPurpose, ProjectName,
+};
 mod dependency_options;
 mod input_bindings;
 mod output;
@@ -860,6 +862,7 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
             Operation::InheritNetwork
             | Operation::ConfigureTestFixture
             | Operation::ConfigureTestEngine
+            | Operation::ConfigureTestTag
             | Operation::SendDatagram
             | Operation::ReceiveDatagram
             | Operation::SandboxWrite
@@ -1113,6 +1116,7 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
             }
             Operation::ConfigureTestFixture
             | Operation::ConfigureTestEngine
+            | Operation::ConfigureTestTag
             | Operation::SendDatagram
             | Operation::ReceiveDatagram
             | Operation::SandboxWrite

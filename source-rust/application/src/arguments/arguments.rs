@@ -47,6 +47,7 @@ pub(crate) mod inspect;
 pub(crate) mod packages;
 pub(crate) mod run;
 mod source;
+mod test_selection;
 
 pub(crate) use audit::SourceArguments;
 pub(crate) use compile::CompileArguments;
