@@ -12,7 +12,6 @@ fn checked(command: &mut Command) -> Output {
 }
 
 #[test]
-#[ignore = "requires omega, qemu-aarch64 and llvm-objdump on PATH"]
 fn arm64_colors_disjoint_arrays_and_preserves_simultaneous_borrows() {
     let scratch = TemporaryDirectory::create("stack-slot-coloring", false).unwrap();
     let fixtures =
