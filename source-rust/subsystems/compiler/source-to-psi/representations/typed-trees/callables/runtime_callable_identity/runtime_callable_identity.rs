@@ -229,134 +229,226 @@ fn with_signature_scope<T>(
     }
     let generics = program.state_signature_type_parameters(signature);
     let parameters = program.state_signature_parameters(signature);
-    let own_symbols = generics
+    if generics
         .iter()
-        .map(|parameter| parameter.symbol)
-        .chain(parameters.iter().map(|parameter| parameter.symbol))
-        .chain(
-            signature
-                .conformance_bounds
-                .iter()
-                .map(|bound| bound.binder),
-        )
-        .collect::<Vec<_>>();
-    if own_symbols.iter().any(|symbol| !symbol.is_valid()) {
+        .any(|parameter| !parameter.symbol.is_valid())
+        || parameters
+            .iter()
+            .any(|parameter| !parameter.symbol.is_valid())
+        || signature
+            .conformance_bounds
+            .iter()
+            .any(|bound| !bound.binder.is_valid())
+    {
         return Err(RuntimeCallableIdentityError::MissingSignature);
     }
+    let own_count = generics.len() + parameters.len() + signature.conformance_bounds.len();
+    let mut own_symbols = Vec::with_capacity(own_count);
+    own_symbols.extend(generics.iter().map(|parameter| parameter.symbol));
+    own_symbols.extend(parameters.iter().map(|parameter| parameter.symbol));
+    own_symbols.extend(
+        signature
+            .conformance_bounds
+            .iter()
+            .map(|bound| bound.binder),
+    );
     let depth = context.active_callable_signatures.len();
-    let mut binders = generics
-        .iter()
-        .enumerate()
-        .map(|(ordinal, parameter)| (parameter.symbol, format!("$C{depth}G{ordinal}")))
-        .chain(
+    let owned_binders;
+    let binders: &[(SymbolHandle, String)] = if own_symbols.is_empty() {
+        context.binders
+    } else {
+        let mut combined = Vec::with_capacity(own_count + context.binders.len());
+        combined.extend(
+            generics
+                .iter()
+                .enumerate()
+                .map(|(ordinal, parameter)| (parameter.symbol, format!("$C{depth}G{ordinal}"))),
+        );
+        combined.extend(
             parameters
                 .iter()
                 .enumerate()
                 .map(|(ordinal, parameter)| (parameter.symbol, format!("$C{depth}V{ordinal}"))),
-        )
-        .chain(
+        );
+        combined.extend(
             signature
                 .conformance_bounds
                 .iter()
                 .enumerate()
                 .map(|(ordinal, bound)| (bound.binder, format!("$C{depth}E{ordinal}"))),
-        )
-        .collect::<Vec<_>>();
-    binders.extend(
-        context
-            .binders
+        );
+        combined.extend(
+            context
+                .binders
+                .iter()
+                .filter(|(symbol, _)| !own_symbols.contains(symbol))
+                .cloned(),
+        );
+        owned_binders = combined;
+        &owned_binders
+    };
+    let owned_substitutions;
+    let owned_starts;
+    let (substitutions, starts): (&[(SymbolHandle, TypeReferenceHandle)], &[usize]) = if own_symbols
+        .is_empty()
+        || !context
+            .substitutions
+            .iter()
+            .any(|(symbol, _)| own_symbols.contains(symbol))
+    {
+        (context.substitutions, context.substitution_scope_starts)
+    } else {
+        owned_substitutions = context
+            .substitutions
             .iter()
             .filter(|(symbol, _)| !own_symbols.contains(symbol))
-            .cloned(),
-    );
-    let substitutions = context
-        .substitutions
-        .iter()
-        .filter(|(symbol, _)| !own_symbols.contains(symbol))
-        .copied()
-        .collect::<Vec<_>>();
-    let starts = context
-        .substitution_scope_starts
-        .iter()
-        .map(|start| {
-            context.substitutions[..(*start).min(context.substitutions.len())]
-                .iter()
-                .filter(|(symbol, _)| !own_symbols.contains(symbol))
-                .count()
-        })
-        .collect::<Vec<_>>();
-    let index_substitutions = context
-        .index_substitutions
-        .iter()
-        .filter(|(symbol, _)| !own_symbols.contains(symbol))
-        .copied()
-        .collect::<Vec<_>>();
-    let scope_arguments = context
-        .application_scopes
-        .iter()
-        .map(|scope| {
-            scope
-                .arguments
-                .iter()
-                .filter(|(symbol, _)| !own_symbols.contains(symbol))
-                .copied()
-                .collect::<Vec<_>>()
-        })
-        .collect::<Vec<_>>();
-    let scopes = context
-        .application_scopes
-        .iter()
-        .zip(&scope_arguments)
-        .filter(|(scope, _)| scope.declaration != signature.symbol)
-        .map(|(scope, arguments)| AppliedTypeIdentityScope {
-            arguments,
-            ..*scope
-        })
-        .collect::<Vec<_>>();
-    let first_lifetime = context
-        .lifetime_binders
-        .iter()
-        .map(|(_, ordinal)| *ordinal)
-        .max()
-        .map_or(0, |ordinal| ordinal + 1);
-    let mut lifetimes = signature
-        .lifetime_parameters
-        .iter()
-        .enumerate()
-        .map(|(ordinal, _)| {
-            (
-                LifetimeParameterIdentity {
-                    declaration: signature.symbol,
-                    ordinal,
+            .copied()
+            .collect::<Vec<_>>();
+        owned_starts = context
+            .substitution_scope_starts
+            .iter()
+            .map(|start| {
+                context.substitutions[..(*start).min(context.substitutions.len())]
+                    .iter()
+                    .filter(|(symbol, _)| !own_symbols.contains(symbol))
+                    .count()
+            })
+            .collect::<Vec<_>>();
+        (&owned_substitutions, &owned_starts)
+    };
+    let owned_index_substitutions;
+    let index_substitutions = if own_symbols.is_empty()
+        || !context
+            .index_substitutions
+            .iter()
+            .any(|(symbol, _)| own_symbols.contains(symbol))
+    {
+        context.index_substitutions
+    } else {
+        owned_index_substitutions = context
+            .index_substitutions
+            .iter()
+            .filter(|(symbol, _)| !own_symbols.contains(symbol))
+            .copied()
+            .collect::<Vec<_>>();
+        &owned_index_substitutions
+    };
+    let owned_scope_arguments;
+    let owned_scopes;
+    let scopes = if context.application_scopes.is_empty()
+        || !context.application_scopes.iter().any(|scope| {
+            scope.declaration == signature.symbol
+                || (!own_symbols.is_empty()
+                    && scope
+                        .arguments
+                        .iter()
+                        .any(|(symbol, _)| own_symbols.contains(symbol)))
+        }) {
+        context.application_scopes
+    } else {
+        let kept_scopes: Vec<&AppliedTypeIdentityScope<'_>> = context
+            .application_scopes
+            .iter()
+            .filter(|scope| scope.declaration != signature.symbol)
+            .collect();
+        owned_scope_arguments = kept_scopes
+            .iter()
+            .map(|scope| {
+                if own_symbols.is_empty() {
+                    Vec::new()
+                } else {
+                    scope
+                        .arguments
+                        .iter()
+                        .filter(|(symbol, _)| !own_symbols.contains(symbol))
+                        .copied()
+                        .collect::<Vec<_>>()
+                }
+            })
+            .collect::<Vec<_>>();
+        owned_scopes = kept_scopes
+            .into_iter()
+            .zip(&owned_scope_arguments)
+            .map(|(scope, arguments)| AppliedTypeIdentityScope {
+                arguments: if own_symbols.is_empty() {
+                    scope.arguments
+                } else {
+                    arguments
                 },
-                first_lifetime + ordinal,
-            )
-        })
-        .collect::<Vec<_>>();
-    lifetimes.extend(
-        context
-            .lifetime_binders
+                ..*scope
+            })
+            .collect::<Vec<_>>();
+        &owned_scopes
+    };
+    let owned_lifetimes;
+    let lifetimes =
+        if signature.lifetime_parameters.is_empty()
+            && !context
+                .lifetime_binders
+                .iter()
+                .any(|(identity, _)| identity.declaration == signature.symbol)
+        {
+            context.lifetime_binders
+        } else {
+            let first_lifetime = context
+                .lifetime_binders
+                .iter()
+                .map(|(_, ordinal)| *ordinal)
+                .max()
+                .map_or(0, |ordinal| ordinal + 1);
+            let mut combined = Vec::with_capacity(
+                signature.lifetime_parameters.len() + context.lifetime_binders.len(),
+            );
+            combined.extend(signature.lifetime_parameters.iter().enumerate().map(
+                |(ordinal, _)| {
+                    (
+                        LifetimeParameterIdentity {
+                            declaration: signature.symbol,
+                            ordinal,
+                        },
+                        first_lifetime + ordinal,
+                    )
+                },
+            ));
+            combined.extend(
+                context
+                    .lifetime_binders
+                    .iter()
+                    .filter(|(identity, _)| identity.declaration != signature.symbol)
+                    .copied(),
+            );
+            owned_lifetimes = combined;
+            &owned_lifetimes
+        };
+    let owned_resolved_lifetimes;
+    let resolved_lifetimes = if context.resolved_lifetimes.is_empty()
+        || !context
+            .resolved_lifetimes
+            .iter()
+            .any(|(identity, _)| identity.declaration == signature.symbol)
+    {
+        context.resolved_lifetimes
+    } else {
+        owned_resolved_lifetimes = context
+            .resolved_lifetimes
             .iter()
             .filter(|(identity, _)| identity.declaration != signature.symbol)
-            .copied(),
-    );
-    let resolved_lifetimes = context
-        .resolved_lifetimes
-        .iter()
-        .filter(|(identity, _)| identity.declaration != signature.symbol)
-        .copied()
-        .collect::<Vec<_>>();
-    let mut active = context.active_callable_signatures.to_vec();
+            .copied()
+            .collect::<Vec<_>>();
+        &owned_resolved_lifetimes
+    };
+    let mut active = Vec::with_capacity(context.active_callable_signatures.len() + 1);
+    active.extend_from_slice(context.active_callable_signatures);
     active.push(signature);
     let nested = TypeIdentityContext {
-        binders: &binders,
-        substitutions: &substitutions,
-        substitution_scope_starts: &starts,
-        index_substitutions: &index_substitutions,
-        application_scopes: &scopes,
+        binders,
+        substitutions,
+        substitution_scope_starts: starts,
+        index_substitutions,
+        application_scopes: scopes,
         application_owner: signature.symbol,
-        lifetime_binders: &lifetimes,
-        resolved_lifetimes: &resolved_lifetimes,
+        lifetime_binders: lifetimes,
+        resolved_lifetimes,
         active_callable_signatures: &active,
         ..*context
     };
@@ -519,26 +611,29 @@ pub(crate) fn normalize_machine_value(
     if !value.selected.symbol.is_valid() {
         return Err(RuntimeCallableIdentityError::UnresolvedSymbol);
     }
-    let mut parts = vec![
-        index(
-            "selection",
-            substitution::index_argument(
-                program,
-                IndexIdentityArgument::StaticArgument(&value.selected),
-                context,
-            ),
+    let mut parts = Vec::with_capacity(if value.application.is_valid() { 7 } else { 4 });
+    parts.push(index(
+        "selection",
+        substitution::index_argument(
+            program,
+            IndexIdentityArgument::StaticArgument(&value.selected),
+            context,
         ),
-        typed(
-            "contract",
-            type_text(program, value.type_reference, context)?,
-        ),
-    ];
+    ));
+    parts.push(typed(
+        "contract",
+        type_text(program, value.type_reference, context)?,
+    ));
     if value.application.is_valid() {
+        if !program
+            .expression_table
+            .static_machine_application_is_valid(value.application)
+        {
+            return Err(RuntimeCallableIdentityError::UnresolvedStaticContract);
+        }
         let application = program
             .expression_table
-            .static_machine_applications()
-            .find_map(|(handle, row)| (handle == value.application).then_some(row))
-            .ok_or(RuntimeCallableIdentityError::UnresolvedStaticContract)?;
+            .static_machine_application(value.application);
         parts.push(name(
             "declaration",
             &symbol(program, application.binding_declaration, context)?,

@@ -1,0 +1,575 @@
+public const BINDER_ROLE_GENERIC: u8 = 0u8;
+public const BINDER_ROLE_VALUE_PARAM: u8 = 1u8;
+public const BINDER_ROLE_CONFORMANCE_EVIDENCE: u8 = 2u8;
+
+public const SCOPE_OK: u8 = 0u8;
+public const SCOPE_MISSING_SIGNATURE: u8 = 1u8;
+public const SCOPE_RECURSIVE_SIGNATURE: u8 = 2u8;
+
+public const CRASH_AXIS_CLOSED_NONE: u8 = 0u8;
+public const CRASH_AXIS_CLOSED_ROUTES: u8 = 1u8;
+public const CRASH_AXIS_OPEN: u8 = 2u8;
+
+public const CRASH_INTERFACE_NONE: u8 = 0u8;
+public const CRASH_INTERFACE_ROUTES: u8 = 1u8;
+public const CRASH_INTERFACE_OPEN: u8 = 2u8;
+public const CRASH_INTERFACE_INVALID: u8 = 3u8;
+
+public data ScopedBinderEntry [copy] {
+    symbol: u64;
+    depth: u64;
+    role: u8;
+    ordinal: u64;
+}
+
+public data LifetimeBinderEntry [copy] {
+    declaration: u64;
+    declared_ordinal: u64;
+    canonical_ordinal: u64;
+}
+
+public data ApplicationScopeEntry [copy] {
+    declaration: u64;
+    arg_symbol: u64;
+    arg_target: u64;
+}
+
+public data SignatureScopeSummary [copy] {
+    status: u8;
+    own_symbol_count: u64;
+    masked_binder_count: u64;
+    kept_substitution_count: u64;
+    kept_application_scope_count: u64;
+    lifetime_binder_count: u64;
+    kept_resolved_lifetime_count: u64;
+    reused_substitutions: bool;
+    reused_scopes: bool;
+    reused_lifetimes: bool;
+}
+
+public machine contains_symbol_loop(
+    symbols: @[u64],
+    count: u64,
+    needle: u64,
+    idx: u64
+) -> bool
+    requires count <= symbols.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> false,
+        false ->
+            match symbols[idx] == needle {
+                true -> true,
+                false -> contains_symbol_loop(symbols, count, needle, idx + 1u64)
+            }
+    }
+}
+
+public machine all_symbols_valid_loop(
+    symbols: @[u64],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= symbols.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> true,
+        false ->
+            match symbols[idx] == 0u64 {
+                true -> false,
+                false -> all_symbols_valid_loop(symbols, count, idx + 1u64)
+            }
+    }
+}
+
+public machine max_lifetime_ordinal_loop(
+    lifetimes: @[LifetimeBinderEntry],
+    count: u64,
+    idx: u64,
+    found: bool,
+    best: u64
+) -> u64
+    requires count <= lifetimes.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true ->
+            match found {
+                true ->
+                    match best < 1048575u64 {
+                        true -> best + 1u64,
+                        false -> best
+                    },
+                false -> 0u64
+            },
+        false -> {
+            let entry: LifetimeBinderEntry = lifetimes[idx];
+            let next_best: u64 = match found {
+                false -> entry.canonical_ordinal,
+                true ->
+                    match entry.canonical_ordinal > best {
+                        true -> entry.canonical_ordinal,
+                        false -> best
+                    }
+            };
+            max_lifetime_ordinal_loop(lifetimes, count, idx + 1u64, true, next_best)
+        }
+    }
+}
+
+public machine any_symbol_in_own_loop(
+    outer_symbols: @[u64],
+    outer_count: u64,
+    generics: @[u64],
+    generic_count: u64,
+    params: @[u64],
+    param_count: u64,
+    bounds: @[u64],
+    bound_count: u64,
+    idx: u64
+) -> bool
+    requires outer_count <= outer_symbols.length
+    requires generic_count <= generics.length
+    requires param_count <= params.length
+    requires bound_count <= bounds.length
+    requires idx <= outer_count
+    terminates by outer_count - idx
+{
+    match idx == outer_count {
+        true -> false,
+        false -> {
+            let sym: u64 = outer_symbols[idx];
+            let hit: bool = contains_symbol_loop(generics, generic_count, sym, 0u64) || contains_symbol_loop(params, param_count, sym, 0u64) || contains_symbol_loop(
+                bounds,
+                bound_count,
+                sym,
+                0u64
+            );
+            match hit {
+                true -> true,
+                false -> any_symbol_in_own_loop(outer_symbols, outer_count, generics, generic_count, params, param_count, bounds, bound_count, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine count_unmasked_symbols_loop(
+    outer_symbols: @[u64],
+    outer_count: u64,
+    generics: @[u64],
+    generic_count: u64,
+    params: @[u64],
+    param_count: u64,
+    bounds: @[u64],
+    bound_count: u64,
+    idx: u64,
+    acc: u64
+) -> u64
+    requires outer_count <= outer_symbols.length
+    requires generic_count <= generics.length
+    requires param_count <= params.length
+    requires bound_count <= bounds.length
+    requires idx <= outer_count
+    requires acc <= outer_count
+    terminates by outer_count - idx
+{
+    match idx == outer_count {
+        true -> acc,
+        false -> {
+            let sym: u64 = outer_symbols[idx];
+            let masked: bool = contains_symbol_loop(generics, generic_count, sym, 0u64) || contains_symbol_loop(params, param_count, sym, 0u64)
+                || contains_symbol_loop(bounds, bound_count, sym, 0u64);
+            let next_acc: u64 = match masked {
+                true -> acc,
+                false ->
+                    match acc < outer_count {
+                        true -> acc + 1u64,
+                        false -> acc
+                    }
+            };
+            count_unmasked_symbols_loop(outer_symbols, outer_count, generics, generic_count, params, param_count, bounds, bound_count, idx + 1u64, next_acc)
+        }
+    }
+}
+
+public machine count_kept_scopes_loop(
+    scopes: @[ApplicationScopeEntry],
+    scope_count: u64,
+    signature_symbol: u64,
+    generics: @[u64],
+    generic_count: u64,
+    params: @[u64],
+    param_count: u64,
+    bounds: @[u64],
+    bound_count: u64,
+    idx: u64,
+    acc: u64
+) -> u64
+    requires scope_count <= scopes.length
+    requires generic_count <= generics.length
+    requires param_count <= params.length
+    requires bound_count <= bounds.length
+    requires idx <= scope_count
+    requires acc <= scope_count
+    terminates by scope_count - idx
+{
+    match idx == scope_count {
+        true -> acc,
+        false -> {
+            let entry: ApplicationScopeEntry = scopes[idx];
+            let masked: bool = entry.declaration == signature_symbol || contains_symbol_loop(generics, generic_count, entry.arg_symbol, 0u64)
+                || contains_symbol_loop(params, param_count, entry.arg_symbol, 0u64) || contains_symbol_loop(bounds, bound_count, entry.arg_symbol, 0u64);
+            let next_acc: u64 = match masked {
+                true -> acc,
+                false ->
+                    match acc < scope_count {
+                        true -> acc + 1u64,
+                        false -> acc
+                    }
+            };
+            count_kept_scopes_loop(
+                scopes,
+                scope_count,
+                signature_symbol,
+                generics,
+                generic_count,
+                params,
+                param_count,
+                bounds,
+                bound_count,
+                idx + 1u64,
+                next_acc
+            )
+        }
+    }
+}
+
+public machine count_other_decl_lifetimes_loop(
+    lifetimes: @[LifetimeBinderEntry],
+    count: u64,
+    signature_symbol: u64,
+    idx: u64,
+    acc: u64
+) -> u64
+    requires count <= lifetimes.length
+    requires idx <= count
+    requires acc <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> acc,
+        false -> {
+            let next_acc: u64 = match lifetimes[idx].declaration == signature_symbol {
+                true -> acc,
+                false ->
+                    match acc < count {
+                        true -> acc + 1u64,
+                        false -> acc
+                    }
+            };
+            count_other_decl_lifetimes_loop(lifetimes, count, signature_symbol, idx + 1u64, next_acc)
+        }
+    }
+}
+
+public machine compute_signature_scope(
+    signature_symbol: u64,
+    active_signatures: @[u64],
+    active_count: u64,
+    generics: @[u64],
+    generic_count: u64,
+    params: @[u64],
+    param_count: u64,
+    bounds: @[u64],
+    bound_count: u64,
+    outer_binders: @[u64],
+    outer_binder_count: u64,
+    outer_substitutions: @[u64],
+    outer_sub_count: u64,
+    outer_scopes: @[ApplicationScopeEntry],
+    outer_scope_count: u64,
+    own_lifetime_count: u64,
+    outer_lifetimes: @[LifetimeBinderEntry],
+    outer_lifetime_count: u64,
+    outer_resolved_lifetimes: @[LifetimeBinderEntry],
+    outer_resolved_count: u64
+) -> SignatureScopeSummary
+    requires active_count <= active_signatures.length
+    requires generic_count <= generics.length
+    requires param_count <= params.length
+    requires bound_count <= bounds.length
+    requires outer_binder_count <= outer_binders.length
+    requires outer_sub_count <= outer_substitutions.length
+    requires outer_scope_count <= outer_scopes.length
+    requires outer_lifetime_count <= outer_lifetimes.length
+    requires outer_resolved_count <= outer_resolved_lifetimes.length
+    requires generic_count <= 1024u64
+    requires param_count <= 1024u64
+    requires bound_count <= 1024u64
+    requires own_lifetime_count <= 1024u64
+    requires outer_binder_count <= 1024u64
+    requires outer_lifetime_count <= 1024u64
+{
+    let empty_summary: SignatureScopeSummary = SignatureScopeSummary {
+        status: SCOPE_MISSING_SIGNATURE,
+        own_symbol_count: 0u64,
+        masked_binder_count: 0u64,
+        kept_substitution_count: 0u64,
+        kept_application_scope_count: 0u64,
+        lifetime_binder_count: 0u64,
+        kept_resolved_lifetime_count: 0u64,
+        reused_substitutions: false,
+        reused_scopes: false,
+        reused_lifetimes: false
+    };
+    match signature_symbol == 0u64 {
+        true -> empty_summary,
+        false ->
+            match contains_symbol_loop(active_signatures, active_count, signature_symbol, 0u64) {
+                true ->
+                    SignatureScopeSummary {
+                        status: SCOPE_RECURSIVE_SIGNATURE,
+                        own_symbol_count: 0u64,
+                        masked_binder_count: 0u64,
+                        kept_substitution_count: 0u64,
+                        kept_application_scope_count: 0u64,
+                        lifetime_binder_count: 0u64,
+                        kept_resolved_lifetime_count: 0u64,
+                        reused_substitutions: false,
+                        reused_scopes: false,
+                        reused_lifetimes: false
+                    },
+                false -> {
+                    let all_valid: bool = all_symbols_valid_loop(generics, generic_count, 0u64) && all_symbols_valid_loop(params, param_count, 0u64)
+                        && all_symbols_valid_loop(bounds, bound_count, 0u64);
+                    match all_valid {
+                        false -> empty_summary,
+                        true -> {
+                            let own_total: u64 = generic_count + param_count + bound_count;
+                            let kept_outer_binders: u64 = match own_total == 0u64 {
+                                true -> outer_binder_count,
+                                false ->
+                                    count_unmasked_symbols_loop(
+                                        outer_binders,
+                                        outer_binder_count,
+                                        generics,
+                                        generic_count,
+                                        params,
+                                        param_count,
+                                        bounds,
+                                        bound_count,
+                                        0u64,
+                                        0u64
+                                    )
+                            };
+                            let sub_overlaps: bool = match own_total == 0u64 || outer_sub_count == 0u64 {
+                                true -> false,
+                                false ->
+                                    any_symbol_in_own_loop(
+                                        outer_substitutions,
+                                        outer_sub_count,
+                                        generics,
+                                        generic_count,
+                                        params,
+                                        param_count,
+                                        bounds,
+                                        bound_count,
+                                        0u64
+                                    )
+                            };
+                            let kept_subs: u64 = match sub_overlaps {
+                                false -> outer_sub_count,
+                                true ->
+                                    count_unmasked_symbols_loop(
+                                        outer_substitutions,
+                                        outer_sub_count,
+                                        generics,
+                                        generic_count,
+                                        params,
+                                        param_count,
+                                        bounds,
+                                        bound_count,
+                                        0u64,
+                                        0u64
+                                    )
+                            };
+                            let kept_scopes: u64 = count_kept_scopes_loop(
+                                outer_scopes,
+                                outer_scope_count,
+                                signature_symbol,
+                                generics,
+                                generic_count,
+                                params,
+                                param_count,
+                                bounds,
+                                bound_count,
+                                0u64,
+                                0u64
+                            );
+                            let raw_kept_outer_lifetimes: u64 = count_other_decl_lifetimes_loop(
+                                outer_lifetimes,
+                                outer_lifetime_count,
+                                signature_symbol,
+                                0u64,
+                                0u64
+                            );
+                            let kept_outer_lifetimes: u64 = match raw_kept_outer_lifetimes <= outer_lifetime_count {
+                                true -> raw_kept_outer_lifetimes,
+                                false -> outer_lifetime_count
+                            };
+                            let bounded_outer_binders: u64 = match kept_outer_binders <= outer_binder_count {
+                                true -> kept_outer_binders,
+                                false -> outer_binder_count
+                            };
+                            let kept_resolved: u64 = count_other_decl_lifetimes_loop(
+                                outer_resolved_lifetimes,
+                                outer_resolved_count,
+                                signature_symbol,
+                                0u64,
+                                0u64
+                            );
+                            SignatureScopeSummary {
+                                status: SCOPE_OK,
+                                own_symbol_count: own_total,
+                                masked_binder_count: own_total + bounded_outer_binders,
+                                kept_substitution_count: kept_subs,
+                                kept_application_scope_count: kept_scopes,
+                                lifetime_binder_count: own_lifetime_count + kept_outer_lifetimes,
+                                kept_resolved_lifetime_count: kept_resolved,
+                                reused_substitutions: !sub_overlaps,
+                                reused_scopes: kept_scopes == outer_scope_count,
+                                reused_lifetimes: own_lifetime_count == 0u64 && kept_outer_lifetimes == outer_lifetime_count
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine classify_crash_interface(
+    crash_axis: u8,
+    has_crash_routes: bool
+) -> u8 {
+    match crash_axis == CRASH_AXIS_CLOSED_NONE {
+        true ->
+            match has_crash_routes {
+                false -> CRASH_INTERFACE_NONE,
+                true -> CRASH_INTERFACE_INVALID
+            },
+        false ->
+            match crash_axis == CRASH_AXIS_CLOSED_ROUTES {
+                true ->
+                    match has_crash_routes {
+                        true -> CRASH_INTERFACE_ROUTES,
+                        false -> CRASH_INTERFACE_INVALID
+                    },
+                false ->
+                    match crash_axis == CRASH_AXIS_OPEN {
+                        true ->
+                            match has_crash_routes {
+                                false -> CRASH_INTERFACE_OPEN,
+                                true -> CRASH_INTERFACE_INVALID
+                            },
+                        false -> CRASH_INTERFACE_INVALID
+                    }
+            }
+    }
+}
+
+public machine sort_and_dedup_keys_insert_loop(
+    keys: @mutable [u64],
+    pos: u64
+)
+    requires pos < keys.length
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> {
+        },
+        false -> {
+            let prev: u64 = keys[pos - 1u64];
+            let curr: u64 = keys[pos];
+            match prev > curr {
+                true -> {
+                    keys[pos - 1u64] = curr;
+                    keys[pos] = prev;
+                    sort_and_dedup_keys_insert_loop(keys, pos - 1u64)
+                },
+                false -> {
+                }
+            }
+        }
+    }
+}
+
+public machine sort_keys_loop(
+    keys: @mutable [u64],
+    count: u64,
+    idx: u64
+)
+    requires count <= keys.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> {
+        },
+        false -> {
+            sort_and_dedup_keys_insert_loop(keys, idx);
+            sort_keys_loop(keys, count, idx + 1u64)
+        }
+    }
+}
+
+public machine dedup_sorted_keys_loop(
+    keys: @mutable [u64],
+    count: u64,
+    read_idx: u64,
+    write_idx: u64
+) -> u64
+    requires count <= keys.length
+    requires read_idx <= count
+    requires write_idx <= count
+    requires write_idx > 0u64
+    terminates by count - read_idx
+{
+    match read_idx == count {
+        true -> write_idx,
+        false -> {
+            let val: u64 = keys[read_idx];
+            let prev: u64 = keys[write_idx - 1u64];
+            match val == prev {
+                true -> dedup_sorted_keys_loop(keys, count, read_idx + 1u64, write_idx),
+                false ->
+                    match write_idx < count {
+                        true -> {
+                            keys[write_idx] = val;
+                            dedup_sorted_keys_loop(keys, count, read_idx + 1u64, write_idx + 1u64)
+                        },
+                        false -> write_idx
+                    }
+            }
+        }
+    }
+}
+
+public machine canonicalize_contract_keys(
+    keys: @mutable [u64],
+    count: u64
+) -> u64
+    requires count <= keys.length
+{
+    match count <= 1u64 {
+        true -> count,
+        false -> {
+            sort_keys_loop(keys, count, 1u64);
+            dedup_sorted_keys_loop(keys, count, 1u64, 1u64)
+        }
+    }
+}

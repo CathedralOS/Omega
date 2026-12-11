@@ -1,0 +1,178 @@
+use signature_scope_masking.omg as ssm;
+use proposition_and_machine_value.omg as pmv;
+
+public trait RuntimeCallableIdentityTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_signature_scope_masking_and_contract_keys()
+    satisfies RuntimeCallableIdentityTests::run
+    crashes? Trap
+{
+    let active: [u64; 2] = [10u64, 20u64];
+    let generics: [u64; 2] = [100u64, 101u64];
+    let params: [u64; 1] = [200u64];
+    let bounds: [u64; 1] = [300u64];
+    let outer_binders: [u64; 3] = [100u64, 400u64, 500u64];
+    let outer_subs: [u64; 2] = [400u64, 500u64];
+    let outer_scopes: [|ssm|::ApplicationScopeEntry; 2] = [
+        |ssm|::ApplicationScopeEntry { declaration: 30u64, arg_symbol: 999u64, arg_target: 1u64 },
+        |ssm|::ApplicationScopeEntry { declaration: 40u64, arg_symbol: 400u64, arg_target: 2u64 }
+    ];
+    let outer_lifetimes: [|ssm|::LifetimeBinderEntry; 2] = [
+        |ssm|::LifetimeBinderEntry {
+            declaration: 40u64,
+            declared_ordinal: 0u64,
+            canonical_ordinal: 0u64
+        },
+        |ssm|::LifetimeBinderEntry {
+            declaration: 30u64,
+            declared_ordinal: 0u64,
+            canonical_ordinal: 1u64
+        }
+    ];
+
+    let recursive: |ssm|::SignatureScopeSummary = |ssm|::compute_signature_scope(
+        20u64,
+        @active[..],
+        2u64,
+        @generics[..],
+        2u64,
+        @params[..],
+        1u64,
+        @bounds[..],
+        1u64,
+        @outer_binders[..],
+        3u64,
+        @outer_subs[..],
+        2u64,
+        @outer_scopes[..],
+        2u64,
+        1u64,
+        @outer_lifetimes[..],
+        2u64,
+        @outer_lifetimes[..],
+        2u64
+    );
+    require_true(recursive.status == |ssm|::SCOPE_RECURSIVE_SIGNATURE);
+
+    let scoped: |ssm|::SignatureScopeSummary = |ssm|::compute_signature_scope(
+        30u64,
+        @active[..],
+        2u64,
+        @generics[..],
+        2u64,
+        @params[..],
+        1u64,
+        @bounds[..],
+        1u64,
+        @outer_binders[..],
+        3u64,
+        @outer_subs[..],
+        2u64,
+        @outer_scopes[..],
+        2u64,
+        0u64,
+        @outer_lifetimes[..],
+        2u64,
+        @outer_lifetimes[..],
+        2u64
+    );
+    require_true(scoped.status == |ssm|::SCOPE_OK);
+    require_true(scoped.own_symbol_count == 4u64);
+    require_true(scoped.masked_binder_count == 6u64);
+    require_true(scoped.kept_substitution_count == 2u64);
+    require_true(scoped.reused_substitutions);
+    require_true(scoped.kept_application_scope_count == 1u64);
+    require_true(!scoped.reused_scopes);
+    require_true(scoped.lifetime_binder_count == 1u64);
+    require_true(scoped.kept_resolved_lifetime_count == 1u64);
+    require_true(!scoped.reused_lifetimes);
+
+    let next_lt: u64 = |ssm|::max_lifetime_ordinal_loop(@outer_lifetimes[..], 2u64, 0u64, false, 0u64);
+    require_true(next_lt == 2u64);
+
+    require_true(|ssm|::classify_crash_interface(|ssm|::CRASH_AXIS_CLOSED_NONE, false) == |ssm|::CRASH_INTERFACE_NONE);
+    require_true(|ssm|::classify_crash_interface(|ssm|::CRASH_AXIS_CLOSED_ROUTES, true) == |ssm|::CRASH_INTERFACE_ROUTES);
+    require_true(|ssm|::classify_crash_interface(|ssm|::CRASH_AXIS_OPEN, false) == |ssm|::CRASH_INTERFACE_OPEN);
+    require_true(|ssm|::classify_crash_interface(|ssm|::CRASH_AXIS_OPEN, true) == |ssm|::CRASH_INTERFACE_INVALID);
+
+    mutable keys: [u64; 5] = [40u64, 10u64, 30u64, 10u64, 40u64];
+    let unique: u64 = |ssm|::canonicalize_contract_keys(@mutable keys[..], 5u64);
+    require_true(unique == 3u64);
+    require_true(keys[0u64] == 10u64);
+    require_true(keys[1u64] == 30u64);
+    require_true(keys[2u64] == 40u64);
+}
+
+public machine test_proposition_reach_and_machine_value_lookup()
+    satisfies RuntimeCallableIdentityTests::run
+    crashes? Trap
+{
+    let active_props: [u64; 1] = [77u64];
+    let formals: [u8; 2] = [|pmv|::PROP_BINDER_TYPE, |pmv|::PROP_BINDER_CONST];
+    let actual_ok: [u8; 2] = [|pmv|::PROP_BINDER_TYPE, |pmv|::PROP_BINDER_CONST];
+    let actual_bad: [u8; 2] = [|pmv|::PROP_BINDER_TYPE, |pmv|::PROP_BINDER_MACHINE];
+
+    require_true(|pmv|::check_proposition_endpoint(77u64, @active_props[..], 1u64, true, @formals[..], 2u64, @actual_ok[..], 2u64, 1u64, 1u64) == |pmv|::PROP_UNRESOLVED_FACT);
+    require_true(|pmv|::check_proposition_endpoint(88u64, @active_props[..], 1u64, true, @formals[..], 2u64, @actual_bad[..], 2u64, 1u64, 1u64) == |pmv|::PROP_UNRESOLVED_STATIC_CONTRACT);
+    require_true(|pmv|::check_proposition_endpoint(88u64, @active_props[..], 1u64, true, @formals[..], 2u64, @actual_ok[..], 2u64, 1u64, 2u64) == |pmv|::PROP_UNRESOLVED_FACT);
+    require_true(|pmv|::check_proposition_endpoint(88u64, @active_props[..], 1u64, true, @formals[..], 2u64, @actual_ok[..], 2u64, 1u64, 1u64) == |pmv|::PROP_OK);
+
+    let reach_rows: [|pmv|::ReachRowNode; 3] = [
+        |pmv|::ReachRowNode { row_id: 1u64, abstract_bound: 2u64, service_count: 1u64 },
+        |pmv|::ReachRowNode { row_id: 2u64, abstract_bound: 0u64, service_count: 2u64 },
+        |pmv|::ReachRowNode { row_id: 3u64, abstract_bound: 3u64, service_count: 0u64 }
+    ];
+    mutable visited: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let bound_res: |pmv|::ReachResolution = |pmv|::resolve_reach_chain_loop(@reach_rows[..], 3u64, @mutable visited[..], 4u64, 1u64, 0u64, false, false);
+    require_true(bound_res.ceiling == |pmv|::REACH_CEILING_INSTALLATION_BOUND);
+    require_true(bound_res.terminal_row == 2u64);
+    require_true(bound_res.chain_hops == 1u64);
+
+    let cyclic_res: |pmv|::ReachResolution = |pmv|::resolve_reach_chain_loop(@reach_rows[..], 3u64, @mutable visited[..], 4u64, 3u64, 0u64, false, false);
+    require_true(cyclic_res.ceiling == |pmv|::REACH_CEILING_UNRESOLVED);
+
+    let app_rows: [|pmv|::StaticMachineAppRow; 2] = [
+        |pmv|::StaticMachineAppRow {
+            valid: true,
+            binding_declaration: 500u64,
+            registration_operation: 501u64,
+            binding_count: 3u64
+        },
+        |pmv|::StaticMachineAppRow {
+            valid: false,
+            binding_declaration: 0u64,
+            registration_operation: 0u64,
+            binding_count: 0u64
+        }
+    ];
+    let mv_ok: |pmv|::MachineValueSummary = |pmv|::resolve_machine_value_indexed(11u64, 1u64, @app_rows[..], 2u64, 22u64, 33u64);
+    require_true(mv_ok.status == |pmv|::MACHINE_VAL_OK);
+    require_true(mv_ok.binding_declaration == 500u64);
+    require_true(mv_ok.registration_operation == 501u64);
+    require_true(mv_ok.binding_count == 3u64);
+    require_true(mv_ok.has_conformance && mv_ok.has_requirement);
+
+    let mv_bad_conf: |pmv|::MachineValueSummary = |pmv|::resolve_machine_value_indexed(11u64, 1u64, @app_rows[..], 2u64, 22u64, 0u64);
+    require_true(mv_bad_conf.status == |pmv|::MACHINE_VAL_UNRESOLVED_STATIC);
+
+    let mv_bad_app: |pmv|::MachineValueSummary = |pmv|::resolve_machine_value_indexed(11u64, 2u64, @app_rows[..], 2u64, 0u64, 0u64);
+    require_true(mv_bad_app.status == |pmv|::MACHINE_VAL_UNRESOLVED_STATIC);
+}
