@@ -95,6 +95,26 @@ const SAVED_GPRS: [u8; 15] = [0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
 // `[rax, rbx, rcx, rdx, rsi, rdi, rbp, r8, r9, r10, r11, r12, r13, r14, r15]`.
 const ARRIVAL_FRAME_GPRS: [u8; 15] = [0, 3, 1, 2, 6, 7, 5, 8, 9, 10, 11, 12, 13, 14, 15];
 
+const fn arrival_frame_saved_byte_offsets() -> [u32; 15] {
+    let mut offsets = [0u32; 15];
+    let mut frame_index = 0;
+    while frame_index < ARRIVAL_FRAME_GPRS.len() {
+        let hw_register = ARRIVAL_FRAME_GPRS[frame_index];
+        let mut push_index = 0;
+        while push_index < SAVED_GPRS.len() {
+            if SAVED_GPRS[push_index] == hw_register {
+                offsets[frame_index] = ((SAVED_GPRS.len() - 1 - push_index) * 8) as u32;
+                break;
+            }
+            push_index += 1;
+        }
+        frame_index += 1;
+    }
+    offsets
+}
+
+const ARRIVAL_FRAME_SAVED_BYTE_OFFSETS: [u32; 15] = arrival_frame_saved_byte_offsets();
+
 fn select_entry_protocol(request: &NativeEntryBridgeRequest) -> Result<EntryProtocol, Error> {
     match (
         request.target.architecture,
@@ -311,7 +331,12 @@ pub fn plan_native_entry_bridge(
         return Err(Error::IncompatiblePlan);
     }
     let mut transports = Vec::with_capacity(internal.parameters.len());
-    let mut used_inbound = Vec::with_capacity(inbound.parameters.len());
+    let mut used_inbound_inline = 0u64;
+    let mut used_inbound_extra = if inbound.parameters.len() > 64 {
+        vec![0u64; inbound.parameters.len().div_ceil(64)]
+    } else {
+        Vec::new()
+    };
     let mut cursor = u32::from(internal.shadow_bytes);
     let mut aligned_homes = Vec::new();
     for (destination, (_, parameter)) in internal.parameters.iter().zip(request.parameters.iter()) {
@@ -321,10 +346,20 @@ pub fn plan_native_entry_bridge(
             .parameters
             .get(ordinal)
             .ok_or(Error::InvalidParameterJoin)?;
-        if used_inbound.contains(&ordinal) {
-            return Err(Error::InvalidParameterJoin);
+        if used_inbound_extra.is_empty() {
+            let bit = 1u64 << ordinal;
+            if (used_inbound_inline & bit) != 0 {
+                return Err(Error::InvalidParameterJoin);
+            }
+            used_inbound_inline |= bit;
+        } else {
+            let word = &mut used_inbound_extra[ordinal / 64];
+            let bit = 1u64 << (ordinal % 64);
+            if (*word & bit) != 0 {
+                return Err(Error::InvalidParameterJoin);
+            }
+            *word |= bit;
         }
-        used_inbound.push(ordinal);
         let transport = value_transport(source, destination, parameter.scalar_codec)?;
         if let ValueStorage::Indirect {
             copy_offset: Some(offset),
@@ -378,36 +413,70 @@ pub fn plan_native_entry_bridge(
         }
         (Some(_), None) | (None, Some(_)) => return Err(Error::UnsupportedValueTransport),
     };
-    let occupied = |register| {
-        transports.iter().chain(result.iter()).any(|transport| {
-            transport.source.pieces().iter().chain(transport.destination.pieces()).any(|piece|
-                matches!(piece.location, WordLocation::Register(candidate) if candidate == register))
-        })
+    let occupied_registers = if transports.is_empty() && result.is_none() {
+        RegisterSet::default()
+    } else {
+        RegisterSet::new(
+            transports
+                .iter()
+                .chain(result.iter())
+                .flat_map(|transport| {
+                    transport
+                        .source
+                        .pieces()
+                        .iter()
+                        .chain(transport.destination.pieces())
+                })
+                .filter_map(|piece| match piece.location {
+                    WordLocation::Register(register) => Some(register),
+                    WordLocation::Stack(_) => None,
+                }),
+        )
     };
     let candidates = entry_bridge_scratch_candidates(request.target.architecture)
         .ok_or(Error::UnsupportedValueTransport)?;
-    let volatile = |register| inbound.ordinary_clobbers.contains(register);
-    let mut scratch = candidates
-        .iter()
-        .copied()
-        .filter(|register| volatile(*register) && !occupied(*register))
-        .chain(
-            candidates
-                .iter()
-                .copied()
-                .filter(|register| !volatile(*register) && !occupied(*register)),
-        );
-    let scratch_register = scratch.next().ok_or(Error::NoUnoccupiedScratch)?;
     let indirect = transports
         .iter()
         .chain(result.iter())
         .any(|transport| transport.source.is_indirect() || transport.destination.is_indirect());
-    let address_scratch =
-        if requires_distinct_address_scratch(request.target.architecture) || indirect {
-            scratch.next().ok_or(Error::NoUnoccupiedScratch)?
+    let need_distinct_address =
+        requires_distinct_address_scratch(request.target.architecture) || indirect;
+    let mut volatile_scratch = [None; 2];
+    let mut non_volatile_scratch = [None; 2];
+    for &register in candidates {
+        if occupied_registers.contains(register) {
+            continue;
+        }
+        let target = if inbound.ordinary_clobbers.contains(register) {
+            &mut volatile_scratch
         } else {
-            scratch_register
+            &mut non_volatile_scratch
         };
+        if target[0].is_none() {
+            target[0] = Some(register);
+        } else if target[1].is_none() {
+            target[1] = Some(register);
+        }
+        if volatile_scratch[0].is_some()
+            && (!need_distinct_address || volatile_scratch[1].is_some())
+        {
+            break;
+        }
+    }
+    let mut scratch = [
+        volatile_scratch[0],
+        volatile_scratch[1],
+        non_volatile_scratch[0],
+        non_volatile_scratch[1],
+    ]
+    .into_iter()
+    .flatten();
+    let scratch_register = scratch.next().ok_or(Error::NoUnoccupiedScratch)?;
+    let address_scratch = if need_distinct_address {
+        scratch.next().ok_or(Error::NoUnoccupiedScratch)?
+    } else {
+        scratch_register
+    };
     let model = match request.target.architecture {
         Architecture::Aarch64 => target_aarch64::validated_aarch64_physical_register_model(),
         Architecture::X86_64 => target_x86_64::validated_x86_64_physical_register_model(),
@@ -851,16 +920,10 @@ pub fn plan_installed_interrupt_entry_bridge(
     // frame: `[rax, rbx, rcx, rdx, rsi, rdi, rbp, r8..r15, error_code, rip,
     // cs, rflags, rsp, ss]`. Never copy `[IST_TOP - 56]` (`root_ptr`) into
     // `arrival_frame` and never overwrite `[IST_TOP - 56]`.
-    for (frame_index, hw_register) in ARRIVAL_FRAME_GPRS.into_iter().enumerate() {
-        let push_index = SAVED_GPRS
-            .iter()
-            .position(|&candidate| candidate == hw_register)
-            .ok_or(Error::InvalidInstalledInterruptGeometry)?;
+    for (frame_index, saved_byte_offset) in ARRIVAL_FRAME_SAVED_BYTE_OFFSETS.into_iter().enumerate()
+    {
         let saved_offset = local_bytes
-            .checked_add(
-                u32::try_from((SAVED_GPRS.len() - 1 - push_index) * 8)
-                    .map_err(|_| Error::FrameOverflow)?,
-            )
+            .checked_add(saved_byte_offset)
             .ok_or(Error::FrameOverflow)?;
         let dest_offset = arrival_frame
             .checked_add(u32::try_from(frame_index * 8).map_err(|_| Error::FrameOverflow)?)
@@ -1109,3 +1172,22 @@ fn halt(bytes: &mut AdapterInstructions) {
 
 #[cfg(test)]
 mod value_tests;
+
+#[cfg(test)]
+mod table_tests {
+    use super::*;
+
+    #[test]
+    fn arrival_frame_saved_offsets_match_saved_gpr_positions() {
+        for (frame_index, hw_register) in ARRIVAL_FRAME_GPRS.into_iter().enumerate() {
+            let push_index = SAVED_GPRS
+                .iter()
+                .position(|&candidate| candidate == hw_register)
+                .expect("every arrival GPR is pushed");
+            assert_eq!(
+                ARRIVAL_FRAME_SAVED_BYTE_OFFSETS[frame_index],
+                ((SAVED_GPRS.len() - 1 - push_index) * 8) as u32
+            );
+        }
+    }
+}
