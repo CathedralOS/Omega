@@ -284,7 +284,9 @@ impl TerminalExecution<'_> {
             &vacated_path,
             &mut value.projected_qualifications,
         );
-        value.projected_qualifications.sort();
+        if !value.projected_qualifications.is_sorted() {
+            value.projected_qualifications.sort();
+        }
         storage.validate_projected_memberships(self, &value, &result.projected_qualifications)?;
         let selected = |region: &terminal_psi::StructuralAffineDiscard| {
             storage.case_at_projection(self, &value, &region.path)

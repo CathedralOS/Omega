@@ -145,3 +145,55 @@ public machine prepare_view_admission(
         }
     }
 }
+
+public data ProjectedClaimRow [copy] {
+    claim_id: u64;
+    path_tag: u64;
+}
+
+public data CompletionReceiptRow [copy] {
+    argument_index: u32;
+    claim_id: u64;
+    path_tag: u64;
+}
+
+machine receipts_match_projected_step(
+    projected_claims: @[ProjectedClaimRow],
+    supplied_receipts: @[CompletionReceiptRow],
+    entry_count: u64,
+    entry_index: u64
+) -> bool
+    requires entry_count <= projected_claims.length
+    requires entry_count <= supplied_receipts.length
+    requires entry_index <= entry_count
+    terminates by entry_count - entry_index
+{
+    transition (entry_index >= entry_count) {
+        true -> true,
+        false -> {
+            let expected_claim: ProjectedClaimRow = projected_claims[entry_index];
+            let supplied_receipt: CompletionReceiptRow = supplied_receipts[entry_index];
+            transition (supplied_receipt.argument_index != 1u32 || supplied_receipt.claim_id != expected_claim.claim_id || supplied_receipt.path_tag != expected_claim.path_tag) {
+                true -> false,
+                false -> receipts_match_projected_step(projected_claims, supplied_receipts, entry_count, entry_index + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors the zero-alloc lockstep fast path in `validate_replacement_receipts`
+// (`source-rust/subsystems/interpreter/memory/providers/resident/structural_custody.rs`).
+public machine validate_replacement_receipts_sorted(
+    projected_claims: @[ProjectedClaimRow],
+    projected_count: u64,
+    supplied_receipts: @[CompletionReceiptRow],
+    supplied_count: u64
+) -> bool
+    requires projected_count <= projected_claims.length
+    requires supplied_count <= supplied_receipts.length
+{
+    transition (projected_count != supplied_count) {
+        true -> false,
+        false -> receipts_match_projected_step(projected_claims, supplied_receipts, projected_count, 0u64)
+    }
+}

@@ -123,8 +123,9 @@ impl TerminalExecution<'_> {
             .map(|claim| claim.path.as_slice());
         let affine = self
             .live_affine_frontier
-            .iter()
-            .filter(|entry| entry.place == place && entry.path.starts_with(prefix))
+            .range(crate::engine::custody::frontier_place_start(place)..)
+            .take_while(|entry| entry.place == place)
+            .filter(|entry| entry.path.starts_with(prefix))
             .map(|entry| entry.path.as_slice());
         crate::engine::custody::exclude_linear_regions(
             &types,

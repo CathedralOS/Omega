@@ -160,10 +160,7 @@ impl TerminalExecution<'_> {
                 || (!result.claims.is_empty()
                     && result.multiplicity != StructuralMultiplicity::Linear)
                 || self.structural_values.contains_key(&result.place)
-                || self
-                    .live_affine_frontier
-                    .iter()
-                    .any(|value| value.place == result.place)
+                || self.live_affine_discard_at(result.place).is_some()
             {
                 return Err(malformed());
             }
