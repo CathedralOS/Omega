@@ -1,0 +1,288 @@
+use correspondence.omg as cor;
+use layouts.omg as lay;
+
+public data Trap {}
+
+public trait Stage05SourceLayoutsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_layout_plan_and_dense_structural_lookup()
+    satisfies Stage05SourceLayoutsTests::run
+    crashes? Trap
+{
+    let plans: [|cor|::LayoutPlanEntry; 3] = [
+        |cor|::LayoutPlanEntry { identity: 10u64, plan_index: 2u64 },
+        |cor|::LayoutPlanEntry { identity: 30u64, plan_index: 0u64 },
+        |cor|::LayoutPlanEntry { identity: 50u64, plan_index: 1u64 }
+    ];
+    assert_eq_u64(|cor|::lookup_layout_plan(@plans[0u64..0u64], 30u64), |cor|::NOT_FOUND);
+    assert_eq_u64(|cor|::lookup_layout_plan(@plans[..], 30u64), 0u64);
+    assert_eq_u64(|cor|::lookup_layout_plan(@plans[..], 50u64), 1u64);
+    assert_eq_u64(|cor|::lookup_layout_plan(@plans[..], 40u64), |cor|::NOT_FOUND);
+
+    // Dense 1-based structural_types hits O(1) fast path.
+    let dense_rows: [|cor|::StructuralTypeRow; 2] = [
+        |cor|::StructuralTypeRow {
+            record_id: 1u64,
+            declaration_identity: 0u64,
+            case_count: 0u64,
+            field_start: 0u64,
+            field_len: 1u64
+        },
+        |cor|::StructuralTypeRow {
+            record_id: 2u64,
+            declaration_identity: 0u64,
+            case_count: 0u64,
+            field_start: 1u64,
+            field_len: 1u64
+        }
+    ];
+    let hit: |cor|::StructuralLookup = |cor|::lookup_structural_type(@dense_rows[..], 2u64);
+    assert_eq_u64(hit.position, 1u64);
+    assert_true(hit.dense_hit);
+
+    // Sparse structural_types falls back cleanly to binary search.
+    let sparse_rows: [|cor|::StructuralTypeRow; 2] = [
+        |cor|::StructuralTypeRow {
+            record_id: 10u64,
+            declaration_identity: 0u64,
+            case_count: 0u64,
+            field_start: 0u64,
+            field_len: 0u64
+        },
+        |cor|::StructuralTypeRow {
+            record_id: 25u64,
+            declaration_identity: 0u64,
+            case_count: 0u64,
+            field_start: 0u64,
+            field_len: 0u64
+        }
+    ];
+    let fb: |cor|::StructuralLookup = |cor|::lookup_structural_type(@sparse_rows[..], 25u64);
+    assert_eq_u64(fb.position, 1u64);
+    assert_true(!fb.dense_hit);
+}
+
+public machine test_publish_source_declarations_fast_paths_and_refusals()
+    satisfies Stage05SourceLayoutsTests::run
+    crashes? Trap
+{
+    let src_recs: [|cor|::SourceRecordSpec; 2] = [
+        |cor|::SourceRecordSpec {
+            record_id: 1u64,
+            declaration_identity: 101u64,
+            case_count: 0u64,
+            field_start: 0u64,
+            field_len: 1u64
+        },
+        |cor|::SourceRecordSpec {
+            record_id: 2u64,
+            declaration_identity: 102u64,
+            case_count: 0u64,
+            field_start: 1u64,
+            field_len: 2u64
+        }
+    ];
+    let src_fields: [|cor|::SourceFieldSpec; 3] = [
+        |cor|::SourceFieldSpec { field_id: 1u64, declaration_identity: 501u64 },
+        |cor|::SourceFieldSpec { field_id: 2u64, declaration_identity: 502u64 },
+        |cor|::SourceFieldSpec { field_id: 3u64, declaration_identity: 503u64 }
+    ];
+    mutable mod_types: [|cor|::StructuralTypeRow; 2] = [
+        |cor|::StructuralTypeRow {
+            record_id: 1u64,
+            declaration_identity: 0u64,
+            case_count: 0u64,
+            field_start: 0u64,
+            field_len: 1u64
+        },
+        |cor|::StructuralTypeRow {
+            record_id: 2u64,
+            declaration_identity: 0u64,
+            case_count: 0u64,
+            field_start: 1u64,
+            field_len: 2u64
+        }
+    ];
+    mutable mod_fields: [|cor|::StructuralFieldRow; 3] = [
+        |cor|::StructuralFieldRow { field_id: 1u64, declaration_identity: 0u64 },
+        |cor|::StructuralFieldRow { field_id: 3u64, declaration_identity: 0u64 },
+        |cor|::StructuralFieldRow { field_id: 2u64, declaration_identity: 0u64 }
+    ];
+
+    // Empty records fast path skips work completely.
+    let empty_res: |cor|::PublishDeclResult = |cor|::publish_source_declarations(
+        @src_recs[0u64..0u64],
+        @src_fields[..],
+        @mutable mod_types[..],
+        @mutable mod_fields[..]
+    );
+    assert_eq_u64(empty_res.status, |cor|::STATUS_OK);
+    assert_true(empty_res.skipped_empty);
+
+    // Positive publication publishes both records and all 3 fields via O(1) dense probes.
+    let ok_res: |cor|::PublishDeclResult = |cor|::publish_source_declarations(@src_recs[..], @src_fields[..], @mutable mod_types[..], @mutable mod_fields[..]);
+    assert_eq_u64(ok_res.status, |cor|::STATUS_OK);
+    assert_eq_u64(ok_res.published_records, 2u64);
+    assert_eq_u64(ok_res.dense_hits, 2u64);
+    assert_eq_u64(mod_types[0u64].declaration_identity, 101u64);
+    assert_eq_u64(mod_types[1u64].declaration_identity, 102u64);
+    assert_eq_u64(mod_fields[0u64].declaration_identity, 501u64);
+    assert_eq_u64(mod_fields[1u64].declaration_identity, 503u64);
+    assert_eq_u64(mod_fields[2u64].declaration_identity, 502u64);
+
+    // Negative twin: re-publishing already-published declarations refuses as MALFORMED.
+    let dup_res: |cor|::PublishDeclResult = |cor|::publish_source_declarations(@src_recs[..], @src_fields[..], @mutable mod_types[..], @mutable mod_fields[..]);
+    assert_eq_u64(dup_res.status, |cor|::STATUS_MALFORMED);
+}
+
+public machine test_publish_record_layouts_lazy_schemas_and_monotonic_ids()
+    satisfies Stage05SourceLayoutsTests::run
+    crashes? Trap
+{
+    let plans: [|lay|::SortedPlanKey; 1] = [|lay|::SortedPlanKey { identity: 500u64, data_symbol: 10u64, semantic_identity: 700u64 }];
+    let schemas: [|lay|::SortedSchemaEntry; 2] = [
+        |lay|::SortedSchemaEntry { semantic_identity: 700u64, schema_record_id: 9u64 },
+        |lay|::SortedSchemaEntry { semantic_identity: 800u64, schema_record_id: 10u64 }
+    ];
+    let zero_out: |lay|::LayoutApplicationOut = |lay|::LayoutApplicationOut {
+        app_id: 0u64,
+        record_id: 0u64,
+        schema_record_id: 0u64,
+        new_shape_kind: 0u64
+    };
+    mutable out_apps: [|lay|::LayoutApplicationOut; 4] = [zero_out, zero_out, zero_out, zero_out];
+
+    // Authored-layout-only candidate preserves native layout without building schemas index.
+    let authored_only: [|lay|::LayoutCandidate; 1] = [|lay|::LayoutCandidate { record_id: 1u64, has_old_native: true, has_storage_application: false, storage_identity: 0u64, semantic_identity: 0u64, declaration_symbol: 10u64, data_symbol: 10u64, shape_kind: |lay|::SHAPE_RECORD }];
+    let auth_res: |lay|::PublishLayoutsOutcome = |lay|::publish_record_layouts(
+        @plans[0u64..0u64],
+        true,
+        @authored_only[..],
+        @schemas[..],
+        @mutable out_apps[..]
+    );
+    assert_eq_u64(auth_res.status, |lay|::STATUS_OK);
+    assert_eq_u64(auth_res.preserved_native_count, 1u64);
+    assert_eq_u64(auth_res.application_count, 0u64);
+    assert_true(!auth_res.built_schemas_index);
+
+    // Storage-applied record + sum produce monotonically increasing app_ids 1 and 2.
+    let applied: [|lay|::LayoutCandidate; 2] = [
+        |lay|::LayoutCandidate {
+            record_id: 2u64,
+            has_old_native: true,
+            has_storage_application: true,
+            storage_identity: 500u64,
+            semantic_identity: 700u64,
+            declaration_symbol: 10u64,
+            data_symbol: 10u64,
+            shape_kind: |lay|::SHAPE_RECORD
+        },
+        |lay|::LayoutCandidate {
+            record_id: 3u64,
+            has_old_native: false,
+            has_storage_application: true,
+            storage_identity: 501u64,
+            semantic_identity: 800u64,
+            declaration_symbol: 11u64,
+            data_symbol: 11u64,
+            shape_kind: |lay|::SHAPE_SUM
+        }
+    ];
+    let app_res: |lay|::PublishLayoutsOutcome = |lay|::publish_record_layouts(@plans[..], true, @applied[..], @schemas[..], @mutable out_apps[..]);
+    assert_eq_u64(app_res.status, |lay|::STATUS_OK);
+    assert_eq_u64(app_res.application_count, 2u64);
+    assert_true(app_res.built_schemas_index);
+    assert_eq_u64(out_apps[0u64].app_id, 1u64);
+    assert_eq_u64(out_apps[0u64].new_shape_kind, |lay|::SHAPE_TARGET_RECORD);
+    assert_eq_u64(out_apps[1u64].app_id, 2u64);
+    assert_eq_u64(out_apps[1u64].new_shape_kind, |lay|::SHAPE_TARGET_SUM);
+
+    // Negative twin: duplicate plan keys refuse as MALFORMED.
+    let dup_plans: [|lay|::SortedPlanKey; 2] = [plans[0u64], plans[0u64]];
+    let bad_dup: |lay|::PublishLayoutsOutcome = |lay|::publish_record_layouts(@dup_plans[..], true, @applied[..], @schemas[..], @mutable out_apps[..]);
+    assert_eq_u64(bad_dup.status, |lay|::STATUS_MALFORMED);
+}
+
+public machine test_target_geometry_receipts_and_sum_report_skip()
+    satisfies Stage05SourceLayoutsTests::run
+    crashes? Trap
+{
+    let inputs: [|lay|::TargetFactsRow; 2] = [
+        |lay|::TargetFactsRow {
+            target_id: 1u64,
+            pointer_size: 8u64,
+            pointer_alignment: 8u64,
+            case_tag_size: 4u64,
+            case_tag_alignment: 4u64,
+            little_endian: true
+        },
+        |lay|::TargetFactsRow {
+            target_id: 2u64,
+            pointer_size: 4u64,
+            pointer_alignment: 4u64,
+            case_tag_size: 4u64,
+            case_tag_alignment: 4u64,
+            little_endian: true
+        }
+    ];
+    // Record type emits 2 realizations and 2 native layout reports.
+    let rec_geom: |lay|::TargetGeometryOutcome = |lay|::validate_target_geometry(@inputs[..], @inputs[..], false);
+    assert_eq_u64(rec_geom.status, |lay|::STATUS_OK);
+    assert_eq_u64(rec_geom.realization_count, 2u64);
+    assert_eq_u64(rec_geom.report_count, 2u64);
+
+    // Sum type emits 2 realizations and skips native layout reports (report_count == 0).
+    let sum_geom: |lay|::TargetGeometryOutcome = |lay|::validate_target_geometry(@inputs[..], @inputs[..], true);
+    assert_eq_u64(sum_geom.status, |lay|::STATUS_OK);
+    assert_eq_u64(sum_geom.realization_count, 2u64);
+    assert_eq_u64(sum_geom.report_count, 0u64);
+
+    // Negative twin: tampered producing target facts refuses as MALFORMED.
+    let tampered: [|lay|::TargetFactsRow; 2] = [
+        inputs[0u64],
+        |lay|::TargetFactsRow {
+            target_id: 2u64,
+            pointer_size: 8u64,
+            pointer_alignment: 4u64,
+            case_tag_size: 4u64,
+            case_tag_alignment: 4u64,
+            little_endian: true
+        }
+    ];
+    let bad_geom: |lay|::TargetGeometryOutcome = |lay|::validate_target_geometry(@inputs[..], @tampered[..], false);
+    assert_eq_u64(bad_geom.status, |lay|::STATUS_MALFORMED);
+}
