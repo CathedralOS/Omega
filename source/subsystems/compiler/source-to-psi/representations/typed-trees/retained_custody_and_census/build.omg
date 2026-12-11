@@ -1,0 +1,8 @@
+use retained_custody_and_census_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_retained_custody_and_census" };
+    _ = builder.tests.group::<|tests|::RetainedCustodyAndCensusTests::run>();
+}

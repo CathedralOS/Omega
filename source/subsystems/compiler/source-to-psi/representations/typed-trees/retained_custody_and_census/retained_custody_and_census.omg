@@ -1,0 +1,250 @@
+// 1:1 port of core invariants from:
+// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/definitions/trait_definition/retained_custody.rs`
+// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/definitions/product_operand/occurrences.rs`
+//
+// Covers outbound boundary retained-custody checking (`wiki/spec/build/foreign_storage.md`:
+// a boundary requirement cannot turn a borrowed input's content-bearing domain into an owned
+// result unless an owned input supplies that domain or the result's lifetime ties to a borrow)
+// and O(|visited|) chained-slot multi-page expression deduplication with sparse head reset.
+
+public const CUSTODY_OK: u8 = 0u8;
+public const CUSTODY_ERR_BORROWED_INTO_OWNED: u8 = 1u8;
+
+public const NO_LIFETIME: u32 = 0u32;
+public const NO_DOMAIN: u32 = 0u32;
+
+public data CustodyInputRow [copy] {
+    borrowed: bool;
+    lifetime_id: u32;
+    has_content_domain: bool;
+    owned_domain_id: u32;
+}
+
+public data CustodyOutputRow [copy] {
+    domain_id: u32;
+    carrier_is_reference: bool;
+    carrier_lifetime_id: u32;
+}
+
+public data ExprHandleKey [copy] {
+    arena_index: u32;
+    generation: u32;
+}
+
+public data VisitedChainNode [copy] {
+    handle: ExprHandleKey;
+    prev_link: u64;
+}
+
+public data CensusVisitResult [copy] {
+    is_new: bool;
+    visited_len: u64;
+}
+
+// 1:1 port of `TypedTrees::check_requirement_custody`:
+// returns `CUSTODY_OK` when:
+// - no borrowed input carries a content-bearing domain, or
+// - there are no content-bearing outputs, or
+// - every content-bearing output is backed by an owned input carrying the same domain,
+//   is itself a reference carrier, or carries a lifetime matching a borrowed input.
+// Otherwise fails closed with `CUSTODY_ERR_BORROWED_INTO_OWNED`.
+public machine check_outbound_custody(
+    is_boundary: bool,
+    inputs: @[CustodyInputRow],
+    outputs: @[CustodyOutputRow]
+) -> u8
+    reaches none
+{
+    match !is_boundary || inputs.length == 0u64 || outputs.length == 0u64 {
+        true -> CUSTODY_OK,
+        false ->
+            match has_borrowed_content_source(inputs, 0u64) {
+                false -> CUSTODY_OK,
+                true -> check_outputs(inputs, outputs, 0u64)
+            }
+    }
+
+    machine has_borrowed_content_source(
+        ins: @[CustodyInputRow],
+        idx: u64
+    ) -> bool
+        requires idx <= ins.length
+        reaches none
+        terminates by ins.length - idx
+    {
+        match idx < ins.length {
+            false -> false,
+            true -> {
+                let row: CustodyInputRow = ins[idx];
+                match row.borrowed && row.has_content_domain {
+                    true -> true,
+                    false -> has_borrowed_content_source(ins, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine has_owned_input_with_domain(
+        ins: @[CustodyInputRow],
+        domain_id: u32,
+        idx: u64
+    ) -> bool
+        requires idx <= ins.length
+        reaches none
+        terminates by ins.length - idx
+    {
+        match idx < ins.length {
+            false -> false,
+            true -> {
+                let row: CustodyInputRow = ins[idx];
+                match !row.borrowed && row.owned_domain_id == domain_id && domain_id != NO_DOMAIN {
+                    true -> true,
+                    false -> has_owned_input_with_domain(ins, domain_id, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine has_borrowed_input_with_lifetime(
+        ins: @[CustodyInputRow],
+        lt_id: u32,
+        idx: u64
+    ) -> bool
+        requires idx <= ins.length
+        reaches none
+        terminates by ins.length - idx
+    {
+        match idx < ins.length {
+            false -> false,
+            true -> {
+                let row: CustodyInputRow = ins[idx];
+                match row.borrowed && row.lifetime_id == lt_id && lt_id != NO_LIFETIME {
+                    true -> true,
+                    false -> has_borrowed_input_with_lifetime(ins, lt_id, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine check_outputs(
+        ins: @[CustodyInputRow],
+        outs: @[CustodyOutputRow],
+        idx: u64
+    ) -> u8
+        requires idx <= outs.length
+        reaches none
+        terminates by outs.length - idx
+    {
+        match idx < outs.length {
+            false -> CUSTODY_OK,
+            true -> {
+                let out: CustodyOutputRow = outs[idx];
+                let covered_by_owned: bool = has_owned_input_with_domain(ins, out.domain_id, 0u64);
+                let covered_by_ref: bool = out.carrier_is_reference;
+                let covered_by_lt: bool = out.carrier_lifetime_id != NO_LIFETIME && has_borrowed_input_with_lifetime(ins, out.carrier_lifetime_id, 0u64);
+                match covered_by_owned || covered_by_ref || covered_by_lt {
+                    false -> CUSTODY_ERR_BORROWED_INTO_OWNED,
+                    true -> check_outputs(ins, outs, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `Census::expression` in `product_operand/occurrences.rs`:
+// records full `(arena_index, generation)` handles in a per-index singly linked chain
+// inside `visited`, supporting multiple expression pages sharing the same `arena_index`.
+public machine census_visit_expression(
+    heads: @mutable [u64],
+    visited: @mutable [VisitedChainNode],
+    visited_len: u64,
+    expr: ExprHandleKey
+) -> CensusVisitResult
+    reaches none
+{
+    let idx: u64 = expr.arena_index as u64;
+    match idx < heads.length && visited_len <= visited.length {
+        false -> CensusVisitResult { is_new: false, visited_len: visited_len },
+        true -> {
+            let head: u64 = heads[idx];
+            let dup: bool = chain_contains(visited, visited_len, head, expr, visited_len);
+            match dup {
+                true -> CensusVisitResult { is_new: false, visited_len: visited_len },
+                false ->
+                    match visited_len < visited.length {
+                        false -> CensusVisitResult { is_new: false, visited_len: visited_len },
+                        true -> {
+                            visited[visited_len] = VisitedChainNode { handle: expr, prev_link: head };
+                            let next_len: u64 = visited_len + 1u64;
+                            heads[idx] = next_len;
+                            CensusVisitResult { is_new: true, visited_len: next_len }
+                        }
+                    }
+            }
+        }
+    }
+
+    machine chain_contains(
+        nodes: @[VisitedChainNode],
+        len: u64,
+        link: u64,
+        needle: ExprHandleKey,
+        budget: u64
+    ) -> bool
+        requires len <= nodes.length
+        reaches none
+        terminates by budget
+    {
+        match link == 0u64 || link > len || budget == 0u64 {
+            true -> false,
+            false -> {
+                let entry: VisitedChainNode = nodes[link - 1u64];
+                match entry.handle.arena_index == needle.arena_index && entry.handle.generation == needle.generation {
+                    true -> true,
+                    false -> chain_contains(nodes, len, entry.prev_link, needle, budget - 1u64)
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of O(|visited|) sparse `heads` reset between states in `visit_build_selection_occurrences`.
+public machine census_reset_visited(
+    heads: @mutable [u64],
+    visited: @[VisitedChainNode],
+    visited_len: u64
+)
+    reaches none
+{
+    match visited_len <= visited.length {
+        false -> {
+        },
+        true -> clear(heads, visited, visited_len, 0u64)
+    }
+
+    machine clear(
+        h: @mutable [u64],
+        v: @[VisitedChainNode],
+        count: u64,
+        idx: u64
+    )
+        requires idx <= count, count <= v.length
+        reaches none
+        terminates by count - idx
+    {
+        match idx < count {
+            false -> {
+            },
+            true -> {
+                let slot: u64 = v[idx].handle.arena_index as u64;
+                match slot < h.length {
+                    true -> {
+                        h[slot] = 0u64;
+                        clear(h, v, count, idx + 1u64)
+                    },
+                    false -> clear(h, v, count, idx + 1u64)
+                }
+            }
+        }
+    }
+}
