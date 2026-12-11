@@ -443,9 +443,7 @@ public machine write_macho64_x64_stream_entry_stub(
     main_off: u64,
     img: @mutable |slab|::ImageView,
     b: @mutable [u8]
-) -> u64
-    terminates?
-{
+) -> u64 {
     match lay.is_x86_64 {
         true -> |mc|::write_macho64_stream_entry_stub(lay, main_off, img, b),
         _ -> 0

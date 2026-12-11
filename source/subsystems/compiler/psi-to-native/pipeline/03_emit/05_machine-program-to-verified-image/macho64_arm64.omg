@@ -73,9 +73,7 @@ public machine emit_macho64_arm64(
     out: @|obuf|::OutputBuffer,
     main_decl_id: u64,
     img: @mutable MachO64Arm64Image
-) -> bool
-    terminates?
-{
+) -> bool {
     reset_macho64_arm64(img);
     transition out.ok && |elf64|::static_code_has_no_external_relocs(out) && out.len > 0 && out.len <= MACHO64_MAX_CODE && (out.len & 3) == 0
             && main_decl_id > 0 && main_decl_id < |arena|::MAX_DECLS {
@@ -88,7 +86,6 @@ public machine emit_macho64_arm64(
         img: @mutable MachO64Arm64Image
     ) -> bool
         requires out.len <= MACHO64_MAX_CODE, did < |arena|::MAX_DECLS
-        terminates?
     {
         transition out.decl_emitted[did] == 1 {
             true -> check_off(out, out.decl_offsets[did], img),
@@ -101,7 +98,6 @@ public machine emit_macho64_arm64(
         img: @mutable MachO64Arm64Image
     ) -> bool
         requires out.len <= MACHO64_MAX_CODE
-        terminates?
     {
         transition main_off < out.len && (main_off & 3) == 0 {
             true -> build_img(out, main_off, img),
@@ -114,7 +110,6 @@ public machine emit_macho64_arm64(
         img: @mutable MachO64Arm64Image
     ) -> bool
         requires out.len <= MACHO64_MAX_CODE, main_off < out.len
-        terminates?
     {
         let total: u64 = MACHO_SIG_OFFSET + MACHO_SIG_SIZE; // 66168
         img.dirty_end = total;
@@ -141,9 +136,7 @@ public machine emit_macho64_arm64_debug(
     lm: @|ud|::LineMapTable,
     src_name: @[u8],
     img: @mutable MachO64Arm64Image
-) -> bool
-    terminates?
-{
+) -> bool {
     reset_macho64_arm64(img);
     transition out.ok && |elf64|::static_code_has_no_external_relocs(out) && out.len > 0 && out.len <= 32752 && (out.len & 3) == 0 && main_decl_id > 0
             && main_decl_id < |arena|::MAX_DECLS {
@@ -159,7 +152,6 @@ public machine emit_macho64_arm64_debug(
         img: @mutable MachO64Arm64Image
     ) -> bool
         requires out.len <= 32752, did < |arena|::MAX_DECLS
-        terminates?
     {
         transition out.decl_emitted[did] == 1 {
             true -> check_off(out, out.decl_offsets[did], ut, lm, src_name, img),
@@ -175,7 +167,6 @@ public machine emit_macho64_arm64_debug(
         img: @mutable MachO64Arm64Image
     ) -> bool
         requires out.len <= 32752
-        terminates?
     {
         transition main_off < out.len && (main_off & 3) == 0 {
             true -> build_dbg(out, main_off, ut, lm, src_name, img),
@@ -191,7 +182,6 @@ public machine emit_macho64_arm64_debug(
         img: @mutable MachO64Arm64Image
     ) -> bool
         requires out.len <= 32752, main_off < out.len
-        terminates?
     {
         let total: u64 = MACHO_SIG_OFFSET + MACHO_SIG_SIZE; // 66168
         img.dirty_end = total;
@@ -211,7 +201,6 @@ public machine emit_macho64_arm64_debug(
         img: @mutable MachO64Arm64Image
     ) -> bool
         requires out.len <= 32752, main_off < out.len, eh_len <= 8192, dl_len <= 8192
-        terminates?
     {
         |mc|::write_dbg_macho_headers(@mutable img.bytes, out.len, eh_len, dl_len, CPU_TYPE_ARM64, 0, 2);
         let bl_delta: u32 = ((12 + main_off) >> 2) as u32;
@@ -242,9 +231,7 @@ public machine emit_macho64_arm64_linked(
     main_off: u64,
     img: @mutable |slab|::ImageView,
     b: @mutable [u8]
-) -> |mc|::MachOLinkedLayout
-    terminates?
-{
+) -> |mc|::MachOLinkedLayout {
     let total: u64 = MACHO_DYN_SIG_OFF + MACHO_DYN_SIG_SIZE; // 57912
     let main_ok: bool = spec.is_dylib || (main_off < code_len && (main_off & 3) == 0);
     let id_ok: bool = !spec.is_dylib || spec.install_name_len > 0;
@@ -270,7 +257,6 @@ public machine emit_macho64_arm64_linked(
         b: @mutable [u8]
     ) -> |mc|::MachOLinkedLayout
         requires code_len <= 12272
-        terminates?
     {
         let z_ok: bool = |slab|::img_view_zero_range(img, b, 0, total);
         let base_vm: u64 = match spec.is_dylib {
@@ -356,9 +342,7 @@ public machine emit_macho64_arm64_linked(
         uc_off: u64,
         img: @mutable |slab|::ImageView,
         b: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let bl_delta: u32 = match main_off <= 16384 {
             true -> ((12 + main_off) >> 2) as u32,
             _ -> 0
@@ -380,7 +364,6 @@ public machine emit_macho64_arm64_linked(
         i: u64
     ) -> bool
         requires i <= MACHO_MAX_IMPORTS
-        terminates?
     {
         transition i < (spec.import_count as u64) && i < MACHO_MAX_IMPORTS {
             true -> step_st(spec, img, b, i),
@@ -394,7 +377,6 @@ public machine emit_macho64_arm64_linked(
         i: u64
     ) -> bool
         requires i < MACHO_MAX_IMPORTS
-        terminates?
     {
         let sp: u64 = MACHO_DYN_STUBS_OFF + i * 12;
         let ok: bool = |slab|::img_view_put_u32_le(img, b, sp, |a64|::enc_adrp(|a64|::REG_X16, 1)) && |slab|::img_view_put_u32_le(
@@ -417,7 +399,6 @@ public machine emit_macho64_arm64_linked(
         k: u64
     ) -> bool
         requires k <= MACHO_MAX_PATCHES
-        terminates?
     {
         transition k < (spec.call_patch_count as u64) && k < MACHO_MAX_PATCHES {
             true -> step_pc(spec, uc_off, code_len, img, b, k),
@@ -433,7 +414,6 @@ public machine emit_macho64_arm64_linked(
         k: u64
     ) -> bool
         requires k < MACHO_MAX_PATCHES
-        terminates?
     {
         let coff: u64 = spec.call_code_off[k] as u64;
         let imp_i: u64 = spec.call_imp_idx[k] as u64;
@@ -571,9 +551,7 @@ public machine write_macho64_stream_entry_stub(
     main_off: u64,
     img: @mutable |slab|::ImageView,
     b: @mutable [u8]
-) -> u64
-    terminates?
-{
+) -> u64 {
     |mc|::write_macho64_stream_entry_stub(lay, main_off, img, b)
 }
 

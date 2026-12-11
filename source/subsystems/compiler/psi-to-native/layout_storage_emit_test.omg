@@ -21,8 +21,7 @@ public trait LayoutStorageEmitTests {
         cs: @mutable |cst|::CheckState,
         out: @mutable |obuf|::OutputBuffer
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 public data LayoutStorageEmitTestFn = machine(
@@ -30,11 +29,10 @@ public data LayoutStorageEmitTestFn = machine(
     ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
-) crashes? Trap terminates?;
+) crashes? Trap;
 
 public machine with_layout_emit_arenas<const Test: LayoutStorageEmitTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable prog: |pops|::ProgramArena;
     mutable ir: |psi|::TerminalMachine;
@@ -68,7 +66,6 @@ machine register_layout_type(
     align: u64
 ) -> u16
     requires tid > 0, tid < |arena|::MAX_TYPES
-    terminates?
 {
     prog.types[tid].byte_size = byte_size;
     prog.types[tid].align = align;
@@ -84,7 +81,6 @@ machine g1_layout_storage_sret_and_size(
 )
     satisfies LayoutStorageEmitTests::run
     crashes? Trap
-    terminates?
 {
     |arena|::reset_program(prog);
     |psi|::reset_terminal_machine(ir);
@@ -131,7 +127,6 @@ machine g2_layout_storage_x64_and_arm64_emit(
 )
     satisfies LayoutStorageEmitTests::run
     crashes? Trap
-    terminates?
 {
     |arena|::reset_program(prog);
     |psi|::reset_terminal_machine(ir);
@@ -224,32 +219,20 @@ machine check_hosted_targets(
     out: @mutable |obuf|::OutputBuffer,
     target: u8
 )
+    requires target <= 7
     crashes? Trap
-    terminates?
+    terminates by 7u64 - (target as u64)
 {
     transition target >= 1 && target <= 6 {
-        true -> check_target(prog, ir, cs, plan, out, target),
+        true -> {
+            |obuf|::reset_output(out);
+            // The driver appends code. x86-64 marks the buffer OK when call fixups are finalized.
+            require_true(|native|::emit_body_with_plan(target, prog, ir, cs, plan, out) && out.len > 0 && plan.plan_runs == (target as u32));
+            transition {
+                _ -> check_hosted_targets(prog, ir, cs, plan, out, target + 1)
+            }
+        },
         _ -> {
-        }
-    }
-
-    machine check_target(
-        prog: @|pops|::ProgramArena,
-        ir: @|psi|::TerminalMachine,
-        cs: @|cst|::CheckState,
-        plan: @mutable |ra|::RegAllocPlan,
-        out: @mutable |obuf|::OutputBuffer,
-        target: u8
-    )
-        requires target <= 6
-        crashes? Trap
-        terminates?
-    {
-        |obuf|::reset_output(out);
-        // The driver appends code. x86-64 marks the buffer OK when call fixups are finalized.
-        require_true(|native|::emit_body_with_plan(target, prog, ir, cs, plan, out) && out.len > 0 && plan.plan_runs == (target as u32));
-        transition {
-            _ -> check_hosted_targets(prog, ir, cs, plan, out, target + 1)
         }
     }
 }
@@ -263,7 +246,6 @@ machine g3_console_write_byte_x64_emit(
 )
     satisfies LayoutStorageEmitTests::run
     crashes? Trap
-    terminates?
 {
     |arena|::reset_program(prog);
     |psi|::reset_terminal_machine(ir);
@@ -307,7 +289,6 @@ machine versioned_elf_tail_call(
 )
     satisfies LayoutStorageEmitTests::run
     crashes? Trap
-    terminates?
 {
     |arena|::reset_program(prog);
     prog.domain_count = 5;
@@ -349,7 +330,6 @@ machine linux_entry_scoped_calls(
 )
     satisfies LayoutStorageEmitTests::run
     crashes? Trap
-    terminates?
 {
     |obuf|::reset_output(out);
     let emitted: bool = |xops|::push_u8(out, 195) && |xops|::push_u8(out, 233) && |xops|::push_u32_le(out, 0) && |xops|::push_fixup(
@@ -380,7 +360,6 @@ machine frame_backed_claim_preserves_x64_stack(
 )
     satisfies LayoutStorageEmitTests::run
     crashes? Trap
-    terminates?
 {
     |obuf|::reset_output(out);
     mutable plan: |ra|::RegAllocPlan;
@@ -415,7 +394,6 @@ machine x64_case_payload_keeps_tag(
 )
     satisfies LayoutStorageEmitTests::run
     crashes? Trap
-    terminates?
 {
     |arena|::reset_program(prog);
     |psi|::reset_terminal_machine(ir);
@@ -480,7 +458,8 @@ machine x64_case_payload_keeps_tag(
         size: u64,
         i: u64
     )
-        terminates?
+        requires i <= size
+        terminates by size - i
     {
         transition i < size && i < a.length && i < b.length {
             true -> {
@@ -498,7 +477,8 @@ machine x64_case_payload_keeps_tag(
         size: u64,
         i: u64
     ) -> bool
-        terminates?
+        requires i <= size
+        terminates by size - i
     {
         transition {
             i >= size -> true,
@@ -516,7 +496,6 @@ machine nested_array_place_extent(
 )
     satisfies LayoutStorageEmitTests::run
     crashes? Trap
-    terminates?
 {
     |arena|::reset_program(program);
     |psi|::reset_terminal_machine(terminal);

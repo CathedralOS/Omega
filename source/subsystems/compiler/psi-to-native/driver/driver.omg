@@ -61,9 +61,7 @@ public machine emit_body_with_plan(
     cs: @|chk|::CheckState,
     plan: @mutable |ra|::RegAllocPlan,
     out: @mutable |obuf|::OutputBuffer
-) -> bool
-    terminates?
-{
+) -> bool {
     let header: |tp|::TargetProgramHeader = |admit00|::admit_target_program(target, prog, ir, cs);
     prepare_hosted_body(header, prog, ir, false, plan) && emit_body_with_ready_plan(target, prog, ir, cs, plan, out)
 }
@@ -76,9 +74,7 @@ public machine emit_body_with_plan_stats(
     plan: @mutable |ra|::RegAllocPlan,
     out: @mutable |obuf|::OutputBuffer,
     stats: @mutable |pir|::PipelineStats
-) -> bool
-    terminates?
-{
+) -> bool {
     let before: u64 = out.len;
     let ok: bool = emit_body_with_plan(target, prog, ir, cs, plan, out);
     let delta: u64 = match ok && out.len >= before {
@@ -100,9 +96,7 @@ public machine emit_body_with_ready_plan(
     cs: @|chk|::CheckState,
     plan: @|ra|::RegAllocPlan,
     out: @mutable |obuf|::OutputBuffer
-) -> bool
-    terminates?
-{
+) -> bool {
     transition target {
         1 -> |x64|::emit_x64_with_ready_plan(prog, ir, cs, |x64|::ABI_SYSV64, plan, out),
         2 -> |arm64|::emit_arm64_with_ready_plan(prog, ir, cs, |arm64|::ABI_AAPCS64, plan, out),
@@ -122,9 +116,7 @@ public machine emit_body_with_ready_plan_stats(
     plan: @|ra|::RegAllocPlan,
     out: @mutable |obuf|::OutputBuffer,
     stats: @mutable |pir|::PipelineStats
-) -> bool
-    terminates?
-{
+) -> bool {
     let before: u64 = out.len;
     let ok: bool = emit_body_with_ready_plan(target, prog, ir, cs, plan, out);
     let delta: u64 = match ok && out.len >= before {
@@ -151,9 +143,7 @@ public machine emit_body_pipeline_with_stats(
     plan: @mutable |ra|::RegAllocPlan,
     out: @mutable |obuf|::OutputBuffer,
     stats: @mutable |pir|::PipelineStats
-) -> bool
-    terminates?
-{
+) -> bool {
     let hdr: |tp|::TargetProgramHeader = |admit00|::admit_target_program(target, prog, ir, cs);
     transition hdr.ok {
         true ->
@@ -211,9 +201,7 @@ public machine emit_body(
     ir: @|psi|::TerminalMachine,
     cs: @|chk|::CheckState,
     out: @mutable |obuf|::OutputBuffer
-) -> bool
-    terminates?
-{
+) -> bool {
     mutable plan: |ra|::RegAllocPlan;
     emit_body_with_plan(target, prog, ir, cs, @mutable plan, out)
 }
@@ -225,9 +213,7 @@ public machine emit_body_with_stats(
     cs: @|chk|::CheckState,
     out: @mutable |obuf|::OutputBuffer,
     stats: @mutable |pir|::PipelineStats
-) -> bool
-    terminates?
-{
+) -> bool {
     let before: u64 = out.len;
     let ok: bool = emit_body(target, prog, ir, cs, out);
     let delta: u64 = match ok && out.len >= before {
@@ -246,9 +232,7 @@ public machine finish_program(
     target: u8,
     main_id: u64,
     out: @mutable |obuf|::OutputBuffer
-) -> u64
-    terminates?
-{
+) -> u64 {
     let linked: bool = main_id > 0 && match target == 1 {
         true -> |x64|::patch_linux_entry_calls(out, main_id),
         _ -> patch_calls(target, out)
@@ -263,9 +247,7 @@ public machine finish_program(
 public machine patch_calls(
     target: u8,
     out: @mutable |obuf|::OutputBuffer
-) -> bool
-    terminates?
-{
+) -> bool {
     // Linux x86-64 (1), Windows x86-64 (4), and macOS x86-64 (6) share the x86 call encoding.
     transition target == 1 || target == 4 || target == 6 {
         true -> |x64|::patch_call_fixups(out),
