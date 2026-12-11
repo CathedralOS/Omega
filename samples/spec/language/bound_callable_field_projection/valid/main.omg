@@ -1,0 +1,15 @@
+// Expected exit: 0
+data Unary = machine(value: u32) -> u32 reaches none;
+trait Increment { machine apply(value: u32) -> u32 reaches none; }
+data Step { run: Unary; }
+
+machine next(value: u32) -> u32 satisfies Increment::apply reaches none { value +% 1u32 }
+
+machine main() crashes? Trap {
+    let source: Increment = Increment { apply: next };
+    let step: Step = Step { run: source.apply };
+    transition step.run(41u32) == 42u32 {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}
