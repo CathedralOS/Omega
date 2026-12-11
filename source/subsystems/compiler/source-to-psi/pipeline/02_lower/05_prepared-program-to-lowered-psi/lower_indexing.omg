@@ -2677,10 +2677,33 @@ machine lower_contract_plain_leaf(
             true -> local_cid,
             _ -> |arena|::lookup_decl_scoped(src, prog, 0, scope_file, |arena|::DECL_CONST, false, pos, len)
         };
+        let template: u64 = rval_sub.template_decl;
+        let owns_subst: bool = template > 0 && template < |arena|::MAX_DECLS && owner_did > 0 && owner_did < |arena|::MAX_DECLS && (owner_did == template
+            || prog.decls[owner_did].mono_origin_decl == template);
+        let slot: u64 = match owns_subst && template < |arena|::MAX_DECLS {
+            true -> const_param_slot(src, prog, template, pos, len),
+            _ -> 0
+        };
         transition {
+            slot > 0 && template < |arena|::MAX_DECLS -> try_rval_gparam(src, prog, i, pos, slot, exp_ty, rval_sub, ir),
             cid > 0 && cid < |arena|::MAX_DECLS -> emit_c(src, prog, i + 1, cid, exp_ty, pos, ir),
-            rval_sub.template_decl > 0 && rval_sub.template_decl < |arena|::MAX_DECLS -> try_rval_gparam(src, prog, i, pos, len, exp_ty, rval_sub, ir),
             _ -> |lcor|::err_expr_d(ir, 112, pos)
+        }
+    }
+    machine const_param_slot(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        template: u64,
+        pos: u64,
+        len: u64
+    ) -> u64
+        requires template < |arena|::MAX_DECLS
+        terminates?
+    {
+        let slot: u64 = |mcor|::find_non_lt_gparam(src, prog, template, |arena|::GPARAM_CONST, pos, len);
+        match slot > 0 {
+            true -> slot,
+            _ -> |mcor|::find_non_lt_gparam(src, prog, template, |arena|::GPARAM_RUNTIME_VAL, pos, len)
         }
     }
     machine try_rval_gparam(
@@ -2688,7 +2711,7 @@ machine lower_contract_plain_leaf(
         prog: @|pops|::ProgramArena,
         i: u64,
         pos: u64,
-        len: u64,
+        gidx: u64,
         exp_ty: u16,
         sub: @|mcor|::TypeSubst,
         ir: @mutable |fir|::FlatIR
@@ -2696,11 +2719,6 @@ machine lower_contract_plain_leaf(
         requires i < |lex|::TOK_LAST, sub.template_decl < |arena|::MAX_DECLS
         terminates?
     {
-        let gidx_c: u64 = |mcor|::find_non_lt_gparam(src, prog, sub.template_decl, |arena|::GPARAM_CONST, pos, len);
-        let gidx: u64 = match gidx_c > 0 {
-            true -> gidx_c,
-            _ -> |mcor|::find_non_lt_gparam(src, prog, sub.template_decl, |arena|::GPARAM_RUNTIME_VAL, pos, len)
-        };
         transition gidx > 0 && gidx <= (sub.arg_count as u64) && gidx <= 16 {
             true -> resolve_rv(src, prog, i + 1, pos, gidx - 1, exp_ty, sub, ir),
             _ -> |lcor|::err_expr_d(ir, 112, pos)
