@@ -1,0 +1,8 @@
+use namespace_resolution_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage02_namespace_resolution" };
+    _ = builder.tests.group::<|namespace_resolution_test|::Stage02NamespaceResolutionTests::run>();
+}

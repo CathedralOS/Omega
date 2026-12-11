@@ -106,6 +106,11 @@ pub(crate) fn constructor_type<'name>(
         reference,
         |_| true,
     );
+    let ambiguity =
+        |first, second| selection_ambiguity(symbols, name, reference, first, second, "constructor");
+    if let SymbolLookup::Ambiguous { first, second } = record {
+        return Err(ambiguity(first, second));
+    }
     let (case, case_name) =
         name.rsplit_once("::")
             .map_or((SymbolLookup::NotFound, None), |(owner, case)| {
@@ -130,8 +135,6 @@ pub(crate) fn constructor_type<'name>(
             case_name.expect("eligible case owner retains its requested case"),
         )
     };
-    let ambiguity =
-        |first, second| selection_ambiguity(symbols, name, reference, first, second, "constructor");
     match (record, case) {
         (SymbolLookup::Ambiguous { first, second }, _) => Err(ambiguity(first, second)),
         (_, SymbolLookup::Ambiguous { first, second }) => {
@@ -484,37 +487,39 @@ pub(crate) fn membership_domain_lookup(
     name: &str,
     reference: source_text::SourceSpan,
 ) -> DomainMembership {
-    let mut candidates = match symbols.lookup_top_level_by_name_and_kinds_from_source_matching(
+    let mut first = match symbols.lookup_top_level_by_name_and_kinds_from_source_matching(
         name,
         &[SymbolKind::Domain],
         reference,
         |_| true,
     ) {
-        SymbolLookup::Unique(symbol) => vec![symbol],
+        SymbolLookup::Unique(symbol) => Some(symbol),
         SymbolLookup::Ambiguous { first, second } => {
             return DomainMembership::Multiple { first, second };
         }
-        SymbolLookup::NotFound => Vec::new(),
+        SymbolLookup::NotFound => None,
     };
     if !name.starts_with('|') {
         let leaf = name.rsplit_once("::").map_or(name, |(_, leaf)| leaf);
         for &symbol in symbols.root_domain_children_with_leaf(leaf) {
-            if candidates.contains(&symbol)
+            if first == Some(symbol)
                 || !symbols.source_reference_can_see_symbol(reference, symbol)
                 || !domain_name_reaches(symbols, symbol, symbols.name(symbol), name, reference)
             {
                 continue;
             }
-            candidates.push(symbol);
+            if let Some(first_symbol) = first {
+                return DomainMembership::Multiple {
+                    first: first_symbol,
+                    second: symbol,
+                };
+            }
+            first = Some(symbol);
         }
     }
-    match candidates.as_slice() {
-        [] => DomainMembership::NotFound,
-        [symbol] => DomainMembership::Unique(*symbol),
-        [first, second, ..] => DomainMembership::Multiple {
-            first: *first,
-            second: *second,
-        },
+    match first {
+        None => DomainMembership::NotFound,
+        Some(symbol) => DomainMembership::Unique(symbol),
     }
 }
 
