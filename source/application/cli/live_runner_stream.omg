@@ -341,8 +341,12 @@ public machine os_handle_run_loaded(
             _ -> {
             }
         };
-        match ok {
-            true -> true,
+        transition {
+            ok -> true,
+            ok0 && excl_rc == 0 -> {
+                |lr_hlp|::report_err_simple("run", path, "cannot decode the published Psi module");
+                false
+            },
             _ -> {
                 |lr_hlp|::report_err_compiler_fail("run", path, "psi", ts, prog, @ir, @cs);
                 false

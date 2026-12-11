@@ -401,6 +401,92 @@ public machine pool_read_build_scratch(
     }
 }
 
+// Read through EOF into separate scratch storage. Return zero if the
+// source cannot be read in full within the caller's buffer.
+public machine read_complete_build_source(
+    path: @[u8],
+    buffer: @mutable [u8]
+) -> u64
+    blocks?
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    terminates?
+{
+    transition |bytes|::no_nul(path) {
+        true -> blocks? open_source(path, buffer),
+        _ -> 0
+    }
+
+    machine open_source(
+        path: @[u8],
+        buffer: @mutable [u8]
+    ) -> u64
+        requires |bytes|::no_nul(path)
+        blocks?
+        reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        terminates?
+    {
+        let opened: |fs|::OpenResult = blocks? |fs|::Filesystem::open(path as + |fshost|::Path);
+        transition opened {
+            |fs|::OpenResult::Ok { file } -> blocks? read_and_close(file, buffer),
+            _ -> 0
+        }
+    }
+
+    machine read_and_close(
+        file: |fs|::File,
+        buffer: @mutable [u8]
+    ) -> u64
+        blocks?
+        reaches |fsauth|::FilesystemContentRead
+        terminates?
+    {
+        let count: u64 = blocks? read_source(file, buffer, 0);
+        let closed: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
+        match closed {
+            |fs|::UnitResult::Ok -> count,
+            _ -> 0
+        }
+    }
+
+    machine read_source(
+        file: |fs|::File,
+        buffer: @mutable [u8],
+        offset: u64
+    ) -> u64
+        blocks?
+        reaches |fsauth|::FilesystemContentRead
+        terminates?
+    {
+        transition offset < buffer.length {
+            true -> blocks? read_next(file, buffer, offset),
+            _ -> 0
+        }
+    }
+
+    machine read_next(
+        file: |fs|::File,
+        buffer: @mutable [u8],
+        offset: u64
+    ) -> u64
+        requires offset < buffer.length
+        blocks?
+        reaches |fsauth|::FilesystemContentRead
+        terminates?
+    {
+        let remaining: u64 = buffer.length - offset;
+        let result: |fs|::IoResult = blocks? |fs|::Filesystem::read(file, @mutable buffer[offset..], remaining);
+        transition result {
+            |fs|::IoResult::Ok { count } ->
+                match {
+                    count == 0 -> offset,
+                    count <= remaining -> blocks? read_source(file, buffer, offset + count),
+                    _ -> 0
+                },
+            _ -> 0
+        }
+    }
+}
+
 // Read a source file off disk. While `!pool.streaming_mode` and the file fits in
 // `pool.buf[pool.len..POOL_CAP]`, append it contiguously. Once a file exceeds the
 // remaining contiguous buffer (multi-MiB projects like `source/application/build.omg`),

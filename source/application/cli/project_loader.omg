@@ -263,22 +263,14 @@ machine read_staged_dep_file(
         reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
     {
-        mutable bsrc_s: u64 = 0;
-        mutable bsrc_l: u64 = 0;
-        mutable btotal: u64 = 0;
-        let saved_len: u64 = pool.len;
-        let saved_total: u64 = pool.total_source_bytes;
-        let saved_streaming: bool = pool.streaming_mode;
-        let ok_b: bool = blocks? |pl_pool|::pool_read_file_streaming(pool, bpath, @mutable bsrc_s, @mutable bsrc_l, @mutable btotal);
-        pool.len = saved_len;
-        pool.total_source_bytes = saved_total;
-        pool.streaming_mode = saved_streaming;
-        let bs: u64 = bsrc_s;
-        let bl: u64 = bsrc_l;
+        // Keep the temporary Build source separate from the Product's
+        // contiguous buffer or current streaming window.
+        mutable build_src: [u8; 65536];
+        let bl: u64 = blocks? |pl_pool|::read_complete_build_source(bpath, @mutable build_src[..]);
         mutable mapped: [u8; 256];
         mutable mlen: u64 = 0;
-        let found: bool = ok_b && bl > 0 && bs <= |pl_pool|::POOL_CAP && bl <= |pl_pool|::POOL_CAP - bs && pl_find_copy_src_for_rel(
-            @pool.buf[bs..bs + bl],
+        let found: bool = bl > 0 && bl <= build_src.length && pl_find_copy_src_for_rel(
+            @build_src[0..bl],
             @pool.buf[rel_s..rel_s + rel_l],
             ts,
             @mutable mapped[..],

@@ -1,8 +1,5 @@
 use {omega_source}/lexer.omg as lex;
 use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
-use {omega}/language/core/collections/byte_observation.omg as bytes;
-use {system}/filesystem.omg as fs;
-use {system}/filesystem_host.omg as fshost;
 use cli/project_loader_pool.omg as pool;
 use cli/project_loader_stream.omg as paths;
 use cli/standalone_core.omg as config;
@@ -412,81 +409,10 @@ machine read_guard(
         reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
     {
-        transition |bytes|::no_nul(path) {
-            true -> blocks? read_guard_path(path, name),
-            _ -> false
-        }
-    }
-
-    machine read_guard_path(
-        path: @[u8],
-        name: @[u8]
-    ) -> bool
-        requires |bytes|::no_nul(path)
-        blocks?
-        reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
-        terminates?
-    {
-        let opened: |fs|::OpenResult = blocks? |fs|::Filesystem::open(path as + |fshost|::Path);
-        transition opened {
-            |fs|::OpenResult::Ok { file } -> blocks? read_open_guard(file, name),
-            _ -> false
-        }
-    }
-
-    machine read_open_guard(
-        file: |fs|::File,
-        name: @[u8]
-    ) -> bool
-        blocks?
-        reaches |fsauth|::FilesystemContentRead
-        terminates?
-    {
         mutable input: [u8; 8192];
-        let proven: bool = blocks? read_to_end(file, @mutable input[..], 0, name);
-        let closed: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
-        match closed {
-            |fs|::UnitResult::Ok -> proven,
-            _ -> false
-        }
-    }
-
-    machine read_to_end(
-        file: |fs|::File,
-        input: @mutable [u8],
-        offset: u64,
-        name: @[u8]
-    ) -> bool
-        blocks?
-        reaches |fsauth|::FilesystemContentRead
-        terminates?
-    {
-        transition offset < input.length {
-            true -> blocks? read_next(file, input, offset, name),
-            _ -> false
-        }
-    }
-
-    machine read_next(
-        file: |fs|::File,
-        input: @mutable [u8],
-        offset: u64,
-        name: @[u8]
-    ) -> bool
-        requires offset < input.length
-        blocks?
-        reaches |fsauth|::FilesystemContentRead
-        terminates?
-    {
-        let remaining: u64 = input.length - offset;
-        let result: |fs|::IoResult = blocks? |fs|::Filesystem::read(file, @mutable input[offset..], remaining);
-        transition result {
-            |fs|::IoResult::Ok { count } ->
-                match {
-                    count == 0 -> literal_true_machine(@input[0..offset], name),
-                    count <= remaining -> blocks? read_to_end(file, input, offset + count, name),
-                    _ -> false
-                },
+        let len: u64 = blocks? |pool|::read_complete_build_source(path, @mutable input[..]);
+        transition len > 0 && len <= input.length {
+            true -> literal_true_machine(@input[0..len], name),
             _ -> false
         }
     }
