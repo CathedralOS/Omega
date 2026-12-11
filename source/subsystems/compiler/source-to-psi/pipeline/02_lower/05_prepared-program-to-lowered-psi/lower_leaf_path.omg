@@ -1601,6 +1601,7 @@ public machine lower_leaf_slice(
         _ -> leaf_ty
     };
     transition k {
+        |lex|::TOK_LBRACKET -> lower_scalar_array_leaf(src, toks, tcnt, i, base, leaf_ty, pos, ir),
         |lex|::TOK_AT -> lower_shared_leaf(src, toks, tcnt, i, base, leaf_ty, ir),
         |lex|::TOK_STRING -> lower_string_leaf(src, i, pos, len, leaf_ty, ir),
         2 -> lower_int_lit(src, i, pos, len, 0, int_leaf_ty, ir),
@@ -1660,6 +1661,130 @@ public machine lower_leaf_slice(
                         let place: |fir|::Place = ir.places[pid];
                         whole_array_view(i + 5, pid, 0, |arena|::COPY_COPY, place.elem_type, place.field_count, pos, ir)
                     },
+                    _ -> |lcor|::err_expr_d(ir, 123, pos)
+                }
+            },
+            _ -> |lcor|::err_expr_d(ir, 123, pos)
+        }
+    }
+
+    machine lower_scalar_array_leaf(
+        src: @[u8],
+        toks: @[|lex|::Token],
+        tcnt: u64,
+        i: u64,
+        base: u64,
+        want: u16,
+        pos: u64,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        terminates?
+    {
+        transition i < 4093 && (want == |fir|::TY_ARRAY || want == |fir|::TY_NONE) && |lcor|::stok_kind(toks, tcnt, i + 1) == |lex|::TOK_INT {
+            true -> {
+                let count: u64 = count_elements(toks, tcnt, i + 1, 0);
+                let first: |lex|::ParsedInt = |lex|::parse_int_span(src, |lcor|::stok_abs_start(toks, tcnt, i + 1, base), |lcor|::stok_len(toks, tcnt, i + 1));
+                let ty: u16 = match first.suf_kind == |lex|::INT_SUF_NONE {
+                    true -> |fir|::TY_U64,
+                    _ -> |lcor|::suffix_to_type(first.suf_kind)
+                };
+                let stride: u64 = |fir|::scalar_byte_size(ty);
+                transition first.ok && count > 0 && count <= 511 && stride > 0 && stride <= 8 && |fir|::int_bit_width(ty) > 0 && ir.inst_count < |fir|::MAX_INSTS
+                        && count * 2 + 1 < |fir|::MAX_INSTS - ir.inst_count {
+                    true -> {
+                        let place: u64 = |fir|::push_place_sized_anon(
+                            ir,
+                            |fir|::Place {
+                                kind: |fir|::PLACE_LOCAL,
+                                type_id: |fir|::TY_ARRAY,
+                                elem_type: ty,
+                                copy_kind: |arena|::COPY_COPY,
+                                field_count: count,
+                                ..
+                            },
+                            count * stride,
+                            stride,
+                            pos
+                        );
+                        match place > 0 {
+                            true -> write_elements(src, toks, tcnt, i + 1, base, place, ty, stride, 0, count, pos, ir),
+                            _ -> |lcor|::err_expr_d(ir, 123, pos)
+                        }
+                    },
+                    _ -> |lcor|::err_expr_d(ir, 123, pos)
+                }
+            },
+            _ -> |lcor|::err_expr_d(ir, 123, pos)
+        }
+    }
+
+    machine count_elements(
+        toks: @[|lex|::Token],
+        tcnt: u64,
+        cur: u64,
+        count: u64
+    ) -> u64
+        terminates?
+    {
+        transition {
+            |lcor|::stok_kind(toks, tcnt, cur) == |lex|::TOK_RBRACKET -> count,
+            cur < 4093 && count < 511 && |lcor|::stok_kind(toks, tcnt, cur) == |lex|::TOK_INT -> {
+                let next: u16 = |lcor|::stok_kind(toks, tcnt, cur + 1);
+                transition {
+                    next == |lex|::TOK_COMMA -> count_elements(toks, tcnt, cur + 2, count + 1),
+                    next == |lex|::TOK_RBRACKET -> (count + 1),
+                    _ -> 0
+                }
+            },
+            _ -> 0
+        }
+    }
+
+    machine write_elements(
+        src: @[u8],
+        toks: @[|lex|::Token],
+        tcnt: u64,
+        cur: u64,
+        base: u64,
+        place: u64,
+        ty: u16,
+        stride: u64,
+        index: u64,
+        count: u64,
+        pos: u64,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        requires stride <= 8, count <= 511
+        terminates?
+    {
+        transition {
+            index == count && cur < |lex|::TOK_LAST && |lcor|::stok_kind(toks, tcnt, cur) == |lex|::TOK_RBRACKET -> {
+                let value: u64 = |lcor|::emit_val_inst_local(|fir|::OP_READ, |fir|::TY_ARRAY, place, 0, 0, pos, ir);
+                |lcor|::ExprResult { val_id: value, type_id: |fir|::TY_ARRAY, next_tok: cur + 1 }
+            },
+            index < count && cur < 4093 && |lcor|::stok_kind(toks, tcnt, cur) == |lex|::TOK_INT -> {
+                let start: u64 = |lcor|::stok_abs_start(toks, tcnt, cur, base);
+                let val: |lcor|::ExprResult = lower_int_lit(src, cur, start, |lcor|::stok_len(toks, tcnt, cur), 0, ty, ir);
+                let stored: bool = val.val_id > 0 && |fir|::push_inst(
+                    ir,
+                    |fir|::Inst {
+                        op: |fir|::OP_FIELD_WRITE,
+                        type_id: ty,
+                        dst: place,
+                        arg0: val.val_id,
+                        arg1: index,
+                        imm: index * stride,
+                        src_tok: start,
+                        ..
+                    },
+                    start
+                ) > 0;
+                let following: u64 = match |lcor|::stok_kind(toks, tcnt, cur + 1) == |lex|::TOK_COMMA {
+                    true -> cur + 2,
+                    _ -> cur + 1
+                };
+                transition stored {
+                    true -> write_elements(src, toks, tcnt, following, base, place, ty, stride, index + 1, count, pos, ir),
                     _ -> |lcor|::err_expr_d(ir, 123, pos)
                 }
             },
