@@ -143,8 +143,7 @@ pub(in crate::entries::hosted_receiver) fn validate(
         "semantic call lost its shadow/stack arguments",
     )?;
     let mut end = receiver;
-    let mut originals = Vec::new();
-    let mut headers = Vec::new();
+    let mut residences = Vec::with_capacity(recipes.len());
     for recipe in recipes {
         if !recipe.alignment().is_power_of_two() {
             return Err(invalid());
@@ -157,8 +156,7 @@ pub(in crate::entries::hosted_receiver) fn validate(
         let header = start
             .checked_add(recipe.contents().len() as u64)
             .ok_or_else(invalid)?;
-        originals.push(start);
-        headers.push(header);
+        residences.push((start, header));
         end = header
             .checked_add(recipe.observation_header().len() as u64)
             .ok_or_else(invalid)?;
@@ -182,7 +180,7 @@ pub(in crate::entries::hosted_receiver) fn validate(
             4 => [0x48, 0x8d, 0x05],
             _ => return Err(invalid()),
         };
-        p!(&prefix => originals[index] => "semantic argument names another original allocation")?;
+        p!(&prefix => residences[index].0 => "semantic argument names another original allocation")?;
         if ordinal == 4 {
             reader.bytes(
                 &[0x48, 0x89, 0x44, 0x24, 32],
@@ -196,7 +194,7 @@ pub(in crate::entries::hosted_receiver) fn validate(
         &[0x48, 0x83, 0xe4, 0xf0, 0x48, 0x83, 0xec, 64],
         "observer Win32 calls lost their guarded stack frame",
     )?;
-    for ((recipe, original), header) in recipes.iter().zip(originals).zip(headers) {
+    for (recipe, &(original, header)) in recipes.iter().zip(&residences) {
         let contents = recipe.observation_header();
         reader.initialize(header, &contents)?;
         for (source, length) in [

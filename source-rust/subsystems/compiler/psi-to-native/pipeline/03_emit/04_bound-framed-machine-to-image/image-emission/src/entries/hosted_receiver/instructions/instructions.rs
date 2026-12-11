@@ -86,8 +86,7 @@ pub(super) fn validate_x86_64(
     }
     let mut offset = 14;
     let mut end = receiver;
-    let mut originals = Vec::new();
-    let mut headers = Vec::new();
+    let mut residences = Vec::with_capacity(private_entry_ram.len());
     for recipe in private_entry_ram {
         let alignment = recipe.alignment();
         if !alignment.is_power_of_two() {
@@ -100,11 +99,10 @@ pub(super) fn validate_x86_64(
         let header = start
             .checked_add(recipe.contents().len() as u64)
             .ok_or_else(invalid)?;
-        headers.push(header);
         end = header
             .checked_add(recipe.observation_header().len() as u64)
             .ok_or_else(invalid)?;
-        originals.push(start);
+        residences.push((start, header));
         for (index, byte) in recipe.contents().iter().enumerate() {
             if bytes.get(offset..offset + 2) != Some(&[0xc6, 0x05])
                 || bytes.get(offset + 6) != Some(byte)
@@ -134,7 +132,7 @@ pub(super) fn validate_x86_64(
     for ordinal in 0..private_entry_ram.len() {
         let index =
             recipe_index_for_runtime_position(private_entry_ram, ordinal).ok_or_else(invalid)?;
-        let expected = originals[index];
+        let expected = residences[index].0;
         let (rex, modrm) = argument_encodings
             .get(ordinal)
             .copied()
@@ -152,9 +150,7 @@ pub(super) fn validate_x86_64(
         return Err(invalid());
     }
     offset += 5;
-    for ((recipe, original), header_address) in
-        private_entry_ram.iter().zip(&originals).zip(&headers)
-    {
+    for (recipe, &(original, header_address)) in private_entry_ram.iter().zip(&residences) {
         let header = recipe.observation_header();
         for (index, byte) in header.iter().enumerate() {
             if bytes.get(offset..offset + 2) != Some(&[0xc6, 0x05])
@@ -167,8 +163,8 @@ pub(super) fn validate_x86_64(
             offset += 7;
         }
         for (source, length) in [
-            (*header_address, header.len()),
-            (*original, recipe.contents().len()),
+            (header_address, header.len()),
+            (original, recipe.contents().len()),
         ] {
             if bytes.get(offset..offset + 10) != Some(&[0xb8, 1, 0, 0, 0, 0xbf, 3, 0, 0, 0])
                 || bytes.get(offset + 10..offset + 13) != Some(&[0x48, 0x8d, 0x35])

@@ -1,8 +1,8 @@
-use super::Reader;
+use super::{Reader, ReaderWords};
 
 fn macos_reader(words: &[u32], address: u64) -> Reader<'_> {
     Reader {
-        words,
+        words: ReaderWords::Words(words),
         position: 0,
         address,
         target: target::NativeTarget::macos_arm64(),

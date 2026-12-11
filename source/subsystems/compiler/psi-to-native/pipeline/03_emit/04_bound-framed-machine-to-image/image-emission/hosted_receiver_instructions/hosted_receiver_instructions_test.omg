@@ -1,0 +1,109 @@
+use hosted_receiver_instructions.omg as hri;
+
+public trait HostedReceiverInstructionsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_addresses_rip_relative_and_residences()
+    satisfies HostedReceiverInstructionsTests::run
+    crashes? Trap
+{
+    let parts: |hri|::HostedEntryPartitions = |hri|::HostedEntryPartitions {
+        saved_continuation_offset: 0x10u64,
+        stack_offset: 0x20u64,
+        stack_byte_count: 0x80u64,
+        allocation_offset: 0xa0u64,
+        end_offset: 0xe8u64
+    };
+    let addrs: |hri|::ExpectedAddressesResult = |hri|::expected_addresses(0x20000u64, parts);
+    assert_true(addrs.ok);
+    assert_true(addrs.saved_continuation == 0x20010u64);
+    assert_true(addrs.stack_top == 0x200a0u64);
+    assert_true(addrs.receiver_allocation == 0x200a0u64);
+
+    // RIP-relative forward (+0x1000) and backward (-0x20) decoding.
+    // address=0x10000, field=3 -> rip=0x10007; disp=0x1000 -> 0x11007.
+    let fwd_bytes: [u8; 7] = [0x48u8, 0x89u8, 0x25u8, 0x00u8, 0x10u8, 0x00u8, 0x00u8];
+    let fwd: |hri|::U64Result = |hri|::rip_relative(@fwd_bytes[..], 0x10000u64, 3u64);
+    assert_true(fwd.ok && fwd.value == 0x11007u64);
+
+    // address=0x10000, field=1 -> rip=0x10005; disp=-0x20 (0xffffffe0) -> 0x0ffe5.
+    let bwd_bytes: [u8; 5] = [0xe8u8, 0xe0u8, 0xffu8, 0xffu8, 0xffu8];
+    let bwd: |hri|::U64Result = |hri|::rip_relative(@bwd_bytes[..], 0x10000u64, 1u64);
+    assert_true(bwd.ok && bwd.value == 0x0ffe5u64);
+
+    // Place 2 recipes starting at receiver_allocation = 0x200a0:
+    // Recipe 0: align=16, contents=24, header=8 -> orig=0x200a0, hdr=0x200b8, next=0x200c0
+    // Recipe 1: align=32, contents=32, header=8 -> orig=0x200c0, hdr=0x200e0, end=0x200e8
+    let recipes: [|hri|::RecipeExtent; 2] = [
+        |hri|::RecipeExtent {
+            alignment: 16u64,
+            contents_len: 24u64,
+            observation_header_len: 8u64
+        },
+        |hri|::RecipeExtent {
+            alignment: 32u64,
+            contents_len: 32u64,
+            observation_header_len: 8u64
+        }
+    ];
+    mutable out: [|hri|::RecipeResidence; 2] = [
+        |hri|::RecipeResidence { original: 0u64, header: 0u64 },
+        |hri|::RecipeResidence { original: 0u64, header: 0u64 }
+    ];
+    assert_true(|hri|::place_recipe_residences(0x200a0u64, 0x200e8u64, @recipes[..], @mutable out[..]));
+    assert_true(out[0].original == 0x200a0u64 && out[0].header == 0x200b8u64);
+    assert_true(out[1].original == 0x200c0u64 && out[1].header == 0x200e0u64);
+    assert_true(!|hri|::place_recipe_residences(0x200a0u64, 0x200f0u64, @recipes[..], @mutable out[..]));
+}
+
+public machine test_aarch64_instruction_decoders()
+    satisfies HostedReceiverInstructionsTests::run
+    crashes? Trap
+{
+    // 1. ADRP X9, +2 pages; ADD X9, X9, #0x120 from PC=0x10040 -> page_base=0x10000 -> 0x12120.
+    // imm21 = 2 -> immlo = 2 (bits 30..29), immhi = 0 (bits 23..5).
+    // page_word = 0x90000000 | (2 << 29) | 9 = 0xd0000009.
+    // add_word = 0x91000000 | (0x120 << 10) | (9 << 5) | 9 = 0x91048129.
+    assert_true(|hri|::verify_aarch64_adrp_add(0x10040u64, 0xd0000009u32, 0x91048129u32, 9u32, 0x12120u64));
+    assert_true(!|hri|::verify_aarch64_adrp_add(0x10040u64, 0xd0000009u32, 0x91048129u32, 10u32, 0x12120u64));
+
+    // Negative ADRP X1, -1 page; ADD X1, X1, #0x40 from PC=0x20004 -> 0x1f040.
+    // imm21 = -1 = 0x1fffff -> immlo = 3, immhi = 0x7ffff.
+    // page_word = 0x90000000 | (3 << 29) | (0x7ffff << 5) | 1 = 0xf0ffffe1.
+    // add_word = 0x91000000 | (0x40 << 10) | (1 << 5) | 1 = 0x91010021.
+    assert_true(|hri|::verify_aarch64_adrp_add(0x20004u64, 0xf0ffffe1u32, 0x91010021u32, 1u32, 0x1f040u64));
+
+    // 2. MOVZ X2, #0x3456; MOVK X2, #0x0012, LSL #16 -> 0x00123456.
+    let movz: u32 = 0xd2800000u32 | (0x3456u32 << 5u32) | 2u32;
+    let movk: u32 = 0xf2a00000u32 | (0x0012u32 << 5u32) | 2u32;
+    assert_true(|hri|::verify_aarch64_count_movz_movk(movz, movk, 2u32, 0x00123456u64));
+    assert_true(!|hri|::verify_aarch64_count_movz_movk(movz, movk, 2u32, 0x00123457u64));
+
+    // 3. B.EQ (cond=0) +5 words and B.NE (cond=1) -3 words.
+    let b_eq_5: u32 = 0x54000000u32 | (5u32 << 5u32) | 0u32;
+    assert_true(|hri|::verify_aarch64_cond_branch(b_eq_5, 0u32, 5u32, false));
+    assert_true(!|hri|::verify_aarch64_cond_branch(b_eq_5, 1u32, 5u32, false));
+    let b_ne_m3: u32 = 0x54000000u32 | ((0x80000u32 - 3u32) << 5u32) | 1u32;
+    assert_true(|hri|::verify_aarch64_cond_branch(b_ne_m3, 1u32, 3u32, true));
+
+    // 4. BL forward (+8 words = +32 bytes) and B backward (-4 words = -16 bytes).
+    assert_true(|hri|::verify_aarch64_branch26(0x1000u64, 0x94000008u32, true, 0x1020u64));
+    assert_true(!|hri|::verify_aarch64_branch26(0x1000u64, 0x14000008u32, true, 0x1020u64));
+    assert_true(|hri|::verify_aarch64_branch26(0x1000u64, 0x17fffffcu32, false, 0x0ff0u64));
+}
