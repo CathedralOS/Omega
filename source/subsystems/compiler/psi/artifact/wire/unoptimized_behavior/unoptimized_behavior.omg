@@ -1,0 +1,304 @@
+// 1:1 Omega port of
+// source-rust/subsystems/compiler/psi/artifact/wire/src/foundation_validation/declarations/unoptimized_behavior.rs
+//
+// Validates strictly increasing machine IDs on unoptimized semantic bodies, cheap-first
+// invocation site role & target existence checks, and retention of every captured
+// executable semantic contribution.
+
+public const OK: u32 = 0u32;
+public const ERR_BODIES_ORDER: u32 = 1u32;
+public const ERR_INVOCATION_CALLEE_OR_SITE: u32 = 2u32;
+public const ERR_CLEANUP_CALLEE: u32 = 3u32;
+public const ERR_BOUNDARY_DECL_OR_SITE: u32 = 4u32;
+public const ERR_UNKNOWN_SERVICE: u32 = 5u32;
+public const ERR_OMITTED_CONTRIBUTION: u32 = 6u32;
+
+public const OP_INVOCATION: u8 = 0u8;
+public const OP_NOMINAL_CLEANUP: u8 = 1u8;
+public const OP_BOUNDARY_INVOCATION: u8 = 2u8;
+public const OP_INSTRUCTION_SERVICE: u8 = 3u8;
+public const OP_CRASH: u8 = 4u8;
+
+public const SITE_NORMAL: u8 = 0u8;
+public const SITE_EXTERNAL_COMPLETION: u8 = 1u8;
+public const SITE_INVOKE_NO_NORMAL: u8 = 2u8;
+public const SITE_CLEANUP: u8 = 3u8;
+
+public data UnoptimizedOp [copy] {
+    kind: u8;
+    site_role: u8;
+    target_id: u64;
+}
+
+public data UnoptimizedBody [copy] {
+    machine_id: u64;
+    op_start: u64;
+    op_count: u64;
+    has_machine: bool;
+    cap_start: u64;
+    cap_count: u64;
+}
+
+machine contains_u64(
+    items: @[u64],
+    needle: u64,
+    idx: u64
+) -> bool
+    requires idx <= items.length
+    terminates by items.length - idx
+{
+    match idx >= items.length {
+        true -> false,
+        false ->
+            match items[idx] == needle {
+                true -> true,
+                false -> contains_u64(items, needle, idx + 1u64)
+            }
+    }
+}
+
+machine bodies_contain_machine(
+    bodies: @[UnoptimizedBody],
+    machine_id: u64,
+    idx: u64
+) -> bool
+    requires idx <= bodies.length
+    terminates by bodies.length - idx
+{
+    match idx >= bodies.length {
+        true -> false,
+        false ->
+            match bodies[idx].machine_id == machine_id {
+                true -> true,
+                false -> bodies_contain_machine(bodies, machine_id, idx + 1u64)
+            }
+    }
+}
+
+machine is_known_machine(
+    known_machines: @[u64],
+    bodies: @[UnoptimizedBody],
+    machine_id: u64
+) -> bool {
+    match contains_u64(known_machines, machine_id, 0u64) {
+        true -> true,
+        false -> bodies_contain_machine(bodies, machine_id, 0u64)
+    }
+}
+
+machine bodies_strictly_increasing(
+    bodies: @[UnoptimizedBody],
+    idx: u64,
+    prev_id: u64
+) -> bool
+    requires idx <= bodies.length
+    terminates by bodies.length - idx
+{
+    match idx >= bodies.length {
+        true -> true,
+        false -> {
+            let id: u64 = bodies[idx].machine_id;
+            match id <= prev_id {
+                true -> false,
+                false -> bodies_strictly_increasing(bodies, idx + 1u64, id)
+            }
+        }
+    }
+}
+
+public machine same_contribution(
+    left: UnoptimizedOp,
+    right: UnoptimizedOp
+) -> bool {
+    match left.kind == right.kind {
+        false -> false,
+        true -> left.target_id == right.target_id
+    }
+}
+
+machine retained_has_contribution(
+    retained_ops: @[UnoptimizedOp],
+    start: u64,
+    rem: u64,
+    current: UnoptimizedOp
+) -> bool
+    terminates by rem
+{
+    match rem == 0u64 {
+        true -> false,
+        false ->
+            match start >= retained_ops.length {
+                true -> false,
+                false ->
+                    match same_contribution(retained_ops[start], current) {
+                        true -> true,
+                        false -> retained_has_contribution(retained_ops, start +% 1u64, rem - 1u64, current)
+                    }
+            }
+    }
+}
+
+machine check_captured_contributions(
+    retained_ops: @[UnoptimizedOp],
+    ret_start: u64,
+    ret_count: u64,
+    captured_ops: @[UnoptimizedOp],
+    cap_start: u64,
+    cap_rem: u64
+) -> u32
+    terminates by cap_rem
+{
+    match cap_rem == 0u64 {
+        true -> OK,
+        false ->
+            match cap_start >= captured_ops.length {
+                true -> ERR_OMITTED_CONTRIBUTION,
+                false ->
+                    match retained_has_contribution(retained_ops, ret_start, ret_count, captured_ops[cap_start]) {
+                        false -> ERR_OMITTED_CONTRIBUTION,
+                        true -> check_captured_contributions(retained_ops, ret_start, ret_count, captured_ops, cap_start +% 1u64, cap_rem - 1u64)
+                    }
+            }
+    }
+}
+
+machine validate_op(
+    op: UnoptimizedOp,
+    bodies: @[UnoptimizedBody],
+    known_machines: @[u64],
+    known_boundaries: @[u64],
+    known_services: @[u64]
+) -> u32 {
+    match op.kind == OP_INVOCATION {
+        true ->
+            match op.site_role == SITE_EXTERNAL_COMPLETION {
+                true -> ERR_INVOCATION_CALLEE_OR_SITE,
+                false ->
+                    match is_known_machine(known_machines, bodies, op.target_id) {
+                        false -> ERR_INVOCATION_CALLEE_OR_SITE,
+                        true -> OK
+                    }
+            },
+        false ->
+            match op.kind == OP_NOMINAL_CLEANUP {
+                true ->
+                    match is_known_machine(known_machines, bodies, op.target_id) {
+                        false -> ERR_CLEANUP_CALLEE,
+                        true -> OK
+                    },
+                false ->
+                    match op.kind == OP_BOUNDARY_INVOCATION {
+                        true -> {
+                            let bad_site: bool = match op.site_role == SITE_INVOKE_NO_NORMAL {
+                                true -> true,
+                                false -> op.site_role == SITE_CLEANUP
+                            };
+                            match bad_site {
+                                true -> ERR_BOUNDARY_DECL_OR_SITE,
+                                false ->
+                                    match contains_u64(known_boundaries, op.target_id, 0u64) {
+                                        false -> ERR_BOUNDARY_DECL_OR_SITE,
+                                        true -> OK
+                                    }
+                            }
+                        },
+                        false ->
+                            match op.kind == OP_INSTRUCTION_SERVICE {
+                                true ->
+                                    match contains_u64(known_services, op.target_id, 0u64) {
+                                        false -> ERR_UNKNOWN_SERVICE,
+                                        true -> OK
+                                    },
+                                false -> OK
+                            }
+                    }
+            }
+    }
+}
+
+machine validate_body_ops(
+    bodies: @[UnoptimizedBody],
+    retained_ops: @[UnoptimizedOp],
+    start: u64,
+    rem: u64,
+    known_machines: @[u64],
+    known_boundaries: @[u64],
+    known_services: @[u64]
+) -> u32
+    terminates by rem
+{
+    match rem == 0u64 {
+        true -> OK,
+        false ->
+            match start >= retained_ops.length {
+                true -> ERR_INVOCATION_CALLEE_OR_SITE,
+                false -> {
+                    let code: u32 = validate_op(retained_ops[start], bodies, known_machines, known_boundaries, known_services);
+                    match code == OK {
+                        false -> code,
+                        true -> validate_body_ops(bodies, retained_ops, start +% 1u64, rem - 1u64, known_machines, known_boundaries, known_services)
+                    }
+                }
+            }
+    }
+}
+
+machine validate_bodies_loop(
+    bodies: @[UnoptimizedBody],
+    retained_ops: @[UnoptimizedOp],
+    captured_ops: @[UnoptimizedOp],
+    known_machines: @[u64],
+    known_boundaries: @[u64],
+    known_services: @[u64],
+    idx: u64
+) -> u32
+    requires idx <= bodies.length
+    terminates by bodies.length - idx
+{
+    match idx >= bodies.length {
+        true -> OK,
+        false -> {
+            let body: UnoptimizedBody = bodies[idx];
+            let ops_code: u32 = validate_body_ops(bodies, retained_ops, body.op_start, body.op_count, known_machines, known_boundaries, known_services);
+            match ops_code == OK {
+                false -> ops_code,
+                true ->
+                    match body.has_machine {
+                        false -> validate_bodies_loop(bodies, retained_ops, captured_ops, known_machines, known_boundaries, known_services, idx + 1u64),
+                        true -> {
+                            let cap_code: u32 = check_captured_contributions(
+                                retained_ops,
+                                body.op_start,
+                                body.op_count,
+                                captured_ops,
+                                body.cap_start,
+                                body.cap_count
+                            );
+                            match cap_code == OK {
+                                false -> cap_code,
+                                true -> validate_bodies_loop(bodies, retained_ops, captured_ops, known_machines, known_boundaries, known_services, idx + 1u64)
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine validate(
+    bodies: @[UnoptimizedBody],
+    retained_ops: @[UnoptimizedOp],
+    captured_ops: @[UnoptimizedOp],
+    known_machines: @[u64],
+    known_boundaries: @[u64],
+    known_services: @[u64]
+) -> u32 {
+    match bodies.length == 0u64 {
+        true -> OK,
+        false ->
+            match bodies_strictly_increasing(bodies, 1u64, bodies[0u64].machine_id) {
+                false -> ERR_BODIES_ORDER,
+                true -> validate_bodies_loop(bodies, retained_ops, captured_ops, known_machines, known_boundaries, known_services, 0u64)
+            }
+    }
+}

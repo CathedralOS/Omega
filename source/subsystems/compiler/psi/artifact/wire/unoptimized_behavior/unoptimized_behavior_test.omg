@@ -1,0 +1,169 @@
+use unoptimized_behavior.omg as ub;
+
+public trait UnoptimizedBehaviorTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_eq_u32(
+    actual: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_empty_order_and_valid_bodies()
+    satisfies UnoptimizedBehaviorTests::run
+    crashes? Trap
+{
+    let empty_bodies: [|ub|::UnoptimizedBody; 0] = [];
+    let empty_ops: [|ub|::UnoptimizedOp; 0] = [];
+    let empty_u64: [u64; 0] = [];
+    assert_eq_u32(|ub|::validate(@empty_bodies[..], @empty_ops[..], @empty_ops[..], @empty_u64[..], @empty_u64[..], @empty_u64[..]), |ub|::OK);
+
+    let known_machines: [u64; 1] = [1u64];
+    let known_boundaries: [u64; 1] = [50u64];
+    let known_services: [u64; 1] = [70u64];
+
+    // Body 1 invokes body 2 (known only via unoptimized bodies), boundary 50, service 70, crash 9.
+    let bodies_ok: [|ub|::UnoptimizedBody; 2] = [
+        |ub|::UnoptimizedBody {
+            machine_id: 1u64,
+            op_start: 0u64,
+            op_count: 5u64,
+            has_machine: true,
+            cap_start: 0u64,
+            cap_count: 2u64
+        },
+        |ub|::UnoptimizedBody {
+            machine_id: 2u64,
+            op_start: 5u64,
+            op_count: 0u64,
+            has_machine: false,
+            cap_start: 0u64,
+            cap_count: 0u64
+        }
+    ];
+    let retained_ok: [|ub|::UnoptimizedOp; 5] = [
+        |ub|::UnoptimizedOp {
+            kind: |ub|::OP_INVOCATION,
+            site_role: |ub|::SITE_NORMAL,
+            target_id: 2u64
+        },
+        |ub|::UnoptimizedOp {
+            kind: |ub|::OP_NOMINAL_CLEANUP,
+            site_role: |ub|::SITE_CLEANUP,
+            target_id: 1u64
+        },
+        |ub|::UnoptimizedOp {
+            kind: |ub|::OP_BOUNDARY_INVOCATION,
+            site_role: |ub|::SITE_NORMAL,
+            target_id: 50u64
+        },
+        |ub|::UnoptimizedOp {
+            kind: |ub|::OP_INSTRUCTION_SERVICE,
+            site_role: |ub|::SITE_NORMAL,
+            target_id: 70u64
+        },
+        |ub|::UnoptimizedOp {
+            kind: |ub|::OP_CRASH,
+            site_role: |ub|::SITE_NORMAL,
+            target_id: 9u64
+        }
+    ];
+    let captured_ok: [|ub|::UnoptimizedOp; 2] = [
+        |ub|::UnoptimizedOp {
+            kind: |ub|::OP_BOUNDARY_INVOCATION,
+            site_role: |ub|::SITE_NORMAL,
+            target_id: 50u64
+        },
+        |ub|::UnoptimizedOp {
+            kind: |ub|::OP_CRASH,
+            site_role: |ub|::SITE_NORMAL,
+            target_id: 9u64
+        }
+    ];
+
+    assert_eq_u32(|ub|::validate(@bodies_ok[..], @retained_ok[..], @captured_ok[..], @known_machines[..], @known_boundaries[..], @known_services[..]), |ub|::OK);
+
+    // Non-increasing machine IDs reject.
+    let bodies_dup: [|ub|::UnoptimizedBody; 2] = [
+        |ub|::UnoptimizedBody {
+            machine_id: 2u64,
+            op_start: 0u64,
+            op_count: 0u64,
+            has_machine: false,
+            cap_start: 0u64,
+            cap_count: 0u64
+        },
+        |ub|::UnoptimizedBody {
+            machine_id: 2u64,
+            op_start: 0u64,
+            op_count: 0u64,
+            has_machine: false,
+            cap_start: 0u64,
+            cap_count: 0u64
+        }
+    ];
+    assert_eq_u32(
+        |ub|::validate(@bodies_dup[..], @empty_ops[..], @empty_ops[..], @known_machines[..], @known_boundaries[..], @known_services[..]),
+        |ub|::ERR_BODIES_ORDER
+    );
+}
+
+public machine test_invalid_sites_targets_and_omissions()
+    satisfies UnoptimizedBehaviorTests::run
+    crashes? Trap
+{
+    let known_machines: [u64; 1] = [1u64];
+    let known_boundaries: [u64; 1] = [50u64];
+    let known_services: [u64; 1] = [70u64];
+    let empty_ops: [|ub|::UnoptimizedOp; 0] = [];
+
+    let one_body: [|ub|::UnoptimizedBody; 1] = [|ub|::UnoptimizedBody { machine_id: 1u64, op_start: 0u64, op_count: 1u64, has_machine: true, cap_start: 0u64, cap_count: 0u64 }];
+
+    // Invocation with ExternalCompletion site rejects.
+    let bad_inv_site: [|ub|::UnoptimizedOp; 1] = [|ub|::UnoptimizedOp { kind: |ub|::OP_INVOCATION, site_role: |ub|::SITE_EXTERNAL_COMPLETION, target_id: 1u64 }];
+    assert_eq_u32(
+        |ub|::validate(@one_body[..], @bad_inv_site[..], @empty_ops[..], @known_machines[..], @known_boundaries[..], @known_services[..]),
+        |ub|::ERR_INVOCATION_CALLEE_OR_SITE
+    );
+
+    // Cleanup with unknown callee rejects.
+    let bad_cleanup: [|ub|::UnoptimizedOp; 1] = [|ub|::UnoptimizedOp { kind: |ub|::OP_NOMINAL_CLEANUP, site_role: |ub|::SITE_CLEANUP, target_id: 999u64 }];
+    assert_eq_u32(
+        |ub|::validate(@one_body[..], @bad_cleanup[..], @empty_ops[..], @known_machines[..], @known_boundaries[..], @known_services[..]),
+        |ub|::ERR_CLEANUP_CALLEE
+    );
+
+    // Boundary invocation with Cleanup site rejects.
+    let bad_boundary_site: [|ub|::UnoptimizedOp; 1] = [|ub|::UnoptimizedOp { kind: |ub|::OP_BOUNDARY_INVOCATION, site_role: |ub|::SITE_CLEANUP, target_id: 50u64 }];
+    assert_eq_u32(
+        |ub|::validate(@one_body[..], @bad_boundary_site[..], @empty_ops[..], @known_machines[..], @known_boundaries[..], @known_services[..]),
+        |ub|::ERR_BOUNDARY_DECL_OR_SITE
+    );
+
+    // Unknown service rejects.
+    let bad_service: [|ub|::UnoptimizedOp; 1] = [|ub|::UnoptimizedOp { kind: |ub|::OP_INSTRUCTION_SERVICE, site_role: |ub|::SITE_NORMAL, target_id: 999u64 }];
+    assert_eq_u32(
+        |ub|::validate(@one_body[..], @bad_service[..], @empty_ops[..], @known_machines[..], @known_boundaries[..], @known_services[..]),
+        |ub|::ERR_UNKNOWN_SERVICE
+    );
+
+    // Omitted captured contribution rejects.
+    let body_with_cap: [|ub|::UnoptimizedBody; 1] = [|ub|::UnoptimizedBody { machine_id: 1u64, op_start: 0u64, op_count: 1u64, has_machine: true, cap_start: 0u64, cap_count: 1u64 }];
+    let retained_service: [|ub|::UnoptimizedOp; 1] = [|ub|::UnoptimizedOp { kind: |ub|::OP_INSTRUCTION_SERVICE, site_role: |ub|::SITE_NORMAL, target_id: 70u64 }];
+    let captured_crash: [|ub|::UnoptimizedOp; 1] = [|ub|::UnoptimizedOp { kind: |ub|::OP_CRASH, site_role: |ub|::SITE_NORMAL, target_id: 5u64 }];
+    assert_eq_u32(
+        |ub|::validate(@body_with_cap[..], @retained_service[..], @captured_crash[..], @known_machines[..], @known_boundaries[..], @known_services[..]),
+        |ub|::ERR_OMITTED_CONTRIBUTION
+    );
+}

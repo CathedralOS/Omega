@@ -3,6 +3,9 @@ use semantic_vocabulary::InvocationSite;
 use terminal_psi::{TerminalModule, UnoptimizedBehaviorOperation as Operation};
 
 pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
+    if module.execution.unoptimized_behavior.is_empty() {
+        return Ok(());
+    }
     super::super::super::wire::require_increasing(
         module
             .execution
@@ -19,8 +22,8 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
         for operation in &body.operations {
             match operation {
                 Operation::Invocation { site, callee, .. } => {
-                    if !known_machine(*callee)
-                        || matches!(site, InvocationSite::ExternalCompletion(_))
+                    if matches!(site, InvocationSite::ExternalCompletion(_))
+                        || !known_machine(*callee)
                     {
                         return malformed(
                             "unoptimized invocation has an unknown callee or wrong site role",
@@ -31,11 +34,10 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
                     return malformed("unoptimized cleanup has an unknown callee");
                 }
                 Operation::BoundaryInvocation { site, boundary, .. } => {
-                    if module.boundary_machine(*boundary).is_none()
-                        || matches!(
-                            site,
-                            InvocationSite::InvokeNoNormal(_) | InvocationSite::Cleanup { .. }
-                        )
+                    if matches!(
+                        site,
+                        InvocationSite::InvokeNoNormal(_) | InvocationSite::Cleanup { .. }
+                    ) || module.boundary_machine(*boundary).is_none()
                     {
                         return malformed(
                             "unoptimized boundary invocation has an unknown declaration or wrong site role",
