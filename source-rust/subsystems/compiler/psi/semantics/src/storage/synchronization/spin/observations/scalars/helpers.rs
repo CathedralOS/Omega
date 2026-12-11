@@ -18,34 +18,35 @@ impl Expressions {
     ) -> Input {
         let start = self.steps.len();
         if let Some(machine) = direct(call)
-            && let Some(result) = self.helper_result(module, machine, args.clone())
+            && let Some(result) = self.helper_result(module, machine, &args)
         {
             return result;
         }
         self.steps.truncate(start);
-        self.unresolved_call(args)
+        self.unresolved_call(&args)
     }
 
     fn helper_result(
         &mut self,
         module: &TerminalModule,
         mut callee: MachineId,
-        mut arguments: Vec<Input>,
+        initial_arguments: &[Input],
     ) -> Option<Input> {
         let mut entered = Facts::default();
+        let mut tail_arguments = Vec::new();
+        let mut use_tail_arguments = false;
         'calls: loop {
-            if entered.insert(callee, ()).is_some() {
-                return None;
-            }
             let machine = module.machine(callee)?;
-            let types = crate::MachineScalarIndex::new(machine);
+            let arguments = if use_tail_arguments {
+                &tail_arguments[..]
+            } else {
+                initial_arguments
+            };
             let mut bindings = bind_parameters(machine, arguments)?;
-            let mut visited = Facts::default();
             let mut block = machine.block(&machine.entry)?;
+            let mut types = None;
+            let mut visited = Facts::default();
             loop {
-                if visited.insert(block.id, ()).is_some() {
-                    return None;
-                }
                 for (position, operation) in block.operations.iter().enumerate() {
                     let result = operation.result.scalar()?.id;
                     if let Some(call) = operation.declared_invocation() {
@@ -55,15 +56,23 @@ impl Expressions {
                         {
                             return None;
                         }
-                        arguments = actuals(&bindings, call.arguments)?;
-                        callee = direct(call)?;
+                        tail_arguments = actuals(&bindings, call.arguments)?;
+                        use_tail_arguments = true;
+                        let next_callee = direct(call)?;
+                        if next_callee == callee || entered.get(&next_callee).is_some() {
+                            return None;
+                        }
+                        entered.insert(callee, ());
+                        callee = next_callee;
                         continue 'calls;
                     }
                     let value = if let Some(word) = constant(operation) {
                         Input::Supplied(Operand::Literal(word))
                     } else {
+                        let types =
+                            types.get_or_insert_with(|| crate::MachineScalarIndex::new(machine));
                         Input::Previous(
-                            self.apply(operation, &types, |id| bindings.get(&id).copied())?,
+                            self.apply(operation, types, |id| bindings.get(&id).copied())?,
                         )
                     };
                     if bindings.insert(result, value).is_some() {
@@ -83,6 +92,10 @@ impl Expressions {
                         cleanup_actions,
                         ..
                     } if structural_arguments.is_empty() && cleanup_actions.is_empty() => {
+                        if *target == block.id || visited.get(target).is_some() {
+                            return None;
+                        }
+                        visited.insert(block.id, ());
                         let supplied = actuals(&bindings, arguments)?;
                         block = machine.block(target)?;
                         if !block.structural_parameters.is_empty()
@@ -116,7 +129,7 @@ fn direct(call: ModuleInvocationInputs<'_, TargetMachineCallable>) -> Option<Mac
     }
 }
 
-fn bind_parameters(machine: &TerminalMachine, args: Vec<Input>) -> Option<Facts<ValueId, Input>> {
+fn bind_parameters(machine: &TerminalMachine, args: &[Input]) -> Option<Facts<ValueId, Input>> {
     if !machine.structural_parameters.is_empty() || machine.parameters.len() != args.len() {
         return None;
     }
@@ -125,7 +138,7 @@ fn bind_parameters(machine: &TerminalMachine, args: Vec<Input>) -> Option<Facts<
             .parameters
             .iter()
             .map(|formal| formal.id)
-            .zip(args)
+            .zip(args.iter().copied())
             .collect(),
     )
 }

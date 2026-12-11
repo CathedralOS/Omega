@@ -1,0 +1,8 @@
+use spin_observations_and_helpers_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_spin_observations_and_helpers" };
+    _ = builder.tests.group::<|tests|::SpinObservationsAndHelpersTests::run>();
+}
