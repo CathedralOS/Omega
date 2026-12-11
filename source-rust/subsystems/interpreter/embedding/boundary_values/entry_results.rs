@@ -52,18 +52,26 @@ impl TerminalExecution<'_> {
                 "entry result observations name a different root activation",
             ));
         }
-        let mut results = explicit
-            .map(|request| request.results.to_vec())
-            .unwrap_or_default();
+        let explicit_results = explicit.map(|request| request.results).unwrap_or(&[]);
+        let mut results = Vec::with_capacity(explicit_results.len() + checks.results().len());
+        results.extend_from_slice(explicit_results);
+        let mut requested_carriers = std::collections::BTreeMap::new();
+        for &(result, scalar_type) in explicit_results {
+            requested_carriers.entry(result).or_insert(scalar_type);
+        }
         for &(result, scalar_type) in checks.results() {
-            if let Some((_, expected)) = results.iter().find(|(value, _)| *value == result) {
-                if *expected != scalar_type {
-                    return Err(failure(
-                        "scalar entry check and explicit observation disagree on the result carrier",
-                    ));
+            match requested_carriers.entry(result) {
+                std::collections::btree_map::Entry::Occupied(entry) => {
+                    if *entry.get() != scalar_type {
+                        return Err(failure(
+                            "scalar entry check and explicit observation disagree on the result carrier",
+                        ));
+                    }
                 }
-            } else {
-                results.push((result, scalar_type));
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    entry.insert(scalar_type);
+                    results.push((result, scalar_type));
+                }
             }
         }
         self.request_entry_results(TerminalEntryResultRequest {
@@ -90,22 +98,50 @@ impl TerminalExecution<'_> {
         }
         let machine = self.program.verified_machine(request.machine)?;
         let mut rows = RuntimeRows::new(self.account.as_ref());
-        for &(result, scalar_type) in request.results {
-            if rows.contains_key(&result) {
+        if !request.results.is_empty() {
+            let mut expected_by_value: Vec<(ValueId, ScalarType, bool)> =
+                Vec::with_capacity(request.results.len());
+            for &(result, scalar_type) in request.results {
+                expected_by_value.push((result, scalar_type, false));
+            }
+            expected_by_value.sort_unstable_by_key(|(value, _, _)| *value);
+            if expected_by_value
+                .windows(2)
+                .any(|pair| pair[0].0 == pair[1].0)
+            {
                 return Err(failure("entry result observation request repeats a result"));
             }
-            let declared = machine
-                .blocks
-                .iter()
-                .flat_map(|block| &block.operations)
-                .filter_map(|operation| operation.result.scalar())
-                .find(|declaration| declaration.id == result);
-            if declared.is_none_or(|declaration| declaration.scalar_type != scalar_type) {
-                return Err(failure(
-                    "entry result observation lacks its exact operation and carrier",
-                ));
+            let mut remaining = expected_by_value.len();
+            'scan_blocks: for block in &machine.blocks {
+                for operation in &block.operations {
+                    let Some(declaration) = operation.result.scalar() else {
+                        continue;
+                    };
+                    if let Ok(entry_index) = expected_by_value
+                        .binary_search_by_key(&declaration.id, |(value, _, _)| *value)
+                    {
+                        let entry = &mut expected_by_value[entry_index];
+                        if !entry.2 && entry.1 == declaration.scalar_type {
+                            entry.2 = true;
+                            remaining -= 1;
+                            if remaining == 0 {
+                                break 'scan_blocks;
+                            }
+                        }
+                    }
+                }
             }
-            rows.insert_vacant(result, (scalar_type, None))?;
+            for &(result, scalar_type) in request.results {
+                let entry_index = expected_by_value
+                    .binary_search_by_key(&result, |(value, _, _)| *value)
+                    .expect("requested result present in sorted index");
+                if !expected_by_value[entry_index].2 {
+                    return Err(failure(
+                        "entry result observation lacks its exact operation and carrier",
+                    ));
+                }
+                rows.insert_vacant(result, (scalar_type, None))?;
+            }
         }
         self.entry_results = Some(EntryResults {
             machine: request.machine,

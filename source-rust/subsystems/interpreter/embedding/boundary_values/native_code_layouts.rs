@@ -37,14 +37,13 @@ impl TerminalNativeCodeLayoutEnvironment {
         if target.is_empty() || native_artifact == [0; 32] {
             return Err(invalid());
         }
-        layouts.sort_by_key(|layout| layout.machine);
-        if layouts
-            .windows(2)
-            .any(|pair| pair[0].machine == pair[1].machine)
-        {
-            return Err(invalid());
-        }
+        layouts.sort_unstable_by_key(|layout| layout.machine);
+        let mut previous_machine = None;
         for layout in &layouts {
+            if previous_machine == Some(layout.machine) || layout.entry == 0 {
+                return Err(invalid());
+            }
+            previous_machine = Some(layout.machine);
             let mut previous_end = None;
             let mut contains_entry = false;
             for region in &layout.regions {
@@ -58,7 +57,7 @@ impl TerminalNativeCodeLayoutEnvironment {
                 contains_entry |= region.base <= layout.entry && layout.entry < end;
                 previous_end = Some(end);
             }
-            if layout.entry == 0 || !contains_entry {
+            if !contains_entry {
                 return Err(invalid());
             }
         }
@@ -88,5 +87,82 @@ impl TerminalNativeCodeLayoutEnvironment {
             .binary_search_by_key(&machine, |layout| layout.machine)
             .ok()
             .map(|position| &self.layouts[position])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn valid_layout(machine_number: u64, base: u64) -> TerminalNativeCodeLayout {
+        TerminalNativeCodeLayout {
+            machine: MachineId::new(machine_number).unwrap(),
+            entry: base + 16,
+            regions: vec![
+                TerminalNativeCodeRegion { base, length: 64 },
+                TerminalNativeCodeRegion {
+                    base: base + 128,
+                    length: 32,
+                },
+            ],
+        }
+    }
+
+    #[test]
+    fn linked_image_sorts_validates_and_looks_up_layouts() {
+        let identity = terminal_psi::TerminalPsiIdentity {
+            vocabulary_marker: terminal_psi::VocabularyMarker::CURRENT,
+            program_fingerprint: terminal_psi::SemanticFingerprint::from_bytes([7; 32]),
+        };
+        let environment = TerminalNativeCodeLayoutEnvironment::linked_image(
+            identity,
+            "aarch64-apple-darwin",
+            [1; 32],
+            vec![valid_layout(5, 8192), valid_layout(2, 4096)],
+        )
+        .unwrap();
+        assert_eq!(
+            environment
+                .layout(MachineId::new(2).unwrap())
+                .unwrap()
+                .entry,
+            4112
+        );
+        assert_eq!(
+            environment
+                .layout(MachineId::new(5).unwrap())
+                .unwrap()
+                .entry,
+            8208
+        );
+        assert!(environment.layout(MachineId::new(3).unwrap()).is_none());
+
+        assert!(
+            TerminalNativeCodeLayoutEnvironment::linked_image(
+                identity,
+                "",
+                [1; 32],
+                vec![valid_layout(1, 4096)],
+            )
+            .is_err()
+        );
+        assert!(
+            TerminalNativeCodeLayoutEnvironment::linked_image(
+                identity,
+                "aarch64-apple-darwin",
+                [0; 32],
+                vec![valid_layout(1, 4096)],
+            )
+            .is_err()
+        );
+        assert!(
+            TerminalNativeCodeLayoutEnvironment::linked_image(
+                identity,
+                "aarch64-apple-darwin",
+                [1; 32],
+                vec![valid_layout(2, 4096), valid_layout(2, 8192)],
+            )
+            .is_err()
+        );
     }
 }
