@@ -424,7 +424,7 @@ data WitExprRes [copy] {
     wit_ty: u16;
 }
 
-data NaturalLiteral [copy] {
+public data NaturalLiteral [copy] {
     value: u64;
     next_tok: u64;
 }
@@ -526,7 +526,7 @@ machine read_natural_literal(
     }
 }
 
-machine read_record_natural_literal(
+public machine read_bare_natural_literal(
     src: @[u8],
     prog: @|pops|::ProgramArena,
     template: u64,
@@ -1386,7 +1386,7 @@ public machine lower_inline_record_lit_by_did(
                     wit_ty: 0
                 }
         };
-        let natural: NaturalLiteral = read_record_natural_literal(src, prog, mono.cur_subst.template_decl, ts, vi, base, fi.type_id);
+        let natural: NaturalLiteral = read_bare_natural_literal(src, prog, mono.cur_subst.template_decl, ts, vi, base, fi.type_id);
         let raw_val: |lcor|::ExprResult = match {
             !fi.found -> |lcor|::ExprResult { val_id: 0, type_id: |psi|::TY_NONE, next_tok: 0 },
             fi.type_id == |psi|::TY_ARRAY && vi < 4093 && |lcor|::tok_kind(ts, vi) == |lex|::TOK_LBRACKET && |lcor|::tok_kind(ts, vi + 1) == |lex|::TOK_RBRACKET ->
