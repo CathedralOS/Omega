@@ -651,6 +651,10 @@ machine g6_foreign_address_record(
         },
         0
     );
+    let pair: u16 = |fir|::TY_DATA_BASE + 2;
+    prog.decls[2].kind = |arena|::DECL_DATA;
+    prog.decls[2].byte_size = 32;
+    prog.decls[2].align = 8;
     let local: u64 = |fir|::push_place_sized(
         ir,
         |fir|::Place {
@@ -658,7 +662,7 @@ machine g6_foreign_address_record(
             mutable_flag: 1,
             copy_kind: 0,
             lifetime_origin: 0,
-            type_id: record,
+            type_id: pair,
             elem_type: |fir|::TY_NONE,
             name_start: 0,
             name_len: 1,
@@ -666,13 +670,13 @@ machine g6_foreign_address_record(
             check_slot: 1,
             field_count: 1
         },
-        4,
-        4,
+        32,
+        8,
         0
     );
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: record, dst: local, arg0: address, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_FIELD_WRITE, type_id: record, dst: local, arg0: address, arg1: 0, imm: 16, src_tok: 0 }, 0);
     let transported: u64 = add_v(ir, |fir|::VAL_READ_PLACE, record);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_READ, type_id: record, dst: transported, arg0: local, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_FIELD_READ, type_id: record, dst: transported, arg0: local, arg1: 0, imm: 16, src_tok: 0 }, 0);
     let host_args: u64 = |fir|::push_call_arg(ir, transported, 0);
     let result: u64 = add_v(ir, |fir|::VAL_OP_RESULT, |fir|::TY_U32);
     _ = |fir|::push_inst(
