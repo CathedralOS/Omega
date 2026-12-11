@@ -1,0 +1,8 @@
+use foundation_validation_test.omg as fvtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_wire_foundation_validation" };
+    _ = builder.tests.group::<|fvtest|::FoundationValidationTests::run>();
+}
