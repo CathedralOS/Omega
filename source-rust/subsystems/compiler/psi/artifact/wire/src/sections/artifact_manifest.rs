@@ -171,7 +171,7 @@ fn artifact_identity(
     installation: Option<SectionFingerprint>,
     debug: Option<SectionFingerprint>,
 ) -> TerminalArtifactIdentity {
-    // 2 (format) + 2 (vocabulary) + 32 (semantic) + 32 (optimization) + 2 * (1 + 32) = 134 identity_bytes max.
+    // 2 (format) + 2 (vocabulary) + 32 (semantic) + 32 (optimization) + 2 * (1 + 32) = 134 bytes max.
     let mut identity_bytes = [0u8; 134];
     identity_bytes[0..2].copy_from_slice(&MANIFEST_FORMAT_MARKER.to_le_bytes());
     identity_bytes[2..4].copy_from_slice(&semantic.vocabulary_marker.get().to_le_bytes());
@@ -186,13 +186,13 @@ fn artifact_identity(
             }
             Some(section_fingerprint) => {
                 identity_bytes[used_byte_count] = 1;
-                identity_bytes[used_byte_count + 1..len + 33]
+                identity_bytes[used_byte_count + 1..used_byte_count + 33]
                     .copy_from_slice(section_fingerprint.as_bytes());
                 used_byte_count += 33;
             }
         }
     }
-    TerminalArtifactIdentity(hash(ARTIFACT_DOMAIN, &identity_bytes[..len]))
+    TerminalArtifactIdentity(hash(ARTIFACT_DOMAIN, &identity_bytes[..used_byte_count]))
 }
 
 fn hash(domain: &[u8], bytes: &[u8]) -> [u8; 32] {
