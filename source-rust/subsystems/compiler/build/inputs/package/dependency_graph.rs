@@ -175,15 +175,26 @@ impl PackageCompilationInputs {
         &self,
         purpose: DependencyPurpose,
     ) -> Vec<semantic_vocabulary::dependency_reach::DependencyServiceEdge> {
+        let package_count = self.source.packages.len();
+        let mut identities = Vec::with_capacity(package_count);
+        let mut records = Vec::with_capacity(package_count);
+        for (&identity, record) in &self.source.packages {
+            identities.push(identity);
+            records.push(record);
+        }
+        let Ok(root_index) = identities.binary_search(&self.root()) else {
+            return Vec::new();
+        };
         let mut edges = Vec::new();
-        let mut pending = vec![self.root()];
-        let mut visited: Vec<PackageKeyIdentity> = Vec::with_capacity(self.source.packages.len());
-        while let Some(requester) = pending.pop() {
-            match visited.binary_search(&requester) {
-                Ok(_) => continue,
-                Err(insert_index) => visited.insert(insert_index, requester),
+        let mut pending = vec![root_index];
+        let mut visited = vec![false; package_count];
+        while let Some(requester_index) = pending.pop() {
+            if visited[requester_index] {
+                continue;
             }
-            let record = &self.source.packages[&requester];
+            visited[requester_index] = true;
+            let requester = identities[requester_index];
+            let record = records[requester_index];
             let dependencies = match self.declaration_selection_purpose(requester, purpose) {
                 DependencyPurpose::Build => &record.build_dependencies,
                 DependencyPurpose::Product => &record.dependencies,
@@ -197,7 +208,9 @@ impl PackageCompilationInputs {
                         max_reach: dependency.max_reach.clone(),
                     },
                 );
-                pending.push(dependency.target);
+                if let Ok(target_index) = identities.binary_search(&dependency.target) {
+                    pending.push(target_index);
+                }
             }
         }
         edges
@@ -299,16 +312,54 @@ impl PackageCompilationInputs {
         self.dependency_closure_for(self.source.root)
     }
 
+    fn reachable_product_indices(
+        &self,
+        root: PackageKeyIdentity,
+    ) -> (
+        Vec<PackageKeyIdentity>,
+        Vec<&PackageCompilationSourceRecord>,
+        Vec<bool>,
+    ) {
+        let package_count = self.source.packages.len();
+        let mut identities = Vec::with_capacity(package_count);
+        let mut records = Vec::with_capacity(package_count);
+        for (&identity, record) in &self.source.packages {
+            identities.push(identity);
+            records.push(record);
+        }
+        let mut visited = vec![false; package_count];
+        if let Ok(root_index) = identities.binary_search(&root) {
+            visited[root_index] = true;
+            let mut pending = vec![root_index];
+            while let Some(package_index) = pending.pop() {
+                for edge in records[package_index].dependencies.values() {
+                    if let Ok(target_index) = identities.binary_search(&edge.target)
+                        && !visited[target_index]
+                    {
+                        visited[target_index] = true;
+                        pending.push(target_index);
+                    }
+                }
+            }
+        }
+        (identities, records, visited)
+    }
+
     pub(super) fn product_dependencies_of(
         &self,
         root: PackageKeyIdentity,
     ) -> Vec<PackageKeyIdentity> {
-        reachable_packages(root, |package| {
-            self.source
-                .packages
-                .get(&package)
-                .map(|record| &record.dependencies)
-        })
+        let (identities, _, visited) = self.reachable_product_indices(root);
+        let reachable: Vec<PackageKeyIdentity> = identities
+            .into_iter()
+            .zip(visited)
+            .filter_map(|(identity, is_visited)| is_visited.then_some(identity))
+            .collect();
+        if reachable.is_empty() {
+            vec![root]
+        } else {
+            reachable
+        }
     }
 
     #[doc(hidden)]
@@ -316,7 +367,32 @@ impl PackageCompilationInputs {
         &self,
         root: PackageKeyIdentity,
     ) -> PackageDependencyClosure {
-        let reachable = self.product_dependencies_of(root);
+        let (identities, records, visited) = self.reachable_product_indices(root);
+        let mut packages = Vec::new();
+        let mut dependencies = Vec::new();
+        for package_index in 0..identities.len() {
+            if !visited[package_index] {
+                continue;
+            }
+            let requester = identities[package_index];
+            packages.push(requester);
+            for (alias, edge) in &records[package_index].dependencies {
+                if identities
+                    .binary_search(&edge.target)
+                    .is_ok_and(|target_index| visited[target_index])
+                {
+                    dependencies.push(
+                        PackageDependencyBinding::for_purpose(
+                            requester,
+                            alias,
+                            edge.target,
+                            DependencyPurpose::Product,
+                        )
+                        .with_max_reach(edge.max_reach.clone()),
+                    );
+                }
+            }
+        }
         PackageDependencyClosure {
             root,
             root_role: if root == self.source.root {
@@ -324,20 +400,8 @@ impl PackageCompilationInputs {
             } else {
                 BuildDeclarationKind::Package
             },
-            packages: self
-                .source
-                .packages
-                .keys()
-                .copied()
-                .filter(|package| reachable.binary_search(package).is_ok())
-                .collect(),
-            dependencies: self
-                .package_uses(DependencyPurpose::Product)
-                .filter(|edge| {
-                    reachable.binary_search(&edge.requester).is_ok()
-                        && reachable.binary_search(&edge.target).is_ok()
-                })
-                .collect(),
+            packages,
+            dependencies,
         }
     }
 
@@ -355,24 +419,6 @@ impl PackageCompilationInputs {
         }
         .map(|edge| edge.target)
     }
-}
-
-fn reachable_packages<'inputs, T: std::borrow::Borrow<PackageKeyIdentity> + 'inputs>(
-    root: PackageKeyIdentity,
-    dependencies: impl Fn(PackageKeyIdentity) -> Option<&'inputs BTreeMap<String, T>>,
-) -> Vec<PackageKeyIdentity> {
-    let mut reachable: Vec<PackageKeyIdentity> = Vec::new();
-    let mut pending = vec![root];
-    while let Some(identity) = pending.pop() {
-        match reachable.binary_search(&identity) {
-            Ok(_) => continue,
-            Err(insert_index) => reachable.insert(insert_index, identity),
-        }
-        if let Some(targets) = dependencies(identity) {
-            pending.extend(targets.values().map(|edge| *edge.borrow()));
-        }
-    }
-    reachable
 }
 
 pub(super) fn dependency_cycle(
@@ -699,5 +745,85 @@ mod selection_authority_tests {
                 ])
             );
         }
+    }
+
+    #[test]
+    fn dependency_closure_and_service_edges_follow_reachable_graph_only() {
+        let directory = platform_custody::temporary_directory::TemporaryDirectory::create(
+            "closure-and-service-edges",
+            false,
+        )
+        .unwrap();
+        let [root, component, leaf, sibling, helper] =
+            [1, 2, 3, 4, 5].map(|byte| PackageKeyIdentity::from_digest([byte; 32]).unwrap());
+        let packages = [
+            (root, "root"),
+            (component, "component"),
+            (leaf, "leaf"),
+            (sibling, "sibling"),
+            (helper, "helper"),
+        ]
+        .map(|(identity, name)| {
+            let path = directory.path().join(name);
+            std::fs::create_dir(&path).unwrap();
+            PackageSourceBinding::new(identity, name, path)
+        });
+        let edges = [
+            (root, "component", component, DependencyPurpose::Product),
+            (root, "sibling", sibling, DependencyPurpose::Product),
+            (component, "leaf", leaf, DependencyPurpose::Product),
+            (root, "helper", helper, DependencyPurpose::Build),
+            (helper, "leaf", leaf, DependencyPurpose::Product),
+        ]
+        .map(|(from, name, to, purpose)| {
+            PackageDependencyBinding::for_purpose(from, name, to, purpose)
+        });
+        let inputs = PackageCompilationInputs::new(
+            root,
+            BuildDeclarationKind::Application,
+            packages.into(),
+            edges.into(),
+        )
+        .unwrap();
+
+        let component_closure = inputs.dependency_closure_for(component);
+        assert_eq!(component_closure.packages(), &[component, leaf]);
+        assert_eq!(
+            component_closure
+                .dependencies()
+                .iter()
+                .map(|edge| (edge.requester(), edge.alias(), edge.target()))
+                .collect::<Vec<_>>(),
+            vec![(component, "leaf", leaf)]
+        );
+
+        let root_closure = inputs.dependency_closure();
+        assert_eq!(root_closure.packages(), &[root, component, leaf, sibling]);
+        assert_eq!(
+            root_closure
+                .dependencies()
+                .iter()
+                .map(|edge| (edge.requester(), edge.alias(), edge.target()))
+                .collect::<Vec<_>>(),
+            vec![
+                (root, "component", component),
+                (root, "sibling", sibling),
+                (component, "leaf", leaf),
+            ]
+        );
+
+        let build_edges: Vec<_> = inputs
+            .execution_service_edges(DependencyPurpose::Build)
+            .into_iter()
+            .map(|edge| (edge.requester, edge.alias, edge.package))
+            .collect();
+        assert_eq!(
+            build_edges,
+            vec![
+                (Some(root), "helper".to_owned(), helper),
+                (Some(helper), "leaf".to_owned(), leaf),
+            ]
+        );
+        assert_eq!(inputs.identity_digest(), inputs.clone().identity_digest());
     }
 }

@@ -2,15 +2,13 @@ use program_launch.omg as pl;
 
 public trait BuildProgramLaunchTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -24,7 +22,6 @@ machine assert_true(
 machine test_logical_path_validation_and_remapping()
     satisfies BuildProgramLaunchTests::run
     crashes? Trap
-    terminates?
 {
     // "/tools/packer" (13)
     let p_packer: [u8; 13] = [
@@ -166,7 +163,6 @@ machine test_logical_path_validation_and_remapping()
 machine test_sorted_launch_grants_and_fixture_upsert()
     satisfies BuildProgramLaunchTests::run
     crashes? Trap
-    terminates?
 {
     mutable left_rows: [|pl|::LaunchGrantRow; 8];
     mutable left_pool: [u8; 64];

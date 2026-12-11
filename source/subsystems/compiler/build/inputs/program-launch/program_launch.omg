@@ -20,9 +20,7 @@ public const EXPECT_BYTES: u8 = 2u8;
 
 machine segment_valid(
     seg: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition (seg.length == 0u64) {
         true -> false,
         false -> {
@@ -49,7 +47,7 @@ machine scan_tail_segments(
     seg_start: u64
 ) -> bool
     requires seg_start <= cursor && cursor <= bytes.length
-    terminates?
+    terminates by bytes.length - cursor
 {
     transition (cursor >= bytes.length) {
         true -> segment_valid(@bytes[seg_start..cursor]),
@@ -75,9 +73,7 @@ machine scan_tail_segments(
 
 public machine validate_logical_program_path(
     path: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition (path.length < 2u64) {
         true -> false,
         false -> {
@@ -91,9 +87,7 @@ public machine validate_logical_program_path(
 
 public machine validate_logical_directory_path(
     path: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition (path.length == 0u64) {
         true -> false,
         false -> {
@@ -125,20 +119,20 @@ public data RemapResult [copy] {
 machine bytes_eq_loop(
     a: @[u8],
     b: @[u8],
-    idx: u64
+    byte_index: u64
 ) -> bool
-    requires idx <= a.length && idx <= b.length
-    terminates?
+    requires byte_index <= a.length && byte_index <= b.length
+    terminates by a.length - byte_index
 {
     transition (a.length != b.length) {
         true -> false,
         false -> {
-            transition (idx == a.length) {
+            transition (byte_index == a.length) {
                 true -> true,
                 false -> {
-                    transition (a[idx] != b[idx]) {
+                    transition (a[byte_index] != b[byte_index]) {
                         true -> false,
-                        false -> bytes_eq_loop(a, b, idx + 1u64)
+                        false -> bytes_eq_loop(a, b, byte_index + 1u64)
                     }
                 }
             }
@@ -150,17 +144,17 @@ machine copy_bytes_loop(
     dst: @mutable [u8],
     dst_offset: u64,
     src: @[u8],
-    idx: u64
+    byte_index: u64
 )
-    requires idx <= src.length && dst_offset <= dst.length && src.length <= dst.length - dst_offset
-    terminates?
+    requires byte_index <= src.length && dst_offset <= dst.length && src.length <= dst.length - dst_offset
+    terminates by src.length - byte_index
 {
-    transition (idx == src.length) {
+    transition (byte_index == src.length) {
         true -> {
         },
         false -> {
-            dst[dst_offset + idx] = src[idx];
-            copy_bytes_loop(dst, dst_offset, src, idx + 1u64)
+            dst[dst_offset + byte_index] = src[byte_index];
+            copy_bytes_loop(dst, dst_offset, src, byte_index + 1u64)
         }
     }
 }
@@ -181,7 +175,6 @@ machine match_remap_rule(
     best: BestRemap
 ) -> BestRemap
     requires path.length <= 1048576u64
-    terminates?
 {
     let is_root_from: bool = from_bytes.length == 1u64 && from_bytes[0u64] == 47u8;
     transition (is_root_from) {
@@ -227,16 +220,16 @@ machine find_best_remap_loop(
     path: @[u8],
     rules: @[RemapRule],
     rule_pool: @[u8],
-    idx: u64,
+    rule_index: u64,
     best: BestRemap
 ) -> BestRemap
-    requires idx <= rules.length && path.length <= 1048576u64
-    terminates?
+    requires rule_index <= rules.length && path.length <= 1048576u64
+    terminates by rules.length - rule_index
 {
-    transition (idx == rules.length) {
+    transition (rule_index == rules.length) {
         true -> best,
         false -> {
-            let rule: RemapRule = rules[idx];
+            let rule: RemapRule = rules[rule_index];
             transition (rule.from_start < rule.from_end && rule.from_end <= rule_pool.length && rule.to_start < rule.to_end && rule.to_end <= rule_pool.length) {
                 false -> BestRemap {
                         valid: false,
@@ -261,7 +254,7 @@ machine find_best_remap_loop(
                             },
                         true -> {
                             let next_best: BestRemap = match_remap_rule(path, from_bytes, rule, best);
-                            find_best_remap_loop(path, rules, rule_pool, idx + 1u64, next_best)
+                            find_best_remap_loop(path, rules, rule_pool, rule_index + 1u64, next_best)
                         }
                     }
                 }
@@ -277,7 +270,6 @@ machine write_prefixed_path(
 ) -> RemapResult
     requires out.length <= 1048576u64
     ensures result.out_len <= out.length
-    terminates?
 {
     let is_root_to: bool = prefix.length == 1u64 && prefix[0u64] == 47u8;
     transition (is_root_to) {
@@ -332,7 +324,6 @@ public machine remap_logical_program_path(
 ) -> RemapResult
     requires path.length <= 1048576u64 && out.length <= 1048576u64
     ensures result.out_len <= out.length
-    terminates?
 {
     transition (validate_logical_program_path(path)) {
         false -> RemapResult { ok: false, out_len: 0u64 },
@@ -397,12 +388,12 @@ public data TableMutation [copy] {
 machine cmp_bytes(
     a: @[u8],
     b: @[u8],
-    idx: u64
+    byte_index: u64
 ) -> i32
-    requires idx <= a.length && idx <= b.length
-    terminates?
+    requires byte_index <= a.length && byte_index <= b.length
+    terminates by a.length - byte_index
 {
-    transition (idx == a.length || idx == b.length) {
+    transition (byte_index == a.length || byte_index == b.length) {
         true -> {
             transition (a.length < b.length) {
                 true -> -1i32,
@@ -415,14 +406,14 @@ machine cmp_bytes(
             }
         },
         false -> {
-            let ca: u8 = a[idx];
-            let cb: u8 = b[idx];
+            let ca: u8 = a[byte_index];
+            let cb: u8 = b[byte_index];
             transition (ca < cb) {
                 true -> -1i32,
                 false -> {
                     transition (ca > cb) {
                         true -> 1i32,
-                        false -> cmp_bytes(a, b, idx + 1u64)
+                        false -> cmp_bytes(a, b, byte_index + 1u64)
                     }
                 }
             }
@@ -438,7 +429,7 @@ machine bsearch_grants(
     path: @[u8]
 ) -> TableLookup
     requires lo <= hi && hi <= rows.length
-    terminates?
+    terminates by hi - lo
 {
     transition (lo >= hi) {
         true -> TableLookup { found: false, index: lo },
@@ -453,8 +444,19 @@ machine bsearch_grants(
                         true -> TableLookup { found: true, index: mid },
                         false -> {
                             transition (ord < 0i32) {
-                                true -> bsearch_grants(rows, pool, mid + 1u64, hi, path),
-                                false -> bsearch_grants(rows, pool, lo, mid, path)
+                                true -> {
+                                    let next_lo: u64 = mid + 1u64;
+                                    transition (hi - next_lo < hi - lo) {
+                                        true -> bsearch_grants(rows, pool, next_lo, hi, path),
+                                        false -> TableLookup { found: false, index: lo }
+                                    }
+                                },
+                                false -> {
+                                    transition (mid - lo < hi - lo) {
+                                        true -> bsearch_grants(rows, pool, lo, mid, path),
+                                        false -> TableLookup { found: false, index: lo }
+                                    }
+                                }
                             }
                         }
                     }
@@ -466,19 +468,19 @@ machine bsearch_grants(
 
 machine shift_grants_right(
     rows: @mutable [LaunchGrantRow],
-    dst_idx: u64,
-    stop_idx: u64
+    dst_index: u64,
+    stop_index: u64
 )
-    requires stop_idx <= dst_idx && dst_idx < rows.length
-    terminates?
+    requires stop_index <= dst_index && dst_index < rows.length
+    terminates by dst_index - stop_index
 {
-    transition (dst_idx == stop_idx) {
+    transition (dst_index == stop_index) {
         true -> {
         },
         false -> {
-            let prev: u64 = dst_idx - 1u64;
-            rows[dst_idx] = rows[prev];
-            shift_grants_right(rows, prev, stop_idx)
+            let prev: u64 = dst_index - 1u64;
+            rows[dst_index] = rows[prev];
+            shift_grants_right(rows, prev, stop_index)
         }
     }
 }
@@ -494,7 +496,6 @@ public machine insert_launch_grant(
 ) -> TableMutation
     requires count <= rows.length && pool_used <= pool.length
     ensures result.new_count <= rows.length && result.new_pool_used <= pool.length
-    terminates?
 {
     transition (validate_logical_program_path(path)) {
         false -> TableMutation {
@@ -511,8 +512,8 @@ public machine insert_launch_grant(
                         new_pool_used: pool_used
                     },
                 false -> {
-                    let insert_idx: u64 = lookup.index;
-                    transition (count >= rows.length || insert_idx > count || path.length > pool.length - pool_used) {
+                    let insert_index: u64 = lookup.index;
+                    transition (count >= rows.length || insert_index > count || path.length > pool.length - pool_used) {
                         true -> TableMutation {
                                 status: LAUNCH_ERR_CAPACITY,
                                 new_count: count,
@@ -520,8 +521,8 @@ public machine insert_launch_grant(
                             },
                         false -> {
                             copy_bytes_loop(pool, pool_used, path, 0u64);
-                            shift_grants_right(rows, count, insert_idx);
-                            rows[insert_idx] = LaunchGrantRow {
+                            shift_grants_right(rows, count, insert_index);
+                            rows[insert_index] = LaunchGrantRow {
                                 path_start: pool_used,
                                 path_end: pool_used + path.length,
                                 digest_tag: digest_tag,
@@ -546,17 +547,17 @@ machine same_grants_loop(
     left_pool: @[u8],
     right: @[LaunchGrantRow],
     right_pool: @[u8],
-    idx: u64,
+    grant_index: u64,
     count: u64
 ) -> bool
-    requires idx <= count && count <= left.length && count <= right.length
-    terminates?
+    requires grant_index <= count && count <= left.length && count <= right.length
+    terminates by count - grant_index
 {
-    transition (idx == count) {
+    transition (grant_index == count) {
         true -> true,
         false -> {
-            let l: LaunchGrantRow = left[idx];
-            let r: LaunchGrantRow = right[idx];
+            let l: LaunchGrantRow = left[grant_index];
+            let r: LaunchGrantRow = right[grant_index];
             transition (l.digest_tag == r.digest_tag && l.timeout_ms == r.timeout_ms && l.path_start <= l.path_end && l.path_end <= left_pool.length
                     && r.path_start <= r.path_end && r.path_end <= right_pool.length) {
                 false -> false,
@@ -565,7 +566,7 @@ machine same_grants_loop(
                     let rp: @[u8] = @right_pool[r.path_start..r.path_end];
                     transition (bytes_eq_loop(lp, rp, 0u64)) {
                         false -> false,
-                        true -> same_grants_loop(left, left_pool, right, right_pool, idx + 1u64, count)
+                        true -> same_grants_loop(left, left_pool, right, right_pool, grant_index + 1u64, count)
                     }
                 }
             }
@@ -582,7 +583,6 @@ public machine same_launch_grants(
     right_pool: @[u8]
 ) -> bool
     requires left_count <= left.length && right_count <= right.length
-    terminates?
 {
     transition (left_count != right_count) {
         true -> false,
@@ -603,21 +603,20 @@ public machine upsert_fixture_file(
 ) -> TableMutation
     requires count <= rows.length && pool_used <= pool.length
     ensures result.new_count <= rows.length && result.new_pool_used <= pool.length
-    terminates?
 {
     let lookup: TableLookup = bsearch_grants(@rows[..], @pool[..], 0u64, count, path);
     transition (lookup.found) {
         true -> {
-            let idx: u64 = lookup.index;
-            transition (idx >= count) {
+            let grant_index: u64 = lookup.index;
+            transition (grant_index >= count) {
                 true -> TableMutation {
                         status: LAUNCH_ERR_CAPACITY,
                         new_count: count,
                         new_pool_used: pool_used
                     },
                 false -> {
-                    let existing: LaunchGrantRow = rows[idx];
-                    rows[idx] = LaunchGrantRow {
+                    let existing: LaunchGrantRow = rows[grant_index];
+                    rows[grant_index] = LaunchGrantRow {
                         path_start: existing.path_start,
                         path_end: existing.path_end,
                         digest_tag: kind_or_tag,
@@ -632,8 +631,8 @@ public machine upsert_fixture_file(
             }
         },
         false -> {
-            let insert_idx: u64 = lookup.index;
-            transition (count >= rows.length || insert_idx > count || path.length > pool.length - pool_used) {
+            let insert_index: u64 = lookup.index;
+            transition (count >= rows.length || insert_index > count || path.length > pool.length - pool_used) {
                 true -> TableMutation {
                         status: LAUNCH_ERR_CAPACITY,
                         new_count: count,
@@ -641,8 +640,8 @@ public machine upsert_fixture_file(
                     },
                 false -> {
                     copy_bytes_loop(pool, pool_used, path, 0u64);
-                    shift_grants_right(rows, count, insert_idx);
-                    rows[insert_idx] = LaunchGrantRow {
+                    shift_grants_right(rows, count, insert_index);
+                    rows[insert_index] = LaunchGrantRow {
                         path_start: pool_used,
                         path_end: pool_used + path.length,
                         digest_tag: kind_or_tag,
