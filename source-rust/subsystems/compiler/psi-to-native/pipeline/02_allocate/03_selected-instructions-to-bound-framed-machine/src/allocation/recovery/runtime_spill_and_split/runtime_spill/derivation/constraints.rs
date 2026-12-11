@@ -287,59 +287,60 @@ pub(crate) fn verify_spill_constraints<'source>(
             direct_float_frame_rows_fit(victim, address, load, store, carrier_class)?;
         }
     }
-    for (row, accesses) in [
-        (address, &[RegisterOperandAccess::Def][..]),
-        (
-            load,
-            if direct_frame_load {
-                &[RegisterOperandAccess::Def][..]
-            } else {
-                &[RegisterOperandAccess::Use, RegisterOperandAccess::Def][..]
-            },
-        ),
-        (
-            store,
-            if store.operands.len() == 2 {
-                &[RegisterOperandAccess::Use, RegisterOperandAccess::Def][..]
-            } else {
-                &[RegisterOperandAccess::Use][..]
-            },
-        ),
-    ] {
-        if packed || direct_float_frame {
-            break;
-        }
-        if row.operands.len() != accesses.len() || !row.implicit_defs.is_empty() {
-            return Err(RuntimeSpillError::ConstraintMismatch);
-        }
-        for (ordinal, (operand, access)) in row.operands.iter().zip(accesses).enumerate() {
-            if usize::from(operand.operand) != ordinal
-                || operand.access != *access
-                || operand.fixed_view.is_some()
-                || operand.tied_to.is_some()
-                || operand.early_clobber != (row.key == store.key && ordinal == 1)
-            {
+    if !packed && !direct_float_frame {
+        for (row, accesses) in [
+            (address, &[RegisterOperandAccess::Def][..]),
+            (
+                load,
+                if direct_frame_load {
+                    &[RegisterOperandAccess::Def][..]
+                } else {
+                    &[RegisterOperandAccess::Use, RegisterOperandAccess::Def][..]
+                },
+            ),
+            (
+                store,
+                if store.operands.len() == 2 {
+                    &[RegisterOperandAccess::Use, RegisterOperandAccess::Def][..]
+                } else {
+                    &[RegisterOperandAccess::Use][..]
+                },
+            ),
+        ] {
+            if row.operands.len() != accesses.len() || !row.implicit_defs.is_empty() {
                 return Err(RuntimeSpillError::ConstraintMismatch);
             }
+            for (ordinal, (operand, access)) in row.operands.iter().zip(accesses).enumerate() {
+                if usize::from(operand.operand) != ordinal
+                    || operand.access != *access
+                    || operand.fixed_view.is_some()
+                    || operand.tied_to.is_some()
+                    || operand.early_clobber != (row.key == store.key && ordinal == 1)
+                {
+                    return Err(RuntimeSpillError::ConstraintMismatch);
+                }
+            }
         }
-    }
-    if !packed
-        && !direct_float_frame
-        && [address, load, store]
+        if [address, load, store]
             .iter()
             .flat_map(|row| row.operands.iter())
             .any(|operand| operand.class != carrier_class)
-    {
-        return Err(RuntimeSpillError::ConstraintMismatch);
+        {
+            return Err(RuntimeSpillError::ConstraintMismatch);
+        }
     }
+    let any_raw_clobbers =
+        !address.clobbers.is_empty() || !load.clobbers.is_empty() || !store.clobbers.is_empty();
     let access_rows = [address, load, store];
-    if access_rows.iter().any(|writer| {
-        writer.clobbers.iter().any(|unit| {
-            access_rows
-                .iter()
-                .any(|reader| reader.implicit_uses.contains(unit))
+    if any_raw_clobbers
+        && access_rows.iter().any(|writer| {
+            writer.clobbers.iter().any(|unit| {
+                access_rows
+                    .iter()
+                    .any(|reader| reader.implicit_uses.contains(unit))
+            })
         })
-    }) {
+    {
         return Err(RuntimeSpillError::ConstraintMismatch);
     }
     let bits_conversion = if packed || direct_float_frame || victim.class == carrier_class {
@@ -347,65 +348,70 @@ pub(crate) fn verify_spill_constraints<'source>(
     } else {
         Some(bits_transport(environment, victim, carrier_class)?)
     };
-    // On x86-64, frame-relative memory and address instructions (`FrameAddress`,
-    // `Load64Frame`, `Store64`, `PackedLoad128Frame`, `PackedStore128Frame`)
-    // encode with `alignment_bytes == 1` (`lea` / `mov [rsp+disp]` / `movdqu [rsp+disp]`)
-    // whenever `slot.alignment <= 16` (all `Word` and `Packed128` spill slots,
-    // including reused 8-byte spill slots), and never modify `RFLAGS`. Only
-    // overaligned slots (`Packed256`, alignment 32) emit alignment arithmetic
-    // that clobbers `condition_flags`.
-    let abi_stack_alignment_bytes = 16u16;
-    let x86_alignment_is_one = match environment.target().architecture {
-        target::Architecture::X86_64 => descriptor.alignment <= abi_stack_alignment_bytes,
-        target::Architecture::Aarch64
-        | target::Architecture::Wasm32
-        | target::Architecture::Wasm64 => false,
-    };
-    let condition_flags_units: &[RegisterUnitId] = if x86_alignment_is_one {
-        environment
-            .physical()
-            .model()
-            .view_named("condition_flags")
-            .map_or(&[], |view| view.units.as_slice())
+    let (reload_clobbers, store_clobbers) = if !any_raw_clobbers {
+        (Vec::new(), Vec::new())
     } else {
-        &[]
-    };
-    let effective_clobbers =
-        |row: &'source RegisterInstructionConstraint| -> &'source [RegisterUnitId] {
-            let flags_only = !condition_flags_units.is_empty()
-                && !row.clobbers.is_empty()
-                && row
-                    .clobbers
-                    .iter()
-                    .all(|unit| condition_flags_units.contains(unit));
-            if flags_only {
-                &[]
-            } else {
-                row.clobbers.as_slice()
-            }
+        // On x86-64, frame-relative memory and address instructions (`FrameAddress`,
+        // `Load64Frame`, `Store64`, `PackedLoad128Frame`, `PackedStore128Frame`)
+        // encode with `alignment_bytes == 1` (`lea` / `mov [rsp+disp]` / `movdqu [rsp+disp]`)
+        // whenever `slot.alignment <= 16` (all `Word` and `Packed128` spill slots,
+        // including reused 8-byte spill slots), and never modify `RFLAGS`. Only
+        // overaligned slots (`Packed256`, alignment 32) emit alignment arithmetic
+        // that clobbers `condition_flags`.
+        let abi_stack_alignment_bytes = 16u16;
+        let x86_alignment_is_one = match environment.target().architecture {
+            target::Architecture::X86_64 => descriptor.alignment <= abi_stack_alignment_bytes,
+            target::Architecture::Aarch64
+            | target::Architecture::Wasm32
+            | target::Architecture::Wasm64 => false,
         };
-    // An indirect spill load or store takes the slot address first, so it writes
-    // what `FrameAddress` writes too.
-    let address_clobbers = effective_clobbers(address);
-    let load_clobbers = effective_clobbers(load);
-    let store_row_clobbers = effective_clobbers(store);
-    let reload_clobbers: Vec<RegisterUnitId> = if direct_frame_load {
-        load_clobbers.to_vec()
-    } else {
-        address_clobbers
-            .iter()
-            .chain(load_clobbers)
-            .copied()
-            .collect()
-    };
-    let store_clobbers: Vec<RegisterUnitId> = if direct_frame_store {
-        store_row_clobbers.to_vec()
-    } else {
-        address_clobbers
-            .iter()
-            .chain(store_row_clobbers)
-            .copied()
-            .collect()
+        let condition_flags_units: &[RegisterUnitId] = if x86_alignment_is_one {
+            environment
+                .physical()
+                .model()
+                .view_named("condition_flags")
+                .map_or(&[], |view| view.units.as_slice())
+        } else {
+            &[]
+        };
+        let effective_clobbers =
+            |row: &'source RegisterInstructionConstraint| -> &'source [RegisterUnitId] {
+                let flags_only = !condition_flags_units.is_empty()
+                    && !row.clobbers.is_empty()
+                    && row
+                        .clobbers
+                        .iter()
+                        .all(|unit| condition_flags_units.contains(unit));
+                if flags_only {
+                    &[]
+                } else {
+                    row.clobbers.as_slice()
+                }
+            };
+        // An indirect spill load or store takes the slot address first, so it writes
+        // what `FrameAddress` writes too.
+        let address_clobbers = effective_clobbers(address);
+        let load_clobbers = effective_clobbers(load);
+        let store_row_clobbers = effective_clobbers(store);
+        let reload_clobbers: Vec<RegisterUnitId> = if direct_frame_load {
+            load_clobbers.to_vec()
+        } else {
+            address_clobbers
+                .iter()
+                .chain(load_clobbers)
+                .copied()
+                .collect()
+        };
+        let store_clobbers: Vec<RegisterUnitId> = if direct_frame_store {
+            store_row_clobbers.to_vec()
+        } else {
+            address_clobbers
+                .iter()
+                .chain(store_row_clobbers)
+                .copied()
+                .collect()
+        };
+        (reload_clobbers, store_clobbers)
     };
     let store_cost = if packed {
         if direct_frame_store {
@@ -501,9 +507,7 @@ fn packed_rows_fit(
     use register_model::RegisterOperandAccess::{Def, Use};
     let physical = environment.physical().model();
     let class_views = physical
-        .classes
-        .iter()
-        .find(|row| row.id == victim.class)
+        .class(victim.class)
         .map(|row| row.views.as_slice())
         .unwrap_or_default();
     let whole_register = !class_views.is_empty()

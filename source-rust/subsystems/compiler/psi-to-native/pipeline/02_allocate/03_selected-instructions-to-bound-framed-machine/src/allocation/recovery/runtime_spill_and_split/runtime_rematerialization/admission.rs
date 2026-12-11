@@ -47,27 +47,44 @@ impl BatchAdmitContext {
         let first_instruction = next_instruction_id(function)?;
         let first_register = next_register_id(function)?;
 
-        let max_inst = function
-            .memory_accesses
-            .iter()
-            .map(|a| a.instruction.0 as usize)
-            .max()
-            .map_or(0, |m| m + 1);
-        let mut counts = vec![0u32; max_inst];
-        let mut op_writes = Vec::new();
+        if function.memory_accesses.is_empty() {
+            return Some(Self {
+                inst_offsets: Vec::new(),
+                inst_accesses: Vec::new(),
+                op_writes: Vec::new(),
+                base_scan,
+                budget_limit,
+                first_instruction,
+                first_register,
+            });
+        }
+        let mut max_inst = 0usize;
+        let mut write_count = 0usize;
+        for access in &function.memory_accesses {
+            let slot = access.instruction.0 as usize;
+            if slot + 1 > max_inst {
+                max_inst = slot + 1;
+            }
+            if access.role == SelectedMemoryAccessRole::WritePlace
+                && matches!(access.origin, SelectedMemoryAccessOrigin::Operation(_))
+            {
+                write_count += 1;
+            }
+        }
+        let mut inst_offsets = vec![0u32; max_inst + 1];
+        let mut op_writes = Vec::with_capacity(write_count);
         for (idx, access) in function.memory_accesses.iter().enumerate() {
-            counts[access.instruction.0 as usize] += 1;
+            inst_offsets[access.instruction.0 as usize + 1] += 1;
             if access.role == SelectedMemoryAccessRole::WritePlace
                 && let SelectedMemoryAccessOrigin::Operation(op) = access.origin
             {
                 op_writes.push((op, access.place, idx as u32));
             }
         }
-        let mut inst_offsets = vec![0u32; max_inst + 1];
         for i in 0..max_inst {
-            inst_offsets[i + 1] = inst_offsets[i] + counts[i];
+            inst_offsets[i + 1] += inst_offsets[i];
         }
-        let mut cursors = inst_offsets.clone();
+        let mut cursors = inst_offsets[..max_inst].to_vec();
         let mut inst_accesses = vec![0u32; function.memory_accesses.len()];
         for (idx, access) in function.memory_accesses.iter().enumerate() {
             let slot = access.instruction.0 as usize;
@@ -467,13 +484,12 @@ fn admit_inner<'source>(
     // On x86-64, `FrameAddress` with `alignment_bytes == 1` (`slot.alignment <= 16`)
     // encodes as `lea` and does not modify `RFLAGS`; only `alignment_bytes != 1`
     // emits alignment arithmetic that clobbers `condition_flags`.
-    let condition_flags_only = physical.view_named("condition_flags").is_some_and(|flags| {
-        !row.clobbers.is_empty() && row.clobbers.iter().all(|unit| flags.units.contains(unit))
-    });
     let clobbers_live_units = !row.clobbers.is_empty()
         && !(environment.target().architecture == target::Architecture::X86_64
             && frame_address_alignment_is_one
-            && condition_flags_only);
+            && physical
+                .view_named("condition_flags")
+                .is_some_and(|flags| row.clobbers.iter().all(|unit| flags.units.contains(unit))));
     let track_positions = clobbers_live_units;
     let mut use_positions: Vec<BlockUsePositions> = Vec::new();
     if track_positions {
