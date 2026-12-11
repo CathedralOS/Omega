@@ -26,16 +26,13 @@ pub(crate) fn settle<'execution>(
                 .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
         ]
     };
-    let mut settlements = Vec::new();
-    let mut mechanisms = Vec::new();
-    let mut boundaries = retained
-        .rows
-        .iter()
-        .map(|row| row.boundary)
-        .collect::<Vec<_>>();
-    boundaries.sort_unstable();
-    if boundaries.windows(2).any(|rows| rows[0] == rows[1]) {
-        return Err(refuse("duplicate exact boundary supply".into()));
+    let mut settlements = Vec::with_capacity(retained.rows.len());
+    let mut mechanisms = Vec::with_capacity(retained.rows.len());
+    let mut seen_boundaries = arena::IdSet::default();
+    for row in &retained.rows {
+        if !seen_boundaries.insert(row.boundary) {
+            return Err(refuse("duplicate exact boundary supply".into()));
+        }
     }
     for row in &retained.rows {
         let module = input.module();

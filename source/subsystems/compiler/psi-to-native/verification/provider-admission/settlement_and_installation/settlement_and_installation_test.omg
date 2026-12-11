@@ -1,0 +1,123 @@
+use settlement_and_installation.omg as si;
+
+public trait SettlementAndInstallationTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_source_and_native_binding_settlement_rules()
+    satisfies SettlementAndInstallationTests::run
+    crashes? Trap
+{
+    // Unmeasured foreign entries receive 256 KiB reserve; authored bytes replace it.
+    assert_true(|si|::foreign_same_stack_bytes(0u64) == |si|::SAME_STACK_BYTES);
+    assert_true(|si|::foreign_same_stack_bytes(4096u64) == 4096u64);
+    assert_true(|si|::nonzero_report_id(0u64) == 1u64 && |si|::nonzero_report_id(42u64) == 42u64);
+
+    // Legacy table bindings are retired and rejected.
+    assert_true(|si|::classify_source_binding_kind(|si|::BINDING_IMPORT) == |si|::SOURCE_ROUTE_IMPORT);
+    assert_true(|si|::classify_source_binding_kind(|si|::BINDING_SYSCALL) == |si|::SOURCE_ROUTE_SYSCALL);
+    assert_true(|si|::classify_source_binding_kind(|si|::BINDING_LEGACY_VTABLE_FIELD) == |si|::SOURCE_ROUTE_REJECT_LEGACY_TABLE);
+    assert_true(|si|::classify_source_binding_kind(|si|::BINDING_LEGACY_TABLE_FN) == |si|::SOURCE_ROUTE_REJECT_LEGACY_TABLE);
+    assert_true(|si|::classify_source_binding_kind(|si|::BINDING_LEGACY_VTABLE_SLOT) == |si|::SOURCE_ROUTE_REJECT_LEGACY_TABLE);
+
+    // Native binding exclusivity and duplicate boundary detection.
+    assert_true(|si|::check_native_binding_exclusivity(true, false, true) == |si|::NATIVE_SETTLE_ERR_COMPETING);
+    assert_true(|si|::check_native_binding_exclusivity(false, true, true) == |si|::NATIVE_SETTLE_ERR_COMPETING);
+    assert_true(|si|::check_native_binding_exclusivity(false, false, false) == |si|::NATIVE_SETTLE_SKIP_OUT_OF_SCOPE);
+    assert_true(|si|::check_native_binding_exclusivity(false, false, true) == |si|::NATIVE_SETTLE_OK);
+
+    let uniq: [u64; 3] = [1u64, 5u64, 9u64];
+    let dups: [u64; 3] = [1u64, 5u64, 1u64];
+    assert_true(!|si|::has_duplicate_boundary(@uniq[..]));
+    assert_true(|si|::has_duplicate_boundary(@dups[..]));
+}
+
+public machine test_provider_candidate_selection()
+    satisfies SettlementAndInstallationTests::run
+    crashes? Trap
+{
+    let cands: [|si|::CandidateRow; 3] = [
+        |si|::CandidateRow {
+            boundary: 1u64,
+            req_id: 10u64,
+            decl_id: 100u64,
+            provider_id: 200u64,
+            machine_id: 300u64
+        },
+        |si|::CandidateRow {
+            boundary: 1u64,
+            req_id: 10u64,
+            decl_id: 101u64,
+            provider_id: 201u64,
+            machine_id: 301u64
+        },
+        |si|::CandidateRow {
+            boundary: 2u64,
+            req_id: 20u64,
+            decl_id: 102u64,
+            provider_id: 202u64,
+            machine_id: 302u64
+        }
+    ];
+    let sel_one: [|si|::SelectedRow; 1] = [|si|::SelectedRow { req_id: 10u64, decl_id: 101u64, provider_id: 201u64, machine_id: 301u64 }];
+    let ok: |si|::CandidateMatchResult = |si|::select_candidate_for_boundary(1u64, @cands[..], @sel_one[..]);
+    assert_true(ok.status == |si|::MATCH_OK && ok.machine_id == 301u64);
+
+    // Boundary 2 has no selected provider for req_id=20.
+    assert_true(|si|::select_candidate_for_boundary(2u64, @cands[..], @sel_one[..]).status == |si|::MATCH_MISSING_SELECTED);
+
+    // Selected row matches req_id=10 but wrong machine_id -> mismatch.
+    let sel_bad: [|si|::SelectedRow; 1] = [|si|::SelectedRow { req_id: 10u64, decl_id: 101u64, provider_id: 201u64, machine_id: 999u64 }];
+    assert_true(|si|::select_candidate_for_boundary(1u64, @cands[..], @sel_bad[..]).status == |si|::MATCH_MISMATCH);
+
+    // Two selected rows match both candidates for boundary 1 -> ambiguous.
+    let sel_two: [|si|::SelectedRow; 2] = [
+        |si|::SelectedRow {
+            req_id: 10u64,
+            decl_id: 100u64,
+            provider_id: 200u64,
+            machine_id: 300u64
+        },
+        |si|::SelectedRow {
+            req_id: 10u64,
+            decl_id: 101u64,
+            provider_id: 201u64,
+            machine_id: 301u64
+        }
+    ];
+    assert_true(|si|::select_candidate_for_boundary(1u64, @cands[..], @sel_two[..]).status == |si|::MATCH_AMBIGUOUS);
+
+    // Disagreement in req_id across one boundary -> invalid catalog.
+    let bad_cat: [|si|::CandidateRow; 2] = [
+        |si|::CandidateRow {
+            boundary: 1u64,
+            req_id: 10u64,
+            decl_id: 100u64,
+            provider_id: 200u64,
+            machine_id: 300u64
+        },
+        |si|::CandidateRow {
+            boundary: 1u64,
+            req_id: 11u64,
+            decl_id: 101u64,
+            provider_id: 201u64,
+            machine_id: 301u64
+        }
+    ];
+    assert_true(|si|::select_candidate_for_boundary(1u64, @bad_cat[..], @sel_one[..]).status == |si|::MATCH_INVALID_CATALOG);
+}
