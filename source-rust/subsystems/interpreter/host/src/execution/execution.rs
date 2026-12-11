@@ -404,16 +404,25 @@ fn execute_installed_with_analysis_mode<'program>(
     .with_guest_arguments(request.guest_arguments)
     .with_stream_to_host_stdio(stream_to_host_stdio)
     .with_allocation_account(request.containment.map(|containment| containment.account));
-    let component_slots = component_products
-        .iter()
-        .map(|component| component.selection().receiving_boundary())
-        .collect::<Vec<_>>();
-    let imports = requirements
-        .imports
-        .iter()
-        .copied()
-        .filter(|boundary| !component_slots.contains(boundary))
-        .collect::<Vec<_>>();
+    let imports: std::borrow::Cow<'_, [semantic_vocabulary::BoundaryMachineId]> =
+        if component_products.is_empty() {
+            std::borrow::Cow::Borrowed(&requirements.imports)
+        } else {
+            let mut component_slots = component_products
+                .iter()
+                .map(|component| component.selection().receiving_boundary())
+                .collect::<Vec<_>>();
+            component_slots.sort_unstable();
+            component_slots.dedup();
+            std::borrow::Cow::Owned(
+                requirements
+                    .imports
+                    .iter()
+                    .copied()
+                    .filter(|boundary| component_slots.binary_search(boundary).is_err())
+                    .collect::<Vec<_>>(),
+            )
+        };
     host.bind_instance(
         &mut instance,
         request
