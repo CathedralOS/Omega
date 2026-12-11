@@ -646,3 +646,41 @@ fn copy_span_pair_and_renumbered_text_encoding_preserve_exact_values() {
             .is_err()
     );
 }
+
+#[test]
+fn large_text_decode_presizes_one_index_and_identity_renumbering_fast_paths() {
+    let limits = record_storage::RecordLimits::default();
+    let interner = OwnedTextInterner::default();
+    // 600 sorted strings cross FIRST_INDEX_WORDS / 2 (512) so decode pre-sizes to 2048 words.
+    for ordinal in 0..600usize {
+        assert_eq!(interner.intern(&format!("key-{ordinal:04}")), ordinal);
+    }
+    let identity_numbers = interner.sorted_numbering();
+    assert_eq!(identity_numbers, (0..600u32).collect::<Vec<_>>());
+
+    let plain_bytes = record_storage::encode(&interner, limits).unwrap();
+    let mut writer = record_storage::RecordWriter::new(limits);
+    interner
+        .write_renumbered(&mut writer, &identity_numbers)
+        .unwrap();
+    assert_eq!(writer.finish(), plain_bytes);
+
+    let decoded: OwnedTextInterner = record_storage::decode(&plain_bytes, limits).unwrap();
+    assert_eq!(decoded.len(), 600);
+    assert_eq!(
+        decoded.local.current_index().words.len(),
+        FIRST_INDEX_WORDS * 2
+    );
+    assert!(decoded.local.indexes[1].get().is_none());
+    for ordinal in 0..600usize {
+        let key = format!("key-{ordinal:04}");
+        assert_eq!(decoded.slot(&key), Some(ordinal));
+        assert_eq!(decoded.text(ordinal), Some(key.as_str()));
+    }
+    // Subsequent growth after pre-sized decode advances smoothly to generation 1.
+    for ordinal in 600..1100usize {
+        assert_eq!(decoded.intern(&format!("key-{ordinal:04}")), ordinal);
+    }
+    assert!(decoded.local.indexes[1].get().is_some());
+    assert_eq!(decoded.slot("key-1099"), Some(1099));
+}
