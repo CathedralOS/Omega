@@ -1,0 +1,8 @@
+use proof_scope_wire_test.omg as pswtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_wire_proof_scope_wire" };
+    _ = builder.tests.group::<|pswtest|::ProofScopeWireTests::run>();
+}
