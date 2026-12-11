@@ -2,27 +2,171 @@
 //! completed semantic records remain in their representation vocabulary; these
 //! interners and seeded language choices never enter native compilation.
 
-use arena::HandleKeyMap;
 use semantic_vocabulary::ExternalBindingId;
 use semantic_vocabulary::ExternalBindingIdentity;
 use semantic_vocabulary::SemanticDomainId;
 use semantic_vocabulary::ServiceReachId;
 use semantic_vocabulary::ServiceReachRowId;
+use std::borrow::Borrow;
+use std::hash::{BuildHasher, Hash};
 use std::sync::{Arc, OnceLock};
 
-#[derive(Debug, Clone, Eq)]
+#[derive(Debug, Clone)]
+struct FlatIndexMap<K, V> {
+    slots: Vec<Option<(K, V)>>,
+    len: usize,
+}
+
+impl<K, V> Default for FlatIndexMap<K, V> {
+    fn default() -> Self {
+        Self {
+            slots: Vec::new(),
+            len: 0,
+        }
+    }
+}
+
+impl<K, V> FlatIndexMap<K, V> {
+    fn with_capacity(expected: usize) -> Self {
+        if expected == 0 {
+            return Self::default();
+        }
+        let capacity = (expected.saturating_mul(2)).next_power_of_two().max(4);
+        let mut slots = Vec::with_capacity(capacity);
+        slots.resize_with(capacity, || None);
+        Self { slots, len: 0 }
+    }
+
+    fn get<Q>(&self, key: &Q) -> Option<&V>
+    where
+        K: Borrow<Q>,
+        Q: Hash + Eq + ?Sized,
+    {
+        if self.slots.is_empty() {
+            return None;
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot = (arena::BuildIndexHasher.hash_one(key) as usize) & mask;
+        loop {
+            match &self.slots[slot] {
+                Some((existing_key, value)) if existing_key.borrow() == key => return Some(value),
+                Some(_) => slot = (slot + 1) & mask,
+                None => return None,
+            }
+        }
+    }
+
+    fn contains_key<Q>(&self, key: &Q) -> bool
+    where
+        K: Borrow<Q>,
+        Q: Hash + Eq + ?Sized,
+    {
+        self.get(key).is_some()
+    }
+
+    fn insert(&mut self, key: K, value: V) -> Option<V>
+    where
+        K: Hash + Eq,
+    {
+        if (self.len + 1) * 10 > self.slots.len() * 7 {
+            self.grow();
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot = (arena::BuildIndexHasher.hash_one(&key) as usize) & mask;
+        loop {
+            match &mut self.slots[slot] {
+                Some((existing_key, existing_value)) if *existing_key == key => {
+                    return Some(std::mem::replace(existing_value, value));
+                }
+                Some(_) => slot = (slot + 1) & mask,
+                None => {
+                    self.slots[slot] = Some((key, value));
+                    self.len += 1;
+                    return None;
+                }
+            }
+        }
+    }
+
+    fn insert_if_absent(&mut self, key: K, value: V)
+    where
+        K: Hash + Eq,
+    {
+        if (self.len + 1) * 10 > self.slots.len() * 7 {
+            self.grow();
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot = (arena::BuildIndexHasher.hash_one(&key) as usize) & mask;
+        loop {
+            match &self.slots[slot] {
+                Some((existing_key, _)) if *existing_key == key => return,
+                Some(_) => slot = (slot + 1) & mask,
+                None => {
+                    self.slots[slot] = Some((key, value));
+                    self.len += 1;
+                    return;
+                }
+            }
+        }
+    }
+
+    fn get_or_default_mut(&mut self, key: K) -> &mut V
+    where
+        K: Hash + Eq,
+        V: Default,
+    {
+        if (self.len + 1) * 10 > self.slots.len() * 7 {
+            self.grow();
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot = (arena::BuildIndexHasher.hash_one(&key) as usize) & mask;
+        loop {
+            match &self.slots[slot] {
+                Some((existing_key, _)) if *existing_key == key => {
+                    return &mut self.slots[slot].as_mut().expect("occupied slot").1;
+                }
+                Some(_) => slot = (slot + 1) & mask,
+                None => {
+                    self.slots[slot] = Some((key, V::default()));
+                    self.len += 1;
+                    return &mut self.slots[slot].as_mut().expect("inserted slot").1;
+                }
+            }
+        }
+    }
+
+    fn grow(&mut self)
+    where
+        K: Hash + Eq,
+    {
+        let new_capacity = (self.slots.len() * 2).max(4);
+        let mut new_slots: Vec<Option<(K, V)>> = Vec::with_capacity(new_capacity);
+        new_slots.resize_with(new_capacity, || None);
+        let mask = new_capacity - 1;
+        for entry in self.slots.drain(..).flatten() {
+            let mut slot = (arena::BuildIndexHasher.hash_one(&entry.0) as usize) & mask;
+            while new_slots[slot].is_some() {
+                slot = (slot + 1) & mask;
+            }
+            new_slots[slot] = Some(entry);
+        }
+        self.slots = new_slots;
+    }
+}
+
+#[derive(Debug, Clone)]
 pub struct ExternalBindingTable {
     identities: arena::RetainedRows<ExternalBindingIdentity>,
-    by_identity: Arc<HandleKeyMap<ExternalBindingIdentity, ExternalBindingId>>,
+    by_identity: Arc<FlatIndexMap<ExternalBindingIdentity, ExternalBindingId>>,
 }
 
 impl Default for ExternalBindingTable {
     fn default() -> Self {
-        static EMPTY: OnceLock<Arc<HandleKeyMap<ExternalBindingIdentity, ExternalBindingId>>> =
+        static EMPTY: OnceLock<Arc<FlatIndexMap<ExternalBindingIdentity, ExternalBindingId>>> =
             OnceLock::new();
         Self {
             identities: arena::RetainedRows::default(),
-            by_identity: Arc::clone(EMPTY.get_or_init(|| Arc::new(HandleKeyMap::default()))),
+            by_identity: Arc::clone(EMPTY.get_or_init(|| Arc::new(FlatIndexMap::default()))),
         }
     }
 }
@@ -32,6 +176,8 @@ impl PartialEq for ExternalBindingTable {
         self.identities.eq_shared(&other.identities)
     }
 }
+
+impl Eq for ExternalBindingTable {}
 
 impl record_storage::Record for ExternalBindingTable {
     fn write(
@@ -46,12 +192,9 @@ impl record_storage::Record for ExternalBindingTable {
     ) -> Result<Self, record_storage::RecordError> {
         input.record(|input| {
             let identities = arena::RetainedRows::<ExternalBindingIdentity>::read(input)?;
-            let mut by_identity =
-                HandleKeyMap::with_capacity_and_hasher(identities.len(), Default::default());
+            let mut by_identity = FlatIndexMap::with_capacity(identities.len());
             for (index, identity) in identities.iter().enumerate() {
-                by_identity
-                    .entry(identity.clone())
-                    .or_insert(ExternalBindingId(index as u32 + 1));
+                by_identity.insert_if_absent(identity.clone(), ExternalBindingId(index as u32 + 1));
             }
             Ok(Self {
                 identities,
@@ -91,10 +234,10 @@ impl ExternalBindingTable {
     }
 }
 
-#[derive(Debug, Clone, Eq)]
+#[derive(Debug, Clone)]
 pub struct SemanticDomainTable {
     names: arena::RetainedRows<String>,
-    by_name: Arc<HandleKeyMap<Arc<str>, SemanticDomainId>>,
+    by_name: Arc<FlatIndexMap<Arc<str>, SemanticDomainId>>,
 }
 
 impl PartialEq for SemanticDomainTable {
@@ -102,6 +245,8 @@ impl PartialEq for SemanticDomainTable {
         self.names.eq_shared(&other.names)
     }
 }
+
+impl Eq for SemanticDomainTable {}
 
 impl record_storage::Record for SemanticDomainTable {
     fn write(
@@ -116,8 +261,7 @@ impl record_storage::Record for SemanticDomainTable {
     ) -> Result<Self, record_storage::RecordError> {
         input.record(|input| {
             let names = arena::RetainedRows::<String>::read(input)?;
-            let mut by_name =
-                HandleKeyMap::with_capacity_and_hasher(names.len(), Default::default());
+            let mut by_name = FlatIndexMap::with_capacity(names.len());
             for (position, name) in names.iter().enumerate() {
                 let id =
                     SemanticDomainId(u32::try_from(position + 1).expect("domain table fits u32"));
@@ -138,7 +282,7 @@ impl Default for SemanticDomainTable {
         static SEEDED: OnceLock<SemanticDomainTable> = OnceLock::new();
         SEEDED
             .get_or_init(|| {
-                let mut by_name = HandleKeyMap::with_capacity_and_hasher(4, Default::default());
+                let mut by_name = FlatIndexMap::with_capacity(4);
                 by_name.insert(Arc::<str>::from("Wrapping"), Self::WRAPPING);
                 by_name.insert(Arc::<str>::from("Saturating"), Self::SATURATING);
                 by_name.insert(Arc::<str>::from("Trapping"), Self::TRAPPING);
@@ -202,8 +346,8 @@ pub(crate) enum ServiceReachRow {
 
 #[derive(Debug, Clone, Default)]
 struct ServiceReachRowIndex {
-    concrete: HandleKeyMap<Vec<ServiceReachId>, ServiceReachRowId>,
-    abstract_bounded: HandleKeyMap<ServiceReachRowId, ServiceReachRowId>,
+    concrete: FlatIndexMap<Vec<ServiceReachId>, ServiceReachRowId>,
+    abstract_bounded: FlatIndexMap<ServiceReachRowId, ServiceReachRowId>,
 }
 
 #[derive(Debug, Clone)]
@@ -249,10 +393,10 @@ impl record_storage::Record for ServiceReachRowTable {
                     ServiceReachRowId(u32::try_from(position + 1).expect("row table fits u32"));
                 match row {
                     ServiceReachRow::Concrete(services) => {
-                        index.concrete.entry(services.clone()).or_insert(id);
+                        index.concrete.insert_if_absent(services.clone(), id);
                     }
                     ServiceReachRow::AbstractBounded(bound) => {
-                        index.abstract_bounded.entry(*bound).or_insert(id);
+                        index.abstract_bounded.insert_if_absent(*bound, id);
                     }
                 }
             }
@@ -368,9 +512,9 @@ pub struct ServiceReachDefinition<A> {
 
 #[derive(Debug, Clone, Default)]
 struct ServiceReachIndex {
-    unapplied_by_symbol: HandleKeyMap<symbols::SymbolHandle, ServiceReachId>,
-    unapplied_by_name: HandleKeyMap<Arc<str>, ServiceReachId>,
-    by_symbol: HandleKeyMap<symbols::SymbolHandle, Vec<ServiceReachId>>,
+    unapplied_by_symbol: FlatIndexMap<symbols::SymbolHandle, ServiceReachId>,
+    unapplied_by_name: FlatIndexMap<Arc<str>, ServiceReachId>,
+    by_symbol: FlatIndexMap<symbols::SymbolHandle, Vec<ServiceReachId>>,
 }
 
 impl ServiceReachIndex {
@@ -381,9 +525,9 @@ impl ServiceReachIndex {
         name: &str,
         is_unapplied: bool,
     ) {
-        self.by_symbol.entry(symbol).or_default().push(id);
+        self.by_symbol.get_or_default_mut(symbol).push(id);
         if is_unapplied {
-            self.unapplied_by_symbol.entry(symbol).or_insert(id);
+            self.unapplied_by_symbol.insert_if_absent(symbol, id);
             if !self.unapplied_by_name.contains_key(name) {
                 self.unapplied_by_name.insert(Arc::<str>::from(name), id);
             }
