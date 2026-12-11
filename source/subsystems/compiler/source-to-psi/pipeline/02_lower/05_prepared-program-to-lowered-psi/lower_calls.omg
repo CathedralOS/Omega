@@ -3972,8 +3972,7 @@ public machine lower_one_simple_arg(
                                 _ ->
                                     match {
                                         is_at_fld_or_paren -> |lcst|::lower_borrow_expr(src, prog, ts, i, base, |psi|::TY_SLICE, ir),
-                                        is_fld_only && i < 4093 && pti.is_mut == 0 ->
-                                            |lcac|::lower_shared_slice_field_arg(src, prog, mono, ts, i, pti, base, ir),
+                                        is_fld_only && i < 4093 -> |lcac|::lower_slice_field_arg(src, prog, mono, ts, i, pti, base, ir),
                                         _ ->
                                             match |lcor|::tok_kind(ts, i) == |lex|::TOK_LPAREN {
                                                 true ->

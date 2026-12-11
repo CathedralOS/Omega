@@ -2383,7 +2383,17 @@ public machine check_op_conformance_chain(
                     _ -> 1
                 }
         };
-        let c_ok: bool = (ic & (~rc)) == 0 && (rc_m == 1 || ic_m == rc_m);
+        let required_guards: |ptab|::CrashGuardSpans = prog.effects.crash_guards[req_did];
+        let provided_guards: |ptab|::CrashGuardSpans = prog.effects.crash_guards[impl_did];
+        let trap_ok: bool = (ic & |arena|::CRASH_TRAP) == 0 || required_guards.trap.selector_parameter == 0 || |ptab|::same_indexed_crash_guard(
+            required_guards.trap,
+            provided_guards.trap
+        );
+        let abort_ok: bool = (ic & |arena|::CRASH_ABORT) == 0 || required_guards.abort.selector_parameter == 0 || |ptab|::same_indexed_crash_guard(
+            required_guards.abort,
+            provided_guards.abort
+        );
+        let c_ok: bool = (ic & (~rc)) == 0 && (rc_m == 1 || ic_m == rc_m) && trap_ok && abort_ok;
         let rs_m: u8 = match (rf & |arena|::EFF_SUSPENDS) == 0 {
             true -> 0,
             _ ->

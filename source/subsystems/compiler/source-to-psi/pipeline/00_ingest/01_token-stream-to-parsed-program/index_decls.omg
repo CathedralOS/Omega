@@ -2789,18 +2789,47 @@ machine step_contract_token(
         );
         let literal: |lex|::ParsedInt = |lex|::parse_int_span(src, |icor|::tok_start(ts, literal_token), ts.tokens[literal_token].len);
         transition operation != 0 && collection > 0 && collection <= 255 && selector > 0 && selector <= 255 && collection != selector && literal.ok
-                && (literal.suf_kind == |lex|::INT_SUF_NONE || literal.suf_kind == |lex|::INT_SUF_U64) {
+                && (literal.suf_kind == |lex|::INT_SUF_NONE || literal.suf_kind == |lex|::INT_SUF_U64) && first_parameter < |arena|::MAX_PARAMS
+                && first_parameter + (collection - 1) < |arena|::MAX_PARAMS && first_parameter + (selector - 1) < |arena|::MAX_PARAMS {
             true ->
-                |ptab|::CrashGuardSpan {
-                    start: guard.start,
-                    len: guard.len,
-                    literal: literal.val,
-                    parameter: collection as u8,
-                    operation: operation,
-                    carrier: |psi|::TY_U64,
-                    selector_parameter: selector as u8
+                match is_shared_u64_array(src, prog.params[first_parameter + (collection - 1)]) && |icor|::span_eq_lit(
+                        src,
+                        prog.params[first_parameter + (selector - 1)].type_start,
+                        prog.params[first_parameter + (selector - 1)].type_len,
+                        "u64"
+                    ) {
+                    true ->
+                        |ptab|::CrashGuardSpan {
+                            start: guard.start,
+                            len: guard.len,
+                            literal: literal.val,
+                            parameter: collection as u8,
+                            operation: operation,
+                            carrier: |psi|::TY_U64,
+                            selector_parameter: selector as u8
+                        },
+                    _ -> guard
                 },
             _ -> guard
+        }
+    }
+
+    machine is_shared_u64_array(
+        src: @[u8],
+        parameter: |ptab|::Param
+    ) -> bool
+        terminates?
+    {
+        let start: u64 = parameter.type_start;
+        let length: u64 = parameter.type_len;
+        transition start <= src.length && length <= src.length - start {
+            true -> {
+                mutable type_tokens: |lex|::SmallTokenStream;
+                |lex|::lex_slice_small(@src[start..start + length], @mutable type_tokens) && type_tokens.count >= 6 && type_tokens.tokens[1].kind == |lex|::TOK_AT
+                    && type_tokens.tokens[2].kind == |lex|::TOK_LBRACKET && type_tokens.tokens[3].kind == |lex|::TOK_IDENT && type_tokens.tokens[4].kind == |lex|::TOK_SEMI
+                    && type_tokens.tokens[3].start <= length && |icor|::span_eq_lit(src, start + type_tokens.tokens[3].start, type_tokens.tokens[3].len, "u64")
+            },
+            _ -> false
         }
     }
 

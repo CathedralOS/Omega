@@ -39,7 +39,7 @@ public machine resolve_declared_field_type(
     field_type
 }
 
-public machine lower_shared_slice_field_arg(
+public machine lower_slice_field_arg(
     src: @[u8],
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
@@ -74,7 +74,7 @@ public machine lower_shared_slice_field_arg(
                 is_mut: 0
             }
     };
-    transition |psi|::strip_domains(prog, param.type_id) == |psi|::TY_SLICE && field_type.type_id == param.type_id && field_type.is_mut == 0 && param.is_mut == 0
+    transition |psi|::strip_domains(prog, param.type_id) == |psi|::TY_SLICE && field_type.type_id == param.type_id && field_type.is_mut == param.is_mut
             && param.elem_type != |psi|::TY_NONE && field_type.elem_type == param.elem_type {
         true -> {
             let value: |lcor|::ExprResult = lower_field_read_ex_mono(src, prog, mono, ts, i, base, param.type_id, false, ir);
@@ -103,11 +103,11 @@ machine lower_slice_call_arg(
 ) -> |lcor|::ExprResult
     terminates?
 {
-    transition param.is_mut == 0 && i < 4093 && |lcor|::tok_kind(ts, i) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_DOT && |lcor|::is_field_name_tok(|lcor|::tok_kind(
+    transition i < 4093 && |lcor|::tok_kind(ts, i) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_DOT && |lcor|::is_field_name_tok(|lcor|::tok_kind(
             ts,
             i + 2
         )) {
-        true -> lower_shared_slice_field_arg(src, prog, mono, ts, i, param, base, ir),
+        true -> lower_slice_field_arg(src, prog, mono, ts, i, param, base, ir),
         _ -> |lidx|::lower_slice_arg(src, prog, ts, i, param.elem_type, param.is_mut == 1, base, ir)
     }
 }

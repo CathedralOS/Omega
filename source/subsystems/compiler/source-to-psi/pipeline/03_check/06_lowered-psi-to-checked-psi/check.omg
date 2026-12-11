@@ -393,7 +393,7 @@ machine check_guarded_inst(
     terminates?
 {
     // The guard describes entry values. Take the snapshot before this instruction can write.
-    let covered: u8 = |cguard|::covered_causes(prog, ir, guarded, cs);
+    let covered: u8 = |cguard|::covered_causes(prog, ir, guarded, idx, cs);
     let previous: u8 = cs.derived_crashes;
     cs.derived_crashes = 0;
     let ok: bool = dispatch_check_inst(prog, ir, ins, idx, cs);
