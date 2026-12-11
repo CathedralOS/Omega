@@ -1,0 +1,180 @@
+// Bit-exact IEEE 754 binary16 <-> binary32 conversions and deterministic
+// signed-zero IEEE minNum/maxNum ordering.
+//
+// Ported from:
+//   - source-rust/subsystems/interpreter/memory/records_and_arrays/scalar_array/packed_ternary_widen.rs
+
+machine highest_set_bit_u16_loop(
+    fraction_bits: u32,
+    bit_index: u32
+) -> u32
+    requires bit_index <= 9u32
+    ensures result <= 9u32
+    terminates by bit_index
+{
+    match ((fraction_bits >> bit_index) & 1u32) != 0u32 {
+        true -> bit_index,
+        false ->
+            match bit_index == 0u32 {
+                true -> 0u32,
+                false -> highest_set_bit_u16_loop(fraction_bits, bit_index - 1u32)
+            }
+    }
+}
+
+machine round_nearest_even_shift(
+    raw_value: u32,
+    shift_amount: u32
+) -> u32
+    requires shift_amount >= 13u32
+    requires shift_amount <= 24u32
+    requires raw_value <= 0x0100_0000u32
+    ensures result <= 0x0800u32
+{
+    let halfway: u32 = 1u32 << (shift_amount - 1u32);
+    let retained: u32 = raw_value >> shift_amount;
+    let rounded_numerator: u32 = (raw_value + (halfway - 1u32)) + (retained & 1u32);
+    (rounded_numerator >> shift_amount) & 0x07ffu32
+}
+
+machine round_subnormal_half(
+    fraction_bits: u32,
+    biased_exponent: u32
+) -> u32
+    requires fraction_bits <= 0x007f_ffffu32
+    requires biased_exponent >= 102u32
+    requires biased_exponent <= 112u32
+    ensures result <= 0x0800u32
+{
+    let subnormal_shift: u32 = 126u32 - biased_exponent;
+    round_nearest_even_shift(0x0080_0000u32 | fraction_bits, subnormal_shift)
+}
+
+// Convert IEEE 754 binary16 encoding directly to binary32 encoding, independent of host rounding modes.
+public machine half_to_single_bits(
+    half_bits: u16
+) -> u32 {
+    let sign_bit: u32 = ((half_bits & 0x8000u16) as u32) << 16u32;
+    let exponent_bits: u32 = (((half_bits >> 10u16) & 31u16) as u32);
+    let fraction_bits: u32 = ((half_bits & 1023u16) as u32);
+    match exponent_bits == 0u32 {
+        true ->
+            match fraction_bits == 0u32 {
+                true -> sign_bit,
+                false -> {
+                    let top_bit_index: u32 = highest_set_bit_u16_loop(fraction_bits, 9u32);
+                    let normalized_exponent: u32 = (103u32 + top_bit_index) << 23u32;
+                    let normalized_fraction: u32 = (((fraction_bits as u64) << ((23u32 - top_bit_index) as u64)) & 0x007f_ffffu64) as u32;
+                    sign_bit | normalized_exponent | normalized_fraction
+                }
+            },
+        false ->
+            match exponent_bits == 31u32 {
+                true ->
+                    match fraction_bits == 0u32 {
+                        true -> sign_bit | 0x7f80_0000u32,
+                        false -> sign_bit | 0x7fc0_0000u32 | (fraction_bits << 13u32)
+                    },
+                false -> sign_bit | ((exponent_bits + 112u32) << 23u32) | (fraction_bits << 13u32)
+            }
+    }
+}
+
+// Convert IEEE 754 binary32 encoding directly to binary16 encoding with round-to-nearest-even.
+public machine single_to_half_bits(
+    single_bits: u32
+) -> u16 {
+    let sign_bit: u16 = ((single_bits >> 16u32) as u16) & 0x8000u16;
+    let biased_exponent: u32 = (single_bits >> 23u32) & 255u32;
+    let fraction_bits: u32 = single_bits & 0x007f_ffffu32;
+    let magnitude: u32 = match biased_exponent == 255u32 {
+        true ->
+            match fraction_bits != 0u32 {
+                true -> 0x7e00u32 | (fraction_bits >> 13u32),
+                false -> 0x7c00u32
+            },
+        false ->
+            match biased_exponent >= 143u32 {
+                true -> 0x7c00u32,
+                false ->
+                    match biased_exponent >= 113u32 {
+                        true -> {
+                            let half_exponent: u32 = ((biased_exponent - 112u32) << 10u32) & 0x7fffu32;
+                            half_exponent + round_nearest_even_shift(fraction_bits, 13u32)
+                        },
+                        false ->
+                            match biased_exponent >= 102u32 {
+                                true -> round_subnormal_half(fraction_bits, biased_exponent),
+                                false -> 0u32
+                            }
+                    }
+            }
+    };
+    sign_bit | ((magnitude & 0x7fffu32) as u16)
+}
+
+public machine binary32_is_nan(
+    single_bits: u32
+) -> bool {
+    (single_bits & 0x7fff_ffffu32) > 0x7f80_0000u32
+}
+
+// Total signed-zero ordering for non-NaN IEEE 754 binary32 values:
+// returns true iff left_bits < right_bits with -0.0 < +0.0.
+machine binary32_less_with_signed_zero(
+    left_bits: u32,
+    right_bits: u32
+) -> bool {
+    let left_negative: bool = (left_bits & 0x8000_0000u32) != 0u32;
+    let right_negative: bool = (right_bits & 0x8000_0000u32) != 0u32;
+    match left_negative {
+        true ->
+            match right_negative {
+                false -> true,
+                true -> left_bits > right_bits
+            },
+        false ->
+            match right_negative {
+                true -> false,
+                false -> left_bits < right_bits
+            }
+    }
+}
+
+// IEEE 754 minNum with deterministic signed-zero ordering (-0.0 < +0.0).
+public machine ieee_min_num_f32_bits(
+    left_bits: u32,
+    right_bits: u32
+) -> u32 {
+    match binary32_is_nan(left_bits) {
+        true -> right_bits,
+        false ->
+            match binary32_is_nan(right_bits) {
+                true -> left_bits,
+                false ->
+                    match binary32_less_with_signed_zero(left_bits, right_bits) {
+                        true -> left_bits,
+                        false -> right_bits
+                    }
+            }
+    }
+}
+
+// IEEE 754 maxNum with deterministic signed-zero ordering (+0.0 > -0.0).
+public machine ieee_max_num_f32_bits(
+    left_bits: u32,
+    right_bits: u32
+) -> u32 {
+    match binary32_is_nan(left_bits) {
+        true -> right_bits,
+        false ->
+            match binary32_is_nan(right_bits) {
+                true -> left_bits,
+                false ->
+                    match binary32_less_with_signed_zero(right_bits, left_bits) {
+                        true -> left_bits,
+                        false -> right_bits
+                    }
+            }
+    }
+}

@@ -537,7 +537,7 @@ impl TerminalExecution<'_> {
         source: &StructuralArgument,
     ) -> Result<[f32; 4], TerminalInterpretError> {
         let v = self.packed_input_f32_vec(source, 4, |ty| {
-            terminal_semantics::packed_float_array_type(self.structural_types().values(), ty)
+            terminal_semantics::packed_float_array_type(self.structural_types(), ty)
                 .map(semantic_vocabulary::ScalarType::IeeeFloat)
         })?;
         v.try_into().map_err(|_| malformed())
@@ -642,7 +642,7 @@ impl TerminalExecution<'_> {
         } = &operation.kind
         {
             terminal_semantics::packed_float_binary_operand_type(
-                self.structural_types().values(),
+                self.structural_types(),
                 result.structural_type,
                 *op,
                 PackedFloatRole::Result,
@@ -650,7 +650,7 @@ impl TerminalExecution<'_> {
             .ok_or(malformed())?;
             let l = self.packed_input_f64_lanes(left, |ty| {
                 terminal_semantics::packed_float_binary_operand_type(
-                    self.structural_types().values(),
+                    self.structural_types(),
                     ty,
                     *op,
                     PackedFloatRole::FirstInput,
@@ -658,7 +658,7 @@ impl TerminalExecution<'_> {
             })?;
             let r = self.packed_input_f64_lanes(right, |ty| {
                 terminal_semantics::packed_float_binary_operand_type(
-                    self.structural_types().values(),
+                    self.structural_types(),
                     ty,
                     *op,
                     PackedFloatRole::SecondInput,
@@ -698,7 +698,7 @@ impl TerminalExecution<'_> {
         {
             let ScalarType::Integer(result_int) =
                 terminal_semantics::packed_float_binary_operand_type(
-                    self.structural_types().values(),
+                    self.structural_types(),
                     result.structural_type,
                     *op,
                     PackedFloatRole::Result,
@@ -742,7 +742,7 @@ impl TerminalExecution<'_> {
         {
             let ScalarType::Integer(result_int) =
                 terminal_semantics::packed_float_binary_operand_type(
-                    self.structural_types().values(),
+                    self.structural_types(),
                     result.structural_type,
                     *op,
                     PackedFloatRole::Result,
@@ -753,7 +753,7 @@ impl TerminalExecution<'_> {
             };
             let l = self.packed_input_f64_lanes(left, |ty| {
                 terminal_semantics::packed_float_binary_operand_type(
-                    self.structural_types().values(),
+                    self.structural_types(),
                     ty,
                     *op,
                     PackedFloatRole::FirstInput,
@@ -761,7 +761,7 @@ impl TerminalExecution<'_> {
             })?;
             let r = self.packed_input_f64_lanes(right, |ty| {
                 terminal_semantics::packed_float_binary_operand_type(
-                    self.structural_types().values(),
+                    self.structural_types(),
                     ty,
                     *op,
                     PackedFloatRole::SecondInput,
@@ -806,7 +806,7 @@ impl TerminalExecution<'_> {
             };
             let ScalarType::Integer(result_int) =
                 terminal_semantics::packed_float_unary_operand_type(
-                    self.structural_types().values(),
+                    self.structural_types(),
                     result.structural_type,
                     *op,
                     PackedFloatRole::Result,
@@ -817,7 +817,7 @@ impl TerminalExecution<'_> {
             };
             let s = self.packed_input_f32_vec(source, lanes, |ty| {
                 terminal_semantics::packed_float_unary_operand_type(
-                    self.structural_types().values(),
+                    self.structural_types(),
                     ty,
                     *op,
                     PackedFloatRole::FirstInput,
@@ -854,7 +854,7 @@ impl TerminalExecution<'_> {
         } = &operation.kind
         {
             terminal_semantics::packed_float_unary_operand_type(
-                self.structural_types().values(),
+                self.structural_types(),
                 result.structural_type,
                 *op,
                 PackedFloatRole::Result,
@@ -862,7 +862,7 @@ impl TerminalExecution<'_> {
             .ok_or(malformed())?;
             let s = self.packed_input_f64_lanes(source, |ty| {
                 terminal_semantics::packed_float_unary_operand_type(
-                    self.structural_types().values(),
+                    self.structural_types(),
                     ty,
                     *op,
                     PackedFloatRole::FirstInput,
@@ -891,7 +891,7 @@ impl TerminalExecution<'_> {
         } = &operation.kind
         {
             terminal_semantics::packed_float_ternary_operand_type(
-                self.structural_types().values(),
+                self.structural_types(),
                 result.structural_type,
                 *op,
                 PackedFloatRole::Result,
@@ -899,7 +899,7 @@ impl TerminalExecution<'_> {
             .ok_or(malformed())?;
             let va = self.packed_input_f64_lanes(a, |ty| {
                 terminal_semantics::packed_float_ternary_operand_type(
-                    self.structural_types().values(),
+                    self.structural_types(),
                     ty,
                     *op,
                     PackedFloatRole::FirstInput,
@@ -907,7 +907,7 @@ impl TerminalExecution<'_> {
             })?;
             let vb = self.packed_input_f64_lanes(b, |ty| {
                 terminal_semantics::packed_float_ternary_operand_type(
-                    self.structural_types().values(),
+                    self.structural_types(),
                     ty,
                     *op,
                     PackedFloatRole::SecondInput,
@@ -915,7 +915,7 @@ impl TerminalExecution<'_> {
             })?;
             let vc = self.packed_input_f64_lanes(c, |ty| {
                 terminal_semantics::packed_float_ternary_operand_type(
-                    self.structural_types().values(),
+                    self.structural_types(),
                     ty,
                     *op,
                     PackedFloatRole::ThirdInput,
@@ -943,7 +943,7 @@ impl TerminalExecution<'_> {
                 right,
             } => {
                 terminal_semantics::packed_float_binary_operand_type(
-                    self.structural_types().values(),
+                    self.structural_types(),
                     result.structural_type,
                     *op,
                     PackedFloatRole::Result,
@@ -995,7 +995,7 @@ impl TerminalExecution<'_> {
                     | PackedFloatBinaryOperation::MaxF32x8 => {
                         let l = self.packed_input_f32_vec(left, 8, |ty| {
                             terminal_semantics::packed_float_binary_operand_type(
-                                self.structural_types().values(),
+                                self.structural_types(),
                                 ty,
                                 *op,
                                 PackedFloatRole::FirstInput,
@@ -1003,7 +1003,7 @@ impl TerminalExecution<'_> {
                         })?;
                         let r = self.packed_input_f32_vec(right, 8, |ty| {
                             terminal_semantics::packed_float_binary_operand_type(
-                                self.structural_types().values(),
+                                self.structural_types(),
                                 ty,
                                 *op,
                                 PackedFloatRole::SecondInput,
@@ -1033,7 +1033,7 @@ impl TerminalExecution<'_> {
                 source,
             } => {
                 terminal_semantics::packed_float_unary_operand_type(
-                    self.structural_types().values(),
+                    self.structural_types(),
                     result.structural_type,
                     *op,
                     PackedFloatRole::Result,
@@ -1043,7 +1043,7 @@ impl TerminalExecution<'_> {
                     PackedFloatUnaryOperation::SplatF32x8 => {
                         let x = self.packed_input_f32_vec(source, 1, |ty| {
                             terminal_semantics::packed_float_unary_operand_type(
-                                self.structural_types().values(),
+                                self.structural_types(),
                                 ty,
                                 *op,
                                 PackedFloatRole::FirstInput,
@@ -1054,7 +1054,7 @@ impl TerminalExecution<'_> {
                     PackedFloatUnaryOperation::HsumF32x8 => {
                         let a = self.packed_input_f32_vec(source, 8, |ty| {
                             terminal_semantics::packed_float_unary_operand_type(
-                                self.structural_types().values(),
+                                self.structural_types(),
                                 ty,
                                 *op,
                                 PackedFloatRole::FirstInput,
@@ -1066,7 +1066,7 @@ impl TerminalExecution<'_> {
                     PackedFloatUnaryOperation::SqrtF32x4 => {
                         let a = self.packed_input_f32_vec(source, 4, |ty| {
                             terminal_semantics::packed_float_unary_operand_type(
-                                self.structural_types().values(),
+                                self.structural_types(),
                                 ty,
                                 *op,
                                 PackedFloatRole::FirstInput,
@@ -1077,7 +1077,7 @@ impl TerminalExecution<'_> {
                     PackedFloatUnaryOperation::NegF32x4 => {
                         let a = self.packed_input_f32_vec(source, 4, |ty| {
                             terminal_semantics::packed_float_unary_operand_type(
-                                self.structural_types().values(),
+                                self.structural_types(),
                                 ty,
                                 *op,
                                 PackedFloatRole::FirstInput,
@@ -1093,7 +1093,7 @@ impl TerminalExecution<'_> {
                     PackedFloatUnaryOperation::ShuffleF32x4 { control } => {
                         let a = self.packed_input_f32_vec(source, 4, |ty| {
                             terminal_semantics::packed_float_unary_operand_type(
-                                self.structural_types().values(),
+                                self.structural_types(),
                                 ty,
                                 *op,
                                 PackedFloatRole::FirstInput,
@@ -1125,7 +1125,7 @@ impl TerminalExecution<'_> {
                         )?;
                         let Some(ScalarType::Integer(integer)) =
                             terminal_semantics::packed_float_unary_operand_type(
-                                self.structural_types().values(),
+                                self.structural_types(),
                                 source_type,
                                 *op,
                                 PackedFloatRole::FirstInput,
@@ -1184,7 +1184,7 @@ impl TerminalExecution<'_> {
                 c,
             } => {
                 terminal_semantics::packed_float_ternary_operand_type(
-                    self.structural_types().values(),
+                    self.structural_types(),
                     result.structural_type,
                     *op,
                     PackedFloatRole::Result,
@@ -1204,7 +1204,7 @@ impl TerminalExecution<'_> {
                     PackedFloatTernaryOperation::FmaF32x8 => {
                         let vacc = self.packed_input_f32_vec(a, 8, |ty| {
                             terminal_semantics::packed_float_ternary_operand_type(
-                                self.structural_types().values(),
+                                self.structural_types(),
                                 ty,
                                 *op,
                                 PackedFloatRole::FirstInput,
@@ -1212,7 +1212,7 @@ impl TerminalExecution<'_> {
                         })?;
                         let va = self.packed_input_f32_vec(b, 8, |ty| {
                             terminal_semantics::packed_float_ternary_operand_type(
-                                self.structural_types().values(),
+                                self.structural_types(),
                                 ty,
                                 *op,
                                 PackedFloatRole::SecondInput,
@@ -1220,7 +1220,7 @@ impl TerminalExecution<'_> {
                         })?;
                         let vb = self.packed_input_f32_vec(c, 8, |ty| {
                             terminal_semantics::packed_float_ternary_operand_type(
-                                self.structural_types().values(),
+                                self.structural_types(),
                                 ty,
                                 *op,
                                 PackedFloatRole::ThirdInput,
@@ -1244,7 +1244,7 @@ impl TerminalExecution<'_> {
                         )?;
                         let Some(ScalarType::Integer(integer)) =
                             terminal_semantics::packed_float_ternary_operand_type(
-                                self.structural_types().values(),
+                                self.structural_types(),
                                 mask_type,
                                 *op,
                                 PackedFloatRole::FirstInput,
@@ -1383,7 +1383,7 @@ impl TerminalExecution<'_> {
         } = &operation.kind
         {
             let result_int = terminal_semantics::packed_integer_array_type(
-                types.values(),
+                types,
                 result.structural_type,
                 *op,
                 PackedArrayRole::Result,
@@ -1391,7 +1391,7 @@ impl TerminalExecution<'_> {
             .ok_or(malformed())?;
             let input_check = |ty| {
                 terminal_semantics::packed_integer_array_type(
-                    types.values(),
+                    types,
                     ty,
                     *op,
                     PackedArrayRole::Input,
@@ -1778,7 +1778,7 @@ impl TerminalExecution<'_> {
         } = &operation.kind
         {
             let result_int = terminal_semantics::packed_integer_array_type(
-                types.values(),
+                types,
                 result.structural_type,
                 *op,
                 PackedArrayRole::Result,
@@ -1786,7 +1786,7 @@ impl TerminalExecution<'_> {
             .ok_or(malformed())?;
             let input_check = |ty| {
                 terminal_semantics::packed_integer_array_type(
-                    types.values(),
+                    types,
                     ty,
                     *op,
                     PackedArrayRole::Input,
@@ -1824,7 +1824,7 @@ impl TerminalExecution<'_> {
         } = &operation.kind
         {
             let result_int = terminal_semantics::packed_integer_array_type(
-                types.values(),
+                types,
                 result.structural_type,
                 *op,
                 PackedArrayRole::Result,
@@ -1881,7 +1881,7 @@ impl TerminalExecution<'_> {
         } = &operation.kind
         {
             let result_int = terminal_semantics::packed_integer_array_type(
-                types.values(),
+                types,
                 result.structural_type,
                 *op,
                 PackedArrayRole::Result,
@@ -1964,7 +1964,7 @@ impl TerminalExecution<'_> {
         } = &operation.kind
         {
             let result_int = terminal_semantics::packed_integer_array_type(
-                types.values(),
+                types,
                 result.structural_type,
                 PackedIntegerBinaryOperation::PackI32x4PairToI16x8Saturating,
                 PackedArrayRole::Result,
@@ -1972,7 +1972,7 @@ impl TerminalExecution<'_> {
             .ok_or(malformed())?;
             let input_check = |ty| {
                 terminal_semantics::packed_integer_array_type(
-                    types.values(),
+                    types,
                     ty,
                     PackedIntegerBinaryOperation::PackI32x4PairToI16x8Saturating,
                     PackedArrayRole::Input,
@@ -2003,7 +2003,7 @@ impl TerminalExecution<'_> {
         } = &operation.kind
         {
             let result_int = terminal_semantics::packed_integer_array_type(
-                types.values(),
+                types,
                 result.structural_type,
                 *op,
                 PackedArrayRole::Result,
@@ -2011,7 +2011,7 @@ impl TerminalExecution<'_> {
             .ok_or(malformed())?;
             let input_check = |ty| {
                 terminal_semantics::packed_integer_array_type(
-                    types.values(),
+                    types,
                     ty,
                     *op,
                     PackedArrayRole::Input,
@@ -2019,7 +2019,7 @@ impl TerminalExecution<'_> {
             };
             let right_check = |ty| {
                 terminal_semantics::packed_integer_array_type(
-                    types.values(),
+                    types,
                     ty,
                     *op,
                     PackedArrayRole::RightInput,
@@ -2052,7 +2052,7 @@ impl TerminalExecution<'_> {
         {
             let check = |ty, role| {
                 terminal_semantics::packed_integer_array_type(
-                    types.values(),
+                    types,
                     ty,
                     PackedIntegerBinaryOperation::NarrowPairI16x8ToU8x16Saturating,
                     role,
@@ -2093,7 +2093,7 @@ impl TerminalExecution<'_> {
         } = &operation.kind
         {
             let result_int = terminal_semantics::packed_integer_unary_array_type(
-                types.values(),
+                types,
                 result.structural_type,
                 *op,
                 PackedArrayRole::Result,
@@ -2103,7 +2103,7 @@ impl TerminalExecution<'_> {
                 PackedIntegerUnaryOperation::MovemaskU8x16 => {
                     let src: [u64; 16] = self.packed_input_u64_lanes(source, |ty| {
                         terminal_semantics::packed_integer_unary_array_type(
-                            types.values(),
+                            types,
                             ty,
                             *op,
                             PackedArrayRole::Input,
@@ -2120,7 +2120,7 @@ impl TerminalExecution<'_> {
                 PackedIntegerUnaryOperation::MovemaskU32x4 => {
                     let src: [u64; 4] = self.packed_input_u64_lanes(source, |ty| {
                         terminal_semantics::packed_integer_unary_array_type(
-                            types.values(),
+                            types,
                             ty,
                             *op,
                             PackedArrayRole::Input,
@@ -2137,7 +2137,7 @@ impl TerminalExecution<'_> {
                 PackedIntegerUnaryOperation::MovemaskU64x2 => {
                     let src: [u64; 2] = self.packed_input_u64_lanes(source, |ty| {
                         terminal_semantics::packed_integer_unary_array_type(
-                            types.values(),
+                            types,
                             ty,
                             *op,
                             PackedArrayRole::Input,
@@ -2177,7 +2177,7 @@ impl TerminalExecution<'_> {
         } = &operation.kind
         {
             let result_int = terminal_semantics::packed_integer_unary_array_type(
-                types.values(),
+                types,
                 result.structural_type,
                 *op,
                 PackedArrayRole::Result,
@@ -2185,7 +2185,7 @@ impl TerminalExecution<'_> {
             .ok_or(malformed())?;
             let input_check = |ty| {
                 terminal_semantics::packed_integer_unary_array_type(
-                    types.values(),
+                    types,
                     ty,
                     *op,
                     PackedArrayRole::Input,
@@ -2270,7 +2270,7 @@ impl TerminalExecution<'_> {
         } = &operation.kind
         {
             let check = |ty, role| {
-                terminal_semantics::packed_integer_unary_array_type(types.values(), ty, *op, role)
+                terminal_semantics::packed_integer_unary_array_type(types, ty, *op, role)
             };
             let result_int =
                 check(result.structural_type, PackedArrayRole::Result).ok_or(malformed())?;
@@ -2305,7 +2305,7 @@ impl TerminalExecution<'_> {
         {
             let check = |ty, role| {
                 terminal_semantics::packed_integer_unary_array_type(
-                    types.values(),
+                    types,
                     ty,
                     PackedIntegerUnaryOperation::LoadLeU32x4,
                     role,
@@ -2355,7 +2355,7 @@ impl TerminalExecution<'_> {
         } = &operation.kind
         {
             let check = |ty, role| {
-                terminal_semantics::packed_integer_unary_array_type(types.values(), ty, *op, role)
+                terminal_semantics::packed_integer_unary_array_type(types, ty, *op, role)
             };
             let result_int =
                 check(result.structural_type, PackedArrayRole::Result).ok_or(malformed())?;
@@ -2398,7 +2398,7 @@ impl TerminalExecution<'_> {
         } = &operation.kind
         {
             let check = |ty, role| {
-                terminal_semantics::packed_integer_unary_array_type(types.values(), ty, *op, role)
+                terminal_semantics::packed_integer_unary_array_type(types, ty, *op, role)
             };
             let result_int =
                 check(result.structural_type, PackedArrayRole::Result).ok_or(malformed())?;
@@ -2443,7 +2443,7 @@ impl TerminalExecution<'_> {
         } = &operation.kind
         {
             let check = |ty, role| {
-                terminal_semantics::packed_integer_unary_array_type(types.values(), ty, *op, role)
+                terminal_semantics::packed_integer_unary_array_type(types, ty, *op, role)
             };
             let result_int =
                 check(result.structural_type, PackedArrayRole::Result).ok_or(malformed())?;
@@ -2486,7 +2486,7 @@ impl TerminalExecution<'_> {
         } = &operation.kind
         {
             let check = |ty, role| {
-                terminal_semantics::packed_integer_unary_array_type(types.values(), ty, *op, role)
+                terminal_semantics::packed_integer_unary_array_type(types, ty, *op, role)
             };
             let result_int =
                 check(result.structural_type, PackedArrayRole::Result).ok_or(malformed())?;
@@ -2548,7 +2548,7 @@ impl TerminalExecution<'_> {
         } = &operation.kind
         {
             let check = |ty, role| {
-                terminal_semantics::packed_integer_unary_array_type(types.values(), ty, *op, role)
+                terminal_semantics::packed_integer_unary_array_type(types, ty, *op, role)
             };
             let result_int =
                 check(result.structural_type, PackedArrayRole::Result).ok_or(malformed())?;
@@ -2612,7 +2612,7 @@ impl TerminalExecution<'_> {
             } => {
                 let check = |ty| {
                     terminal_semantics::packed_integer_array_type(
-                        types.values(),
+                        types,
                         ty,
                         PackedIntegerBinaryOperation::WrappingAddU8x16,
                         PackedArrayRole::Result,
@@ -2634,7 +2634,7 @@ impl TerminalExecution<'_> {
             } => {
                 let check = |ty| {
                     terminal_semantics::packed_integer_array_type(
-                        types.values(),
+                        types,
                         ty,
                         *operation,
                         PackedArrayRole::Result,
@@ -2653,12 +2653,7 @@ impl TerminalExecution<'_> {
             }
             OperationKind::PackedIntegerUnary { operation, source } => {
                 let check = |ty, role| {
-                    terminal_semantics::packed_integer_unary_array_type(
-                        types.values(),
-                        ty,
-                        *operation,
-                        role,
-                    )
+                    terminal_semantics::packed_integer_unary_array_type(types, ty, *operation, role)
                 };
                 let integer =
                     check(result.structural_type, PackedArrayRole::Result).ok_or(malformed())?;
