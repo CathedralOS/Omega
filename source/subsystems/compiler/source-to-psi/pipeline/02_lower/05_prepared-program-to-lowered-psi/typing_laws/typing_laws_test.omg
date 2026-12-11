@@ -1,0 +1,521 @@
+use named_laws.omg as nl;
+use theorems_and_integers.omg as ti;
+
+public data Trap {}
+
+public trait Stage05TypingLawsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_named_law_headers_and_refusals()
+    satisfies Stage05TypingLawsTests::run
+    crashes? Trap
+{
+    let sat_violation: |nl|::NamedLawHeaderPlan = |nl|::plan_named_law_header(|nl|::NamedLawInput {
+        machine_id: 1u64,
+        has_entry_state: true,
+        has_separate_requirement: true,
+        type_param_count: 1u64,
+        state_param_count: 1u64,
+        script_kind: |nl|::SCRIPT_CASES,
+        script_formal: 0u64,
+        script_case_count: 2u64,
+        script_mutual_count: 0u64,
+        script_citation_count: 0u64,
+        script_has_split: false
+    });
+    assert_eq_u64(sat_violation.status, |nl|::STATUS_VIOLATION);
+
+    let missing_entry: |nl|::NamedLawHeaderPlan = |nl|::plan_named_law_header(|nl|::NamedLawInput {
+        machine_id: 2u64,
+        has_entry_state: false,
+        has_separate_requirement: false,
+        type_param_count: 1u64,
+        state_param_count: 1u64,
+        script_kind: |nl|::SCRIPT_CASES,
+        script_formal: 0u64,
+        script_case_count: 2u64,
+        script_mutual_count: 0u64,
+        script_citation_count: 0u64,
+        script_has_split: false
+    });
+    assert_eq_u64(missing_entry.status, |nl|::STATUS_FOREIGN_IDENTITY);
+
+    let valid_cases: |nl|::NamedLawHeaderPlan = |nl|::plan_named_law_header(|nl|::NamedLawInput {
+        machine_id: 3u64,
+        has_entry_state: true,
+        has_separate_requirement: false,
+        type_param_count: 2u64,
+        state_param_count: 1u64,
+        script_kind: |nl|::SCRIPT_CASES,
+        script_formal: 0u64,
+        script_case_count: 2u64,
+        script_mutual_count: 0u64,
+        script_citation_count: 0u64,
+        script_has_split: false
+    });
+    assert_eq_u64(valid_cases.status, |nl|::STATUS_OK);
+    assert_eq_u64(valid_cases.proof_kind, |nl|::PROOF_APPLIED_CASES);
+    assert_eq_u64(valid_cases.binder_count, 3u64);
+
+    let valid_direct: |nl|::NamedLawHeaderPlan = |nl|::plan_named_law_header(|nl|::NamedLawInput {
+        machine_id: 4u64,
+        has_entry_state: true,
+        has_separate_requirement: false,
+        type_param_count: 0u64,
+        state_param_count: 2u64,
+        script_kind: |nl|::SCRIPT_DIRECT,
+        script_formal: 0u64,
+        script_case_count: 0u64,
+        script_mutual_count: 0u64,
+        script_citation_count: 0u64,
+        script_has_split: false
+    });
+    assert_eq_u64(valid_direct.status, |nl|::STATUS_OK);
+    assert_eq_u64(valid_direct.proof_kind, |nl|::PROOF_DIRECT);
+
+    let rejected_split: |nl|::NamedLawHeaderPlan = |nl|::plan_named_law_header(|nl|::NamedLawInput {
+        machine_id: 5u64,
+        has_entry_state: true,
+        has_separate_requirement: false,
+        type_param_count: 0u64,
+        state_param_count: 1u64,
+        script_kind: |nl|::SCRIPT_DIRECT,
+        script_formal: 0u64,
+        script_case_count: 0u64,
+        script_mutual_count: 0u64,
+        script_citation_count: 0u64,
+        script_has_split: true
+    });
+    assert_eq_u64(rejected_split.status, |nl|::STATUS_VIOLATION);
+}
+
+public machine test_named_cases_single_pass_hypotheses_and_negative_twins()
+    satisfies Stage05TypingLawsTests::run
+    crashes? Trap
+{
+    let cases: [|nl|::GenericCaseDesc; 2] = [
+        |nl|::GenericCaseDesc {
+            member_kind: |nl|::MEMBER_VARIANT,
+            constructor_symbol: 10u64,
+            field_start: 0u64,
+            field_len: 0u64
+        },
+        |nl|::GenericCaseDesc {
+            member_kind: |nl|::MEMBER_VARIANT,
+            constructor_symbol: 11u64,
+            field_start: 0u64,
+            field_len: 3u64
+        }
+    ];
+    let field_kinds: [u64; 3] = [
+        |nl|::FIELD_RECURSIVE,
+        |nl|::FIELD_PARAMETER,
+        |nl|::FIELD_RECURSIVE
+    ];
+    let zero_case: |nl|::AppliedLawCasePlan = |nl|::AppliedLawCasePlan {
+        constructor_symbol: 0u64,
+        constructor_decl: 0u64,
+        payload_arity: 0u64,
+        recursive_count: 0u64,
+        minor_binder_arity: 0u64,
+        goal_shift_amount: 0u64,
+        hypothesis_start: 0u64,
+        hypothesis_len: 0u64,
+        operand_start: 0u64,
+        operand_len: 0u64
+    };
+    mutable out_cases: [|nl|::AppliedLawCasePlan; 2] = [zero_case, zero_case];
+    mutable out_hyps: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable out_ops: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    let ok: |nl|::NamedCasesResult = |nl|::build_named_cases(
+        1u64,
+        true,
+        100u64,
+        @cases[..],
+        @field_kinds[..],
+        2u64,
+        @mutable out_cases[..],
+        @mutable out_hyps[..],
+        @mutable out_ops[..]
+    );
+    assert_eq_u64(ok.status, |nl|::STATUS_OK);
+    assert_eq_u64(ok.eliminator_decl, 103u64);
+    assert_eq_u64(ok.emitted_cases, 2u64);
+    assert_eq_u64(ok.emitted_hypotheses, 3u64);
+    assert_eq_u64(ok.emitted_operands, 5u64);
+    assert_eq_u64(out_cases[0u64].constructor_decl, 101u64);
+    assert_eq_u64(out_cases[0u64].minor_binder_arity, 0u64);
+    assert_eq_u64(out_cases[0u64].goal_shift_amount, 1u64);
+    assert_eq_u64(out_cases[1u64].constructor_decl, 102u64);
+    assert_eq_u64(out_cases[1u64].payload_arity, 3u64);
+    assert_eq_u64(out_cases[1u64].recursive_count, 2u64);
+    assert_eq_u64(out_cases[1u64].minor_binder_arity, 5u64);
+    assert_eq_u64(out_cases[1u64].goal_shift_amount, 6u64);
+    assert_eq_u64(out_hyps[0u64], 1u64);
+    assert_eq_u64(out_hyps[1u64], |nl|::NO_HYPOTHESIS);
+    assert_eq_u64(out_hyps[2u64], 0u64);
+    assert_eq_u64(out_ops[1u64], 102u64);
+    assert_eq_u64(out_ops[2u64], 4u64);
+    assert_eq_u64(out_ops[3u64], 3u64);
+    assert_eq_u64(out_ops[4u64], 2u64);
+
+    let empty_dom: |nl|::NamedCasesResult = |nl|::build_named_cases(
+        0u64,
+        true,
+        100u64,
+        @cases[..],
+        @field_kinds[..],
+        2u64,
+        @mutable out_cases[..],
+        @mutable out_hyps[..],
+        @mutable out_ops[..]
+    );
+    assert_eq_u64(empty_dom.status, |nl|::STATUS_FOREIGN_IDENTITY);
+
+    let bad_count: |nl|::NamedCasesResult = |nl|::build_named_cases(
+        1u64,
+        true,
+        100u64,
+        @cases[..],
+        @field_kinds[..],
+        1u64,
+        @mutable out_cases[..],
+        @mutable out_hyps[..],
+        @mutable out_ops[..]
+    );
+    assert_eq_u64(bad_count.status, |nl|::STATUS_FOREIGN_IDENTITY);
+
+    let field_cases: [|nl|::GenericCaseDesc; 2] = [
+        |nl|::GenericCaseDesc {
+            member_kind: |nl|::MEMBER_FIELD,
+            constructor_symbol: 10u64,
+            field_start: 0u64,
+            field_len: 0u64
+        },
+        cases[1u64]
+    ];
+    let bad_member: |nl|::NamedCasesResult = |nl|::build_named_cases(
+        1u64,
+        true,
+        100u64,
+        @field_cases[..],
+        @field_kinds[..],
+        2u64,
+        @mutable out_cases[..],
+        @mutable out_hyps[..],
+        @mutable out_ops[..]
+    );
+    assert_eq_u64(bad_member.status, |nl|::STATUS_FOREIGN_IDENTITY);
+}
+
+public machine test_quotient_theorem_and_seal_law()
+    satisfies Stage05TypingLawsTests::run
+    crashes? Trap
+{
+    assert_eq_u64(|ti|::check_quotient_theorem(|ti|::TheoremSignature { present: true, has_result: false }), |ti|::STATUS_OK);
+    assert_eq_u64(|ti|::check_quotient_theorem(|ti|::TheoremSignature { present: true, has_result: true }), |ti|::STATUS_VIOLATION);
+    assert_eq_u64(|ti|::check_quotient_theorem(|ti|::TheoremSignature { present: false, has_result: false }), |ti|::STATUS_FOREIGN_IDENTITY);
+
+    let formals_pool: [u64; 3] = [10u64, 10u64, 20u64];
+    mutable laws: [|ti|::LawRecord; 2] = [
+        |ti|::LawRecord {
+            formal_start: 0u64,
+            formal_len: 1u64,
+            has_declared: false,
+            declared_premise_start: 0u64,
+            declared_premise_len: 0u64,
+            declared_goal: 0u64
+        },
+        |ti|::LawRecord {
+            formal_start: 1u64,
+            formal_len: 2u64,
+            has_declared: false,
+            declared_premise_start: 0u64,
+            declared_premise_len: 0u64,
+            declared_goal: 0u64
+        }
+    ];
+    mutable pointwise: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable decl_prems: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+
+    let wrong_binder: [u64; 1] = [99u64];
+    let one_prem: [u64; 1] = [55u64];
+    let res_wrong: |ti|::SealOutcome = |ti|::seal_law(
+        @mutable laws[..],
+        0u64,
+        @formals_pool[..],
+        @wrong_binder[..],
+        @one_prem[0u64..0u64],
+        77u64,
+        @mutable pointwise[..],
+        0u64,
+        @mutable decl_prems[..],
+        0u64
+    );
+    assert_eq_u64(res_wrong.status, |ti|::STATUS_VIOLATION);
+
+    let nat_binder: [u64; 1] = [10u64];
+    let first_seal: |ti|::SealOutcome = |ti|::seal_law(
+        @mutable laws[..],
+        0u64,
+        @formals_pool[..],
+        @nat_binder[..],
+        @one_prem[..],
+        77u64,
+        @mutable pointwise[..],
+        0u64,
+        @mutable decl_prems[..],
+        0u64
+    );
+    assert_eq_u64(first_seal.status, |ti|::STATUS_OK);
+    assert_eq_u64(first_seal.action, |ti|::SEAL_RECORDED);
+    assert_eq_u64(first_seal.declared_premise_cursor, 1u64);
+
+    let reseal: |ti|::SealOutcome = |ti|::seal_law(
+        @mutable laws[..],
+        0u64,
+        @formals_pool[..],
+        @nat_binder[..],
+        @one_prem[..],
+        77u64,
+        @mutable pointwise[..],
+        0u64,
+        @mutable decl_prems[..],
+        first_seal.declared_premise_cursor
+    );
+    assert_eq_u64(reseal.status, |ti|::STATUS_OK);
+    assert_eq_u64(reseal.action, |ti|::SEAL_UNCHANGED);
+    assert_eq_u64(reseal.declared_premise_cursor, 1u64);
+
+    let conflict: |ti|::SealOutcome = |ti|::seal_law(
+        @mutable laws[..],
+        0u64,
+        @formals_pool[..],
+        @nat_binder[..],
+        @one_prem[..],
+        88u64,
+        @mutable pointwise[..],
+        0u64,
+        @mutable decl_prems[..],
+        1u64
+    );
+    assert_eq_u64(conflict.status, |ti|::STATUS_VIOLATION);
+
+    let pw1: |ti|::SealOutcome = |ti|::seal_law(
+        @mutable laws[..],
+        1u64,
+        @formals_pool[..],
+        @nat_binder[..],
+        @one_prem[0u64..0u64],
+        77u64,
+        @mutable pointwise[..],
+        0u64,
+        @mutable decl_prems[..],
+        1u64
+    );
+    assert_eq_u64(pw1.status, |ti|::STATUS_OK);
+    assert_eq_u64(pw1.action, |ti|::SEAL_POINTWISE_ADDED);
+    assert_eq_u64(pw1.extra_binders, 1u64);
+    assert_eq_u64(pw1.pointwise_count, 1u64);
+
+    let pw2: |ti|::SealOutcome = |ti|::seal_law(
+        @mutable laws[..],
+        1u64,
+        @formals_pool[..],
+        @nat_binder[..],
+        @one_prem[0u64..0u64],
+        77u64,
+        @mutable pointwise[..],
+        pw1.pointwise_count,
+        @mutable decl_prems[..],
+        1u64
+    );
+    assert_eq_u64(pw2.status, |ti|::STATUS_OK);
+    assert_eq_u64(pw2.action, |ti|::SEAL_POINTWISE_EXISTING);
+    assert_eq_u64(pw2.pointwise_count, 1u64);
+
+    let imp0: |ti|::ImplicationPlan = |ti|::plan_implication(0u64, 42u64);
+    assert_eq_u64(imp0.root_term, 42u64);
+    assert_eq_u64(imp0.goal_shift, 0u64);
+    assert_eq_u64(imp0.non_zero_shifts, 0u64);
+    let imp2: |ti|::ImplicationPlan = |ti|::plan_implication(2u64, 42u64);
+    assert_eq_u64(imp2.goal_shift, 2u64);
+    assert_eq_u64(imp2.non_zero_shifts, 2u64);
+}
+
+public machine test_integer_vocabulary_and_proposition_lowering()
+    satisfies Stage05TypingLawsTests::run
+    crashes? Trap
+{
+    let empty_vocab: |ti|::IntegerVocabState = |ti|::IntegerVocabState {
+        declared: false,
+        carrier_decl: 0u64,
+        less_than_decl: 0u64,
+        less_or_equal_decl: 0u64,
+        add_decl: 0u64,
+        subtract_decl: 0u64,
+        multiply_decl: 0u64,
+        decl_count: 5u64,
+        entry_count: 5u64
+    };
+    let indices: [u64; 1] = [500u64];
+    let payload: [|ti|::PayloadFieldBinding; 1] = [|ti|::PayloadFieldBinding { field_id: 7u64, term_id: 600u64 }];
+    let val1: |ti|::ScalarTermRow = |ti|::ScalarTermRow {
+        kind: |ti|::SCALAR_VALUE,
+        value_id: 1u64,
+        root_place: 0u64,
+        case_id: 0u64,
+        field_id: 0u64,
+        literal_tag: 0u64
+    };
+    let pre: |ti|::TermTranslationResult = |ti|::translate_integer_scalar(empty_vocab, val1, @indices[..], true, 2u64, @payload[..]);
+    assert_eq_u64(pre.status, |ti|::STATUS_FOREIGN_IDENTITY);
+
+    let vocab: |ti|::IntegerVocabState = |ti|::declare_integer_vocabulary(empty_vocab);
+    assert_true(vocab.declared);
+    assert_eq_u64(vocab.carrier_decl, 5u64);
+    assert_eq_u64(vocab.entry_count, 15u64);
+
+    let scalars: [|ti|::ScalarTermRow; 2] = [
+        |ti|::ScalarTermRow {
+            kind: |ti|::SCALAR_INTEGER,
+            value_id: 0u64,
+            root_place: 0u64,
+            case_id: 0u64,
+            field_id: 0u64,
+            literal_tag: 1u64
+        },
+        |ti|::ScalarTermRow {
+            kind: |ti|::SCALAR_INTEGER,
+            value_id: 0u64,
+            root_place: 0u64,
+            case_id: 0u64,
+            field_id: 0u64,
+            literal_tag: 10u64
+        }
+    ];
+    let nodes: [|ti|::MathNodeRow; 4] = [
+        |ti|::MathNodeRow {
+            kind: |ti|::MATH_VALUE,
+            left_idx: 0u64,
+            right_idx: 0u64,
+            scalar_idx: 0u64,
+            value_id: 1u64,
+            literal_tag: 0u64
+        },
+        |ti|::MathNodeRow {
+            kind: |ti|::MATH_EMBED,
+            left_idx: 0u64,
+            right_idx: 0u64,
+            scalar_idx: 0u64,
+            value_id: 0u64,
+            literal_tag: 0u64
+        },
+        |ti|::MathNodeRow {
+            kind: |ti|::MATH_ADD,
+            left_idx: 0u64,
+            right_idx: 1u64,
+            scalar_idx: 0u64,
+            value_id: 0u64,
+            literal_tag: 0u64
+        },
+        |ti|::MathNodeRow {
+            kind: |ti|::MATH_EMBED,
+            left_idx: 0u64,
+            right_idx: 0u64,
+            scalar_idx: 1u64,
+            value_id: 0u64,
+            literal_tag: 0u64
+        }
+    ];
+    mutable math_terms: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let m_status: u64 = |ti|::lower_math_arena(vocab, @nodes[..], @scalars[..], @indices[..], true, 2u64, @payload[..], @mutable math_terms[..]);
+    assert_eq_u64(m_status, |ti|::STATUS_OK);
+
+    let props: [|ti|::PropRow; 2] = [
+        |ti|::PropRow {
+            kind: |ti|::PROP_CONJUNCTION,
+            left_idx: 0u64,
+            right_idx: 0u64,
+            child_start: 1u64,
+            child_len: 1u64
+        },
+        |ti|::PropRow {
+            kind: |ti|::PROP_MATH_LESS_OR_EQUAL,
+            left_idx: 2u64,
+            right_idx: 3u64,
+            child_start: 0u64,
+            child_len: 0u64
+        }
+    ];
+    mutable components: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let p_res: |ti|::PropLoweringResult = |ti|::lower_integer_propositions(
+        vocab,
+        @props[..],
+        @scalars[..],
+        @math_terms[..],
+        @indices[..],
+        true,
+        2u64,
+        @payload[..],
+        @mutable components[..]
+    );
+    assert_eq_u64(p_res.status, |ti|::STATUS_OK);
+    assert_eq_u64(p_res.component_count, 1u64);
+
+    let bad_val: |ti|::ScalarTermRow = |ti|::ScalarTermRow {
+        kind: |ti|::SCALAR_VALUE,
+        value_id: 9u64,
+        root_place: 0u64,
+        case_id: 0u64,
+        field_id: 0u64,
+        literal_tag: 0u64
+    };
+    assert_eq_u64(|ti|::translate_integer_scalar(vocab, bad_val, @indices[..], true, 2u64, @payload[..]).status, |ti|::STATUS_VIOLATION);
+
+    let bad_nodes: [|ti|::MathNodeRow; 1] = [|ti|::MathNodeRow { kind: |ti|::MATH_UNSUPPORTED, left_idx: 0u64, right_idx: 0u64, scalar_idx: 0u64, value_id: 0u64, literal_tag: 0u64 }];
+    mutable bad_out: [u64; 1] = [0u64];
+    assert_eq_u64(
+        |ti|::lower_math_arena(vocab, @bad_nodes[..], @scalars[..], @indices[..], true, 2u64, @payload[..], @mutable bad_out[..]),
+        |ti|::STATUS_VIOLATION
+    );
+
+    let bad_props: [|ti|::PropRow; 1] = [|ti|::PropRow { kind: |ti|::PROP_UNSUPPORTED, left_idx: 0u64, right_idx: 0u64, child_start: 0u64, child_len: 0u64 }];
+    assert_eq_u64(
+        |ti|::lower_integer_propositions(vocab, @bad_props[..], @scalars[..], @math_terms[..], @indices[..], true, 2u64, @payload[..], @mutable components[..]).status,
+        |ti|::STATUS_VIOLATION
+    );
+}
