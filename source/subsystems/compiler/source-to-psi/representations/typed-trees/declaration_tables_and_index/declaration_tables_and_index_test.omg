@@ -1,5 +1,6 @@
 use flat_handle_index.omg as handle_index;
 use symbol_and_const_declarations.omg as declarations;
+use type_parameters_and_signature_queries.omg as type_parameters;
 
 public trait DeclarationTablesAndIndexTests {
     machine run()
@@ -451,4 +452,331 @@ public machine test_symbol_and_const_declaration_indexing_and_reindexing()
         wrong_generation_roster,
         second_symbol
     ).found);
+}
+
+public machine test_type_parameter_table_generations_contracts_and_reindexing()
+    satisfies DeclarationTablesAndIndexTests::run
+    crashes? Trap
+{
+    let empty_entry: |handle_index|::HandleIndexEntry = |handle_index|::empty_index_entry();
+    let empty_handle: |handle_index|::ArenaHandle = |handle_index|::invalid_handle();
+    mutable symbol_entries: [|handle_index|::HandleIndexEntry; 8] = [
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry
+    ];
+    mutable symbol_buckets: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable symbol_overflow: [|handle_index|::ArenaHandle; 16] = [
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle
+    ];
+    |handle_index|::clear_buckets(@mutable symbol_buckets[..]);
+
+    let first_symbol: |handle_index|::ArenaHandle = |handle_index|::ArenaHandle { arena_index: 7u32, generation: 1u32 };
+    let next_generation_symbol: |handle_index|::ArenaHandle = |handle_index|::ArenaHandle { arena_index: 7u32, generation: 2u32 };
+    let moved_symbol: |handle_index|::ArenaHandle = |handle_index|::ArenaHandle { arena_index: 9u32, generation: 1u32 };
+
+    let handle_type: |handle_index|::ArenaHandle = |handle_index|::ArenaHandle { arena_index: 1u32, generation: 1u32 };
+    let handle_identity: |handle_index|::ArenaHandle = |handle_index|::ArenaHandle { arena_index: 2u32, generation: 1u32 };
+    let handle_unresolved: |handle_index|::ArenaHandle = |handle_index|::ArenaHandle { arena_index: 3u32, generation: 1u32 };
+    let handle_generation_two: |handle_index|::ArenaHandle = |handle_index|::ArenaHandle { arena_index: 4u32, generation: 1u32 };
+    let handle_first_contract: |handle_index|::ArenaHandle = |handle_index|::ArenaHandle { arena_index: 5u32, generation: 1u32 };
+    let handle_later_contract: |handle_index|::ArenaHandle = |handle_index|::ArenaHandle { arena_index: 6u32, generation: 1u32 };
+
+    let rows: [|type_parameters|::TypeParameterRow; 6] = [
+        |type_parameters|::TypeParameterRow {
+            declaration_handle: handle_type,
+            parameter_symbol: first_symbol,
+            parameter_kind: |type_parameters|::TYPE_PARAMETER_KIND_TYPE,
+            contract_signature_id: 0u32
+        },
+        |type_parameters|::TypeParameterRow {
+            declaration_handle: handle_identity,
+            parameter_symbol: first_symbol,
+            parameter_kind: |type_parameters|::TYPE_PARAMETER_KIND_MACHINE_IDENTITY,
+            contract_signature_id: 0u32
+        },
+        |type_parameters|::TypeParameterRow {
+            declaration_handle: handle_unresolved,
+            parameter_symbol: first_symbol,
+            parameter_kind: |type_parameters|::TYPE_PARAMETER_KIND_MACHINE_UNRESOLVED_NOMINAL,
+            contract_signature_id: 0u32
+        },
+        |type_parameters|::TypeParameterRow {
+            declaration_handle: handle_generation_two,
+            parameter_symbol: next_generation_symbol,
+            parameter_kind: |type_parameters|::TYPE_PARAMETER_KIND_MACHINE_STRUCTURAL,
+            contract_signature_id: 40u32
+        },
+        |type_parameters|::TypeParameterRow {
+            declaration_handle: handle_first_contract,
+            parameter_symbol: first_symbol,
+            parameter_kind: |type_parameters|::TYPE_PARAMETER_KIND_MACHINE_STRUCTURAL,
+            contract_signature_id: 50u32
+        },
+        |type_parameters|::TypeParameterRow {
+            declaration_handle: handle_later_contract,
+            parameter_symbol: first_symbol,
+            parameter_kind: |type_parameters|::TYPE_PARAMETER_KIND_MACHINE_STRUCTURAL,
+            contract_signature_id: 60u32
+        }
+    ];
+
+    let step_one: |type_parameters|::TypeParameterIndexCounts = |type_parameters|::record_type_parameter(
+        @mutable symbol_entries[..],
+        @mutable symbol_buckets[..],
+        @mutable symbol_overflow[..],
+        0u64,
+        0u64,
+        first_symbol,
+        handle_type
+    );
+    let step_two: |type_parameters|::TypeParameterIndexCounts = |type_parameters|::record_type_parameter(
+        @mutable symbol_entries[..],
+        @mutable symbol_buckets[..],
+        @mutable symbol_overflow[..],
+        step_one.entry_count,
+        step_one.overflow_used,
+        first_symbol,
+        handle_identity
+    );
+    let step_three: |type_parameters|::TypeParameterIndexCounts = |type_parameters|::record_type_parameter(
+        @mutable symbol_entries[..],
+        @mutable symbol_buckets[..],
+        @mutable symbol_overflow[..],
+        step_two.entry_count,
+        step_two.overflow_used,
+        first_symbol,
+        handle_unresolved
+    );
+    let step_four: |type_parameters|::TypeParameterIndexCounts = |type_parameters|::record_type_parameter(
+        @mutable symbol_entries[..],
+        @mutable symbol_buckets[..],
+        @mutable symbol_overflow[..],
+        step_three.entry_count,
+        step_three.overflow_used,
+        next_generation_symbol,
+        handle_generation_two
+    );
+    let step_five: |type_parameters|::TypeParameterIndexCounts = |type_parameters|::record_type_parameter(
+        @mutable symbol_entries[..],
+        @mutable symbol_buckets[..],
+        @mutable symbol_overflow[..],
+        step_four.entry_count,
+        step_four.overflow_used,
+        first_symbol,
+        handle_first_contract
+    );
+    let step_six: |type_parameters|::TypeParameterIndexCounts = |type_parameters|::record_type_parameter(
+        @mutable symbol_entries[..],
+        @mutable symbol_buckets[..],
+        @mutable symbol_overflow[..],
+        step_five.entry_count,
+        step_five.overflow_used,
+        first_symbol,
+        handle_later_contract
+    );
+    require_true(step_six.inserted && step_six.entry_count == 2u64);
+
+    // First and last handle ordering matches arena order; generations remain distinct.
+    require_true(|handle_index|::handles_equal(
+        |type_parameters|::first_type_parameter_handle_for_symbol(
+            @symbol_entries[..],
+            @symbol_buckets[..],
+            @symbol_overflow[..],
+            step_six.entry_count,
+            first_symbol
+        ),
+        handle_type
+    ));
+    require_true(|handle_index|::handles_equal(
+        |type_parameters|::last_type_parameter_handle_for_symbol(
+            @symbol_entries[..],
+            @symbol_buckets[..],
+            @symbol_overflow[..],
+            step_six.entry_count,
+            first_symbol
+        ),
+        handle_later_contract
+    ));
+    require_true(|handle_index|::handles_equal(
+        |type_parameters|::retained_static_machine_contract_handle_for_symbol(
+            @rows[..],
+            @symbol_entries[..],
+            @symbol_buckets[..],
+            @symbol_overflow[..],
+            step_six.entry_count,
+            first_symbol
+        ),
+        handle_first_contract
+    ));
+    require_true(|handle_index|::handles_equal(
+        |type_parameters|::retained_static_machine_contract_handle_for_symbol(
+            @rows[..],
+            @symbol_entries[..],
+            @symbol_buckets[..],
+            @symbol_overflow[..],
+            step_six.entry_count,
+            next_generation_symbol
+        ),
+        handle_generation_two
+    ));
+    require_true(!|handle_index|::is_valid_handle(|type_parameters|::retained_static_machine_contract_handle_for_symbol(
+        @rows[..],
+        @symbol_entries[..],
+        @symbol_buckets[..],
+        @symbol_overflow[..],
+        step_six.entry_count,
+        empty_handle
+    )));
+
+    // Reindex first contract to moved_symbol: first_symbol now selects handle_later_contract.
+    let after_reindex: |type_parameters|::TypeParameterIndexCounts = |type_parameters|::reindex_type_parameter_symbol(
+        @mutable symbol_entries[..],
+        @mutable symbol_buckets[..],
+        @mutable symbol_overflow[..],
+        step_six.entry_count,
+        step_six.overflow_used,
+        handle_first_contract,
+        first_symbol,
+        moved_symbol
+    );
+    require_true(after_reindex.inserted && after_reindex.entry_count == 3u64);
+    require_true(|handle_index|::handles_equal(
+        |type_parameters|::retained_static_machine_contract_handle_for_symbol(
+            @rows[..],
+            @symbol_entries[..],
+            @symbol_buckets[..],
+            @symbol_overflow[..],
+            after_reindex.entry_count,
+            first_symbol
+        ),
+        handle_later_contract
+    ));
+    require_true(|handle_index|::handles_equal(
+        |type_parameters|::retained_static_machine_contract_handle_for_symbol(
+            @rows[..],
+            @symbol_entries[..],
+            @symbol_buckets[..],
+            @symbol_overflow[..],
+            after_reindex.entry_count,
+            moved_symbol
+        ),
+        handle_first_contract
+    ));
+
+    // Freeing removes the entry cleanly.
+    let after_remove: |handle_index|::IndexRemoveOutcome = |type_parameters|::remove_type_parameter(
+        @mutable symbol_entries[..],
+        @mutable symbol_buckets[..],
+        @mutable symbol_overflow[..],
+        after_reindex.entry_count,
+        moved_symbol,
+        handle_first_contract
+    );
+    require_true(after_remove.removed && after_remove.entry_count == 2u64);
+    require_true(!|handle_index|::is_valid_handle(|type_parameters|::first_type_parameter_handle_for_symbol(
+        @symbol_entries[..],
+        @symbol_buckets[..],
+        @symbol_overflow[..],
+        after_remove.entry_count,
+        moved_symbol
+    )));
+}
+
+public machine test_lifetime_template_candidates_and_flat_symbol_value_map()
+    satisfies DeclarationTablesAndIndexTests::run
+    crashes? Trap
+{
+    let empty_entry: |type_parameters|::SymbolValueEntry = |type_parameters|::empty_symbol_value_entry();
+    mutable template_entries: [|type_parameters|::SymbolValueEntry; 8] = [
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry
+    ];
+    mutable template_buckets: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    |handle_index|::clear_buckets(@mutable template_buckets[..]);
+
+    let first_instance: |handle_index|::ArenaHandle = |handle_index|::ArenaHandle { arena_index: 15u32, generation: 1u32 };
+    let second_instance: |handle_index|::ArenaHandle = |handle_index|::ArenaHandle { arena_index: 16u32, generation: 1u32 };
+    let first_template: |handle_index|::ArenaHandle = |handle_index|::ArenaHandle { arena_index: 100u32, generation: 1u32 };
+    let second_template: |handle_index|::ArenaHandle = |handle_index|::ArenaHandle { arena_index: 200u32, generation: 1u32 };
+
+    // Missing key returns not found.
+    require_true(!|type_parameters|::lookup_symbol_value(@template_entries[..], @template_buckets[..], 0u64, first_instance).found);
+
+    // First template application transitions Absent -> One(first_template).
+    let after_one: |type_parameters|::SymbolValueInsertOutcome = |type_parameters|::record_lifetime_template_application(
+        @mutable template_entries[..],
+        @mutable template_buckets[..],
+        0u64,
+        first_instance,
+        first_template
+    );
+    require_true(after_one.inserted && !after_one.replaced && after_one.entry_count == 1u64);
+    let lookup_one: |type_parameters|::SymbolValueLookup = |type_parameters|::lookup_symbol_value(
+        @template_entries[..],
+        @template_buckets[..],
+        after_one.entry_count,
+        first_instance
+    );
+    require_true(lookup_one.found && lookup_one.value_tag == |type_parameters|::TEMPLATE_CANDIDATE_ONE && lookup_one.value_first == 100u32 && lookup_one.value_second == 1u32);
+
+    // Second template application on same instance transitions One -> Ambiguous.
+    let after_ambiguous: |type_parameters|::SymbolValueInsertOutcome = |type_parameters|::record_lifetime_template_application(
+        @mutable template_entries[..],
+        @mutable template_buckets[..],
+        after_one.entry_count,
+        first_instance,
+        second_template
+    );
+    require_true(after_ambiguous.inserted && after_ambiguous.replaced && after_ambiguous.entry_count == 1u64);
+    let lookup_ambiguous: |type_parameters|::SymbolValueLookup = |type_parameters|::lookup_symbol_value(
+        @template_entries[..],
+        @template_buckets[..],
+        after_ambiguous.entry_count,
+        first_instance
+    );
+    require_true(lookup_ambiguous.found && lookup_ambiguous.value_tag == |type_parameters|::TEMPLATE_CANDIDATE_AMBIGUOUS && lookup_ambiguous.value_first == 0u32);
+
+    // Independent instance retains its own unique template.
+    let after_second_instance: |type_parameters|::SymbolValueInsertOutcome = |type_parameters|::record_lifetime_template_application(
+        @mutable template_entries[..],
+        @mutable template_buckets[..],
+        after_ambiguous.entry_count,
+        second_instance,
+        second_template
+    );
+    require_true(after_second_instance.inserted && !after_second_instance.replaced && after_second_instance.entry_count == 2u64);
+    let lookup_second: |type_parameters|::SymbolValueLookup = |type_parameters|::lookup_symbol_value(
+        @template_entries[..],
+        @template_buckets[..],
+        after_second_instance.entry_count,
+        second_instance
+    );
+    require_true(lookup_second.found && lookup_second.value_tag == |type_parameters|::TEMPLATE_CANDIDATE_ONE && lookup_second.value_first == 200u32);
 }
