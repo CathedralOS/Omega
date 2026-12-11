@@ -33,6 +33,7 @@ use {system}/filesystem_host.omg as fshost;
 use {system}/stderr.omg as stderr_svc;
 use {system}/time_host.omg;
 use cli/live_runner_helpers.omg as lr_hlp;
+use cli/linux_provider_path.omg as provider_path;
 use cli/live_runner_policy.omg as lr_pol;
 
 machine read_and_exec(
@@ -270,15 +271,61 @@ public machine os_handle_run_loaded(
     prog: @mutable |pops|::ProgramArena
 ) -> i32
     blocks?
-    reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost
+    reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost
     terminates?
 {
     mutable pm: |pw_cod|::PsiModule;
     let disable_opt_mask: u64 = |lr_hlp|::eff_disable_opt_mask(plan);
     let compiled: bool = compile_to_psi_leaf(path, src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, pol, ts, prog, @mutable pm);
     transition compiled {
-        true -> blocks? |lr_pol|::os_exec_psi_module_with_host(path, av, plan, budget, @pm),
+        true -> {
+            match pm.has_native_provider_calls && (plan.target == |cli|::TGT_LINUX_X86_64 || plan.target == |cli|::TGT_NONE) {
+                true -> blocks? resolve_live_provider_images(@mutable pm, 0),
+                _ -> {
+                }
+            };
+            transition {
+                _ -> blocks? |lr_pol|::os_exec_psi_module_with_host(path, av, plan, budget, @pm)
+            }
+        },
         _ -> 1
+    }
+
+    machine resolve_live_provider_images(
+        module: @mutable |pw_cod|::PsiModule,
+        import_index: u64
+    )
+        blocks?
+        reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        terminates?
+    {
+        transition import_index < 32 {
+            true -> {
+                let locator: |pw_cod|::NativeProviderLocator = module.native_provider_signatures[import_index].locator;
+                match locator.object_length > 0 && locator.object_length < 256 {
+                    true -> {
+                        mutable resolved: [u8; 256];
+                        let length: u64 = blocks? |provider_path|::resolve_elf_image(@locator.object[..locator.object_length], @mutable resolved);
+                        match length > 0 {
+                            true -> {
+                                module.native_provider_signatures[import_index].locator.object = resolved;
+                                module.native_provider_signatures[import_index].locator.object_length = length;
+                                module.native_provider_signatures[import_index].locator.absolute_image = true;
+                            },
+                            _ -> {
+                            }
+                        };
+                    },
+                    _ -> {
+                    }
+                };
+                transition {
+                    _ -> blocks? resolve_live_provider_images(module, import_index + 1)
+                }
+            },
+            _ -> {
+            }
+        }
     }
 
     machine compile_to_psi_leaf(
