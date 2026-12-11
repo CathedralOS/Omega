@@ -4702,8 +4702,8 @@ machine lower_field_read_mode(
             _ -> prefix
         };
         let len_kw: [u8; 6] = "length";
-        let is_arr_len: bool = fp.ok && fp.type_id == |psi|::TY_ARRAY && fp.member_slot > 0 && fp.member_slot < |arena|::MAX_MEMBERS && fp.next_tok < 4093
-            && |lcor|::tok_kind(ts, fp.next_tok) == |lex|::TOK_DOT && |lcor|::tok_kind(ts, fp.next_tok + 1) == |lex|::TOK_IDENT && |lcor|::span_eq(
+        let is_arr_len: bool = fp.ok && fp.type_id == |psi|::TY_ARRAY && fp.next_tok < 4093 && |lcor|::tok_kind(ts, fp.next_tok) == |lex|::TOK_DOT
+            && |lcor|::tok_kind(ts, fp.next_tok + 1) == |lex|::TOK_IDENT && |lcor|::span_eq(
             src,
             |lcor|::tok_abs_start(ts, fp.next_tok + 1, base),
             |lcor|::tok_len(ts, fp.next_tok + 1),
@@ -4757,7 +4757,10 @@ machine lower_field_read_mode(
             !case_ok -> |lcor|::err_expr_d(ir, 203, pos),
             lend -> read_argument_field(src, prog, ts, fp, pos, pid, rec_ty, is_deref, expected_ty, fidx, fw_k, owner_did, is_bits, ir),
             carrier != 0 && !force_move -> member(src, prog, ts, base, pid, fp, is_deref, carrier, expected_ty, pos, ir),
-            is_arr_len && fp.member_slot < |arena|::MAX_MEMBERS && fp.next_tok < 4093 -> lower_field_arr_len(prog, fp.member_slot, fp.next_tok + 2, pos, ir),
+            is_arr_len && fp.next_tok < 4093 -> {
+                let array_entry: u64 = field_length_entry(src, prog, ts, dot_i, fp, base);
+                lower_field_arr_len(prog, array_entry, fp.next_tok + 2, pos, ir)
+            },
             is_dyn_arr -> lower_dyn_arr_read(src, prog, ts, fp.next_tok + 1, pos, pid, fp.byte_off, fp.member_slot, expected_ty, base, ir),
             is_sl_len || is_sl_idx -> {
                 let sr: |lcor|::ExprResult = finish_fr(
@@ -5127,17 +5130,52 @@ machine lower_field_read_mode(
             }
         }
     }
+    machine field_length_entry(
+        src: @[u8],
+        program: @|pops|::ProgramArena,
+        tokens: @|lex|::TokenStream,
+        field_dot: u64,
+        path: |lcor|::FieldPathResult,
+        base: u64
+    ) -> u64
+        terminates?
+    {
+        transition {
+            path.member_slot > 0 && path.member_slot < |arena|::MAX_MEMBERS -> (program.members[path.member_slot].type_id as u64),
+            // The field resolver has already checked the literal subscript.
+            // Resolve the row's extent from the element entry of that field.
+            path.member_slot == 0 && field_dot < 4089 && path.next_tok == field_dot + 5 && |lcor|::tok_kind(tokens, field_dot + 2) == |lex|::TOK_LBRACKET && |lcor|::tok_kind(tokens, field_dot + 4) == |lex|::TOK_RBRACKET -> {
+                let field_token: u64 = field_dot + 1;
+                let field: |lcor|::FieldInfo = |llfp|::find_data_field(
+                    src,
+                    program,
+                    path.owner_did,
+                    |lcor|::tok_abs_start(tokens, field_token, base),
+                    |lcor|::tok_len(tokens, field_token)
+                );
+                transition field.found && field.member_slot > 0 && field.member_slot < |arena|::MAX_MEMBERS {
+                    true -> {
+                        let outer_entry: u64 = program.members[field.member_slot].type_id as u64;
+                        transition outer_entry > 0 && outer_entry < |arena|::MAX_TYPES && program.types[outer_entry].kind == |arena|::TYK_ARRAY {
+                            true -> (program.types[outer_entry].elem_ty as u64),
+                            _ -> 0
+                        }
+                    },
+                    _ -> 0
+                }
+            },
+            _ -> 0
+        }
+    }
     machine lower_field_arr_len(
         prog: @|pops|::ProgramArena,
-        mslot: u64,
+        tid: u64,
         next_i: u64,
         pos: u64,
         ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
-        requires mslot < |arena|::MAX_MEMBERS
         terminates?
     {
-        let tid: u64 = prog.members[mslot].type_id as u64;
         transition tid > 0 && tid < |arena|::MAX_TYPES {
             true -> read_te_len(prog, tid, next_i, pos, ir),
             _ -> |lcor|::err_expr_d(ir, 204, pos)
