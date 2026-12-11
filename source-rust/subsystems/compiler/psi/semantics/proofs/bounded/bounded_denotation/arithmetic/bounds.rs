@@ -363,20 +363,34 @@ impl Denotation {
         let eq5_congr = self.source_congruence(clamp_fn, hx, d2_t, eq4)?;
         let eq5 = self.transitivity(int, chx, cd2, m2_t, eq5_congr, eq5_raw);
 
-        // Step 6: hi - int_clamp_nonneg (...) == res, bridged from int_clamp_range lo hi x
+        // Step 6: hi - int_clamp_nonneg (...) == clamped_value, bridged from int_clamp_range lo hi x
         // via int_clamp_range_def_eq so conversion never unfolds closed numerals.
-        let res = hi.sub(&m2);
-        let res_t = self.math_literal(res.clone())?;
-        let rhs_full = self.app(sub_hi_fn, chx);
+        let clamped_value = hi.sub(&m2);
+        let clamped_term = self.math_literal(clamped_value.clone())?;
+        let expanded_clamp_term = self.app(sub_hi_fn, chx);
         let hm2 = self.app(sub_hi_fn, m2_t);
         let eq6_congr = self.source_congruence(sub_hi_fn, chx, m2_t, eq5)?;
         let eq6_raw = self.rem_eval_sub_big(hi, &m2)?;
-        let eq6 = self.transitivity(int, rhs_full, hm2, res_t, eq6_congr, eq6_raw);
+        let eq6 = self.transitivity(
+            int,
+            expanded_clamp_term,
+            hm2,
+            clamped_term,
+            eq6_congr,
+            eq6_raw,
+        );
         let clamped_x = self.clamp_range_term(lo_t, hi_t, x_t)?;
         let def_eq_head = self.constant(clamp.int_clamp_range_def_eq);
-        let def_eq = self.arena.apply_arguments(def_eq_head, &[lo_t, hi_t, x_t]);
-        let full_eq = self.transitivity(int, clamped_x, rhs_full, res_t, def_eq, eq6);
-        Ok(Some((res, res_t, full_eq)))
+        let clamp_expansion_evidence = self.arena.apply_arguments(def_eq_head, &[lo_t, hi_t, x_t]);
+        let clamp_result_evidence = self.transitivity(
+            int,
+            clamped_x,
+            expanded_clamp_term,
+            clamped_term,
+            clamp_expansion_evidence,
+            eq6,
+        );
+        Ok(Some((clamped_value, clamped_term, clamp_result_evidence)))
     }
 
     /// Derive `L <= sat_op(a, b)` or `sat_op(a, b) <= U` for `BoundRoute::DirectAdd` /
