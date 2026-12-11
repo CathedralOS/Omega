@@ -1,0 +1,424 @@
+use shape.omg as sh;
+use components.omg as cp;
+
+public trait Stage05MachineShapeAndComponentsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_served_and_declaration()
+    satisfies Stage05MachineShapeAndComponentsTests::run
+    crashes? Trap
+    terminates?
+{
+    let rows: [|sh|::DeferredRefusalRow; 4] = [
+        |sh|::DeferredRefusalRow {
+            decl_symbol: 10u64,
+            request_kind: |sh|::DEFERRED_LAYOUT_POLICY_STORAGE,
+            is_violation: true,
+            detail_code: 1u64
+        },
+        |sh|::DeferredRefusalRow {
+            decl_symbol: 10u64,
+            request_kind: |sh|::DEFERRED_UNRESOLVED_CALL_TARGET,
+            is_violation: false,
+            detail_code: 2u64
+        },
+        |sh|::DeferredRefusalRow {
+            decl_symbol: 10u64,
+            request_kind: |sh|::DEFERRED_OTHER,
+            is_violation: false,
+            detail_code: 3u64
+        },
+        |sh|::DeferredRefusalRow {
+            decl_symbol: 10u64,
+            request_kind: |sh|::DEFERRED_OTHER,
+            is_violation: true,
+            detail_code: 4u64
+        }
+    ];
+    let r_viol: |sh|::ServedResult = |sh|::select_served_refusal(@rows[..], 10u64, false);
+    require_ok(r_viol.status == |sh|::STATUS_VIOLATION && r_viol.detail_code == 4u64);
+
+    let rows_unserved: [|sh|::DeferredRefusalRow; 2] = [
+        |sh|::DeferredRefusalRow {
+            decl_symbol: 10u64,
+            request_kind: |sh|::DEFERRED_UNRESOLVED_CALL_TARGET,
+            is_violation: false,
+            detail_code: 2u64
+        },
+        |sh|::DeferredRefusalRow {
+            decl_symbol: 10u64,
+            request_kind: |sh|::DEFERRED_OTHER,
+            is_violation: false,
+            detail_code: 3u64
+        }
+    ];
+    let r_alt: |sh|::ServedResult = |sh|::select_served_refusal(@rows_unserved[..], 10u64, true);
+    require_ok(r_alt.status == |sh|::STATUS_UNSERVED && r_alt.detail_code == 3u64);
+    let r_ok: |sh|::ServedResult = |sh|::select_served_refusal(@rows_unserved[..], 99u64, false);
+    require_ok(r_ok.status == |sh|::STATUS_OK);
+
+    let sealed_ns: |sh|::MachineDeclRow = |sh|::MachineDeclRow {
+        symbol: 20u64,
+        is_machine: true,
+        has_data_owner: true,
+        has_bodyless_signature: true,
+        supply_mode: |sh|::SUPPLY_BOUNDARY,
+        is_sealed_callable: true,
+        state_span_valid: true,
+        state_count: 1u64,
+        first_state_symbol: 21u64
+    };
+    let d_ok: |sh|::DeclCheckResult = |sh|::validate_machine_declaration(sealed_ns);
+    require_ok(d_ok.status == |sh|::STATUS_OK && d_ok.state_symbol == 21u64);
+
+    let user_data_owned: |sh|::MachineDeclRow = |sh|::MachineDeclRow {
+        symbol: 22u64,
+        is_machine: true,
+        has_data_owner: true,
+        has_bodyless_signature: false,
+        supply_mode: |sh|::SUPPLY_CHECKED_BODY,
+        is_sealed_callable: false,
+        state_span_valid: true,
+        state_count: 1u64,
+        first_state_symbol: 23u64
+    };
+    require_ok(|sh|::validate_machine_declaration(user_data_owned).status == |sh|::STATUS_VIOLATION);
+
+    let multi_state: |sh|::MachineDeclRow = |sh|::MachineDeclRow {
+        symbol: 24u64,
+        is_machine: true,
+        has_data_owner: false,
+        has_bodyless_signature: false,
+        supply_mode: |sh|::SUPPLY_CHECKED_BODY,
+        is_sealed_callable: false,
+        state_span_valid: true,
+        state_count: 2u64,
+        first_state_symbol: 25u64
+    };
+    require_ok(|sh|::validate_machine_declaration(multi_state).status == |sh|::STATUS_VIOLATION);
+}
+
+public machine test_machine_shape_modes()
+    satisfies Stage05MachineShapeAndComponentsTests::run
+    crashes? Trap
+    terminates?
+{
+    let params: [|sh|::TypeParamRow; 3] = [
+        |sh|::TypeParamRow {
+            symbol: 100u64,
+            kind: |sh|::PARAM_TYPE,
+            is_eligible_enclosing: true,
+            is_math_sort: false
+        },
+        |sh|::TypeParamRow {
+            symbol: 101u64,
+            kind: |sh|::PARAM_PROOF,
+            is_eligible_enclosing: true,
+            is_math_sort: false
+        },
+        |sh|::TypeParamRow {
+            symbol: 102u64,
+            kind: |sh|::PARAM_PROPOSITION,
+            is_eligible_enclosing: false,
+            is_math_sort: false
+        }
+    ];
+
+    let closed_proof_only: |sh|::MachineShapeInput = |sh|::MachineShapeInput {
+        rigid_mode: false,
+        mathematical_mode: false,
+        reading_kind: |sh|::READING_CLOSED,
+        applied_arg_count: 0u64,
+        has_app_template: false,
+        all_states_have_callable_template: true,
+        has_lexical_region_origin: false,
+        is_admission_claim: false,
+        supply_mode: |sh|::SUPPLY_CHECKED_BODY,
+        purpose: |sh|::PURPOSE_ORDINARY,
+        body_is_present: true,
+        body_status: |sh|::BODY_COMPLETE,
+        structural_type_equations_pending: false,
+        service_reach_installation_bound: false,
+        service_reach_abstract: false,
+        has_conformer_requirement: false,
+        conformer_owner_is_boundary: false,
+        own_param_span_empty: false,
+        own_param_start: 1u64,
+        own_param_len: 1u64,
+        enclosing_param_start: 0u64,
+        enclosing_param_len: 0u64,
+        has_enclosing_conformance: false,
+        enclosing_span_empty: true,
+        owned_data_count: 0u64,
+        conformance_bounds_count: 0u64,
+        satisfies_count: 0u64
+    };
+    require_ok(|sh|::validate_machine_shape(@params[..], closed_proof_only) == |sh|::STATUS_OK);
+
+    let applied_bad_arity: |sh|::MachineShapeInput = |sh|::MachineShapeInput {
+        rigid_mode: false,
+        mathematical_mode: false,
+        reading_kind: |sh|::READING_APPLIED,
+        applied_arg_count: 0u64,
+        has_app_template: false,
+        all_states_have_callable_template: true,
+        has_lexical_region_origin: false,
+        is_admission_claim: false,
+        supply_mode: |sh|::SUPPLY_CHECKED_BODY,
+        purpose: |sh|::PURPOSE_ORDINARY,
+        body_is_present: true,
+        body_status: |sh|::BODY_COMPLETE,
+        structural_type_equations_pending: false,
+        service_reach_installation_bound: false,
+        service_reach_abstract: false,
+        has_conformer_requirement: false,
+        conformer_owner_is_boundary: false,
+        own_param_span_empty: false,
+        own_param_start: 0u64,
+        own_param_len: 2u64,
+        enclosing_param_start: 0u64,
+        enclosing_param_len: 0u64,
+        has_enclosing_conformance: false,
+        enclosing_span_empty: true,
+        owned_data_count: 0u64,
+        conformance_bounds_count: 0u64,
+        satisfies_count: 0u64
+    };
+    require_ok(|sh|::validate_machine_shape(@params[..], applied_bad_arity) == |sh|::STATUS_FOREIGN);
+
+    let applied_ok: |sh|::MachineShapeInput = |sh|::MachineShapeInput {
+        rigid_mode: true,
+        mathematical_mode: false,
+        reading_kind: |sh|::READING_APPLIED,
+        applied_arg_count: 1u64,
+        has_app_template: false,
+        all_states_have_callable_template: true,
+        has_lexical_region_origin: false,
+        is_admission_claim: false,
+        supply_mode: |sh|::SUPPLY_CHECKED_BODY,
+        purpose: |sh|::PURPOSE_ORDINARY,
+        body_is_present: true,
+        body_status: |sh|::BODY_COMPLETE,
+        structural_type_equations_pending: false,
+        service_reach_installation_bound: false,
+        service_reach_abstract: false,
+        has_conformer_requirement: false,
+        conformer_owner_is_boundary: false,
+        own_param_span_empty: false,
+        own_param_start: 0u64,
+        own_param_len: 2u64,
+        enclosing_param_start: 0u64,
+        enclosing_param_len: 0u64,
+        has_enclosing_conformance: false,
+        enclosing_span_empty: true,
+        owned_data_count: 0u64,
+        conformance_bounds_count: 0u64,
+        satisfies_count: 1u64
+    };
+    require_ok(|sh|::validate_machine_shape(@params[..], applied_ok) == |sh|::STATUS_OK);
+
+    let closed_boundary_conformer: |sh|::MachineShapeInput = |sh|::MachineShapeInput {
+        rigid_mode: false,
+        mathematical_mode: false,
+        reading_kind: |sh|::READING_CLOSED,
+        applied_arg_count: 0u64,
+        has_app_template: false,
+        all_states_have_callable_template: true,
+        has_lexical_region_origin: false,
+        is_admission_claim: false,
+        supply_mode: |sh|::SUPPLY_CHECKED_BODY,
+        purpose: |sh|::PURPOSE_ORDINARY,
+        body_is_present: true,
+        body_status: |sh|::BODY_COMPLETE,
+        structural_type_equations_pending: false,
+        service_reach_installation_bound: false,
+        service_reach_abstract: false,
+        has_conformer_requirement: true,
+        conformer_owner_is_boundary: true,
+        own_param_span_empty: true,
+        own_param_start: 0u64,
+        own_param_len: 0u64,
+        enclosing_param_start: 0u64,
+        enclosing_param_len: 0u64,
+        has_enclosing_conformance: false,
+        enclosing_span_empty: true,
+        owned_data_count: 0u64,
+        conformance_bounds_count: 0u64,
+        satisfies_count: 1u64
+    };
+    require_ok(|sh|::validate_machine_shape(@params[..], closed_boundary_conformer) == |sh|::STATUS_VIOLATION);
+}
+
+public machine test_generic_scope_and_maps()
+    satisfies Stage05MachineShapeAndComponentsTests::run
+    crashes? Trap
+    terminates?
+{
+    let map_a: |cp|::ConformanceMapRow = |cp|::ConformanceMapRow {
+        owner_symbol: 50u64,
+        type_param_count: 1u64,
+        lifetime_param_count: 0u64
+    };
+    let map_lt: |cp|::ConformanceMapRow = |cp|::ConformanceMapRow {
+        owner_symbol: 51u64,
+        type_param_count: 0u64,
+        lifetime_param_count: 1u64
+    };
+    require_ok(|cp|::is_unapplied_map_body(true, map_lt) && !|cp|::is_unapplied_type_map_body(true, map_lt));
+    require_ok(|cp|::shares_enclosing_map(true, true, map_a, true, map_a) && !|cp|::shares_enclosing_map(false, true, map_a, true, map_a));
+
+    let params: [|sh|::TypeParamRow; 3] = [
+        |sh|::TypeParamRow {
+            symbol: 200u64,
+            kind: |sh|::PARAM_TYPE,
+            is_eligible_enclosing: true,
+            is_math_sort: false
+        },
+        |sh|::TypeParamRow {
+            symbol: 201u64,
+            kind: |sh|::PARAM_VALUE,
+            is_eligible_enclosing: true,
+            is_math_sort: true
+        },
+        |sh|::TypeParamRow {
+            symbol: 200u64,
+            kind: |sh|::PARAM_TYPE,
+            is_eligible_enclosing: true,
+            is_math_sort: false
+        }
+    ];
+    mutable out_scope: [|cp|::RigidScopeEntry; 4] = [
+        |cp|::RigidScopeEntry { symbol: 0u64, rigid_ordinal: 0u64 },
+        |cp|::RigidScopeEntry { symbol: 0u64, rigid_ordinal: 0u64 },
+        |cp|::RigidScopeEntry { symbol: 0u64, rigid_ordinal: 0u64 },
+        |cp|::RigidScopeEntry { symbol: 0u64, rigid_ordinal: 0u64 }
+    ];
+    mutable binders: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+
+    let r_math: |cp|::GenericScopeResult = |cp|::build_generic_scope(
+        @params[..],
+        1u64,
+        2u64,
+        true,
+        0u64,
+        1u64,
+        true,
+        true,
+        @mutable out_scope[..],
+        @mutable binders[..],
+        0u64
+    );
+    require_ok(r_math.status == |sh|::STATUS_OK && r_math.scope_count == 3u64 && r_math.binder_count == 2u64 && out_scope[0u64].rigid_ordinal == 0u64
+        && out_scope[1u64].rigid_ordinal == 1u64 && out_scope[2u64].rigid_ordinal == 0u64);
+}
+
+public machine test_private_contracts_and_outcomes()
+    satisfies Stage05MachineShapeAndComponentsTests::run
+    crashes? Trap
+    terminates?
+{
+    let rows: [|cp|::MachineComponentRow; 4] = [
+        |cp|::MachineComponentRow {
+            machine_id: 1u64,
+            symbol: 10u64,
+            state_symbol: 11u64,
+            is_public: false,
+            is_fixed_boundary: true,
+            is_subject: true,
+            is_witness_subject: false,
+            parent_scope_incomplete: false,
+            parent_owner_complete: true,
+            contracts_span_valid: true,
+            has_authored_requires: false,
+            has_owned_conformance: false,
+            satisfies_count: 0u64,
+            is_template: false,
+            body_is_present: true,
+            body_complete: true,
+            referenced_outside: false
+        },
+        |cp|::MachineComponentRow {
+            machine_id: 2u64,
+            symbol: 20u64,
+            state_symbol: 21u64,
+            is_public: false,
+            is_fixed_boundary: false,
+            is_subject: true,
+            is_witness_subject: false,
+            parent_scope_incomplete: false,
+            parent_owner_complete: true,
+            contracts_span_valid: true,
+            has_authored_requires: false,
+            has_owned_conformance: false,
+            satisfies_count: 0u64,
+            is_template: false,
+            body_is_present: true,
+            body_complete: true,
+            referenced_outside: false
+        },
+        |cp|::MachineComponentRow {
+            machine_id: 3u64,
+            symbol: 30u64,
+            state_symbol: 31u64,
+            is_public: false,
+            is_fixed_boundary: false,
+            is_subject: false,
+            is_witness_subject: false,
+            parent_scope_incomplete: false,
+            parent_owner_complete: true,
+            contracts_span_valid: true,
+            has_authored_requires: true,
+            has_owned_conformance: false,
+            satisfies_count: 0u64,
+            is_template: false,
+            body_is_present: true,
+            body_complete: true,
+            referenced_outside: false
+        },
+        |cp|::MachineComponentRow {
+            machine_id: 4u64,
+            symbol: 40u64,
+            state_symbol: 41u64,
+            is_public: false,
+            is_fixed_boundary: false,
+            is_subject: true,
+            is_witness_subject: false,
+            parent_scope_incomplete: false,
+            parent_owner_complete: true,
+            contracts_span_valid: true,
+            has_authored_requires: false,
+            has_owned_conformance: false,
+            satisfies_count: 0u64,
+            is_template: false,
+            body_is_present: true,
+            body_complete: true,
+            referenced_outside: true
+        }
+    ];
+    mutable out_priv: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable out_helpers: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let p_res: |cp|::PrivateContractsResult = |cp|::select_private_input_contracts(@rows[..], false, @mutable out_priv[..], @mutable out_helpers[..]);
+    require_ok(p_res.status == |sh|::STATUS_OK && p_res.helper_count == 2u64 && out_helpers[0u64] == 2u64 && out_helpers[1u64] == 3u64 && p_res.private_count == 1u64
+        && out_priv[0u64] == 2u64);
+
+    mutable out_outcomes: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let o_res: |cp|::OutcomesResult = |cp|::select_local_outcome_bodies(@rows[..], false, @mutable out_outcomes[..]);
+    require_ok(o_res.status == |sh|::STATUS_OK && o_res.outcome_count == 3u64 && out_outcomes[0u64] == 2u64 && out_outcomes[1u64] == 3u64 && out_outcomes[2u64] == 4u64);
+}
