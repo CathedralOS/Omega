@@ -90,7 +90,7 @@ impl NativeProviderProcess {
         {
             return Err(invalid("provider reference read exceeds its admitted referent").into());
         }
-        let mut packet = Packet::new(8);
+        let mut packet = Packet::with_capacity(8, 32);
         packet.number(reference.adapter);
         packet.number(reference.occurrence);
         packet.number(offset as u64);
@@ -108,7 +108,7 @@ impl NativeProviderProcess {
         reference: NativeProviderReference,
     ) -> Result<(), NativeProviderError> {
         self.provider_reference_storage(reference)?;
-        let mut packet = Packet::new(9);
+        let mut packet = Packet::with_capacity(9, 16);
         packet.number(reference.adapter);
         packet.number(reference.occurrence);
         if !self.exchange(packet)?.is_empty() {

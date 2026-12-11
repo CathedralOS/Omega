@@ -4,6 +4,7 @@
 use {wire}/codec_bytes.omg as cb;
 use ipc_wire.omg as wire;
 use private_fs_abi.omg as fs;
+use pointer_links_and_occurrences.omg as plo;
 
 public trait NativeWorkerTests {
     machine run()
@@ -250,4 +251,69 @@ public machine test_private_fs_abi_and_paths()
 
     // Empty path returns ENOENT.
     require_true(|fs|::canonicalize_lexical_path(@raw_p[0..0], @mutable out_buf[..], @mutable comp_starts[..]).errno == |fs|::ENOENT);
+}
+
+public machine test_pointer_links_dense_homes_and_provider_occurrences()
+    satisfies NativeWorkerTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Dense 1-based ordinal indexing.
+    require_true(|plo|::one_based_ordinal_to_dense_index(0u64, 2u64) == |plo|::DENSE_INDEX_ABSENT);
+    require_true(|plo|::one_based_ordinal_to_dense_index(1u64, 2u64) == 0u64);
+    require_true(|plo|::one_based_ordinal_to_dense_index(2u64, 2u64) == 1u64);
+    require_true(|plo|::one_based_ordinal_to_dense_index(3u64, 2u64) == |plo|::DENSE_INDEX_ABSENT);
+
+    // 2. Pointer link & returned pointer validation across dense homes.
+    let homes: [|plo|::HomeDescriptor; 2] = [
+        |plo|::HomeDescriptor { byte_extent: 64u64 },
+        |plo|::HomeDescriptor { byte_extent: 32u64 }
+    ];
+    let good_slot: |plo|::PointerSlotRequest = |plo|::PointerSlotRequest { home_era: 7u64, home_ordinal: 1u64, byte_offset: 8u64 };
+    let good_target: |plo|::PointerTargetRequest = |plo|::PointerTargetRequest {
+        home_era: 7u64,
+        home_ordinal: 2u64,
+        byte_offset: 16u64,
+        byte_size: 16u64,
+        alignment: 8u64
+    };
+    require_true(|plo|::validate_pointer_link_request(7u64, false, @homes[..], 2u64, good_slot, good_target) == |plo|::LINK_STATUS_OK);
+    require_true(|plo|::validate_pointer_link_request(8u64, false, @homes[..], 2u64, good_slot, good_target) == |plo|::LINK_STATUS_FAULTED_OR_WRONG_ERA);
+
+    let unaligned_slot: |plo|::PointerSlotRequest = |plo|::PointerSlotRequest { home_era: 7u64, home_ordinal: 1u64, byte_offset: 4u64 };
+    require_true(|plo|::validate_pointer_link_request(7u64, false, @homes[..], 2u64, unaligned_slot, good_target) == |plo|::LINK_STATUS_INVALID_SLOT);
+
+    let oob_target: |plo|::PointerTargetRequest = |plo|::PointerTargetRequest {
+        home_era: 7u64,
+        home_ordinal: 2u64,
+        byte_offset: 24u64,
+        byte_size: 16u64,
+        alignment: 8u64
+    };
+    require_true(|plo|::validate_pointer_link_request(7u64, false, @homes[..], 2u64, good_slot, oob_target) == |plo|::LINK_STATUS_INVALID_TARGET);
+    require_true(|plo|::validate_returned_pointer_request(7u64, false, 8u64, @homes[..], 2u64, good_target) == |plo|::LINK_STATUS_OK);
+    require_true(|plo|::validate_returned_pointer_request(7u64, false, 4u64, @homes[..], 2u64, good_target) == |plo|::LINK_STATUS_INVALID_WORD_WIDTH);
+
+    // 3. Provider reference occurrence read & retirement lifecycle.
+    mutable slots: [|plo|::ProviderReferenceSlot; 2] = [
+        |plo|::ProviderReferenceSlot {
+            is_live: true,
+            adapter_ordinal: 3u64,
+            referent_byte_size: 16u64
+        },
+        |plo|::ProviderReferenceSlot {
+            is_live: false,
+            adapter_ordinal: 3u64,
+            referent_byte_size: 16u64
+        }
+    ];
+    let handle: |plo|::ProviderReferenceHandle = |plo|::ProviderReferenceHandle { era: 7u64, adapter_ordinal: 3u64, occurrence_ordinal: 1u64 };
+    let wrong_adapter: |plo|::ProviderReferenceHandle = |plo|::ProviderReferenceHandle { era: 7u64, adapter_ordinal: 4u64, occurrence_ordinal: 1u64 };
+    require_true(|plo|::validate_provider_reference_read(7u64, false, @slots[..], 2u64, handle, 4u64, 8u64) == |plo|::REF_STATUS_OK);
+    require_true(|plo|::validate_provider_reference_read(7u64, false, @slots[..], 2u64, handle, 12u64, 8u64) == |plo|::REF_STATUS_INVALID_READ_RANGE);
+    require_true(|plo|::validate_provider_reference_read(7u64, false, @slots[..], 2u64, handle, 0u64, 0u64) == |plo|::REF_STATUS_INVALID_READ_RANGE);
+    require_true(|plo|::validate_provider_reference_read(7u64, false, @slots[..], 2u64, wrong_adapter, 0u64, 4u64) == |plo|::REF_STATUS_ADAPTER_MISMATCH);
+    require_true(|plo|::retire_provider_reference_occurrence(7u64, false, @mutable slots[..], 2u64, handle) == |plo|::REF_STATUS_OK);
+    require_true(|plo|::retire_provider_reference_occurrence(7u64, false, @mutable slots[..], 2u64, handle) == |plo|::REF_STATUS_ABSENT_OR_RETIRED);
+    require_true(|plo|::validate_provider_reference_read(7u64, false, @slots[..], 2u64, handle, 0u64, 4u64) == |plo|::REF_STATUS_ABSENT_OR_RETIRED);
 }

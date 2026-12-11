@@ -19,7 +19,6 @@ use crate::{
     wire::{self, BorrowGeometry, Cursor, Geometry, Packet, invalid},
 };
 use std::{
-    collections::BTreeMap,
     ffi::OsString,
     fs::OpenOptions,
     io::{self, Read, Write},
@@ -52,7 +51,7 @@ struct GuestErrorSlot {
 
 pub(crate) struct Worker {
     adapters: Vec<Adapter>, // Retained through process teardown so atexit/TLS callbacks never see unloaded code.
-    pub(crate) homes: BTreeMap<u64, SharedBacking>,
+    pub(crate) homes: Vec<SharedBacking>,
     provider_references: Vec<Option<ProviderReference>>,
     directory: PathBuf,
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -139,7 +138,7 @@ pub fn run_worker_if_requested() {
         )?;
         let mut worker = ManuallyDrop::new(Worker {
             adapters: Vec::new(),
-            homes: BTreeMap::new(),
+            homes: Vec::new(),
             provider_references: Vec::new(),
             directory: directory.into(),
             #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -191,6 +190,16 @@ pub fn run_worker_if_requested() {
 }
 
 impl Worker {
+    pub(crate) fn home(&self, ordinal: u64) -> Option<&SharedBacking> {
+        let index = occurrence_index(ordinal).ok()?;
+        self.homes.get(index)
+    }
+
+    pub(crate) fn home_mut(&mut self, ordinal: u64) -> Option<&mut SharedBacking> {
+        let index = occurrence_index(ordinal).ok()?;
+        self.homes.get_mut(index)
+    }
+
     fn install(&mut self, mut cursor: Cursor<'_>) -> io::Result<Vec<u8>> {
         let ordinal = cursor.usize()?;
         if ordinal != self.adapters.len() {
@@ -263,7 +272,7 @@ impl Worker {
             return Err(invalid("native home exceeds the sponsor's mapping budget"));
         }
         let home = SharedBacking::attach(&home_path(&self.directory, id), extent)?;
-        self.homes.insert(id, home);
+        self.homes.push(home);
         Ok(Vec::new())
     }
 
@@ -286,8 +295,7 @@ impl Worker {
                     let id = cursor.number()?;
                     let offset = cursor.usize()?;
                     let home = self
-                        .homes
-                        .get(&id)
+                        .home(id)
                         .ok_or_else(|| invalid("native loan names no mapped original home"))?;
                     let pointer = home.pointer(offset, extent, alignment)?;
                     value.initialize(&(pointer as u64).to_le_bytes())?;
@@ -297,8 +305,7 @@ impl Worker {
                     let offset = cursor.usize()?;
                     let length = cursor.usize()?;
                     let home = self
-                        .homes
-                        .get(&id)
+                        .home(id)
                         .ok_or_else(|| invalid("native byte view names no original home"))?;
                     let pointer = home.pointer(offset, length, 1)?;
                     let mut pair = [0; 16];
