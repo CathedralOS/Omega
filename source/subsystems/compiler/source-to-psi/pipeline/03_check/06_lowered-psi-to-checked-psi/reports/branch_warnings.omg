@@ -1,0 +1,814 @@
+// Stage 06 branch warning analysis: exact query-point preparation, citation
+// verification, premise filtering, and first-contradiction-only impossible-arm
+// selection.
+//
+// 1:1 port of source-rust/.../06_lowered-program-to-checked-program/src/
+// reports/branch_warnings.rs using caller-owned flat tables and binary-searched
+// query points with zero allocation on empty branch lists.
+
+public const POINT_BLOCK_ENTRY: u64 = 0u64;
+public const POINT_AFTER_OPERATION: u64 = 1u64;
+
+public const REFUTATION_UNQUERIED: u64 = 0u64;
+public const REFUTATION_CLEAR: u64 = 1u64;
+public const REFUTATION_REFUTED: u64 = 2u64;
+
+public const JUST_OTHER: u64 = 0u64;
+public const JUST_BRANCH_CONDITION: u64 = 1u64;
+
+public data ProgramPoint [copy] {
+    kind: u64;
+    id: u64;
+}
+
+public data ResolvedPoint [copy] {
+    found: bool;
+    point: ProgramPoint;
+}
+
+public data BlockTail [copy] {
+    block_id: u64;
+    has_last_op: bool;
+    last_op_id: u64;
+}
+
+public data BranchRow [copy] {
+    decided_in: u64;
+    block: u64;
+}
+
+public data PointRefutation [copy] {
+    point: ProgramPoint;
+    state: u64;
+    full_checked: bool;
+    rows_off: u64;
+    rows_len: u64;
+}
+
+public data KnowledgeJustification [copy] {
+    knowledge_id: u64;
+    kind: u64;
+    edge_dest_block: u64;
+}
+
+public data OracleOutcome [copy] {
+    point: ProgramPoint;
+    narrow_refuted: bool;
+    narrow_is_full: bool;
+    full_refuted: bool;
+    rows_off: u64;
+    rows_len: u64;
+}
+
+public data ImpossibleArm [copy] {
+    block: u64;
+    premises_off: u64;
+    premises_len: u64;
+}
+
+public data CitationResult [copy] {
+    valid: bool;
+    retained_len: u64;
+}
+
+public data QueryStepResult [copy] {
+    refuted: bool;
+    searches: u64;
+}
+
+public data ArmCollectSummary [copy] {
+    arms_len: u64;
+    premises_written: u64;
+    searches: u64;
+    query_points_len: u64;
+}
+
+public machine empty_point(
+) -> ProgramPoint {
+    ProgramPoint { kind: POINT_BLOCK_ENTRY, id: 0u64 }
+}
+
+public machine empty_point_refutation(
+) -> PointRefutation {
+    PointRefutation {
+        point: empty_point(),
+        state: REFUTATION_UNQUERIED,
+        full_checked: false,
+        rows_off: 0u64,
+        rows_len: 0u64
+    }
+}
+
+machine point_equal(
+    a: ProgramPoint,
+    b: ProgramPoint
+) -> bool {
+    a.kind == b.kind && a.id == b.id
+}
+
+machine point_less(
+    a: ProgramPoint,
+    b: ProgramPoint
+) -> bool {
+    match a.kind != b.kind {
+        true -> a.kind < b.kind,
+        false -> a.id < b.id
+    }
+}
+
+// Resolves `BlockEntry(block)` or `AfterOperation(last_op)` for a 1-based block ID.
+public machine resolve_point(
+    blocks: @[BlockTail],
+    block_id: u64,
+    at_end: bool
+) -> ResolvedPoint {
+    match block_id == 0u64 {
+        true -> ResolvedPoint { found: false, point: empty_point() },
+        false -> {
+            let pos: u64 = block_id - 1u64;
+            match pos < blocks.length {
+                false -> ResolvedPoint { found: false, point: empty_point() },
+                true -> {
+                    let row: BlockTail = blocks[pos];
+                    match row.block_id == block_id {
+                        false -> ResolvedPoint { found: false, point: empty_point() },
+                        true ->
+                            match at_end && row.has_last_op {
+                                true -> ResolvedPoint {
+                                        found: true,
+                                        point: ProgramPoint { kind: POINT_AFTER_OPERATION, id: row.last_op_id }
+                                    },
+                                false -> ResolvedPoint {
+                                        found: true,
+                                        point: ProgramPoint { kind: POINT_BLOCK_ENTRY, id: block_id }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine insert_sorted_point_step(
+    points: @mutable [PointRefutation],
+    cur: u64,
+    key: PointRefutation
+)
+    terminates?
+{
+    match cur > 0u64 && cur < points.length {
+        true -> {
+            let prev: PointRefutation = points[cur - 1u64];
+            match point_less(key.point, prev.point) {
+                true -> {
+                    points[cur] = prev;
+                    insert_sorted_point_step(points, cur - 1u64, key)
+                },
+                false -> {
+                    points[cur] = key;
+                }
+            }
+        },
+        false ->
+            match cur < points.length {
+                true -> {
+                    points[cur] = key;
+                },
+                false -> {
+                }
+            }
+    }
+}
+
+machine sort_points_step(
+    points: @mutable [PointRefutation],
+    len: u64,
+    idx: u64
+)
+    terminates?
+{
+    match idx < len && idx < points.length {
+        true -> {
+            let key: PointRefutation = points[idx];
+            insert_sorted_point_step(points, idx, key);
+            sort_points_step(points, len, idx + 1u64)
+        },
+        false -> {
+        }
+    }
+}
+
+machine dedup_points_step(
+    points: @mutable [PointRefutation],
+    len: u64,
+    read_idx: u64,
+    write_idx: u64
+) -> u64
+    terminates?
+{
+    match read_idx < len && read_idx < points.length {
+        false -> write_idx,
+        true -> {
+            let item: PointRefutation = points[read_idx];
+            let keep: bool = match write_idx == 0u64 {
+                true -> true,
+                false ->
+                    match write_idx - 1u64 < points.length {
+                        true -> !point_equal(points[write_idx - 1u64].point, item.point),
+                        false -> false
+                    }
+            };
+            match keep && write_idx < points.length {
+                true -> {
+                    points[write_idx] = item;
+                    dedup_points_step(points, len, read_idx + 1u64, write_idx + 1u64)
+                },
+                false -> dedup_points_step(points, len, read_idx + 1u64, write_idx)
+            }
+        }
+    }
+}
+
+machine collect_branch_points_step(
+    blocks: @[BlockTail],
+    branches: @[BranchRow],
+    idx: u64,
+    out: @mutable [PointRefutation],
+    written: u64
+) -> u64
+    terminates?
+{
+    match idx < branches.length {
+        false -> written,
+        true -> {
+            let b: BranchRow = branches[idx];
+            let r_before: ResolvedPoint = resolve_point(blocks, b.decided_in, true);
+            let w1: u64 = match r_before.found && written < out.length {
+                true -> {
+                    out[written] = PointRefutation {
+                        point: r_before.point,
+                        state: REFUTATION_UNQUERIED,
+                        full_checked: false,
+                        rows_off: 0u64,
+                        rows_len: 0u64
+                    };
+                    written + 1u64
+                },
+                false -> written
+            };
+            let r_entry: ResolvedPoint = resolve_point(blocks, b.block, false);
+            let w2: u64 = match r_entry.found && w1 < out.length {
+                true -> {
+                    out[w1] = PointRefutation {
+                        point: r_entry.point,
+                        state: REFUTATION_UNQUERIED,
+                        full_checked: false,
+                        rows_off: 0u64,
+                        rows_len: 0u64
+                    };
+                    w1 + 1u64
+                },
+                false -> w1
+            };
+            collect_branch_points_step(blocks, branches, idx + 1u64, out, w2)
+        }
+    }
+}
+
+// Prepares only the exact sorted, deduplicated query points needed by `branches`.
+public machine prepare_query_points(
+    blocks: @[BlockTail],
+    branches: @[BranchRow],
+    out: @mutable [PointRefutation]
+) -> u64
+    terminates?
+{
+    match branches.length == 0u64 {
+        true -> 0u64,
+        false -> {
+            let raw_len: u64 = collect_branch_points_step(blocks, branches, 0u64, out, 0u64);
+            sort_points_step(out, raw_len, 1u64);
+            dedup_points_step(out, raw_len, 0u64, 0u64)
+        }
+    }
+}
+
+// Binary search in sorted query points; returns `not_found` if absent.
+machine find_query_point_step(
+    points: @[PointRefutation],
+    target: ProgramPoint,
+    lo: u64,
+    hi: u64,
+    not_found: u64
+) -> u64
+    terminates?
+{
+    match lo < hi {
+        false -> not_found,
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match mid < points.length {
+                false -> not_found,
+                true -> {
+                    let cur: ProgramPoint = points[mid].point;
+                    match point_equal(cur, target) {
+                        true -> mid,
+                        false ->
+                            match point_less(cur, target) {
+                                true -> find_query_point_step(points, target, mid + 1u64, hi, not_found),
+                                false -> find_query_point_step(points, target, lo, mid, not_found)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine find_query_point(
+    points: @[PointRefutation],
+    len: u64,
+    target: ProgramPoint
+) -> u64
+    terminates?
+{
+    let clamped: u64 = match len <= points.length {
+        true -> len,
+        false -> points.length
+    };
+    find_query_point_step(points, target, 0u64, clamped, clamped)
+}
+
+machine find_oracle_step(
+    oracles: @[OracleOutcome],
+    target: ProgramPoint,
+    idx: u64
+) -> u64
+    terminates?
+{
+    match idx < oracles.length {
+        false -> oracles.length,
+        true ->
+            match point_equal(oracles[idx].point, target) {
+                true -> idx,
+                false -> find_oracle_step(oracles, target, idx + 1u64)
+            }
+    }
+}
+
+machine clear_bools_step(
+    buf: @mutable [bool],
+    len: u64,
+    idx: u64
+)
+    terminates?
+{
+    match idx < len && idx < buf.length {
+        true -> {
+            buf[idx] = false;
+            clear_bools_step(buf, len, idx + 1u64)
+        },
+        false -> {
+        }
+    }
+}
+
+machine mark_citations_step(
+    assumption_hashes: @[u64],
+    cited_indices: @[u64],
+    cited_hashes: @[u64],
+    used: @mutable [bool],
+    idx: u64
+) -> bool
+    terminates?
+{
+    match idx < cited_indices.length && idx < cited_hashes.length {
+        false -> true,
+        true -> {
+            let pos: u64 = cited_indices[idx];
+            match pos < assumption_hashes.length && pos < used.length {
+                false -> false,
+                true ->
+                    match assumption_hashes[pos] == cited_hashes[idx] {
+                        false -> false,
+                        true -> {
+                            used[pos] = true;
+                            mark_citations_step(assumption_hashes, cited_indices, cited_hashes, used, idx + 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine collect_used_rows_step(
+    assumption_rows: @[u64],
+    used: @[bool],
+    idx: u64,
+    out: @mutable [u64],
+    written: u64
+) -> u64
+    terminates?
+{
+    match idx < assumption_rows.length && idx < used.length {
+        false -> written,
+        true ->
+            match used[idx] && written < out.length {
+                true -> {
+                    out[written] = assumption_rows[idx];
+                    collect_used_rows_step(assumption_rows, used, idx + 1u64, out, written + 1u64)
+                },
+                false -> collect_used_rows_step(assumption_rows, used, idx + 1u64, out, written)
+            }
+    }
+}
+
+// Verifies accepted proof citations against supplied assumption hashes and
+// retains assumption rows in authored order.
+public machine verify_and_retain_citations(
+    assumption_rows: @[u64],
+    assumption_hashes: @[u64],
+    cited_indices: @[u64],
+    cited_hashes: @[u64],
+    used_scratch: @mutable [bool],
+    out_rows: @mutable [u64]
+) -> CitationResult
+    terminates?
+{
+    clear_bools_step(used_scratch, assumption_rows.length, 0u64);
+    let ok: bool = mark_citations_step(assumption_hashes, cited_indices, cited_hashes, used_scratch, 0u64);
+    match ok {
+        false -> CitationResult { valid: false, retained_len: 0u64 },
+        true -> {
+            let retained: u64 = collect_used_rows_step(assumption_rows, used_scratch, 0u64, out_rows, 0u64);
+            CitationResult { valid: true, retained_len: retained }
+        }
+    }
+}
+
+machine find_justification_step(
+    justifications: @[KnowledgeJustification],
+    knowledge_id: u64,
+    idx: u64
+) -> u64
+    terminates?
+{
+    match idx < justifications.length {
+        false -> justifications.length,
+        true ->
+            match justifications[idx].knowledge_id == knowledge_id {
+                true -> idx,
+                false -> find_justification_step(justifications, knowledge_id, idx + 1u64)
+            }
+    }
+}
+
+// Filters refutation rows for `branch_block`, dropping branch-condition rows
+// whose edge enters `branch_block` directly.
+machine filter_branch_premises_step(
+    rows_pool: @[u64],
+    rows_off: u64,
+    rows_len: u64,
+    step: u64,
+    branch_block: u64,
+    justifications: @[KnowledgeJustification],
+    out_premises: @mutable [u64],
+    out_pos: u64
+) -> u64
+    terminates?
+{
+    match step < rows_len && rows_off <= rows_pool.length && step < rows_pool.length - rows_off {
+        false -> out_pos,
+        true -> {
+            let kid: u64 = rows_pool[rows_off + step];
+            let j_idx: u64 = find_justification_step(justifications, kid, 0u64);
+            let keep: bool = match j_idx < justifications.length {
+                false -> false,
+                true -> {
+                    let j: KnowledgeJustification = justifications[j_idx];
+                    match j.kind == JUST_BRANCH_CONDITION {
+                        true -> j.edge_dest_block != branch_block,
+                        false -> true
+                    }
+                }
+            };
+            match keep && out_pos < out_premises.length {
+                true -> {
+                    out_premises[out_pos] = kid;
+                    filter_branch_premises_step(rows_pool, rows_off, rows_len, step + 1u64, branch_block, justifications, out_premises, out_pos + 1u64)
+                },
+                false -> filter_branch_premises_step(rows_pool, rows_off, rows_len, step + 1u64, branch_block, justifications, out_premises, out_pos)
+            }
+        }
+    }
+}
+
+machine sat_inc_u64(
+    x: u64
+) -> u64 {
+    match x < 18446744073709551615u64 {
+        true -> x + 1u64,
+        false -> x
+    }
+}
+
+// Queries entry refutation (narrowed first) with point-level reuse.
+machine query_refuted_entry(
+    points: @mutable [PointRefutation],
+    point_idx: u64,
+    oracles: @[OracleOutcome],
+    searches: u64
+) -> QueryStepResult
+    terminates?
+{
+    match point_idx < points.length {
+        false -> QueryStepResult { refuted: false, searches: searches },
+        true -> {
+            let cur: PointRefutation = points[point_idx];
+            match cur.state == REFUTATION_UNQUERIED {
+                false -> QueryStepResult { refuted: cur.state == REFUTATION_REFUTED, searches: searches },
+                true -> {
+                    let next_searches: u64 = sat_inc_u64(searches);
+                    let o_idx: u64 = find_oracle_step(oracles, cur.point, 0u64);
+                    match o_idx < oracles.length {
+                        true -> {
+                            let o: OracleOutcome = oracles[o_idx];
+                            let new_state: u64 = match o.narrow_refuted {
+                                true -> REFUTATION_REFUTED,
+                                false -> REFUTATION_CLEAR
+                            };
+                            points[point_idx] = PointRefutation {
+                                point: cur.point,
+                                state: new_state,
+                                full_checked: o.narrow_is_full,
+                                rows_off: o.rows_off,
+                                rows_len: o.rows_len
+                            };
+                            QueryStepResult { refuted: o.narrow_refuted, searches: next_searches }
+                        },
+                        false -> {
+                            points[point_idx] = PointRefutation {
+                                point: cur.point,
+                                state: REFUTATION_CLEAR,
+                                full_checked: true,
+                                rows_off: 0u64,
+                                rows_len: 0u64
+                            };
+                            QueryStepResult { refuted: false, searches: next_searches }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Queries full-context refutation before a branch decision, promoting a
+// narrowed clear result to a full check when needed.
+machine query_refuted_before(
+    points: @mutable [PointRefutation],
+    point_idx: u64,
+    oracles: @[OracleOutcome],
+    searches: u64
+) -> QueryStepResult
+    terminates?
+{
+    match point_idx < points.length {
+        false -> QueryStepResult { refuted: false, searches: searches },
+        true -> {
+            let cur: PointRefutation = points[point_idx];
+            match cur.state == REFUTATION_REFUTED {
+                true -> QueryStepResult { refuted: true, searches: searches },
+                false ->
+                    match cur.state == REFUTATION_UNQUERIED || !cur.full_checked {
+                        false -> QueryStepResult { refuted: false, searches: searches },
+                        true -> {
+                            let next_searches: u64 = sat_inc_u64(searches);
+                            let o_idx: u64 = find_oracle_step(oracles, cur.point, 0u64);
+                            match o_idx < oracles.length {
+                                true -> {
+                                    let o: OracleOutcome = oracles[o_idx];
+                                    let new_state: u64 = match o.full_refuted {
+                                        true -> REFUTATION_REFUTED,
+                                        false -> REFUTATION_CLEAR
+                                    };
+                                    points[point_idx] = PointRefutation {
+                                        point: cur.point,
+                                        state: new_state,
+                                        full_checked: true,
+                                        rows_off: o.rows_off,
+                                        rows_len: o.rows_len
+                                    };
+                                    QueryStepResult { refuted: o.full_refuted, searches: next_searches }
+                                },
+                                false -> {
+                                    points[point_idx] = PointRefutation {
+                                        point: cur.point,
+                                        state: REFUTATION_CLEAR,
+                                        full_checked: true,
+                                        rows_off: 0u64,
+                                        rows_len: 0u64
+                                    };
+                                    QueryStepResult { refuted: false, searches: next_searches }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine collect_impossible_arms_step(
+    blocks: @[BlockTail],
+    branches: @[BranchRow],
+    branch_idx: u64,
+    points: @mutable [PointRefutation],
+    points_len: u64,
+    oracles: @[OracleOutcome],
+    rows_pool: @[u64],
+    justifications: @[KnowledgeJustification],
+    out_arms: @mutable [ImpossibleArm],
+    arms_written: u64,
+    out_premises: @mutable [u64],
+    premises_written: u64,
+    searches: u64
+) -> ArmCollectSummary
+    terminates?
+{
+    match branch_idx < branches.length {
+        false -> ArmCollectSummary {
+                arms_len: arms_written,
+                premises_written: premises_written,
+                searches: searches,
+                query_points_len: points_len
+            },
+        true -> {
+            let branch: BranchRow = branches[branch_idx];
+            let r_before: ResolvedPoint = resolve_point(blocks, branch.decided_in, true);
+            let before_idx: u64 = match r_before.found {
+                true -> find_query_point(points, points_len, r_before.point),
+                false -> points_len
+            };
+            let already_refuted_before: bool = match before_idx < points_len && before_idx < points.length {
+                true -> points[before_idx].state == REFUTATION_REFUTED,
+                false -> true
+            };
+            match already_refuted_before {
+                true ->
+                    collect_impossible_arms_step(
+                        blocks,
+                        branches,
+                        branch_idx + 1u64,
+                        points,
+                        points_len,
+                        oracles,
+                        rows_pool,
+                        justifications,
+                        out_arms,
+                        arms_written,
+                        out_premises,
+                        premises_written,
+                        searches
+                    ),
+                false -> {
+                    let r_entry: ResolvedPoint = resolve_point(blocks, branch.block, false);
+                    let entry_idx: u64 = match r_entry.found {
+                        true -> find_query_point(points, points_len, r_entry.point),
+                        false -> points_len
+                    };
+                    let entry_res: QueryStepResult = match entry_idx < points_len {
+                        true -> query_refuted_entry(points, entry_idx, oracles, searches),
+                        false -> QueryStepResult { refuted: false, searches: searches }
+                    };
+                    match entry_res.refuted {
+                        false ->
+                            collect_impossible_arms_step(
+                                blocks,
+                                branches,
+                                branch_idx + 1u64,
+                                points,
+                                points_len,
+                                oracles,
+                                rows_pool,
+                                justifications,
+                                out_arms,
+                                arms_written,
+                                out_premises,
+                                premises_written,
+                                entry_res.searches
+                            ),
+                        true -> {
+                            let before_res: QueryStepResult = query_refuted_before(points, before_idx, oracles, entry_res.searches);
+                            match before_res.refuted {
+                                true ->
+                                    collect_impossible_arms_step(
+                                        blocks,
+                                        branches,
+                                        branch_idx + 1u64,
+                                        points,
+                                        points_len,
+                                        oracles,
+                                        rows_pool,
+                                        justifications,
+                                        out_arms,
+                                        arms_written,
+                                        out_premises,
+                                        premises_written,
+                                        before_res.searches
+                                    ),
+                                false -> {
+                                    let entry_row: PointRefutation = match entry_idx < points.length {
+                                        true -> points[entry_idx],
+                                        false -> empty_point_refutation()
+                                    };
+                                    let new_prem_end: u64 = filter_branch_premises_step(
+                                        rows_pool,
+                                        entry_row.rows_off,
+                                        entry_row.rows_len,
+                                        0u64,
+                                        branch.block,
+                                        justifications,
+                                        out_premises,
+                                        premises_written
+                                    );
+                                    let prem_len: u64 = match new_prem_end >= premises_written {
+                                        true -> new_prem_end - premises_written,
+                                        false -> 0u64
+                                    };
+                                    let next_arms: u64 = match arms_written < out_arms.length {
+                                        true -> {
+                                            out_arms[arms_written] = ImpossibleArm {
+                                                block: branch.block,
+                                                premises_off: premises_written,
+                                                premises_len: prem_len
+                                            };
+                                            arms_written + 1u64
+                                        },
+                                        false -> arms_written
+                                    };
+                                    collect_impossible_arms_step(
+                                        blocks,
+                                        branches,
+                                        branch_idx + 1u64,
+                                        points,
+                                        points_len,
+                                        oracles,
+                                        rows_pool,
+                                        justifications,
+                                        out_arms,
+                                        next_arms,
+                                        out_premises,
+                                        new_prem_end,
+                                        before_res.searches
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine collect_impossible_arms(
+    blocks: @[BlockTail],
+    branches: @[BranchRow],
+    points_scratch: @mutable [PointRefutation],
+    oracles: @[OracleOutcome],
+    rows_pool: @[u64],
+    justifications: @[KnowledgeJustification],
+    out_arms: @mutable [ImpossibleArm],
+    out_premises: @mutable [u64]
+) -> ArmCollectSummary
+    terminates?
+{
+    match branches.length == 0u64 {
+        true -> ArmCollectSummary {
+                arms_len: 0u64,
+                premises_written: 0u64,
+                searches: 0u64,
+                query_points_len: 0u64
+            },
+        false -> {
+            let points_len: u64 = prepare_query_points(blocks, branches, points_scratch);
+            collect_impossible_arms_step(
+                blocks,
+                branches,
+                0u64,
+                points_scratch,
+                points_len,
+                oracles,
+                rows_pool,
+                justifications,
+                out_arms,
+                0u64,
+                out_premises,
+                0u64,
+                0u64
+            )
+        }
+    }
+}
