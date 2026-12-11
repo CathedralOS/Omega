@@ -15,12 +15,12 @@ use crate::source_state::types::{TypeConstraintNode, TypeReferenceHandle, TypeRe
 use symbols::SymbolHandle;
 
 /// One formal as the custody rule reads it.
-struct Input {
-    name: String,
+struct Input<'a> {
+    name: &'a str,
     /// A reference, or a value whose type carries a lifetime argument: it
     /// holds a loan rather than owned content.
     borrowed: bool,
-    lifetimes: Vec<Identifier>,
+    lifetimes: &'a [Identifier],
     /// Content-bearing domains its type declares, at any field depth.
     domains: Vec<SymbolHandle>,
 }
@@ -104,9 +104,12 @@ impl TypedTrees {
             {
                 continue;
             }
+            if self.is_reference(output.carrier) {
+                continue;
+            }
             let carried = self.type_lifetimes(output.carrier);
-            if self.is_reference(output.carrier)
-                || inputs.iter().any(|input| {
+            if !carried.is_empty()
+                && inputs.iter().any(|input| {
                     input.borrowed
                         && input
                             .lifetimes
@@ -135,20 +138,21 @@ impl TypedTrees {
         Ok(())
     }
 
-    fn custody_input(&self, name: &str, reference: TypeReferenceHandle) -> Input {
+    fn custody_input<'a>(&'a self, name: &'a str, reference: TypeReferenceHandle) -> Input<'a> {
         let mut domains = Vec::new();
         self.content_domains(reference, 0, &mut domains);
         let (borrowed, lifetimes) = match self.unconstrained(reference) {
-            Some(TypeReferenceNode::Reference { lifetime, .. }) => {
-                (true, lifetime.iter().cloned().collect())
-            }
+            Some(TypeReferenceNode::Reference { lifetime, .. }) => (
+                true,
+                lifetime.as_ref().map_or(&[][..], std::slice::from_ref),
+            ),
             _ => {
                 let lifetimes = self.type_lifetimes(reference);
                 (!lifetimes.is_empty(), lifetimes)
             }
         };
         Input {
-            name: name.to_owned(),
+            name,
             borrowed,
             lifetimes,
             domains,
@@ -176,16 +180,16 @@ impl TypedTrees {
     }
 
     /// Lifetime arguments written on the carrier itself.
-    fn type_lifetimes(&self, reference: TypeReferenceHandle) -> Vec<Identifier> {
+    fn type_lifetimes(&self, reference: TypeReferenceHandle) -> &[Identifier] {
         match self.unconstrained(reference) {
             Some(TypeReferenceNode::Generic {
                 lifetime_arguments, ..
-            }) => lifetime_arguments.clone(),
+            }) => lifetime_arguments.as_slice(),
             Some(TypeReferenceNode::Reference {
                 lifetime: Some(lifetime),
                 ..
-            }) => vec![lifetime.clone()],
-            _ => Vec::new(),
+            }) => std::slice::from_ref(lifetime),
+            _ => &[],
         }
     }
 
@@ -194,11 +198,9 @@ impl TypedTrees {
             .is_some_and(|definition| !definition.content_projections.is_empty())
     }
 
-    fn domain_label(&self, domain: SymbolHandle) -> String {
-        self.domain_definition(domain).map_or_else(
-            || "the domain".to_owned(),
-            |definition| definition.name.as_str().to_owned(),
-        )
+    fn domain_label(&self, domain: SymbolHandle) -> &str {
+        self.domain_definition(domain)
+            .map_or("the domain", |definition| definition.name.as_str())
     }
 
     /// Content-bearing domains declared on this type and its fields.
@@ -208,11 +210,41 @@ impl TypedTrees {
         depth: usize,
         domains: &mut Vec<SymbolHandle>,
     ) {
-        let mut outputs = Vec::new();
-        self.content_outputs(reference, false, depth, &mut outputs);
-        for output in outputs {
-            if !domains.contains(&output.domain) {
-                domains.push(output.domain);
+        if !reference.is_valid() || depth > FIELD_DEPTH {
+            return;
+        }
+        let mut carrier = reference;
+        loop {
+            match self.type_reference_table.type_reference(carrier) {
+                TypeReferenceNode::Constrained {
+                    base_type,
+                    constraints,
+                } => {
+                    for constraint in self.type_reference_table.constraints(*constraints) {
+                        if let TypeConstraintNode::Domain(domain) = constraint
+                            && self.is_content_domain(domain.symbol)
+                            && !domains.contains(&domain.symbol)
+                        {
+                            domains.push(domain.symbol);
+                        }
+                    }
+                    carrier = *base_type;
+                }
+                TypeReferenceNode::Reference { referee, .. } => carrier = *referee,
+                _ => break,
+            }
+        }
+        let symbol = self.type_reference_table.type_symbol(carrier);
+        let Some(data) = symbol
+            .is_valid()
+            .then(|| self.data_definition_by_symbol(symbol))
+            .flatten()
+        else {
+            return;
+        };
+        for member in self.data_members(data) {
+            if let DataMember::Field(field) = member {
+                self.content_domains(field.type_reference, depth + 1, domains);
             }
         }
     }

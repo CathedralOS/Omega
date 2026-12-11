@@ -1,0 +1,280 @@
+public data SupplyRow [copy] {
+    requirement: u32;
+    realization_machine: u32;
+    satisfies_target: bool;
+    member_matches_machine: bool;
+}
+
+public data SupplySelection [copy] {
+    ok: bool;
+    machine_symbol: u32;
+}
+
+public data ConstantPositionKind [copy] {
+    case None;
+    case ArrayLength;
+    case ContractExpression;
+    case ConstApplication;
+}
+
+public data ConstantPosition [copy] {
+    kind: ConstantPositionKind;
+    site_type: u32;
+    root_expr: u32;
+}
+
+public data ConstantContext [copy] {
+    owner: u32;
+    result_type: u32;
+    evaluation_entry: u32;
+    evaluation_expression: u32;
+}
+
+public data ClosedRecipeRow [copy] {
+    recipe: u32;
+    value: u64;
+}
+
+public data RecipeLookup [copy] {
+    found: bool;
+    value: u64;
+}
+
+public data ContextMergeResult [copy] {
+    changed: bool;
+    new_len: u64;
+}
+
+machine find_direct_requirement_row(
+    rows: @[SupplyRow],
+    requirement: u32,
+    idx: u64
+) -> u64
+    requires idx <= rows.length
+    ensures result <= rows.length
+    terminates by rows.length - idx
+{
+    match idx == rows.length {
+        true -> rows.length,
+        false ->
+            match rows[idx].requirement == requirement {
+                true -> idx,
+                false -> find_direct_requirement_row(rows, requirement, idx + 1u64)
+            }
+    }
+}
+
+machine scan_boundary_token_rows(
+    rows: @[SupplyRow],
+    idx: u64,
+    has_selected: bool,
+    selected_machine: u32
+) -> SupplySelection
+    requires idx <= rows.length
+    terminates by rows.length - idx
+{
+    match idx == rows.length {
+        true -> SupplySelection { ok: has_selected, machine_symbol: selected_machine },
+        false -> {
+            let row: SupplyRow = rows[idx];
+            match row.realization_machine == 0u32 {
+                true -> SupplySelection { ok: false, machine_symbol: 0u32 },
+                false ->
+                    match !row.satisfies_target {
+                        true -> scan_boundary_token_rows(rows, idx + 1u64, has_selected, selected_machine),
+                        false ->
+                            match !row.member_matches_machine || (has_selected && selected_machine != row.realization_machine) {
+                                true -> SupplySelection { ok: false, machine_symbol: 0u32 },
+                                false -> scan_boundary_token_rows(rows, idx + 1u64, true, row.realization_machine)
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine select_supply_realization(
+    requirement: u32,
+    has_trait_signature: bool,
+    is_boundary_token: bool,
+    rows: @[SupplyRow]
+) -> SupplySelection {
+    let direct: u64 = find_direct_requirement_row(rows, requirement, 0u64);
+    let use_token_scan: bool = !has_trait_signature || (is_boundary_token && direct == rows.length);
+    match use_token_scan {
+        true -> scan_boundary_token_rows(rows, 0u64, false, 0u32),
+        false ->
+            match direct < rows.length {
+                true -> {
+                    let row: SupplyRow = rows[direct];
+                    match row.realization_machine != 0u32 && row.member_matches_machine {
+                        true -> SupplySelection { ok: true, machine_symbol: row.realization_machine },
+                        false -> SupplySelection { ok: false, machine_symbol: 0u32 }
+                    }
+                },
+                false -> SupplySelection { ok: false, machine_symbol: 0u32 }
+            }
+    }
+}
+
+public machine position_expression(
+    pos: ConstantPosition
+) -> u32 {
+    let k: ConstantPositionKind = pos.kind;
+    match k {
+        ConstantPositionKind::ContractExpression -> pos.root_expr,
+        ConstantPositionKind::ConstApplication -> pos.root_expr,
+        ConstantPositionKind::None -> 0u32,
+        ConstantPositionKind::ArrayLength -> 0u32
+    }
+}
+
+public machine same_scope(
+    a: ConstantContext,
+    b: ConstantContext
+) -> bool {
+    a.owner == b.owner && a.result_type == b.result_type
+}
+
+machine has_scope_in_slice(
+    buf: @[ConstantContext],
+    len: u64,
+    idx: u64,
+    target: ConstantContext
+) -> bool
+    requires idx <= len && len <= buf.length
+    terminates by len - idx
+{
+    match idx == len {
+        true -> false,
+        false ->
+            match same_scope(buf[idx], target) {
+                true -> true,
+                false -> has_scope_in_slice(buf, len, idx + 1u64, target)
+            }
+    }
+}
+
+machine has_scope_in_mut(
+    buf: @mutable [ConstantContext],
+    len: u64,
+    idx: u64,
+    target: ConstantContext
+) -> bool
+    requires idx <= len && len <= buf.length
+    terminates by len - idx
+{
+    match idx == len {
+        true -> false,
+        false ->
+            match same_scope(buf[idx], target) {
+                true -> true,
+                false -> has_scope_in_mut(buf, len, idx + 1u64, target)
+            }
+    }
+}
+
+machine any_new_scope(
+    existing: @mutable [ConstantContext],
+    existing_len: u64,
+    incoming: @[ConstantContext],
+    idx: u64
+) -> bool
+    requires existing_len <= existing.length && idx <= incoming.length
+    terminates by incoming.length - idx
+{
+    match idx == incoming.length {
+        true -> false,
+        false ->
+            match !has_scope_in_mut(existing, existing_len, 0u64, incoming[idx]) {
+                true -> true,
+                false -> any_new_scope(existing, existing_len, incoming, idx + 1u64)
+            }
+    }
+}
+
+machine append_new_scopes(
+    buf: @mutable [ConstantContext],
+    cur_len: u64,
+    incoming: @[ConstantContext],
+    idx: u64
+) -> u64
+    requires cur_len <= buf.length && idx <= incoming.length
+    ensures result <= buf.length
+    terminates by incoming.length - idx
+{
+    match idx == incoming.length {
+        true -> cur_len,
+        false -> {
+            let ctx: ConstantContext = incoming[idx];
+            match has_scope_in_mut(buf, cur_len, 0u64, ctx) {
+                true -> append_new_scopes(buf, cur_len, incoming, idx + 1u64),
+                false ->
+                    match cur_len < buf.length {
+                        true -> {
+                            buf[cur_len] = ctx;
+                            append_new_scopes(buf, cur_len + 1u64, incoming, idx + 1u64)
+                        },
+                        false -> cur_len
+                    }
+            }
+        }
+    }
+}
+
+public machine merge_constant_contexts(
+    buf: @mutable [ConstantContext],
+    existing_len: u64,
+    incoming: @[ConstantContext]
+) -> ContextMergeResult
+    ensures result.new_len <= buf.length
+{
+    match existing_len > buf.length {
+        true -> ContextMergeResult { changed: false, new_len: buf.length },
+        false ->
+            match !any_new_scope(buf, existing_len, incoming, 0u64) {
+                true -> ContextMergeResult { changed: false, new_len: existing_len },
+                false -> {
+                    let merged_len: u64 = append_new_scopes(buf, existing_len, incoming, 0u64);
+                    ContextMergeResult { changed: merged_len != existing_len, new_len: merged_len }
+                }
+            }
+    }
+}
+
+public machine lookup_closed_recipe_step(
+    rows: @[ClosedRecipeRow],
+    recipe: u32,
+    idx: u64
+) -> RecipeLookup
+    requires idx <= rows.length
+    terminates by rows.length - idx
+{
+    match idx == rows.length {
+        true -> RecipeLookup { found: false, value: 0u64 },
+        false -> {
+            let row: ClosedRecipeRow = rows[idx];
+            match row.recipe == recipe {
+                true -> RecipeLookup { found: true, value: row.value },
+                false -> lookup_closed_recipe_step(rows, recipe, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine lookup_closed_recipe(
+    rows: @[ClosedRecipeRow],
+    recipe: u32
+) -> RecipeLookup {
+    match recipe == 0u32 {
+        true -> RecipeLookup { found: false, value: 0u64 },
+        false -> lookup_closed_recipe_step(rows, recipe, 0u64)
+    }
+}
+
+public machine contains_scope(
+    rows: @[ConstantContext],
+    target: ConstantContext
+) -> bool {
+    has_scope_in_slice(rows, rows.length, 0u64, target)
+}

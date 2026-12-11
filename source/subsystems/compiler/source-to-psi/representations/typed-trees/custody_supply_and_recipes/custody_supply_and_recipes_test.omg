@@ -1,0 +1,180 @@
+use retained_custody.omg as rc;
+use supply_and_recipes.omg as sr;
+
+public trait CustodySupplyAndRecipesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_boundary_retained_custody()
+    satisfies CustodySupplyAndRecipesTests::run
+    crashes? Trap
+{
+    // Borrowed input 0 carries lifetime 1 and content domain 42.
+    let inputs_borrowed_only: [|rc|::CustodyInput; 1] = [|rc|::CustodyInput { borrowed: true, lifetime_start: 0u64, lifetime_len: 1u64, domain_start: 0u64, domain_len: 1u64 }];
+    let in_lts: [u32; 1] = [1u32];
+    let in_doms: [u32; 1] = [42u32];
+    let out_lts_match: [u32; 1] = [1u32];
+    let out_lts_other: [u32; 1] = [2u32];
+
+    // Owned return claiming domain 42 with no lifetime -> REJECTED!
+    let bad_out: [|rc|::CustodyOutput; 1] = [|rc|::CustodyOutput { domain: 42u32, carrier_is_ref: false, lifetime_start: 0u64, lifetime_len: 0u64, through_field: true }];
+    let v_bad: |rc|::CustodyVerdict = |rc|::check_boundary_custody(true, @inputs_borrowed_only[..], @in_lts[..], @in_doms[..], @bad_out[..], @out_lts_match[..]);
+    require_true(!v_bad.ok && v_bad.offending_output == 0u64 && v_bad.source_input == 0u64 && v_bad.through_field);
+
+    // Non-boundary trait skips custody check -> OK.
+    let v_non_boundary: |rc|::CustodyVerdict = |rc|::check_boundary_custody(
+        false,
+        @inputs_borrowed_only[..],
+        @in_lts[..],
+        @in_doms[..],
+        @bad_out[..],
+        @out_lts_match[..]
+    );
+    require_true(v_non_boundary.ok);
+
+    // Reference return -> OK without scanning lifetimes.
+    let ref_out: [|rc|::CustodyOutput; 1] = [|rc|::CustodyOutput { domain: 42u32, carrier_is_ref: true, lifetime_start: 0u64, lifetime_len: 0u64, through_field: false }];
+    require_true(|rc|::check_boundary_custody(true, @inputs_borrowed_only[..], @in_lts[..], @in_doms[..], @ref_out[..], @out_lts_other[..]).ok);
+
+    // Owned return tied to borrowed lifetime 1 -> OK; tied only to unrelated lifetime 2 -> REJECTED.
+    let tied_out: [|rc|::CustodyOutput; 1] = [|rc|::CustodyOutput { domain: 42u32, carrier_is_ref: false, lifetime_start: 0u64, lifetime_len: 1u64, through_field: false }];
+    require_true(|rc|::check_boundary_custody(true, @inputs_borrowed_only[..], @in_lts[..], @in_doms[..], @tied_out[..], @out_lts_match[..]).ok);
+    require_true(!|rc|::check_boundary_custody(true, @inputs_borrowed_only[..], @in_lts[..], @in_doms[..], @tied_out[..], @out_lts_other[..]).ok);
+
+    // Owned input also carrying domain 42 permits owned return.
+    let inputs_with_owned: [|rc|::CustodyInput; 2] = [
+        |rc|::CustodyInput {
+            borrowed: true,
+            lifetime_start: 0u64,
+            lifetime_len: 1u64,
+            domain_start: 0u64,
+            domain_len: 1u64
+        },
+        |rc|::CustodyInput {
+            borrowed: false,
+            lifetime_start: 0u64,
+            lifetime_len: 0u64,
+            domain_start: 0u64,
+            domain_len: 1u64
+        }
+    ];
+    require_true(|rc|::check_boundary_custody(true, @inputs_with_owned[..], @in_lts[..], @in_doms[..], @bad_out[..], @out_lts_other[..]).ok);
+}
+
+public machine test_supply_realization_and_constant_recipes()
+    satisfies CustodySupplyAndRecipesTests::run
+    crashes? Trap
+{
+    // Direct supply hit.
+    let rows_direct: [|sr|::SupplyRow; 2] = [
+        |sr|::SupplyRow {
+            requirement: 10u32,
+            realization_machine: 100u32,
+            satisfies_target: false,
+            member_matches_machine: true
+        },
+        |sr|::SupplyRow {
+            requirement: 20u32,
+            realization_machine: 200u32,
+            satisfies_target: true,
+            member_matches_machine: true
+        }
+    ];
+    let sel_direct: |sr|::SupplySelection = |sr|::select_supply_realization(10u32, true, false, @rows_direct[..]);
+    require_true(sel_direct.ok && sel_direct.machine_symbol == 100u32);
+
+    // Boundary token fallback selects unique satisfying realization.
+    let sel_token: |sr|::SupplySelection = |sr|::select_supply_realization(99u32, true, true, @rows_direct[..]);
+    require_true(sel_token.ok && sel_token.machine_symbol == 200u32);
+
+    // Ambiguous boundary token realization is rejected.
+    let rows_ambig: [|sr|::SupplyRow; 2] = [
+        |sr|::SupplyRow {
+            requirement: 10u32,
+            realization_machine: 100u32,
+            satisfies_target: true,
+            member_matches_machine: true
+        },
+        |sr|::SupplyRow {
+            requirement: 20u32,
+            realization_machine: 200u32,
+            satisfies_target: true,
+            member_matches_machine: true
+        }
+    ];
+    require_true(!|sr|::select_supply_realization(99u32, true, true, @rows_ambig[..]).ok);
+
+    // Retained constant position expression extraction.
+    let pos_arr: |sr|::ConstantPosition = |sr|::ConstantPosition {
+        kind: |sr|::ConstantPositionKind::ArrayLength,
+        site_type: 5u32,
+        root_expr: 77u32
+    };
+    let pos_app: |sr|::ConstantPosition = |sr|::ConstantPosition {
+        kind: |sr|::ConstantPositionKind::ConstApplication,
+        site_type: 5u32,
+        root_expr: 77u32
+    };
+    require_true(|sr|::position_expression(pos_arr) == 0u32);
+    require_true(|sr|::position_expression(pos_app) == 77u32);
+
+    // Constant expression context deduplicated merge (no-op fast path vs append).
+    let c1: |sr|::ConstantContext = |sr|::ConstantContext {
+        owner: 23u32,
+        result_type: 31u32,
+        evaluation_entry: 1u32,
+        evaluation_expression: 10u32
+    };
+    let c2: |sr|::ConstantContext = |sr|::ConstantContext {
+        owner: 29u32,
+        result_type: 37u32,
+        evaluation_entry: 2u32,
+        evaluation_expression: 20u32
+    };
+    let c_rebound: |sr|::ConstantContext = |sr|::ConstantContext {
+        owner: 23u32,
+        result_type: 41u32,
+        evaluation_entry: 3u32,
+        evaluation_expression: 30u32
+    };
+    let z: |sr|::ConstantContext = |sr|::ConstantContext {
+        owner: 0u32,
+        result_type: 0u32,
+        evaluation_entry: 0u32,
+        evaluation_expression: 0u32
+    };
+    mutable buf: [|sr|::ConstantContext; 4] = [c1, z, z, z];
+    let inc_dup: [|sr|::ConstantContext; 1] = [c1];
+    let m0: |sr|::ContextMergeResult = |sr|::merge_constant_contexts(@mutable buf[..], 1u64, @inc_dup[..]);
+    require_true(!m0.changed && m0.new_len == 1u64);
+
+    let inc_new: [|sr|::ConstantContext; 3] = [c2, c1, c_rebound];
+    let m1: |sr|::ContextMergeResult = |sr|::merge_constant_contexts(@mutable buf[..], 1u64, @inc_new[..]);
+    require_true(m1.changed && m1.new_len == 3u64);
+    require_true(|sr|::contains_scope(@buf[..], c_rebound));
+
+    // Closed recipe value lookup.
+    let closed: [|sr|::ClosedRecipeRow; 2] = [
+        |sr|::ClosedRecipeRow { recipe: 4u32, value: 64u64 },
+        |sr|::ClosedRecipeRow { recipe: 9u32, value: 256u64 }
+    ];
+    let lk: |sr|::RecipeLookup = |sr|::lookup_closed_recipe(@closed[..], 9u32);
+    require_true(lk.found && lk.value == 256u64);
+    require_true(!|sr|::lookup_closed_recipe(@closed[..], 0u32).found);
+}

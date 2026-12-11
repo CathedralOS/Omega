@@ -1,0 +1,223 @@
+public data CustodyInput [copy] {
+    borrowed: bool;
+    lifetime_start: u64;
+    lifetime_len: u64;
+    domain_start: u64;
+    domain_len: u64;
+}
+
+public data CustodyOutput [copy] {
+    domain: u32;
+    carrier_is_ref: bool;
+    lifetime_start: u64;
+    lifetime_len: u64;
+    through_field: bool;
+}
+
+public data CustodyVerdict [copy] {
+    ok: bool;
+    offending_output: u64;
+    source_input: u64;
+    through_field: bool;
+}
+
+machine slice_contains_u32(
+    buf: @[u32],
+    start: u64,
+    len: u64,
+    offset: u64,
+    target: u32
+) -> bool
+    requires offset <= len && start <= buf.length && len <= buf.length - start
+    terminates by len - offset
+{
+    match offset == len {
+        true -> false,
+        false ->
+            match buf[start + offset] == target {
+                true -> true,
+                false -> slice_contains_u32(buf, start, len, offset + 1u64, target)
+            }
+    }
+}
+
+machine range_contains_u32(
+    buf: @[u32],
+    start: u64,
+    len: u64,
+    target: u32
+) -> bool {
+    match start <= buf.length && len <= buf.length - start {
+        true -> slice_contains_u32(buf, start, len, 0u64, target),
+        false -> false
+    }
+}
+
+machine ranges_share_u32(
+    a_buf: @[u32],
+    a_start: u64,
+    a_len: u64,
+    a_off: u64,
+    b_buf: @[u32],
+    b_start: u64,
+    b_len: u64
+) -> bool
+    requires a_off <= a_len && a_start <= a_buf.length && a_len <= a_buf.length - a_start
+    terminates by a_len - a_off
+{
+    match a_off == a_len {
+        true -> false,
+        false ->
+            match range_contains_u32(b_buf, b_start, b_len, a_buf[a_start + a_off]) {
+                true -> true,
+                false -> ranges_share_u32(a_buf, a_start, a_len, a_off + 1u64, b_buf, b_start, b_len)
+            }
+    }
+}
+
+machine find_borrowed_content_source(
+    inputs: @[CustodyInput],
+    idx: u64
+) -> u64
+    requires idx <= inputs.length
+    ensures result <= inputs.length
+    terminates by inputs.length - idx
+{
+    match idx == inputs.length {
+        true -> inputs.length,
+        false -> {
+            let inp: CustodyInput = inputs[idx];
+            match inp.borrowed && inp.domain_len > 0u64 {
+                true -> idx,
+                false -> find_borrowed_content_source(inputs, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine owned_input_carries_domain(
+    inputs: @[CustodyInput],
+    input_domains: @[u32],
+    idx: u64,
+    domain: u32
+) -> bool
+    requires idx <= inputs.length
+    terminates by inputs.length - idx
+{
+    match idx == inputs.length {
+        true -> false,
+        false -> {
+            let inp: CustodyInput = inputs[idx];
+            match !inp.borrowed && range_contains_u32(input_domains, inp.domain_start, inp.domain_len, domain) {
+                true -> true,
+                false -> owned_input_carries_domain(inputs, input_domains, idx + 1u64, domain)
+            }
+        }
+    }
+}
+
+machine borrowed_input_shares_lifetime(
+    inputs: @[CustodyInput],
+    input_lifetimes: @[u32],
+    output_lifetimes: @[u32],
+    out_lt_start: u64,
+    out_lt_len: u64,
+    idx: u64
+) -> bool
+    requires idx <= inputs.length
+    terminates by inputs.length - idx
+{
+    match idx == inputs.length {
+        true -> false,
+        false -> {
+            let inp: CustodyInput = inputs[idx];
+            match inp.borrowed && inp.lifetime_start <= input_lifetimes.length && inp.lifetime_len <= input_lifetimes.length - inp.lifetime_start {
+                true ->
+                    match ranges_share_u32(input_lifetimes, inp.lifetime_start, inp.lifetime_len, 0u64, output_lifetimes, out_lt_start, out_lt_len) {
+                        true -> true,
+                        false -> borrowed_input_shares_lifetime(inputs, input_lifetimes, output_lifetimes, out_lt_start, out_lt_len, idx + 1u64)
+                    },
+                false -> borrowed_input_shares_lifetime(inputs, input_lifetimes, output_lifetimes, out_lt_start, out_lt_len, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine check_outputs_loop(
+    inputs: @[CustodyInput],
+    input_lifetimes: @[u32],
+    input_domains: @[u32],
+    outputs: @[CustodyOutput],
+    output_lifetimes: @[u32],
+    source_input: u64,
+    idx: u64
+) -> CustodyVerdict
+    requires idx <= outputs.length
+    terminates by outputs.length - idx
+{
+    match idx == outputs.length {
+        true -> CustodyVerdict {
+                ok: true,
+                offending_output: 0u64,
+                source_input: 0u64,
+                through_field: false
+            },
+        false -> {
+            let out: CustodyOutput = outputs[idx];
+            match owned_input_carries_domain(inputs, input_domains, 0u64, out.domain) {
+                true -> check_outputs_loop(inputs, input_lifetimes, input_domains, outputs, output_lifetimes, source_input, idx + 1u64),
+                false ->
+                    match out.carrier_is_ref {
+                        true -> check_outputs_loop(inputs, input_lifetimes, input_domains, outputs, output_lifetimes, source_input, idx + 1u64),
+                        false ->
+                            match out.lifetime_len > 0u64 && borrowed_input_shares_lifetime(
+                                    inputs,
+                                    input_lifetimes,
+                                    output_lifetimes,
+                                    out.lifetime_start,
+                                    out.lifetime_len,
+                                    0u64
+                                ) {
+                                true -> check_outputs_loop(inputs, input_lifetimes, input_domains, outputs, output_lifetimes, source_input, idx + 1u64),
+                                false -> CustodyVerdict {
+                                        ok: false,
+                                        offending_output: idx,
+                                        source_input: source_input,
+                                        through_field: out.through_field
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine check_boundary_custody(
+    is_boundary: bool,
+    inputs: @[CustodyInput],
+    input_lifetimes: @[u32],
+    input_domains: @[u32],
+    outputs: @[CustodyOutput],
+    output_lifetimes: @[u32]
+) -> CustodyVerdict {
+    match !is_boundary {
+        true -> CustodyVerdict {
+                ok: true,
+                offending_output: 0u64,
+                source_input: 0u64,
+                through_field: false
+            },
+        false -> {
+            let source: u64 = find_borrowed_content_source(inputs, 0u64);
+            match source == inputs.length {
+                true -> CustodyVerdict {
+                        ok: true,
+                        offending_output: 0u64,
+                        source_input: 0u64,
+                        through_field: false
+                    },
+                false -> check_outputs_loop(inputs, input_lifetimes, input_domains, outputs, output_lifetimes, source, 0u64)
+            }
+        }
+    }
+}

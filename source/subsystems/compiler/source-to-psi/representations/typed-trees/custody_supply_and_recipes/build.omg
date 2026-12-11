@@ -1,0 +1,8 @@
+use custody_supply_and_recipes_test.omg as csrt;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_custody_supply_and_recipes" };
+    _ = builder.tests.group::<|csrt|::CustodySupplyAndRecipesTests::run>();
+}
