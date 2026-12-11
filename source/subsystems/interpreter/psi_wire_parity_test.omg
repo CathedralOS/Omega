@@ -802,3 +802,67 @@ machine g7_index_stored_view(
     let run: |pw_cod|::PsiExecResult = |psi|::run_psi_module(m, 1000, st);
     require_true(appended && run.outcome == |pw_cod|::PSI_OUTCOME_RETURNED && run.exit_code == 29);
 }
+
+machine g8_case_payload_keeps_tag(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    m: @mutable |pw_cod|::PsiModule,
+    st: @mutable |pw_cod|::PsiExecState
+)
+    satisfies PsiParityTests::run
+    crashes? Trap
+    terminates?
+{
+    reset_clean(prog, ir, cs, m, 1, |fir|::TY_U64);
+    prog.ok = true;
+    prog.decls[1].kind = |arena|::DECL_DATA;
+    prog.decls[1].flags = |arena|::FLAG_IS_SUM;
+    prog.decls[1].first_member = 1;
+    prog.decls[1].member_count = 1;
+    prog.decls[1].byte_size = 16;
+    prog.decls[1].align = 8;
+    prog.variants[1].tag = 0;
+    prog.variants[1].first_field = 1;
+    prog.variants[1].field_count = 1;
+    prog.members[1].byte_offset = 8;
+    let sum: u16 = |fir|::TY_DATA_BASE + 1;
+    let p: u64 = |fir|::push_place_sized(
+        ir,
+        |fir|::Place {
+            kind: |fir|::PLACE_LOCAL,
+            mutable_flag: 1,
+            copy_kind: |arena|::COPY_COPY,
+            lifetime_origin: 0,
+            type_id: sum,
+            elem_type: 0,
+            name_start: 0,
+            name_len: 0,
+            byte_offset: 0,
+            check_slot: 0,
+            field_count: 1
+        },
+        16,
+        8,
+        0
+    );
+    let value: u64 = add_c(ir, |fir|::TY_U64, 37);
+    let arg: u64 = |fir|::push_call_arg_with_off(ir, value, 0, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_MAKE_CASE, type_id: |fir|::TY_U8, dst: p, arg0: arg, arg1: 1, imm: 0, src_tok: 0 }, 0);
+    let tag: u64 = add_v(ir, |fir|::VAL_OP_RESULT, |fir|::TY_U8);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_FIELD_READ, type_id: |fir|::TY_U8, dst: tag, arg0: p, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let payload: u64 = add_v(ir, |fir|::VAL_OP_RESULT, |fir|::TY_U64);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_FIELD_READ, type_id: |fir|::TY_U64, dst: payload, arg0: p, arg1: 0, imm: 8, src_tok: 0 }, 0);
+    let ret: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U64, dst: 0, arg0: payload, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |fir|::push_block(ir, |fir|::Block { first_inst: 1, inst_count: ret, term_inst: ret }, 0);
+    m.entry_machine_id = 1;
+    let appended: bool = |psi|::append_checked_ir_to_psi(prog, ir, cs, m);
+    mutable wire: |pw_cod|::PsiBuffer;
+    let decoded: bool = appended && |psi|::encode_psi_module(prog, m, @mutable wire) && |psi|::decode_psi_module(@mutable wire, |pw_cod|::PSI_MAX_BYTES, m);
+    let run: |pw_cod|::PsiExecResult = |psi|::run_psi_module(m, 1000, st);
+    let preserved: bool = decoded && run.outcome == |pw_cod|::PSI_OUTCOME_RETURNED && run.exit_code == 37 && |pw_cod|::get_val(st, 0, tag) == 0;
+    |pw_cod|::reset_psi_module(m);
+    prog.members[1].byte_offset = 0;
+    let refused: bool = !|psi|::append_checked_ir_to_psi(prog, ir, cs, m);
+    require_true(preserved && refused);
+}

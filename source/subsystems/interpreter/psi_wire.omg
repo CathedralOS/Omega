@@ -2582,7 +2582,115 @@ public machine append_checked_ir_to_psi(
 ) -> bool
     terminates?
 {
-    |pw_evl|::append_checked_ir_to_psi(prog, ir, cs, m)
+    let before: u64 = m.op_count;
+    transition before < |pw_cod|::PSI_MAX_OPS && |pw_evl|::append_checked_ir_to_psi(prog, ir, cs, m) {
+        true ->
+            match normalize_cases(prog, ir, m, before + 1) {
+                true -> true,
+                _ -> {
+                    m.ok = false;
+                    m.err_code = |pw_cod|::PSI_ERR_UNKNOWN_TAG;
+                    false
+                }
+            },
+        _ -> false
+    }
+
+    machine normalize_cases(
+        prog: @|pops|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        m: @mutable |pw_cod|::PsiModule,
+        i: u64
+    ) -> bool
+        terminates?
+    {
+        transition i <= m.op_count && i < |pw_cod|::PSI_MAX_OPS {
+            true -> {
+                let count: u64 = m.op_arg1[i];
+                let first: u64 = m.op_arg0[i];
+                let place: u64 = m.op_dst[i];
+                let tag: u64 = m.op_imm[i];
+                let ok: bool = match m.op_tag[i] == |pw_cod|::P_OP_MAKE_CASE && count > 0 {
+                    true -> {
+                        let ty: u16 = match place > 0 && place < |fir|::MAX_PLACES {
+                            true -> |pw_cod|::strip_ir_domains(prog, ir.places[place].type_id),
+                            _ -> 0
+                        };
+                        let fields: u64 = case_payload_fields(prog, |fir|::data_decl_id(ty), tag, count);
+                        fill_case_offsets(prog, m, first, fields, count, 0)
+                    },
+                    _ -> true
+                };
+                transition ok {
+                    true -> normalize_cases(prog, ir, m, i + 1),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine case_payload_fields(
+        prog: @|pops|::ProgramArena,
+        did: u64,
+        tag: u64,
+        count: u64
+    ) -> u64
+        terminates?
+    {
+        transition did > 0 && did < |arena|::MAX_DECLS {
+            true -> {
+                let first: u64 = prog.decls[did].first_member;
+                let slot: u64 = match first < |arena|::MAX_VARIANTS && tag < 64 {
+                    true -> first + tag,
+                    _ -> |arena|::MAX_VARIANTS
+                };
+                transition first > 0 && slot < |arena|::MAX_VARIANTS && (prog.decls[did].flags & |arena|::FLAG_IS_SUM) != 0 && tag < prog.decls[did].member_count {
+                    true -> {
+                        let row: |ptab|::Variant = prog.variants[slot];
+                        match (row.tag as u64) == tag && row.field_count == count {
+                            true -> row.first_field,
+                            _ -> 0
+                        }
+                    },
+                    _ -> 0
+                }
+            },
+            _ -> 0
+        }
+    }
+    machine fill_case_offsets(
+        prog: @|pops|::ProgramArena,
+        m: @mutable |pw_cod|::PsiModule,
+        first: u64,
+        fields: u64,
+        count: u64,
+        i: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            i >= count -> true,
+            first < |pw_cod|::PSI_MAX_CALL_ARGS && i < |pw_cod|::PSI_MAX_CALL_ARGS - first -> {
+                let arg: u64 = first + i;
+                transition {
+                    m.call_arg_offs[arg] != 0 -> fill_case_offsets(prog, m, first, fields, count, i + 1),
+                    fields > 0 && fields < |arena|::MAX_MEMBERS && i < |arena|::MAX_MEMBERS - fields -> {
+                        let offset: u64 = prog.members[fields + i].byte_offset;
+                        transition offset > 0 && offset <= 65535 {
+                            true -> {
+                                m.call_arg_offs[arg] = offset as u16;
+                                fill_case_offsets(prog, m, first, fields, count, i + 1)
+                            },
+                            _ -> false
+                        }
+                    },
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
 }
 
 public machine f32_is_finite(
