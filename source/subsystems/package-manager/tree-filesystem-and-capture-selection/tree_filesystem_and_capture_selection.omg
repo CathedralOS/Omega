@@ -61,7 +61,9 @@ public data BudgetUpdate [copy] {
 machine cap_u64(
     value: u64,
     limit: u64
-) -> u64 {
+) -> u64
+    ensures result <= limit
+{
     transition (value > limit) {
         true -> limit,
         false -> value
@@ -74,12 +76,13 @@ machine scan_open_components_loop(
     idx: u64,
     has_prefix: bool,
     has_root_dir: bool,
-    normal_count: u64,
-    rem: u64
+    normal_count: u64
 ) -> PathOpenPlan
-    terminates by rem
+    requires count <= 8u64
+    requires idx <= count
+    terminates by count - idx
 {
-    transition (rem == 0u64 || idx >= count || idx >= 8u64) {
+    transition (idx >= count || idx >= 8u64) {
         true -> {
             transition (!has_prefix && !has_root_dir) {
                 true -> PathOpenPlan {
@@ -104,23 +107,14 @@ machine scan_open_components_loop(
                     },
                 false -> {
                     transition (kind == COMP_PREFIX) {
-                        true -> scan_open_components_loop(kinds, count, idx + 1u64, true, has_root_dir, normal_count, rem - 1u64),
+                        true -> scan_open_components_loop(kinds, count, idx + 1u64, true, has_root_dir, normal_count),
                         false -> {
                             transition (kind == COMP_ROOT_DIR) {
-                                true -> scan_open_components_loop(kinds, count, idx + 1u64, has_prefix, true, normal_count, rem - 1u64),
+                                true -> scan_open_components_loop(kinds, count, idx + 1u64, has_prefix, true, normal_count),
                                 false -> {
                                     transition (kind == COMP_NORMAL) {
-                                        true ->
-                                            scan_open_components_loop(
-                                                kinds,
-                                                count,
-                                                idx + 1u64,
-                                                has_prefix,
-                                                has_root_dir,
-                                                (normal_count & 255u64) + 1u64,
-                                                rem - 1u64
-                                            ),
-                                        false -> scan_open_components_loop(kinds, count, idx + 1u64, has_prefix, has_root_dir, normal_count, rem - 1u64)
+                                        true -> scan_open_components_loop(kinds, count, idx + 1u64, has_prefix, has_root_dir, (normal_count & 255u64) + 1u64),
+                                        false -> scan_open_components_loop(kinds, count, idx + 1u64, has_prefix, has_root_dir, normal_count)
                                     }
                                 }
                             }
@@ -137,7 +131,7 @@ public machine validate_absolute_nofollow_components(
     raw_count: u64
 ) -> PathOpenPlan {
     let count: u64 = cap_u64(raw_count, 8u64);
-    scan_open_components_loop(kinds, count, 0u64, false, false, 0u64, 8u64)
+    scan_open_components_loop(kinds, count, 0u64, false, false, 0u64)
 }
 
 public machine check_unchanged_entry(
@@ -203,12 +197,13 @@ machine check_canonical_unix_loop(
     len: u64,
     idx: u64,
     comp_len: u64,
-    dot_count: u64,
-    rem: u64
+    dot_count: u64
 ) -> bool
-    terminates by rem
+    requires len <= 32u64
+    requires idx <= len
+    terminates by len - idx
 {
-    transition (rem == 0u64 || idx >= len || idx >= 32u64) {
+    transition (idx >= len || idx >= 32u64) {
         true -> {
             comp_len > 0u64 && !(dot_count == comp_len && (comp_len == 1u64 || comp_len == 2u64))
         },
@@ -221,12 +216,12 @@ machine check_canonical_unix_loop(
                         true -> {
                             transition (comp_len == 0u64 || (dot_count == comp_len && (comp_len == 1u64 || comp_len == 2u64))) {
                                 true -> false,
-                                false -> check_canonical_unix_loop(bytes, len, idx + 1u64, 0u64, 0u64, rem - 1u64)
+                                false -> check_canonical_unix_loop(bytes, len, idx + 1u64, 0u64, 0u64)
                             }
                         },
                         false -> {
                             let next_dots: u64 = transition_dot_inc(b, dot_count);
-                            check_canonical_unix_loop(bytes, len, idx + 1u64, (comp_len & 63u64) + 1u64, next_dots, rem - 1u64)
+                            check_canonical_unix_loop(bytes, len, idx + 1u64, (comp_len & 63u64) + 1u64, next_dots)
                         }
                     }
                 }
@@ -256,7 +251,7 @@ public machine native_capture_path_is_canonical_unix(
     let len: u64 = cap_u64(raw_len, 32u64);
     transition (len == 0u64) {
         true -> false,
-        false -> check_canonical_unix_loop(bytes, len, 0u64, 0u64, 0u64, 32u64)
+        false -> check_canonical_unix_loop(bytes, len, 0u64, 0u64, 0u64)
     }
 }
 
@@ -599,24 +594,31 @@ machine binary_search_scoped_paths_loop(
     entries: @[ScopedPathSlice; 16],
     target: @[u8],
     low: u64,
-    high: u64,
-    fuel: u64
+    span: u64
 ) -> ScopedPathLookup
-    requires low <= high && high <= SCOPED_MAX_ENTRIES
-    terminates by fuel
+    requires low <= SCOPED_MAX_ENTRIES
+    requires span <= SCOPED_MAX_ENTRIES
+    terminates by span
 {
-    transition (fuel == 0u64 || low >= high) {
+    transition (span == 0u64) {
         true -> ScopedPathLookup { status: SCOPED_PATH_NOT_FOUND, slot_index: low },
         false -> {
-            let mid: u64 = low + ((high - low) / 2u64);
-            let cmp: u8 = compare_scoped_entry_to_target(arena, entries[mid], target);
-            match cmp == SCOPED_CMP_EQUAL {
-                true -> ScopedPathLookup { status: scoped_found_status(entries[mid]), slot_index: mid },
-                false ->
-                    match cmp == SCOPED_CMP_LESS {
-                        true -> binary_search_scoped_paths_loop(arena, entries, target, mid + 1u64, high, fuel - 1u64),
-                        false -> binary_search_scoped_paths_loop(arena, entries, target, low, mid, fuel - 1u64)
+            let span_minus_one: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            let mid: u64 = low + half;
+            match half <= span_minus_one && mid < SCOPED_MAX_ENTRIES {
+                false -> ScopedPathLookup { status: SCOPED_PATH_NOT_FOUND, slot_index: low },
+                true -> {
+                    let cmp: u8 = compare_scoped_entry_to_target(arena, entries[mid], target);
+                    match cmp == SCOPED_CMP_EQUAL {
+                        true -> ScopedPathLookup { status: scoped_found_status(entries[mid]), slot_index: mid },
+                        false ->
+                            match cmp == SCOPED_CMP_LESS {
+                                true -> binary_search_scoped_paths_loop(arena, entries, target, mid + 1u64, span_minus_one - half),
+                                false -> binary_search_scoped_paths_loop(arena, entries, target, low, half)
+                            }
                     }
+                }
             }
         }
     }
@@ -643,7 +645,7 @@ public machine lookup_scoped_path(
                                 status: scoped_found_status(entries[last_slot]),
                                 slot_index: last_slot
                             },
-                        false -> binary_search_scoped_paths_loop(arena, entries, target, 0u64, last_slot, 17u64)
+                        false -> binary_search_scoped_paths_loop(arena, entries, target, 0u64, last_slot)
                     }
             }
         }
