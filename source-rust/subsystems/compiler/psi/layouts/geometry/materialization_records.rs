@@ -102,35 +102,37 @@ pub mod field_identities {
         };
         for field in fields {
             let (name, member_identity) = supplied(field);
-            match indexed
-                .by_name
-                .binary_search_by_key(&name, |&(existing, _)| existing)
-            {
-                Ok(_) => {
-                    return Err(MaterializationDiagnostic(format!(
-                        "{kind} field `{name}` is {duplicate_verb} more than once"
-                    )));
-                }
-                Err(slot) => indexed.by_name.insert(slot, (name, field)),
-            }
+            indexed.by_name.push((name, field));
             let key = materialization_field_key(name, member_identity);
-            let indexed_field = SuppliedField {
-                value: field,
-                name,
-                member_identity,
-            };
-            match indexed
-                .by_key
-                .binary_search_by(|(existing, _)| existing.cmp(&key))
-            {
-                Ok(_) => {
-                    return Err(MaterializationDiagnostic(format!(
-                        "{kind} field `{name}` repeats stable member identity #{}",
-                        member_identity
-                            .expect("only numbered fields can collide after name validation")
-                    )));
-                }
-                Err(slot) => indexed.by_key.insert(slot, (key, indexed_field)),
+            indexed.by_key.push((
+                key,
+                SuppliedField {
+                    value: field,
+                    name,
+                    member_identity,
+                },
+            ));
+        }
+        indexed.by_name.sort_by(|left, right| left.0.cmp(right.0));
+        for pair in indexed.by_name.windows(2) {
+            if pair[0].0 == pair[1].0 {
+                let name = pair[1].0;
+                return Err(MaterializationDiagnostic(format!(
+                    "{kind} field `{name}` is {duplicate_verb} more than once"
+                )));
+            }
+        }
+        indexed.by_key.sort_by(|left, right| left.0.cmp(&right.0));
+        for pair in indexed.by_key.windows(2) {
+            if pair[0].0 == pair[1].0 {
+                let field = &pair[1].1;
+                return Err(MaterializationDiagnostic(format!(
+                    "{kind} field `{}` repeats stable member identity #{}",
+                    field.name,
+                    field
+                        .member_identity
+                        .expect("only numbered fields can collide after name validation")
+                )));
             }
         }
         Ok(indexed)
@@ -191,27 +193,26 @@ pub mod field_identities {
         renamed: impl Fn(&str, &str) -> String,
         refragmented: impl Fn(&str) -> String,
     ) -> Result<(), MaterializationDiagnostic> {
-        let mut identity_names: Vec<((Option<u64>, Option<&'a str>), &'a str)> = Vec::new();
-        let mut name_identities: Vec<(&'a str, (Option<u64>, Option<&'a str>))> = Vec::new();
+        let (lower, _) = members.size_hint();
+        let mut identity_names: Vec<((Option<u64>, Option<&'a str>), &'a str)> =
+            Vec::with_capacity(lower);
+        let mut name_identities: Vec<(&'a str, (Option<u64>, Option<&'a str>))> =
+            Vec::with_capacity(lower);
         for (field, member_identity) in members {
             let key = (member_identity, member_identity.is_none().then_some(field));
-            match identity_names.binary_search_by_key(&key, |&(existing, _)| existing) {
-                Ok(slot) => {
-                    let prior_name = identity_names[slot].1;
-                    if prior_name != field {
-                        return Err(MaterializationDiagnostic(renamed(prior_name, field)));
-                    }
-                }
-                Err(slot) => identity_names.insert(slot, (key, field)),
+            identity_names.push((key, field));
+            name_identities.push((field, key));
+        }
+        identity_names.sort_by(|left, right| left.0.cmp(&right.0));
+        for pair in identity_names.windows(2) {
+            if pair[0].0 == pair[1].0 && pair[0].1 != pair[1].1 {
+                return Err(MaterializationDiagnostic(renamed(pair[0].1, pair[1].1)));
             }
-            match name_identities.binary_search_by_key(&field, |&(existing, _)| existing) {
-                Ok(slot) => {
-                    let prior_identity = name_identities[slot].1;
-                    if prior_identity != key {
-                        return Err(MaterializationDiagnostic(refragmented(field)));
-                    }
-                }
-                Err(slot) => name_identities.insert(slot, (field, key)),
+        }
+        name_identities.sort_by(|left, right| left.0.cmp(right.0));
+        for pair in name_identities.windows(2) {
+            if pair[0].0 == pair[1].0 && pair[0].1 != pair[1].1 {
+                return Err(MaterializationDiagnostic(refragmented(pair[1].0)));
             }
         }
         Ok(())

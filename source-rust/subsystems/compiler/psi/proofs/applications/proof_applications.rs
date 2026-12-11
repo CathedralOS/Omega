@@ -182,11 +182,11 @@ impl<'a, Declaration: Copy + Eq + Default + 'static, Calls: ProofApplicationCall
         })
     }
 
-    fn matching_machine(
+    fn matching_machine_slot(
         &self,
         symbol: Declaration,
         accepts: fn(&ProofApplicationMachine<Declaration>) -> bool,
-    ) -> Option<&'a ProofApplicationMachine<Declaration>> {
+    ) -> Option<(usize, &'a ProofApplicationMachine<Declaration>)> {
         let rows = self.rows();
         let find = |sorted: &[(Declaration, usize)]| {
             let key = Calls::declaration_order(symbol);
@@ -195,8 +195,8 @@ impl<'a, Declaration: Copy + Eq + Default + 'static, Calls: ProofApplicationCall
                 .iter()
                 .take_while(|(row, _)| Calls::declaration_order(*row) == key)
                 .filter(|(row, _)| *row == symbol)
-                .map(|(_, position)| rows.rows[*position])
-                .find(|row| accepts(row))
+                .map(|(_, position)| (*position, rows.rows[*position]))
+                .find(|(_, row)| accepts(row))
         };
         find(&rows.by_machine).or_else(|| find(&rows.by_state))
     }
@@ -205,7 +205,14 @@ impl<'a, Declaration: Copy + Eq + Default + 'static, Calls: ProofApplicationCall
         &self,
         symbol: Declaration,
     ) -> Option<&'a ProofApplicationMachine<Declaration>> {
-        self.matching_machine(symbol, |row| row.product_selected)
+        self.called_machine_slot(symbol).map(|(_, row)| row)
+    }
+
+    fn called_machine_slot(
+        &self,
+        symbol: Declaration,
+    ) -> Option<(usize, &'a ProofApplicationMachine<Declaration>)> {
+        self.matching_machine_slot(symbol, |row| row.product_selected)
     }
 
     pub fn declarations(&self) -> &[Declaration] {
@@ -251,7 +258,9 @@ impl<'a, Declaration: Copy + Eq + Default + 'static, Calls: ProofApplicationCall
                 }
             }
         }
-        self.walk_applications(provider_edges, pending, &mut Default::default())
+        let provider_index = index_provider_edges::<Declaration, Calls>(provider_edges);
+        let mut visited = vec![Vec::new(); self.rows().rows.len()];
+        self.walk_applications(&provider_index, pending, &mut visited)
     }
 
     pub fn invocation_reachability(
@@ -259,11 +268,9 @@ impl<'a, Declaration: Copy + Eq + Default + 'static, Calls: ProofApplicationCall
         provider_edges: &[(Declaration, Declaration)],
         roots: &[Declaration],
     ) -> ProofApplicationReachability<Declaration> {
-        self.walk_applications(
-            provider_edges,
-            invocation_roots(roots),
-            &mut Default::default(),
-        )
+        let provider_index = index_provider_edges::<Declaration, Calls>(provider_edges);
+        let mut visited = vec![Vec::new(); self.rows().rows.len()];
+        self.walk_applications(&provider_index, invocation_roots(roots), &mut visited)
     }
 
     /// Reuses the same proof invocation walk as new roots become known.
@@ -272,62 +279,55 @@ impl<'a, Declaration: Copy + Eq + Default + 'static, Calls: ProofApplicationCall
         &'walk self,
         provider_edges: &'walk [(Declaration, Declaration)],
     ) -> impl FnMut(&[Declaration]) -> Vec<Declaration> + 'walk {
-        let mut visited = Default::default();
+        let provider_index = index_provider_edges::<Declaration, Calls>(provider_edges);
+        let mut visited = vec![Vec::new(); self.rows().rows.len()];
         move |roots| {
-            self.walk_applications(provider_edges, invocation_roots(roots), &mut visited)
+            self.walk_applications(&provider_index, invocation_roots(roots), &mut visited)
                 .machines
         }
     }
 
     fn walk_applications(
         &self,
-        provider_edges: &[(Declaration, Declaration)],
+        provider_index: &[(Calls::Order, Declaration, Declaration)],
         mut pending: Vec<Application<Declaration>>,
-        visited: &mut Vec<(Calls::Order, Vec<Application<Declaration>>)>,
+        visited: &mut [Vec<Application<Declaration>>],
     ) -> ProofApplicationReachability<Declaration> {
         let mut machines = Vec::new();
-        let mut seen_machines = Vec::new();
-        let mut calls = Vec::new();
-        let mut seen_calls = Vec::new();
+        let mut seen_machines = vec![false; visited.len()];
+        let mut raw_calls: Vec<(Calls::Order, usize, Declaration)> = Vec::new();
         let mut invocations = Vec::new();
         while let Some(mut application) = pending.pop() {
             if application.machine != Declaration::default() {
-                let order = Calls::declaration_order(application.machine);
-                if let Err(slot) = seen_calls.binary_search(&order) {
-                    seen_calls.insert(slot, order);
-                    calls.push(application.machine);
-                }
+                raw_calls.push((
+                    Calls::declaration_order(application.machine),
+                    raw_calls.len(),
+                    application.machine,
+                ));
             }
-            let Some(machine) = self.called_machine(application.machine) else {
+            let Some((machine_slot, machine)) = self.called_machine_slot(application.machine)
+            else {
                 continue;
             };
             application.machine = machine.machine;
-            let machine_order = Calls::declaration_order(application.machine);
-            let same_machine = match visited.binary_search_by(|(key, _)| key.cmp(&machine_order)) {
-                Ok(slot) => &mut visited[slot].1,
-                Err(slot) => {
-                    visited.insert(slot, (machine_order, Vec::new()));
-                    &mut visited[slot].1
-                }
-            };
+            let same_machine = &mut visited[machine_slot];
             if same_machine.contains(&application) {
                 continue;
             }
             same_machine.push(application.clone());
-            let seen_order = Calls::declaration_order(machine.machine);
-            if let Err(slot) = seen_machines.binary_search(&seen_order) {
-                seen_machines.insert(slot, seen_order);
+            if !seen_machines[machine_slot] {
+                seen_machines[machine_slot] = true;
                 machines.push(machine.machine);
             }
             let mut call_ordinal = 0;
             let has_summary = self.operational.visit_calls(machine.machine, |call| {
                 for coordinate in [call.state, call.operator] {
                     if coordinate != Declaration::default() {
-                        let order = Calls::declaration_order(coordinate);
-                        if let Err(slot) = seen_calls.binary_search(&order) {
-                            seen_calls.insert(slot, order);
-                            calls.push(coordinate);
-                        }
+                        raw_calls.push((
+                            Calls::declaration_order(coordinate),
+                            raw_calls.len(),
+                            coordinate,
+                        ));
                     }
                 }
                 let selected = application
@@ -353,28 +353,45 @@ impl<'a, Declaration: Copy + Eq + Default + 'static, Calls: ProofApplicationCall
                     static_delegation: selected.is_some(),
                 });
                 pending.push(invoked);
-                if !provider_edges.is_empty() {
+                if !provider_index.is_empty() {
                     let requirement_machine = self.called_machine(callee).map(|row| row.machine);
-                    for (requirement, realization) in provider_edges {
-                        if *requirement == callee
-                            || Some(*requirement) == requirement_machine
-                            || *requirement == call.state
-                            || *requirement == call.operator
-                        {
-                            pending.push(Application {
-                                machine: *realization,
-                                bindings: Vec::new(),
-                            });
-                            invocations.push(ProofInvocationEdge {
-                                source: application.clone(),
-                                target: Application {
+                    let mut candidates = [callee; 4];
+                    let mut cand_len = 1usize;
+                    if let Some(req_machine) = requirement_machine
+                        && req_machine != callee
+                    {
+                        candidates[cand_len] = req_machine;
+                        cand_len += 1;
+                    }
+                    for extra in [call.state, call.operator] {
+                        if !candidates[..cand_len].contains(&extra) {
+                            candidates[cand_len] = extra;
+                            cand_len += 1;
+                        }
+                    }
+                    for &cand in &candidates[..cand_len] {
+                        let key = Calls::declaration_order(cand);
+                        let start = provider_index.partition_point(|(ord, _, _)| *ord < key);
+                        for (ord, requirement, realization) in &provider_index[start..] {
+                            if *ord != key {
+                                break;
+                            }
+                            if *requirement == cand {
+                                pending.push(Application {
                                     machine: *realization,
                                     bindings: Vec::new(),
-                                },
-                                call_ordinal: Some(call_ordinal),
-                                provider: true,
-                                static_delegation: false,
-                            });
+                                });
+                                invocations.push(ProofInvocationEdge {
+                                    source: application.clone(),
+                                    target: Application {
+                                        machine: *realization,
+                                        bindings: Vec::new(),
+                                    },
+                                    call_ordinal: Some(call_ordinal),
+                                    provider: true,
+                                    static_delegation: false,
+                                });
+                            }
                         }
                     }
                 }
@@ -425,12 +442,33 @@ impl<'a, Declaration: Copy + Eq + Default + 'static, Calls: ProofApplicationCall
                 edge.target.machine = machine.machine;
             }
         }
+        raw_calls.sort_unstable_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
+        raw_calls.dedup_by(|right, left| left.0 == right.0);
+        raw_calls.sort_unstable_by_key(|&(_, first_seen, _)| first_seen);
+        let calls = raw_calls.into_iter().map(|(_, _, decl)| decl).collect();
         ProofApplicationReachability {
             machines,
             calls,
             invocations,
         }
     }
+}
+
+fn index_provider_edges<Declaration: Copy, Calls: ProofApplicationCalls<Declaration>>(
+    provider_edges: &[(Declaration, Declaration)],
+) -> Vec<(Calls::Order, Declaration, Declaration)> {
+    let mut index: Vec<(Calls::Order, Declaration, Declaration)> = provider_edges
+        .iter()
+        .map(|&(requirement, realization)| {
+            (
+                Calls::declaration_order(requirement),
+                requirement,
+                realization,
+            )
+        })
+        .collect();
+    index.sort_by(|left, right| left.0.cmp(&right.0));
+    index
 }
 
 fn invocation_roots<Declaration: Copy>(roots: &[Declaration]) -> Vec<Application<Declaration>> {
