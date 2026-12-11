@@ -2003,6 +2003,52 @@ public machine finish_stream_file_batch_ex(
 ) -> bool
     terminates?
 {
+    let no_entries: [|ptab|::StreamDeclSummary; 0] = [];
+    let no_links: [u16; 0] = [];
+    finish_stream_file_batch_scoped(src, fid, ts, prog, do_term, false, @no_entries[..], @no_links[..], @no_links[..])
+}
+
+public machine finish_indexed_stream_file_batch(
+    src: @[u8],
+    fid: u64,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    do_term: bool,
+    declarations: @|pops|::StreamDeclIndex,
+    index_complete: bool
+) -> bool
+    terminates?
+{
+    let table_end: u64 = match declarations.active != 0 {
+        true -> |arena|::MAX_STREAM_DECLS,
+        false -> 0
+    };
+    finish_stream_file_batch_scoped(
+        src,
+        fid,
+        ts,
+        prog,
+        do_term,
+        !index_complete,
+        @declarations.entries[0..table_end],
+        @declarations.buckets[0..table_end],
+        @declarations.next_chain[0..table_end]
+    )
+}
+
+machine finish_stream_file_batch_scoped(
+    src: @[u8],
+    fid: u64,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    do_term: bool,
+    defer_signature_names: bool,
+    entries: @[|ptab|::StreamDeclSummary],
+    buckets: @[u16],
+    next_chain: @[u16]
+) -> bool
+    terminates?
+{
     |icor|::tag_file_entries(prog, fid, 0, 0);
     transition |ityp|::check_dup_file_imports(src, prog, 0) && index_batch_decls(src, prog, 1) && resolve_layouts_ex(src, prog, true) && |idcl|::resolve_trait_refs_stream(
             src,
@@ -2015,7 +2061,7 @@ public machine finish_stream_file_batch_ex(
             ts,
             prog,
             false
-        )) && |ilay|::resolve_m16_decls(src, prog) {
+        )) && |ilay|::resolve_m16_decls_in_scope(src, prog, defer_signature_names, entries, buckets, next_chain) {
         true -> {
             prog.ok = true;
             true
