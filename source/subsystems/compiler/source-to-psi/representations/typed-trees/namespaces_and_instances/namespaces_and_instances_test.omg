@@ -1,0 +1,178 @@
+// Requirement-based tests for `source/subsystems/compiler/source-to-psi/representations/typed-trees/namespaces_and_instances/`.
+
+use namespaces_and_instances.omg as ni;
+
+public trait NamespacesAndInstancesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_namespace_calls_conformance_rows_and_lifetimes()
+    satisfies NamespacesAndInstancesTests::run
+    crashes? Trap
+    terminates?
+{
+    let empty_calls: [u64; 0] = [];
+    let one_call: [u64; 1] = [100u64];
+    let matched_names: [u64; 1] = [100u64];
+    let bare_name: [u64; 2] = [100u64, 101u64];
+    require_true(!|ni|::verify_namespace_calls_complete(@empty_calls[..], @matched_names[..]));
+    require_true(|ni|::verify_namespace_calls_complete(@one_call[..], @matched_names[..]));
+    require_true(!|ni|::verify_namespace_calls_complete(@one_call[..], @bare_name[..]));
+
+    let rows: [|ni|::ConformanceRowEntry; 3] = [
+        |ni|::ConformanceRowEntry {
+            declaring_trait: 1u32,
+            requirement: 10u32,
+            realization_machine: 100u32,
+            realization_state: 101u32,
+            owns_realization: true
+        },
+        |ni|::ConformanceRowEntry {
+            declaring_trait: 2u32,
+            requirement: 10u32,
+            realization_machine: 200u32,
+            realization_state: 201u32,
+            owns_realization: false
+        },
+        |ni|::ConformanceRowEntry {
+            declaring_trait: 2u32,
+            requirement: 20u32,
+            realization_machine: 300u32,
+            realization_state: 301u32,
+            owns_realization: true
+        }
+    ];
+    let by_trait: |ni|::ConformanceRowLookup = |ni|::select_unique_conformance_row(@rows[..], 2u32, 10u32, true);
+    require_true(by_trait.status == |ni|::ROW_UNIQUE && by_trait.index == 1u64);
+    let ambig: |ni|::ConformanceRowLookup = |ni|::select_unique_conformance_row(@rows[..], 0u32, 10u32, false);
+    require_true(ambig.status == |ni|::ROW_AMBIGUOUS);
+    let missing: |ni|::ConformanceRowLookup = |ni|::select_unique_conformance_row(@rows[..], 1u32, 99u32, true);
+    require_true(missing.status == |ni|::ROW_NONE);
+
+    // Lifetime parameter uniqueness & non-empty check.
+    let good_lts: [u32; 2] = [1u32, 2u32];
+    let dup_lts: [u32; 2] = [2u32, 2u32];
+    let empty_lt: [u32; 2] = [1u32, 0u32];
+    require_true(|ni|::lifetime_parameters_are_valid(@good_lts[..]));
+    require_true(!|ni|::lifetime_parameters_are_valid(@dup_lts[..]));
+    require_true(!|ni|::lifetime_parameters_are_valid(@empty_lt[..]));
+}
+
+machine test_closed_requirement_auth_and_dedup()
+    satisfies NamespacesAndInstancesTests::run
+    crashes? Trap
+    terminates?
+{
+    let good_call: |ni|::ClosedRequirementCallPacket = |ni|::ClosedRequirementCallPacket {
+        instance_valid: true,
+        application_valid: true,
+        prepared_application_valid: true,
+        owners_valid: true,
+        registration_matches_template: true,
+        binding_decl_matches_template: true,
+        has_unsupported_features: false,
+        has_proof_binding: false,
+        all_handles_live: true,
+        scope_matches_owner_and_identity: true,
+        contract_key_present: true,
+        param_count: 2u64,
+        arg_count: 2u64,
+        binding_count: 2u64,
+        prepared_binding_count: 2u64,
+        local_arg_count: 2u64,
+        portable_local_arg_count: 2u64,
+        all_bindings_match_arguments_and_identities: true,
+        same_application: false,
+        cross_application_bindings_match: true
+    };
+    let proof_binding_call: |ni|::ClosedRequirementCallPacket = |ni|::ClosedRequirementCallPacket {
+        instance_valid: true,
+        application_valid: true,
+        prepared_application_valid: true,
+        owners_valid: true,
+        registration_matches_template: true,
+        binding_decl_matches_template: true,
+        has_unsupported_features: false,
+        has_proof_binding: true,
+        all_handles_live: true,
+        scope_matches_owner_and_identity: true,
+        contract_key_present: true,
+        param_count: 2u64,
+        arg_count: 2u64,
+        binding_count: 2u64,
+        prepared_binding_count: 2u64,
+        local_arg_count: 2u64,
+        portable_local_arg_count: 2u64,
+        all_bindings_match_arguments_and_identities: true,
+        same_application: true,
+        cross_application_bindings_match: true
+    };
+    require_true(|ni|::authenticate_closed_requirement_call(good_call));
+    require_true(!|ni|::authenticate_closed_requirement_call(proof_binding_call));
+
+    let existing: [|ni|::ClosedInstanceSummary; 2] = [
+        |ni|::ClosedInstanceSummary {
+            instance_symbol: 50u32,
+            declaring_trait: 1u32,
+            template: 2u32,
+            trait_application_identity: 10u64,
+            portable_trait_application_identity: 11u64,
+            local_arg_count: 1u64,
+            local_arg_hash: 20u64,
+            contract_scope_key: 30u64,
+            bindings_hash: 40u64
+        },
+        |ni|::ClosedInstanceSummary {
+            instance_symbol: 51u32,
+            declaring_trait: 1u32,
+            template: 2u32,
+            trait_application_identity: 10u64,
+            portable_trait_application_identity: 11u64,
+            local_arg_count: 1u64,
+            local_arg_hash: 21u64,
+            contract_scope_key: 30u64,
+            bindings_hash: 41u64
+        }
+    ];
+    let hit_query: |ni|::ClosedInstanceSummary = |ni|::ClosedInstanceSummary {
+        instance_symbol: 0u32,
+        declaring_trait: 1u32,
+        template: 2u32,
+        trait_application_identity: 10u64,
+        portable_trait_application_identity: 11u64,
+        local_arg_count: 1u64,
+        local_arg_hash: 21u64,
+        contract_scope_key: 30u64,
+        bindings_hash: 41u64
+    };
+    let miss_query: |ni|::ClosedInstanceSummary = |ni|::ClosedInstanceSummary {
+        instance_symbol: 0u32,
+        declaring_trait: 1u32,
+        template: 2u32,
+        trait_application_identity: 10u64,
+        portable_trait_application_identity: 11u64,
+        local_arg_count: 1u64,
+        local_arg_hash: 21u64,
+        contract_scope_key: 99u64,
+        bindings_hash: 41u64
+    };
+    require_true(|ni|::find_matching_closed_instance(@existing[..], hit_query) == 51u32);
+    require_true(|ni|::find_matching_closed_instance(@existing[..], miss_query) == |ni|::INVALID_SYM);
+}
