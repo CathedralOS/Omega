@@ -12,7 +12,6 @@ use crate::source_acquisition::git::workspace::{
     GitWorkspaceDeclaration, GitWorkspaceDeclarationLimits,
 };
 use crate::source_acquisition::{LocalSourceLimits, SourceRelativePath, SourceResolveError};
-use std::collections::HashSet;
 
 pub(in crate::source_acquisition::git::resolution) fn open_root(
     inspection: &AuthenticatedGitTreeInspection,
@@ -45,6 +44,29 @@ pub(in crate::source_acquisition::git::resolution) fn open_root(
     ))
 }
 
+fn insert_sorted_unique_str<'a>(seen: &mut Vec<&'a str>, value: &'a str) -> bool {
+    if let Some(&last) = seen.last() {
+        match last.cmp(value) {
+            std::cmp::Ordering::Less => {
+                seen.push(value);
+                return true;
+            }
+            std::cmp::Ordering::Equal => return false,
+            std::cmp::Ordering::Greater => {
+                return match seen[..seen.len() - 1].binary_search(&value) {
+                    Ok(_) => false,
+                    Err(insert_at) => {
+                        seen.insert(insert_at, value);
+                        true
+                    }
+                };
+            }
+        }
+    }
+    seen.push(value);
+    true
+}
+
 pub(in crate::source_acquisition::git::resolution) fn open_members(
     inspection: &AuthenticatedGitTreeInspection,
     executor: &GitExecutor,
@@ -66,13 +88,13 @@ pub(in crate::source_acquisition::git::resolution) fn open_members(
         return Err(too_many_files(maximum_members));
     }
 
-    let mut seen_unsorted: Option<HashSet<&str>> = None;
+    let mut seen_unsorted: Option<Vec<&str>> = None;
     let mut previous_member: Option<&str> = None;
     let mut member_declaration_paths = Vec::with_capacity(member_paths.len());
     for (member_index, member_path) in member_paths.iter().enumerate() {
         let member_str = member_path.as_str();
         if let Some(seen) = &mut seen_unsorted {
-            if !seen.insert(member_str) {
+            if !insert_sorted_unique_str(seen, member_str) {
                 return Err(SourceResolveError::GitTreeInvalid {
                     path: member_str.as_bytes().to_vec(),
                     message: "workspace planner returned one member path more than once".to_owned(),
@@ -89,11 +111,13 @@ pub(in crate::source_acquisition::git::resolution) fn open_members(
                     });
                 }
                 std::cmp::Ordering::Greater => {
-                    let mut seen = HashSet::with_capacity(member_paths.len());
+                    // Prior entries were strictly ascending, so extending directly
+                    // seeds a strictly sorted flat table without re-sorting.
+                    let mut seen = Vec::with_capacity(member_paths.len());
                     for prior in &member_paths[..member_index] {
-                        seen.insert(prior.as_str());
+                        seen.push(prior.as_str());
                     }
-                    if !seen.insert(member_str) {
+                    if !insert_sorted_unique_str(&mut seen, member_str) {
                         return Err(SourceResolveError::GitTreeInvalid {
                             path: member_str.as_bytes().to_vec(),
                             message: "workspace planner returned one member path more than once"

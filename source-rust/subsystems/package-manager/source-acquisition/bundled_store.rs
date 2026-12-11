@@ -15,7 +15,6 @@ use super::tree::filesystem::{IoResultAt, io_error, open_absolute_directory_nofo
 use platform_custody::capability::fs::{
     Dir as CapabilityDirectory, OpenOptions as CapabilityOpenOptions,
 };
-use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -307,8 +306,14 @@ impl PrivateArtifactStoreRoot {
         let Ok(entries) = self.dir.entries() else {
             return 0;
         };
-        let protected_set: Option<HashSet<&str>> =
-            (protected_entries.len() > 4).then(|| protected_entries.iter().copied().collect());
+        let protected_sorted: Option<Vec<&str>> = (protected_entries.len() > 4).then(|| {
+            let mut sorted = protected_entries.to_vec();
+            if !sorted.is_sorted() {
+                sorted.sort_unstable();
+            }
+            sorted.dedup();
+            sorted
+        });
         let mut candidates: Vec<(platform_custody::capability::time::SystemTime, String, u64)> =
             Vec::new();
         let mut total_bytes = 0_u64;
@@ -334,8 +339,8 @@ impl PrivateArtifactStoreRoot {
             };
             let byte_len = metadata.len();
             total_bytes = total_bytes.saturating_add(byte_len);
-            let is_protected = if let Some(protected) = &protected_set {
-                protected.contains(name.as_str())
+            let is_protected = if let Some(protected) = &protected_sorted {
+                protected.binary_search(&name.as_str()).is_ok()
             } else {
                 protected_entries.iter().any(|protected| *protected == name)
             };
