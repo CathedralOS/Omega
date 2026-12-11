@@ -76,6 +76,9 @@ pub(super) fn close(
             facts.extend(contract.facts.handles());
         }
     }
+    if facts.is_empty() {
+        return Ok(Vec::new());
+    }
     let mut formulas = Vec::new();
     // A generic proposition applied as an argument, or inside a formula,
     // is a call naming it (`|relation|::IsMere(same_count::<T>(a, b))`).
@@ -140,16 +143,15 @@ fn select_parts(
     binder_arguments: &[PropositionBinderArgument],
     generated: &mut GeneratedDefinitions,
 ) -> Served<(SymbolHandle, Option<ExpressionHandle>)> {
-    let definition = program
-        .mathematical_definition_by_symbol(proposition)
-        .cloned()
-        .ok_or(unserved(
-            "a generic proposition applied through a parameter has no declaration to copy",
-        ))?;
-    let binders = program
-        .data_type_parameters
-        .span_or_empty(definition.binders)
-        .to_vec();
+    let (definition_symbol, binders_span) = {
+        let definition = program
+            .mathematical_definition_by_symbol(proposition)
+            .ok_or(unserved(
+                "a generic proposition applied through a parameter has no declaration to copy",
+            ))?;
+        (definition.symbol, definition.binders)
+    };
+    let binders = program.data_type_parameters.span_or_empty(binders_span);
     if binders.len() != binder_arguments.len() {
         return Err(Stop::Defect(
             "a proposition application lost its binder arguments",
@@ -180,10 +182,14 @@ fn select_parts(
     if let Some((_, _, instance, formula)) = generated
         .made
         .iter_mut()
-        .find(|(template, at, _, _)| *template == definition.symbol && *at == actuals)
+        .find(|(template, at, _, _)| *template == definition_symbol && *at == actuals)
     {
         return Ok((*instance, formula.take()));
     }
+    let definition = program
+        .mathematical_definition_by_symbol(proposition)
+        .cloned()
+        .expect("mathematical definition checked above");
     let mut name = String::with_capacity(definition.name.as_str().len() + 32);
     name.push_str(definition.name.as_str());
     name.push_str("$specialized$");
@@ -271,6 +277,9 @@ fn close_calls(
             }
         },
     );
+    if calls.is_empty() {
+        return Ok(Vec::new());
+    }
     let mut formulas = Vec::new();
     for (handle, proposition, written) in calls {
         if !program

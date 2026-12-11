@@ -1,0 +1,155 @@
+// Stage 04 trait default argument read ownership and deduplication.
+// Mirrors source-rust/.../04_typed-trees-to-prepared-typed-trees/src/passes/default_arguments.rs.
+
+public const DEFAULT_ABSENT: u32 = 4294967295u32;
+
+public const DEDUP_STATUS_OK: u32 = 0u32;
+public const DEDUP_STATUS_CONFLICTING_MEMBERS: u32 = 1u32;
+
+public data SymbolOwnershipRow [copy] {
+    parent_symbol: u32;
+    has_conformance_realization: bool;
+    is_trait_default: bool;
+    declaring_trait_symbol: u32;
+    requirement_symbol: u32;
+}
+
+public data DefaultMemberMatch [copy] {
+    found: bool;
+    machine_symbol: u32;
+    declaring_trait_symbol: u32;
+    requirement_symbol: u32;
+}
+
+public data DefaultBinderRead [copy] {
+    expression_handle: u32;
+    machine_symbol: u32;
+    declaring_trait_symbol: u32;
+    requirement_symbol: u32;
+    binder_symbol: u32;
+}
+
+public data DefaultReadDeduplicationResult [copy] {
+    status: u32;
+    unique_count: u32;
+}
+
+machine clamp_u64_to_u32(
+    value: u64
+) -> u32 {
+    match value <= 4294967295u64 {
+        true -> value as u32,
+        false -> 4294967295u32
+    }
+}
+
+// Walk parent declarations from `starting_owner` to find the nearest enclosing
+// conformance realization; accept it only if it is a TraitDefault from `declaring_trait_symbol`.
+public machine find_enclosing_default_member(
+    ownership_rows: @[SymbolOwnershipRow],
+    starting_owner: u32,
+    declaring_trait_symbol: u32
+) -> DefaultMemberMatch
+    terminates?
+{
+    walk_parents(ownership_rows, starting_owner, declaring_trait_symbol, 64u32)
+
+    machine no_match(
+    ) -> DefaultMemberMatch {
+        DefaultMemberMatch {
+            found: false,
+            machine_symbol: DEFAULT_ABSENT,
+            declaring_trait_symbol: DEFAULT_ABSENT,
+            requirement_symbol: DEFAULT_ABSENT
+        }
+    }
+
+    machine walk_parents(
+        ownership_rows: @[SymbolOwnershipRow],
+        current_owner: u32,
+        declaring_trait_symbol: u32,
+        remaining_steps: u32
+    ) -> DefaultMemberMatch
+        terminates?
+    {
+        let owner_slot: u64 = current_owner as u64;
+        transition remaining_steps == 0u32 || current_owner == DEFAULT_ABSENT || owner_slot >= ownership_rows.length {
+            true -> no_match(),
+            false -> {
+                let row: SymbolOwnershipRow = ownership_rows[owner_slot];
+                match row.has_conformance_realization {
+                    true ->
+                        match row.is_trait_default && row.declaring_trait_symbol == declaring_trait_symbol {
+                            true ->
+                                DefaultMemberMatch {
+                                    found: true,
+                                    machine_symbol: current_owner,
+                                    declaring_trait_symbol: declaring_trait_symbol,
+                                    requirement_symbol: row.requirement_symbol
+                                },
+                            false -> no_match()
+                        },
+                    false -> walk_parents(ownership_rows, row.parent_symbol, declaring_trait_symbol, remaining_steps - 1u32)
+                }
+            }
+        }
+    }
+}
+
+machine same_default_member(
+    left: DefaultBinderRead,
+    right: DefaultBinderRead
+) -> bool {
+    left.machine_symbol == right.machine_symbol && left.declaring_trait_symbol == right.declaring_trait_symbol && left.requirement_symbol == right.requirement_symbol
+}
+
+// Given `sorted_reads` ordered by `expression_handle`, reject any expression
+// claimed by two different default implementations and compact duplicates into `output_reads`.
+public machine deduplicate_sorted_default_reads(
+    sorted_reads: @[DefaultBinderRead],
+    output_reads: @mutable [DefaultBinderRead]
+) -> DefaultReadDeduplicationResult
+    terminates?
+{
+    transition sorted_reads.length == 0u64 {
+        true -> DefaultReadDeduplicationResult { status: DEDUP_STATUS_OK, unique_count: 0u32 },
+        false -> scan_reads(sorted_reads, 0u64, output_reads, 0u64, false, sorted_reads[0u64])
+    }
+
+    machine scan_reads(
+        sorted_reads: @[DefaultBinderRead],
+        read_index: u64,
+        output_reads: @mutable [DefaultBinderRead],
+        output_count: u64,
+        has_previous: bool,
+        previous_read: DefaultBinderRead
+    ) -> DefaultReadDeduplicationResult
+        terminates?
+    {
+        transition read_index >= sorted_reads.length {
+            true -> DefaultReadDeduplicationResult {
+                    status: DEDUP_STATUS_OK,
+                    unique_count: clamp_u64_to_u32(output_count)
+                },
+            false -> {
+                let current_read: DefaultBinderRead = sorted_reads[read_index];
+                match has_previous && current_read.expression_handle == previous_read.expression_handle {
+                    true ->
+                        match same_default_member(current_read, previous_read) {
+                            false -> DefaultReadDeduplicationResult { status: DEDUP_STATUS_CONFLICTING_MEMBERS, unique_count: 0u32 },
+                            true -> scan_reads(sorted_reads, read_index +% 1u64, output_reads, output_count, true, previous_read)
+                        },
+                    false -> {
+                        transition output_count >= output_reads.length {
+                            true -> scan_reads(sorted_reads, read_index +% 1u64, output_reads, output_count, true, current_read),
+                            false -> {
+                                output_reads[output_count] = current_read;
+                                scan_reads(sorted_reads, read_index +% 1u64, output_reads, output_count +% 1u64, true, current_read)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

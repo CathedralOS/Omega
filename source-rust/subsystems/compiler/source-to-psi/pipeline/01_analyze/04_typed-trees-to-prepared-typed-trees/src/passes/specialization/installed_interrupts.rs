@@ -16,16 +16,16 @@ pub(super) fn prepare_registrar(
     site: Site,
     installer: &Applied,
 ) -> Served<()> {
-    let request = match site.call(program) {
+    let has_request = match site.call(program) {
         Some(StaticArgumentCall::Expression(_, call)) => {
-            call.installed_interrupt_operation.as_ref()
+            call.installed_interrupt_operation.is_some()
         }
-        Some(StaticArgumentCall::Statement(call)) => call.installed_interrupt_operation.as_ref(),
-        None => None,
+        Some(StaticArgumentCall::Statement(call)) => call.installed_interrupt_operation.is_some(),
+        None => false,
     };
-    let Some(request) = request.cloned() else {
+    if !has_request {
         return Ok(());
-    };
+    }
     let declaration = program
         .machine_by_own_or_state_symbol(installer.target)
         .ok_or(unserved(
@@ -40,6 +40,15 @@ pub(super) fn prepare_registrar(
             "interrupt registration does not belong to the sealed installer",
         ));
     }
+    let request = match site.call(program) {
+        Some(StaticArgumentCall::Expression(_, call)) => {
+            call.installed_interrupt_operation.as_ref()
+        }
+        Some(StaticArgumentCall::Statement(call)) => call.installed_interrupt_operation.as_ref(),
+        None => None,
+    }
+    .cloned()
+    .expect("checked installed_interrupt_operation above");
     let caller = program
         .expression_table
         .static_machine_application(installer.application)
@@ -87,7 +96,6 @@ pub(super) fn prepare_registrar(
         ));
     }
     let method_owner = method_owner.symbol;
-    let name = header.name.clone();
     let header_has_binders =
         !header.type_parameters.is_empty() || !header.lifetime_parameters.is_empty();
     let trait_arguments = receiver
@@ -160,6 +168,12 @@ pub(super) fn prepare_registrar(
         }
         prepared.application
     } else {
+        let name = program
+            .trait_machine_signature(target)
+            .ok_or(unserved("interrupt registrar has no original requirement"))?
+            .1
+            .name
+            .clone();
         let application = program.expression_table.retain_static_machine_application(
             target,
             name,
