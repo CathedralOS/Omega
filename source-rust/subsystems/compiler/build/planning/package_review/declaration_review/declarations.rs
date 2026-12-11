@@ -186,9 +186,12 @@ impl<'a> PolicySource<'a> {
             if !symbols.symbols().nodes().is_valid(symbol) {
                 return Err(unavailable("a stale declaration in a public type"));
             }
+            // The signature walk retains value binders used by callback
+            // predicates alongside the declarations referenced by their types.
             if matches!(
                 symbols.get(symbol).kind,
                 symbols::SymbolKind::BuiltinType
+                    | symbols::SymbolKind::Parameter
                     | symbols::SymbolKind::TypeParameter
                     | symbols::SymbolKind::ConformanceParameter
             ) || symbols.fixed_core_declaration_for_symbol(symbol).is_some()
