@@ -1577,6 +1577,20 @@ machine lower_record_length_contract(
     ));
 }
 
+machine lower_nested_recursive_record_transition(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: [u8; 1002] = "data Parsed [copy] { value: u64; }\nmachine parse(source: @[u8]) -> Parsed {\n    scan(source, 0, source.length, 0)\n    machine scan(source: @[u8], position: u64, end: u64, digits: u64) -> Parsed\n        requires position <= end, end <= source.length\n        terminates by end - position\n    {\n        transition position < end {\n            true -> {\n                let byte: u8 = source[position];\n                transition {\n                    byte >= 48 && byte <= 57 -> {\n                        let digit: u64 = (byte - 48) as u64;\n                        transition {\n                            digit == 0 -> scan(source, position + 1, end, digits),\n                            _ -> scan(source, position + 1, end, position)\n                        }\n                    },\n                    _ -> Parsed { value: digits }\n                }\n            },\n            _ -> Parsed { value: digits }\n        }\n    }\n}\nmachine main() {\n    let input: [u8; 2] = \"10\";\n    _ = parse(@input[..]);\n}";
+    require_true(|index|::scan_file(@source[..], ts, prog) && lower_plain(@source[..], prog, mono, 3, ts, ir) && ir.ok);
+}
+
 machine lower_nested_record_actual(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
