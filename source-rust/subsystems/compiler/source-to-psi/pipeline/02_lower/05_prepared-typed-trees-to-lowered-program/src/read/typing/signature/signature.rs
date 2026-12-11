@@ -203,10 +203,13 @@ impl Program<'_> {
             machines.push(Read::Unread);
             functions.push(Read::Unread);
         }
+        let (symbol_to_machine, entered_to_machine) = build_symbol_indices(self);
         let mut converter = Converter {
             program: self,
             bodies,
             satisfactions,
+            symbol_to_machine,
+            entered_to_machine,
             named_definitions: vec![Read::Unread; self.typed.mathematical_definitions().len()],
             named_machine_families: Vec::new(),
             signature: MathematicalSignature::default(),
@@ -711,6 +714,10 @@ struct Converter<'p, 't> {
     program: &'p Program<'t>,
     bodies: &'p IdTable<MachineId, Body>,
     satisfactions: &'p [Satisfaction],
+    /// Sorted `((arena_index, generation), earliest MachineId)` lookup over `program.symbols`.
+    symbol_to_machine: Vec<((u32, u32), MachineId)>,
+    /// Sorted `((arena_index, generation), earliest MachineId)` lookup over `entered_machine(symbol)`.
+    entered_to_machine: Vec<((u32, u32), MachineId)>,
     signature: MathematicalSignature,
     named_definitions: Vec<Read>,
     named_machine_families: Vec<(MachineId, u32)>,
@@ -911,5 +918,75 @@ impl<'p> Converter<'p, '_> {
         self.signature.declarations.push(declaration);
         self.signature.entries.push(SignatureEntry { kind, name });
         position
+    }
+
+    pub(super) fn machine_for_symbol(&self, symbol: SymbolHandle) -> Option<MachineId> {
+        lookup_machine_index(&self.symbol_to_machine, symbol_key(symbol))
+    }
+
+    pub(super) fn machine_for_symbol_or_entered(&self, symbol: SymbolHandle) -> Option<MachineId> {
+        let direct = self.machine_for_symbol(symbol);
+        let by_entered = self
+            .program
+            .entered_machine(symbol)
+            .and_then(|target| lookup_machine_index(&self.entered_to_machine, symbol_key(target)));
+        match (direct, by_entered) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (Some(a), None) | (None, Some(a)) => Some(a),
+            (None, None) => None,
+        }
+    }
+}
+
+#[inline]
+fn symbol_key(symbol: SymbolHandle) -> (u32, u32) {
+    (symbol.arena_index(), symbol.generation())
+}
+
+fn build_symbol_indices(
+    program: &Program<'_>,
+) -> (Vec<((u32, u32), MachineId)>, Vec<((u32, u32), MachineId)>) {
+    let mut symbol_to_machine = Vec::with_capacity(program.symbols.len());
+    let mut entered_to_machine = Vec::new();
+    for (machine, &known) in program.symbols.iter() {
+        symbol_to_machine.push((symbol_key(known), machine));
+        if let Some(target) = program.entered_machine(known) {
+            entered_to_machine.push((symbol_key(target), machine));
+        }
+    }
+    finalize_machine_index(&mut symbol_to_machine);
+    finalize_machine_index(&mut entered_to_machine);
+    (symbol_to_machine, entered_to_machine)
+}
+
+fn finalize_machine_index(rows: &mut Vec<((u32, u32), MachineId)>) {
+    if rows.len() > 1 {
+        rows.sort_unstable_by_key(|&(key, machine)| (key, machine));
+        rows.dedup_by_key(|row| row.0);
+    }
+}
+
+#[inline]
+fn lookup_machine_index(rows: &[((u32, u32), MachineId)], key: (u32, u32)) -> Option<MachineId> {
+    rows.binary_search_by_key(&key, |&(k, _)| k)
+        .ok()
+        .map(|idx| rows[idx].1)
+}
+
+#[cfg(test)]
+mod symbol_index_tests {
+    use super::{finalize_machine_index, lookup_machine_index};
+    use semantic_vocabulary::MachineId;
+
+    #[test]
+    fn machine_index_keeps_earliest_machine_for_duplicate_symbol_keys() {
+        let m1 = MachineId::new(1).unwrap();
+        let m2 = MachineId::new(2).unwrap();
+        let m3 = MachineId::new(3).unwrap();
+        let mut rows = vec![((10, 1), m3), ((5, 0), m2), ((10, 1), m1)];
+        finalize_machine_index(&mut rows);
+        assert_eq!(lookup_machine_index(&rows, (10, 1)), Some(m1));
+        assert_eq!(lookup_machine_index(&rows, (5, 0)), Some(m2));
+        assert_eq!(lookup_machine_index(&rows, (99, 0)), None);
     }
 }

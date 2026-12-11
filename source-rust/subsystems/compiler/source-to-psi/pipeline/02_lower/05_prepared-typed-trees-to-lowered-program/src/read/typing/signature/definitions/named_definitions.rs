@@ -645,12 +645,7 @@ impl Converter<'_, '_> {
         symbol: SymbolHandle,
         arguments: &[StaticMachineArgument],
     ) -> Checked<TermHandle> {
-        let entered = self.program.entered_machine(symbol);
-        if let Some((machine, _)) = self.program.symbols.iter().find(|(_, known)| {
-            **known == symbol
-                || entered
-                    .is_some_and(|target| self.program.entered_machine(**known) == Some(target))
-        }) {
+        if let Some(machine) = self.machine_for_symbol_or_entered(symbol) {
             if arguments.is_empty() {
                 let entry = self.function(machine)?;
                 return Ok(self.constant(entry));
