@@ -19,15 +19,13 @@ public trait OptSelTests {
     machine run(
         bufs: @mutable OptSelTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data OptSelTestFn = machine(bufs: @mutable OptSelTestBufs) crashes? Trap terminates?;
+public data OptSelTestFn = machine(bufs: @mutable OptSelTestBufs) crashes? Trap;
 
 public machine with_opt_sel_bufs<const Test: OptSelTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: OptSelTestBufs;
     Test(@mutable bufs);
@@ -54,23 +52,21 @@ machine require_true(
 machine digest_eq(
     a: [u8; 32],
     b: [u8; 32]
-) -> bool
-    terminates?
-{
+) -> bool {
     loop_eq(a, b, 0u64)
 
     machine loop_eq(
         a: [u8; 32],
         b: [u8; 32],
-        i: u64
+        byte_index: u64
     ) -> bool
-        requires i <= 32u64
-        terminates?
+        requires byte_index <= 32u64
+        terminates by 32u64 - byte_index
     {
-        transition i < 32u64 {
+        transition byte_index < 32u64 {
             true ->
-                match a[i] == b[i] {
-                    true -> loop_eq(a, b, i + 1u64),
+                match a[byte_index] == b[byte_index] {
+                    true -> loop_eq(a, b, byte_index + 1u64),
                     _ -> false
                 },
             _ -> true
@@ -81,9 +77,7 @@ machine digest_eq(
 machine tags_eq(
     a: @[u8],
     b: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     match a.length == b.length {
         true -> loop_eq(a, b, 0u64),
         _ -> false
@@ -92,15 +86,15 @@ machine tags_eq(
     machine loop_eq(
         a: @[u8],
         b: @[u8],
-        i: u64
+        byte_index: u64
     ) -> bool
-        requires i <= a.length && a.length == b.length
-        terminates?
+        requires byte_index <= a.length && a.length == b.length
+        terminates by a.length - byte_index
     {
-        transition i < a.length {
+        transition byte_index < a.length {
             true ->
-                match a[i] == b[i] {
-                    true -> loop_eq(a, b, i + 1u64),
+                match a[byte_index] == b[byte_index] {
+                    true -> loop_eq(a, b, byte_index + 1u64),
                     _ -> false
                 },
             _ -> true
@@ -114,7 +108,6 @@ public machine test_psi_selections_codec_and_errors(
 )
     satisfies OptSelTests::run
     crashes? Trap
-    terminates?
 {
     // Empty round-trip.
     let empty: |psi|::PsiOptimizationSelections = |psi|::psi_selections_empty();
@@ -199,7 +192,6 @@ public machine test_authoritative_vocabulary(
 )
     satisfies OptSelTests::run
     crashes? Trap
-    terminates?
 {
     check_all(bufs, 1u8);
     let bad_name: [u8; 17] = "CopyPropagationV2";
@@ -211,7 +203,7 @@ public machine test_authoritative_vocabulary(
     )
         requires tag >= 1u8 && tag <= 61u8
         crashes? Trap
-        terminates?
+        terminates by 61u8 - tag
     {
         transition tag <= 60u8 {
             true -> {
@@ -247,7 +239,6 @@ public machine test_catalog_order_duplicates_and_identity(
 )
     satisfies OptSelTests::run
     crashes? Trap
-    terminates?
 {
     let unsorted: [u8; 11] = [
         |cat|::OPT_SHARED_ENTRY_FIXED_VIEW_COPY_AFTER_COMPARE_BEFORE_BRANCH,
@@ -317,7 +308,6 @@ public machine test_phase_psi_and_post_terminal_projections(
 )
     satisfies OptSelTests::run
     crashes? Trap
-    terminates?
 {
     let input: [u8; 12] = [
         |cat|::OPT_SHARED_ENTRY_FIXED_VIEW_COPY_AFTER_COMPARE_BEFORE_BRANCH,
@@ -397,7 +387,7 @@ public machine test_phase_psi_and_post_terminal_projections(
     )
         requires tag >= 1u8 && tag <= 61u8
         crashes? Trap
-        terminates?
+        terminates by 61u8 - tag
     {
         transition tag <= 60u8 {
             true -> {
