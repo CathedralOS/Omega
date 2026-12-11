@@ -1,0 +1,8 @@
+use source_selections_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage08_source_selections" };
+    _ = builder.tests.group::<|source_selections_test|::Stage08SourceSelectionsTests::run>();
+}

@@ -106,6 +106,7 @@ impl<'source> RequirementSelections<'source> {
 pub(super) struct Questions<'source> {
     source: SelectionSourceView<'source>,
     module: &'source TerminalModule,
+    generated_accessors: arena::IdSet<semantic_vocabulary::BoundaryMachineId>,
     declarations: Declarations<'source>,
     exact_toolchain_sources:
         std::cell::OnceCell<Result<Vec<(source_text::SourceId, [u8; 32])>, String>>,
@@ -126,12 +127,15 @@ impl<'source> Questions<'source> {
     ) -> Result<Self, Diagnostic> {
         let requirements =
             RequirementSelections::from_elaboration(&source.elaboration().selections)?;
+        let generated_accessors = crate::provider_supply::generated_accessor_boundaries(module);
+        let declarations = Declarations::new(source, module, &generated_accessors)?;
         let mut calls_by_site: Vec<_> = source.correspondence().calls.iter().collect();
         calls_by_site.sort_unstable_by_key(|call| (call.machine, call.site));
         Ok(Self {
             source,
             module,
-            declarations: Declarations::new(source, module)?,
+            generated_accessors,
+            declarations,
             exact_toolchain_sources: Default::default(),
             operation_records: Default::default(),
             output: SelectionQuestions::default(),
@@ -944,10 +948,7 @@ impl<'source> Questions<'source> {
                         if !matches!(
                             call.callee,
                             TargetMachineCallable::Boundary(boundary)
-                                if crate::provider_supply::is_generated_accessor_boundary(
-                                    self.module,
-                                    boundary,
-                                )
+                                if self.generated_accessors.contains(boundary)
                         ) {
                             self.retain_invocation(
                                 machine.id,
@@ -1138,7 +1139,7 @@ impl<'source> Questions<'source> {
             }
         }
         for (boundary, symbol) in elaboration.boundaries.iter() {
-            if crate::provider_supply::is_generated_accessor_boundary(self.module, boundary) {
+            if self.generated_accessors.contains(boundary) {
                 continue;
             }
             let owner = elaboration.boundary_owners.get(boundary).copied();

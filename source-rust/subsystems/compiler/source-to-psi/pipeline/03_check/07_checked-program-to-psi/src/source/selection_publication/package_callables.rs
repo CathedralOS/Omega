@@ -58,6 +58,7 @@ pub(super) fn retain_bindings(
     }
     // A repack applies a fresh receiving signature, distinct from the projected
     // source signature. Its own checked substitutions identify the captured types.
+    let mut callable_field_types = Vec::new();
     for (_, expression) in typed.expression_table.expression_entries() {
         let ExpressionNode::StructLiteral(literal) = expression else {
             continue;
@@ -65,12 +66,24 @@ pub(super) fn retain_bindings(
         let Some(package) = &literal.package else {
             continue;
         };
+        callable_field_types.clear();
+        for field in &package.fields {
+            if matches!(
+                typed.type_reference_table.type_reference(field.ty),
+                TypeReferenceNode::Callable { .. }
+            ) {
+                callable_field_types.push(field.ty);
+            }
+        }
+        if callable_field_types.is_empty() {
+            continue;
+        }
         for &substitution in &package.witnesses {
             for symbol in type_reference_inputs(typed, substitution).symbols {
                 if let Some(owners) = states.get(&symbol) {
                     for &state in owners {
-                        for field in &package.fields {
-                            retain(field.ty, state, symbol)?;
+                        for &field_type in &callable_field_types {
+                            retain(field_type, state, symbol)?;
                         }
                     }
                 }
