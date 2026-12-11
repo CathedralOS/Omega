@@ -97,7 +97,6 @@ fn derive_frame_layout(
         {
             return Err(TargetFrameLayoutError::FunctionRosterMismatch);
         }
-        let calls = contains_call(machine_function);
         let demand = &demands.functions[index];
         let callee_save_slots = storage_function
             .slots
@@ -115,8 +114,8 @@ fn derive_frame_layout(
             requirement_plan.abi,
             policy,
             machine_function.machine,
-            calls,
-            body_writes_link_register(environment, machine_function)?,
+            demand.contains_call,
+            demand.writes_link_register,
             &machine_function.outgoing_arguments,
             &machine_function.local_storage_slots,
             &demand.local_overlays,

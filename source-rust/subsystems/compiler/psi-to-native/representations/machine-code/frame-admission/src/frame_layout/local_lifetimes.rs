@@ -366,7 +366,11 @@ fn color(slots: &[SelectedLocalStorageSlot], spans: &[Lifetime]) -> Vec<Option<u
             groups.push(vec![i]);
         }
     }
-    backing
+    if groups.iter().all(|group| group.len() == 1) {
+        Vec::new()
+    } else {
+        backing
+    }
 }
 
 #[cfg(test)]
@@ -410,6 +414,36 @@ mod tests {
         let b = span(&[(2, 4, 0, 8, true)], &cfg);
         assert!(!a.pinned);
         assert!(!a.disjoint(&b));
+    }
+
+    #[test]
+    fn shared_storage_checks_all_members_geometry_and_pinned_homes() {
+        use selected_instructions::{
+            LocalStorageSlotId, SelectedLocalStorageSlot, VirtualRegisterId,
+        };
+        let slots: Vec<_> = [(384, 16), (16, 8), (32, 8), (512, 16), (8, 32), (8, 8)]
+            .into_iter()
+            .enumerate()
+            .map(|(i, (byte_size, alignment))| SelectedLocalStorageSlot {
+                id: LocalStorageSlotId::Spill {
+                    register: VirtualRegisterId(i as u32),
+                },
+                byte_size,
+                alignment,
+            })
+            .collect();
+        let mut lives: Vec<_> = [(0, 1), (3, 5), (4, 6), (7, 8), (9, 10), (11, 12)]
+            .into_iter()
+            .map(|range| Lifetime {
+                occupied: vec![range],
+                ..Default::default()
+            })
+            .collect();
+        lives[5].pinned = true;
+        assert_eq!(
+            super::color(&slots, &lives),
+            vec![None, Some(0), None, None, None, None]
+        );
     }
 
     #[test]
