@@ -223,12 +223,12 @@ pub fn index_unit_bitmask_reusing<'source>(
     let fast_scan_result = scan_bitmask_into_buf_aarch64(source, &mut starts_masks);
     #[cfg(not(all(target_arch = "aarch64", target_endian = "little")))]
     let fast_scan_result = scan_bitmask_chunks(source, |chunk_index, mask| {
-        simd::write_uninit_u64(&mut starts_masks, chunk_index, mask);
+        simd::write_reserved_mask_slot(&mut starts_masks, chunk_index, mask);
     });
 
     let scan_result = match fast_scan_result {
         Ok(None) => scan_split_radix_chunks(source, |chunk_index, mask| {
-            simd::write_uninit_u64(&mut starts_masks, chunk_index, mask);
+            simd::write_reserved_mask_slot(&mut starts_masks, chunk_index, mask);
         }),
         Ok(Some(count)) => Ok(count),
         Err(error) => Err(error),
@@ -236,7 +236,7 @@ pub fn index_unit_bitmask_reusing<'source>(
 
     match scan_result {
         Ok(token_count) => {
-            simd::set_len_u64(&mut starts_masks, chunk_count);
+            simd::set_initialized_mask_count(&mut starts_masks, chunk_count);
             Ok(BitmaskTokenIndex {
                 source,
                 starts_masks,
@@ -340,7 +340,7 @@ fn scan_bitmask_into_buf_aarch64(
     while state.chunk_idx < full_chunks {
         // Skip any chunks completely covered by a multi-chunk `/*...*/` block comment or string.
         while state.chunk_idx < full_chunks && pending_end >= (state.chunk_idx + 1) * 64 {
-            simd::write_uninit_u64(starts_masks, state.chunk_idx, 0);
+            simd::write_reserved_mask_slot(starts_masks, state.chunk_idx, 0);
             state.previous_byte_class = 0;
             state.prev_byte = 0;
             state.chunk_idx += 1;
@@ -410,7 +410,7 @@ fn scan_bitmask_into_buf_aarch64(
         }
 
         if pending_end >= chunk_end {
-            simd::write_uninit_u64(starts_masks, chunk_idx, 0);
+            simd::write_reserved_mask_slot(starts_masks, chunk_idx, 0);
             state.previous_byte_class = 0;
             state.prev_byte = 0;
             state.chunk_idx += 1;
@@ -456,7 +456,7 @@ fn scan_bitmask_into_buf_aarch64(
         if m.has_digit && has_split_radix_in_chunk(source, chunk_start, starts) {
             return Ok(None);
         }
-        simd::write_uninit_u64(starts_masks, chunk_idx, starts);
+        simd::write_reserved_mask_slot(starts_masks, chunk_idx, starts);
         state.token_count += starts.count_ones() as usize;
         if (next_whitespace_carry
             | next_identifier_continuation_carry
@@ -518,7 +518,7 @@ fn scan_bitmask_into_buf_aarch64(
             &mut pending_end,
         )?;
         state.token_count += starts.count_ones() as usize;
-        simd::write_uninit_u64(starts_masks, full_chunks, starts);
+        simd::write_reserved_mask_slot(starts_masks, full_chunks, starts);
     }
 
     Ok(Some(state.token_count))

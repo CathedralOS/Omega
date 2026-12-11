@@ -418,26 +418,26 @@ pub(crate) fn classify_chunk64_sol(chunk: &[u8; 64]) -> SolChunkMasks {
     }
 }
 
-/// Writes `mask` to `out[idx]` without zero-initializing `out` beforehand; caller must have
-/// reserved at least `idx + 1` capacity and will call `set_len(total_chunks)` after all chunks
+/// Writes `mask` to `mask_storage[mask_index]` without zero-initializing `mask_storage` beforehand; caller must have
+/// reserved at least `mask_index + 1` capacity and will call `set_len(total_chunks)` after all chunks
 /// are written.
 #[inline(always)]
-pub(crate) fn write_uninit_u64(out: &mut Vec<u64>, idx: usize, val: u64) {
-    debug_assert!(idx < out.capacity());
-    // SAFETY: Caller reserved `num_chunks` capacity before the loop and writes every `0..num_chunks`
-    // before calling `set_len_u64`.
+pub(crate) fn write_reserved_mask_slot(mask_storage: &mut Vec<u64>, mask_index: usize, mask: u64) {
+    debug_assert!(mask_index < mask_storage.capacity());
+    // SAFETY: Caller reserved `chunk_count` capacity before the loop and writes every `0..chunk_count`
+    // before calling `set_initialized_mask_count`.
     unsafe {
-        *out.as_mut_ptr().add(idx) = val;
+        *mask_storage.as_mut_ptr().add(mask_index) = mask;
     }
 }
 
-/// Finalizes the length of a `Vec<u64>` populated via [`write_uninit_u64`].
+/// Finalizes the length of a `Vec<u64>` populated via [`write_reserved_mask_slot`].
 #[inline(always)]
-pub(crate) fn set_len_u64(out: &mut Vec<u64>, len: usize) {
-    debug_assert!(len <= out.capacity());
-    // SAFETY: Caller wrote all `0..len` slots via `write_uninit_u64`.
+pub(crate) fn set_initialized_mask_count(mask_storage: &mut Vec<u64>, mask_count: usize) {
+    debug_assert!(mask_count <= mask_storage.capacity());
+    // SAFETY: Caller wrote all `0..mask_count` slots via `write_reserved_mask_slot`.
     unsafe {
-        out.set_len(len);
+        mask_storage.set_len(mask_count);
     }
 }
 
@@ -482,22 +482,22 @@ pub(crate) fn prefix_xor_u64(mask: u64) -> u64 {
 
 /// Branchless `simdjson` escaped-character detector for a 64-byte chunk (~8 GPR ops, 0 branches).
 ///
-/// Given `bs_mask` (bitmask of `'\\'` bytes) and `prev_escaped` (`0` or `1`, whether byte 63 of
+/// Given `backslash_mask` (bitmask of `'\\'` bytes) and `escape_carry` (`0` or `1`, whether byte 63 of
 /// the previous chunk was an unescaped `'\\'`), returns a 64-bit mask where bit `i` is `1` iff
 /// byte `i` is escaped by an immediately preceding odd run of backslashes, and updates
-/// `prev_escaped` for the next chunk.
+/// `escape_carry` for the next chunk.
 #[cfg(any(test, all(target_arch = "aarch64", target_endian = "little")))]
 #[inline(always)]
-pub(crate) fn find_escaped(bs_mask: u64, prev_escaped: &mut u64) -> u64 {
+pub(crate) fn find_escaped(backslash_mask: u64, escape_carry: &mut u64) -> u64 {
     const EVEN_BITS: u64 = 0x5555_5555_5555_5555;
-    let prev = *prev_escaped;
-    let bs = bs_mask & !prev;
-    let follows_escape = (bs << 1) | prev;
-    let odd_seq_start = bs & !EVEN_BITS & !follows_escape;
-    let (seq_even_start, overflow) = odd_seq_start.overflowing_add(bs);
-    let invert_mask = seq_even_start << 1;
+    let incoming_escape = *escape_carry;
+    let unescaped_backslashes = backslash_mask & !incoming_escape;
+    let follows_escape = (unescaped_backslashes << 1) | incoming_escape;
+    let odd_run_starts = unescaped_backslashes & !EVEN_BITS & !follows_escape;
+    let (even_run_starts, outgoing_escape) = odd_run_starts.overflowing_add(unescaped_backslashes);
+    let invert_mask = even_run_starts << 1;
     let escaped = (EVEN_BITS ^ invert_mask) & follows_escape;
-    *prev_escaped = overflow as u64;
+    *escape_carry = outgoing_escape as u64;
     escaped
 }
 
