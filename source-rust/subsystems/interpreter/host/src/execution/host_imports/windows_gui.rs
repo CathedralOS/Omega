@@ -45,68 +45,35 @@ enum WindowsGuiOp {
 
 impl WindowsGuiOp {
     fn select(locator: &NormalizedForeignLocator) -> Option<Self> {
-        let target = locator.target();
         if !matches!(
-            target,
+            locator.target(),
             TargetProfile::WindowsX64 | TargetProfile::WindowsArm64
         ) {
             return None;
         }
-        const TABLE: &[(&[u8], &[u8], WindowsGuiOp)] = &[
-            (
-                b"user32.dll",
-                b"CreateWindowExA",
-                WindowsGuiOp::CreateWindowExA,
-            ),
-            (
-                b"user32.dll",
-                b"GetForegroundWindow",
-                WindowsGuiOp::GetForegroundWindow,
-            ),
-            (b"user32.dll", b"IsWindow", WindowsGuiOp::IsWindow),
-            (b"user32.dll", b"DestroyWindow", WindowsGuiOp::DestroyWindow),
-            (b"user32.dll", b"PeekMessageA", WindowsGuiOp::PeekMessageA),
-            (
-                b"user32.dll",
-                b"TranslateMessage",
-                WindowsGuiOp::TranslateMessage,
-            ),
-            (
-                b"user32.dll",
-                b"DispatchMessageA",
-                WindowsGuiOp::DispatchMessageA,
-            ),
-            (
-                b"user32.dll",
-                b"GetAsyncKeyState",
-                WindowsGuiOp::GetAsyncKeyState,
-            ),
-            (
-                b"user32.dll",
-                b"AdjustWindowRectEx",
-                WindowsGuiOp::AdjustWindowRectEx,
-            ),
-            (b"user32.dll", b"GetDC", WindowsGuiOp::GetDC),
-            (b"user32.dll", b"ReleaseDC", WindowsGuiOp::ReleaseDC),
-            (b"user32.dll", b"GetClientRect", WindowsGuiOp::GetClientRect),
-            (b"gdi32.dll", b"StretchDIBits", WindowsGuiOp::StretchDIBits),
-        ];
-        for &(library, export, op) in TABLE {
-            let offered = target::normalize_foreign_locator(
-                ForeignLocatorCandidate::PeByName {
-                    library: library.to_vec(),
-                    export: export.to_vec(),
-                },
-                target,
-            )
-            .ok()?;
-            if &offered == locator {
-                return Some(op);
-            }
+        let ForeignLocatorCandidate::PeByName { library, export } = locator.locator() else {
+            return None;
+        };
+        match (library.as_slice(), export.as_slice()) {
+            (b"user32.dll", b"CreateWindowExA") => Some(Self::CreateWindowExA),
+            (b"user32.dll", b"GetForegroundWindow") => Some(Self::GetForegroundWindow),
+            (b"user32.dll", b"IsWindow") => Some(Self::IsWindow),
+            (b"user32.dll", b"DestroyWindow") => Some(Self::DestroyWindow),
+            (b"user32.dll", b"PeekMessageA") => Some(Self::PeekMessageA),
+            (b"user32.dll", b"TranslateMessage") => Some(Self::TranslateMessage),
+            (b"user32.dll", b"DispatchMessageA") => Some(Self::DispatchMessageA),
+            (b"user32.dll", b"GetAsyncKeyState") => Some(Self::GetAsyncKeyState),
+            (b"user32.dll", b"AdjustWindowRectEx") => Some(Self::AdjustWindowRectEx),
+            (b"user32.dll", b"GetDC") => Some(Self::GetDC),
+            (b"user32.dll", b"ReleaseDC") => Some(Self::ReleaseDC),
+            (b"user32.dll", b"GetClientRect") => Some(Self::GetClientRect),
+            (b"gdi32.dll", b"StretchDIBits") => Some(Self::StretchDIBits),
+            _ => None,
         }
-        None
     }
 }
+
+const GUI_STORAGE_ARGUMENT_INDICES: [usize; 2] = [0, 1];
 
 pub(super) struct WindowsGuiImport {
     signature: TerminalImportSignature,
@@ -114,7 +81,7 @@ pub(super) struct WindowsGuiImport {
     op: WindowsGuiOp,
     #[cfg_attr(not(windows), allow(dead_code))]
     layouts: Vec<NativeBorrowedStorageLayout>,
-    aggregate_arguments: Vec<usize>,
+    aggregate_arguments: &'static [usize],
 }
 
 fn int_type(sign: IntegerSign, bits: u16) -> Result<ScalarType, TerminalRuntimeError> {
@@ -172,7 +139,6 @@ impl WindowsGuiImport {
         let u64_t = int_type(IntegerSign::Unsigned, 64)?;
         let i64_t = int_type(IntegerSign::Signed, 64)?;
 
-        let signature = TerminalImportSignature::from(declaration);
         let mismatch = || {
             TerminalRuntimeError::missing(
                 "runtime-windows-gui",
@@ -187,7 +153,7 @@ impl WindowsGuiImport {
                               exact_bytes: Option<u64>,
                               layouts: &mut Vec<NativeBorrowedStorageLayout>|
          -> Result<(), TerminalRuntimeError> {
-            let formal = signature
+            let formal = declaration
                 .structural_parameters
                 .get(idx)
                 .ok_or_else(mismatch)?;
@@ -207,12 +173,12 @@ impl WindowsGuiImport {
 
         match op {
             WindowsGuiOp::CreateWindowExA => {
-                if signature.scalar_parameters
+                if declaration.scalar_parameters
                     != [
                         u32_t, u32_t, i32_t, i32_t, i32_t, i32_t, u64_t, u64_t, u64_t, u64_t,
                     ]
-                    || signature.structural_parameters.len() != 2
-                    || signature.result != BoundaryMachineResult::Scalar(u64_t.into())
+                    || declaration.structural_parameters.len() != 2
+                    || declaration.result != BoundaryMachineResult::Scalar(u64_t.into())
                 {
                     return Err(mismatch());
                 }
@@ -220,25 +186,25 @@ impl WindowsGuiImport {
                 require_layout(1, StructuralAccess::SharedBorrow, 1, None, &mut layouts)?;
             }
             WindowsGuiOp::GetForegroundWindow => {
-                if !signature.scalar_parameters.is_empty()
-                    || !signature.structural_parameters.is_empty()
-                    || signature.result != BoundaryMachineResult::Scalar(u64_t.into())
+                if !declaration.scalar_parameters.is_empty()
+                    || !declaration.structural_parameters.is_empty()
+                    || declaration.result != BoundaryMachineResult::Scalar(u64_t.into())
                 {
                     return Err(mismatch());
                 }
             }
             WindowsGuiOp::IsWindow | WindowsGuiOp::DestroyWindow => {
-                if signature.scalar_parameters != [u64_t]
-                    || !signature.structural_parameters.is_empty()
-                    || signature.result != BoundaryMachineResult::Scalar(i32_t.into())
+                if declaration.scalar_parameters != [u64_t]
+                    || !declaration.structural_parameters.is_empty()
+                    || declaration.result != BoundaryMachineResult::Scalar(i32_t.into())
                 {
                     return Err(mismatch());
                 }
             }
             WindowsGuiOp::PeekMessageA => {
-                if signature.scalar_parameters != [u64_t, u32_t, u32_t, u32_t]
-                    || signature.structural_parameters.len() != 1
-                    || signature.result != BoundaryMachineResult::Scalar(i32_t.into())
+                if declaration.scalar_parameters != [u64_t, u32_t, u32_t, u32_t]
+                    || declaration.structural_parameters.len() != 1
+                    || declaration.result != BoundaryMachineResult::Scalar(i32_t.into())
                 {
                     return Err(mismatch());
                 }
@@ -251,9 +217,9 @@ impl WindowsGuiImport {
                 )?;
             }
             WindowsGuiOp::TranslateMessage => {
-                if !signature.scalar_parameters.is_empty()
-                    || signature.structural_parameters.len() != 1
-                    || signature.result != BoundaryMachineResult::Scalar(i32_t.into())
+                if !declaration.scalar_parameters.is_empty()
+                    || declaration.structural_parameters.len() != 1
+                    || declaration.result != BoundaryMachineResult::Scalar(i32_t.into())
                 {
                     return Err(mismatch());
                 }
@@ -266,9 +232,9 @@ impl WindowsGuiImport {
                 )?;
             }
             WindowsGuiOp::DispatchMessageA => {
-                if !signature.scalar_parameters.is_empty()
-                    || signature.structural_parameters.len() != 1
-                    || signature.result != BoundaryMachineResult::Scalar(i64_t.into())
+                if !declaration.scalar_parameters.is_empty()
+                    || declaration.structural_parameters.len() != 1
+                    || declaration.result != BoundaryMachineResult::Scalar(i64_t.into())
                 {
                     return Err(mismatch());
                 }
@@ -281,17 +247,17 @@ impl WindowsGuiImport {
                 )?;
             }
             WindowsGuiOp::GetAsyncKeyState => {
-                if signature.scalar_parameters != [u32_t]
-                    || !signature.structural_parameters.is_empty()
-                    || signature.result != BoundaryMachineResult::Scalar(i32_t.into())
+                if declaration.scalar_parameters != [u32_t]
+                    || !declaration.structural_parameters.is_empty()
+                    || declaration.result != BoundaryMachineResult::Scalar(i32_t.into())
                 {
                     return Err(mismatch());
                 }
             }
             WindowsGuiOp::AdjustWindowRectEx => {
-                if signature.scalar_parameters != [u32_t, i32_t, u32_t]
-                    || signature.structural_parameters.len() != 1
-                    || signature.result != BoundaryMachineResult::Scalar(i32_t.into())
+                if declaration.scalar_parameters != [u32_t, i32_t, u32_t]
+                    || declaration.structural_parameters.len() != 1
+                    || declaration.result != BoundaryMachineResult::Scalar(i32_t.into())
                 {
                     return Err(mismatch());
                 }
@@ -304,25 +270,25 @@ impl WindowsGuiImport {
                 )?;
             }
             WindowsGuiOp::GetDC => {
-                if signature.scalar_parameters != [u64_t]
-                    || !signature.structural_parameters.is_empty()
-                    || signature.result != BoundaryMachineResult::Scalar(u64_t.into())
+                if declaration.scalar_parameters != [u64_t]
+                    || !declaration.structural_parameters.is_empty()
+                    || declaration.result != BoundaryMachineResult::Scalar(u64_t.into())
                 {
                     return Err(mismatch());
                 }
             }
             WindowsGuiOp::ReleaseDC => {
-                if signature.scalar_parameters != [u64_t, u64_t]
-                    || !signature.structural_parameters.is_empty()
-                    || signature.result != BoundaryMachineResult::Scalar(i32_t.into())
+                if declaration.scalar_parameters != [u64_t, u64_t]
+                    || !declaration.structural_parameters.is_empty()
+                    || declaration.result != BoundaryMachineResult::Scalar(i32_t.into())
                 {
                     return Err(mismatch());
                 }
             }
             WindowsGuiOp::GetClientRect => {
-                if signature.scalar_parameters != [u64_t]
-                    || signature.structural_parameters.len() != 1
-                    || signature.result != BoundaryMachineResult::Scalar(i32_t.into())
+                if declaration.scalar_parameters != [u64_t]
+                    || declaration.structural_parameters.len() != 1
+                    || declaration.result != BoundaryMachineResult::Scalar(i32_t.into())
                 {
                     return Err(mismatch());
                 }
@@ -335,12 +301,12 @@ impl WindowsGuiImport {
                 )?;
             }
             WindowsGuiOp::StretchDIBits => {
-                if signature.scalar_parameters
+                if declaration.scalar_parameters
                     != [
                         u64_t, i32_t, i32_t, i32_t, i32_t, i32_t, i32_t, i32_t, i32_t, u32_t, u32_t,
                     ]
-                    || signature.structural_parameters.len() != 2
-                    || signature.result != BoundaryMachineResult::Scalar(i32_t.into())
+                    || declaration.structural_parameters.len() != 2
+                    || declaration.result != BoundaryMachineResult::Scalar(i32_t.into())
                 {
                     return Err(mismatch());
                 }
@@ -350,7 +316,8 @@ impl WindowsGuiImport {
             }
         }
 
-        let aggregate_arguments = (0..layouts.len()).collect();
+        let signature = TerminalImportSignature::from(declaration);
+        let aggregate_arguments = &GUI_STORAGE_ARGUMENT_INDICES[..layouts.len()];
         Ok(Some(Self {
             signature,
             op,
@@ -473,7 +440,7 @@ impl TerminalEffectHandler for WindowsGuiImport {
     ) -> terminal_interpreter::TerminalCallStorageRequirements<'_> {
         terminal_interpreter::TerminalCallStorageRequirements {
             original: false,
-            arguments: &self.aggregate_arguments,
+            arguments: self.aggregate_arguments,
         }
     }
 

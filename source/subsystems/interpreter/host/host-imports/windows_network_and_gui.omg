@@ -1,0 +1,580 @@
+// Ported from:
+//   - source-rust/subsystems/interpreter/host/src/execution/host_imports/windows_network.rs
+//   - source-rust/subsystems/interpreter/host/src/execution/host_imports/windows_gui.rs
+//
+// Windows Winsock2 (ws2_32.dll) and Win32 GUI (user32.dll / gdi32.dll) PE export
+// selection, exact ABI contract verification, and borrowed structural storage
+// byte-size / access validation.
+
+public const WINDOWS_NET_OP_NONE: u8 = 0u8;
+public const WINDOWS_NET_OP_WSA_STARTUP: u8 = 1u8;
+public const WINDOWS_NET_OP_WSA_CLEANUP: u8 = 2u8;
+public const WINDOWS_NET_OP_WSA_GET_LAST_ERROR: u8 = 3u8;
+public const WINDOWS_NET_OP_SOCKET: u8 = 4u8;
+public const WINDOWS_NET_OP_CONNECT: u8 = 5u8;
+public const WINDOWS_NET_OP_BIND: u8 = 6u8;
+public const WINDOWS_NET_OP_LISTEN: u8 = 7u8;
+public const WINDOWS_NET_OP_ACCEPT: u8 = 8u8;
+public const WINDOWS_NET_OP_GETSOCKNAME: u8 = 9u8;
+public const WINDOWS_NET_OP_SETSOCKOPT: u8 = 10u8;
+public const WINDOWS_NET_OP_SEND: u8 = 11u8;
+public const WINDOWS_NET_OP_RECV: u8 = 12u8;
+public const WINDOWS_NET_OP_SENDTO: u8 = 13u8;
+public const WINDOWS_NET_OP_RECVFROM: u8 = 14u8;
+public const WINDOWS_NET_OP_SHUTDOWN: u8 = 15u8;
+public const WINDOWS_NET_OP_CLOSESOCKET: u8 = 16u8;
+
+public const WINDOWS_GUI_OP_NONE: u8 = 0u8;
+public const WINDOWS_GUI_OP_CREATE_WINDOW_EX_A: u8 = 1u8;
+public const WINDOWS_GUI_OP_GET_FOREGROUND_WINDOW: u8 = 2u8;
+public const WINDOWS_GUI_OP_IS_WINDOW: u8 = 3u8;
+public const WINDOWS_GUI_OP_DESTROY_WINDOW: u8 = 4u8;
+public const WINDOWS_GUI_OP_PEEK_MESSAGE_A: u8 = 5u8;
+public const WINDOWS_GUI_OP_TRANSLATE_MESSAGE: u8 = 6u8;
+public const WINDOWS_GUI_OP_DISPATCH_MESSAGE_A: u8 = 7u8;
+public const WINDOWS_GUI_OP_GET_ASYNC_KEY_STATE: u8 = 8u8;
+public const WINDOWS_GUI_OP_ADJUST_WINDOW_RECT_EX: u8 = 9u8;
+public const WINDOWS_GUI_OP_GET_DC: u8 = 10u8;
+public const WINDOWS_GUI_OP_RELEASE_DC: u8 = 11u8;
+public const WINDOWS_GUI_OP_GET_CLIENT_RECT: u8 = 12u8;
+public const WINDOWS_GUI_OP_STRETCH_DI_BITS: u8 = 13u8;
+
+public const BORROW_ACCESS_SHARED: u8 = 1u8;
+public const BORROW_ACCESS_MUTABLE: u8 = 2u8;
+
+public const RESULT_SCALAR_I32: u8 = 1u8;
+public const RESULT_SCALAR_U64: u8 = 2u8;
+public const RESULT_SCALAR_I64: u8 = 3u8;
+
+public data StructuralLayoutRequirement [copy] {
+    access: u8;
+    minimum_byte_size: u64;
+    requires_exact_size: bool;
+}
+
+public data StructuralArgumentObservation [copy] {
+    access: u8;
+    byte_size: u64;
+}
+
+public data WindowsContractShape [copy] {
+    is_valid: bool;
+    scalar_parameter_count: u64;
+    structural_parameter_count: u64;
+    result_scalar_kind: u8;
+}
+
+machine bytes_equal_loop(
+    left: @[u8],
+    right: @[u8],
+    byte_index: u64
+) -> bool
+    requires left.length == right.length
+    requires byte_index <= left.length
+    terminates?
+{
+    match byte_index < left.length {
+        true ->
+            match left[byte_index] == right[byte_index] {
+                true -> bytes_equal_loop(left, right, byte_index + 1u64),
+                false -> false
+            },
+        false -> true
+    }
+}
+
+public machine bytes_equal(
+    left: @[u8],
+    right: @[u8]
+) -> bool
+    terminates?
+{
+    match left.length == right.length {
+        true -> bytes_equal_loop(left, right, 0u64),
+        false -> false
+    }
+}
+
+public machine select_windows_network_operation(
+    is_windows_target: bool,
+    library_name: @[u8],
+    export_name: @[u8]
+) -> u8
+    terminates?
+{
+    let ws2: [u8; 10] = [
+        119u8,
+        115u8,
+        50u8,
+        95u8,
+        51u8,
+        50u8,
+        46u8,
+        100u8,
+        108u8,
+        108u8
+    ];
+    match is_windows_target && bytes_equal(library_name, @ws2[..]) {
+        true -> {
+            let k_wsa_startup: [u8; 10] = [
+                87u8,
+                83u8,
+                65u8,
+                83u8,
+                116u8,
+                97u8,
+                114u8,
+                116u8,
+                117u8,
+                112u8
+            ];
+            let k_wsa_cleanup: [u8; 10] = [
+                87u8,
+                83u8,
+                65u8,
+                67u8,
+                108u8,
+                101u8,
+                97u8,
+                110u8,
+                117u8,
+                112u8
+            ];
+            let k_wsa_err: [u8; 15] = [
+                87u8,
+                83u8,
+                65u8,
+                71u8,
+                101u8,
+                116u8,
+                76u8,
+                97u8,
+                115u8,
+                116u8,
+                69u8,
+                114u8,
+                114u8,
+                111u8,
+                114u8
+            ];
+            let k_socket: [u8; 6] = [115u8, 111u8, 99u8, 107u8, 101u8, 116u8];
+            let k_connect: [u8; 7] = [99u8, 111u8, 110u8, 110u8, 101u8, 99u8, 116u8];
+            let k_bind: [u8; 4] = [98u8, 105u8, 110u8, 100u8];
+            let k_listen: [u8; 6] = [108u8, 105u8, 115u8, 116u8, 101u8, 110u8];
+            let k_accept: [u8; 6] = [97u8, 99u8, 99u8, 101u8, 112u8, 116u8];
+            let k_getsockname: [u8; 11] = [
+                103u8,
+                101u8,
+                116u8,
+                115u8,
+                111u8,
+                99u8,
+                107u8,
+                110u8,
+                97u8,
+                109u8,
+                101u8
+            ];
+            let k_setsockopt: [u8; 10] = [
+                115u8,
+                101u8,
+                116u8,
+                115u8,
+                111u8,
+                99u8,
+                107u8,
+                111u8,
+                112u8,
+                116u8
+            ];
+            let k_send: [u8; 4] = [115u8, 101u8, 110u8, 100u8];
+            let k_recv: [u8; 4] = [114u8, 101u8, 99u8, 118u8];
+            let k_sendto: [u8; 6] = [115u8, 101u8, 110u8, 100u8, 116u8, 111u8];
+            let k_recvfrom: [u8; 8] = [114u8, 101u8, 99u8, 118u8, 102u8, 114u8, 111u8, 109u8];
+            let k_shutdown: [u8; 8] = [115u8, 104u8, 117u8, 116u8, 100u8, 111u8, 119u8, 110u8];
+            let k_closesocket: [u8; 11] = [
+                99u8,
+                108u8,
+                111u8,
+                115u8,
+                101u8,
+                115u8,
+                111u8,
+                99u8,
+                107u8,
+                101u8,
+                116u8
+            ];
+            match bytes_equal(export_name, @k_wsa_startup[..]) {
+                true -> WINDOWS_NET_OP_WSA_STARTUP,
+                false ->
+                    match bytes_equal(export_name, @k_wsa_cleanup[..]) {
+                        true -> WINDOWS_NET_OP_WSA_CLEANUP,
+                        false ->
+                            match bytes_equal(export_name, @k_wsa_err[..]) {
+                                true -> WINDOWS_NET_OP_WSA_GET_LAST_ERROR,
+                                false ->
+                                    match bytes_equal(export_name, @k_socket[..]) {
+                                        true -> WINDOWS_NET_OP_SOCKET,
+                                        false ->
+                                            match bytes_equal(export_name, @k_connect[..]) {
+                                                true -> WINDOWS_NET_OP_CONNECT,
+                                                false ->
+                                                    match bytes_equal(export_name, @k_bind[..]) {
+                                                        true -> WINDOWS_NET_OP_BIND,
+                                                        false ->
+                                                            match bytes_equal(export_name, @k_listen[..]) {
+                                                                true -> WINDOWS_NET_OP_LISTEN,
+                                                                false ->
+                                                                    match bytes_equal(export_name, @k_accept[..]) {
+                                                                        true -> WINDOWS_NET_OP_ACCEPT,
+                                                                        false ->
+                                                                            match bytes_equal(export_name, @k_getsockname[..]) {
+                                                                                true -> WINDOWS_NET_OP_GETSOCKNAME,
+                                                                                false ->
+                                                                                    match bytes_equal(export_name, @k_setsockopt[..]) {
+                                                                                        true -> WINDOWS_NET_OP_SETSOCKOPT,
+                                                                                        false ->
+                                                                                            match bytes_equal(export_name, @k_send[..]) {
+                                                                                                true -> WINDOWS_NET_OP_SEND,
+                                                                                                false ->
+                                                                                                    match bytes_equal(export_name, @k_recv[..]) {
+                                                                                                        true -> WINDOWS_NET_OP_RECV,
+                                                                                                        false ->
+                                                                                                            match bytes_equal(export_name, @k_sendto[..]) {
+                                                                                                                true -> WINDOWS_NET_OP_SENDTO,
+                                                                                                                false ->
+                                                                                                                    match bytes_equal(
+                                                                                                                            export_name,
+                                                                                                                            @k_recvfrom[..]
+                                                                                                                        ) {
+                                                                                                                        true -> WINDOWS_NET_OP_RECVFROM,
+                                                                                                                        false ->
+                                                                                                                            match bytes_equal(
+                                                                                                                                    export_name,
+                                                                                                                                    @k_shutdown[..]
+                                                                                                                                ) {
+                                                                                                                                true -> WINDOWS_NET_OP_SHUTDOWN,
+                                                                                                                                false ->
+                                                                                                                                    match bytes_equal(
+                                                                                                                                            export_name,
+                                                                                                                                            @k_closesocket[..]
+                                                                                                                                        ) {
+                                                                                                                                        true ->
+                                                                                                                                            WINDOWS_NET_OP_CLOSESOCKET,
+                                                                                                                                        false ->
+                                                                                                                                            WINDOWS_NET_OP_NONE
+                                                                                                                                    }
+                                                                                                                            }
+                                                                                                                    }
+                                                                                                            }
+                                                                                                    }
+                                                                                            }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+        },
+        false -> WINDOWS_NET_OP_NONE
+    }
+}
+
+public machine windows_network_contract_shape(
+    operation: u8
+) -> WindowsContractShape
+    terminates?
+{
+    match operation == WINDOWS_NET_OP_WSA_STARTUP {
+        true -> WindowsContractShape {
+                is_valid: true,
+                scalar_parameter_count: 1u64,
+                structural_parameter_count: 1u64,
+                result_scalar_kind: RESULT_SCALAR_I32
+            },
+        false ->
+            match operation == WINDOWS_NET_OP_WSA_CLEANUP || operation == WINDOWS_NET_OP_WSA_GET_LAST_ERROR {
+                true ->
+                    WindowsContractShape {
+                        is_valid: true,
+                        scalar_parameter_count: 0u64,
+                        structural_parameter_count: 0u64,
+                        result_scalar_kind: RESULT_SCALAR_I32
+                    },
+                false ->
+                    match operation == WINDOWS_NET_OP_SOCKET {
+                        true ->
+                            WindowsContractShape {
+                                is_valid: true,
+                                scalar_parameter_count: 3u64,
+                                structural_parameter_count: 0u64,
+                                result_scalar_kind: RESULT_SCALAR_U64
+                            },
+                        false ->
+                            match operation == WINDOWS_NET_OP_CONNECT || operation == WINDOWS_NET_OP_BIND {
+                                true ->
+                                    WindowsContractShape {
+                                        is_valid: true,
+                                        scalar_parameter_count: 2u64,
+                                        structural_parameter_count: 1u64,
+                                        result_scalar_kind: RESULT_SCALAR_I32
+                                    },
+                                false ->
+                                    match operation == WINDOWS_NET_OP_LISTEN || operation == WINDOWS_NET_OP_SHUTDOWN {
+                                        true ->
+                                            WindowsContractShape {
+                                                is_valid: true,
+                                                scalar_parameter_count: 2u64,
+                                                structural_parameter_count: 0u64,
+                                                result_scalar_kind: RESULT_SCALAR_I32
+                                            },
+                                        false ->
+                                            match operation == WINDOWS_NET_OP_ACCEPT {
+                                                true ->
+                                                    WindowsContractShape {
+                                                        is_valid: true,
+                                                        scalar_parameter_count: 1u64,
+                                                        structural_parameter_count: 2u64,
+                                                        result_scalar_kind: RESULT_SCALAR_U64
+                                                    },
+                                                false ->
+                                                    match operation == WINDOWS_NET_OP_GETSOCKNAME {
+                                                        true ->
+                                                            WindowsContractShape {
+                                                                is_valid: true,
+                                                                scalar_parameter_count: 1u64,
+                                                                structural_parameter_count: 2u64,
+                                                                result_scalar_kind: RESULT_SCALAR_I32
+                                                            },
+                                                        false ->
+                                                            match operation == WINDOWS_NET_OP_SETSOCKOPT {
+                                                                true ->
+                                                                    WindowsContractShape {
+                                                                        is_valid: true,
+                                                                        scalar_parameter_count: 4u64,
+                                                                        structural_parameter_count: 1u64,
+                                                                        result_scalar_kind: RESULT_SCALAR_I32
+                                                                    },
+                                                                false ->
+                                                                    match operation == WINDOWS_NET_OP_SEND || operation == WINDOWS_NET_OP_RECV {
+                                                                        true ->
+                                                                            WindowsContractShape {
+                                                                                is_valid: true,
+                                                                                scalar_parameter_count: 3u64,
+                                                                                structural_parameter_count: 1u64,
+                                                                                result_scalar_kind: RESULT_SCALAR_I32
+                                                                            },
+                                                                        false ->
+                                                                            match operation == WINDOWS_NET_OP_SENDTO {
+                                                                                true ->
+                                                                                    WindowsContractShape {
+                                                                                        is_valid: true,
+                                                                                        scalar_parameter_count: 4u64,
+                                                                                        structural_parameter_count: 2u64,
+                                                                                        result_scalar_kind: RESULT_SCALAR_I32
+                                                                                    },
+                                                                                false ->
+                                                                                    match operation == WINDOWS_NET_OP_RECVFROM {
+                                                                                        true ->
+                                                                                            WindowsContractShape {
+                                                                                                is_valid: true,
+                                                                                                scalar_parameter_count: 3u64,
+                                                                                                structural_parameter_count: 3u64,
+                                                                                                result_scalar_kind: RESULT_SCALAR_I32
+                                                                                            },
+                                                                                        false ->
+                                                                                            match operation == WINDOWS_NET_OP_CLOSESOCKET {
+                                                                                                true ->
+                                                                                                    WindowsContractShape {
+                                                                                                        is_valid: true,
+                                                                                                        scalar_parameter_count: 1u64,
+                                                                                                        structural_parameter_count: 0u64,
+                                                                                                        result_scalar_kind: RESULT_SCALAR_I32
+                                                                                                    },
+                                                                                                false ->
+                                                                                                    WindowsContractShape {
+                                                                                                        is_valid: false,
+                                                                                                        scalar_parameter_count: 0u64,
+                                                                                                        structural_parameter_count: 0u64,
+                                                                                                        result_scalar_kind: 0u8
+                                                                                                    }
+                                                                                            }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine windows_gui_contract_shape(
+    operation: u8
+) -> WindowsContractShape
+    terminates?
+{
+    match operation == WINDOWS_GUI_OP_CREATE_WINDOW_EX_A {
+        true -> WindowsContractShape {
+                is_valid: true,
+                scalar_parameter_count: 10u64,
+                structural_parameter_count: 2u64,
+                result_scalar_kind: RESULT_SCALAR_U64
+            },
+        false ->
+            match operation == WINDOWS_GUI_OP_GET_FOREGROUND_WINDOW {
+                true ->
+                    WindowsContractShape {
+                        is_valid: true,
+                        scalar_parameter_count: 0u64,
+                        structural_parameter_count: 0u64,
+                        result_scalar_kind: RESULT_SCALAR_U64
+                    },
+                false ->
+                    match operation == WINDOWS_GUI_OP_IS_WINDOW || operation == WINDOWS_GUI_OP_DESTROY_WINDOW || operation == WINDOWS_GUI_OP_GET_ASYNC_KEY_STATE {
+                        true ->
+                            WindowsContractShape {
+                                is_valid: true,
+                                scalar_parameter_count: 1u64,
+                                structural_parameter_count: 0u64,
+                                result_scalar_kind: RESULT_SCALAR_I32
+                            },
+                        false ->
+                            match operation == WINDOWS_GUI_OP_PEEK_MESSAGE_A {
+                                true ->
+                                    WindowsContractShape {
+                                        is_valid: true,
+                                        scalar_parameter_count: 4u64,
+                                        structural_parameter_count: 1u64,
+                                        result_scalar_kind: RESULT_SCALAR_I32
+                                    },
+                                false ->
+                                    match operation == WINDOWS_GUI_OP_TRANSLATE_MESSAGE {
+                                        true ->
+                                            WindowsContractShape {
+                                                is_valid: true,
+                                                scalar_parameter_count: 0u64,
+                                                structural_parameter_count: 1u64,
+                                                result_scalar_kind: RESULT_SCALAR_I32
+                                            },
+                                        false ->
+                                            match operation == WINDOWS_GUI_OP_DISPATCH_MESSAGE_A {
+                                                true ->
+                                                    WindowsContractShape {
+                                                        is_valid: true,
+                                                        scalar_parameter_count: 0u64,
+                                                        structural_parameter_count: 1u64,
+                                                        result_scalar_kind: RESULT_SCALAR_I64
+                                                    },
+                                                false ->
+                                                    match operation == WINDOWS_GUI_OP_ADJUST_WINDOW_RECT_EX {
+                                                        true ->
+                                                            WindowsContractShape {
+                                                                is_valid: true,
+                                                                scalar_parameter_count: 3u64,
+                                                                structural_parameter_count: 1u64,
+                                                                result_scalar_kind: RESULT_SCALAR_I32
+                                                            },
+                                                        false ->
+                                                            match operation == WINDOWS_GUI_OP_GET_DC {
+                                                                true ->
+                                                                    WindowsContractShape {
+                                                                        is_valid: true,
+                                                                        scalar_parameter_count: 1u64,
+                                                                        structural_parameter_count: 0u64,
+                                                                        result_scalar_kind: RESULT_SCALAR_U64
+                                                                    },
+                                                                false ->
+                                                                    match operation == WINDOWS_GUI_OP_RELEASE_DC {
+                                                                        true ->
+                                                                            WindowsContractShape {
+                                                                                is_valid: true,
+                                                                                scalar_parameter_count: 2u64,
+                                                                                structural_parameter_count: 0u64,
+                                                                                result_scalar_kind: RESULT_SCALAR_I32
+                                                                            },
+                                                                        false ->
+                                                                            match operation == WINDOWS_GUI_OP_GET_CLIENT_RECT {
+                                                                                true ->
+                                                                                    WindowsContractShape {
+                                                                                        is_valid: true,
+                                                                                        scalar_parameter_count: 1u64,
+                                                                                        structural_parameter_count: 1u64,
+                                                                                        result_scalar_kind: RESULT_SCALAR_I32
+                                                                                    },
+                                                                                false ->
+                                                                                    match operation == WINDOWS_GUI_OP_STRETCH_DI_BITS {
+                                                                                        true ->
+                                                                                            WindowsContractShape {
+                                                                                                is_valid: true,
+                                                                                                scalar_parameter_count: 11u64,
+                                                                                                structural_parameter_count: 2u64,
+                                                                                                result_scalar_kind: RESULT_SCALAR_I32
+                                                                                            },
+                                                                                        false ->
+                                                                                            WindowsContractShape {
+                                                                                                is_valid: false,
+                                                                                                scalar_parameter_count: 0u64,
+                                                                                                structural_parameter_count: 0u64,
+                                                                                                result_scalar_kind: 0u8
+                                                                                            }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine satisfies_structural_layout_requirement(
+    requirement: StructuralLayoutRequirement,
+    observed: StructuralArgumentObservation
+) -> bool
+    terminates?
+{
+    observed.access == requirement.access && observed.byte_size >= requirement.minimum_byte_size && (!requirement.requires_exact_size || observed.byte_size == requirement.minimum_byte_size)
+}
+
+machine verify_layout_requirements_loop(
+    requirements: @[StructuralLayoutRequirement],
+    observations: @[StructuralArgumentObservation],
+    argument_index: u64
+) -> bool
+    requires requirements.length == observations.length
+    requires argument_index <= requirements.length
+    terminates?
+{
+    match argument_index < requirements.length {
+        true ->
+            match satisfies_structural_layout_requirement(requirements[argument_index], observations[argument_index]) {
+                true -> verify_layout_requirements_loop(requirements, observations, argument_index + 1u64),
+                false -> false
+            },
+        false -> true
+    }
+}
+
+public machine verify_structural_layout_requirements(
+    requirements: @[StructuralLayoutRequirement],
+    observations: @[StructuralArgumentObservation]
+) -> bool
+    terminates?
+{
+    match requirements.length == observations.length {
+        true -> verify_layout_requirements_loop(requirements, observations, 0u64),
+        false -> false
+    }
+}

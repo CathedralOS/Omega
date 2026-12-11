@@ -6,6 +6,7 @@ use program_launch_policy.omg as plp;
 use descriptor_io_and_process.omg as dip;
 use filesystem_and_stdio.omg as fsio;
 use scalar_record_and_network_address.omg as srna;
+use windows_network_and_gui.omg as wng;
 
 public trait InterpreterHostImportsTests {
     machine run()
@@ -851,4 +852,110 @@ public machine test_scalar_record_strtol_and_opaque_network_addresses()
         |srna|::MULTIPLICITY_UNRESTRICTED
     );
     require_true(u1.succeeded && u1.host_number == 1027u32 && u2.succeeded && u2.host_number == 1027u32);
+}
+
+public machine test_windows_network_and_gui_contracts()
+    satisfies InterpreterHostImportsTests::run
+    crashes? Trap
+    terminates?
+{
+    let ws2: [u8; 10] = [
+        119u8,
+        115u8,
+        50u8,
+        95u8,
+        51u8,
+        50u8,
+        46u8,
+        100u8,
+        108u8,
+        108u8
+    ];
+    let other_dll: [u8; 12] = [
+        107u8,
+        101u8,
+        114u8,
+        110u8,
+        101u8,
+        108u8,
+        51u8,
+        50u8,
+        46u8,
+        100u8,
+        108u8,
+        108u8
+    ];
+    let recvfrom: [u8; 8] = [114u8, 101u8, 99u8, 118u8, 102u8, 114u8, 111u8, 109u8];
+    let socket: [u8; 6] = [115u8, 111u8, 99u8, 107u8, 101u8, 116u8];
+
+    require_true(|wng|::select_windows_network_operation(true, @ws2[..], @recvfrom[..]) == |wng|::WINDOWS_NET_OP_RECVFROM);
+    require_true(|wng|::select_windows_network_operation(true, @ws2[..], @socket[..]) == |wng|::WINDOWS_NET_OP_SOCKET);
+    require_true(|wng|::select_windows_network_operation(false, @ws2[..], @socket[..]) == |wng|::WINDOWS_NET_OP_NONE);
+    require_true(|wng|::select_windows_network_operation(true, @other_dll[..], @socket[..]) == |wng|::WINDOWS_NET_OP_NONE);
+
+    let recvfrom_shape: |wng|::WindowsContractShape = |wng|::windows_network_contract_shape(|wng|::WINDOWS_NET_OP_RECVFROM);
+    require_true(recvfrom_shape.is_valid && recvfrom_shape.scalar_parameter_count == 3u64 && recvfrom_shape.structural_parameter_count == 3u64
+        && recvfrom_shape.result_scalar_kind == |wng|::RESULT_SCALAR_I32);
+
+    let stretch_shape: |wng|::WindowsContractShape = |wng|::windows_gui_contract_shape(|wng|::WINDOWS_GUI_OP_STRETCH_DI_BITS);
+    require_true(stretch_shape.is_valid && stretch_shape.scalar_parameter_count == 11u64 && stretch_shape.structural_parameter_count == 2u64 && stretch_shape.result_scalar_kind == |wng|::RESULT_SCALAR_I32);
+
+    let dispatch_shape: |wng|::WindowsContractShape = |wng|::windows_gui_contract_shape(|wng|::WINDOWS_GUI_OP_DISPATCH_MESSAGE_A);
+    require_true(dispatch_shape.is_valid && dispatch_shape.scalar_parameter_count == 0u64 && dispatch_shape.structural_parameter_count == 1u64
+        && dispatch_shape.result_scalar_kind == |wng|::RESULT_SCALAR_I64);
+
+    // RecvFrom exact layout requirements: 65536 (mut), 28 (mut), 4 (mut).
+    let recvfrom_reqs: [|wng|::StructuralLayoutRequirement; 3] = [
+        |wng|::StructuralLayoutRequirement {
+            access: |wng|::BORROW_ACCESS_MUTABLE,
+            minimum_byte_size: 65536u64,
+            requires_exact_size: true
+        },
+        |wng|::StructuralLayoutRequirement {
+            access: |wng|::BORROW_ACCESS_MUTABLE,
+            minimum_byte_size: 28u64,
+            requires_exact_size: true
+        },
+        |wng|::StructuralLayoutRequirement {
+            access: |wng|::BORROW_ACCESS_MUTABLE,
+            minimum_byte_size: 4u64,
+            requires_exact_size: true
+        }
+    ];
+    let recvfrom_ok: [|wng|::StructuralArgumentObservation; 3] = [
+        |wng|::StructuralArgumentObservation { access: |wng|::BORROW_ACCESS_MUTABLE, byte_size: 65536u64 },
+        |wng|::StructuralArgumentObservation { access: |wng|::BORROW_ACCESS_MUTABLE, byte_size: 28u64 },
+        |wng|::StructuralArgumentObservation { access: |wng|::BORROW_ACCESS_MUTABLE, byte_size: 4u64 }
+    ];
+    let recvfrom_wrong_size: [|wng|::StructuralArgumentObservation; 3] = [
+        |wng|::StructuralArgumentObservation { access: |wng|::BORROW_ACCESS_MUTABLE, byte_size: 65536u64 },
+        |wng|::StructuralArgumentObservation { access: |wng|::BORROW_ACCESS_MUTABLE, byte_size: 16u64 },
+        |wng|::StructuralArgumentObservation { access: |wng|::BORROW_ACCESS_MUTABLE, byte_size: 4u64 }
+    ];
+    require_true(|wng|::verify_structural_layout_requirements(@recvfrom_reqs[..], @recvfrom_ok[..]));
+    require_true(!|wng|::verify_structural_layout_requirements(@recvfrom_reqs[..], @recvfrom_wrong_size[..]));
+
+    // StretchDIBits minimum-size layout requirements: pixels >= 4 (shared), BITMAPINFO >= 40 (shared).
+    let stretch_reqs: [|wng|::StructuralLayoutRequirement; 2] = [
+        |wng|::StructuralLayoutRequirement {
+            access: |wng|::BORROW_ACCESS_SHARED,
+            minimum_byte_size: 4u64,
+            requires_exact_size: false
+        },
+        |wng|::StructuralLayoutRequirement {
+            access: |wng|::BORROW_ACCESS_SHARED,
+            minimum_byte_size: 40u64,
+            requires_exact_size: false
+        }
+    ];
+    let stretch_ok: [|wng|::StructuralArgumentObservation; 2] = [
+        |wng|::StructuralArgumentObservation { access: |wng|::BORROW_ACCESS_SHARED, byte_size: 1024u64 },
+        |wng|::StructuralArgumentObservation { access: |wng|::BORROW_ACCESS_SHARED, byte_size: 44u64 }
+    ];
+    let stretch_short_info: [|wng|::StructuralArgumentObservation; 2] = [
+        |wng|::StructuralArgumentObservation { access: |wng|::BORROW_ACCESS_SHARED, byte_size: 1024u64 },
+        |wng|::StructuralArgumentObservation { access: |wng|::BORROW_ACCESS_SHARED, byte_size: 36u64 }
+    ];
+    require_true(|wng|::verify_structural_layout_requirements(@stretch_reqs[..], @stretch_ok[..]));
+    require_true(!|wng|::verify_structural_layout_requirements(@stretch_reqs[..], @stretch_short_info[..]));
 }
