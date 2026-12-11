@@ -1033,6 +1033,49 @@ fn allocated_link_register_write_gets_a_leaf_frame_slot() {
     }
 }
 
+#[test]
+fn arm64_disjoint_arrays_use_one_reservation() {
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::linux_arm64())
+            .unwrap();
+    let abi = register_environment::selected_abi_preservation(&environment)
+        .unwrap()
+        .kind;
+    let locals = [1, 2].map(|n| selected_instructions::SelectedLocalStorageSlot {
+        id: selected_instructions::LocalStorageSlotId::Structural {
+            operation: semantic_vocabulary::OperationId::new(n).unwrap(),
+            place: semantic_vocabulary::PlaceId::new(n).unwrap(),
+        },
+        byte_size: 384,
+        alignment: 16,
+    });
+    let layout = |overlays: &[Option<usize>]| {
+        function_layout(
+            &environment,
+            abi,
+            TargetFrameLayoutPolicy::CanonicalOrdinaryCallFrameV1,
+            semantic_vocabulary::MachineId::new(1).unwrap(),
+            false,
+            false,
+            &[],
+            &locals,
+            overlays,
+            Vec::new(),
+            0,
+            Vec::new(),
+        )
+        .unwrap()
+    };
+    let private = layout(&[]);
+    let shared = layout(&[None, Some(0)]);
+    assert_eq!(private.frame_size_bytes, 768);
+    assert_eq!(shared.frame_size_bytes, 384);
+    assert_eq!(
+        shared.local_storage_slots[0].frame_offset_bytes,
+        shared.local_storage_slots[1].frame_offset_bytes
+    );
+}
+
 fn spill(register: u32) -> selected_instructions::SelectedLocalStorageSlot {
     selected_instructions::SelectedLocalStorageSlot {
         id: selected_instructions::LocalStorageSlotId::Spill {

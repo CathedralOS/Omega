@@ -281,6 +281,9 @@ fn function_layout(
         let frame_offset_bytes = if let Some(backing) = backing {
             local_storage_slots
                 .get(backing)
+                .filter(|home| {
+                    home.size_bytes >= slot.byte_size && home.alignment_bytes >= slot.alignment
+                })
                 .ok_or(TargetFrameLayoutError::NonCanonicalLayout)?
                 .frame_offset_bytes
         } else {
@@ -441,7 +444,15 @@ fn function_layout(
     let slot_intervals: Vec<(selected_instructions::LocalStorageSlotId, u64, u64)> =
         local_storage_slots
             .iter()
-            .map(|slot| (slot.id, slot.frame_offset_bytes, u64::from(slot.size_bytes)))
+            .enumerate()
+            .filter(|(i, _)| local_overlays.get(*i).copied().flatten().is_none())
+            .map(|(_, slot)| {
+                (
+                    slot.id,
+                    slot.frame_offset_bytes,
+                    slot.reserved_size_bytes(call_site.stack_alignment_bytes),
+                )
+            })
             .collect();
     crate::allocation::verify_frame_layout_disjointness(machine, frame_size_bytes, &slot_intervals)
         .map_err(|_| TargetFrameLayoutError::NonCanonicalLayout)?;

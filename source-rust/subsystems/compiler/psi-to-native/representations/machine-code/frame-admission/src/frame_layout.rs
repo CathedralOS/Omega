@@ -1002,6 +1002,14 @@ fn validate_frame_layout_plan(
             }
             if let Some(backing) = source.local_overlays.get(index).copied().flatten() {
                 if backing >= index
+                    || source
+                        .local_overlays
+                        .get(backing)
+                        .copied()
+                        .flatten()
+                        .is_some()
+                    || row.local_storage_slots[backing].size_bytes < placed.size_bytes
+                    || row.local_storage_slots[backing].alignment_bytes < placed.alignment_bytes
                     || placed.frame_offset_bytes
                         != row.local_storage_slots[backing].frame_offset_bytes
                 {
