@@ -170,14 +170,22 @@ impl TerminalExecution<'_> {
                         PackedArrayRole::RightInput,
                     )
                 };
-                let av: [i16; 16] = self.packed_input_lanes(a, input_check)?;
-                let bv: [i16; 16] = self.packed_input_lanes(b, right_check)?;
+                let av = if op == PackedIntegerTernaryOperation::UsdotAddU8I8x16ToI32x4 {
+                    self.packed_input_u64_lanes::<16>(a, input_check)?
+                        .map(|lane| i32::from(lane as u8))
+                } else {
+                    self.packed_input_i64_lanes::<16>(a, input_check)?
+                        .map(|lane| i32::from(lane as i8))
+                };
+                let bv = self
+                    .packed_input_i64_lanes::<16>(b, right_check)?
+                    .map(|lane| i32::from(lane as i8));
                 let cv: [i64; 4] = self.packed_input_i64_lanes(c, third_check)?;
                 let elements = (0..4).map(|lane| {
                     let base = lane * 4;
                     let mut sum = cv[lane] as i32;
                     for k in 0..4 {
-                        let prod = i32::from(av[base + k]) * i32::from(bv[base + k]);
+                        let prod = av[base + k] * bv[base + k];
                         sum = sum.wrapping_add(prod);
                     }
                     Ok(TerminalScalarValue::Integer {
