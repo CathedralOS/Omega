@@ -1,0 +1,8 @@
+use target_supply_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "admit_target_supply" };
+    _ = builder.tests.group::<|target_supply_test|::AdmitTargetSupplyTests::run>();
+}

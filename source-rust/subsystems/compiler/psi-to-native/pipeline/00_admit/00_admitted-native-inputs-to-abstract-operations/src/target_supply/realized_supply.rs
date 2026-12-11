@@ -65,6 +65,10 @@ pub(super) fn validate_direct_leaves<'a>(
     leaves: impl Iterator<Item = &'a direct_boundary_bindings::DirectBoundaryLeaf>,
     primitive_leaves: &[direct_boundary_bindings::DirectBoundaryLeaf],
 ) -> Result<(), String> {
+    let mut leaves = leaves.peekable();
+    if leaves.peek().is_none() {
+        return Ok(());
+    }
     let primitive_keys = super::sorted_leaf_keys(primitive_leaves);
     // Index checked boundary declarations by the key a leaf must carry, so
     // each leaf finds its boundary by binary search.
@@ -119,17 +123,19 @@ pub(super) fn validate_direct_leaves<'a>(
             else {
                 return Err("plain native requirement lost its completed execution".into());
             };
-            if input
-                .external_bindings
-                .iter()
-                .filter(|row| {
-                    row.requirement_identity == binding.requirement_identity
-                        && row.target_name == target
-                })
-                .count()
-                != 1
-                || !input.external_bindings.contains(binding)
-            {
+            let mut matching_rows = 0usize;
+            let mut exact_match = false;
+            for row in &input.external_bindings {
+                if row.requirement_identity == binding.requirement_identity
+                    && row.target_name == target
+                {
+                    matching_rows += 1;
+                    if row == binding {
+                        exact_match = true;
+                    }
+                }
+            }
+            if matching_rows != 1 || !exact_match {
                 return Err("plain native leaf changes its retained external binding".into());
             }
             continue;
@@ -396,16 +402,15 @@ impl SelectedProviderRealization {
         {
             return Err("selected foreign binding belongs to a different target".into());
         }
+        let mut scratch_identities = terminal_psi::TerminalIdentityTableBuilder::default();
         for binding in &input.evaluated_native_bindings {
             if binding.target().target_name() != target {
                 return Err("evaluated native binding belongs to a different target".into());
             }
             // Reinterning validates every producer coordinate against the
             // retained table; the original table remains the receipt owner.
-            binding.reintern_producer(
-                &input.evaluated_binding_identities,
-                &mut terminal_psi::TerminalIdentityTableBuilder::default(),
-            )?;
+            binding
+                .reintern_producer(&input.evaluated_binding_identities, &mut scratch_identities)?;
         }
         for permission in &input.terminal_authority_permissions {
             input
