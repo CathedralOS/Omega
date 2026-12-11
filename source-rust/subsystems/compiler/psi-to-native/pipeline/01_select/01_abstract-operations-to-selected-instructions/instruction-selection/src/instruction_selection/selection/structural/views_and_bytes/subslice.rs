@@ -43,17 +43,27 @@ pub(crate) fn create(
         row.kind,
         LegalizedScalarInstructionKind::ElementViewSubslice { .. }
     );
-    if elements {
+    let element_type = if elements {
         let signature = function.structural.as_ref().ok_or_else(|| invalid())?;
         let (geometry, _) = super::super::descriptor_operands::source_geometry(function, source)
             .ok_or_else(|| invalid())?;
-        let shape = |id| signature.structural_types.iter().find(|row| row.id == id);
-        let same_element = shape(geometry.selected)
-            .zip(shape(result.structural_type))
-            .is_some_and(|(source, result)| {
-                matches!((&source.shape, &result.shape),
-            (terminal_psi::StructuralTypeShape::ElementView { element: source, .. },
-             terminal_psi::StructuralTypeShape::ElementView { element: result, .. }) if source == result)
+        let matched_element = signature
+            .structural_type(geometry.selected)
+            .zip(signature.structural_type(result.structural_type))
+            .and_then(|(source_decl, result_decl)| {
+                match (&source_decl.shape, &result_decl.shape) {
+                    (
+                        terminal_psi::StructuralTypeShape::ElementView {
+                            element: source_elem,
+                            ..
+                        },
+                        terminal_psi::StructuralTypeShape::ElementView {
+                            element: result_elem,
+                            ..
+                        },
+                    ) if source_elem == result_elem => Some(*source_elem),
+                    _ => None,
+                }
             });
         if crate::instruction_selection::selection::established_view_input::view_access(
             function,
@@ -65,17 +75,19 @@ pub(crate) fn create(
                 "element subslice does not retain readable source descriptor access",
             ));
         }
-        if !same_element
-            || result.projected_qualifications.iter().any(|row| {
-                !matches!(
-                    row.path.first(),
-                    Some(terminal_psi::StructuralPathSegment::AllElements)
-                )
-            })
-            || builder.transport.element_view(result.place).is_some()
+        let Some(element) = matched_element else {
+            return Err(invalid());
+        };
+        if result.projected_qualifications.iter().any(|row| {
+            !matches!(
+                row.path.first(),
+                Some(terminal_psi::StructuralPathSegment::AllElements)
+            )
+        }) || builder.transport.element_view(result.place).is_some()
         {
             return Err(invalid());
         }
+        Some(element)
     } else if super::super::descriptor_operands::source_geometry(function, source)
         .map(|(_, shape)| matches!(shape, terminal_psi::StructuralTypeShape::ByteSequence(_)))
         != Some(true)
@@ -92,7 +104,9 @@ pub(crate) fn create(
             .any(|view| view.place == result.place)
     {
         return Err(invalid());
-    }
+    } else {
+        None
+    };
     if row.result.is_some()
         || !result.qualifications.is_empty()
         || !result.claims.is_empty()
@@ -115,10 +129,20 @@ pub(crate) fn create(
     {
         return Err(invalid());
     }
-    let stride = if elements {
+    let stride = if let Some(element) = element_type {
+        let elem_shape =
+            crate::instruction_selection::structural_inputs::structural_reference_input::shape(
+                element,
+                function.geometry(),
+            )
+            .ok_or_else(invalid)?;
         Some(
-            super::super::descriptor_operands::element_stride(function, source)
-                .ok_or_else(|| invalid())?,
+            crate::instruction_selection::structural_inputs::structural_reference_input::align(
+                elem_shape.byte_size,
+                elem_shape.alignment,
+            )
+            .filter(|stride| *stride != 0)
+            .ok_or_else(invalid)?,
         )
     } else {
         None

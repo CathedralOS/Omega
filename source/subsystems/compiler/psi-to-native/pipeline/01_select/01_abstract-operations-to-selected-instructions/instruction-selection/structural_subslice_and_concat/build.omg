@@ -1,0 +1,8 @@
+use structural_subslice_and_concat_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "structural_subslice_and_concat" };
+    _ = builder.tests.group::<|tests|::StructuralSubsliceAndConcatTests::run>();
+}
