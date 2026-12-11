@@ -27,6 +27,9 @@ GRAPHS = {
     "diamond": (["machine caller(x: u32, y: u32) -> u32 { left(x) +% right(y) }",
                  "machine left(x: u32) -> u32 { leaf(x) }", "machine right(y: u32) -> u32 { leaf(y) }",
                  "machine leaf(x: u32) -> u32 { x }"], 5, 4),
+    "unary-diamond": (["machine caller(x: u32) -> u32 { left(x) +% right(x) }",
+                       "machine left(x: u32) -> u32 { leaf(x) }", "machine right(x: u32) -> u32 { leaf(x) }",
+                       "machine leaf(x: u32) -> u32 { x }"], 5, 4),
     "shared-earlier-callee": (["machine caller(x: u32) -> u32 { early(x) +% later(x) }",
                                "machine early(x: u32) -> u32 { x }",
                                "machine later(x: u32) -> u32 { early(x) }"], 4, 3),
@@ -177,6 +180,28 @@ def check_direct_calls(producer, receiver, root, sources, run, inspected, republ
     inspected(producer, path, expected=None)
     if receiver != producer:
         inspected(receiver, path, expected=1)
+
+    # The diamond retains a second path to its shared leaf. Redirecting
+    # machine 3 to the entry keeps every body reachable while introducing a cycle.
+    raw = artifacts["unary-diamond"]
+    payload = semantic(raw)
+    scope = only(payload, struct.pack("<9I", 3, 1, 0, 4, 0, 0, 0, 0, 4))
+    behavior = only(payload, struct.pack("<QIBQBQQ", 3, 1, 0, 1, 0, 1, 4))
+    shared_leaf = struct.pack("<BQIQ", 33, 4, 1, 1) + bytes(17)
+    if payload.count(shared_leaf) != 2:
+        raise AssertionError("expected an invocation of the leaf in each branch")
+    cycle = bytearray(payload)
+    struct.pack_into("<I", cycle, scope + 12, 1)
+    struct.pack_into("<Q", cycle, behavior + 30, 1)
+    struct.pack_into("<Q", cycle, payload.rindex(shared_leaf) + 1, 1)
+    path = root / "reachable-cycle.psi"
+    path.write_bytes(republish(raw, cycle))
+    inspected(producer, path, expected=None)
+    if receiver != producer:
+        inspected(receiver, path, expected=1)
+    # Selecting the leaf in a valid acyclic graph leaves the other bodies
+    # unreachable without introducing a cycle or changing any call record.
+    changed("entry-leaves-unreachable-machines", raw, 14, 8, struct.pack("<Q", 4), rust_exit=None)
 
     # Rust accepts each of these genuine named publications. Its v3 envelope
     # carries the same semantic program without the optional v4 provenance
