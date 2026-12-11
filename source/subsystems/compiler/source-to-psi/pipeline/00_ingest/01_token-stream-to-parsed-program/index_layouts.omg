@@ -3034,11 +3034,17 @@ public machine resolve_one_decl_ref(
             _ -> s0
         };
         let col: u64 = find_colon2_top(src, s, e);
-        let sp: |icor|::NameArgsSpan = match col > s {
-            true -> |icor|::split_name_and_args(src, s, col - s),
+        let sp: |icor|::NameArgsSpan = match col > s && col >= s0 {
+            true -> |icor|::split_name_and_args(src, s0, col - s0),
             _ -> |icor|::NameArgsSpan { name_s: 0, name_l: 0, args_s: 0, args_l: 0 }
         };
-        let tdid: u64 = |ityp|::lookup_trait_or_boundary(src, prog, sp.name_s, sp.name_l);
+        // The qualifier belongs to this machine's source file. Keep it in the
+        // owner span so another file's same-spelling trait cannot supply the edge.
+        let tdid: u64 = match {
+            has_p && has_cc && prog.decls[i].file_id > 0 -> |icor|::lookup_trait_or_boundary_in_file(src, prog, prog.decls[i].file_id, sp.name_s, sp.name_l),
+            has_p -> 0,
+            _ -> |ityp|::lookup_trait_or_boundary(src, prog, sp.name_s, sp.name_l)
+        };
         let op_s: u64 = match col < e && col <= 18446744073709551600u64 && e - col > 2 {
             true -> col + 2,
             _ -> s
@@ -3057,7 +3063,7 @@ public machine resolve_one_decl_ref(
         };
         transition {
             req_did > 0 -> write_edge(prog, i, req_did),
-            (has_cc && tdid == 0 && col < e && op_l > 0) || stream_mode -> true,
+            stream_mode -> true,
             _ -> |arena|::fail_program(prog, s0)
         }
     }
