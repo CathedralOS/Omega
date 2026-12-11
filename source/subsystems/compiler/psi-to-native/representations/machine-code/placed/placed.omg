@@ -55,9 +55,7 @@ public machine placed_body_has_branch_checks(
 public machine find_installed_branches(
     entries: @[|br|::InstalledFunctionBranches],
     machine: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition machine > 0u64 {
         true -> {
             let probe: u64 =
@@ -66,26 +64,27 @@ public machine find_installed_branches(
                 true -> {
                     transition entries[probe].machine == machine {
                         true -> probe,
-                        _ -> bsearch(entries, machine, 0u64, entries.length)
+                        _ -> bsearch(entries, machine, 0u64, entries.length, entries.length)
                     }
                 },
-                _ -> bsearch(entries, machine, 0u64, entries.length)
+                _ -> bsearch(entries, machine, 0u64, entries.length, entries.length)
             }
         },
-        _ -> bsearch(entries, machine, 0u64, entries.length)
+        _ -> bsearch(entries, machine, 0u64, entries.length, entries.length)
     }
 
     machine bsearch(
         buf: @[|br|::InstalledFunctionBranches],
         target: u64,
         lo: u64,
-        hi: u64
+        hi: u64,
+        remaining: u64
     ) -> u64
         requires lo <= hi
         requires hi <= buf.length
-        terminates?
+        terminates by remaining
     {
-        transition lo < hi {
+        transition lo < hi && remaining > 0u64 {
             true -> {
                 let mid: u64 = lo + (hi - lo) / 2u64;
                 let cur: u64 = buf[mid].
@@ -94,8 +93,8 @@ public machine find_installed_branches(
                     true -> mid,
                     _ -> {
                         transition cur < target {
-                            true -> bsearch(buf, target, mid + 1u64, hi),
-                            _ -> bsearch(buf, target, lo, mid)
+                            true -> bsearch(buf, target, mid + 1u64, hi, remaining - 1u64),
+                            _ -> bsearch(buf, target, lo, mid, remaining - 1u64)
                         }
                     }
                 }
@@ -113,9 +112,7 @@ public machine check_installed_branches(
     all_bytes: @[u8],
     machine: u64,
     actual_bytes: @[u8]
-) -> BranchCheckOutcome
-    terminates?
-{
+) -> BranchCheckOutcome {
     let no_err: |br|::RelativeBranchError = |br|::branch_error_none();
     transition !evidence.has_installed_branch_checks {
         true -> BranchCheckOutcome {

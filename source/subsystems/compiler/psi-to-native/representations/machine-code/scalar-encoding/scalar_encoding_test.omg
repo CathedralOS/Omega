@@ -4,8 +4,7 @@ use plan_scalar_encoding.omg as se;
 
 public trait EncodedScalarPlanTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -26,7 +25,6 @@ machine require_true(
 machine test_load_and_store_plan_structure()
     satisfies EncodedScalarPlanTests::run
     crashes? Trap
-    terminates?
 {
     mutable regs: [u8; 6];
     regs[0] = 0u8;
@@ -48,7 +46,6 @@ machine test_load_and_store_plan_structure()
 machine test_step_program_roundtrips_signed_and_unsigned_scalars()
     satisfies EncodedScalarPlanTests::run
     crashes? Trap
-    terminates?
 {
     mutable reg_ids: [u8; 6];
     reg_ids[0] = 0u8;

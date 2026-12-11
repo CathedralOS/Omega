@@ -8,11 +8,10 @@ public data EaTestBufs {
     offsets: |lg|::BlockOffsetTable;
 }
 
-public data EaTestFn = machine(bufs: @mutable EaTestBufs) crashes? Trap terminates?;
+public data EaTestFn = machine(bufs: @mutable EaTestBufs) crashes? Trap;
 
 public machine with_ea_bufs<const Test: EaTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: EaTestBufs;
     Test(@mutable bufs);
@@ -22,8 +21,7 @@ public trait EncodingAdmissionTests {
     machine run(
         bufs: @mutable EaTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_ok(
@@ -45,7 +43,6 @@ public machine test_layout_geometry_and_trampolines(
 )
     satisfies EncodingAdmissionTests::run
     crashes? Trap
-    terminates?
 {
     let bx: |cb|::OptU64 = |lg|::branch_size(|tp|::ARCH_X86_64);
     let ba: |cb|::OptU64 = |lg|::branch_size(|tp|::ARCH_AARCH64);
@@ -130,7 +127,6 @@ public machine test_frame_layout_validation(
 )
     satisfies EncodingAdmissionTests::run
     crashes? Trap
-    terminates?
 {
     let _touch: u64 = bufs.offsets.count;
     // Over-aligned 32B local slot reserves size + (32 - 16) = 48 bytes.
@@ -200,7 +196,6 @@ public machine test_frame_address_displacements_and_loans(
 )
     satisfies EncodingAdmissionTests::run
     crashes? Trap
-    terminates?
 {
     let _touch: u64 = bufs.tramps.count;
     // Red-zone resident slot yields negative displacement below unadjusted RSP.

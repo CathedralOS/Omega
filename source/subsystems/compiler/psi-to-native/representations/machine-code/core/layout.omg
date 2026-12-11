@@ -184,9 +184,7 @@ public machine resolved_layout_roots_eq(
 public machine resolved_layout_function(
     functions: @[ResolvedSelectedFunctionLayout],
     machine: u64
-) -> OptIndex
-    terminates?
-{
+) -> OptIndex {
     match machine > 0u64 && (machine -1u64) < functions.length {
         true -> {
             let idx: u64 =
@@ -205,7 +203,7 @@ public machine resolved_layout_function(
         i: u64
     ) -> OptIndex
         requires i <= functions.length
-        terminates?
+        terminates by functions.length - i
     {
         transition i < functions.length {
             true ->
@@ -221,9 +219,7 @@ public machine resolved_layout_function(
 public machine count_layout_blocks(
     functions: @[ResolvedSelectedFunctionLayout],
     blocks_pool_len: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     walk(functions, blocks_pool_len, 0u64, 0u64)
 
     machine walk(
@@ -233,7 +229,7 @@ public machine count_layout_blocks(
         acc: u64
     ) -> u64
         requires i <= rows.length
-        terminates?
+        terminates by rows.length - i
     {
         transition i < rows.length {
             true -> {
@@ -260,9 +256,7 @@ public machine validate_optimized_layout_receipts(
     phase_opts: @[u16],
     phase_opts_len: u64,
     arch: u8
-) -> u8
-    terminates?
-{
+) -> u8 {
     let selected: |rp|::SelectedLayoutRules = |rp|::select_layout_rules(phase, phase_opts, phase_opts_len, arch);
     match selected.status != |rp|::LAYOUT_CAT_OK {
         true -> RECEIPT_ERR_CATALOG,

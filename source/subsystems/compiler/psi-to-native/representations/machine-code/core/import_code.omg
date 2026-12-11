@@ -46,9 +46,7 @@ public data ImportJoinResult [copy] {
 public machine digest32_eq(
     a: @[u8; 32],
     b: @[u8; 32]
-) -> bool
-    terminates?
-{
+) -> bool {
     walk(a, b, 0u64)
 
     machine walk(
@@ -57,7 +55,7 @@ public machine digest32_eq(
         i: u64
     ) -> bool
         requires i <= 32u64
-        terminates?
+        terminates by 32u64 - i
     {
         transition i < 32u64 {
             true ->
@@ -73,9 +71,7 @@ public machine digest32_eq(
 machine import_row_eq(
     a: @EncodedImportRow,
     b: @EncodedImportRow
-) -> bool
-    terminates?
-{
+) -> bool {
     a.local_stack_bytes == b.local_stack_bytes && digest32_eq(@a.identity_digest, @b.identity_digest) && digest32_eq(@a.body_digest, @b.body_digest)
 }
 
@@ -84,9 +80,7 @@ machine import_row_eq(
 public machine import_program_find_unique_body(
     imports: @[EncodedImportRow],
     identity_digest: @[u8; 32]
-) -> |lay|::OptIndex
-    terminates?
-{
+) -> |lay|::OptIndex {
     scan(imports, identity_digest, 0u64, false, 0u64)
 
     machine scan(
@@ -97,7 +91,7 @@ public machine import_program_find_unique_body(
         found_idx: u64
     ) -> |lay|::OptIndex
         requires i <= imports.length
-        terminates?
+        terminates by imports.length - i
     {
         transition i < imports.length {
             true ->
@@ -117,9 +111,7 @@ public machine import_program_find_unique_body(
 machine find_first_identity(
     imports: @[EncodedImportRow],
     identity_digest: @[u8; 32]
-) -> |lay|::OptIndex
-    terminates?
-{
+) -> |lay|::OptIndex {
     walk(imports, identity_digest, 0u64)
 
     machine walk(
@@ -128,7 +120,7 @@ machine find_first_identity(
         i: u64
     ) -> |lay|::OptIndex
         requires i <= imports.length
-        terminates?
+        terminates by imports.length - i
     {
         transition i < imports.length {
             true ->
@@ -155,7 +147,6 @@ public machine import_program_join(
     imports_b: @[EncodedImportRow]
 ) -> ImportJoinResult
     requires len_a <= imports_a.length
-    terminates?
 {
     match target_a != target_b {
         true -> ImportJoinResult {
@@ -221,7 +212,7 @@ public machine import_program_join(
     ) -> |lay|::OptIndex
         requires i <= incoming.length
         requires new_count <= i
-        terminates?
+        terminates by incoming.length - i
     {
         transition i < incoming.length {
             true -> {
@@ -253,7 +244,7 @@ public machine import_program_join(
     ) -> u64
         requires cur_len <= dst.length
         requires i <= incoming.length
-        terminates?
+        terminates by incoming.length - i
     {
         transition i < incoming.length {
             true -> {

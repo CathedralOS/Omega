@@ -7,8 +7,7 @@ use frame_admission.omg as fa;
 
 public trait FrameAdmissionTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -53,7 +52,6 @@ machine check_target_pin(
 machine test_all_hosted_targets_and_uefi_pin_exact_abi_and_granule()
     satisfies FrameAdmissionTests::run
     crashes? Trap
-    terminates?
 {
     let t1: bool = check_target_pin(
         |fp|::target_linux_x64(),
@@ -140,7 +138,6 @@ machine test_all_hosted_targets_and_uefi_pin_exact_abi_and_granule()
 machine test_wasm_and_mismatched_target_pairs_fail_closed()
     satisfies FrameAdmissionTests::run
     crashes? Trap
-    terminates?
 {
     let w32: |fp|::NativeTargetSpec = |fp|::target_wasm32_wasi();
     let w64: |fp|::NativeTargetSpec = |fp|::target_wasm64_wasi();
@@ -166,7 +163,6 @@ machine test_wasm_and_mismatched_target_pairs_fail_closed()
 machine test_minimal_aligned_extent_disjoint_and_stack_probe()
     satisfies FrameAdmissionTests::run
     crashes? Trap
-    terminates?
 {
     // Used=16, align=16, residue=8 -> minimal extent is 24 (padding=8 < 16, 24 % 16 == 8).
     // Extent 40 has padding=24 >= 16 -> non-minimal!
@@ -192,7 +188,6 @@ machine test_minimal_aligned_extent_disjoint_and_stack_probe()
 machine test_committed_extent_red_zone_and_unwind_restores()
     satisfies FrameAdmissionTests::run
     crashes? Trap
-    terminates?
 {
     // Leaf spill-only SysV frame of 64 bytes resident in 128-byte red zone -> committed = 0.
     let rz_leaf: |fl|::CommittedExtentResult = |fl|::committed_extent(64u64, 64u64, false, 0u64, true);
@@ -245,7 +240,6 @@ machine test_committed_extent_red_zone_and_unwind_restores()
 machine test_above_and_below_locals_frame_geometry_and_storage_usage()
     satisfies FrameAdmissionTests::run
     crashes? Trap
-    terminates?
 {
     // Windows ARM64 BelowLocals frame with a call, 16-byte callee-save area, saved link at 16..24,
     // and 32 bytes of locals at 24..56 -> minimal 16-byte aligned frame = 64 bytes.
@@ -358,7 +352,6 @@ machine test_above_and_below_locals_frame_geometry_and_storage_usage()
 public machine test_callee_save_storage_reconstruction_and_alignment()
     satisfies FrameAdmissionTests::run
     crashes? Trap
-    terminates?
 {
     let groups: [|fa|::StorageGroupSpec; 3] = [
         |fa|::StorageGroupSpec {
@@ -452,7 +445,6 @@ public machine test_callee_save_storage_reconstruction_and_alignment()
 public machine test_unwind_restore_ordering_with_saved_link()
     satisfies FrameAdmissionTests::run
     crashes? Trap
-    terminates?
 {
     let cs: [|fa|::FrameCalleeSaveRow; 2] = [
         |fa|::FrameCalleeSaveRow {
@@ -494,7 +486,6 @@ public machine test_unwind_restore_ordering_with_saved_link()
 public machine test_committed_extent_and_red_zone_rules()
     satisfies FrameAdmissionTests::run
     crashes? Trap
-    terminates?
 {
     let spills_only: [u8; 2] = [|fa|::LOCAL_SLOT_SPILL, |fa|::LOCAL_SLOT_SPILL];
     let with_struct: [u8; 2] = [|fa|::LOCAL_SLOT_SPILL, |fa|::LOCAL_SLOT_STRUCTURAL];

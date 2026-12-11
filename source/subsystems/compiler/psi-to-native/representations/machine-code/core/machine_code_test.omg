@@ -42,15 +42,13 @@ public trait MachineCodeCoreTests {
     machine run(
         bufs: @mutable MachineCodeTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data MachineCodeTestFn = machine(bufs: @mutable MachineCodeTestBufs) crashes? Trap terminates?;
+public data MachineCodeTestFn = machine(bufs: @mutable MachineCodeTestBufs) crashes? Trap;
 
 public machine with_mc_bufs<const Test: MachineCodeTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: MachineCodeTestBufs;
     Test(@mutable bufs);
@@ -75,7 +73,6 @@ public machine test_x86_and_aarch64_branch_patching_and_readback(
 )
     satisfies MachineCodeCoreTests::run
     crashes? Trap
-    terminates?
 {
     // x86-64 short JNE rel8: 0x75 0x00, field_offset=1, reference_offset=2
     bufs.template[0u64] = 117u8;
@@ -131,7 +128,6 @@ public machine test_layout_rules_selection_and_target_guard(
 )
     satisfies MachineCodeCoreTests::run
     crashes? Trap
-    terminates?
 {
     bufs.opts[0u64] = |rp|::OPT_X86_THREAD_DIRECT_BRANCHES;
     bufs.opts[1u64] = |rp|::OPT_X86_ELIDE_FALLTHROUGH_JUMPS;
@@ -152,7 +148,6 @@ public machine test_storage_frames_spans_unwind_and_provenance(
 )
     satisfies MachineCodeCoreTests::run
     crashes? Trap
-    terminates?
 {
     require_true(|sf|::local_slot_reserved_size_bytes(32u32, 32u16, 16u16) == 48u64);
     require_true(|sf|::local_slot_reserved_size_bytes(32u32, 8u16, 16u16) == 32u64);
@@ -178,7 +173,6 @@ public machine test_layout_receipts_and_function_lookup(
 )
     satisfies MachineCodeCoreTests::run
     crashes? Trap
-    terminates?
 {
     bufs.layout_funcs[0u64] = |lay|::ResolvedSelectedFunctionLayout {
         machine: 1u64,
@@ -283,7 +277,6 @@ public machine test_requirements_text_section_and_exit_contracts(
 )
     satisfies MachineCodeCoreTests::run
     crashes? Trap
-    terminates?
 {
     let call_row: |lr|::EncodedLayoutRow = |lr|::EncodedLayoutRow {
         id: 3u32,
@@ -430,7 +423,6 @@ public machine test_encoding_records_and_import_program_join(
 )
     satisfies MachineCodeCoreTests::run
     crashes? Trap
-    terminates?
 {
     // ImageAddressFields shift/unshift and wire identity encoding.
     let f_x86: |enc|::ImageAddressFields = |enc|::ImageAddressFields {
@@ -577,7 +569,6 @@ public machine test_fragments_lookup_and_origin_elision(
 )
     satisfies MachineCodeCoreTests::run
     crashes? Trap
-    terminates?
 {
     bufs.frag_spans[0u64] = |frg|::FunctionFragmentInstructionSpan {
         instruction: 0u32,
@@ -683,7 +674,6 @@ public machine test_calls_and_boundary_contracts(
 )
     satisfies MachineCodeCoreTests::run
     crashes? Trap
-    terminates?
 {
     require_true(|cl|::structural_arg_has_direct_placement(|cl|::STRUCT_ARG_PLACEMENT));
     require_true(!|cl|::structural_arg_has_direct_placement(|cl|::STRUCT_ARG_BLOCK_PARAMETER));

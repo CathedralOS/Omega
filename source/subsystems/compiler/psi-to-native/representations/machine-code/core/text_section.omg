@@ -93,9 +93,7 @@ public data RelocationFreeTextSectionHeader [copy] {
 public machine text_section_function(
     functions: @[PlacedFunctionFragment],
     machine: u64
-) -> |lay|::OptIndex
-    terminates?
-{
+) -> |lay|::OptIndex {
     match machine > 0u64 && (machine -1u64) < functions.length {
         true -> {
             let idx: u64 =
@@ -114,7 +112,7 @@ public machine text_section_function(
         i: u64
     ) -> |lay|::OptIndex
         requires i <= functions.length
-        terminates?
+        terminates by functions.length - i
     {
         transition i < functions.length {
             true ->
@@ -134,9 +132,7 @@ public machine placed_fragment_instruction_span(
     blocks: @[PlacedBlockSpan],
     spans: @[PlacedInstructionSpan],
     instruction_id: u32
-) -> |lay|::OptIndex
-    terminates?
-{
+) -> |lay|::OptIndex {
     let b_start: u64 = fragment.blocks.start;
     let b_end: u64 = fragment.blocks.end;
     match b_start <= b_end && b_end <= blocks.length {
@@ -171,7 +167,7 @@ public machine placed_fragment_instruction_span(
         bi: u64
     ) -> |lay|::OptIndex
         requires bi <= fb.length
-        terminates?
+        terminates by fb.length - bi
     {
         transition bi < fb.length {
             true -> {
@@ -200,7 +196,7 @@ public machine placed_fragment_instruction_span(
     ) -> |lay|::OptIndex
         requires cur <= end
         requires end <= spans.length
-        terminates?
+        terminates by end - cur
     {
         transition cur < end {
             true ->

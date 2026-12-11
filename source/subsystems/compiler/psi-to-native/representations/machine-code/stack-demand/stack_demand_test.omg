@@ -3,8 +3,7 @@ use hosted_frames_and_intern.omg as hfi;
 
 public trait NativeStackDemandTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_ok(
@@ -24,7 +23,6 @@ machine require_ok(
 public machine test_diamond_call_graph_ceiling_and_peak_path()
     satisfies NativeStackDemandTests::run
     crashes? Trap
-    terminates?
 {
     // Diamond CFG (sorted by machine_id 10, 20, 30, 40):
     // 10 (local=64) calls 20 (live=48) and 30 (live=32)
@@ -133,7 +131,6 @@ public machine test_diamond_call_graph_ceiling_and_peak_path()
 public machine test_foreign_callback_composition_and_hosted_flags()
     satisfies NativeStackDemandTests::run
     crashes? Trap
-    terminates?
 {
     // Entry 1 (local=32) makes an Admitted foreign call (live=48, foreign=64)
     // invoking callbacks 100 (ceiling=96) and 200 (ceiling=144, requires_hosted=true).
@@ -192,7 +189,6 @@ public machine test_foreign_callback_composition_and_hosted_flags()
 public machine test_cycle_and_missing_entry_rejection()
     satisfies NativeStackDemandTests::run
     crashes? Trap
-    terminates?
 {
     // Cycle: 1 -> 2 -> 1 must fail closed with ERR_CYCLE.
     let funcs: [|sd|::StackFunctionRow; 2] = [
@@ -272,7 +268,6 @@ public machine test_cycle_and_missing_entry_rejection()
 public machine test_hosted_frames_merge_and_open_addressed_intern()
     satisfies NativeStackDemandTests::run
     crashes? Trap
-    terminates?
 {
     let r1: |hfi|::DigestWords = |hfi|::DigestWords { w0: 1u64, w1: 0u64, w2: 0u64, w3: 0u64 };
     let r2: |hfi|::DigestWords = |hfi|::DigestWords { w0: 2u64, w1: 0u64, w2: 0u64, w3: 0u64 };

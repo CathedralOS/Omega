@@ -117,9 +117,7 @@ public machine exit_instruction_encoding_from_row(
 public machine exit_requirements_function(
     functions: @[ExitFunctionRequirements],
     machine: u64
-) -> |lay|::OptIndex
-    terminates?
-{
+) -> |lay|::OptIndex {
     match machine > 0u64 && (machine -1u64) < functions.length {
         true -> {
             let idx: u64 =
@@ -138,7 +136,7 @@ public machine exit_requirements_function(
         i: u64
     ) -> |lay|::OptIndex
         requires i <= functions.length
-        terminates?
+        terminates by functions.length - i
     {
         transition i < functions.length {
             true ->

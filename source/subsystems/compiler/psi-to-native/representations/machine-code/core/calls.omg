@@ -138,9 +138,7 @@ public machine scalar_arg_scalar_type(
 public machine internal_call_plans_find_unique_function(
     functions: @[PhysicalFunctionInternalCalls],
     machine: u64
-) -> UniqueFunctionResult
-    terminates?
-{
+) -> UniqueFunctionResult {
     scan(functions, machine, 0u64, false, 0u64)
 
     machine scan(
@@ -151,7 +149,7 @@ public machine internal_call_plans_find_unique_function(
         found_idx: u64
     ) -> UniqueFunctionResult
         requires i <= functions.length
-        terminates?
+        terminates by functions.length - i
     {
         transition i < functions.length {
             true ->
@@ -176,9 +174,7 @@ public machine internal_call_plans_find_unique_function(
 public machine call_origins_find_unique_function(
     functions: @[PhysicalFunctionCallOrigins],
     machine: u64
-) -> |lay|::OptIndex
-    terminates?
-{
+) -> |lay|::OptIndex {
     scan(functions, machine, 0u64, false, 0u64)
 
     machine scan(
@@ -189,7 +185,7 @@ public machine call_origins_find_unique_function(
         found_idx: u64
     ) -> |lay|::OptIndex
         requires i <= functions.length
-        terminates?
+        terminates by functions.length - i
     {
         transition i < functions.length {
             true ->

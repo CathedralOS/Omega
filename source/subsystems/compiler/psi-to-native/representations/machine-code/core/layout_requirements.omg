@@ -107,9 +107,7 @@ public machine layout_terminator_instruction(
 public machine layout_function_block(
     blocks: @[EncodedLayoutBlock],
     block_id: u32
-) -> |lay|::OptIndex
-    terminates?
-{
+) -> |lay|::OptIndex {
     let probe: u64 = block_id as u64;
     match probe < blocks.length && blocks[probe].id == block_id {
         true -> |lay|::OptIndex { found: true, index: probe },
@@ -123,7 +121,8 @@ public machine layout_function_block(
     ) -> |lay|::OptIndex
         requires i <=
         blocks.length
-        terminates?
+        terminates by
+        blocks.length - i
     {
         transition i < blocks.length {
             true ->

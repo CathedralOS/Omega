@@ -61,9 +61,7 @@ public machine encoded_function_body_contracts(
 public machine encoded_function_body_is_valid(
     body: EncodedFunctionBody,
     fixed_activations: @[|ent|::IssuedFixedActivationCall]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition !|iss|::origin_is_valid(body.origin) || body.fixed_activation_count != fixed_activations.length {
         true -> false,
         _ -> check_activations(fixed_activations, 0u64)
@@ -74,7 +72,7 @@ public machine encoded_function_body_is_valid(
         i: u64
     ) -> bool
         requires i <= items.length
-        terminates?
+        terminates by items.length - i
     {
         transition i < items.length {
             true -> {

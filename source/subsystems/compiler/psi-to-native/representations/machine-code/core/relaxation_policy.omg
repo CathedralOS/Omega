@@ -43,7 +43,8 @@ machine select_layout_rules_loop(
     thread: bool,
     elide: bool
 ) -> SelectedLayoutRules
-    terminates?
+    requires idx <= opts.length
+    terminates by opts.length - idx
 {
     transition (idx >= len || idx >= opts.length) {
         true ->
@@ -98,9 +99,7 @@ public machine select_layout_rules(
     opts: @[u16],
     len: u64,
     arch: u8
-) -> SelectedLayoutRules
-    terminates?
-{
+) -> SelectedLayoutRules {
     transition (phase != PHASE_FUNCTION_RELATIVE_LAYOUT) {
         true ->
             SelectedLayoutRules {

@@ -3,8 +3,7 @@ use placed.omg as pl;
 
 public trait PlacedBodyTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -69,7 +68,6 @@ machine sample_digest(
 public machine test_checked_function_branches_and_sorting()
     satisfies PlacedBodyTests::run
     crashes? Trap
-    terminates?
 {
     // Unsorted sparse spans are sorted by instruction id; dense and sparse lookups both work.
     mutable spans: [|br|::CheckedBranchSpan; 3] = [
@@ -113,7 +111,6 @@ public machine test_checked_function_branches_and_sorting()
 public machine test_placed_body_evidence_branch_checks()
     satisfies PlacedBodyTests::run
     crashes? Trap
-    terminates?
 {
     let rows: [|br|::CheckedBranchSpan; 2] = [
         |br|::CheckedBranchSpan {

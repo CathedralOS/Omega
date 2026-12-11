@@ -201,7 +201,8 @@ machine copy_bytes_loop(
     idx: u64,
     dst: @mutable [u8]
 )
-    terminates?
+    requires idx <= len
+    terminates by len - idx
 {
     transition (idx >= len || idx >= src.length || idx >= dst.length) {
         true -> {
@@ -274,9 +275,7 @@ public machine patch_branch_bytes(
     reference_offset: u32,
     displacement: i64,
     out_bytes: @mutable [u8]
-) -> u8
-    terminates?
-{
+) -> u8 {
     let geom: FieldGeometry = field_geometry(field);
     let fv: FieldValueResult = compute_field_value(field, reference_offset, displacement);
     transition (fv.status != PATCH_OK) {
@@ -309,7 +308,8 @@ machine bytes_equal_range(
     lo: u64,
     hi: u64
 ) -> bool
-    terminates?
+    requires lo <= hi
+    terminates by hi - lo
 {
     transition (lo >= hi) {
         true -> true,
@@ -418,9 +418,7 @@ public machine read_branch_target(
     reference_offset: u32,
     instruction_offset: u64,
     arch: u8
-) -> ReadTargetResult
-    terminates?
-{
+) -> ReadTargetResult {
     let geom: FieldGeometry = field_geometry(field);
     let w: u64 = geom.width;
     let start: u64 = field_offset as u64;
