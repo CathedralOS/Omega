@@ -120,20 +120,20 @@ pub(crate) fn is_valid_private_relative_path(path: &[u8]) -> bool {
     if path.is_empty() || path.len() >= 4096 {
         return false;
     }
-    let mut seg_start = 0usize;
-    for (index, &byte) in path.iter().enumerate() {
+    let mut segment_start = 0usize;
+    for (byte_index, &byte) in path.iter().enumerate() {
         if byte == 0 {
             return false;
         }
         if byte == b'/' {
-            let segment = &path[seg_start..index];
+            let segment = &path[segment_start..byte_index];
             if segment.is_empty() || segment.len() > 255 || segment == b"." || segment == b".." {
                 return false;
             }
-            seg_start = index + 1;
+            segment_start = byte_index + 1;
         }
     }
-    let tail = &path[seg_start..];
+    let tail = &path[segment_start..];
     !tail.is_empty() && tail.len() <= 255 && tail != b"." && tail != b".."
 }
 
@@ -213,18 +213,22 @@ pub(super) mod linux {
             protect_inputs: bool,
         ) -> io::Result<(Self, Option<UnixDatagram>)> {
             if files.len() > 1 {
-                files.sort_by(|(left, _), (right, _)| left.cmp(right));
-                let mut write = 0usize;
-                for read in 0..files.len() {
-                    if read + 1 < files.len() && files[read].0 == files[read + 1].0 {
+                if !files.is_sorted_by(|(left, _), (right, _)| left <= right) {
+                    files.sort_by(|(left, _), (right, _)| left.cmp(right));
+                }
+                let mut write_index = 0usize;
+                for read_index in 0..files.len() {
+                    if read_index + 1 < files.len()
+                        && files[read_index].0 == files[read_index + 1].0
+                    {
                         continue;
                     }
-                    if write != read {
-                        files.swap(write, read);
+                    if write_index != read_index {
+                        files.swap(write_index, read_index);
                     }
-                    write += 1;
+                    write_index += 1;
                 }
-                files.truncate(write);
+                files.truncate(write_index);
             }
             let mut parents: Vec<&[u8]> = Vec::new();
             let mut total = 0usize;
@@ -238,9 +242,9 @@ pub(super) mod linux {
                         "initial files exceed the private filesystem's capacity",
                     ));
                 }
-                for (index, &byte) in path.iter().enumerate() {
+                for (byte_index, &byte) in path.iter().enumerate() {
                     if byte == b'/' {
-                        let parent = &path[..index];
+                        let parent = &path[..byte_index];
                         if files
                             .binary_search_by(|(existing, _)| existing.as_slice().cmp(parent))
                             .is_ok()
@@ -256,9 +260,9 @@ pub(super) mod linux {
             }
             if protect_inputs {
                 for path in outputs {
-                    for (index, &byte) in path.iter().enumerate() {
+                    for (byte_index, &byte) in path.iter().enumerate() {
                         if byte == b'/' {
-                            parents.push(&path[..index]);
+                            parents.push(&path[..byte_index]);
                         }
                     }
                 }
@@ -271,7 +275,9 @@ pub(super) mod linux {
                 .collect::<Result<_, _>>()?;
             let sorted_outputs: Vec<&[u8]> = if protect_inputs && !outputs.is_empty() {
                 let mut sorted: Vec<&[u8]> = outputs.iter().map(Vec::as_slice).collect();
-                sorted.sort_unstable();
+                if !sorted.is_sorted() {
+                    sorted.sort_unstable();
+                }
                 sorted
             } else {
                 Vec::new()
