@@ -5668,6 +5668,11 @@ public machine check_cast_inst(
     }
 }
 
+data WrappingValuePair [copy] {
+    left: u64;
+    right: u64;
+}
+
 // Guard comparisons can refine independently lowered copies of a wrapping
 // expression. Match their exact operands and policy before intersecting ranges.
 machine wrapping_cast_interval(
@@ -5710,7 +5715,7 @@ machine wrapping_cast_interval(
                 let instruction: |psi|::Inst = body.insts[previous];
                 let earlier: u64 = instruction.dst;
                 let tightened: IntegerOperandInterval = match wraps_integer(instruction) && earlier > 0 && earlier < |psi|::MAX_VALS &&
-                state.val_known[earlier] == 1 && same_wrapping_value(body, state, value, earlier, 8) {
+                state.val_known[earlier] == 1 && same_wrapping_value(body, state, value, earlier) {
                     true -> IntegerOperandInterval {
                         lower: |cint|::sm_max(bounds.lower, |cint|::sm_make(state.val_lo_neg[earlier], state.val_lo[earlier])),
                         upper: |cint|::sm_min(bounds.upper, |cint|::sm_make(state.val_hi_neg[earlier], state.val_hi[earlier]))
@@ -5735,40 +5740,91 @@ machine wrapping_cast_interval(
         body: @|psi|::TerminalMachine,
         state: @|cst|::CheckState,
         left: u64,
-        right: u64,
-        depth_remaining: u64
+        right: u64
     ) -> bool
         terminates?
     {
-        transition left > 0 && left < |psi|::MAX_VALS && right > 0 && right < |psi|::MAX_VALS && depth_remaining > 0 && body.vals[left].type_id == body.vals[right].type_id
-                && state.val_known[left] == 1 && state.val_known[right] == 1 {
-            true -> {
-                let left_definition: u64 = |psi|::defining_inst(body, left, |psi|::MAX_INSTS);
-                let right_definition: u64 = |psi|::defining_inst(body, right, |psi|::MAX_INSTS);
-                transition {
-                    left == right || (state.val_key[left] != 0 && state.val_key[left] == state.val_key[right]) -> true,
-                    left_definition > 0 && left_definition < |psi|::MAX_INSTS && right_definition > 0 && right_definition < |psi|::MAX_INSTS -> {
-                        let left_instruction: |psi|::Inst = body.insts[left_definition];
-                        let right_instruction: |psi|::Inst = body.insts[right_definition];
-                        match {
-                            left_instruction.op != right_instruction.op -> false,
-                            left_instruction.op == |psi|::OP_CONST_INT ->
-                                left_instruction.arg0 == right_instruction.arg0 && left_instruction.imm == right_instruction.imm,
-                            wraps_integer(left_instruction) && wraps_integer(right_instruction) ->
-                                same_wrapping_value(body, state, left_instruction.arg0, right_instruction.arg0, depth_remaining - 1) && same_wrapping_value(
-                                    body,
-                                    state,
-                                    left_instruction.arg1,
-                                    right_instruction.arg1,
-                                    depth_remaining - 1
-                                ),
-                            _ -> false
-                        }
-                    },
-                    _ -> false
-                }
-            },
-            _ -> false
+        mutable pending: [WrappingValuePair; 8];
+        compare_pair(body, state, WrappingValuePair { left: left, right: right }, @mutable pending, 0, 64)
+
+        machine compare_pair(
+            body: @|psi|::TerminalMachine,
+            state: @|cst|::CheckState,
+            pair: WrappingValuePair,
+            pending: @mutable [WrappingValuePair; 8],
+            pending_count: u64,
+            remaining: u64
+        ) -> bool
+            terminates?
+        {
+            let left: u64 = pair.left;
+            let right: u64 = pair.right;
+            transition remaining > 0 && left > 0 && left < |psi|::MAX_VALS && right > 0 && right < |psi|::MAX_VALS && body.vals[left].type_id == body.vals[right].type_id
+                    && state.val_known[left] == 1 && state.val_known[right] == 1 {
+                true -> compare_known_pair(body, state, left, right, pending, pending_count, remaining - 1),
+                _ -> false
+            }
+        }
+
+        machine compare_known_pair(
+            body: @|psi|::TerminalMachine,
+            state: @|cst|::CheckState,
+            left: u64,
+            right: u64,
+            pending: @mutable [WrappingValuePair; 8],
+            pending_count: u64,
+            remaining: u64
+        ) -> bool
+            requires left < |psi|::MAX_VALS, right < |psi|::MAX_VALS
+            terminates?
+        {
+            let left_definition: u64 = |psi|::defining_inst(body, left, |psi|::MAX_INSTS);
+            let right_definition: u64 = |psi|::defining_inst(body, right, |psi|::MAX_INSTS);
+            transition {
+                left == right || (state.val_key[left] != 0 && state.val_key[left] == state.val_key[right]) ->
+                    next_pair(body, state, pending, pending_count, remaining),
+                left_definition > 0 && left_definition < |psi|::MAX_INSTS && right_definition > 0 && right_definition < |psi|::MAX_INSTS -> {
+                    let left_instruction: |psi|::Inst = body.insts[left_definition];
+                    let right_instruction: |psi|::Inst = body.insts[right_definition];
+                    transition {
+                        left_instruction.op != right_instruction.op -> false,
+                        left_instruction.op == |psi|::OP_CONST_INT && left_instruction.arg0 == right_instruction.arg0 && left_instruction.imm == right_instruction.imm ->
+                            next_pair(body, state, pending, pending_count, remaining),
+                        pending_count < 8 && wraps_integer(left_instruction) && wraps_integer(right_instruction) -> {
+                            pending[pending_count] = WrappingValuePair { left: left_instruction.arg1, right: right_instruction.arg1 };
+                            compare_pair(
+                                body,
+                                state,
+                                WrappingValuePair { left: left_instruction.arg0, right: right_instruction.arg0 },
+                                pending,
+                                pending_count + 1,
+                                remaining
+                            )
+                        },
+                        _ -> false
+                    }
+                },
+                _ -> false
+            }
+        }
+
+        machine next_pair(
+            body: @|psi|::TerminalMachine,
+            state: @|cst|::CheckState,
+            pending: @mutable [WrappingValuePair; 8],
+            pending_count: u64,
+            remaining: u64
+        ) -> bool
+            terminates?
+        {
+            transition {
+                pending_count == 0 -> true,
+                pending_count <= 8 -> {
+                    let next: WrappingValuePair = pending[pending_count - 1];
+                    compare_pair(body, state, next, pending, pending_count - 1, remaining)
+                },
+                _ -> false
+            }
         }
     }
 }
