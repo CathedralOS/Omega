@@ -1,0 +1,199 @@
+use callable_signature_shapes.omg as shapes;
+
+public trait CallableSignatureShapesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    reaches none
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine test_shape_comparison_and_realization()
+    satisfies CallableSignatureShapesTests::run
+    crashes? Trap
+    terminates?
+{
+    let req_params: [|shapes|::ParamDesc; 2] = [
+        |shapes|::ParamDesc {
+            is_const: false,
+            is_mutable: false,
+            relevance: 0u8,
+            type_id: 10u64
+        },
+        |shapes|::ParamDesc {
+            is_const: false,
+            is_mutable: true,
+            relevance: 0u8,
+            type_id: 20u64
+        }
+    ];
+    let ok_params: [|shapes|::ParamDesc; 2] = [
+        |shapes|::ParamDesc {
+            is_const: false,
+            is_mutable: false,
+            relevance: 0u8,
+            type_id: 10u64
+        },
+        |shapes|::ParamDesc {
+            is_const: false,
+            is_mutable: true,
+            relevance: 0u8,
+            type_id: 20u64
+        }
+    ];
+    let bad_params: [|shapes|::ParamDesc; 2] = [
+        |shapes|::ParamDesc {
+            is_const: false,
+            is_mutable: true,
+            relevance: 0u8,
+            type_id: 99u64
+        },
+        |shapes|::ParamDesc {
+            is_const: false,
+            is_mutable: true,
+            relevance: 0u8,
+            type_id: 21u64
+        }
+    ];
+    let one_param: [|shapes|::ParamDesc; 1] = [|shapes|::ParamDesc { is_const: false, is_mutable: false, relevance: 0u8, type_id: 10u64 }];
+
+    mutable out: [|shapes|::ShapeMismatch; 4] = [
+        |shapes|::ShapeMismatch { kind: 0u8, position: 0u64, required: 0u64, actual: 0u64 },
+        |shapes|::ShapeMismatch { kind: 0u8, position: 0u64, required: 0u64, actual: 0u64 },
+        |shapes|::ShapeMismatch { kind: 0u8, position: 0u64, required: 0u64, actual: 0u64 },
+        |shapes|::ShapeMismatch { kind: 0u8, position: 0u64, required: 0u64, actual: 0u64 }
+    ];
+
+    // Exact match -> 0 mismatches.
+    require_true(|shapes|::compare_callable_signature_shapes(1u64, 1u64, @req_params[..], @ok_params[..], 30u64, 30u64, @mutable out[..]) == 0u64);
+
+    // Generic arity mismatch short-circuits first.
+    let n_gen: u64 = |shapes|::compare_callable_signature_shapes(2u64, 1u64, @req_params[..], @one_param[..], 30u64, 99u64, @mutable out[..]);
+    require_true(n_gen == 1u64 && out[0u64].kind == |shapes|::MISMATCH_GENERIC_ARITY);
+
+    // Parameter arity mismatch short-circuits before parameter walk.
+    let n_arity: u64 = |shapes|::compare_callable_signature_shapes(1u64, 1u64, @req_params[..], @one_param[..], 30u64, 99u64, @mutable out[..]);
+    require_true(n_arity == 1u64 && out[0u64].kind == |shapes|::MISMATCH_PARAM_ARITY);
+
+    // Mode mismatch on slot 0 suppresses type mismatch on slot 0; type mismatch on slot 1 + return type mismatch preserved in order.
+    let n_bad: u64 = |shapes|::compare_callable_signature_shapes(1u64, 1u64, @req_params[..], @bad_params[..], 30u64, 31u64, @mutable out[..]);
+    require_true(n_bad == 3u64);
+    require_true(out[0u64].kind == |shapes|::MISMATCH_PARAM_MODE && out[0u64].position == 0u64);
+    require_true(out[1u64].kind == |shapes|::MISMATCH_PARAM_TYPE && out[1u64].position == 1u64);
+    require_true(out[2u64].kind == |shapes|::MISMATCH_RETURN_TYPE);
+
+    // Realization static binders + full realizes_signature checks.
+    let m_statics: [|shapes|::StaticParamDesc; 2] = [
+        |shapes|::StaticParamDesc {
+            kind: |shapes|::PARAM_KIND_TYPE,
+            demands_stronger: false,
+            bounds_id: 0u64,
+            carrier_id: 0u64
+        },
+        |shapes|::StaticParamDesc {
+            kind: |shapes|::PARAM_KIND_CONST,
+            demands_stronger: false,
+            bounds_id: 5u64,
+            carrier_id: 8u64
+        }
+    ];
+    let r_statics_ok: [|shapes|::StaticParamDesc; 2] = [
+        |shapes|::StaticParamDesc {
+            kind: |shapes|::PARAM_KIND_TYPE,
+            demands_stronger: false,
+            bounds_id: 0u64,
+            carrier_id: 0u64
+        },
+        |shapes|::StaticParamDesc {
+            kind: |shapes|::PARAM_KIND_CONST,
+            demands_stronger: false,
+            bounds_id: 5u64,
+            carrier_id: 8u64
+        }
+    ];
+    let r_statics_stronger: [|shapes|::StaticParamDesc; 2] = [
+        |shapes|::StaticParamDesc {
+            kind: |shapes|::PARAM_KIND_TYPE,
+            demands_stronger: true,
+            bounds_id: 0u64,
+            carrier_id: 0u64
+        },
+        |shapes|::StaticParamDesc {
+            kind: |shapes|::PARAM_KIND_CONST,
+            demands_stronger: false,
+            bounds_id: 5u64,
+            carrier_id: 8u64
+        }
+    ];
+    require_true(|shapes|::realizes_signature(@m_statics[..], @r_statics_ok[..], @ok_params[..], @req_params[..], true, 30u64, true, 30u64));
+    require_true(!|shapes|::realizes_signature(@m_statics[..], @r_statics_stronger[..], @ok_params[..], @req_params[..], true, 30u64, true, 30u64));
+    require_true(!|shapes|::realizes_signature(@m_statics[..], @r_statics_ok[..], @ok_params[..], @req_params[..], true, 30u64, false, 30u64));
+}
+
+machine test_callback_regions_and_lifetime_pairs()
+    satisfies CallableSignatureShapesTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(!|shapes|::callback_needs_second_pass(0u64, 0u64));
+    require_true(|shapes|::callback_needs_second_pass(1u64, 1u64));
+
+    let req_regions: [|shapes|::SignatureRegion; 3] = [
+        |shapes|::SignatureRegion { kind: |shapes|::REGION_CAPTURED, ordinal: 0u64, owner: 7u64 },
+        |shapes|::SignatureRegion { kind: |shapes|::REGION_CAPTURED, ordinal: 1u64, owner: 7u64 },
+        |shapes|::SignatureRegion { kind: |shapes|::REGION_CAPTURED, ordinal: 0u64, owner: 7u64 }
+    ];
+    let sup_regions: [|shapes|::SignatureRegion; 3] = [
+        |shapes|::SignatureRegion { kind: |shapes|::REGION_BOUND, ordinal: 1u64, owner: 0u64 },
+        |shapes|::SignatureRegion { kind: |shapes|::REGION_BOUND, ordinal: 0u64, owner: 0u64 },
+        |shapes|::SignatureRegion { kind: |shapes|::REGION_CAPTURED, ordinal: 9u64, owner: 3u64 }
+    ];
+    mutable present: [bool; 4] = [false, false, false, false];
+    mutable bound_map: [|shapes|::SignatureRegion; 4] = [
+        |shapes|::SignatureRegion { kind: 0u8, ordinal: 0u64, owner: 0u64 },
+        |shapes|::SignatureRegion { kind: 0u8, ordinal: 0u64, owner: 0u64 },
+        |shapes|::SignatureRegion { kind: 0u8, ordinal: 0u64, owner: 0u64 },
+        |shapes|::SignatureRegion { kind: 0u8, ordinal: 0u64, owner: 0u64 }
+    ];
+    let res: |shapes|::RegionBindingResult = |shapes|::build_callback_region_bindings(
+        @req_regions[..],
+        @sup_regions[..],
+        @mutable present[..],
+        @mutable bound_map[..]
+    );
+    require_true(res.ok && res.bound_count == 2u64);
+
+    let inst0: |shapes|::InstantiateRegionResult = |shapes|::instantiate_supplied_region(sup_regions[0u64], @present[..], @bound_map[..]);
+    require_true(inst0.ok && inst0.region.owner == 7u64 && inst0.region.ordinal == 0u64);
+    let inst1: |shapes|::InstantiateRegionResult = |shapes|::instantiate_supplied_region(sup_regions[1u64], @present[..], @bound_map[..]);
+    require_true(inst1.ok && inst1.region.owner == 7u64 && inst1.region.ordinal == 1u64);
+    let inst_cap: |shapes|::InstantiateRegionResult = |shapes|::instantiate_supplied_region(sup_regions[2u64], @present[..], @bound_map[..]);
+    require_true(inst_cap.ok && inst_cap.region.kind == |shapes|::REGION_CAPTURED && inst_cap.region.owner == 3u64);
+    let inst_missing: |shapes|::InstantiateRegionResult = |shapes|::instantiate_supplied_region(
+        |shapes|::SignatureRegion { kind: |shapes|::REGION_BOUND, ordinal: 2u64, owner: 0u64 },
+        @present[..],
+        @bound_map[..]
+    );
+    require_true(!inst_missing.ok);
+
+    // Deduplicating actual regions into canonical binder indices: [40, 50, 40] -> unique [40, 50], selected [0, 1, 0].
+    let actual_regs: [u64; 3] = [40u64, 50u64, 40u64];
+    mutable unique_out: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable selected_out: [u64; 3] = [0u64, 0u64, 0u64];
+    let unique_count: u64 = |shapes|::collect_lifetime_binder_pairs(@actual_regs[..], @mutable unique_out[..], @mutable selected_out[..]);
+    require_true(unique_count == 2u64 && unique_out[0u64] == 40u64 && unique_out[1u64] == 50u64);
+    require_true(selected_out[0u64] == 0u64 && selected_out[1u64] == 1u64 && selected_out[2u64] == 0u64);
+}
