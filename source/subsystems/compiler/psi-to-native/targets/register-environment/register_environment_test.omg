@@ -17,19 +17,17 @@ public data RegEnvTestBufs {
     selected_overlays: [|rv|::SliceRange; 8];
 }
 
-public data RegEnvTestFn = machine(bufs: @mutable RegEnvTestBufs) crashes? Trap terminates?;
+public data RegEnvTestFn = machine(bufs: @mutable RegEnvTestBufs) crashes? Trap;
 
 public trait RegisterEnvironmentTests {
     machine run(
         bufs: @mutable RegEnvTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 public machine with_reg_env_bufs<const Test: RegEnvTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: RegEnvTestBufs;
     Test(@mutable bufs);
@@ -40,7 +38,6 @@ machine require_true(
 )
     ensures ok
     crashes? Trap
-    terminates?
 {
     match ok {
         true -> {
@@ -54,9 +51,7 @@ machine require_true(
 machine intern_name(
     bufs: @mutable RegEnvTestBufs,
     src: @[u8]
-) -> |rv|::SliceRange
-    terminates?
-{
+) -> |rv|::SliceRange {
     let start: u64 = bufs.name_len;
     let len: u64 = src.length;
     match start <= 512u64 && len <= 512u64 - start {
@@ -73,15 +68,15 @@ machine intern_name(
         start: u64,
         src: @[u8],
         len: u64,
-        i: u64
+        byte_index: u64
     )
-        requires start <= 512u64 && len <= 512u64 - start && len <= src.length && i <= len
-        terminates?
+        requires start <= 512u64 && len <= 512u64 - start && len <= src.length && byte_index <= len
+        terminates by len - byte_index
     {
-        match i < len {
+        match byte_index < len {
             true -> {
-                bufs.name_pool[start + i] = src[i];
-                copy_loop(bufs, start, src, len, i + 1u64)
+                bufs.name_pool[start + byte_index] = src[byte_index];
+                copy_loop(bufs, start, src, len, byte_index + 1u64)
             },
             _ -> {
             }
@@ -105,7 +100,6 @@ machine make_digest(
     seed: u8
 ) -> [u8; 32]
     requires seed <= 200u8
-    terminates?
 {
     mutable out: [u8; 32];
     fill(@mutable out[..], seed, 0u64);
@@ -114,15 +108,15 @@ machine make_digest(
     machine fill(
         dst: @mutable [u8],
         seed: u8,
-        i: u64
+        byte_index: u64
     )
-        requires dst.length == 32u64 && seed <= 200u8 && i <= 32u64
-        terminates?
+        requires dst.length == 32u64 && seed <= 200u8 && byte_index <= 32u64
+        terminates by 32u64 - byte_index
     {
-        match i < 32u64 {
+        match byte_index < 32u64 {
             true -> {
-                dst[i] = seed + (i as u8);
-                fill(dst, seed, i + 1u64)
+                dst[byte_index] = seed + (byte_index as u8);
+                fill(dst, seed, byte_index + 1u64)
             },
             _ -> {
             }
@@ -135,7 +129,6 @@ machine test_frame_abi_preservation_and_displacement_immediates(
 )
     satisfies RegisterEnvironmentTests::run
     crashes? Trap
-    terminates?
 {
     let linux_x64: |tp|::NativeTarget = make_target(|tp|::ARCH_X86_64, |tp|::FMT_ELF);
     let macos_x64: |tp|::NativeTarget = make_target(|tp|::ARCH_X86_64, |tp|::FMT_MACHO);
@@ -172,7 +165,11 @@ machine test_frame_abi_preservation_and_displacement_immediates(
     require_true(!|re|::admits_pointer_displacement(linux_arm64, 4u32, 8u32));
     require_true(!|re|::admits_pointer_displacement(wasm32, 0u32, 8u32));
 
-    // Packed vector displacements: AArch64 allows unaligned <= 255 or aligned scaled <= 4095.
+    // Packed vector displacements: x86-64 admits 4/8/16/32 (including 256-bit YMM); AArch64 admits 4/8/16 only.
+    require_true(|re|::admits_packed_vector_displacement(linux_x64, 0u32, 32u32));
+    require_true(|re|::admits_packed_vector_displacement(linux_x64, 2147483647u32, 32u32));
+    require_true(!|re|::admits_packed_vector_displacement(linux_x64, 2147483648u32, 32u32));
+    require_true(!|re|::admits_packed_vector_displacement(linux_arm64, 0u32, 32u32));
     require_true(|re|::admits_packed_vector_displacement(linux_arm64, 15u32, 16u32));
     require_true(|re|::admits_packed_vector_displacement(linux_arm64, 255u32, 16u32));
     require_true(!|re|::admits_packed_vector_displacement(linux_arm64, 257u32, 16u32));
@@ -193,7 +190,6 @@ machine test_conservative_baseline_reservation_policy(
 )
     satisfies RegisterEnvironmentTests::run
     crashes? Trap
-    terminates?
 {
     bufs.name_len = 0u64;
     let n_sp: |rv|::SliceRange = intern_name(bufs, "stack.pointer");
@@ -283,7 +279,6 @@ machine test_assemble_environment_validation_and_identity_sealing(
 )
     satisfies RegisterEnvironmentTests::run
     crashes? Trap
-    terminates?
 {
     bufs.name_len = 0u64;
     let n_plat: |rv|::SliceRange = intern_name(bufs, |cat|::aarch64_platform_reservation_overlay());
@@ -441,7 +436,6 @@ machine test_target_exit_abi_model_binding_and_syscalls(
 )
     satisfies RegisterEnvironmentTests::run
     crashes? Trap
-    terminates?
 {
     let linux_x64: |tp|::NativeTarget = make_target(|tp|::ARCH_X86_64, |tp|::FMT_ELF);
     let phys_id: [u8; 32] = make_digest(0x41u8);
