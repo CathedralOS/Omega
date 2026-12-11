@@ -1,0 +1,9 @@
+data BuildSeal [copy] {
+    value: u64;
+}
+domain BuildSeal::Issued;
+public machine read(
+) -> u64 {
+    let seal: BuildSeal in Issued = BuildSeal { value: 73 } as + Issued;
+    seal.value
+}

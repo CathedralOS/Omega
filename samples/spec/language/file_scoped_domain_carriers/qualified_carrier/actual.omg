@@ -1,0 +1,10 @@
+use decoy.omg as supplier;
+data BuildSeal [copy] {
+    unrelated: bool;
+}
+domain |supplier|::BuildSeal::Issued;
+public machine read(
+) -> u64 {
+    let seal: |supplier|::BuildSeal in Issued = |supplier|::BuildSeal { value: 73 } as + Issued;
+    seal.value
+}
