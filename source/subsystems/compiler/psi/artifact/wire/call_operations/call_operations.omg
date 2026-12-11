@@ -1,0 +1,663 @@
+// 1:1 Omega port of
+// source-rust/subsystems/compiler/psi/artifact/wire/src/codecs/block_wire/call_operations.rs
+//
+// Encodes and decodes register-access operations (opcodes 121 and 126),
+// validating catalog tag identity, service-authority agreement, non-zero
+// register/operand identities, and descriptor-table structural-operand refusal.
+
+public const OK: u32 = 0u32;
+public const ERR_BUFFER_TOO_SMALL: u32 = 1u32;
+public const ERR_UNEXPECTED_END: u32 = 2u32;
+public const ERR_ZERO_IDENTITY: u32 = 3u32;
+public const ERR_UNKNOWN_CATALOG_TAG: u32 = 4u32;
+public const ERR_SERVICE_AUTHORITY_MISMATCH: u32 = 5u32;
+public const ERR_DESCRIPTOR_TABLE_REQUIRES_STRUCTURAL: u32 = 6u32;
+public const ERR_INVALID_OPCODE: u32 = 7u32;
+
+public const OP_REGISTER_ACCESS_SERVICE: u8 = 121u8;
+public const OP_REGISTER_ACCESS_UNPRIVILEGED: u8 = 126u8;
+
+// System register catalog IDs (0..=13), matching AsmSystemRegister::catalog_id.
+public const SYSREG_SCTLR_EL1: u8 = 0u8;
+public const SYSREG_TCR_EL1: u8 = 1u8;
+public const SYSREG_TTBR0_EL1: u8 = 2u8;
+public const SYSREG_TTBR1_EL1: u8 = 3u8;
+public const SYSREG_MAIR_EL1: u8 = 4u8;
+public const SYSREG_VBAR_EL1: u8 = 5u8;
+public const SYSREG_TPIDR_EL1: u8 = 6u8;
+public const SYSREG_ESR_EL1: u8 = 7u8;
+public const SYSREG_FAR_EL1: u8 = 8u8;
+public const SYSREG_RFLAGS: u8 = 9u8;
+public const SYSREG_CR0: u8 = 10u8;
+public const SYSREG_CR2: u8 = 11u8;
+public const SYSREG_CR3: u8 = 12u8;
+public const SYSREG_CR4: u8 = 13u8;
+
+// Selected catalog tags matching AsmRegisterOperation::catalog_tag.
+public const TAG_PORT_READ: u16 = 0x0200u16;
+public const TAG_PORT_WRITE: u16 = 0x0201u16;
+public const TAG_PORT_READ16: u16 = 0x0202u16;
+public const TAG_PORT_WRITE16: u16 = 0x0203u16;
+public const TAG_PORT_READ32: u16 = 0x0204u16;
+public const TAG_PORT_WRITE32: u16 = 0x0205u16;
+
+public const TAG_MSR_READ: u16 = 0x0300u16;
+public const TAG_MSR_WRITE: u16 = 0x0301u16;
+public const TAG_MSR_ENTRY_WRITE: u16 = 0x0302u16;
+public const TAG_RDTSC: u16 = 0x0303u16;
+
+public const TAG_PROCESSOR_HALT: u16 = 0x0400u16;
+public const TAG_INTERRUPT_DISABLE: u16 = 0x0401u16;
+public const TAG_INTERRUPT_ENABLE: u16 = 0x0402u16;
+public const TAG_SWAP_GS_BASE: u16 = 0x0403u16;
+
+public const TAG_FENCE_LOAD: u16 = 0x0500u16;
+public const TAG_FENCE_STORE: u16 = 0x0501u16;
+public const TAG_FENCE_FULL: u16 = 0x0502u16;
+public const TAG_FENCE_AARCH64_LOAD: u16 = 0x0503u16;
+public const TAG_FENCE_AARCH64_STORE: u16 = 0x0504u16;
+public const TAG_FENCE_AARCH64_FULL: u16 = 0x0505u16;
+public const TAG_CPU_PAUSE: u16 = 0x0506u16;
+public const TAG_PREFETCH_READ: u16 = 0x0507u16;
+public const TAG_PREFETCH_READ_STREAMING: u16 = 0x0508u16;
+
+public const TAG_GDT_STORE: u16 = 0x0600u16;
+public const TAG_GDT_LOAD: u16 = 0x0601u16;
+public const TAG_TASK_REG_ACTIVATE: u16 = 0x0602u16;
+public const TAG_TASK_REG_READ: u16 = 0x0603u16;
+public const TAG_SEGMENT_RELOAD_BASE: u16 = 0x0610u16;
+public const TAG_SEGMENT_READ_BASE: u16 = 0x0620u16;
+public const TAG_PRIVILEGE_EXIT_IRETQ: u16 = 0x0630u16;
+public const TAG_FXSTATE_SAVE: u16 = 0x0640u16;
+public const TAG_FXSTATE_RESTORE: u16 = 0x0641u16;
+public const TAG_SOFTWARE_INTERRUPT_BASE: u16 = 0x0700u16;
+
+// Operand payload shapes for decoded register-access events.
+public const SHAPE_NONE: u8 = 0u8;
+public const SHAPE_ONE_VALUE: u8 = 1u8;
+public const SHAPE_TWO_VALUES: u8 = 2u8;
+public const SHAPE_PREFETCH_SOURCE: u8 = 3u8;
+public const SHAPE_MSR_ENTRY_TARGET: u8 = 4u8;
+
+public data WireCursor [copy] {
+    code: u32;
+    offset: u64;
+}
+
+public data ReadU8 [copy] {
+    code: u32;
+    offset: u64;
+    value: u8;
+}
+
+public data ReadU16 [copy] {
+    code: u32;
+    offset: u64;
+    value: u16;
+}
+
+public data ReadU32 [copy] {
+    code: u32;
+    offset: u64;
+    value: u32;
+}
+
+public data CatalogInfo [copy] {
+    known: bool;
+    requires_service: bool;
+    descriptor_table: bool;
+    operand_shape: u8;
+}
+
+public data RegisterAccessRow [copy] {
+    has_service: bool;
+    service_id: u32;
+    catalog_tag: u16;
+    operand_shape: u8;
+    operand0: u32;
+    operand1: u32;
+}
+
+public data DecodedRegisterAccess [copy] {
+    code: u32;
+    offset: u64;
+    row: RegisterAccessRow;
+}
+
+public machine make_row(
+    has_service: bool,
+    service_id: u32,
+    catalog_tag: u16,
+    operand_shape: u8,
+    operand0: u32,
+    operand1: u32
+) -> RegisterAccessRow {
+    RegisterAccessRow {
+        has_service: has_service,
+        service_id: service_id,
+        catalog_tag: catalog_tag,
+        operand_shape: operand_shape,
+        operand0: operand0,
+        operand1: operand1
+    }
+}
+
+public machine empty_row(
+) -> RegisterAccessRow {
+    make_row(false, 0u32, 0u16, SHAPE_NONE, 0u32, 0u32)
+}
+
+public machine system_read_tag(
+    reg_id: u8
+) -> u16 {
+    reg_id as u16
+}
+
+public machine system_write_tag(
+    reg_id: u8
+) -> u16 {
+    0x0100u16 | (reg_id as u16)
+}
+
+public machine software_interrupt_tag(
+    vector: u8
+) -> u16 {
+    TAG_SOFTWARE_INTERRUPT_BASE | (vector as u16)
+}
+
+public machine sysreg_is_writable(
+    reg_id: u8
+) -> bool {
+    match reg_id <= SYSREG_CR4 {
+        false -> false,
+        true ->
+            match reg_id == SYSREG_ESR_EL1 {
+                true -> false,
+                false ->
+                    match reg_id == SYSREG_FAR_EL1 {
+                        true -> false,
+                        false -> reg_id != SYSREG_CR2
+                    }
+            }
+    }
+}
+
+public machine classify_catalog_tag(
+    tag: u16
+) -> CatalogInfo {
+    // Software interrupt: 0x0700..=0x07ff
+    match tag >= 0x0700u16 && tag <= 0x07ffu16 {
+        true -> CatalogInfo {
+                known: true,
+                requires_service: true,
+                descriptor_table: false,
+                operand_shape: SHAPE_NONE
+            },
+        false ->
+            match tag >= 0x0640u16 && tag <= 0x0641u16 {
+                // FxState(Save/Restore): unprivileged, but descriptor-table refusal in call_operations
+                true -> CatalogInfo {
+                        known: true,
+                        requires_service: false,
+                        descriptor_table: true,
+                        operand_shape: SHAPE_NONE
+                    },
+                false ->
+                    match (tag >= 0x0600u16 && tag <= 0x0603u16) || (tag >= 0x0610u16 && tag <= 0x0611u16) || (tag >= 0x0620u16 && tag <= 0x0625u16)
+                            || (tag >= 0x0630u16 && tag <= 0x0633u16) {
+                        true -> CatalogInfo {
+                                known: true,
+                                requires_service: true,
+                                descriptor_table: true,
+                                operand_shape: SHAPE_NONE
+                            },
+                        false -> classify_non_descriptor_tag(tag)
+                    }
+            }
+    }
+}
+
+machine classify_non_descriptor_tag(
+    tag: u16
+) -> CatalogInfo {
+    match tag >= 0x0500u16 && tag <= 0x0506u16 {
+        true -> CatalogInfo {
+                known: true,
+                requires_service: false,
+                descriptor_table: false,
+                operand_shape: SHAPE_NONE
+            },
+        false ->
+            match tag == TAG_PREFETCH_READ || tag == TAG_PREFETCH_READ_STREAMING {
+                true -> CatalogInfo {
+                        known: true,
+                        requires_service: false,
+                        descriptor_table: false,
+                        operand_shape: SHAPE_PREFETCH_SOURCE
+                    },
+                false ->
+                    match tag >= 0x0400u16 && tag <= 0x0403u16 {
+                        true -> CatalogInfo {
+                                known: true,
+                                requires_service: true,
+                                descriptor_table: false,
+                                operand_shape: SHAPE_NONE
+                            },
+                        false -> classify_low_tag(tag)
+                    }
+            }
+    }
+}
+
+machine classify_low_tag(
+    tag: u16
+) -> CatalogInfo {
+    match tag == TAG_RDTSC {
+        true -> CatalogInfo {
+                known: true,
+                requires_service: false,
+                descriptor_table: false,
+                operand_shape: SHAPE_NONE
+            },
+        false ->
+            match tag == TAG_MSR_ENTRY_WRITE {
+                true -> CatalogInfo {
+                        known: true,
+                        requires_service: true,
+                        descriptor_table: false,
+                        operand_shape: SHAPE_MSR_ENTRY_TARGET
+                    },
+                false ->
+                    match tag == TAG_PORT_READ || tag == TAG_PORT_READ16 || tag == TAG_PORT_READ32 || tag == TAG_MSR_READ {
+                        true -> CatalogInfo {
+                                known: true,
+                                requires_service: true,
+                                descriptor_table: false,
+                                operand_shape: SHAPE_ONE_VALUE
+                            },
+                        false ->
+                            match tag == TAG_PORT_WRITE || tag == TAG_PORT_WRITE16 || tag == TAG_PORT_WRITE32 || tag == TAG_MSR_WRITE {
+                                true -> CatalogInfo {
+                                        known: true,
+                                        requires_service: true,
+                                        descriptor_table: false,
+                                        operand_shape: SHAPE_TWO_VALUES
+                                    },
+                                false -> classify_sysreg_tag(tag)
+                            }
+                    }
+            }
+    }
+}
+
+machine classify_sysreg_tag(
+    tag: u16
+) -> CatalogInfo {
+    let hi: u16 = tag >> 8u16;
+    let lo: u8 = (tag & 0x00ffu16) as u8;
+    match lo <= SYSREG_CR4 {
+        false -> CatalogInfo {
+                known: false,
+                requires_service: false,
+                descriptor_table: false,
+                operand_shape: SHAPE_NONE
+            },
+        true ->
+            match hi == 0u16 {
+                true -> CatalogInfo {
+                        known: true,
+                        requires_service: lo != SYSREG_RFLAGS,
+                        descriptor_table: false,
+                        operand_shape: SHAPE_NONE
+                    },
+                false ->
+                    match hi == 1u16 && sysreg_is_writable(lo) {
+                        true -> CatalogInfo {
+                                known: true,
+                                requires_service: true,
+                                descriptor_table: false,
+                                operand_shape: SHAPE_ONE_VALUE
+                            },
+                        false -> CatalogInfo {
+                                known: false,
+                                requires_service: false,
+                                descriptor_table: false,
+                                operand_shape: SHAPE_NONE
+                            }
+                    }
+            }
+    }
+}
+
+machine write_u8(
+    buf: @mutable [u8],
+    offset: u64,
+    value: u8
+) -> WireCursor {
+    match offset < buf.length {
+        false -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
+        true -> {
+            buf[offset] = value;
+            WireCursor { code: OK, offset: offset + 1u64 }
+        }
+    }
+}
+
+machine write_u16_le(
+    buf: @mutable [u8],
+    offset: u64,
+    value: u16
+) -> WireCursor {
+    match buf.length < 2u64 {
+        true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
+        false ->
+            match offset > buf.length - 2u64 {
+                true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
+                false -> {
+                    buf[offset] = (value & 0x00ffu16) as u8;
+                    buf[offset + 1u64] = ((value >> 8u16) & 0x00ffu16) as u8;
+                    WireCursor { code: OK, offset: offset + 2u64 }
+                }
+            }
+    }
+}
+
+machine write_u32_le(
+    buf: @mutable [u8],
+    offset: u64,
+    value: u32
+) -> WireCursor {
+    match buf.length < 4u64 {
+        true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
+        false ->
+            match offset > buf.length - 4u64 {
+                true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
+                false -> {
+                    buf[offset] = (value & 0x000000ffu32) as u8;
+                    buf[offset + 1u64] = ((value >> 8u32) & 0x000000ffu32) as u8;
+                    buf[offset + 2u64] = ((value >> 16u32) & 0x000000ffu32) as u8;
+                    buf[offset + 3u64] = ((value >> 24u32) & 0x000000ffu32) as u8;
+                    WireCursor { code: OK, offset: offset + 4u64 }
+                }
+            }
+    }
+}
+
+machine read_u8(
+    buf: @[u8],
+    offset: u64
+) -> ReadU8 {
+    match offset < buf.length {
+        false -> ReadU8 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u8 },
+        true -> ReadU8 { code: OK, offset: offset + 1u64, value: buf[offset] }
+    }
+}
+
+machine read_u16_le(
+    buf: @[u8],
+    offset: u64
+) -> ReadU16 {
+    match buf.length < 2u64 {
+        true -> ReadU16 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u16 },
+        false ->
+            match offset > buf.length - 2u64 {
+                true -> ReadU16 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u16 },
+                false -> {
+                    let b0: u16 = buf[offset] as u16;
+                    let b1: u16 = buf[offset + 1u64] as u16;
+                    let value: u16 = b0 | (b1 << 8u16);
+                    ReadU16 { code: OK, offset: offset + 2u64, value: value }
+                }
+            }
+    }
+}
+
+machine read_id(
+    buf: @[u8],
+    offset: u64
+) -> ReadU32 {
+    match buf.length < 4u64 {
+        true -> ReadU32 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u32 },
+        false ->
+            match offset > buf.length - 4u64 {
+                true -> ReadU32 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u32 },
+                false -> {
+                    let b0: u32 = buf[offset] as u32;
+                    let b1: u32 = buf[offset + 1u64] as u32;
+                    let b2: u32 = buf[offset + 2u64] as u32;
+                    let b3: u32 = buf[offset + 3u64] as u32;
+                    let value: u32 = b0 | (b1 << 8u32) | (b2 << 16u32) | (b3 << 24u32);
+                    match value == 0u32 {
+                        true -> ReadU32 { code: ERR_ZERO_IDENTITY, offset: offset, value: 0u32 },
+                        false -> ReadU32 { code: OK, offset: offset + 4u64, value: value }
+                    }
+                }
+            }
+    }
+}
+
+machine validate_encode_row(
+    row: RegisterAccessRow,
+    info: CatalogInfo
+) -> u32 {
+    match info.known {
+        false -> ERR_UNKNOWN_CATALOG_TAG,
+        true ->
+            match info.descriptor_table {
+                true -> ERR_DESCRIPTOR_TABLE_REQUIRES_STRUCTURAL,
+                false ->
+                    match row.has_service == info.requires_service {
+                        false -> ERR_SERVICE_AUTHORITY_MISMATCH,
+                        true ->
+                            match row.has_service && row.service_id == 0u32 {
+                                true -> ERR_ZERO_IDENTITY,
+                                false -> validate_operands(row, info.operand_shape)
+                            }
+                    }
+            }
+    }
+}
+
+machine validate_operands(
+    row: RegisterAccessRow,
+    shape: u8
+) -> u32 {
+    match shape == SHAPE_NONE {
+        true -> OK,
+        false ->
+            match row.operand0 == 0u32 {
+                true -> ERR_ZERO_IDENTITY,
+                false ->
+                    match shape == SHAPE_TWO_VALUES || shape == SHAPE_MSR_ENTRY_TARGET {
+                        false -> OK,
+                        true ->
+                            match row.operand1 == 0u32 {
+                                true -> ERR_ZERO_IDENTITY,
+                                false -> OK
+                            }
+                    }
+            }
+    }
+}
+
+public machine encode_register_access(
+    buf: @mutable [u8],
+    offset: u64,
+    row: RegisterAccessRow
+) -> WireCursor {
+    let info: CatalogInfo = classify_catalog_tag(row.catalog_tag);
+    let check: u32 = validate_encode_row(row, info);
+    match check != OK {
+        true -> WireCursor { code: check, offset: offset },
+        false -> encode_register_access_validated(buf, offset, row, info)
+    }
+}
+
+machine encode_register_access_validated(
+    buf: @mutable [u8],
+    offset: u64,
+    row: RegisterAccessRow,
+    info: CatalogInfo
+) -> WireCursor {
+    let head: WireCursor = match row.has_service {
+        true -> {
+            let c0: WireCursor = write_u8(buf, offset, OP_REGISTER_ACCESS_SERVICE);
+            match c0.code != OK {
+                true -> c0,
+                false -> write_u32_le(buf, c0.offset, row.service_id)
+            }
+        },
+        false -> write_u8(buf, offset, OP_REGISTER_ACCESS_UNPRIVILEGED)
+    };
+    match head.code != OK {
+        true -> head,
+        false -> {
+            let c_tag: WireCursor = write_u16_le(buf, head.offset, row.catalog_tag);
+            match c_tag.code != OK {
+                true -> c_tag,
+                false -> encode_operands(buf, c_tag.offset, row, info.operand_shape)
+            }
+        }
+    }
+}
+
+machine encode_operands(
+    buf: @mutable [u8],
+    offset: u64,
+    row: RegisterAccessRow,
+    shape: u8
+) -> WireCursor {
+    match shape == SHAPE_NONE {
+        true -> WireCursor { code: OK, offset: offset },
+        false -> {
+            let c0: WireCursor = write_u32_le(buf, offset, row.operand0);
+            match c0.code != OK {
+                true -> c0,
+                false ->
+                    match shape == SHAPE_TWO_VALUES || shape == SHAPE_MSR_ENTRY_TARGET {
+                        false -> c0,
+                        true -> write_u32_le(buf, c0.offset, row.operand1)
+                    }
+            }
+        }
+    }
+}
+
+public machine decode_register_access_with_opcode(
+    buf: @[u8],
+    offset: u64
+) -> DecodedRegisterAccess {
+    let r_op: ReadU8 = read_u8(buf, offset);
+    match r_op.code != OK {
+        true -> DecodedRegisterAccess { code: r_op.code, offset: offset, row: empty_row() },
+        false ->
+            match r_op.value == OP_REGISTER_ACCESS_SERVICE {
+                true -> decode_register_access(buf, r_op.offset, true),
+                false ->
+                    match r_op.value == OP_REGISTER_ACCESS_UNPRIVILEGED {
+                        true -> decode_register_access(buf, r_op.offset, false),
+                        false -> DecodedRegisterAccess { code: ERR_INVALID_OPCODE, offset: offset, row: empty_row() }
+                    }
+            }
+    }
+}
+
+public machine decode_register_access(
+    buf: @[u8],
+    offset: u64,
+    requires_service: bool
+) -> DecodedRegisterAccess {
+    match requires_service {
+        true -> {
+            let r_svc: ReadU32 = read_id(buf, offset);
+            match r_svc.code != OK {
+                true -> DecodedRegisterAccess { code: r_svc.code, offset: offset, row: empty_row() },
+                false -> decode_after_service(buf, r_svc.offset, true, r_svc.value)
+            }
+        },
+        false -> decode_after_service(buf, offset, false, 0u32)
+    }
+}
+
+machine decode_after_service(
+    buf: @[u8],
+    offset: u64,
+    has_service: bool,
+    service_id: u32
+) -> DecodedRegisterAccess {
+    let r_tag: ReadU16 = read_u16_le(buf, offset);
+    match r_tag.code != OK {
+        true -> DecodedRegisterAccess { code: r_tag.code, offset: offset, row: empty_row() },
+        false -> {
+            let info: CatalogInfo = classify_catalog_tag(r_tag.value);
+            match info.known {
+                false -> DecodedRegisterAccess {
+                        code: ERR_UNKNOWN_CATALOG_TAG,
+                        offset: offset,
+                        row: empty_row()
+                    },
+                true ->
+                    match has_service == info.requires_service {
+                        false -> DecodedRegisterAccess {
+                                code: ERR_SERVICE_AUTHORITY_MISMATCH,
+                                offset: offset,
+                                row: empty_row()
+                            },
+                        true ->
+                            match info.descriptor_table {
+                                true -> DecodedRegisterAccess {
+                                        code: ERR_DESCRIPTOR_TABLE_REQUIRES_STRUCTURAL,
+                                        offset: offset,
+                                        row: empty_row()
+                                    },
+                                false -> decode_operands(buf, r_tag.offset, has_service, service_id, r_tag.value, info.operand_shape)
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine decode_operands(
+    buf: @[u8],
+    offset: u64,
+    has_service: bool,
+    service_id: u32,
+    catalog_tag: u16,
+    shape: u8
+) -> DecodedRegisterAccess {
+    match shape == SHAPE_NONE {
+        true -> DecodedRegisterAccess {
+                code: OK,
+                offset: offset,
+                row: make_row(has_service, service_id, catalog_tag, shape, 0u32, 0u32)
+            },
+        false -> {
+            let r0: ReadU32 = read_id(buf, offset);
+            match r0.code != OK {
+                true -> DecodedRegisterAccess { code: r0.code, offset: offset, row: empty_row() },
+                false ->
+                    match shape == SHAPE_TWO_VALUES || shape == SHAPE_MSR_ENTRY_TARGET {
+                        false ->
+                            DecodedRegisterAccess {
+                                code: OK,
+                                offset: r0.offset,
+                                row: make_row(has_service, service_id, catalog_tag, shape, r0.value, 0u32)
+                            },
+                        true -> {
+                            let r1: ReadU32 = read_id(buf, r0.offset);
+                            match r1.code != OK {
+                                true -> DecodedRegisterAccess { code: r1.code, offset: offset, row: empty_row() },
+                                false ->
+                                    DecodedRegisterAccess {
+                                        code: OK,
+                                        offset: r1.offset,
+                                        row: make_row(has_service, service_id, catalog_tag, shape, r0.value, r1.value)
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
