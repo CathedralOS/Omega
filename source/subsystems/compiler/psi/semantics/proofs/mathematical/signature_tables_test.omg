@@ -12,15 +12,13 @@ public trait SignatureTablesTests {
     machine run(
         bufs: @mutable SigTablesTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data SigTablesTestFn = machine(bufs: @mutable SigTablesTestBufs) crashes? Trap terminates?;
+public data SigTablesTestFn = machine(bufs: @mutable SigTablesTestBufs) crashes? Trap;
 
 public machine with_sig_tables_bufs<const Test: SigTablesTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: SigTablesTestBufs;
     Test(@mutable bufs);
@@ -46,7 +44,6 @@ public machine test_flat_signature_tables_insert_lookup_and_prefix(
 )
     satisfies SignatureTablesTests::run
     crashes? Trap
-    terminates?
 {
     |st|::st_tables_reset(@mutable bufs.sig, 20u32);
 
@@ -111,7 +108,6 @@ public machine test_assumption_closure_beyond_prefix_and_inductive_search(
 )
     satisfies SignatureTablesTests::run
     crashes? Trap
-    terminates?
 {
     // Declarations:
     //   0: assumption (in closed prefix < 2)

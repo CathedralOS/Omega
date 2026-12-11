@@ -55,7 +55,6 @@ machine complete_contains_pair(
     depth: u32
 ) -> bool
     requires len <= complete.length
-    terminates?
 {
     scan(complete, len, left, right, depth, 0u64)
 
@@ -65,17 +64,17 @@ machine complete_contains_pair(
         left: u32,
         right: u32,
         depth: u32,
-        i: u64
+        entry_index: u64
     ) -> bool
-        requires len <= complete.length && i <= len
-        terminates?
+        requires len <= complete.length && entry_index <= len
+        terminates by len - entry_index
     {
-        transition i < len {
+        transition entry_index < len {
             true -> {
-                let entry: ShiftedKey = complete[i];
+                let entry: ShiftedKey = complete[entry_index];
                 match entry.left == left && entry.right == right && entry.depth == depth {
                     true -> true,
-                    _ -> scan(complete, len, left, right, depth, i + 1u64)
+                    _ -> scan(complete, len, left, right, depth, entry_index + 1u64)
                 }
             },
             _ -> false
@@ -90,7 +89,6 @@ machine active_contains_pair(
     right: u32
 ) -> bool
     requires len <= active.length
-    terminates?
 {
     scan(active, len, left, right, 0u64)
 
@@ -99,17 +97,17 @@ machine active_contains_pair(
         len: u64,
         left: u32,
         right: u32,
-        i: u64
+        entry_index: u64
     ) -> bool
-        requires len <= active.length && i <= len
-        terminates?
+        requires len <= active.length && entry_index <= len
+        terminates by len - entry_index
     {
-        transition i < len {
+        transition entry_index < len {
             true -> {
-                let entry: PairKey = active[i];
+                let entry: PairKey = active[entry_index];
                 match entry.left == left && entry.right == right {
                     true -> true,
-                    _ -> scan(active, len, left, right, i + 1u64)
+                    _ -> scan(active, len, left, right, entry_index + 1u64)
                 }
             },
             _ -> false
@@ -126,9 +124,7 @@ public machine seq_payloads_equal(
     rn: |tw|::TermNode,
     depth: u32,
     inserted_binders: u32
-) -> bool
-    terminates?
-{
+) -> bool {
     match ln.tag != rn.tag {
         true -> false,
         _ ->
@@ -182,15 +178,13 @@ public machine seq_structurally_equal_dag(
     left: u32,
     right: u32,
     scratch: @mutable StructuralEqScratch
-) -> bool
-    terminates?
-{
+) -> bool {
     match left == right {
         true -> true,
         _ -> {
             let eff: u64 = effective_term_len(terms, term_len);
             scratch.pending[0u64] = PendingEntry { finish: false, left: left, right: right, depth: 0u32 };
-            walk(terms, eff, levels, level_len, scratch, 1u64, 0u64)
+            walk(terms, eff, levels, level_len, scratch, 1u64, 0u64, 1024u64)
         }
     }
 
@@ -201,52 +195,67 @@ public machine seq_structurally_equal_dag(
         level_len: u32,
         scratch: @mutable StructuralEqScratch,
         pending_len: u64,
-        complete_len: u64
+        complete_len: u64,
+        remaining_steps: u64
     ) -> bool
         requires eff <= terms.length && pending_len <= SEQ_MAX_PENDING && complete_len <= SEQ_MAX_COMPLETE
-        terminates?
+        terminates by remaining_steps
     {
-        transition pending_len == 0u64 {
-            true -> true,
+        transition remaining_steps == 0u64 {
+            true -> false,
             _ -> {
-                let next_pending: u64 = pending_len - 1u64;
-                let top: PendingEntry = scratch.pending[next_pending];
-                match top.left == top.right {
-                    true -> walk(terms, eff, levels, level_len, scratch, next_pending, complete_len),
-                    _ ->
-                        match complete_contains_pair(@scratch.complete[..], complete_len, top.left, top.right, 0u32) {
-                            true -> walk(terms, eff, levels, level_len, scratch, next_pending, complete_len),
+                transition pending_len == 0u64 {
+                    true -> true,
+                    _ -> {
+                        let next_pending: u64 = pending_len - 1u64;
+                        let top: PendingEntry = scratch.pending[next_pending];
+                        match top.left == top.right {
+                            true -> walk(terms, eff, levels, level_len, scratch, next_pending, complete_len, remaining_steps - 1u64),
                             _ ->
-                                match complete_len >= SEQ_MAX_COMPLETE {
-                                    true -> false,
-                                    _ -> {
-                                        scratch.complete[complete_len] = ShiftedKey { left: top.left, right: top.right, depth: 0u32 };
-                                        let next_complete: u64 = complete_len + 1u64;
-                                        let li: u64 = top.left as u64;
-                                        let ri: u64 = top.right as u64;
-                                        match li >= eff || ri >= eff {
+                                match complete_contains_pair(@scratch.complete[..], complete_len, top.left, top.right, 0u32) {
+                                    true -> walk(terms, eff, levels, level_len, scratch, next_pending, complete_len, remaining_steps - 1u64),
+                                    _ ->
+                                        match complete_len >= SEQ_MAX_COMPLETE {
                                             true -> false,
                                             _ -> {
-                                                let ln: |tw|::TermNode = terms[li];
-                                                let rn: |tw|::TermNode = terms[ri];
-                                                match seq_payloads_equal(levels, level_len, ln, rn, 0u32, 0u32) {
-                                                    false -> false,
+                                                scratch.complete[complete_len] = ShiftedKey { left: top.left, right: top.right, depth: 0u32 };
+                                                let next_complete: u64 = complete_len + 1u64;
+                                                let li: u64 = top.left as u64;
+                                                let ri: u64 = top.right as u64;
+                                                match li >= eff || ri >= eff {
+                                                    true -> false,
                                                     _ -> {
-                                                        let cc: u64 = |tw|::term_child_count(ln.tag);
-                                                        match next_pending + cc > SEQ_MAX_PENDING {
-                                                            true -> false,
+                                                        let ln: |tw|::TermNode = terms[li];
+                                                        let rn: |tw|::TermNode = terms[ri];
+                                                        match seq_payloads_equal(levels, level_len, ln, rn, 0u32, 0u32) {
+                                                            false -> false,
                                                             _ -> {
-                                                                let pushed: u64 = push_children_dag(ln, rn, cc, scratch, next_pending);
-                                                                walk(terms, eff, levels, level_len, scratch, pushed, next_complete)
+                                                                let cc: u64 = |tw|::term_child_count(ln.tag);
+                                                                match next_pending + cc > SEQ_MAX_PENDING {
+                                                                    true -> false,
+                                                                    _ -> {
+                                                                        let pushed: u64 = push_children_dag(ln, rn, cc, scratch, next_pending);
+                                                                        walk(
+                                                                            terms,
+                                                                            eff,
+                                                                            levels,
+                                                                            level_len,
+                                                                            scratch,
+                                                                            pushed,
+                                                                            next_complete,
+                                                                            remaining_steps - 1u64
+                                                                        )
+                                                                    }
+                                                                }
                                                             }
                                                         }
                                                     }
                                                 }
                                             }
                                         }
-                                    }
                                 }
                         }
+                    }
                 }
             }
         }
@@ -261,7 +270,7 @@ public machine seq_structurally_equal_dag(
     ) -> u64
         requires rem <= 4u64 && pending_len <= SEQ_MAX_PENDING && pending_len + rem <= SEQ_MAX_PENDING
         ensures result <= SEQ_MAX_PENDING
-        terminates?
+        terminates by rem
     {
         transition rem == 0u64 {
             true -> pending_len,
@@ -294,12 +303,10 @@ public machine seq_structurally_equal_shifted(
     shifted: u32,
     inserted_binders: u32,
     scratch: @mutable StructuralEqScratch
-) -> bool
-    terminates?
-{
+) -> bool {
     let eff: u64 = effective_term_len(terms, term_len);
     scratch.pending[0u64] = PendingEntry { finish: false, left: source, right: shifted, depth: 0u32 };
-    walk(terms, eff, levels, level_len, inserted_binders, scratch, 1u64, 0u64, 0u64)
+    walk(terms, eff, levels, level_len, inserted_binders, scratch, 1u64, 0u64, 0u64, 2048u64)
 
     machine walk(
         terms: @[|tw|::TermNode],
@@ -310,80 +317,110 @@ public machine seq_structurally_equal_shifted(
         scratch: @mutable StructuralEqScratch,
         pending_len: u64,
         active_len: u64,
-        complete_len: u64
+        complete_len: u64,
+        remaining_steps: u64
     ) -> bool
         requires eff <= terms.length && pending_len <= SEQ_MAX_PENDING && active_len <= SEQ_MAX_ACTIVE && complete_len <= SEQ_MAX_COMPLETE
-        terminates?
+        terminates by remaining_steps
     {
-        transition pending_len == 0u64 {
-            true -> true,
+        transition remaining_steps == 0u64 {
+            true -> false,
             _ -> {
-                let next_pending: u64 = pending_len - 1u64;
-                let entry: PendingEntry = scratch.pending[next_pending];
-                match entry.finish {
-                    true ->
-                        match active_len == 0u64 || complete_len >= SEQ_MAX_COMPLETE {
-                            true -> false,
-                            _ -> {
-                                let next_active: u64 = active_len - 1u64;
-                                scratch.complete[complete_len] = ShiftedKey { left: entry.left, right: entry.right, depth: entry.depth };
-                                walk(terms, eff, levels, level_len, inserted_binders, scratch, next_pending, next_active, complete_len + 1u64)
-                            }
-                        },
-                    _ ->
-                        match complete_contains_pair(@scratch.complete[..], complete_len, entry.left, entry.right, entry.depth) {
-                            true -> walk(terms, eff, levels, level_len, inserted_binders, scratch, next_pending, active_len, complete_len),
-                            _ ->
-                                match active_contains_pair(@scratch.active[..], active_len, entry.left, entry.right) {
+                transition pending_len == 0u64 {
+                    true -> true,
+                    _ -> {
+                        let next_pending: u64 = pending_len - 1u64;
+                        let entry: PendingEntry = scratch.pending[next_pending];
+                        match entry.finish {
+                            true ->
+                                match active_len == 0u64 || complete_len >= SEQ_MAX_COMPLETE {
                                     true -> false,
+                                    _ -> {
+                                        let next_active: u64 = active_len - 1u64;
+                                        scratch.complete[complete_len] = ShiftedKey { left: entry.left, right: entry.right, depth: entry.depth };
+                                        walk(
+                                            terms,
+                                            eff,
+                                            levels,
+                                            level_len,
+                                            inserted_binders,
+                                            scratch,
+                                            next_pending,
+                                            next_active,
+                                            complete_len + 1u64,
+                                            remaining_steps - 1u64
+                                        )
+                                    }
+                                },
+                            _ ->
+                                match complete_contains_pair(@scratch.complete[..], complete_len, entry.left, entry.right, entry.depth) {
+                                    true ->
+                                        walk(
+                                            terms,
+                                            eff,
+                                            levels,
+                                            level_len,
+                                            inserted_binders,
+                                            scratch,
+                                            next_pending,
+                                            active_len,
+                                            complete_len,
+                                            remaining_steps - 1u64
+                                        ),
                                     _ ->
-                                        match active_len >= SEQ_MAX_ACTIVE {
+                                        match active_contains_pair(@scratch.active[..], active_len, entry.left, entry.right) {
                                             true -> false,
-                                            _ -> {
-                                                let li: u64 = entry.left as u64;
-                                                let ri: u64 = entry.right as u64;
-                                                match li >= eff || ri >= eff {
+                                            _ ->
+                                                match active_len >= SEQ_MAX_ACTIVE {
                                                     true -> false,
                                                     _ -> {
-                                                        let ln: |tw|::TermNode = terms[li];
-                                                        let rn: |tw|::TermNode = terms[ri];
-                                                        match seq_payloads_equal(levels, level_len, ln, rn, entry.depth, inserted_binders) {
-                                                            false -> false,
+                                                        let li: u64 = entry.left as u64;
+                                                        let ri: u64 = entry.right as u64;
+                                                        match li >= eff || ri >= eff {
+                                                            true -> false,
                                                             _ -> {
-                                                                let cc: u64 = |tw|::term_child_count(ln.tag);
-                                                                match next_pending + 1u64 + cc > SEQ_MAX_PENDING {
-                                                                    true -> false,
+                                                                let ln: |tw|::TermNode = terms[li];
+                                                                let rn: |tw|::TermNode = terms[ri];
+                                                                match seq_payloads_equal(levels, level_len, ln, rn, entry.depth, inserted_binders) {
+                                                                    false -> false,
                                                                     _ -> {
-                                                                        scratch.active[active_len] = PairKey { left: entry.left, right: entry.right };
-                                                                        scratch.pending[next_pending] = PendingEntry {
-                                                                            finish: true,
-                                                                            left: entry.left,
-                                                                            right: entry.right,
-                                                                            depth: entry.depth
-                                                                        };
-                                                                        let pushed: u64 = push_children_shifted(
-                                                                            ln,
-                                                                            rn,
-                                                                            cc,
-                                                                            entry.depth,
-                                                                            inserted_binders,
-                                                                            scratch,
-                                                                            next_pending + 1u64
-                                                                        );
-                                                                        match pushed > SEQ_MAX_PENDING {
+                                                                        let cc: u64 = |tw|::term_child_count(ln.tag);
+                                                                        match next_pending + 1u64 + cc > SEQ_MAX_PENDING {
                                                                             true -> false,
-                                                                            _ ->
-                                                                                walk(
-                                                                                    terms,
-                                                                                    eff,
-                                                                                    levels,
-                                                                                    level_len,
+                                                                            _ -> {
+                                                                                scratch.active[active_len] = PairKey { left: entry.left, right: entry.right };
+                                                                                scratch.pending[next_pending] = PendingEntry {
+                                                                                    finish: true,
+                                                                                    left: entry.left,
+                                                                                    right: entry.right,
+                                                                                    depth: entry.depth
+                                                                                };
+                                                                                let pushed: u64 = push_children_shifted(
+                                                                                    ln,
+                                                                                    rn,
+                                                                                    cc,
+                                                                                    entry.depth,
                                                                                     inserted_binders,
                                                                                     scratch,
-                                                                                    pushed,
-                                                                                    active_len + 1u64,
-                                                                                    complete_len
-                                                                                )
+                                                                                    next_pending + 1u64
+                                                                                );
+                                                                                match pushed > SEQ_MAX_PENDING {
+                                                                                    true -> false,
+                                                                                    _ ->
+                                                                                        walk(
+                                                                                            terms,
+                                                                                            eff,
+                                                                                            levels,
+                                                                                            level_len,
+                                                                                            inserted_binders,
+                                                                                            scratch,
+                                                                                            pushed,
+                                                                                            active_len + 1u64,
+                                                                                            complete_len,
+                                                                                            remaining_steps - 1u64
+                                                                                        )
+                                                                                }
+                                                                            }
                                                                         }
                                                                     }
                                                                 }
@@ -391,10 +428,10 @@ public machine seq_structurally_equal_shifted(
                                                         }
                                                     }
                                                 }
-                                            }
                                         }
                                 }
                         }
+                    }
                 }
             }
         }
@@ -412,7 +449,7 @@ public machine seq_structurally_equal_shifted(
     ) -> u64
         requires rem <= 4u64 && pending_len <= SEQ_MAX_PENDING && pending_len + rem <= SEQ_MAX_PENDING
         ensures result <= SEQ_MAX_PENDING + 1u64
-        terminates?
+        terminates by rem
     {
         transition rem == 0u64 {
             true -> pending_len,
@@ -450,8 +487,6 @@ public machine seq_structurally_equal(
     left: u32,
     right: u32,
     scratch: @mutable StructuralEqScratch
-) -> bool
-    terminates?
-{
+) -> bool {
     seq_structurally_equal_shifted(terms, term_len, levels, level_len, left, right, 0u32, scratch)
 }

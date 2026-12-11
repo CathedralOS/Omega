@@ -14,15 +14,13 @@ public trait StructuralEqualityTests {
     machine run(
         bufs: @mutable SeqTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data SeqTestFn = machine(bufs: @mutable SeqTestBufs) crashes? Trap terminates?;
+public data SeqTestFn = machine(bufs: @mutable SeqTestBufs) crashes? Trap;
 
 public machine with_seq_bufs<const Test: SeqTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: SeqTestBufs;
     Test(@mutable bufs);
@@ -61,7 +59,6 @@ public machine test_shifted_correspondence_shared_scopes(
 )
     satisfies StructuralEqualityTests::run
     crashes? Trap
-    terminates?
 {
     let r_two: |tw|::TermOpResult = push_term(
         @mutable bufs.terms[..],
@@ -213,7 +210,6 @@ public machine test_binder_cycle_rejected_at_any_offset(
 )
     satisfies StructuralEqualityTests::run
     crashes? Trap
-    terminates?
 {
     let r_two: |tw|::TermOpResult = push_term(
         @mutable bufs.terms[..],
@@ -274,7 +270,6 @@ public machine test_dummy_and_oob_fail_closed(
 )
     satisfies StructuralEqualityTests::run
     crashes? Trap
-    terminates?
 {
     let r_d0: |tw|::TermOpResult = push_term(@mutable bufs.terms[..], 0u32, |tw|::term_node_dummy());
     let r_d1: |tw|::TermOpResult = push_term(@mutable bufs.terms[..], r_d0.next_len, |tw|::term_node_dummy());
@@ -290,7 +285,6 @@ public machine test_dag_memoization_and_sort_payloads(
 )
     satisfies StructuralEqualityTests::run
     crashes? Trap
-    terminates?
 {
     let l0: |lv|::LevelAllocResult = |lv|::level_constant(@mutable bufs.levels[..], 0u32, 0u32);
     assert_check(l0.status == |lv|::LEVEL_OK);

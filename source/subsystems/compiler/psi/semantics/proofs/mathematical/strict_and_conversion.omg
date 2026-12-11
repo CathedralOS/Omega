@@ -65,15 +65,15 @@ machine max_u32(
 
 machine fill_unvisited(
     buf: @mutable [u32],
-    i: u64
+    slot_index: u64
 )
-    requires i <= buf.length
-    terminates?
+    requires slot_index <= buf.length
+    terminates by buf.length - slot_index
 {
-    transition i < buf.length {
+    transition slot_index < buf.length {
         true -> {
-            buf[i] = |lv|::U32_MAX;
-            fill_unvisited(buf, i + 1u64)
+            buf[slot_index] = |lv|::U32_MAX;
+            fill_unvisited(buf, slot_index + 1u64)
         },
         _ -> {
         }
@@ -89,9 +89,7 @@ public machine context_independent(
     arena_len: u32,
     root: u32,
     budget: |tw|::Budget
-) -> ContextIndepResult
-    terminates?
-{
+) -> ContextIndepResult {
     let eff_len: u64 = match (arena_len as u64) <= arena.length {
         true -> arena_len as u64,
         _ -> arena.length
@@ -203,7 +201,7 @@ public machine context_independent(
         requires eff_len <= arena.length
         requires free_vars.length == 64u64 && stack_h.length == 128u64 && stack_fin.length == 128u64
         requires sp <= 128u64
-        terminates?
+        terminates by budget.remaining_steps
     {
         transition sp > 0u64 {
             true ->
@@ -297,9 +295,7 @@ public machine strict_proof_evidence_lift(
     expected: u32,
     out_context: @mutable [u32],
     budget: |tw|::Budget
-) -> StrictLiftResult
-    terminates?
-{
+) -> StrictLiftResult {
     match (arena_len as u64) > arena.length || context.length > out_context.length || context.length > 64u64 {
         true ->
             StrictLiftResult {
@@ -320,21 +316,22 @@ public machine strict_proof_evidence_lift(
         term: u32,
         expected: u32,
         out_context: @mutable [u32],
-        i: u64,
+        premise_index: u64,
         budget: |tw|::Budget
     ) -> StrictLiftResult
         requires (len as u64) <= arena.length
         requires context.length <= out_context.length && context.length <= 64u64
-        requires i <= context.length
-        terminates?
+        requires premise_index <= context.length
+        terminates by context.length - premise_index
     {
-        transition i < context.length {
+        transition premise_index < context.length {
             true -> {
-                let ci: ContextIndepResult = context_independent(arena, len, context[i], budget);
+                let ci: ContextIndepResult = context_independent(arena, len, context[premise_index], budget);
                 match ci.status != STRICT_OK {
-                    true -> StrictLiftResult {
+                    true ->
+                        StrictLiftResult {
                             status: ci.status,
-                            failed_premise: i,
+                            failed_premise: premise_index,
                             next_len: len,
                             term: term,
                             expected: expected,
@@ -345,13 +342,13 @@ public machine strict_proof_evidence_lift(
                             true ->
                                 StrictLiftResult {
                                     status: STRICT_ERR_DEPENDENT_PREMISE,
-                                    failed_premise: i,
+                                    failed_premise: premise_index,
                                     next_len: len,
                                     term: term,
                                     expected: expected,
                                     budget: ci.budget
                                 },
-                            _ -> check_premises(arena, len, context, term, expected, out_context, i + 1u64, ci.budget)
+                            _ -> check_premises(arena, len, context, term, expected, out_context, premise_index + 1u64, ci.budget)
                         }
                 }
             },
@@ -498,7 +495,7 @@ public machine strict_proof_evidence_lift(
         requires (len as u64) <= arena.length
         requires context.length <= out_context.length
         requires remaining <= context.length
-        terminates?
+        terminates by remaining
     {
         transition remaining > 0u64 {
             true -> {
@@ -565,15 +562,15 @@ public machine strict_proof_evidence_lift(
         final_term: u32,
         sq_expected: u32,
         out_context: @mutable [u32],
-        i: u64,
+        premise_index: u64,
         budget: |tw|::Budget
     ) -> StrictLiftResult
         requires (len as u64) <= arena.length
         requires context.length <= out_context.length
-        requires i <= context.length
-        terminates?
+        requires premise_index <= context.length
+        terminates by context.length - premise_index
     {
-        transition i < context.length {
+        transition premise_index < context.length {
             true -> {
                 let sq_p: |tw|::TermOpResult = |tw|::term_push(
                     arena,
@@ -581,7 +578,7 @@ public machine strict_proof_evidence_lift(
                     |tw|::TermNode {
                         tag: |tw|::TERM_SQUASH,
                         payload: 0u32,
-                        c0: context[i],
+                        c0: context[premise_index],
                         c1: 0u32,
                         c2: 0u32,
                         c3: 0u32
@@ -591,15 +588,15 @@ public machine strict_proof_evidence_lift(
                     true ->
                         StrictLiftResult {
                             status: STRICT_ERR_ARENA_FULL,
-                            failed_premise: i,
+                            failed_premise: premise_index,
                             next_len: len,
                             term: final_term,
                             expected: sq_expected,
                             budget: budget
                         },
                     _ -> {
-                        out_context[i] = sq_p.handle;
-                        squash_context(arena, sq_p.next_len, context, final_term, sq_expected, out_context, i + 1u64, budget)
+                        out_context[premise_index] = sq_p.handle;
+                        squash_context(arena, sq_p.next_len, context, final_term, sq_expected, out_context, premise_index + 1u64, budget)
                     }
                 }
             },
