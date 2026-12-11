@@ -207,6 +207,19 @@ pub(super) fn existing_occurrence(
             }
         };
         reconcile_copy_targets(program, source_span, kind, existing_target, target)?;
+        if kind == Kind::Call
+            && let CandidateTarget::Resolved(previous) = existing_target
+            && let CandidateTarget::Resolved(current) = target
+            && previous != current
+            && is_machine_call_target(program, current)
+            && !program.symbols.symbol_source_is_selected(previous)
+            && program.symbols.symbol_source_is_selected(current)
+        {
+            // This call was resolved again against the active declaration
+            // cohort. Keep the earlier occurrence for the retained body and
+            // let the new body claim an occurrence for its exact symbol.
+            continue;
+        }
         if retained.is_some() {
             return Err(Diagnostic::error(format!(
                 "internal compiler error: duplicate {kind:?} selections at {source_span:?}: earlier {retained:?}, repeated {:?} {:?}, candidate {target:?}, exposure {exposure:?}, partition {compiler_partition:?}", selection.occurrence_id(), selection.target(),
@@ -217,6 +230,17 @@ pub(super) fn existing_occurrence(
         retained = Some(*selection);
     }
     Ok(retained)
+}
+
+fn is_machine_call_target(program: &SymbolResolvedTrees, symbol: symbols::SymbolHandle) -> bool {
+    use symbols::SymbolKind;
+
+    let declaration = program.symbols.get(symbol);
+    match declaration.kind {
+        SymbolKind::Machine => true,
+        SymbolKind::State => program.symbols.get(declaration.parent).kind == SymbolKind::Machine,
+        _ => false,
+    }
 }
 
 fn collect_authored_transition_call_candidate(
